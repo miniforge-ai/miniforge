@@ -8,7 +8,7 @@
             [ai.miniforge.file-durability.boundary.directory-lease :as lease]
             [ai.miniforge.file-durability.boundary.local-store :as store]
             [ai.miniforge.file-durability.boundary.lock-probe :as locks]
-            [ai.miniforge.file-durability.boundary.macos-acl :as acl]
+            [ai.miniforge.file-durability.boundary.root-access :as access]
             [ai.miniforge.file-durability.boundary.publication-probe :as publication]
             [ai.miniforge.file-durability.boundary.qualified-root :as root]
             [ai.miniforge.file-durability.boundary.root-pin-admission :as admission]))
@@ -23,8 +23,8 @@
 
 (defn- ^{:stratum 0} confirmed! [directory profile observation pin]
   (anomaly/let-ok [current (store/observe profile directory)]
-    (let [protected (acl/check! (:storage/root current))]
-      (if (and (= observation current) (lease/live? pin))
+    (let [protected (access/checked! current (:storage/root current))]
+      (if (and (= observation current) protected (lease/live? pin))
         (root/->QualifiedRoot (assoc current :storage/root protected) pin)
         (boundary/unqualified-store directory profile)))))
 

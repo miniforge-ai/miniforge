@@ -14,6 +14,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} matches? [observation path]
+  (= (select-keys observation [:storage/device-number :storage/inode])
+     (read-identity path)))
+
 (defn ^{:stratum 1} same-device? [first-path second-path]
   (let [device (:storage/device-number (read-identity first-path))]
     (and (some? device) (= device (:storage/device-number (read-identity second-path))))))

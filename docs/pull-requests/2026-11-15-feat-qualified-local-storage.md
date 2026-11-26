@@ -44,6 +44,13 @@ resolution before filesystem observation. A closed handle cannot revive when
 device/inode numbers are later reused.
 Handle-type validation belongs to the public interface and a named schema;
 the implementation trusts those inputs while checking current native liveness.
+Access-control queries are followed by fresh device/inode checks before either
+issuing a handle or resolving it.
+
+Pin-acquisition descriptor identity remains a blocking review item. The current
+path observations cannot establish the identity of the native pin after an
+A→B→A swap. The implementation must not merge until that binding is corrected;
+preserving macOS support requires the pending native-helper support decision.
 
 The initial Linux profile accepts an unambiguous writable single-device XFS mount,
 recognized AHCI or PCIe-NVMe driver ancestry, exact no-virtualization evidence from
@@ -69,9 +76,9 @@ ambiguous mount data, no peer proof, and root replacement. Test actual
 JVM/Babashka peers and forced publication on disposable files. Bound native
 storage metadata to a shared process/read deadline and a fixed output limit.
 
-The prepared composition with the peer's I/O-cleanup fix passes 67 tests /
-317 assertions in each Java 21 product, source Babashka and a fresh package.
-The exact project integration alias passes 21 tests / 75 assertions. The same
+The prepared composition with the peer's I/O-cleanup fix passes 69 tests /
+322 assertions in each Java 21 product, source Babashka and a fresh package.
+The exact project integration alias passes 23 tests / 80 assertions. The same
 native packet is wired into the hosted Darwin gate. Local positive checks
 qualify and resolve a disposable APFS root, attach a protected child and release
 the owned handle, with four successful assertions in each runtime mode.
@@ -88,7 +95,10 @@ checked both during qualification and throughout handle ownership.
 The interface-admission regression catches misplaced validation with 13 failures
 and zero errors before the fix. Bypassing the corrected admission produces the
 same 13 expected failures and zero errors on Java 21 and Babashka.
-Seven exact qualification namespace examples pass in both runtimes.
+The ACL-query replacement regressions reproduce three failures and zero errors
+before the fix and pass 2 tests / 5 assertions afterward. Disabling the post-query
+identity check reproduces those failures on Java 21 and Babashka.
+Nine exact qualification namespace examples pass in both runtimes.
 
 Merged PR #2563 supplies the shared resource-transfer failure-priority fix;
 the composed packet retains its fatal/interruption and cleanup-provenance
@@ -114,6 +124,6 @@ PR #2530 consumes this prerequisite. PR #2528 owns the full-stop contract.
 
 ## Checklist
 
-- [x] Final composed implementation and adversarial standards pass complete.
+- [ ] Final composed implementation and adversarial standards pass complete.
 - [x] Final serial native qualification and packaged proofs complete.
 - [ ] Current-head CI and full review settled.

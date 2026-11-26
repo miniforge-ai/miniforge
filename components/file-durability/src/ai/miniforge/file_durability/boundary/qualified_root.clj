@@ -5,7 +5,7 @@
   "Keep an observed root's native inode pinned until its host releases the handle."
   (:require [ai.miniforge.file-durability.boundary :as boundary]
             [ai.miniforge.file-durability.boundary.directory-lease :as lease]
-            [ai.miniforge.file-durability.boundary.macos-acl :as acl]
+            [ai.miniforge.file-durability.boundary.root-access :as access]
             [ai.miniforge.file-durability.boundary.protected-directory :as directory]
             [ai.miniforge.file-durability.boundary.root-identity :as identity]))
 
@@ -18,10 +18,9 @@
 
 (defn- ^{:stratum 0} revalidate [observation]
   (let [expected (:storage/root observation)
-        actual (directory/existing! expected)
-        ids (select-keys observation [:storage/device-number :storage/inode])]
-    (when (and (= expected actual) (= ids (identity/read-identity actual)))
-      (acl/check! actual))))
+        actual (directory/existing! expected)]
+    (when (and (= expected actual) (identity/matches? observation actual))
+      (access/checked! observation actual))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

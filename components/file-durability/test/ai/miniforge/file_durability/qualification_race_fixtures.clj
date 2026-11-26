@@ -36,6 +36,17 @@
   (swap! reads inc)
   original)
 
+(defn ^{:stratum 0} mark-proof! [ready _root _peer _limits]
+  (reset! ready true)
+  true)
+
+(defn ^{:stratum 0} replace-after-query! [ready moved previous query! path]
+  (let [result (query! path)]
+    (when (and @ready (compare-and-set! moved false true))
+      (fs/move path previous)
+      (durability/prepare-protected-directory! (fs/file path)))
+    result))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} replace-observation! [held changed profile root]
