@@ -48,7 +48,7 @@ Access-control queries are followed by fresh device/inode checks before either
 issuing a handle or resolving it.
 
 The operator approved a read-only system-Perl descriptor helper to preserve
-macOS support. PR #2566 supplies it. Admission compares the helper's actual
+macOS support. Merged PR #2566 supplies it. Admission compares the helper's actual
 held-descriptor identity with the pre-acquisition observation before transferring
 ownership. An A→B→A swap that pins B while restoring the path to A refuses and
 releases B. No pathname-only observation is accepted as descriptor identity.
@@ -122,8 +122,10 @@ lock-limit contract replaces the old timing constants; no compatibility arity
 or implicit bounds remain. Pin acquisition and shutdown reuse the existing
 milliseconds schema. The obsolete entry-enumeration limit and its orphaned
 count schema are removed. System Perl with its core Fcntl module is required
-for qualified pins; unsupported hosts fail closed. The local #2566 composition
-must merge as a prerequisite before this branch is published and reviewed again.
+for qualified pins; unsupported hosts fail closed. The merged #2566 tree is
+identical to its locally validated composition. Composing that squash preserves
+this branch's exact source tree, including the descriptor-binding guard and
+post-ACL identity checks; all current-head CI and review gates still apply.
 
 ## Related issues/PRs
 
@@ -131,6 +133,6 @@ PR #2530 consumes this prerequisite. PR #2528 owns the full-stop contract.
 
 ## Checklist
 
-- [ ] Final composed implementation and adversarial standards pass complete.
+- [x] Final composed implementation and adversarial standards pass complete.
 - [x] Final serial native qualification and packaged proofs complete.
 - [ ] Current-head CI and full review settled.
