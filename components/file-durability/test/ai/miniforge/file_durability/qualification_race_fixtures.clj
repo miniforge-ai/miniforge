@@ -4,17 +4,18 @@
 (ns ai.miniforge.file-durability.qualification-race-fixtures
   "Disposable path replacement while the real native inode pin stays owned."
   (:require [ai.miniforge.file-durability.boundary.directory-lease :as lease]
-            [ai.miniforge.file-durability.boundary.directory-pin :as pin]
+            [ai.miniforge.file-durability.boundary.native-directory-pin :as pin]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.file-durability.qualification-fixtures :as qualification]
-            [babashka.fs :as fs])
+            [babashka.fs :as fs]
+            [slingshot.slingshot :refer [try+]])
   (:import [java.nio.file Files]
            [java.io IOException]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} record-pin! [held open! root limit until]
-  (let [actual (open! root limit until)]
+(defn- ^{:stratum 0} record-pin! [held open! root until shutdown-ms]
+  (let [actual (open! root until shutdown-ms)]
     (vreset! held actual)
     actual))
 
@@ -46,6 +47,15 @@
       (fs/move path previous)
       (durability/prepare-protected-directory! (fs/file path)))
     result))
+
+(defn ^{:stratum 0} swap-around-open! [original alternate open! root until shutdown-ms]
+  (fs/move root original)
+  (durability/prepare-protected-directory! (fs/file root))
+  (try+
+    (open! root until shutdown-ms)
+    (finally
+      (fs/move root alternate)
+      (fs/move original root))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

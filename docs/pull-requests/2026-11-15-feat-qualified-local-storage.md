@@ -33,7 +33,7 @@ merged PR #2552. This branch is based on main with those prerequisites included.
 The internal API (surface class 1) requires a supported profile, an existing
 canonical protected root, and the other runtime's absolute launcher and classpath.
 There is no fallback based on POSIX permissions alone.
-Qualification requires explicit finite pin-enumeration, acquisition and peer-lock
+Qualification requires explicit finite pin acquisition, pin shutdown and peer-lock
 limits, in separate pin and lock sections of the host configuration.
 After a read-only storage preflight, it captures native identity before acquiring
 the directory pin and compares that identity with the authoritative observation
@@ -47,10 +47,11 @@ the implementation trusts those inputs while checking current native liveness.
 Access-control queries are followed by fresh device/inode checks before either
 issuing a handle or resolving it.
 
-Pin-acquisition descriptor identity remains a blocking review item. The current
-path observations cannot establish the identity of the native pin after an
-A→B→A swap. The implementation must not merge until that binding is corrected;
-preserving macOS support requires the pending native-helper support decision.
+The operator approved a read-only system-Perl descriptor helper to preserve
+macOS support. PR #2566 supplies it. Admission compares the helper's actual
+held-descriptor identity with the pre-acquisition observation before transferring
+ownership. An A→B→A swap that pins B while restoring the path to A refuses and
+releases B. No pathname-only observation is accepted as descriptor identity.
 
 The initial Linux profile accepts an unambiguous writable single-device XFS mount,
 recognized AHCI or PCIe-NVMe driver ancestry, exact no-virtualization evidence from
@@ -76,17 +77,18 @@ ambiguous mount data, no peer proof, and root replacement. Test actual
 JVM/Babashka peers and forced publication on disposable files. Bound native
 storage metadata to a shared process/read deadline and a fixed output limit.
 
-The prepared composition with the peer's I/O-cleanup fix passes 69 tests /
-322 assertions in each Java 21 product, source Babashka and a fresh package.
-The exact project integration alias passes 23 tests / 80 assertions. The same
+The prepared descriptor-helper composition passes 77 tests /
+357 assertions in each Java 21 product, source Babashka and a fresh package.
+The exact project integration alias passes 24 tests / 83 assertions. The same
 native packet is wired into the hosted Darwin gate. Local positive checks
 qualify and resolve a disposable APFS root, attach a protected child and release
 the owned handle, with four successful assertions in each runtime mode.
 These are runtime/storage-contract checks, not power-loss certification or
 proof that an unsupported hosted VM qualifies as persistent authority storage.
 
-Six lifetime fault controls produce 2 / 2 / 1 / 1 / 1 / 2 expected failures and
-zero errors on Java 21 and Babashka. They cover before-pin identity binding,
+Seven lifetime fault controls produce 2 / 2 / 2 / 1 / 1 / 1 / 2 expected failures
+and zero errors on Java 21 and Babashka. They cover before-pin identity binding,
+actual descriptor identity binding,
 failed-proof resource transfer, late pin closure, closed-before-I/O refusal,
 current identity revalidation and native release. Qualification tests use real native
 directory descriptors; their fixture independently releases every acquired pin,
@@ -99,6 +101,8 @@ The ACL-query replacement regressions reproduce three failures and zero errors
 before the fix and pass 2 tests / 5 assertions afterward. Disabling the post-query
 identity check reproduces those failures on Java 21 and Babashka.
 Nine exact qualification namespace examples pass in both runtimes.
+The real native-descriptor ABA regression produces two failures and zero errors
+before the binding guard, then passes with refusal and native lease release.
 
 Merged PR #2563 supplies the shared resource-transfer failure-priority fix;
 the composed packet retains its fatal/interruption and cleanup-provenance
@@ -115,8 +119,11 @@ with merged foundations #2562 and #2563. This branch is composed with main;
 the peer squash has the exact same tree as its locally validated input.
 Every current-head CI and review gate still applies to this PR. Its explicit
 lock-limit contract replaces the old timing constants; no compatibility arity
-or implicit bounds remain. New shared numeric schemas keep count bounds
-distinct from time units without duplicating their native integer constraint.
+or implicit bounds remain. Pin acquisition and shutdown reuse the existing
+milliseconds schema. The obsolete entry-enumeration limit and its orphaned
+count schema are removed. System Perl with its core Fcntl module is required
+for qualified pins; unsupported hosts fail closed. The local #2566 composition
+must merge as a prerequisite before this branch is published and reviewed again.
 
 ## Related issues/PRs
 

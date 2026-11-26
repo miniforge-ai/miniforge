@@ -3,14 +3,13 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.qualification-spec
   "Trusted host pin and handshake bounds; no implicit acquisition or cleanup budget."
-  (:require [ai.miniforge.file-durability.limits-spec :as bounds]
-            [ai.miniforge.file-durability.lock-spec :as lock]))
+  (:require [ai.miniforge.file-durability.lock-spec :as lock]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} PinLimits
   [:map {:closed true}
-   [:pin/entry-limit bounds/PositiveInteger]
+   [:pin/exit-timeout-ms lock/Milliseconds]
    [:pin/timeout-ms lock/Milliseconds]])
 
 ;------------------------------------------------------------------------------ Layer 1

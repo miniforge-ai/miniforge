@@ -6,7 +6,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.file-durability.boundary.local-store :as store]
             [ai.miniforge.file-durability.boundary.directory-lease :as lease]
-            [ai.miniforge.file-durability.boundary.directory-pin :as pin]
+            [ai.miniforge.file-durability.boundary.native-directory-pin :as pin]
             [ai.miniforge.file-durability.boundary.lock-probe :as locks]
             [ai.miniforge.file-durability.boundary.publication-probe :as publication]
             [ai.miniforge.file-durability.boundary.root-identity :as identity]
@@ -25,13 +25,14 @@
 
 (def ^{:stratum 0} limits
   "Finite fixture budgets, supplied through the same required host configuration."
-  {:qualification/pin-limits {:pin/entry-limit 256 :pin/timeout-ms 3000}
+  {:qualification/pin-limits {:pin/exit-timeout-ms (:lock/exit-timeout-ms peer-runtime/limits)
+                             :pin/timeout-ms 3000}
    :qualification/lock-limits peer-runtime/limits})
 
 (def ^{:stratum 0 :private true} native-release! lease/release!)
 
-(defn- ^{:stratum 0} record-pin! [open! issued root limit until]
-  (let [held (open! root limit until)]
+(defn- ^{:stratum 0} record-pin! [open! issued root until shutdown-ms]
+  (let [held (open! root until shutdown-ms)]
     (when (satisfies? lease/DirectoryLease held) (swap! issued conj held))
     held))
 

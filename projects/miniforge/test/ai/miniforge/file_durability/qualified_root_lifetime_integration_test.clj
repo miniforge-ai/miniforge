@@ -4,7 +4,7 @@
 (ns ai.miniforge.file-durability.qualified-root-lifetime-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.file-durability.boundary.directory-lease :as lease]
-            [ai.miniforge.file-durability.boundary.directory-pin :as pin]
+            [ai.miniforge.file-durability.boundary.native-directory-pin :as pin]
             [ai.miniforge.file-durability.boundary :as boundary]
             [ai.miniforge.file-durability.boundary.local-store :as store]
             [ai.miniforge.file-durability.boundary.publication-probe :as publication]
@@ -64,8 +64,8 @@
 (defn- ^{:stratum 0} verify-invalid-limits! [root]
   (with-redefs [pin/open! race/reject-io!]
     (doseq [limits [nil {}
-                    (update fixtures/limits :qualification/pin-limits dissoc :pin/entry-limit)
-                    (assoc-in fixtures/limits [:qualification/pin-limits :pin/entry-limit] 0)
+                    (update fixtures/limits :qualification/pin-limits dissoc :pin/exit-timeout-ms)
+                    (assoc-in fixtures/limits [:qualification/pin-limits :pin/exit-timeout-ms] 0)
                     (assoc-in fixtures/limits [:qualification/pin-limits :pin/timeout-ms] (inc Integer/MAX_VALUE))
                     (assoc-in fixtures/limits [:qualification/pin-limits :pin/timeout-ms] Double/NaN)
                     (dissoc fixtures/limits :qualification/lock-limits)
@@ -81,6 +81,18 @@
              (:anomaly/type (durability/qualify-local-root! root other (fixtures/peer root) fixtures/limits)))))
     (is (empty? (fs/list-dir root)))))
 
+(defn- ^{:stratum 0} verify-aba-pin-refusal! [parent]
+  (let [root (fs/file parent "root")
+        original (fs/path parent "original")
+        alternate (fs/path parent "alternate")
+        held (volatile! nil)
+        swapped (partial race/swap-around-open! original alternate pin/open!)]
+    (with-redefs [pin/open! swapped]
+      (let [result (race/with-pin! held #(fixtures/qualify! root))]
+        (is (anomaly/anomaly? result))
+        (is (satisfies? lease/DescriptorIdentity @held))
+        (is (false? (lease/live? @held)))))))
+
 (defn- ^{:stratum 0} verify-unsupported-store-before-pin! [root]
   (let [refused (boundary/unqualified-store root fixtures/profile)]
     (with-redefs [store/observe (constantly refused)
@@ -94,6 +106,9 @@
 
 (deftest ^{:stratum 1 :integration true} test-issued-handle-pins-an-unlinked-inode-until-explicit-release
   (support/with-root verify-handle-owns-unlinked-inode!))
+
+(deftest ^{:stratum 1 :integration true} test-a-b-a-path-swap-cannot-advertise-a-different-held-directory
+  (support/with-root verify-aba-pin-refusal!))
 
 (deftest ^{:stratum 1 :integration true} test-released-handle-cannot-resolve-even-if-identity-values-are-reused
   (support/with-root verify-closed-handle-cannot-reuse-advertised-identity!))
@@ -113,10 +128,10 @@
 (deftest ^{:stratum 1 :integration true} test-invalid-or-missing-host-bounds-refuse-before-acquiring-a-pin
   (support/with-root verify-invalid-limits!))
 
-(deftest ^{:stratum 1 :integration true} test-known-profile-for-the-wrong-os-refuses-before-witness-creation
+(deftest ^{:stratum 1 :integration true} test-known-profile-for-the-wrong-os-refuses-before-pin-acquisition
   (support/with-root verify-wrong-os-before-pin!))
 
-(deftest ^{:stratum 1 :integration true} test-unsupported-store-refuses-before-any-pin-witness
+(deftest ^{:stratum 1 :integration true} test-unsupported-store-refuses-before-any-pin-acquisition
   (support/with-root verify-unsupported-store-before-pin!))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.qualified-root-lifetime-integration-test))
