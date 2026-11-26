@@ -24,10 +24,12 @@
     :unsupported))
 
 (def ^{:stratum 0} limits
-  "Finite fixture budgets, supplied through the same required host configuration."
-  {:qualification/pin-limits {:pin/exit-timeout-ms (:lock/exit-timeout-ms peer-runtime/limits)
-                             :pin/timeout-ms 3000}
-   :qualification/lock-limits peer-runtime/limits})
+  "Three seconds admit cold pin/ACL setup; cleanup shares the peer fixture's exit budget."
+  (let [pin-acquisition-timeout-ms 3000
+        pin-shutdown-timeout-ms (:lock/exit-timeout-ms peer-runtime/limits)]
+    {:qualification/pin-limits {:pin/exit-timeout-ms pin-shutdown-timeout-ms
+                               :pin/timeout-ms pin-acquisition-timeout-ms}
+     :qualification/lock-limits peer-runtime/limits}))
 
 (def ^{:stratum 0 :private true} native-release! lease/release!)
 

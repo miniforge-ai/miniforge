@@ -100,7 +100,7 @@ same 13 expected failures and zero errors on Java 21 and Babashka.
 The ACL-query replacement regressions reproduce three failures and zero errors
 before the fix and pass 2 tests / 5 assertions afterward. Disabling the post-query
 identity check reproduces those failures on Java 21 and Babashka.
-Nine exact qualification namespace examples pass in both runtimes.
+Eleven exact qualification namespace examples pass in both runtimes.
 The real native-descriptor ABA regression produces two failures and zero errors
 before the binding guard, then passes with refusal and native lease release.
 

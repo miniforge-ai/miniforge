@@ -18,3 +18,5 @@
   [:map {:closed true}
    [:qualification/pin-limits PinLimits]
    [:qualification/lock-limits lock/Limits]])
+
+(comment PinLimits)
