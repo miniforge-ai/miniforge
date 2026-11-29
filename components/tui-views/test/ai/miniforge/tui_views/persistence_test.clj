@@ -361,11 +361,15 @@
         ;; A non-empty directory at the destination makes the move fail.
         (.mkdirs (io/file arch (str wf-id ".edn") "child"))
         (spit (io/file dir (str wf-id ".edn")) "{}")
+        (persistence/write-index! {wf-id {:id wf-id}} {:dir (str dir)})
         (let [result (persistence/archive-workflows! [wf-id] {:dir (str dir)})]
           (is (= 0 (:archived result)))
           (is (= 1 (count (:errors result))))
-          (is (.exists (io/file dir (str wf-id ".edn")))))
+          (is (.exists (io/file dir (str wf-id ".edn"))))
+          (is (= {wf-id {:id wf-id}} (persistence/read-index {:dir (str dir)}))
+              "the index entry is kept when the move fails"))
         (finally
+          (.delete (io/file dir "index.edn"))
           (.delete (io/file arch (str wf-id ".edn") "child"))
           (.delete (io/file arch (str wf-id ".edn")))
           (.delete arch)
