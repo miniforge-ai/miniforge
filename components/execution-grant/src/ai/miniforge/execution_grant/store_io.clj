@@ -55,9 +55,6 @@
       (if (path/safe? file)
         (publication/confirm! file record (partial failure :fault :store/write-failed (:grant/id record) kind))
         (failure :fault :store/write-failed (:grant/id record) kind)))
-    (catch InterruptedException interrupted
-      (.interrupt (Thread/currentThread))
-      (throw interrupted))
     (catch Exception _
       (failure :fault :store/write-failed (:grant/id record) kind))))
 

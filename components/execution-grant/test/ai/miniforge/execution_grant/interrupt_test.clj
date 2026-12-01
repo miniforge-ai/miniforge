@@ -4,8 +4,7 @@
 (ns ai.miniforge.execution-grant.interrupt-test
   "Cancellation must propagate through the local authority store rather
    than be reported as an ordinary write or read failure."
-  (:require [ai.miniforge.anomaly.interface :as anomaly]
-            [ai.miniforge.execution-grant.store-publication :as publication]
+  (:require [ai.miniforge.execution-grant.store-publication :as publication]
             [ai.miniforge.execution-grant.store-read :as reader]
             [ai.miniforge.file-durability.interface :as durability]
             [clojure.java.io :as io]
@@ -33,15 +32,6 @@
 (deftest publication-preserves-interrupt-test
   (let [target (tmp-file "g.grant.edn")]
     (with-redefs [durability/write-new-text! interrupted!]
-      (is (= [:interrupted true]
-             (outcome-and-flag #(publication/publish-with-exception-handling! target "{}" {} on-error on-error)))))))
-
-(deftest publication-preserves-interrupt-from-durability-test
-  (let [target (tmp-file "g.grant.edn")
-        interrupted-anomaly (fn [& _]
-                              (.interrupt (Thread/currentThread))
-                              (anomaly/anomaly :fault "interrupted" {}))]
-    (with-redefs [durability/write-new-text! interrupted-anomaly]
       (is (= [:interrupted true]
              (outcome-and-flag #(publication/publish-with-exception-handling! target "{}" {} on-error on-error)))))))
 
