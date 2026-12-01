@@ -24,12 +24,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} outcome-and-flag
+  "Run `f`, then read the interrupt flag before any assertion can touch it."
+  [f]
+  (let [outcome (try (f) :returned (catch InterruptedException _ :interrupted))]
+    [outcome (Thread/interrupted)]))
+
 (deftest publication-preserves-interrupt-test
   (let [target (tmp-file "g.grant.edn")]
     (with-redefs [durability/write-new-text! interrupted!]
-      (is (thrown? InterruptedException
-                   (publication/publish-with-exception-handling! target "{}" {} on-error on-error)))
-      (is (true? (Thread/interrupted)) "interrupt flag is restored for callers"))))
+      (is (= [:interrupted true]
+             (outcome-and-flag #(publication/publish-with-exception-handling! target "{}" {} on-error on-error)))))))
 
 (deftest publication-preserves-interrupt-from-durability-test
   (let [target (tmp-file "g.grant.edn")
@@ -37,16 +42,15 @@
                               (.interrupt (Thread/currentThread))
                               (anomaly/anomaly :fault "interrupted" {}))]
     (with-redefs [durability/write-new-text! interrupted-anomaly]
-      (is (thrown? InterruptedException
-                   (publication/publish-with-exception-handling! target "{}" {} on-error on-error)))
-      (is (true? (Thread/interrupted))))))
+      (is (= [:interrupted true]
+             (outcome-and-flag #(publication/publish-with-exception-handling! target "{}" {} on-error on-error)))))))
 
 (deftest read-preserves-interrupt-test
   (let [target (tmp-file "g.grant.edn")]
     (spit target "{}")
     (with-redefs [slurp interrupted!]
-      (is (thrown? InterruptedException (reader/read-record target (random-uuid) :any on-error)))
-      (is (true? (Thread/interrupted)) "interrupt flag is restored for callers"))))
+      (is (= [:interrupted true]
+             (outcome-and-flag #(reader/read-record target (random-uuid) :any on-error)))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.execution-grant.interrupt-test))
