@@ -149,7 +149,7 @@ class CollectionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             collect.write_json(root / "intake.json", {"round": 1, "visits": {"old/repo": 1}})
-            with patch.object(intake, "fetch", return_value=json.dumps({"items": [row]}).encode()):
+            with patch.object(intake, "fetch", return_value=json.dumps({"items": [row, dict(row, full_name="OLD/REPO")]}).encode()):
                 output = root / "output"
                 output.mkdir()
                 path = intake.shortlist(root, output)
