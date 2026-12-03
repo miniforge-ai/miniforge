@@ -10,6 +10,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import time
@@ -17,6 +18,12 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parent
 LIMIT = 2_000_000
+
+
+def require_sha(commit: str) -> str:
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise ValueError("Source revisions must be full lowercase 40-character commit SHAs")
+    return commit
 
 
 def write_json(path: Path, value: object) -> None:
@@ -98,6 +105,8 @@ def path_sample(paths: list[str]) -> list[str]:
 def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None = None) -> None:
     candidates = json.loads((selection or ROOT / "selection.json").read_text())
     pins = {row["repo"]: row for row in json.loads(pins_path.read_text())["sources"]} if pins_path else {}
+    for snapshot in pins.values():
+        require_sha(snapshot["commit"])
     inputs = []
     for candidate in candidates:
         repo = candidate["repo"]
@@ -105,6 +114,7 @@ def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None =
         entry = None
         if pin.is_file():
             entry = json.loads(pin.read_text())
+            require_sha(entry["commit"])
             if repo in pins and entry["commit"] != pins[repo]["commit"]:
                 raise ValueError(f"Use a fresh cache for the requested revision: {repo}")
         if repo not in pins or entry is None:
@@ -113,8 +123,8 @@ def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None =
                 raise ValueError(f"Candidate requires separate admission review: {repo}")
             repo = metadata["full_name"]
             head = quote(metadata["default_branch"], safe="")
-            commit = pins[repo]["commit"] if repo in pins else json.loads(
-                fetch(f"https://api.github.com/repos/{repo}/commits/{head}", cache, max_age=86400))["sha"]
+            commit = require_sha(pins[repo]["commit"] if repo in pins else json.loads(
+                fetch(f"https://api.github.com/repos/{repo}/commits/{head}", cache, max_age=86400))["sha"])
             if entry is not None and entry["commit"] != commit:
                 entry = None
         if entry is None:

@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from urllib.parse import quote
 
+from collect import require_sha
+
 
 def verify(cache: Path, proposals: Path, output: Path) -> None:
     inputs = json.loads((cache / "public-evidence.json").read_text())
@@ -22,6 +24,7 @@ def verify(cache: Path, proposals: Path, output: Path) -> None:
         if set(card) != required or card["id"] in ids:
             raise ValueError(f"Malformed or duplicate card: {card.get('id')}")
         ids.add(card["id"])
+        require_sha(card["commit"])
         entry = sources[card["repo"]]
         if card["commit"] != entry["commit"]:
             raise ValueError(f"Wrong source revision: {card['id']}")

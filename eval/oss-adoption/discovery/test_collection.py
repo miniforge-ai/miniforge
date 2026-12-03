@@ -16,6 +16,12 @@ from verify import verify
 
 
 class CollectionTest(unittest.TestCase):
+    def test_mutable_or_abbreviated_pins_are_rejected_before_requests(self):
+        for revision in ("main", "abc123", "v1.0", "a" * 39):
+            with self.assertRaisesRegex(ValueError, "commit SHAs"):
+                collect.require_sha(revision)
+        self.assertEqual("a" * 40, collect.require_sha("a" * 40))
+
     def test_revision_mismatch_is_rejected_before_a_source_request(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -43,11 +49,11 @@ class CollectionTest(unittest.TestCase):
             root = Path(directory)
             content = "def explicit_contract_with_long_unique_name():\r\n    pass\r\n"
             (root / "source.py").write_bytes(content.encode())
-            collect.write_json(root / "public-evidence.json", [{"repo": "test/repo", "commit": "abc", "license": "MIT",
+            collect.write_json(root / "public-evidence.json", [{"repo": "test/repo", "commit": "a" * 40, "license": "MIT",
                 "source_files": [{"path": "source.py", "local_path": str(root / "source.py"),
                                   "sha256": hashlib.sha256(content.encode()).hexdigest()}]}])
             card = {key: "test" for key in ("id", "repo", "commit", "title", "mechanism", "benefit")}
-            card.update(repo="test/repo", commit="abc", conditions=[], baggage=[], uncertainties=[],
+            card.update(repo="test/repo", commit="a" * 40, conditions=[], baggage=[], uncertainties=[],
                         evidence=[{"path": "source.py", "kind": "implementation", "claim": "source function",
                                    "anchor": content.rstrip()}])
             collect.write_json(root / "proposals.json", {"cards": [card]})
@@ -76,10 +82,10 @@ class CollectionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             collect.write_json(root / "selection.json", [{"repo": "test/repo"}])
-            collect.write_json(root / "test_repo.pin.json", {"repo": "test/repo", "commit": "abc",
+            collect.write_json(root / "test_repo.pin.json", {"repo": "test/repo", "commit": "a" * 40,
                 "license": "MIT", "description": "test", "paths": ["README.md"],
                 "readme_path": "README.md", "readme": "readme", "tree_truncated": False})
-            collect.write_json(root / "pins.json", {"sources": [{"repo": "test/repo", "commit": "abc"}]})
+            collect.write_json(root / "pins.json", {"sources": [{"repo": "test/repo", "commit": "a" * 40}]})
             with patch.object(collect, "fetch", side_effect=AssertionError("Unexpected request")):
                 collect.prepare(root, root / "pins.json", root / "selection.json")
 
@@ -89,11 +95,11 @@ class CollectionTest(unittest.TestCase):
             source = root / "source.py"
             content = "def explicit_contract_with_long_unique_name(): pass\n"
             source.write_text(content)
-            collect.write_json(root / "public-evidence.json", [{"repo": "test/repo", "commit": "abc",
+            collect.write_json(root / "public-evidence.json", [{"repo": "test/repo", "commit": "a" * 40,
                 "license": "MIT", "source_files": [{"path": "source.py", "local_path": str(source),
                 "sha256": hashlib.sha256(content.encode()).hexdigest()}]}])
             card = {key: "test" for key in ("id", "repo", "commit", "title", "mechanism", "benefit")}
-            card.update(repo="test/repo", commit="abc", conditions=[], baggage=[], uncertainties=[],
+            card.update(repo="test/repo", commit="a" * 40, conditions=[], baggage=[], uncertainties=[],
                         evidence=[{"path": "source.py", "kind": "implementation", "claim": "test",
                                    "anchor": "this fabricated behavior is absent"}])
             collect.write_json(root / "proposals.json", {"cards": [card]})
