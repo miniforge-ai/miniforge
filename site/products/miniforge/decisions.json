@@ -1,1 +1,7 @@
-{}
+{
+  "22c33b9a504f91aca92fb8da": {
+    "decision": "table",
+    "reason": "Release verification: temporary table choice; reopen immediately after persistence check.",
+    "at": "2026-12-03T21:14:11+00:00"
+  }
+}
