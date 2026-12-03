@@ -96,6 +96,10 @@ class ScoutTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unambiguous match"):
                 verify(root, proposals, output)
             self.assertFalse(output.exists())
+            valid = dict(card, id="supported", evidence=[dict(card["evidence"][0], anchor=content.strip())])
+            screened = scout.screen_anchors(root, [card, valid])
+            self.assertEqual([valid], screened["cards"])
+            self.assertEqual([card["id"]], [row["id"] for row in screened["rejections"]])
 
     def test_unchanged_revision_reuses_capture_but_rechecks_head(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(collect, "ROOT", Path(directory)):

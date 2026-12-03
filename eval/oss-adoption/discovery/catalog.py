@@ -82,9 +82,11 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
         write_json(site / "sources.json", {"sources": list(sources.values())})
         shutil.copyfile(batch / "next-intake.json", cache / "intake.json")
         shutil.copyfile(batch / "intake.json", site / "intake.json")
+        shutil.copyfile(batch / "rejections.json", site / "rejections.json")
         receipt = {"schema_version": 1, "completed_at": now, "model": model,
                    "new_model_requests": client.calls, "input_bytes": client.input_bytes,
                    "cards": len(catalog["cards"]), "assessed": len(candidates),
+                   "rejected_cards": len(read(batch / "rejections.json", {})["rejections"]),
                    "target_commit": packet.get("commit"), "citation_validation": "passed",
                    "run_url": os.environ.get("OSS_RUN_URL", "https://github.com/miniforge-ai/miniforge/actions"),
                    "scope": "Public OSS catalog and separate public Miniforge adapter; no local/private input"}
@@ -92,7 +94,7 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
         write_json(site / "receipt.json", receipt)
         archive = state / "history" / os.environ["OSS_DISCOVERY_RUN"]
         archive.mkdir(parents=True, exist_ok=True)
-        for name in ("catalog.json", "sources.json", "receipt.json"):
+        for name in ("catalog.json", "sources.json", "receipt.json", "rejections.json"):
             shutil.copyfile(site / name, archive / name)
         shutil.copyfile(site / "products/miniforge/assessment.json", archive / "miniforge-assessment.json")
     render(site, catalog, packet, receipt, decisions)

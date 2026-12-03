@@ -30,6 +30,7 @@ card revisions, separate product assessments, decisions, and run history. The
 worker executes trusted code from `main`. It never executes code from a source
 repository or the state branch. Completed results deploy through GitHub Pages.
 Failed runs retain checkpoints and leave the last completed site in place.
+Unsupported citation anchors reject their card; the published rejection log records why.
 The site shows its last completed refresh and links to workflow health.
 
 Generic cards are in `catalog.json`. Product judgments live separately in
