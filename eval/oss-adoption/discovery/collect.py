@@ -104,6 +104,8 @@ def path_sample(paths: list[str]) -> list[str]:
 
 def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None = None) -> None:
     candidates = json.loads((selection or ROOT / "selection.json").read_text())
+    if len(candidates) > 8 or len({row["repo"].lower() for row in candidates}) != len(candidates):
+        raise ValueError("One acquisition batch admits at most eight distinct repositories")
     pins = {row["repo"]: row for row in json.loads(pins_path.read_text())["sources"]} if pins_path else {}
     for snapshot in pins.values():
         require_sha(snapshot["commit"])
@@ -163,6 +165,8 @@ def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None =
 
 def inspect_selected(cache: Path, plan: Path) -> None:
     chosen = json.loads(plan.read_text())["repositories"]
+    if len(chosen) > 8 or len({row["repo"].lower() for row in chosen}) != len(chosen):
+        raise ValueError("Inspect each repository once per acquisition batch")
     inputs = json.loads((cache / "public-inputs.json").read_text())
     by_repo = {entry["repo"]: entry for entry in inputs}
     for selection in chosen:
@@ -199,6 +203,8 @@ if __name__ == "__main__":
     parser.add_argument("--pins", type=Path)
     parser.add_argument("--selection", type=Path)
     args = parser.parse_args()
+    if not os.environ.get("OSS_DISCOVERY_RUN"):
+        parser.error("Set OSS_DISCOVERY_RUN to one batch identifier shared by prepare and inspect")
     args.cache.mkdir(parents=True, exist_ok=True)
     with (args.cache / ".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
