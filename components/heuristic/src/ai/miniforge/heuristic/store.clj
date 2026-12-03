@@ -23,7 +23,9 @@
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import
+   (java.nio.file Files StandardCopyOption)))
 
 ;; ============================================================================
 ;; Store Protocol
@@ -93,6 +95,26 @@
       (str/replace "_" "/")
       (str/replace ".edn" "")))
 
+(defn write-atomically!
+  "Write content to file via a sibling temp file and a move, so a crash
+   mid-write never leaves a truncated .edn that get-value cannot parse.
+   The temp file does not end in .edn, so list-keys never reports it."
+  [^java.io.File file content]
+  (let [tmp (java.io.File/createTempFile "heuristic-" ".tmp" (.getParentFile file))]
+    (try
+      (spit tmp content :encoding "UTF-8")
+      (try
+        (Files/move (.toPath tmp) (.toPath file)
+                    (into-array StandardCopyOption
+                                [StandardCopyOption/ATOMIC_MOVE
+                                 StandardCopyOption/REPLACE_EXISTING]))
+        (catch java.nio.file.AtomicMoveNotSupportedException _
+          (Files/move (.toPath tmp) (.toPath file)
+                      (into-array StandardCopyOption
+                                  [StandardCopyOption/REPLACE_EXISTING]))))
+      (finally
+        (Files/deleteIfExists (.toPath tmp))))))
+
 (defrecord LocalFileStore [base-path]
   HeuristicStore
   (get-value [_ key]
@@ -103,7 +125,7 @@
   (put-value [_ key value]
     (ensure-directory base-path)
     (let [file (io/file base-path (str (key->filename key) ".edn"))]
-      (spit file (pr-str value))
+      (write-atomically! file (pr-str value))
       true))
 
   (list-keys [_]
