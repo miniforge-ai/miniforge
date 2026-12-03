@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import base64
 import contextlib
 import io
 import json
@@ -20,6 +21,28 @@ from verify import verify
 
 
 class CollectionTest(unittest.TestCase):
+    def test_missing_source_is_deferred_without_pausing_other_repositories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            missing, available = "https://api.github.com/repos/missing/repo", "https://api.github.com/repos/available/repo"
+            (root / hashlib.sha256(missing.encode()).hexdigest()).write_bytes(b"stale metadata")
+            (root / "requests.jsonl").write_text(json.dumps({"url": missing, "at": 1, "bytes": 14, "run": "prior"}) + "\n")
+            def download(command, **kwargs):
+                headers = Path(command[command.index("--dump-header") + 1])
+                output = Path(command[command.index("--output") + 1])
+                absent = command[-1] == missing
+                headers.write_text("HTTP/2 404\r\n" if absent else "HTTP/2 200\r\n")
+                if not absent:
+                    output.write_bytes(b"ok")
+                return type("Response", (), {"returncode": 22 if absent else 0, "stderr": "not found"})()
+            with patch.object(collect.subprocess, "run", side_effect=download) as request, patch.object(collect.time, "sleep"):
+                for _ in range(2):
+                    with self.assertRaises(collect.SourceUnavailable):
+                        collect.fetch(missing, root, max_age=86400)
+                self.assertEqual(b"ok", collect.fetch(available, root))
+                self.assertEqual(2, request.call_count)
+            self.assertFalse((root / "deferred-until.json").exists())
+
     def test_collection_cli_requires_a_shared_batch_identifier_before_requests(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True), \
              patch.object(sys, "argv", ["collect.py", "prepare", directory]), \
@@ -72,14 +95,19 @@ class CollectionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             revision = "a" * 40
-            collect.write_json(root / "selection.json", [{"repo": "Example/Repo"}])
+            collect.write_json(root / "selection.json", [{"repo": "missing/repo"}, {"repo": "Example/Repo"}])
             collect.write_json(root / "pins.json", {"sources": [{"repo": "Example/Repo", "commit": revision}]})
             metadata = {"full_name": "example/repo", "id": 1, "default_branch": "main",
                         "license": {"spdx_id": "MIT"}, "description": "example"}
             tree = {"tree": [{"path": p, "type": "blob"} for p in ("README.rst", "LICENSE", "NOTICE", "source.py")]}
             def request(url, *args, **kwargs):
+                if "missing/repo" in url:
+                    raise collect.SourceUnavailable(url)
                 if url.endswith("/repos/Example/Repo"):
                     return json.dumps(metadata).encode()
+                if "/license?ref=" in url:
+                    return json.dumps({"path": "LICENSE", "license": {"spdx_id": "Apache-2.0"},
+                                       "content": base64.b64encode(b"Apache License Version 2.0").decode()}).encode()
                 self.assertIn("/git/trees/" + revision, url)
                 return json.dumps(tree).encode()
             def source(repo, commit, path, cache):
@@ -93,6 +121,8 @@ class CollectionTest(unittest.TestCase):
             self.assertEqual(("Example/Repo", revision), (entry["repo"], entry["commit"]))
             pin = json.loads((root / "Example_Repo.pin.json").read_text())
             self.assertEqual("README.rst", pin["readme_path"])
+            self.assertEqual("Apache-2.0", pin["license"])
+            self.assertIn(revision, pin["license_detection_url"])
             self.assertEqual("example implementation source text", pin["attribution_notice"])
 
     def test_mutable_or_abbreviated_pins_are_rejected_before_requests(self):

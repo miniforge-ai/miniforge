@@ -151,6 +151,7 @@ def write_sources(cache: Path, output: Path) -> None:
         sources[-1]["files"] = [{"path": file["path"], "sha256": file["sha256"]}
                                  for file in entry.get("source_files", [])]
         sources[-1]["attribution_notice"] = pin.get("attribution_notice", "")
+        sources[-1]["license_detection_url"] = pin.get("license_detection_url")
     write_json(output / "sources.json", {"sources": sources})
 
 
