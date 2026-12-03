@@ -81,7 +81,7 @@ class ScoutTest(unittest.TestCase):
                    "description": "test", "paths": ["README.md", "source.py"], "tree_truncated": False,
                    "readme_path": "README.md", "readme": "Test implementation"}
             collect.write_json(cache / "test_repo.pin.json", pin)
-            metadata = {"full_name": "test/repo", "default_branch": "main"}
+            metadata = {"full_name": "test/repo", "default_branch": "main", "license": {"spdx_id": "MIT"}}
             with patch.object(collect, "fetch", side_effect=[json.dumps(metadata).encode(), b'{"sha":"abc"}']) as fetch:
                 collect.prepare(cache)
                 self.assertEqual(2, fetch.call_count)

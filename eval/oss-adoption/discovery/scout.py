@@ -82,7 +82,7 @@ class Model:
         request = Request(ENDPOINT, data=body,
                           headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
         try:
-            with urlopen(request, timeout=180) as response:
+            with urlopen(request, timeout=300) as response:
                 raw = response.read(2_000_001)
         except HTTPError as error:
             raise RuntimeError(f"Model request returned HTTP {error.code}; no automatic retry") from None

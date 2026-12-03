@@ -1,0 +1,71 @@
+# OSS improvement catalog
+
+The worker discovers public OSS ideas, checks their source citations, and ranks
+useful changes against a pinned public Miniforge snapshot. It publishes a
+searchable site with at most five suggestions for direct review.
+
+## Read and choose
+
+Open <https://miniforge-ai.github.io/miniforge/>. Each card explains the mechanism,
+conditions, baggage, source evidence, product fit, effort, and a proposed experiment.
+Search all cards or filter the review queue, deferred ideas, and recorded choices.
+
+To mark an idea for adoption or table it, copy its card key and open the
+[discovery workflow](https://github.com/miniforge-ai/miniforge/actions/workflows/oss-discovery.yml).
+Run the `decide` action with the key, choice, and a reason or revisit condition.
+Use `reopen` to return a choice to the assessment pool. These choices persist.
+Marking adoption records intent. It does not change product code.
+
+## Continuous operation
+
+The weekly job runs Tuesday at 09:23 UTC. A manual `refresh` uses the same loop.
+The first run inspects the eight validation sources. Later runs rotate up to two
+new sources from GitHub metadata searches with previously admitted sources.
+Search topics rotate across workflow engines, developer tools, ETL, and agents.
+The current intake admits public, active, non-fork MIT and Apache-2.0 repositories.
+License notices are retained. This is a bounded discovery funnel, not global coverage.
+
+`oss-catalog-state` stores source captures, visit times, completed model responses,
+card revisions, separate product assessments, decisions, and run history. The
+worker executes trusted code from `main`. It never executes code from a source
+repository or the state branch. Completed results deploy through GitHub Pages.
+Failed runs retain checkpoints and leave the last completed site in place.
+The site shows its last completed refresh and links to workflow health.
+
+Generic cards are in `catalog.json`. Product judgments live separately in
+`products/miniforge/assessment.json`. The first adapter admits only Miniforge's
+public GitHub snapshot. It never reads a local checkout or private repository.
+A private-product adapter must have private execution and output storage.
+
+## Configuration
+
+| Name | Setting |
+|---|---|
+| `OSS_DISCOVERY_OPENROUTER_API_KEY` or `OPENROUTER_API_KEY` | Actions secret available to this repository |
+| `OSS_DISCOVERY_MODEL` | Actions variable, defaults to `openai/gpt-6.1-terra` |
+| `OSS_DISCOVERY_ENABLED` | Actions variable set to `true` for scheduled refresh |
+
+Organization settings work when their access policy includes this public repo.
+Use a dedicated OpenRouter key with a credit cap. Request limits are not a
+provider-enforced dollar cap. At most 20 new model calls, 1.5 MB of request input,
+and 16,000 output tokens per call are allowed per refresh. Source requests are
+serial, spaced by a second, with a 100-request and 32 MB response budget.
+Metadata checks are reused for 24 hours. Pinned captures and model outputs are
+reused when their inputs match.
+
+An interrupted model call leaves a `.pending` receipt and blocks the identical
+request. Investigate that receipt before permitting a retry. Persisting the state
+at job end cannot guarantee exactly-once billing after abrupt runner loss.
+Completed cards are hypotheses from bounded static inspection. Citation checks
+prove anchor integrity. They do not prove benefit, global novelty, or complete
+knowledge of the target. Product review inspects at most six files and reassesses
+at most 16 recent, undecided cards per run. Older cards remain in the catalog.
+
+## Validation
+
+```bash
+python3 -m unittest discover -s eval/oss-adoption/discovery -p 'test_*.py'
+```
+
+The tests cover model requests, checkpoint reuse, source and product citations,
+review limits, persistent choices, and escaping untrusted content in the site.
