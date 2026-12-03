@@ -14,6 +14,27 @@ def card(identifier: str = "first", repo: str = "owner/repo") -> dict:
 
 
 class RegistryTest(unittest.TestCase):
+    def test_refresh_preserves_other_sources_and_first_observation(self):
+        initial = merge_catalog({}, {"cards": [card(), card("other", "another/repo")]}, "first")
+        revised = dict(card(), commit="b" * 40)
+        result = merge_catalog(initial, {"cards": [revised]}, "second")
+        self.assertEqual(2, len(result["cards"]))
+        self.assertEqual("first", result["cards"][0]["first_seen"])
+        self.assertEqual("b" * 40, result["cards"][0]["commit"])
+        self.assertNotIn("assessments", result)
+
+    def test_decision_boundary_preserves_other_choices_and_rejects_invalid_input(self):
+        cards = merge_catalog({}, {"cards": [card(), card("other")]}, "first")["cards"]
+        key, other = [row["key"] for row in cards]
+        choices = decide(cards, {}, other, "table", "Wait for partitions", "now")
+        adopted = decide(cards, choices, key, "adopt", "Ready for an experiment", "now")
+        self.assertEqual(2, len(adopted))
+        self.assertEqual(choices, decide(cards, adopted, key, "reopen", "Reconsider", "later"))
+        with self.assertRaises(ValueError):
+            decide(cards, choices, "invented", "adopt", "reason", "now")
+        with self.assertRaises(ValueError):
+            decide(cards, choices, key, "table", "", "now")
+
     def test_identity_alias_survives_source_revision_and_model_id_changes(self):
         first = merge_catalog({}, {"cards": [card()]}, "first")
         key = first["cards"][0]["key"]
