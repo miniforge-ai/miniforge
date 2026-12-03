@@ -35,14 +35,18 @@ def write_json(path: Path, value: object) -> None:
 def fetch(url: str, cache: Path, limit: int = LIMIT, max_age: int | None = None) -> bytes:
     key = hashlib.sha256(url.encode()).hexdigest()
     saved = cache / key
-    if saved.is_file() and (max_age is None or time.time() - saved.stat().st_mtime < max_age):
+    if saved.is_file() and max_age is None:
+        return saved.read_bytes()
+    log_path = cache / "requests.jsonl"
+    requests = [json.loads(line) for line in log_path.read_text().splitlines()] if log_path.exists() else []
+    checked_at = max((row.get("at", 0) for row in requests if row.get("url") == url), default=0)
+    # Filesystem mtimes are reset by Git checkout; the visit ledger survives transport.
+    if saved.is_file() and max_age is not None and time.time() - checked_at < max_age:
         return saved.read_bytes()
     pause = cache / "deferred-until.json"
     if pause.is_file() and time.time() < json.loads(pause.read_text())["until"]:
         raise RuntimeError("Source host is paused after a failed request; see deferred-until.json")
     run = os.environ.setdefault("OSS_DISCOVERY_RUN", os.urandom(8).hex())
-    log_path = cache / "requests.jsonl"
-    requests = [json.loads(line) for line in log_path.read_text().splitlines()] if log_path.exists() else []
     current = [row for row in requests if row.get("run") == run]
     if len(current) >= 100 or sum(row["bytes"] for row in current) + limit > 32_000_000:
         raise RuntimeError("Source request or byte budget exhausted")
@@ -90,7 +94,7 @@ def path_sample(paths: list[str]) -> list[str]:
                 and not any(part in path.split("/") for part in ("vendor", "node_modules", "generated", ".git", "dist"))]
     groups = {}
     for path in eligible:
-        group = path.split("/")[0]
+        group = "/".join(path.split("/")[:2])
         groups.setdefault(group, []).append(path)
     sample = []
     for index in range(200):
@@ -122,7 +126,11 @@ def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None =
         if repo not in pins or entry is None:
             metadata = json.loads(fetch(f"https://api.github.com/repos/{repo}", cache, max_age=86400))
             if metadata.get("private") or metadata.get("fork") or metadata.get("archived"):
-                raise ValueError(f"Candidate requires separate admission review: {repo}")
+                print("deferred", repo, "private, fork, or archived", flush=True)
+                continue
+            if (metadata.get("license") or {}).get("spdx_id") not in ("MIT", "Apache-2.0"):
+                print("deferred", repo, "license requires review", flush=True)
+                continue
             if metadata["full_name"].lower() != repo.lower():
                 raise ValueError(f"Repository moved; review admission before following it: {repo}")
             head = quote(metadata["default_branch"], safe="")
@@ -133,20 +141,27 @@ def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None =
         if entry is None:
             tree = json.loads(fetch(f"https://api.github.com/repos/{repo}/git/trees/{commit}?recursive=1", cache, 8_000_000))
             paths = [node["path"] for node in tree["tree"] if node["type"] == "blob"]
-            readme = next(p for p in paths if p.lower() == "readme.md")
-            license_path = next(p for p in paths if p.lower() in ("license", "license.md", "license.txt"))
+            readme = next((p for p in paths if p.lower() in ("readme.md", "readme.rst", "readme.txt", "readme")), None)
+            license_path = next((p for p in paths if p.lower() in ("license", "license.md", "license.txt")), None)
+            if not readme or not license_path:
+                print("deferred", repo, "no root README or license notice", flush=True)
+                continue
             notice = raw(repo, commit, license_path, cache)
             spdx = (metadata.get("license") or {}).get("spdx_id")
             if spdx not in ("MIT", "Apache-2.0"):
                 raise ValueError(f"Pilot has no approved retention basis: {repo} {spdx}")
             expected = "Permission is hereby granted" if spdx == "MIT" else "Apache License"
             if expected not in notice:
-                raise ValueError(f"License notice needs review: {repo}")
+                print("deferred", repo, "license notice needs review", flush=True)
+                continue
             entry = {"repo": repo, "id": metadata["id"], "commit": commit, "license": spdx,
                      "license_path": license_path, "license_notice": notice,
                      "description": metadata["description"], "paths": paths,
                      "tree_truncated": tree.get("truncated", False), "readme_path": readme,
                      "readme": raw(repo, commit, readme, cache)}
+            notice_path = next((p for p in paths if p.lower() in ("notice", "notice.md", "notice.txt")), None)
+            if notice_path:
+                entry["attribution_notice"] = raw(repo, commit, notice_path, cache)
             write_json(pin, entry)
         pointer = entry["readme"].strip()
         if pointer in entry["paths"] and pointer.endswith(".md"):
