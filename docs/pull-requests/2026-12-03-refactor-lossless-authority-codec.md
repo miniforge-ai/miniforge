@@ -14,7 +14,9 @@ Printer settings and invalid UTF-16 must not corrupt authority records.
 ## Layer and dependencies
 
 Pure serialization foundation, branched from main after #2567.
-No storage qualification dependency or new public component API.
+No storage qualification dependency or new component-interface API.
+The codec vars are namespace-public for execution-grant sibling consumers only.
+Other components must continue to use execution-grant.interface, not store-codec.
 The concrete next consumer is #2530's run-publication boundary.
 Its real-handle integration tests remain in that PR.
 
@@ -39,7 +41,7 @@ Check EDN replay, Date normalization, missing/nil fields, hostile printer
 bindings, valid Unicode, and malformed surrogate refusal.
 Run affected project compositions and stock/packaged Babashka serially.
 
-Five codec tests / 14 assertions pass in Core, Miniforge, source Babashka,
+Five codec tests / 16 assertions pass in Core, Miniforge, source Babashka,
 and a fresh packaged CLI. Existing SQL temporal regressions pass two tests /
 nine assertions in each JVM product. That suite requires java.sql.Time,
 which stock Babashka does not expose.
@@ -58,5 +60,5 @@ Consumer #2530; independent of #2555's storage qualification review.
 ## Checklist
 
 - [x] Cross-runtime codec tests and examples.
-- [ ] Actual post-hook owner standards and adversarial review.
+- [x] Actual post-hook owner standards and adversarial review.
 - [ ] Signed bounded commits; current-head CI, automatic and full review.

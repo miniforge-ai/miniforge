@@ -2,7 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.execution-grant.store-codec
-  "Durable record timestamps and lossless EDN/UTF-8 encoding."
+  "Internal execution-grant serialization shared by sibling namespaces.
+   Public vars here are not component API; consumers outside this component use interface."
   (:require [ai.miniforge.execution-grant.temporal :as temporal])
   (:import [java.nio CharBuffer]
            [java.nio.charset CodingErrorAction StandardCharsets]

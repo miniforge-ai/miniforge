@@ -52,10 +52,13 @@
     (is (= canonical encoded))
     (is (= wire (edn/read-string encoded)))))
 
-(deftest ^{:stratum 1} test-wire-key-format-does-not-depend-on-namespace-printing
-  (binding [*print-namespace-maps* true]
-    (let [encoded (-> (issued-record) codec/->wire codec/wire-text)]
-      (is (.contains ^String encoded ":grant/id")))))
+(deftest ^{:stratum 1} test-namespace-map-printing-cannot-change-wire-keys
+  (let [wire (codec/->wire (issued-record))
+        canonical (binding [*print-namespace-maps* false] (codec/wire-text wire))]
+    (binding [*print-namespace-maps* true]
+      (is (not= canonical (pr-str wire)))
+      (is (= canonical (codec/wire-text wire))))
+    (is (.contains ^String canonical ":grant/id"))))
 
 (deftest ^{:stratum 1} test-utf8-preserves-unicode-and-refuses-malformed-surrogates
   (is (= unicode-text (String. (codec/strict-utf8 unicode-text) StandardCharsets/UTF_8)))
