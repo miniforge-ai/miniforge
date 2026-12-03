@@ -5,12 +5,12 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
-import html
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -64,12 +64,15 @@ class Model:
         key = hashlib.sha256(ENDPOINT.encode() + b"\n" + body).hexdigest()
         saved = self.cache / (key + ".json")
         pending = self.cache / (key + ".pending")
+        rejected = self.cache / (key + ".rejected.json")
         if saved.exists():
             result = json.loads(saved.read_text())["result"]
             validate(result, schema)
             return result
         if pending.exists():
             raise RuntimeError("An earlier model request has an uncertain outcome; inspect its pending receipt before retrying")
+        if rejected.exists() and time.time() < json.loads(rejected.read_text()).get("retry_after", 0):
+            raise RuntimeError("Model request is paused after a rate-limit rejection")
         if self.calls >= 20 or self.input_bytes + len(body) > 1_500_000:
             raise RuntimeError("Model call or input-byte budget exhausted")
         token = os.environ.get("OPENROUTER_API_KEY")
@@ -82,13 +85,24 @@ class Model:
         request = Request(ENDPOINT, data=body,
                           headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"})
         try:
-            with urlopen(request, timeout=180) as response:
+            with urlopen(request, timeout=300) as response:
                 raw = response.read(2_000_001)
         except HTTPError as error:
-            raise RuntimeError(f"Model request returned HTTP {error.code}; no automatic retry") from None
+            # An explicit rejection is different from losing an in-flight response.
+            detail = error.read(2000).decode("utf-8", errors="replace").replace(token, "[redacted]") if error.fp else ""
+            if error.code in (400, 401, 402, 403, 404, 422, 429):
+                pause = error.headers.get("Retry-After", "3600") if error.code == 429 else "0"
+                delay = int(pause) if pause.isdigit() else 86400
+                write_json(rejected, {"http_status": error.code, "detail": detail,
+                                      "retry_after": time.time() + delay})
+                pending.unlink()
+            raise RuntimeError(f"Model request returned HTTP {error.code}; no retry in this run. {detail}") from None
         if len(raw) > 2_000_000:
             raise ValueError("Model response exceeds its byte budget")
         response = json.loads(raw)
+        write_json(pending, {"model": self.model, "request_sha256": key,
+                             "response_id": response.get("id"), "status": response.get("status"),
+                             "usage": response.get("usage")})
         if response.get("status") != "completed":
             raise RuntimeError("Model response did not complete; inspect the pending receipt")
         parts = [part for item in response.get("output", []) if item.get("type") == "message"
@@ -108,8 +122,26 @@ def collect(stage: str, cache: Path, *extra: str) -> None:
     subprocess.run([sys.executable, str(ROOT / "collect.py"), stage, str(cache), *extra], check=True)
 
 
-def publish(cache: Path, output: Path) -> None:
-    cards = json.loads((output / "catalog.json").read_text())["cards"]
+def screen_anchors(cache: Path, cards: list[dict]) -> dict:
+    sources = {entry["repo"]: entry for entry in json.loads((cache / "public-evidence.json").read_text())}
+    supported, rejected = [], []
+    for card in cards:
+        files = {file["path"]: file for file in sources[card["repo"]].get("source_files", [])}
+        invalid = []
+        for ref in card["evidence"]:
+            source = files.get(ref["path"])
+            content = Path(source["local_path"]).read_bytes().decode("utf-8") if source else ""
+            if not source or len(ref["anchor"]) < 20 or content.count(ref["anchor"]) != 1:
+                invalid.append(ref["path"])
+        if invalid:
+            rejected.append({"id": card["id"], "repo": card["repo"], "commit": card["commit"],
+                             "paths": invalid, "reason": "Citation needs a unique verbatim anchor of at least 20 characters"})
+        else:
+            supported.append(card)
+    return {"cards": supported, "rejections": rejected}
+
+
+def write_sources(cache: Path, output: Path) -> None:
     inputs = json.loads((cache / "public-evidence.json").read_text())
     sources = []
     for entry in inputs:
@@ -118,27 +150,8 @@ def publish(cache: Path, output: Path) -> None:
                         ("repo", "id", "commit", "license", "license_path", "license_notice")})
         sources[-1]["files"] = [{"path": file["path"], "sha256": file["sha256"]}
                                  for file in entry.get("source_files", [])]
+        sources[-1]["attribution_notice"] = pin.get("attribution_notice", "")
     write_json(output / "sources.json", {"sources": sources})
-    esc = html.escape
-    lines = ["# OSS catalog refresh", "", f"Validated {len(cards)} public mechanism cards from {len(sources)} repositories.",
-             "", "Product fit has not been assessed. Citation checks establish anchor integrity, not semantic truth.", ""]
-    fragments = []
-    for card in cards:
-        lines.extend([f"- {card['repo']}: {card['title']}"])
-        links = " ".join(f'<a href="{esc(ref["url"], quote=True)}">Source {i+1}</a>'
-                         for i, ref in enumerate(card["evidence"]))
-        caveats = "".join(f"<li>{esc(value)}</li>" for value in
-                          card["conditions"] + card["baggage"] + card["uncertainties"])
-        fragments.append(f'<article><h2>{esc(card["title"])}</h2><p>{esc(card["repo"])}</p>'
-                         f'<p>{esc(card["mechanism"])}</p><p>{esc(card["benefit"])}</p>'
-                         f'<h3>Conditions, baggage, and unknowns</h3><ul>{caveats}</ul>{links}</article>')
-    (output / "SUMMARY.md").write_text("\n".join(lines) + "\n")
-    (output / "index.html").write_text(
-        '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-        '<title>Public OSS catalog</title><style>body{max-width:60rem;margin:2rem auto;padding:0 1rem;'
-        'font:17px/1.55 system-ui}article{border-top:1px solid #aaa;margin-top:2rem}</style>'
-        '<h1>Public OSS catalog</h1><p>Product fit has not been assessed. Anchors are verified; '
-        'benefits remain hypotheses.</p>' + "".join(fragments) + '</html>')
 
 
 def run(cache: Path, output: Path, model: str, selection: Path | None = None,
@@ -158,6 +171,7 @@ def run(cache: Path, output: Path, model: str, selection: Path | None = None,
         if len(files) > 3 or len(set(files)) != len(files) or not set(files) <= set(pin["paths"]):
             raise ValueError("Model selected an invalid source path")
         plan.append({"repo": entry["repo"], **result})
+        print(f"Selected {entry['repo']}: {len(files)} source files", flush=True)
     write_json(output / "file-plan.json", {"repositories": plan})
     collect("inspect", cache, "--plan", str(output / "file-plan.json"))
     proposals = []
@@ -176,10 +190,15 @@ def run(cache: Path, output: Path, model: str, selection: Path | None = None,
         if any(card["repo"] != entry["repo"] or card["commit"] != entry["commit"] for card in result["cards"]):
             raise ValueError("Model changed the source identity")
         proposals.extend(result["cards"])
+        print(f"Extracted {entry['repo']}: {len(result['cards'])} proposed cards", flush=True)
     proposed = output / "proposed-cards.json"
     write_json(proposed, {"cards": proposals})
-    verify(cache, proposed, output / "catalog.json")
-    publish(cache, output)
+    screened = screen_anchors(cache, proposals)
+    supported = output / "supported-cards.json"
+    write_json(supported, {"cards": screened["cards"]})
+    write_json(output / "rejections.json", {"rejections": screened["rejections"]})
+    verify(cache, supported, output / "catalog.json")
+    write_sources(cache, output)
     print(f"Public catalog ready; {client.calls} new model requests. No product assessment was run.")
 
 

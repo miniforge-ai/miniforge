@@ -46,8 +46,17 @@ class ScoutTest(unittest.TestCase):
             with patch.object(scout, "urlopen", side_effect=HTTPError("test", 429, "limited", {}, None)) as request:
                 with self.assertRaisesRegex(RuntimeError, "HTTP 429"):
                     scout.Model(cache, "test-model").ask("different request", {}, scout.PLAN)
-                with self.assertRaisesRegex(RuntimeError, "uncertain outcome"):
+                with self.assertRaisesRegex(RuntimeError, "paused"):
                     scout.Model(cache, "test-model").ask("different request", {}, scout.PLAN)
+                self.assertEqual(1, request.call_count)
+
+    def test_lost_model_response_blocks_automatic_resubmission(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-only"}):
+            with patch.object(scout, "urlopen", side_effect=TimeoutError("lost response")) as request:
+                with self.assertRaises(TimeoutError):
+                    scout.Model(Path(directory), "test/model").ask("select", {}, scout.PLAN)
+                with self.assertRaisesRegex(RuntimeError, "uncertain outcome"):
+                    scout.Model(Path(directory), "test/model").ask("select", {}, scout.PLAN)
                 self.assertEqual(1, request.call_count)
 
     def test_fabricated_citation_prevents_catalog_publication(self):
@@ -69,6 +78,10 @@ class ScoutTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unambiguous match"):
                 verify(root, proposals, output)
             self.assertFalse(output.exists())
+            valid = dict(card, id="supported", evidence=[dict(card["evidence"][0], anchor=content.strip())])
+            screened = scout.screen_anchors(root, [card, valid])
+            self.assertEqual([valid], screened["cards"])
+            self.assertEqual([card["id"]], [row["id"] for row in screened["rejections"]])
 
     def test_unchanged_revision_reuses_capture_but_rechecks_head(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(collect, "ROOT", Path(directory)):
@@ -81,7 +94,7 @@ class ScoutTest(unittest.TestCase):
                    "description": "test", "paths": ["README.md", "source.py"], "tree_truncated": False,
                    "readme_path": "README.md", "readme": "Test implementation"}
             collect.write_json(cache / "test_repo.pin.json", pin)
-            metadata = {"full_name": "test/repo", "default_branch": "main"}
+            metadata = {"full_name": "test/repo", "default_branch": "main", "license": {"spdx_id": "MIT"}}
             with patch.object(collect, "fetch", side_effect=[json.dumps(metadata).encode(), json.dumps({"sha": "a" * 40}).encode()]) as fetch:
                 collect.prepare(cache)
                 self.assertEqual(2, fetch.call_count)
@@ -98,18 +111,6 @@ class ScoutTest(unittest.TestCase):
             collect.write_json(root / "pins.json", {"sources": [{"repo": "test/repo", "commit": "a" * 40}]})
             with patch.object(collect, "fetch", side_effect=AssertionError("Unexpected network request")):
                 collect.prepare(root, root / "pins.json")
-
-    def test_output_html_escapes_upstream_text(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            collect.write_json(root / "public-evidence.json", [])
-            collect.write_json(root / "catalog.json", {"cards": [{"title": "<script>alert(1)</script>",
-                "repo": "test/repo", "mechanism": "<img src=x onerror=alert(1)>", "benefit": "test",
-                "conditions": [], "baggage": [], "uncertainties": [], "evidence": []}]})
-            scout.publish(root, root)
-            content = (root / "index.html").read_text()
-            self.assertNotIn("<script>", content)
-            self.assertIn("&lt;script&gt;", content)
 
 
 if __name__ == "__main__":
