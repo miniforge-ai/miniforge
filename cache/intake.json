@@ -1,0 +1,13 @@
+{
+  "round": 1,
+  "visits": {
+    "Aider-AI/aider": 1796324795.7546344,
+    "microsoft/magentic-ui": 1796324795.754635,
+    "stanfordnlp/dspy": 1796324795.754635,
+    "shepherd-agents/shepherd": 1796324795.7546353,
+    "pantsbuild/pants": 1796324795.7546353,
+    "dagster-io/dagster": 1796324795.7546353,
+    "josedab/agenttrace": 1796324795.7546356,
+    "riponcm/projectmem": 1796324795.7546356
+  }
+}

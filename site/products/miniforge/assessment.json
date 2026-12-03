@@ -1,0 +1,375 @@
+{
+  "target": "miniforge-ai/miniforge",
+  "commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+  "scope": "Public snapshot; six-file bounded static review",
+  "assessments": [
+    {
+      "id": "234c239ee17a9d2dbdf06b53",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "new_capability",
+      "mode": "adapt_idea",
+      "benefit": "May put more relevant definitions into a limited repository context.",
+      "rationale": "The target factory constructs file-level map entries and slices; the upstream implementation describes reference backfill. Adapt graph ranking into repo-map generation rather than importing Aider's Python stack, retaining the existing slice and token-budget contract.",
+      "effort": "large",
+      "experiment": "On representative repositories, compare the existing map with symbol-graph ranking using held-out relevant files, token budgets, and indexing time; test missing parsers and legitimate empty indexes.",
+      "uncertainties": "Only the supplied target factory and upstream excerpts were inspected. Ranking quality is unmeasured, symbol names can collide, and upstream rendering is truncated. Recommendation withheld: needs verified implementation evidence, an adoption action, and an experiment.",
+      "evidence": [
+        {
+          "path": "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+          "anchor": "[tree-sha entries text total-files shown-files truncated? token-estimate]",
+          "kind": "implementation",
+          "sha256": "0eac6237a3c7f8f9494253067ae8db8e9daea7dc6754c52645a8069e5a0d32c8",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/repo-index/src/ai/miniforge/repo_index/factory.clj#L63"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "897825f791b8dfc8b71fdc6c",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "new_capability",
+      "mode": "adapt_idea",
+      "benefit": "May make retry and escalation feedback more actionable by locating diagnostics in source context.",
+      "rationale": "The target formats loop errors and an artifact preview; the upstream implementation extracts filename and line references. Adapt diagnostic location and bounded context into error production or formatting before escalation, rather than importing the linter and its subprocess dependencies.",
+      "effort": "medium",
+      "experiment": "Feed representative lint diagnostics into the loop and compare location coverage and context size with current escalation output; test unmatched formats, missing files, and command failures without reporting them as clean.",
+      "uncertainties": "Only the supplied target and upstream excerpts were inspected. Diagnostic producers and repair effectiveness are unknown; parser availability and command safety need review. Recommendation withheld: needs verified implementation evidence, an adoption action, and an experiment.",
+      "evidence": [
+        {
+          "path": "components/loop/src/ai/miniforge/loop/escalation.clj",
+          "anchor": "(format-error-context errors iteration artifact)",
+          "kind": "implementation",
+          "sha256": "dcffc28a75a82b932a7ca75eac56383a3a28452b93796463d74f0c0e8402d96f",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/loop/src/ai/miniforge/loop/escalation.clj#L197"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "22c33b9a504f91aca92fb8da",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Partial-setup rollback could reduce leaked workspace mounts.",
+      "rationale": "The supplied target resolver fails closed for missing governed worktrees, but does not show mount provisioning. Establish a real mounting need and cleanup owner before adapting the pattern; upstream mounts are writable and network-enabled.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Inspection is limited to supplied files; target provisioning, session isolation, cancellation, and guaranteed rollback are unknown. Unsupported product citation was removed.",
+      "evidence": [
+        {
+          "path": "components/workspace/src/ai/miniforge/workspace/core.clj",
+          "anchor": "(anomaly/sub-anomaly :invalid-input\n                            :anomalies/workdir-unresolved",
+          "kind": "implementation",
+          "sha256": "eaca314bdee5d54e1805751229b49d7a487ee4f8a84c8e17fe1c59e8e365b598",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/workspace/src/ai/miniforge/workspace/core.clj#L81"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "7904a8396e418295458cc0c8a51000c5e14e73a9",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "58bac860822ec3b330f65683",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "A durable interactive-state checkpoint could support resumption.",
+      "rationale": "The target creates decision checkpoints for escalation, which are not shown to be durable browser state. The upstream checkpoint is browser-specific and best-effort, so a relevant interactive workflow and persistence requirements must first be established.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Only supplied files were inspected. Target persistence and upstream complete recovery behavior are unknown; checkpoint data may be sensitive and writes are not shown to be atomic. Unsupported product citation was removed.",
+      "evidence": [
+        {
+          "path": "components/loop/src/ai/miniforge/loop/escalation.clj",
+          "anchor": "(decision/create-loop-escalation-checkpoint loop-state (or opts {}))",
+          "kind": "implementation",
+          "sha256": "dcffc28a75a82b932a7ca75eac56383a3a28452b93796463d74f0c0e8402d96f",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/loop/src/ai/miniforge/loop/escalation.clj#L72"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "7904a8396e418295458cc0c8a51000c5e14e73a9",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "bac9fed77abff9e4ce4ef1bf",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "new_capability",
+      "mode": "adapt_idea",
+      "benefit": "Per-example evaluation results could make candidate comparisons easier to diagnose.",
+      "rationale": "The target comparator consumes metric distributions, while upstream implementation runs a program and metric per example. Adapt an evaluation runner feeding the comparator rather than adopting DSPy's executor; retain explicit execution errors separately from metric failures.",
+      "effort": "medium",
+      "experiment": "Run a fixed regression corpus through baseline and candidate, retain per-example outcomes, and verify comparator inputs and aggregate counts. Test empty datasets, exceptions, ordering, and side-effecting examples without automatic retries.",
+      "uncertainties": "Only supplied files were inspected; an existing runner elsewhere is possible. Upstream executor semantics are unavailable, and results must not replace the target's empty-sample needs-more-data behavior. Recommendation withheld: needs verified implementation evidence, an adoption action, and an experiment.",
+      "evidence": [
+        {
+          "path": "components/evaluation/src/ai/miniforge/evaluation/comparator.clj",
+          "anchor": "(defn compare-results\n  \"Compare baseline vs candidate metric distributions.",
+          "kind": "implementation",
+          "sha256": "ab3ce925027ef04d1052997ff293adfb82da2d31b141243bd421447f5fb6b6c5",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/evaluation/src/ai/miniforge/evaluation/comparator.clj#L63"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "e014d6766b38919b7c1c8717d8d6e7dd0b2c0840",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "0f5958c4b3bb0045578a75a7",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Recorded lineage could make candidate exploration auditable.",
+      "rationale": "The target compares baseline and candidate distributions; upstream implementation retains candidate lineage, but trace-guided proposal generation is only documented in the supplied excerpt. Establish candidate-generation and governance needs before adding an optimizer.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Inspection is limited to supplied files; target lineage support and upstream optimizer execution are unknown. Validation quality and proposed-change safety are unestablished. Unsupported product citation was removed.",
+      "evidence": [
+        {
+          "path": "components/evaluation/src/ai/miniforge/evaluation/comparator.clj",
+          "anchor": ":recommendation :promote | :reject | :needs-more-data",
+          "kind": "implementation",
+          "sha256": "ab3ce925027ef04d1052997ff293adfb82da2d31b141243bd421447f5fb6b6c5",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/evaluation/src/ai/miniforge/evaluation/comparator.clj#L76"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "e014d6766b38919b7c1c8717d8d6e7dd0b2c0840",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "5e9e6c31d2eaf16777b02f20",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "new_capability",
+      "mode": "adapt_idea",
+      "benefit": "A retained changeset review boundary could let humans inspect proposed workspace changes before settlement.",
+      "rationale": "The target has a canonical decision checkpoint for escalation, and the upstream example exposes changed paths for a retained output. Explore a workspace settlement checkpoint connected to decision episodes rather than importing Shepherd's runtime; preserve governed-worktree fail-closed behavior.",
+      "effort": "large",
+      "experiment": "Prototype retained changesets in a temporary Git worktree and require explicit select or discard. Test advanced bases, overlapping paths, empty changesets, and missing governed worktrees; reject ambiguous settlement.",
+      "uncertainties": "Only supplied files were inspected. Target settlement support may exist elsewhere. Upstream select/apply semantics are documented but their implementations and isolation guarantees were not supplied. Recommendation withheld: needs verified implementation evidence, an adoption action, and an experiment.",
+      "evidence": [],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "d34d5ca334871dfcb5a3dc76dd78045829fa4e56",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "30045ca2028dd5dc99973bdd",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Write-root confinement could add a Linux-specific execution defense.",
+      "rationale": "The target resolves governed workdirs, but that does not establish filesystem containment. Upstream confinement fails closed on setup errors, yet its omitted rights, unrestricted reads and network, and destructive fixed probe paths require a security design before reuse.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Only supplied files were inspected; the target's existing sandbox and complete upstream production integration are unknown. Probe failures can be misclassified as denials. Unsupported product citation was removed.",
+      "evidence": [
+        {
+          "path": "components/workspace/src/ai/miniforge/workspace/core.clj",
+          "anchor": "(= :governed (or (:execution/mode ctx)",
+          "kind": "implementation",
+          "sha256": "eaca314bdee5d54e1805751229b49d7a487ee4f8a84c8e17fe1c59e8e365b598",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/workspace/src/ai/miniforge/workspace/core.clj#L50"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "d34d5ca334871dfcb5a3dc76dd78045829fa4e56",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "6544d47df775fc053e1ad6f4",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Speculation might reduce latency when remote cache reads are slow.",
+      "rationale": "The target has content-hashing primitives, but the supplied files do not establish a remote action cache or an execution bottleneck. Speculation adds resource and cancellation costs without evidence of a target use case.",
+      "effort": "large",
+      "experiment": "",
+      "uncertainties": "Only supplied files were inspected. Cache infrastructure, latency distribution, idempotence, and cancellation behavior are unknown. Unsupported product citation was removed.",
+      "evidence": [
+        {
+          "path": "components/content-hash/src/ai/miniforge/content_hash/core.clj",
+          "anchor": "Computes a canonical EDN serialization (with deterministically ordered map",
+          "kind": "implementation",
+          "sha256": "c0c3a54487a97064a17128fda170a04b0d0fbfaa4c1e5db8ced8567859702f1b",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/content-hash/src/ai/miniforge/content_hash/core.clj#L22"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "1c4ee3fdf48a68681672fe4e56ce84e05f502d89",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "7a83627ff18f695a99c715e8",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Materialization previews could make ETL outputs easier to inspect.",
+      "rationale": "The target already reports per-record data-quality evaluation, but the supplied file does not establish an asset orchestration or materialization UI. The upstream example demonstrates metadata, not deployment or execution.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Only supplied files were inspected; existing target ETL orchestration and preview support are unknown. The upstream example has network and input-quality failure risks. Unsupported product citation was removed.",
+      "evidence": [
+        {
+          "path": "components/data-quality/src/ai/miniforge/data_quality/core.clj",
+          "anchor": "(defn ^{:stratum 1} evaluate-records\n  \"Evaluate all records against all rules.",
+          "kind": "implementation",
+          "sha256": "2c594bc748e88a8828149cf050aebd2ca69d956aed3733ae77ec14ab765a4d5b",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/data-quality/src/ai/miniforge/data_quality/core.clj#L93"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "f8208c851fa6c9d5b3146ce5e51bf73877027ba0",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "4f5c089114db29ed013dee77",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "new_capability",
+      "mode": "adapt_idea",
+      "benefit": "Distinct freshness warning and failure windows could expose stale data without treating every delay identically.",
+      "rationale": "The target data-quality engine distinguishes warning violations, blocking errors, and rule execution errors. Adapt time-window evaluation at the data-quality reporting boundary rather than adopting Dagster for two thresholds; preserve those distinctions.",
+      "effort": "medium",
+      "experiment": "Evaluate synthetic materialization timestamps around both thresholds with an injected clock. Verify warning versus failure reporting, missing timestamps, evaluation errors, and existing empty-record semantics.",
+      "uncertainties": "Only supplied files were inspected; target freshness support elsewhere is unknown. Upstream policy construction is implemented, but automatic checks are a documentation claim and attachment is not shown. Recommendation withheld: needs verified implementation evidence, an adoption action, and an experiment.",
+      "evidence": [
+        {
+          "path": "components/data-quality/src/ai/miniforge/data_quality/core.clj",
+          "anchor": "Warning violations do not cause filtering; a warning rule that failed to\n   execute does.",
+          "kind": "implementation",
+          "sha256": "2c594bc748e88a8828149cf050aebd2ca69d956aed3733ae77ec14ab765a4d5b",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/data-quality/src/ai/miniforge/data_quality/core.clj#L115"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "f8208c851fa6c9d5b3146ce5e51bf73877027ba0",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "cde1be1ee2f5d6c9d9e28957",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Trace-linked file fingerprints could help audit changes around operations.",
+      "rationale": "The target already has canonical content-hashing primitives, but the supplied file does not show trace-linked file snapshots. Upstream records hashes rather than restorable contents and silently skips some files, limiting its audit guarantees.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Only supplied files were inspected; target tracing and file fingerprint support may exist elsewhere. Upstream delivery and persistence guarantees are unknown. Unsupported product citation was removed.",
+      "evidence": [
+        {
+          "path": "components/content-hash/src/ai/miniforge/content_hash/core.clj",
+          "anchor": "(java.security.MessageDigest/getInstance \"SHA-256\")",
+          "kind": "implementation",
+          "sha256": "c0c3a54487a97064a17128fda170a04b0d0fbfaa4c1e5db8ced8567859702f1b",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/content-hash/src/ai/miniforge/content_hash/core.clj#L88"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "1100b45b7fb17c54c77ce2104a8e03ddb567ccd9",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "b4b02d247360cfd6272b494e",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Batching can reduce telemetry transport frequency.",
+      "rationale": "The target's supplied escalation code creates decision episodes, but no telemetry transport or throughput problem is shown. The upstream queue drops events at capacity and does not requeue failed sends, making it unsuitable for critical decision evidence without further design.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Only supplied files were inspected; target batching and delivery requirements are unknown. Upstream shutdown and transport delivery guarantees are insufficiently established. Unsupported product citation was removed.",
+      "evidence": [
+        {
+          "path": "components/loop/src/ai/miniforge/loop/escalation.clj",
+          "anchor": ":decision/episode episode))",
+          "kind": "implementation",
+          "sha256": "dcffc28a75a82b932a7ca75eac56383a3a28452b93796463d74f0c0e8402d96f",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/loop/src/ai/miniforge/loop/escalation.clj#L90"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "1100b45b7fb17c54c77ce2104a8e03ddb567ccd9",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "cf8ac220f1fcd0605f9c4d02",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "File-specific prior lessons could supply useful context before edits.",
+      "rationale": "The target repository index has scored search-hit and snippet shapes, but the supplied files do not show a lesson store or pre-edit hook. Establish those integration points and context trust rules before adapting the hook.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Only supplied files were inspected; existing memory and edit hooks are unknown. Upstream matching is heuristic, and injected lessons are not an enforcement policy. Unsupported product citation was removed.",
+      "evidence": [
+        {
+          "path": "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+          "anchor": "(defn ^{:stratum 0} ->search-hit\n  \"Create a search hit result map.\"",
+          "kind": "implementation",
+          "sha256": "0eac6237a3c7f8f9494253067ae8db8e9daea7dc6754c52645a8069e5a0d32c8",
+          "url": "https://github.com/miniforge-ai/miniforge/blob/eb9cf145cb70b7c09f6ec4d32698fd78df30c772/components/repo-index/src/ai/miniforge/repo_index/factory.clj#L100"
+        }
+      ],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "d0d6f29d26e580d39640ed6c82a88f61d99eb739",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    },
+    {
+      "id": "071108e10faf9641d8012b48",
+      "disposition": "defer",
+      "priority": 0,
+      "category": "unknown",
+      "mode": "none",
+      "benefit": "Git-history flags could prompt review of possibly outdated file-linked decisions.",
+      "rationale": "The target creates decision episodes, but the supplied code does not show file-linked memory or a review workflow for stale decisions. Commit count is a review heuristic, not grounds for automatic invalidation.",
+      "effort": "medium",
+      "experiment": "",
+      "uncertainties": "Only supplied files were inspected; target memory and Git-history integration are unknown. Git failures, renames, and missing locations limit upstream detection. Unsupported product citation was removed.",
+      "evidence": [],
+      "target_commit": "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+      "source_commit": "d0d6f29d26e580d39640ed6c82a88f61d99eb739",
+      "assessed_at": "2026-12-03T19:06:35+00:00",
+      "stale": false
+    }
+  ],
+  "inspected_files": [
+    "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+    "components/loop/src/ai/miniforge/loop/escalation.clj",
+    "components/workspace/src/ai/miniforge/workspace/core.clj",
+    "components/evaluation/src/ai/miniforge/evaluation/comparator.clj",
+    "components/data-quality/src/ai/miniforge/data_quality/core.clj",
+    "components/content-hash/src/ai/miniforge/content_hash/core.clj"
+  ],
+  "review_ids": []
+}

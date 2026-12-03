@@ -1,0 +1,38 @@
+{
+  "query": "topic:workflow-engine",
+  "checked_at": 1796324795.7543888,
+  "screened": 12,
+  "eligible": [
+    {
+      "repo": "temporalio/temporal",
+      "id": 215654064,
+      "reason": "topic:workflow-engine"
+    },
+    {
+      "repo": "durable-workflow/workflow",
+      "id": 463354076,
+      "reason": "topic:workflow-engine"
+    },
+    {
+      "repo": "temporalio/sdk-go",
+      "id": 215838955,
+      "reason": "topic:workflow-engine"
+    },
+    {
+      "repo": "Jovancoding/Network-AI",
+      "id": 1149800060,
+      "reason": "topic:workflow-engine"
+    },
+    {
+      "repo": "robscc/ginno",
+      "id": 1304183649,
+      "reason": "topic:workflow-engine"
+    },
+    {
+      "repo": "TraxSharp/Trax",
+      "id": 1407813977,
+      "reason": "topic:workflow-engine"
+    }
+  ],
+  "policy": "MIT/Apache-2.0, public, active, non-fork; metadata only"
+}

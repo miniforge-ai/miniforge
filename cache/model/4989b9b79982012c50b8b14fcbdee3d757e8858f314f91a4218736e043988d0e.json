@@ -1,0 +1,37 @@
+{
+  "result": {
+    "files": [
+      "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+      "components/loop/src/ai/miniforge/loop/escalation.clj",
+      "components/workspace/src/ai/miniforge/workspace/core.clj",
+      "components/evaluation/src/ai/miniforge/evaluation/comparator.clj",
+      "components/data-quality/src/ai/miniforge/data_quality/core.clj",
+      "components/content-hash/src/ai/miniforge/content_hash/core.clj"
+    ],
+    "why": "These existing paths are inspection candidates, not verified implementations; their contents were not supplied.\n\n- repo-index: Check for Aider-style symbol-reference ranking and cached repository context (aider/repomap.py). Symbol-name matching can conflate unrelated symbols.\n- loop/escalation: Check where Aider-style line-located lint diagnostics and surrounding source context could feed repair (aider/linter.py). The Miniforge README claims a generate\u2013validate\u2013repair loop; source behavior remains unverified.\n- workspace: Check for reviewable retained candidates and settlement. Shepherd examples show changeset inspection and select/discard calls; its fast-forward and merge semantics are documentation claims, not verified implementations.\n- evaluation/comparator: Check for DSPy-style parallel example evaluation with aggregate scores and per-example results (dspy/evaluate/evaluate.py). Side-effecting evaluations need protection against repeated execution.\n- data-quality: Check for separate freshness warning and failure windows. Dagster's example defines policies, but does not demonstrate attaching or evaluating them.\n- content-hash: Check for trace-linked file fingerprints as audit markers (agenttrace/checkpoint.py). Those checkpoints store hashes and sizes, not restorable contents."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796324801-2roj94gpq1Cz0XVljuhO",
+  "usage": {
+    "input_tokens": 15581,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 15578
+    },
+    "output_tokens": 819,
+    "output_tokens_details": {
+      "reasoning_tokens": 439
+    },
+    "total_tokens": 16400,
+    "cost": 0.0235705,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0235705,
+      "upstream_inference_input_cost": 0.0194755,
+      "upstream_inference_output_cost": 0.004095
+    }
+  },
+  "request_sha256": "4989b9b79982012c50b8b14fcbdee3d757e8858f314f91a4218736e043988d0e"
+}
