@@ -1,0 +1,30 @@
+{
+  "result": {
+    "files": [],
+    "why": "The README describes potentially reusable agent-session coordination, pull-request triage, and security hooks, but the supplied evidence does not identify their implementation files. The sampled paths alone do not establish source behavior."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796332185-E3aODkOiQrZ3dJWSsn5k",
+  "usage": {
+    "input_tokens": 5206,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 5203
+    },
+    "output_tokens": 182,
+    "output_tokens_details": {
+      "reasoning_tokens": 125
+    },
+    "total_tokens": 5388,
+    "cost": 0.00741675,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.00741675,
+      "upstream_inference_input_cost": 0.00650675,
+      "upstream_inference_output_cost": 0.00091
+    }
+  },
+  "request_sha256": "b05bb97e1296b9b3f65e8cdf7d86746e89ef2677e521695a07eaae4b019c4b86"
+}

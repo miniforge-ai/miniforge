@@ -71,7 +71,7 @@
         "aider-ai-aider-repomap-symbol-pagerank"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-03T21:09:14+00:00"
     },
     {
       "id": "897825f791b8dfc8b71fdc6c",
@@ -143,7 +143,7 @@
         "aider-ai-aider-linter-contextual-diagnostics"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-03T21:09:14+00:00"
     },
     {
       "id": "22c33b9a504f91aca92fb8da",
@@ -214,7 +214,7 @@
         "microsoft-magentic-ui-quicksand-session-mount-rollback"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-03T21:09:14+00:00"
     },
     {
       "id": "58bac860822ec3b330f65683",
@@ -285,7 +285,7 @@
         "microsoft-magentic-ui-fara-session-state-checkpoint"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-03T21:09:14+00:00"
     },
     {
       "id": "bac9fed77abff9e4ce4ef1bf",
@@ -345,7 +345,7 @@
         "stanfordnlp-dspy-e014d676-evaluate-dataset"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-03T21:09:14+00:00"
     },
     {
       "id": "0f5958c4b3bb0045578a75a7",
@@ -404,7 +404,7 @@
         "stanfordnlp-dspy-e014d676-gepa-candidate-lineage"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-03T21:09:14+00:00"
     },
     {
       "id": "5e9e6c31d2eaf16777b02f20",
@@ -475,7 +475,7 @@
         "shepherd-agents-shepherd-retained-candidate-settlement"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-03T21:09:14+00:00"
     },
     {
       "id": "30045ca2028dd5dc99973bdd",
@@ -548,7 +548,7 @@
         "shepherd-agents-shepherd-landlock-probed-write-grants"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-03T21:09:14+00:00"
     },
     {
       "id": "6544d47df775fc053e1ad6f4",
@@ -621,7 +621,7 @@
         "pantsbuild-pants-speculative-remote-cache-read"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-03T21:09:14+00:00"
     },
     {
       "id": "7a83627ff18f695a99c715e8",
@@ -692,7 +692,7 @@
         "dagster-io-dagster-quickstart-asset-etl"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-03T21:09:14+00:00"
     },
     {
       "id": "4f5c089114db29ed013dee77",
@@ -741,7 +741,7 @@
         "dagster-io-dagster-example-freshness-windows"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-03T21:09:14+00:00"
     },
     {
       "id": "cde1be1ee2f5d6c9d9e28957",
@@ -1030,6 +1030,152 @@
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
       "last_seen": "2026-12-03T19:06:35+00:00"
+    },
+    {
+      "id": "ce0c4626f333098592dad98b",
+      "repo": "RingKoAI/ringko-harness",
+      "commit": "f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3",
+      "title": "Risk decisions and platform-specific process confinement",
+      "mechanism": "A risk gate classifies requests by kind, external status and optional risk escalation, returning either permission to proceed or an approval-required decision. Separately, a host sandbox canonicalizes write targets and wraps processes using platform-specific runners. These are complementary components; the supplied files do not show them wired together.",
+      "benefit": "Provides reusable building blocks for approval-aware workflow actions and bounded local execution.",
+      "conditions": [
+        "Callers must classify requests, present and resolve approvals, and apply the sandbox to relevant operations.",
+        "Confined processes require an available platform runner; Linux detection uses Bun and bubblewrap.",
+        "Approved external writes require allowApprovedWrites and an exact match to the canonical approved target in assertWrite."
+      ],
+      "baggage": [
+        "Supplied repository metadata identifies the license as Apache-2.0; license text was not supplied.",
+        "The sandbox depends on platform runners and local Windows helper modules whose implementations were not supplied.",
+        "Windows enforcement is reported as partial; danger-full-access disables sandbox enforcement."
+      ],
+      "uncertainties": [
+        "The gate returns a decision but does not itself prompt a user or enforce it.",
+        "Full access can return a high-risk value despite the proceed branch's low-risk TypeScript assertion.",
+        "The shown Linux and macOS wrappers do not establish network isolation; sandbox effectiveness and path-race resistance are not established by these files.",
+        "Approved-write handling shown in assertWrite does not establish an equivalent exception for wrapped processes."
+      ],
+      "evidence": [
+        {
+          "path": "packages/harness/src/access.ts",
+          "anchor": "const inferredRisk = request.isExternal ? \"high\" : DEFAULT_RISK_LEVEL[request.kind];",
+          "claim": "External requests infer high risk, and the following expression permits only upward risk overrides.",
+          "kind": "implementation",
+          "start_line": 132,
+          "end_line": 132,
+          "source_sha256": "1bb7a2f98ed1f85767f23cc16d24fc3eb340c993b77031676da6a2a673d85c75",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/harness/src/access.ts#L132-L132"
+        },
+        {
+          "path": "packages/harness/src/access.ts",
+          "anchor": "mode === \"assist\"\n        ? RISK_LEVELS[riskLevel] >= RISK_LEVELS.medium",
+          "claim": "Assist mode requires approval for medium-or-higher assessed risk.",
+          "kind": "implementation",
+          "start_line": 141,
+          "end_line": 142,
+          "source_sha256": "1bb7a2f98ed1f85767f23cc16d24fc3eb340c993b77031676da6a2a673d85c75",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/harness/src/access.ts#L141-L142"
+        },
+        {
+          "path": "packages/tools/src/sandbox.ts",
+          "anchor": "if (this.allowApprovedWrites && approval?.approvalGranted === true && approval.approvedTarget === target) return;",
+          "claim": "The in-process write check supports an explicitly enabled, target-matched approval exception.",
+          "kind": "implementation",
+          "start_line": 167,
+          "end_line": 167,
+          "source_sha256": "1c868ccd094b30397b2308829666c728ba378c80b92f2097a1a4147052315fa7",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/tools/src/sandbox.ts#L167-L167"
+        },
+        {
+          "path": "packages/tools/src/sandbox.ts",
+          "anchor": "if (this.runner === \"none\") {\n      throw new SandboxUnavailableError(",
+          "claim": "Process wrapping fails when confinement is requested but no runner is available.",
+          "kind": "implementation",
+          "start_line": 202,
+          "end_line": 203,
+          "source_sha256": "1c868ccd094b30397b2308829666c728ba378c80b92f2097a1a4147052315fa7",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/tools/src/sandbox.ts#L202-L203"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "RingKoAI/ringko-harness:risk-gate-and-host-sandbox",
+      "key": "ce0c4626f333098592dad98b",
+      "source_ids": [
+        "RingKoAI/ringko-harness:risk-gate-and-host-sandbox"
+      ],
+      "first_seen": "2026-12-03T21:09:14+00:00",
+      "last_seen": "2026-12-03T21:09:14+00:00"
+    },
+    {
+      "id": "cca02b5d5e24eb1e5e66398e",
+      "repo": "RingKoAI/ringko-harness",
+      "commit": "f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3",
+      "title": "Locked append-only session log with torn-tail recovery",
+      "mechanism": "A lazily created session buffers serialized events with assigned sequence numbers. A writer acquires a lock, materializes or reopens the log, writes buffered records and fsyncs. On reopening for writing, it rereads committed events under the lock and truncates an interrupted final line before appending.",
+      "benefit": "Offers a reusable local history and recovery pattern for resumable workflow sessions.",
+      "conditions": [
+        "Callers must flush or close to persist buffered events and handle write or lock failures.",
+        "Reopening and recovery depend on the supplied parser and lock modules, whose implementations were not provided.",
+        "Reads parse the whole log, so adoption should account for log size."
+      ],
+      "baggage": [
+        "Supplied repository metadata identifies the license as Apache-2.0; license text was not supplied.",
+        "The implementation uses synchronous Node filesystem operations and local format, path and lock modules."
+      ],
+      "uncertainties": [
+        "Lock semantics, parser corruption handling and crash durability beyond the shown file fsync are not established.",
+        "A write or fsync failure poisons the handle; the durable status of the affected batch may be uncertain.",
+        "The implementation does not establish distributed or multi-host coordination."
+      ],
+      "evidence": [
+        {
+          "path": "packages/session/src/store.ts",
+          "anchor": "this.lock = acquireLock(sessionLockPath(this.dir));\n    try {\n      this.adoptLog();",
+          "claim": "An existing writer acquires the session lock before adopting the log.",
+          "kind": "implementation",
+          "start_line": 250,
+          "end_line": 252,
+          "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/session/src/store.ts#L250-L252"
+        },
+        {
+          "path": "packages/session/src/store.ts",
+          "anchor": "if (parsed.tornTail) {\n      const complete = text.lastIndexOf(\"\\n\") + 1;\n      truncateSync(this.path, Buffer.byteLength(text.slice(0, complete), \"utf8\"));",
+          "claim": "A detected torn tail is truncated to the last complete line.",
+          "kind": "implementation",
+          "start_line": 281,
+          "end_line": 283,
+          "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/session/src/store.ts#L281-L283"
+        },
+        {
+          "path": "packages/session/src/store.ts",
+          "anchor": "for (const line of this.buffer) writeSync(this.fd, line);\n      this.buffer.length = 0;\n      fsyncSync(this.fd);",
+          "claim": "Flush writes buffered lines and fsyncs the log file.",
+          "kind": "implementation",
+          "start_line": 350,
+          "end_line": 352,
+          "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/session/src/store.ts#L350-L352"
+        },
+        {
+          "path": "packages/session/src/store.ts",
+          "anchor": "if (this.writeFailure !== undefined) throw this.writeFailure;",
+          "claim": "After a recorded write failure, operations guarded by assertOpen reject the handle.",
+          "kind": "implementation",
+          "start_line": 388,
+          "end_line": 388,
+          "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/session/src/store.ts#L388-L388"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "RingKoAI/ringko-harness:locked-append-session-log",
+      "key": "cca02b5d5e24eb1e5e66398e",
+      "source_ids": [
+        "RingKoAI/ringko-harness:locked-append-session-log"
+      ],
+      "first_seen": "2026-12-03T21:09:14+00:00",
+      "last_seen": "2026-12-03T21:09:14+00:00"
     }
   ]
 }

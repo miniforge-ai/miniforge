@@ -1,37 +1,62 @@
 {
-  "query": "topic:workflow-engine",
-  "checked_at": 1796324795.7543888,
+  "query": "topic:developer-tools",
+  "checked_at": 1796332156.1481133,
   "screened": 12,
   "eligible": [
     {
-      "repo": "temporalio/temporal",
-      "id": 215654064,
-      "reason": "topic:workflow-engine"
+      "repo": "RingKoAI/ringko-harness",
+      "id": 1390860208,
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "durable-workflow/workflow",
-      "id": 463354076,
-      "reason": "topic:workflow-engine"
+      "repo": "Widal-Inc/aretuza",
+      "id": 1459979312,
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "temporalio/sdk-go",
-      "id": 215838955,
-      "reason": "topic:workflow-engine"
+      "repo": "localixai/localix-studio",
+      "id": 1404872937,
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "Jovancoding/Network-AI",
-      "id": 1149800060,
-      "reason": "topic:workflow-engine"
+      "repo": "github/squad",
+      "id": 1151205052,
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "robscc/ginno",
-      "id": 1304183649,
-      "reason": "topic:workflow-engine"
+      "repo": "erickgnclvs/moomux",
+      "id": 1243657794,
+      "reason": "topic:developer-tools"
     },
     {
-      "repo": "TraxSharp/Trax",
-      "id": 1407813977,
-      "reason": "topic:workflow-engine"
+      "repo": "Electron-libre/cardinal",
+      "id": 1432187905,
+      "reason": "topic:developer-tools"
+    },
+    {
+      "repo": "asodevapp/skills",
+      "id": 1227132676,
+      "reason": "topic:developer-tools"
+    },
+    {
+      "repo": "Threadlines/threadlines",
+      "id": 1248761022,
+      "reason": "topic:developer-tools"
+    },
+    {
+      "repo": "DeusData/codebase-memory-mcp",
+      "id": 1166102148,
+      "reason": "topic:developer-tools"
+    },
+    {
+      "repo": "happier-dev/happier",
+      "id": 1117388084,
+      "reason": "topic:developer-tools"
+    },
+    {
+      "repo": "henriquesakata/cerne",
+      "id": 1458893395,
+      "reason": "topic:developer-tools"
     }
   ],
   "policy": "MIT/Apache-2.0, public, active, non-fork; metadata only"

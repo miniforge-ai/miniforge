@@ -1,0 +1,34 @@
+{
+  "result": {
+    "files": [
+      "packages/harness/src/access.ts",
+      "packages/tools/src/sandbox.ts",
+      "packages/session/src/store.ts"
+    ],
+    "why": "Candidates for reusable SDLC agent controls: access gating, sandboxed execution, and session storage. The README claims risk-based approvals that deny without a handler, platform-specific fail-closed sandboxing, and append-only session logs with resume and fork. The paths are plausible inspection targets based on their names; their contents and exact responsibilities were not supplied or verified."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796332180-ikMapFKaEkQLM7qK5fno",
+  "usage": {
+    "input_tokens": 9302,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 9299
+    },
+    "output_tokens": 151,
+    "output_tokens_details": {
+      "reasoning_tokens": 42
+    },
+    "total_tokens": 9453,
+    "cost": 0.01238175,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01238175,
+      "upstream_inference_input_cost": 0.01162675,
+      "upstream_inference_output_cost": 0.000755
+    }
+  },
+  "request_sha256": "f5b1b7d049edb5b4694305e32d71fea20af778510b7bcb43f2c1db20a7909553"
+}

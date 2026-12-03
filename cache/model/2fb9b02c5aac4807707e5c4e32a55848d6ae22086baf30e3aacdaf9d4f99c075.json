@@ -1,0 +1,128 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "RingKoAI/ringko-harness:risk-gate-and-host-sandbox",
+        "repo": "RingKoAI/ringko-harness",
+        "commit": "f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3",
+        "title": "Risk decisions and platform-specific process confinement",
+        "mechanism": "A risk gate classifies requests by kind, external status and optional risk escalation, returning either permission to proceed or an approval-required decision. Separately, a host sandbox canonicalizes write targets and wraps processes using platform-specific runners. These are complementary components; the supplied files do not show them wired together.",
+        "benefit": "Provides reusable building blocks for approval-aware workflow actions and bounded local execution.",
+        "conditions": [
+          "Callers must classify requests, present and resolve approvals, and apply the sandbox to relevant operations.",
+          "Confined processes require an available platform runner; Linux detection uses Bun and bubblewrap.",
+          "Approved external writes require allowApprovedWrites and an exact match to the canonical approved target in assertWrite."
+        ],
+        "baggage": [
+          "Supplied repository metadata identifies the license as Apache-2.0; license text was not supplied.",
+          "The sandbox depends on platform runners and local Windows helper modules whose implementations were not supplied.",
+          "Windows enforcement is reported as partial; danger-full-access disables sandbox enforcement."
+        ],
+        "uncertainties": [
+          "The gate returns a decision but does not itself prompt a user or enforce it.",
+          "Full access can return a high-risk value despite the proceed branch's low-risk TypeScript assertion.",
+          "The shown Linux and macOS wrappers do not establish network isolation; sandbox effectiveness and path-race resistance are not established by these files.",
+          "Approved-write handling shown in assertWrite does not establish an equivalent exception for wrapped processes."
+        ],
+        "evidence": [
+          {
+            "path": "packages/harness/src/access.ts",
+            "anchor": "const inferredRisk = request.isExternal ? \"high\" : DEFAULT_RISK_LEVEL[request.kind];",
+            "claim": "External requests infer high risk, and the following expression permits only upward risk overrides.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/harness/src/access.ts",
+            "anchor": "mode === \"assist\"\n        ? RISK_LEVELS[riskLevel] >= RISK_LEVELS.medium",
+            "claim": "Assist mode requires approval for medium-or-higher assessed risk.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/tools/src/sandbox.ts",
+            "anchor": "if (this.allowApprovedWrites && approval?.approvalGranted === true && approval.approvedTarget === target) return;",
+            "claim": "The in-process write check supports an explicitly enabled, target-matched approval exception.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/tools/src/sandbox.ts",
+            "anchor": "if (this.runner === \"none\") {\n      throw new SandboxUnavailableError(",
+            "claim": "Process wrapping fails when confinement is requested but no runner is available.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "RingKoAI/ringko-harness:locked-append-session-log",
+        "repo": "RingKoAI/ringko-harness",
+        "commit": "f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3",
+        "title": "Locked append-only session log with torn-tail recovery",
+        "mechanism": "A lazily created session buffers serialized events with assigned sequence numbers. A writer acquires a lock, materializes or reopens the log, writes buffered records and fsyncs. On reopening for writing, it rereads committed events under the lock and truncates an interrupted final line before appending.",
+        "benefit": "Offers a reusable local history and recovery pattern for resumable workflow sessions.",
+        "conditions": [
+          "Callers must flush or close to persist buffered events and handle write or lock failures.",
+          "Reopening and recovery depend on the supplied parser and lock modules, whose implementations were not provided.",
+          "Reads parse the whole log, so adoption should account for log size."
+        ],
+        "baggage": [
+          "Supplied repository metadata identifies the license as Apache-2.0; license text was not supplied.",
+          "The implementation uses synchronous Node filesystem operations and local format, path and lock modules."
+        ],
+        "uncertainties": [
+          "Lock semantics, parser corruption handling and crash durability beyond the shown file fsync are not established.",
+          "A write or fsync failure poisons the handle; the durable status of the affected batch may be uncertain.",
+          "The implementation does not establish distributed or multi-host coordination."
+        ],
+        "evidence": [
+          {
+            "path": "packages/session/src/store.ts",
+            "anchor": "this.lock = acquireLock(sessionLockPath(this.dir));\n    try {\n      this.adoptLog();",
+            "claim": "An existing writer acquires the session lock before adopting the log.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/session/src/store.ts",
+            "anchor": "if (parsed.tornTail) {\n      const complete = text.lastIndexOf(\"\\n\") + 1;\n      truncateSync(this.path, Buffer.byteLength(text.slice(0, complete), \"utf8\"));",
+            "claim": "A detected torn tail is truncated to the last complete line.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/session/src/store.ts",
+            "anchor": "for (const line of this.buffer) writeSync(this.fd, line);\n      this.buffer.length = 0;\n      fsyncSync(this.fd);",
+            "claim": "Flush writes buffered lines and fsyncs the log file.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/session/src/store.ts",
+            "anchor": "if (this.writeFailure !== undefined) throw this.writeFailure;",
+            "claim": "After a recorded write failure, operations guarded by assertOpen reject the handle.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796332197-PJVkqiBTelnwg3fKSDBE",
+  "usage": {
+    "input_tokens": 9708,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 9705
+    },
+    "output_tokens": 1616,
+    "output_tokens_details": {
+      "reasoning_tokens": 252
+    },
+    "total_tokens": 11324,
+    "cost": 0.02021425,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.02021425,
+      "upstream_inference_input_cost": 0.01213425,
+      "upstream_inference_output_cost": 0.00808
+    }
+  },
+  "request_sha256": "2fb9b02c5aac4807707e5c4e32a55848d6ae22086baf30e3aacdaf9d4f99c075"
+}

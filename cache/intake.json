@@ -1,13 +1,15 @@
 {
-  "round": 1,
+  "round": 2,
   "visits": {
-    "Aider-AI/aider": 1796324795.7546344,
-    "microsoft/magentic-ui": 1796324795.754635,
-    "stanfordnlp/dspy": 1796324795.754635,
-    "shepherd-agents/shepherd": 1796324795.7546353,
-    "pantsbuild/pants": 1796324795.7546353,
-    "dagster-io/dagster": 1796324795.7546353,
+    "Aider-AI/aider": 1796332156.1485658,
+    "microsoft/magentic-ui": 1796332156.1485658,
+    "stanfordnlp/dspy": 1796332156.148566,
+    "shepherd-agents/shepherd": 1796332156.1485662,
+    "pantsbuild/pants": 1796332156.1485665,
+    "dagster-io/dagster": 1796332156.1485667,
     "josedab/agenttrace": 1796324795.7546356,
-    "riponcm/projectmem": 1796324795.7546356
+    "riponcm/projectmem": 1796324795.7546356,
+    "RingKoAI/ringko-harness": 1796332156.1485646,
+    "Widal-Inc/aretuza": 1796332156.1485655
   }
 }
