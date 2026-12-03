@@ -33,10 +33,10 @@ def reconcile(previous: dict, incoming: dict, client: Model) -> dict:
     candidates = unmatched(previous, incoming)
     if not candidates:
         return {}
-    repos = {card["repo"] for card in candidates}
+    repos = {card["repo"].lower() for card in candidates}
     prior = []
     for repo in sorted(repos):
-        watched = sorted((card for card in previous["cards"] if card["repo"] == repo),
+        watched = sorted((card for card in previous["cards"] if card["repo"].lower() == repo),
                          key=lambda card: card["last_seen"], reverse=True)[:8]
         prior.extend({key: card[key] for key in ("key", "repo", "title", "mechanism")} for card in watched)
     projection = [{key: card[key] for key in ("id", "repo", "title", "mechanism")} for card in candidates]
@@ -49,33 +49,59 @@ def reconcile(previous: dict, incoming: dict, client: Model) -> dict:
                         {"incoming": projection, "previous": prior}, schema)["matches"]
     if len(result) != len(candidates) or {row["id"] for row in result} != {card["id"] for card in candidates}:
         raise ValueError("Identity reconciliation must cover each incoming mechanism exactly once")
-    allowed = {card["key"]: card["repo"] for card in prior}
-    owners = {card["id"]: card["repo"] for card in candidates}
+    allowed = {card["key"]: card["repo"].lower() for card in prior}
+    owners = {card["id"]: card["repo"].lower() for card in candidates}
     for row in result:
         if row["existing_key"] and allowed.get(row["existing_key"]) != owners[row["id"]]:
             raise ValueError("Identity reconciliation referenced an invalid source identity")
     return {row["id"]: row["existing_key"] for row in result if row["existing_key"]}
 
 
+def recover(destination: Path) -> Path:
+    backup = destination.with_name(destination.name + ".previous")
+    if backup.exists() and not destination.exists():
+        backup.rename(destination)
+    elif backup.exists():
+        shutil.rmtree(backup)
+    return backup
+
+
+def promote(staged: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    backup = recover(destination)
+    if destination.exists():
+        destination.rename(backup)
+    try:
+        staged.rename(destination)
+    except OSError:
+        if backup.exists():
+            backup.rename(destination)
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
+
+
 def refresh(state: Path, model: str, action: str, key: str, decision: str, reason: str) -> None:
-    cache = state / "cache"
-    site = state / "site"
-    batch = state / "batch"
-    for directory in (cache, site, batch, site / "products" / "miniforge"):
+    cache, published, batch = state / "cache", state / "site", state / "batch"
+    recover(published)
+    for directory in (cache, batch):
         directory.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    catalog = read(site / "catalog.json", {"schema_version": 1, "cards": []})
+    catalog = read(published / "catalog.json", {"schema_version": 1, "cards": []})
     if catalog.get("schema_version") != 1 or any(not {"id", "key", "source_id"} <= card.keys() or card["key"] != card["id"]
                                                 for card in catalog["cards"]):
         raise ValueError("Catalog state needs registry schema_version 1; unversioned source captures are incoming data, not persisted state")
-    decisions = read(state / "decisions.json", {})
-    receipt = read(site / "receipt.json", {})
-    prior_packet = read(site / "products/miniforge/assessment.json", {
+    decisions = read(published / "products/miniforge/decisions.json", {})
+    receipt = read(published / "receipt.json", {})
+    prior_packet = read(published / "products/miniforge/assessment.json", {
         "target": "miniforge-ai/miniforge", "commit": None, "assessments": [], "inspected_files": [],
         "scope": "No candidates; product snapshot has not been assessed"})
+    site = batch / "site"
+    shutil.rmtree(site, ignore_errors=True)
+    (site / "products/miniforge").mkdir(parents=True)
+    artifacts = {name: read(published / name, default) for name, default in (
+        ("sources.json", {"sources": []}), ("intake.json", {}), ("rejections.json", {"rejections": []}))}
     if action == "decide":
         decisions = decide(catalog["cards"], decisions, key, decision, reason, now)
-        write_json(state / "decisions.json", decisions)
         packet = prior_packet
     else:
         client = Model(cache, model)
@@ -89,30 +115,34 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
                             key=lambda card: card["last_seen"], reverse=True)[:16]
         latest = assess(cache, site, candidates, client) if candidates else {**prior_packet, "assessments": []}
         packet = merge_assessments(prior_packet, latest, catalog["cards"], now)
-        write_json(site / "products/miniforge/assessment.json", packet)
-        old_sources = read(site / "sources.json", {"sources": []})["sources"]
-        sources = {(row["repo"], row["commit"]): row for row in old_sources}
+        sources = {(row["repo"], row["commit"]): row for row in artifacts["sources.json"]["sources"]}
         sources.update({(row["repo"], row["commit"]): row for row in read(batch / "sources.json", {})["sources"]})
-        write_json(site / "sources.json", {"sources": list(sources.values())})
-        shutil.copyfile(batch / "intake.json", site / "intake.json")
-        shutil.copyfile(batch / "rejections.json", site / "rejections.json")
+        artifacts = {"sources.json": {"sources": list(sources.values())},
+                     "intake.json": read(batch / "intake.json", {}),
+                     "rejections.json": read(batch / "rejections.json", {})}
         receipt = {"schema_version": 1, "started_at": now,
                    "completed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "model": model,
                    "new_model_requests": client.calls, "input_bytes": client.input_bytes,
                    "cards": len(catalog["cards"]), "assessed": len(candidates),
-                   "rejected_cards": len(read(batch / "rejections.json", {})["rejections"]),
+                   "rejected_cards": len(artifacts["rejections.json"]["rejections"]),
                    "reconciled_cards": len(matches),
                    "target_commit": packet.get("commit"), "citation_validation": "passed",
                    "run_url": os.environ.get("OSS_RUN_URL", "https://github.com/miniforge-ai/miniforge/actions"),
                    "scope": "Public OSS catalog and separate public Miniforge adapter; no local/private input"}
-        write_json(site / "catalog.json", catalog)
-        write_json(site / "receipt.json", receipt)
-        archive = state / "history" / os.environ["OSS_DISCOVERY_RUN"]
-        archive.mkdir(parents=True, exist_ok=True)
+    artifacts.update({"catalog.json": catalog, "receipt.json": receipt,
+                      "products/miniforge/assessment.json": packet})
+    for name, value in artifacts.items():
+        write_json(site / name, value)
+    render(site, catalog, packet, receipt, decisions)
+    if action == "refresh":
+        archive = batch / "archive"
+        shutil.rmtree(archive, ignore_errors=True)
+        archive.mkdir()
         for name in ("catalog.json", "sources.json", "receipt.json", "rejections.json"):
             shutil.copyfile(site / name, archive / name)
         shutil.copyfile(site / "products/miniforge/assessment.json", archive / "miniforge-assessment.json")
-    render(site, catalog, packet, receipt, decisions)
+        promote(archive, state / "history" / os.environ["OSS_DISCOVERY_RUN"])
+    promote(site, published)
     if action == "refresh":
         write_json(cache / "intake.json", read(batch / "next-intake.json", {}))
     print(f"Catalog published locally: {len(catalog['cards'])} cards; action={action}")

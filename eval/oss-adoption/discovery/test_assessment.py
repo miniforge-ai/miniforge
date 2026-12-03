@@ -22,6 +22,14 @@ def rating() -> dict:
 
 
 class AssessmentTest(unittest.TestCase):
+    def test_review_ranks_and_coverage_are_bounded(self):
+        rows = [dict(rating(), id=str(i), priority=i + 1) for i in range(6)]
+        cards = [{"id": str(i)} for i in range(6)]
+        with self.assertRaisesRegex(ValueError, "at most five"):
+            assessment.resolve(rows, cards, {"source.clj": CONTENT}, "a" * 40)
+        with self.assertRaises(ValueError):
+            assessment.resolve([rating(), dict(rating(), id="other")], [{"id": "idea"}, {"id": "other"}], {"source.clj": CONTENT}, "a" * 40)
+
     def test_product_and_upstream_citations_keep_their_own_provenance(self):
         upstream = {"path": "upstream.py", "anchor": "persist_checkpoint_before_transition()",
                     "kind": "implementation", "url": "https://example.test/pinned-upstream"}

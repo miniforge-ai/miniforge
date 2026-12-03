@@ -104,7 +104,6 @@ jobs:
           if [ "$REFRESH_OUTCOME" = success ]; then
             git add site
             test ! -d history || git add history
-            test ! -f decisions.json || git add decisions.json
           fi
           if ! git diff --cached --quiet; then
             git commit -m "Refresh catalog state for run $OSS_DISCOVERY_RUN"

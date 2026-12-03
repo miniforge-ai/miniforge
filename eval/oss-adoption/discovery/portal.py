@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 ESC = html.escape
+CONTENT_HEADER = '<!--\n  Title: Miniforge.ai\n  Author: Christopher Lester (christopher@miniforge.ai)\n  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.\n-->\n'
 
 
 def paragraphs(values: list[str]) -> str:
@@ -23,7 +24,7 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
     selected = sorted((card for card in cards if card["id"] in active and card["key"] not in decisions),
                       key=lambda card: rows[card["id"]]["priority"])
     sections = []
-    summary = ["# Miniforge improvement catalog", "", f"Updated {receipt['completed_at']}", "",
+    summary = [CONTENT_HEADER, "# Miniforge improvement catalog", "", f"Updated {receipt['completed_at']}", "",
                f"{len(cards)} mechanism cards; {len(selected)} suggestions for direct review.", ""]
     for card in sorted(cards, key=lambda card: (card not in selected,
                        rows.get(card["id"], {}).get("priority", 99), card["title"])):
@@ -103,6 +104,6 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
             '!a.dataset.search.toLowerCase().includes(search.value.toLowerCase());if(!a.hidden)n++});'
             'document.querySelector("#count").textContent=n+" shown";document.querySelector("#empty").hidden=n>0}'
             'search.addEventListener("input",filter);scope.addEventListener("change",filter);filter();</script></html>')
-    (output / "index.html").write_text(page)
+    (output / "index.html").write_text(CONTENT_HEADER + page)
     (output / "SUMMARY.md").write_text("\n".join(summary) + "\n")
     (output / ".nojekyll").touch()

@@ -6,14 +6,14 @@ import hashlib
 
 
 def identities(previous: dict) -> dict:
-    return {(card["repo"], alias): card["key"] for card in previous.get("cards", [])
+    return {(card["repo"].lower(), alias): card["key"] for card in previous.get("cards", [])
             for alias in card.get("source_ids", [card["source_id"]])}
 
 
 def unmatched(previous: dict, incoming: dict) -> list[dict]:
     known = identities(previous)
-    repos = {card["repo"] for card in previous.get("cards", [])}
-    return [card for card in incoming["cards"] if card["repo"] in repos and (card["repo"], card["id"]) not in known]
+    repos = {card["repo"].lower() for card in previous.get("cards", [])}
+    return [card for card in incoming["cards"] if card["repo"].lower() in repos and (card["repo"].lower(), card["id"]) not in known]
 
 
 def merge_catalog(previous: dict, incoming: dict, now: str, matches: dict | None = None) -> dict:
@@ -24,12 +24,12 @@ def merge_catalog(previous: dict, incoming: dict, now: str, matches: dict | None
     for original in incoming["cards"]:
         card = dict(original)
         alias = card["id"]
-        if matched.get(alias) and known.get((card["repo"], alias)) not in (None, matched[alias]):
+        if matched.get(alias) and known.get((card["repo"].lower(), alias)) not in (None, matched[alias]):
             raise ValueError("Identity match conflicts with saved alias ownership")
-        key = matched.get(alias) or known.get((card["repo"], alias))
-        if key and (key not in entries or entries[key]["repo"] != card["repo"]):
+        key = matched.get(alias) or known.get((card["repo"].lower(), alias))
+        if key and (key not in entries or entries[key]["repo"].lower() != card["repo"].lower()):
             raise ValueError("An identity match must reference the same source repository")
-        key = key or hashlib.sha256((card["repo"] + "\n" + alias).encode()).hexdigest()[:24]
+        key = key or hashlib.sha256((card["repo"].lower() + "\n" + alias).encode()).hexdigest()[:24]
         if key in used:
             raise ValueError("Two incoming mechanisms cannot overwrite one identity")
         used.add(key)
@@ -52,10 +52,18 @@ def merge_assessments(previous: dict, incoming: dict, cards: list[dict], now: st
                                    previous_disposition=row.get("previous_disposition", row["disposition"]),
                                    disposition="defer", priority=0, stale=True)
     for row in incoming.get("assessments", []):
-        rows[row["id"]] = dict(row, target_commit=incoming["commit"], source_commit=snapshots[row["id"]],
-                               scope=incoming.get("scope"), inspected_files=incoming.get("inspected_files", []),
-                               assessed_at=now, stale=False)
-    active = sorted((row for row in incoming.get("assessments", []) if row["disposition"] == "review"),
+        source_commit = row.get("source_commit")
+        target_commit = row.get("target_commit", incoming["commit"])
+        stale = source_commit != snapshots[row["id"]] or target_commit != incoming["commit"]
+        updated = dict(row, target_commit=target_commit, source_commit=source_commit,
+                       scope=row.get("scope", incoming.get("scope")),
+                       inspected_files=row.get("inspected_files", incoming.get("inspected_files", [])),
+                       assessed_at=row.get("assessed_at", now), stale=stale)
+        if stale:
+            updated.update(previous_disposition=row["disposition"], disposition="defer", priority=0)
+        rows[row["id"]] = updated
+    active = sorted((rows[row["id"]] for row in incoming.get("assessments", [])
+                     if rows[row["id"]]["disposition"] == "review"),
                     key=lambda row: row["priority"])
     if len(active) > 5:
         raise ValueError("The active product review queue is limited to five cards")

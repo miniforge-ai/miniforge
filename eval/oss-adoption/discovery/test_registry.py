@@ -38,7 +38,7 @@ class RegistryTest(unittest.TestCase):
     def test_identity_alias_survives_source_revision_and_model_id_changes(self):
         first = merge_catalog({}, {"cards": [card()]}, "first")
         key = first["cards"][0]["key"]
-        revised = dict(card("renamed"), commit="b" * 40, title="Durable transition checkpoints")
+        revised = dict(card("renamed", repo="OWNER/REPO"), commit="b" * 40, title="Durable transition checkpoints")
         self.assertEqual([revised], unmatched(first, {"cards": [revised]}))
         second = merge_catalog(first, {"cards": [revised]}, "second", {"renamed": key})
         self.assertEqual(1, len(second["cards"]))
@@ -47,6 +47,18 @@ class RegistryTest(unittest.TestCase):
         third = merge_catalog(second, {"cards": [revised]}, "third")
         self.assertEqual([], unmatched(third, {"cards": [revised]}))
         self.assertEqual(key, third["cards"][0]["key"])
+        same = merge_catalog(first, {"cards": [card(repo="OWNER/REPO")]}, "same")
+        self.assertEqual(key, same["cards"][0]["key"])
+        self.assertEqual(1, len(same["cards"]))
+
+    def test_late_source_assessment_keeps_its_snapshot_and_leaves_active_review(self):
+        cards = merge_catalog({}, {"cards": [dict(card(), commit="b" * 40)]}, "now")["cards"]
+        key = cards[0]["id"]
+        incoming = {"commit": "c" * 40, "assessments": [{"id": key, "disposition": "review", "priority": 1, "source_commit": "a" * 40}]}
+        packet = merge_assessments({}, incoming, cards, "now")
+        self.assertEqual("a" * 40, packet["assessments"][0]["source_commit"])
+        self.assertTrue(packet["assessments"][0]["stale"])
+        self.assertEqual([], packet["review_ids"])
 
     def test_identity_matches_cannot_cross_repositories_or_collapse_two_cards(self):
         prior = merge_catalog({}, {"cards": [card()]}, "first")
@@ -75,7 +87,7 @@ class RegistryTest(unittest.TestCase):
                "assessments": [{"id": first_id, "disposition": "review", "priority": 1, "source_commit": "a" * 40,
                 "experiment": "Interrupt a transition", "evidence": [{"url": "https://example.test/old-snapshot"}]}]}
         incoming = {"commit": "c" * 40, "scope": "Current bounded inspection", "inspected_files": ["current.clj"],
-                    "assessments": [{"id": second_id, "disposition": "review", "priority": 1}]}
+                    "assessments": [{"id": second_id, "disposition": "review", "priority": 1, "source_commit": "a" * 40}]}
         cards[0] = dict(cards[0], commit="d" * 40)
         packet = merge_assessments(old, incoming, cards, "now")
         retained = packet["assessments"][0]
