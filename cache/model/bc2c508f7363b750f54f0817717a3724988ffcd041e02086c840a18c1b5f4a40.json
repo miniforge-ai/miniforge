@@ -1,0 +1,34 @@
+{
+  "result": {
+    "files": [
+      "aider/repomap.py",
+      "aider/repo.py",
+      "aider/linter.py"
+    ],
+    "why": "Candidates for SDLC reuse: codebase mapping, Git-backed change management, and lint feedback. The README claims Aider maps codebases, commits changes, and runs linting and tests after edits. These paths are suggested by their names; their source behavior and reusability were not verified."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796323313-1ngNkbVLuHzyVtc5Tk7I",
+  "usage": {
+    "input_tokens": 7321,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 7318
+    },
+    "output_tokens": 136,
+    "output_tokens_details": {
+      "reasoning_tokens": 40
+    },
+    "total_tokens": 7457,
+    "cost": 0.0098305,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0098305,
+      "upstream_inference_input_cost": 0.0091505,
+      "upstream_inference_output_cost": 0.00068
+    }
+  },
+  "request_sha256": "bc2c508f7363b750f54f0817717a3724988ffcd041e02086c840a18c1b5f4a40"
+}

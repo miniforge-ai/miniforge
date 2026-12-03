@@ -1,0 +1,34 @@
+{
+  "result": {
+    "files": [
+      "src/projectmem/edit_hook.py",
+      "src/projectmem/commands/precheck.py",
+      "src/projectmem/staleness.py"
+    ],
+    "why": "Candidates for an SDLC feedback mechanism: the README describes file-specific warnings before edits and commits, including failed attempts and decisions that may be stale relative to Git history. These paths appear relevant by name; their implementation and behavior were not inspected. The README also claims an append-only event log and regenerated summaries, but those claims are not source-verified."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796323365-S0gSyqAX99yTERicnh9x",
+  "usage": {
+    "input_tokens": 6191,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 6188
+    },
+    "output_tokens": 299,
+    "output_tokens_details": {
+      "reasoning_tokens": 187
+    },
+    "total_tokens": 6490,
+    "cost": 0.009233,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.009233,
+      "upstream_inference_input_cost": 0.007738,
+      "upstream_inference_output_cost": 0.001495
+    }
+  },
+  "request_sha256": "7d45a136b9a7abd491d325430777064dce9fc0e8098d66d2c840bcb4fb0e7e68"
+}

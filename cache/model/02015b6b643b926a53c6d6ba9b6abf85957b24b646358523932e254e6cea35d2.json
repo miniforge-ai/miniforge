@@ -1,0 +1,34 @@
+{
+  "result": {
+    "files": [
+      "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
+      "examples/quickstart_etl/src/quickstart_etl/defs/schedules.py",
+      "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py"
+    ],
+    "why": "The README demonstrates declarative Python assets with function-parameter dependencies and claims orchestration and observability capabilities. These paths are potential leads for reusable ETL assets, scheduling, and freshness checks, respectively, based on their names. Their source was not supplied, so their behavior and reusability are unverified."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796323345-pfrYM8ZEgg80TvtkWYRa",
+  "usage": {
+    "input_tokens": 11947,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 11944
+    },
+    "output_tokens": 379,
+    "output_tokens_details": {
+      "reasoning_tokens": 247
+    },
+    "total_tokens": 12326,
+    "cost": 0.016828,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.016828,
+      "upstream_inference_input_cost": 0.014933,
+      "upstream_inference_output_cost": 0.001895
+    }
+  },
+  "request_sha256": "02015b6b643b926a53c6d6ba9b6abf85957b24b646358523932e254e6cea35d2"
+}

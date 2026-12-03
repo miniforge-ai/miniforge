@@ -1,0 +1,126 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "riponcm-projectmem-edit-hook-lessons",
+        "repo": "riponcm/projectmem",
+        "commit": "d0d6f29d26e580d39640ed6c82a88f61d99eb739",
+        "title": "Surface file-specific lessons before edits",
+        "mechanism": "A pre-tool hook extracts edited paths, finds their project memory, and injects matching open issues, failed or partial attempts, and active decisions as additional context. It limits displayed entries and suppresses unchanged reports per session, agent, and file; session-start and post-compaction events reset suppression.",
+        "benefit": "Provides relevant prior context at the point of editing without requiring a separate memory search.",
+        "conditions": [
+          "A caller must invoke the hook with a compatible payload and provide a project .projectmem/events.jsonl file.",
+          "Useful results depend on events citing files or mentioning paths in summaries."
+        ],
+        "baggage": [
+          "The supplied repository metadata identifies the license as MIT.",
+          "The supplied hook uses Python standard-library modules and a hook-specific JSON output format."
+        ],
+        "uncertainties": [
+          "Hook installation and event capture are not shown.",
+          "Malformed JSONL records are skipped; other exceptions are caught by main, so failures can result in no context.",
+          "Suppression falls back to reporting when marker storage fails; CRC32 marker names can collide.",
+          "The hook supplies context rather than enforcing an edit policy."
+        ],
+        "evidence": [
+          {
+            "path": "src/projectmem/edit_hook.py",
+            "anchor": "PATCH_FILE_HEADER = re.compile(\n    r\"^\\*\\*\\* (?:Update File|Add File|Delete File|Move to): (.+)$\", re.MULTILINE\n)",
+            "claim": "Patch headers are recognized as edited paths.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/projectmem/edit_hook.py",
+            "anchor": "if relative in files or (relative in mention_text and mentioned.search(mention_text)):\n                found[kind].append(event)",
+            "claim": "Lessons are matched by cited file or bounded summary mention.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/projectmem/edit_hook.py",
+            "anchor": "if marker.is_file() and marker.read_text(encoding=\"utf-8\") == report:\n            return False",
+            "claim": "An unchanged report is suppressed when its marker matches.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/projectmem/edit_hook.py",
+            "anchor": "\"hookSpecificOutput\": {\"hookEventName\": \"PreToolUse\", \"additionalContext\": context}",
+            "claim": "The hook returns lessons as pre-tool additional context.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "riponcm-projectmem-stale-memory-review",
+        "repo": "riponcm/projectmem",
+        "commit": "d0d6f29d26e580d39640ed6c82a88f61d99eb739",
+        "title": "Flag file-linked memory for review using Git history",
+        "mechanism": "For live decisions, fixes, and notes with usable locations, the detector retrieves commit times once per cited file and counts commits after each event. It flags memories at a configurable threshold, defaulting to three commits, or when the cited file is missing. Precheck can restrict the scan to the files under review and present flags for human confirmation or supersession.",
+        "benefit": "Makes potentially outdated project knowledge visible without automatically deleting or down-ranking it.",
+        "conditions": [
+          "Events need usable file locations and timestamps; commit-based judgments require accessible Git history.",
+          "Precheck requires a project memory directory and readable events."
+        ],
+        "baggage": [
+          "The supplied repository metadata identifies the license as MIT.",
+          "The detector depends on Git and projectmem model and storage modules; precheck also imports Typer."
+        ],
+        "uncertainties": [
+          "Git errors or a five-second timeout produce no commit-based judgment for the affected file.",
+          "The detector uses event locations, not the full files list, to select files for this check.",
+          "A commit-count threshold is a drift heuristic, not proof that a memory is wrong; renamed files may appear missing.",
+          "Precheck suppresses staleness-check exceptions, so absence of a warning does not establish freshness."
+        ],
+        "evidence": [
+          {
+            "path": "src/projectmem/staleness.py",
+            "anchor": "STALE_COMMIT_THRESHOLD = 3",
+            "claim": "The default staleness threshold is three commits.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/projectmem/staleness.py",
+            "anchor": "if event.type not in _STALE_CHECKED_TYPES or event.id in retired:\n            continue",
+            "claim": "The detector excludes unsupported event types and superseded events.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/projectmem/staleness.py",
+            "anchor": "history[file_path] = commit_times(\n            file_path, root_path, since_iso=oldest.get(file_path) or None\n        )",
+            "claim": "History is fetched per file, bounded by the oldest relevant event.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/projectmem/staleness.py",
+            "anchor": "if times is None:\n            continue  # git could not answer; \"cannot judge\" is not \"stale\"",
+            "claim": "An unavailable Git answer does not become a stale flag.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796323606-Jc3X6ss07Sy4lARSWS4q",
+  "usage": {
+    "input_tokens": 13801,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 13798
+    },
+    "output_tokens": 1452,
+    "output_tokens_details": {
+      "reasoning_tokens": 190
+    },
+    "total_tokens": 15253,
+    "cost": 0.0245105,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0245105,
+      "upstream_inference_input_cost": 0.0172505,
+      "upstream_inference_output_cost": 0.00726
+    }
+  },
+  "request_sha256": "ba017888cf5d8aa56d83f45640e62d55f51afa587208f2436740366ec6df4ee2"
+}

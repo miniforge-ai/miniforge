@@ -1,0 +1,34 @@
+{
+  "result": {
+    "files": [
+      "examples/quickstart/agent_task.py",
+      "examples/workspace-handles/apply_onto_moved_workspace.py",
+      "vcs-core/packages/core/src/vcs_core/_landlock_containment.py"
+    ],
+    "why": "Candidates for inspecting reviewable agent-generated changes, applying a proposal to a moved workspace, and Linux filesystem confinement. The README claims retained outputs can be inspected before selection or discard, and that apply performs a three-way merge for path-disjoint changes. It also claims per-repository grants are enforced with Landlock in a privileged Linux container. These paths are inspection leads; their source contents were not supplied, so their behavior is unverified. The project is early alpha."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796323329-qp4XxEy506UooZvEvIaV",
+  "usage": {
+    "input_tokens": 11804,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 11801
+    },
+    "output_tokens": 337,
+    "output_tokens_details": {
+      "reasoning_tokens": 187
+    },
+    "total_tokens": 12141,
+    "cost": 0.01643925,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01643925,
+      "upstream_inference_input_cost": 0.01475425,
+      "upstream_inference_output_cost": 0.001685
+    }
+  },
+  "request_sha256": "55628ab8356b6354edef4d47163913f92981b034a347faeb70ddfd4a7a070d1d"
+}

@@ -1,0 +1,126 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "aider-ai-aider-repomap-symbol-pagerank",
+        "repo": "Aider-AI/aider",
+        "commit": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+        "title": "Rank repository context using symbol-reference graphs",
+        "mechanism": "Extract definitions and references from language-specific tree-sitter queries, with Pygments reference backfill when queries provide definitions only. Build a weighted file-to-file graph from matching symbol names, personalize PageRank toward chat and mentioned files, and rank definitions for a repository map. Cache extracted tags by file modification time.",
+        "benefit": "Can prioritize potentially relevant code context for an SDLC assistant rather than supplying an undifferentiated file listing.",
+        "conditions": [
+          "Files need a recognized language, available parser and language-specific query for tree-sitter tag extraction.",
+          "The caller supplies chat files, other files and optional mentioned filenames or identifiers."
+        ],
+        "baggage": [
+          "The supplied repository license is Apache-2.0; dependency licenses and obligations are not supplied.",
+          "Uses tree-sitter, grep_ast, Pygments, NetworkX and diskcache."
+        ],
+        "uncertainties": [
+          "Matching references to definitions by symbol name can conflate unrelated symbols; relevance was not measured.",
+          "The capture-processing code appears to duplicate nodes in one branch and retain only the last node per capture tag in another; its impact is not established here.",
+          "Modification-time caching can miss changes that preserve timestamps. SQLite errors trigger cache recreation or an in-memory fallback.",
+          "The supplied file is truncated before the complete map-rendering implementation, so token-budget enforcement cannot be assessed."
+        ],
+        "evidence": [
+          {
+            "path": "aider/repomap.py",
+            "anchor": "if val is not None and val.get(\"mtime\") == file_mtime:",
+            "claim": "Cached tags are reused when the file modification time matches.",
+            "kind": "implementation"
+          },
+          {
+            "path": "aider/repomap.py",
+            "anchor": "# Some tags files only provide defs (cpp, for example)\n        # Use pygments to backfill refs",
+            "claim": "Pygments is used to backfill references when definitions are present without references.",
+            "kind": "implementation"
+          },
+          {
+            "path": "aider/repomap.py",
+            "anchor": "G.add_edge(referencer, definer, weight=use_mul * num_refs, ident=ident)",
+            "claim": "The graph connects referencing files to defining files with weighted, identifier-labeled edges.",
+            "kind": "implementation"
+          },
+          {
+            "path": "aider/repomap.py",
+            "anchor": "ranked = nx.pagerank(G, weight=\"weight\", **pers_args)",
+            "claim": "Weighted PageRank ranks the graph, with optional personalization arguments.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "aider-ai-aider-linter-contextual-diagnostics",
+        "repo": "Aider-AI/aider",
+        "commit": "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+        "title": "Turn lint failures into contextual repair feedback",
+        "mechanism": "Select a configured language-specific or general lint command, or use built-in syntax checks. Parse matching filename-and-line references from diagnostics and append tree-aware source context around those lines. For Python, combine tree-sitter errors, compilation errors and selected flake8 diagnostics.",
+        "benefit": "Can provide an editing workflow with actionable diagnostics and nearby source context in one response.",
+        "conditions": [
+          "The file must be readable; automatic command selection requires a recognized language.",
+          "External diagnostic lines must contain the expected relative filename followed by a colon and line number to be located.",
+          "Python's built-in path invokes flake8 as a module; tree-sitter context requires the relevant parser support."
+        ],
+        "baggage": [
+          "The supplied repository license is Apache-2.0; dependency licenses and obligations are not supplied.",
+          "Uses grep_ast, tree-sitter, oslex and, for Python linting, flake8; configured lint commands execute as subprocesses."
+        ],
+        "uncertainties": [
+          "An unreadable file, unavailable parser or subprocess execution error can yield no lint result; a zero-exit external command is treated as clean.",
+          "Basic tree-sitter linting explicitly skips TypeScript and catches recursion errors.",
+          "Diagnostic formats without matching filename-and-line references may yield feedback without targeted line locations; repair effectiveness is not established."
+        ],
+        "evidence": [
+          {
+            "path": "aider/linter.py",
+            "anchor": "basic_res = basic_lint(rel_fname, code)\n        compile_res = lint_python_compile(fname, code)\n        flake_res = self.flake8_lint(rel_fname)",
+            "claim": "Python linting combines syntax-tree, compile and flake8 results.",
+            "kind": "implementation"
+          },
+          {
+            "path": "aider/linter.py",
+            "anchor": "filenames_linenums = find_filenames_and_linenums(errors, [rel_fname])",
+            "claim": "External diagnostics are scanned for line references to the relative filename.",
+            "kind": "implementation"
+          },
+          {
+            "path": "aider/linter.py",
+            "anchor": "res += tree_context(rel_fname, code, lintres.lines)",
+            "claim": "Lint output is augmented with source context for identified lines.",
+            "kind": "implementation"
+          },
+          {
+            "path": "aider/linter.py",
+            "anchor": "if node.type == \"ERROR\" or node.is_missing:",
+            "claim": "The basic tree-sitter check collects syntax error and missing-node locations.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796323400-GXTc89UgMviEqCnThs9B",
+  "usage": {
+    "input_tokens": 12257,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 12254
+    },
+    "output_tokens": 1523,
+    "output_tokens_details": {
+      "reasoning_tokens": 219
+    },
+    "total_tokens": 13780,
+    "cost": 0.0229355,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0229355,
+      "upstream_inference_input_cost": 0.0153205,
+      "upstream_inference_output_cost": 0.007615
+    }
+  },
+  "request_sha256": "a3a55de0cf01d9ca4fb656d5efcdb47bef13642fef645bd20413fbc98dd0ecba"
+}

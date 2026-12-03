@@ -1,0 +1,126 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "pantsbuild-pants-incremental-graph-invalidation",
+        "repo": "pantsbuild/pants",
+        "commit": "1c4ee3fdf48a68681672fe4e56ce84e05f502d89",
+        "title": "Dependency-directed graph invalidation",
+        "mechanism": "Record dependency edges during node requests. On invalidation, clear started matching roots and mark their transitive dependents dirty, retaining dependent edges for possible cleaning. Retry node requests that return the invalidated error after a delay.",
+        "benefit": "Provides a basis for incremental workflow or build recomputation rather than clearing the entire graph after every input change.",
+        "conditions": [
+          "Nodes and their dependency requests must be represented in the graph, and callers must identify invalidation roots.",
+          "Traversal stops at a running non-restartable node.",
+          "Invalidated requests retry after a delay; repeated invalidations can keep them retrying."
+        ],
+        "baggage": [
+          "Apache-2.0 repository license.",
+          "The implementation uses Rust, petgraph, Tokio, parking_lot and Pants-specific node and executor abstractions."
+        ],
+        "uncertainties": [
+          "The supplied graph file is truncated; the entry cleaning and public invalidation implementations are not visible.",
+          "Correctness depends on dependency recording and invalidation-root identification outside the shown code."
+        ],
+        "evidence": [
+          {
+            "path": "src/rust/graph/src/lib.rs",
+            "anchor": "inner.pg.add_edge(src_id, dst_id, ());",
+            "claim": "A dependency request adds an edge from the requesting node to its destination.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/graph/src/lib.rs",
+            "anchor": "if predicate(node) && self.unsafe_entry_for_id(entry_id).is_started() {",
+            "claim": "Only matching started entries are selected as invalidation roots.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/graph/src/lib.rs",
+            "anchor": "!entry.node().restartable() && entry.is_running()",
+            "claim": "The reverse traversal stops at running non-restartable nodes.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/graph/src/lib.rs",
+            "anchor": "entry.dirty();",
+            "claim": "Selected transitive entries are marked dirty.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "pantsbuild-pants-speculative-remote-cache-read",
+        "repo": "pantsbuild/pants",
+        "commit": "1c4ee3fdf48a68681672fe4e56ce84e05f502d89",
+        "title": "Delayed speculative execution against a remote cache",
+        "mechanism": "Start a remote action-cache lookup, then after a configured delay race it against the execution future. Use an acceptable cache hit; on a miss or cache-read error, await execution. If execution finishes first, return its result.",
+        "benefit": "Can avoid waiting indefinitely for a slow cache lookup while still giving the cache a head start to avoid unnecessary execution.",
+        "conditions": [
+          "Requires an action digest, a remote Action Cache provider, a store, and an execution future.",
+          "A cached nonzero exit is accepted only when failures_cached is enabled.",
+          "The speculation delay controls when the execution future enters the race.",
+          "If execution finishes first with an error, that error is returned."
+        ],
+        "baggage": [
+          "Apache-2.0 repository license.",
+          "The implementation uses the Remote Execution API, Tokio, futures, and Pants-specific store, provider and process-execution abstractions.",
+          "Speculation can consume execution resources even when a cache hit is available."
+        ],
+        "uncertainties": [
+          "The supplied file is truncated before the full runner and cache-write flow; write policy and end-to-end integration are not established.",
+          "Dropping the losing future does not establish whether underlying execution or remote work is actually cancelled."
+        ],
+        "evidence": [
+          {
+            "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+            "anchor": "Some(cached_response) if cached_response.exit_code == 0 || failures_cached => {",
+            "claim": "Cached failures are accepted only when failure caching is enabled.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+            "anchor": "self.log_cache_error(err.to_string(), CacheErrorType::ReadError);\n                    None",
+            "claim": "A cache-read error is logged and treated as no usable cached result.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+            "anchor": "_ = tokio::time::sleep(request.remote_cache_speculation_delay) => {",
+            "claim": "The code waits for the configured speculation delay before racing execution against the lookup.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/rust/process_execution/remote/src/remote_cache.rs",
+            "anchor": "local_execution_future.await.map(|res| (res, false))",
+            "claim": "When the lookup has no usable result, the execution future is awaited.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796323530-YSBpk74EkT5ZuRXCJ0Or",
+  "usage": {
+    "input_tokens": 13204,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 13201
+    },
+    "output_tokens": 1281,
+    "output_tokens_details": {
+      "reasoning_tokens": 88
+    },
+    "total_tokens": 14485,
+    "cost": 0.02290925,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.02290925,
+      "upstream_inference_input_cost": 0.01650425,
+      "upstream_inference_output_cost": 0.006405
+    }
+  },
+  "request_sha256": "ee606d35234a9bf869672848f1b592cfd08b1c83277eaf59dff215bb38a2dffb"
+}

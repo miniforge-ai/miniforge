@@ -1,0 +1,126 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "shepherd-agents-shepherd-retained-candidate-settlement",
+        "repo": "shepherd-agents/shepherd",
+        "commit": "d34d5ca334871dfcb5a3dc76dd78045829fa4e56",
+        "title": "Review and settle retained workspace candidates",
+        "mechanism": "The examples run tasks to produce retained outputs, inspect their changesets, and then select or discard them. A second example selects one candidate and applies another candidate to the advanced workspace. Its documentation describes selection as fast-forward-only and application as a three-way merge that fails closed on path overlap.",
+        "benefit": "Provides a review boundary for proposed changes and a documented way to combine path-disjoint candidates produced from an older basis.",
+        "conditions": [
+          "Requires an initialized Shepherd workspace, registered tasks, and repository bindings.",
+          "The agent quickstart requires the Claude executable and valid authentication.",
+          "The documented apply behavior requires path-disjoint changes; selection can fail when the workspace basis has advanced."
+        ],
+        "baggage": [
+          "Repository license supplied as MIT.",
+          "The agent example depends on Shepherd, shepherd_dialect, and the external Claude runtime."
+        ],
+        "uncertainties": [
+          "The supplied files demonstrate API use and describe settlement semantics; the select and apply implementations are not supplied.",
+          "The examples do not establish that all placements provide isolation: the apply example says auto placement can be advisory."
+        ],
+        "evidence": [
+          {
+            "path": "examples/quickstart/agent_task.py",
+            "anchor": "output = run.output()\n    changed = \", \".join(output.changeset().changed_paths)",
+            "claim": "The quickstart obtains a retained run output and inspects its changed paths.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/quickstart/agent_task.py",
+            "anchor": "print(f\"  shepherd run select {run.run_ref}\")\n    print(f\"  shepherd run discard {run.run_ref}\")",
+            "claim": "The quickstart presents select and discard commands for the output.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/workspace-handles/apply_onto_moved_workspace.py",
+            "anchor": "`select` is fast-forward-only: once you settle one candidate, the parent advances, and a second",
+            "claim": "The example documentation describes selection as fast-forward-only.",
+            "kind": "docs"
+          },
+          {
+            "path": "examples/workspace-handles/apply_onto_moved_workspace.py",
+            "anchor": "three-way-merges a candidate's delta onto the advanced parent when the two change sets are\npath-disjoint (and fails closed on any overlap; no content synthesis at the boundary).",
+            "claim": "The example documentation describes disjoint-path application and overlap rejection.",
+            "kind": "docs"
+          }
+        ]
+      },
+      {
+        "id": "shepherd-agents-shepherd-landlock-probed-write-grants",
+        "repo": "shepherd-agents/shepherd",
+        "commit": "d34d5ca334871dfcb5a3dc76dd78045829fa4e56",
+        "title": "Landlock write-root grants with preflight probes",
+        "mechanism": "A Linux backend creates a Landlock ruleset with path-beneath write grants, sets no-new-privileges, and confines a runner before it executes the requested command. Its probe attempts writes outside the workspace, inside each granted root, and outside grants within the workspace; a confinement-setup failure is distinguished from a denied write.",
+        "benefit": "Offers a container-free filesystem write-confinement mechanism with checks intended to catch missing or overly restrictive grants before task execution.",
+        "conditions": [
+          "Requires Linux with an available Landlock ABI and writable-root directories that can be opened for rule setup.",
+          "The probe requires /usr/bin/touch and suitable filesystem permissions; setup failure prevents the confined runner from executing the command.",
+          "Reads and execution are not restricted, and the backend does not enforce allow_network."
+        ],
+        "baggage": [
+          "Repository license supplied as MIT.",
+          "Depends on Linux Landlock syscalls, libc through Python ctypes, and /usr/bin/touch for probes.",
+          "The probe unlinks its fixed canary paths before and after testing, so existing files at those paths can be removed."
+        ],
+        "uncertainties": [
+          "The access mask deliberately omits Landlock REFER and TRUNCATE rights, so it should not be treated as comprehensive control of every filesystem mutation.",
+          "Except for the special confinement-failure exit code, the probe treats any nonzero touch result as denial; unrelated touch or filesystem errors can therefore mimic a successful denial.",
+          "The supplied source does not establish how callers order the probe relative to every production task."
+        ],
+        "evidence": [
+          {
+            "path": "vcs-core/packages/core/src/vcs_core/_landlock_containment.py",
+            "anchor": "if _LIBC.prctl(_PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:",
+            "claim": "Confinement setup sets no-new-privileges before restricting the runner.",
+            "kind": "implementation"
+          },
+          {
+            "path": "vcs-core/packages/core/src/vcs_core/_landlock_containment.py",
+            "anchor": "landlock_confine(writable_roots)\n    except OSError:\n        return _CONFINE_FAILED_RC",
+            "claim": "The runner returns a confinement-failure code instead of executing the command when setup raises OSError.",
+            "kind": "implementation"
+          },
+          {
+            "path": "vcs-core/packages/core/src/vcs_core/_landlock_containment.py",
+            "anchor": "return rc != 0\n\n        # (1) liveness: a write OUTSIDE the workspace must be denied.",
+            "claim": "The probe treats nonzero touch results, after its special failure check, as denied writes.",
+            "kind": "implementation"
+          },
+          {
+            "path": "vcs-core/packages/core/src/vcs_core/_landlock_containment.py",
+            "anchor": "del allow_network  # Landlock governs filesystem writes only; network is a separate axis.",
+            "claim": "This backend ignores the network setting.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796323496-ht5mDjajJy0oZKKyFvI7",
+  "usage": {
+    "input_tokens": 5059,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 5056
+    },
+    "output_tokens": 1618,
+    "output_tokens_details": {
+      "reasoning_tokens": 216
+    },
+    "total_tokens": 6677,
+    "cost": 0.014413,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.014413,
+      "upstream_inference_input_cost": 0.006323,
+      "upstream_inference_output_cost": 0.00809
+    }
+  },
+  "request_sha256": "03cabd3729ae71ae8cdc0c3a632bf11bbf7c21e1965c4b8d1d235a1a93679dac"
+}

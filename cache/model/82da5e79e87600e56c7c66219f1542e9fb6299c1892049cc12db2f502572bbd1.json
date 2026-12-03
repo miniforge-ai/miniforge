@@ -1,0 +1,124 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "microsoft-magentic-ui-quicksand-session-mount-rollback",
+        "repo": "microsoft/magentic-ui",
+        "commit": "7904a8396e418295458cc0c8a51000c5e14e73a9",
+        "title": "Parallel session mounts with partial-failure rollback",
+        "mechanism": "A long-lived VM creates a workspace and selected host-directory mounts under a session-specific path. It gathers mount results in parallel, collects successful handles even if another mount fails, and attempts to unmount them during rollback.",
+        "benefit": "Provides a reusable workspace-provisioning pattern for workflows that need mounted inputs and cleanup after partial setup failure.",
+        "conditions": [
+          "Requires an entered Quicksand VM, a valid session ID, a workspace path, and suitable host directories.",
+          "Selected host directories are passed through host-path and directory-name validation."
+        ],
+        "baggage": [
+          "The supplied repository license is MIT; Quicksand, quicksand_core, loguru, the VM image, and their license terms require separate review.",
+          "Workspace and selected-directory mounts are writable, and the VM is configured with full network access."
+        ],
+        "uncertainties": [
+          "The supplied files do not establish the strength of isolation between sessions sharing the VM.",
+          "Unmount and rollback failures are logged; cleanup is not guaranteed.",
+          "The rollback handler catches Exception, while mount results can contain BaseException; cancellation behavior needs review."
+        ],
+        "evidence": [
+          {
+            "path": "src/magentic_ui/sandbox/_quicksand.py",
+            "anchor": "network_mode=NetworkMode.FULL,\n            port_forwards=self._port_forwards,",
+            "claim": "The VM is configured with full networking and optional port forwards.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/magentic_ui/sandbox/_quicksand.py",
+            "anchor": "(str(workspace_host), f\"/sessions/{session_id}/workspace\", False),",
+            "claim": "The session workspace mount is configured writable.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/magentic_ui/sandbox/_quicksand.py",
+            "anchor": "mount_results = await asyncio.gather(\n                *[\n                    self._sb.mount(host=src, guest=dst, readonly=ro)\n                    for src, dst, ro in mount_specs\n                ],\n                return_exceptions=True,\n            )",
+            "claim": "Mounts run in parallel and exceptions are collected as results.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/magentic_ui/sandbox/_quicksand.py",
+            "anchor": "await self.destroy_session(session_id, handles)\n            except Exception as rollback_err:",
+            "claim": "On a caught setup exception, the code attempts session cleanup and logs rollback errors.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "microsoft-magentic-ui-fara-session-state-checkpoint",
+        "repo": "microsoft/magentic-ui",
+        "commit": "7904a8396e418295458cc0c8a51000c5e14e73a9",
+        "title": "Best-effort browser-agent state checkpoint",
+        "mechanism": "The browser-agent harness serializes the current URL, scroll position, trimmed chat history, and facts to a session state file. A subsequent initialization reads that file and restores history, URL, and scroll; save and read errors are logged rather than propagated.",
+        "benefit": "Offers a pattern for resuming an interactive workflow with context after its agent instance is closed.",
+        "conditions": [
+          "Persistence requires a configured state directory and initialized agent and browser environment.",
+          "Restoration requires a compatible state file, agent, browser, and message serializers."
+        ],
+        "baggage": [
+          "The supplied repository license is MIT; browser, Playwright, OpenAI client, and other dependency license terms require separate review.",
+          "The checkpoint may contain chat content, facts, URLs, and retained screenshot data; storage access and retention need review."
+        ],
+        "uncertainties": [
+          "Writes use write_text directly, with no atomic replacement shown; interruption or concurrent writers may leave unusable state.",
+          "Save failures do not stop the action loop, so the latest progress may not be recoverable.",
+          "The supplied source is truncated; checkpoint calls after later actions and complete recovery behavior cannot be verified from this pass."
+        ],
+        "evidence": [
+          {
+            "path": "src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py",
+            "anchor": "self._state_path: Path | None = (\n            state_dir / \"fara_state.json\" if state_dir else None\n        )",
+            "claim": "The state file is optional and derived from the configured state directory.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py",
+            "anchor": "payload = {\n                \"last_url\": url,\n                \"scroll\": scroll,\n                \"chat_history\": [message_to_dict(m) for m in trimmed],\n                \"facts\": list(self._agent._state.facts),\n            }",
+            "claim": "The checkpoint payload includes URL, scroll, serialized trimmed history, and facts.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py",
+            "anchor": "self._state_path.write_text(json.dumps(payload))\n        except Exception as e:\n            logger.warning",
+            "claim": "The file is written directly and save failures are logged.",
+            "kind": "implementation"
+          },
+          {
+            "path": "src/magentic_ui/agents/web_surfer/fara/_fara_web_surfer.py",
+            "anchor": "start_url = self._load_start_url(self._saved_state)\n        await self._env.goto(start_url)\n        await self._restore_scroll_position(self._saved_state)",
+            "claim": "Browser initialization restores the saved URL and scroll position.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796323437-PlH88wB34VOfaYyfnejH",
+  "usage": {
+    "input_tokens": 8815,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 8812
+    },
+    "output_tokens": 1506,
+    "output_tokens_details": {
+      "reasoning_tokens": 117
+    },
+    "total_tokens": 10321,
+    "cost": 0.018548,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.018548,
+      "upstream_inference_input_cost": 0.011018,
+      "upstream_inference_output_cost": 0.00753
+    }
+  },
+  "request_sha256": "82da5e79e87600e56c7c66219f1542e9fb6299c1892049cc12db2f502572bbd1"
+}

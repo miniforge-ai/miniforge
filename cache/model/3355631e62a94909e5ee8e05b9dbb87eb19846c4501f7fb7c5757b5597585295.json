@@ -1,0 +1,109 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "stanfordnlp-dspy-e014d676-evaluate-dataset",
+        "repo": "stanfordnlp/dspy",
+        "commit": "e014d6766b38919b7c1c8717d8d6e7dd0b2c0840",
+        "title": "Parallel dataset evaluation with per-example results",
+        "mechanism": "Evaluate runs a program and metric for each example through a parallel executor, substitutes a configured failure score for missing results, and returns both a percentage aggregate and per-example triples. It can export results to CSV or JSON.",
+        "benefit": "Provides a reusable regression-evaluation pattern for workflow or ETL outputs while retaining individual results for diagnosis.",
+        "conditions": [
+          "Requires a nonempty dataset, a callable program, and a metric whose scores can be summed.",
+          "The documented straggler policy may resubmit long-running examples; workflows with side effects should account for repeated execution."
+        ],
+        "baggage": [
+          "Repository license supplied as MIT; the implementation depends on DSPy's ParallelExecutor and tqdm.",
+          "Table display optionally uses pandas and IPython."
+        ],
+        "uncertainties": [
+          "The executor implementation was not supplied, so its cancellation, retry, ordering, and error-threshold behavior cannot be independently verified.",
+          "Export can fail if outputs cannot be serialized or files cannot be written."
+        ],
+        "evidence": [
+          {
+            "path": "dspy/evaluate/evaluate.py",
+            "anchor": "def process_item(example):\n            prediction = program(**example.inputs())\n            score = metric(example, prediction)\n            return prediction, score",
+            "claim": "Each item is processed by invoking the program with example inputs and scoring its prediction.",
+            "kind": "implementation"
+          },
+          {
+            "path": "dspy/evaluate/evaluate.py",
+            "anchor": "results = [((dspy.Prediction(), self.failure_score) if r is None else r) for r in results]",
+            "claim": "Missing executor results are replaced with an empty prediction and the configured failure score.",
+            "kind": "implementation"
+          },
+          {
+            "path": "dspy/evaluate/evaluate.py",
+            "anchor": "have been running for longer than ``timeout`` are resubmitted once. Set to ``0``",
+            "claim": "The timeout documentation describes one resubmission for eligible stragglers and a way to disable it.",
+            "kind": "docs"
+          }
+        ]
+      },
+      {
+        "id": "stanfordnlp-dspy-e014d676-gepa-candidate-lineage",
+        "repo": "stanfordnlp/dspy",
+        "commit": "e014d6766b38919b7c1c8717d8d6e7dd0b2c0840",
+        "title": "Feedback-guided candidate optimization with recorded lineage",
+        "mechanism": "GEPA's documentation describes using execution traces and textual feedback to propose component changes. The supplied implementation defines a result structure containing reconstructed candidates, parent lineage, validation scores, and optional objective data; it selects the candidate with the highest aggregate validation score.",
+        "benefit": "Offers a pattern for exploring and auditing alternative workflow components against validation examples.",
+        "conditions": [
+          "The documented optimizer requires a metric and either a reflection model or a custom instruction proposer.",
+          "Detailed result tracking is documented as opt-in."
+        ],
+        "baggage": [
+          "Repository license supplied as MIT; the integration imports the separate gepa package and DSPy-specific adapters."
+        ],
+        "uncertainties": [
+          "The GEPA source excerpt is truncated before the optimizer implementation; trace capture, proposal generation, and execution behavior are documented claims rather than independently verified here.",
+          "Selecting a best candidate requires nonempty aggregate scores; validation quality and safety of proposed code are not established by the supplied evidence."
+        ],
+        "evidence": [
+          {
+            "path": "dspy/teleprompt/gepa/gepa.py",
+            "anchor": "GEPA captures full traces of the DSPy module's execution, identifies the parts of the trace\n    corresponding to a specific predictor, and reflects on the behaviour of the predictor to\n    propose a new instruction for the predictor.",
+            "claim": "The class documentation describes trace-directed instruction proposals.",
+            "kind": "docs"
+          },
+          {
+            "path": "dspy/teleprompt/gepa/gepa.py",
+            "anchor": "candidates=[adapter.build_program(c) for c in gepa_result.candidates],\n            parents=gepa_result.parents,\n            val_aggregate_scores=gepa_result.val_aggregate_scores,",
+            "claim": "Result conversion rebuilds candidates and retains their lineage and aggregate validation scores.",
+            "kind": "implementation"
+          },
+          {
+            "path": "dspy/teleprompt/gepa/gepa.py",
+            "anchor": "return max(range(len(scores)), key=lambda i: scores[i])",
+            "claim": "The best candidate index is selected by maximum aggregate validation score.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796323469-09pc5119qSO1l92JzlDT",
+  "usage": {
+    "input_tokens": 12246,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 12243
+    },
+    "output_tokens": 1283,
+    "output_tokens_details": {
+      "reasoning_tokens": 166
+    },
+    "total_tokens": 13529,
+    "cost": 0.02172175,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.02172175,
+      "upstream_inference_input_cost": 0.01530675,
+      "upstream_inference_output_cost": 0.006415
+    }
+  },
+  "request_sha256": "3355631e62a94909e5ee8e05b9dbb87eb19846c4501f7fb7c5757b5597585295"
+}

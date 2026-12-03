@@ -1,0 +1,110 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "dagster-io-dagster-quickstart-asset-etl",
+        "repo": "dagster-io/dagster",
+        "commit": "f8208c851fa6c9d5b3146ce5e51bf73877027ba0",
+        "title": "Dependency-linked ETL assets with materialization previews",
+        "mechanism": "The example declares dependent assets that fetch story IDs, retrieve records, and compute word frequencies. It passes data through local JSON and CSV files and returns record counts, a Markdown preview, and a plot as materialization metadata. A separate schedule definition targets an asset job with a daily cron expression.",
+        "benefit": "Provides a reusable pattern for expressing ETL stages and attaching inspectable summaries to their outputs.",
+        "conditions": [
+          "Dagster must load the assets and schedule for orchestration; that wiring is not shown in the supplied files.",
+          "Stages require access to the same local data directory and the Hacker News API."
+        ],
+        "baggage": [
+          "Repository license supplied as Apache-2.0.",
+          "Depends on Dagster, requests, pandas, and matplotlib; Markdown table rendering may require additional pandas dependencies."
+        ],
+        "uncertainties": [
+          "The HTTP calls specify no timeout, status check, or retry; network or malformed-response failures can interrupt processing.",
+          "The word-count stage assumes a usable title column and string titles; missing or null data can fail processing.",
+          "The supplied files do not establish deployment, schedule activation, or execution results."
+        ],
+        "evidence": [
+          {
+            "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
+            "anchor": "@asset(deps=[topstory_ids], group_name=\"hackernews\", compute_kind=\"HackerNews API\")",
+            "claim": "The story-fetching asset declares a dependency on the ID-fetching asset.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
+            "anchor": "\"num_records\": len(df),  # Metadata can be any key-value pair\n            \"preview\": MetadataValue.md(str(df.head().to_markdown())),",
+            "claim": "The story asset returns a record count and Markdown preview as metadata.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/quickstart_etl/src/quickstart_etl/defs/assets.py",
+            "anchor": "return MaterializeResult(metadata={\"plot\": MetadataValue.md(md_content)})",
+            "claim": "The word-frequency asset attaches its generated plot as Markdown metadata.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/quickstart_etl/src/quickstart_etl/defs/schedules.py",
+            "anchor": "job=define_asset_job(name=\"all_assets_job\"), cron_schedule=\"0 0 * * *\"",
+            "claim": "The schedule definition specifies an asset job and a daily cron expression.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "dagster-io-dagster-example-freshness-windows",
+        "repo": "dagster-io/dagster",
+        "commit": "f8208c851fa6c9d5b3146ce5e51bf73877027ba0",
+        "title": "Configurable freshness warning and failure windows",
+        "mechanism": "The example constructs Dagster freshness policies with separate warning and failure time windows. Its module documentation says freshness policies automatically create checks for materialization timeliness; the supplied implementation only defines policies and does not attach them to assets.",
+        "benefit": "Offers a reusable way to specify distinct warning and failure thresholds for data timeliness.",
+        "conditions": [
+          "Requires Dagster and application of the policies to assets; attachment and execution are not shown."
+        ],
+        "baggage": [
+          "Repository license supplied as Apache-2.0.",
+          "Depends on Dagster's FreshnessPolicy API."
+        ],
+        "uncertainties": [
+          "Automatic check creation is a documentation claim, not verified by the supplied implementation.",
+          "The supplied files do not show alerting, check evaluation, or behavior when thresholds are crossed."
+        ],
+        "evidence": [
+          {
+            "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py",
+            "anchor": "daily_freshness_policy = dg.FreshnessPolicy.time_window(\n    fail_window=timedelta(hours=24),\n    warn_window=timedelta(hours=12),\n)",
+            "claim": "The example defines a daily policy with 12-hour warning and 24-hour failure windows.",
+            "kind": "implementation"
+          },
+          {
+            "path": "examples/data-quality-patterns/src/data_quality_patterns/defs/assets/freshness.py",
+            "anchor": "FreshnessPolicy automatically creates checks that verify assets are\nmaterialized within the expected time window.",
+            "claim": "The module documentation claims policies automatically create timeliness checks.",
+            "kind": "docs"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796323556-knWbQ3PXILZr1ewHZQrl",
+  "usage": {
+    "input_tokens": 1877,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 1874
+    },
+    "output_tokens": 1070,
+    "output_tokens_details": {
+      "reasoning_tokens": 136
+    },
+    "total_tokens": 2947,
+    "cost": 0.0076955,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0076955,
+      "upstream_inference_input_cost": 0.0023455,
+      "upstream_inference_output_cost": 0.00535
+    }
+  },
+  "request_sha256": "67825c8c3443bd8c81b5e86ab191b71a80134bd44b22204a7813a76230ae41b8"
+}
