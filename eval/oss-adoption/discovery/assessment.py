@@ -113,6 +113,8 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model) -> dict:
             "Preserve existing invariants and legitimate empty-set semantics. Return all dispositions.")
     result = client.ask(task, request, RATINGS)
     rows = resolve(result["assessments"], source_cards, files, commit)
+    source_commits = {card["id"]: card["commit"] for card in source_cards}
+    rows = [dict(row, source_commit=source_commits[row["id"]]) for row in rows]
     packet = {"target": TARGET, "commit": commit, "scope": "Public snapshot; six-file bounded static review",
               "assessments": rows, "inspected_files": list(files)}
     product = output / "products" / "miniforge"
