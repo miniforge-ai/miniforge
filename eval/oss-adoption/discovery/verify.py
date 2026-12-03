@@ -11,6 +11,11 @@ from urllib.parse import quote
 from collect import require_sha
 
 
+def unique_anchor(content: str, anchor: str) -> bool:
+    first = content.find(anchor)
+    return len(anchor) >= 20 and first >= 0 and content.find(anchor, first + 1) < 0
+
+
 def verify(cache: Path, proposals: Path, output: Path) -> None:
     inputs = json.loads((cache / "public-evidence.json").read_text())
     sources = {entry["repo"]: entry for entry in inputs}
@@ -41,7 +46,7 @@ def verify(cache: Path, proposals: Path, output: Path) -> None:
             if hashlib.sha256(content.encode()).hexdigest() != source["sha256"]:
                 raise ValueError("Materialized source differs from its captured digest")
             anchor = citation["anchor"]
-            if len(anchor) < 20 or content.count(anchor) != 1:
+            if not unique_anchor(content, anchor):
                 raise ValueError(f"Anchor needs one unambiguous match: {card['id']} {citation['path']} {anchor!r}")
             start = content[:content.index(anchor)].count("\n") + 1
             end = start + anchor.count("\n")
