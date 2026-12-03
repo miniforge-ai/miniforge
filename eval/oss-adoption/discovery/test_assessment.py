@@ -22,6 +22,17 @@ def rating() -> dict:
 
 
 class AssessmentTest(unittest.TestCase):
+    def test_product_and_upstream_citations_keep_their_own_provenance(self):
+        upstream = {"path": "upstream.py", "anchor": "persist_checkpoint_before_transition()",
+                    "kind": "implementation", "url": "https://example.test/pinned-upstream"}
+        row = rating()
+        row["evidence"].append({key: upstream[key] for key in ("path", "anchor")})
+        result = assessment.resolve([row], [{"id": "idea", "evidence": [upstream]}], {"source.clj": CONTENT}, "a" * 40)[0]
+        self.assertEqual("review", result["disposition"])
+        self.assertEqual([upstream], result["source_evidence"])
+        self.assertEqual(["source.clj"], [ref["path"] for ref in result["evidence"]])
+        self.assertIn("/miniforge/", result["evidence"][0]["url"])
+
     def test_nonactionable_or_unsupported_recommendations_are_deferred(self):
         cases = [dict(rating(), mode="none"), dict(rating(), experiment="  "),
                  dict(rating(), evidence=[]),
