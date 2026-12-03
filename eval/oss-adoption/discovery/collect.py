@@ -142,6 +142,9 @@ def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None =
                      "description": metadata["description"], "paths": paths,
                      "tree_truncated": tree.get("truncated", False), "readme_path": readme,
                      "readme": raw(repo, commit, readme, cache)}
+            notice_path = next((p for p in paths if p.lower() in ("notice", "notice.md", "notice.txt")), None)
+            if notice_path:
+                entry["attribution_notice"] = raw(repo, commit, notice_path, cache)
             write_json(pin, entry)
         pointer = entry["readme"].strip()
         if pointer in entry["paths"] and pointer.endswith(".md"):

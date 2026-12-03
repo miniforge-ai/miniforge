@@ -118,6 +118,7 @@ def publish(cache: Path, output: Path) -> None:
                         ("repo", "id", "commit", "license", "license_path", "license_notice")})
         sources[-1]["files"] = [{"path": file["path"], "sha256": file["sha256"]}
                                  for file in entry.get("source_files", [])]
+        sources[-1]["attribution_notice"] = pin.get("attribution_notice", "")
     write_json(output / "sources.json", {"sources": sources})
     esc = html.escape
     lines = ["# OSS catalog refresh", "", f"Validated {len(cards)} public mechanism cards from {len(sources)} repositories.",
