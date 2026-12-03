@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 from urllib.parse import quote
 
+from collect import require_sha
+
 
 def verify(cache: Path, proposals: Path, output: Path) -> None:
     inputs = json.loads((cache / "public-evidence.json").read_text())
@@ -22,6 +24,7 @@ def verify(cache: Path, proposals: Path, output: Path) -> None:
         if set(card) != required or card["id"] in ids:
             raise ValueError(f"Malformed or duplicate card: {card.get('id')}")
         ids.add(card["id"])
+        require_sha(card["commit"])
         entry = sources[card["repo"]]
         if card["commit"] != entry["commit"]:
             raise ValueError(f"Wrong source revision: {card['id']}")
@@ -34,7 +37,7 @@ def verify(cache: Path, proposals: Path, output: Path) -> None:
             if set(citation) != {"path", "anchor", "claim", "kind"} or citation["kind"] not in ("implementation", "docs"):
                 raise ValueError(f"Unexpected evidence fields or kind: {card['id']}")
             source = files[citation["path"]]
-            content = Path(source["local_path"]).read_text()
+            content = Path(source["local_path"]).read_bytes().decode("utf-8")
             if hashlib.sha256(content.encode()).hexdigest() != source["sha256"]:
                 raise ValueError("Materialized source differs from its captured digest")
             anchor = citation["anchor"]
