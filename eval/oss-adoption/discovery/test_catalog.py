@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -63,3 +64,4 @@ class CatalogTest(unittest.TestCase):
             self.assertIn("&lt;unsafe&gt;", content)
             self.assertIn('data-status="table"', content)
             self.assertNotIn("<script>alert", content)
+            self.assertEqual("table", json.loads((output / "products/miniforge/decisions.json").read_text())[card["key"]]["decision"])

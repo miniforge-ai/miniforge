@@ -14,6 +14,9 @@ def paragraphs(values: list[str]) -> str:
 
 
 def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: dict) -> None:
+    product = output / "products" / "miniforge"
+    product.mkdir(parents=True, exist_ok=True)
+    (product / "decisions.json").write_text(json.dumps(decisions, indent=2) + "\n")
     rows = {row["id"]: row for row in packet["assessments"]}
     cards = catalog["cards"]
     selected = sorted((card for card in cards if rows.get(card["id"], {}).get("disposition") == "review"),
@@ -73,6 +76,7 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
             f'updated {ESC(receipt["completed_at"])}</p>'
             '<p><a href="catalog.json">Generic OSS catalog JSON</a> · '
             '<a href="products/miniforge/assessment.json">Miniforge assessment JSON</a> · '
+            '<a href="products/miniforge/decisions.json">Review decisions JSON</a> · '
             '<a href="receipt.json">Run receipt</a> · <a href="sources.json">Source licenses</a></p>'
             '<p>Product comparison uses public GitHub code only. Private repository inputs are not admitted.</p>'
             '<div class="toolbar"><input id="search" type="search" aria-label="Search catalog" '
@@ -83,7 +87,8 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
             '<option value="table">Tabled</option></select><span id="count" role="status"></span></div>'
             '<p id="empty" hidden>No cards match this view. Try All catalog cards or another search.</p>'
             + "".join(sections) + f'<footer>{ESC(checks)} '
-            f'<a href="{ESC(receipt["run_url"], quote=True)}">Workflow and health</a></footer></main>'
+            f'<a href="{ESC(receipt["run_url"], quote=True)}">Refresh receipt</a> · '
+            '<a href="https://github.com/miniforge-ai/miniforge/actions/workflows/oss-discovery.yml">Latest workflow health</a></footer></main>'
             '<script>const search=document.querySelector("#search"),scope=document.querySelector("#scope");'
             'function filter(){let n=0;document.querySelectorAll("article").forEach(a=>{'
             'a.hidden=!(scope.value==="all"||a.dataset.status===scope.value)||'
