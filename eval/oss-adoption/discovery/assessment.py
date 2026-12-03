@@ -17,6 +17,9 @@ from scout import obj
 
 TARGET = "miniforge-ai/miniforge"
 FILE_LIMIT = 6
+IMPLEMENTATION_SUFFIXES = {".clj", ".cljc", ".cljs", ".py", ".rs", ".go", ".ts", ".tsx", ".js", ".jsx",
+                           ".java", ".c", ".cc", ".cpp", ".h", ".cs", ".ex", ".exs", ".rb", ".swift",
+                           ".kt", ".scala", ".sh", ".edn", ".yaml", ".yml", ".toml", ".sql"}
 CHOICE = obj(files={"type": "array", "items": TEXT, "maxItems": FILE_LIMIT}, why=TEXT)
 RATING = obj(id=TEXT, disposition={"type": "string", "enum": ["review", "defer", "suppress"]},
              priority={"type": "integer"},
@@ -36,22 +39,35 @@ def resolve(rows: list[dict], cards: list[dict], files: dict[str, str], commit: 
     if len(selected) > 5 or len(set(ranks)) != len(ranks) or any(rank < 1 for rank in ranks):
         raise ValueError("Review queue must contain at most five distinct positive ranks")
     for row in rows:
-        if row["disposition"] == "review" and not row["evidence"]:
-            raise ValueError("A review recommendation needs product implementation evidence")
+        rejected = False
+        verified = []
         for ref in row["evidence"]:
-            content = files[ref["path"]]
+            content = files.get(ref["path"], "")
             anchor = ref["anchor"]
             if len(anchor) < 20 or content.count(anchor) != 1:
-                raise ValueError("Product citation must match one unique source anchor")
+                rejected = True
+                continue
             line = content[:content.index(anchor)].count("\n") + 1
-            ref.update(sha256=hashlib.sha256(content.encode()).hexdigest(),
+            ref.update(kind="implementation" if Path(ref["path"]).suffix.lower() in IMPLEMENTATION_SUFFIXES else "docs",
+                       sha256=hashlib.sha256(content.encode()).hexdigest(),
                        url=f"https://github.com/{TARGET}/blob/{commit}/{quote(ref['path'], safe='/')}#L{line}")
+            verified.append(ref)
+        row["evidence"] = verified
+        actionable = (row["mode"] != "none" and row["experiment"].strip()
+                      and any(ref["kind"] == "implementation" for ref in verified))
+        if row["disposition"] == "review" and (rejected or not actionable):
+            row.update(disposition="defer", priority=0)
+            row["uncertainties"] += " Recommendation withheld: needs verified implementation evidence, an adoption action, and an experiment."
+        elif rejected:
+            row["uncertainties"] += " Unsupported product citation was removed."
     return rows
 
 
 def assess(cache: Path, output: Path, cards: list[dict], client: Model) -> dict:
-    cards = [{key: card[key] for key in ("id", "repo", "title", "mechanism", "benefit",
-                                        "conditions", "baggage", "uncertainties")} for card in cards]
+    cards = [{**{key: card[key] for key in ("id", "repo", "commit", "title", "mechanism", "benefit",
+                                           "conditions", "baggage", "uncertainties")},
+              "evidence": [{**{key: ref[key] for key in ("path", "kind", "claim")}, "anchor": ref["anchor"][:400]}
+                           for ref in card["evidence"][:2]]} for card in cards]
     metadata = json.loads(fetch(f"https://api.github.com/repos/{TARGET}", cache, max_age=86400))
     if metadata.get("private") or metadata["full_name"].lower() != TARGET.lower():
         raise ValueError("Public adapter refuses private or unexpected product input")
@@ -61,7 +77,8 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model) -> dict:
     paths = [node["path"] for node in tree["tree"] if node["type"] == "blob"]
     # List component names as well as a balanced file sample for finding existing implementations.
     components = sorted({p.split("/")[1] for p in paths if p.startswith("components/")})
-    overview = raw(TARGET, commit, "README.md", cache)[:12000]
+    readme = next((path for path in paths if path.lower() in ("readme.md", "readme.rst", "readme.txt", "readme")), None)
+    overview = raw(TARGET, commit, readme, cache)[:12000] if readme else ""
     brief = {"target": TARGET, "commit": commit, "readme": overview, "components": components,
              "paths": path_sample(paths)[:300], "cards": cards}
     choice = client.ask("PRODUCT ASSESSMENT: select at most six exact existing source paths to check "
@@ -79,6 +96,8 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model) -> dict:
             "overlapping ideas by suppressing weaker duplicates. A missing feature alone is insufficient. "
             "State unknowns and the limited inspection scope; never claim global novelty or measured benefit. "
             "Use review only with a concrete implementation integration point and an experiment. Include "
+            "Review requires an adoption mode other than none and a nonempty experiment. "
+            "Upstream evidence includes at most two anchors truncated to 400 characters; distinguish docs from implementation. "
             "unique verbatim product source anchors of at least 20 characters, copied from supplied files. "
             "Use priority 0 for defer/suppress. Explain adopt dependency vs adapt idea vs build. "
             "Preserve existing invariants and legitimate empty-set semantics. Return all dispositions.")
