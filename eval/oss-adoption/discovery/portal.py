@@ -40,9 +40,11 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
             fit = (f'<h3>Fit for Miniforge</h3><p><b>{ESC(row["category"])} · {ESC(row["mode"])} '
                    f'· {ESC(row["effort"])} effort</b></p><p>{ESC(row["benefit"])}</p>'
                    f'<p>{ESC(row["rationale"])}</p><h3>Smallest useful experiment</h3>'
-                   f'<p>{ESC(row["experiment"])}</p><p>{ESC(row["uncertainties"])}</p>{local}')
+                   f'<p>{ESC(row["experiment"]) if row["experiment"].strip() else "No experiment proposed until product fit is established."}</p>'
+                   f'<p>{ESC(row["uncertainties"])}</p>{local}')
             if row.get("target_commit"):
-                fit += f'<p class="meta">Assessed against {ESC(row["target_commit"][:12])}. '
+                basis = f'Source {ESC(row["source_commit"][:12])} · ' if row.get("source_commit") else ""
+                fit += f'<p class="meta">{basis}Miniforge {ESC(row["target_commit"][:12])}. '
                 fit += 'Earlier assessment; awaiting reevaluation.</p>' if row.get("stale") else 'Current review batch.</p>'
         recorded = (f'<p class="decision"><b>Your decision: {ESC(decision["decision"])}</b> '
                     f'{ESC(decision["reason"])}</p>') if decision else ""
@@ -57,7 +59,7 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
                         f'{paragraphs(card["conditions"] + card["baggage"] + card["uncertainties"])}'
                         f'{links}</details>{fit}<details><summary>Record an adoption or table decision</summary>'
                         f'<p>Copy this card key, open <a href="{action}">Run workflow</a>, select decide, '
-                        f'and enter the key, decision, and reason or revisit condition.</p>'
+                        f'and enter the key, decision, and a public reason or revisit condition.</p>'
                         f'<code>{ESC(key)}</code></details></article>')
         if row and row["disposition"] == "review" and not decision:
             summary.extend([f"## {row['priority']}. {card['title']}", "", row["benefit"], "", row["experiment"], ""])

@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import fcntl
 import hashlib
-import html
 import json
 import os
 from pathlib import Path
@@ -142,8 +141,7 @@ def screen_anchors(cache: Path, cards: list[dict]) -> dict:
     return {"cards": supported, "rejections": rejected}
 
 
-def publish(cache: Path, output: Path) -> None:
-    cards = json.loads((output / "catalog.json").read_text())["cards"]
+def write_sources(cache: Path, output: Path) -> None:
     inputs = json.loads((cache / "public-evidence.json").read_text())
     sources = []
     for entry in inputs:
@@ -153,27 +151,8 @@ def publish(cache: Path, output: Path) -> None:
         sources[-1]["files"] = [{"path": file["path"], "sha256": file["sha256"]}
                                  for file in entry.get("source_files", [])]
         sources[-1]["attribution_notice"] = pin.get("attribution_notice", "")
+        sources[-1]["license_detection_url"] = pin.get("license_detection_url")
     write_json(output / "sources.json", {"sources": sources})
-    esc = html.escape
-    lines = ["# OSS catalog refresh", "", f"Validated {len(cards)} public mechanism cards from {len(sources)} repositories.",
-             "", "Product fit has not been assessed. Citation checks establish anchor integrity, not semantic truth.", ""]
-    fragments = []
-    for card in cards:
-        lines.extend([f"- {card['repo']}: {card['title']}"])
-        links = " ".join(f'<a href="{esc(ref["url"], quote=True)}">Source {i+1}</a>'
-                         for i, ref in enumerate(card["evidence"]))
-        caveats = "".join(f"<li>{esc(value)}</li>" for value in
-                          card["conditions"] + card["baggage"] + card["uncertainties"])
-        fragments.append(f'<article><h2>{esc(card["title"])}</h2><p>{esc(card["repo"])}</p>'
-                         f'<p>{esc(card["mechanism"])}</p><p>{esc(card["benefit"])}</p>'
-                         f'<h3>Conditions, baggage, and unknowns</h3><ul>{caveats}</ul>{links}</article>')
-    (output / "SUMMARY.md").write_text("\n".join(lines) + "\n")
-    (output / "index.html").write_text(
-        '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-        '<title>Public OSS catalog</title><style>body{max-width:60rem;margin:2rem auto;padding:0 1rem;'
-        'font:17px/1.55 system-ui}article{border-top:1px solid #aaa;margin-top:2rem}</style>'
-        '<h1>Public OSS catalog</h1><p>Product fit has not been assessed. Anchors are verified; '
-        'benefits remain hypotheses.</p>' + "".join(fragments) + '</html>')
 
 
 def run(cache: Path, output: Path, model: str, selection: Path | None = None,
@@ -220,7 +199,7 @@ def run(cache: Path, output: Path, model: str, selection: Path | None = None,
     write_json(supported, {"cards": screened["cards"]})
     write_json(output / "rejections.json", {"rejections": screened["rejections"]})
     verify(cache, supported, output / "catalog.json")
-    publish(cache, output)
+    write_sources(cache, output)
     print(f"Public catalog ready; {client.calls} new model requests. No product assessment was run.")
 
 

@@ -72,13 +72,15 @@ class RegistryTest(unittest.TestCase):
         cards = merge_catalog({}, {"cards": [card(), card("second")]}, "first")["cards"]
         first_id, second_id = [row["id"] for row in cards]
         old = {"commit": "b" * 40, "scope": "Earlier bounded inspection", "inspected_files": ["earlier.clj"],
-               "assessments": [{"id": first_id, "disposition": "review", "priority": 1,
+               "assessments": [{"id": first_id, "disposition": "review", "priority": 1, "source_commit": "a" * 40,
                 "experiment": "Interrupt a transition", "evidence": [{"url": "https://example.test/old-snapshot"}]}]}
         incoming = {"commit": "c" * 40, "scope": "Current bounded inspection", "inspected_files": ["current.clj"],
                     "assessments": [{"id": second_id, "disposition": "review", "priority": 1}]}
+        cards[0] = dict(cards[0], commit="d" * 40)
         packet = merge_assessments(old, incoming, cards, "now")
         retained = packet["assessments"][0]
         self.assertEqual("b" * 40, retained["target_commit"])
+        self.assertEqual("a" * 40, retained["source_commit"])
         self.assertEqual("Interrupt a transition", retained["experiment"])
         self.assertTrue(retained["stale"])
         self.assertEqual(["earlier.clj"], retained["inspected_files"])

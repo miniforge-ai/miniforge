@@ -63,6 +63,7 @@ class AssessmentTest(unittest.TestCase):
             packet = assessment.assess(root, root, [card], client)
         self.assertEqual("readme.md", raw.call_args_list[0].args[2])
         self.assertEqual("review", packet["assessments"][0]["disposition"])
+        self.assertEqual(card["commit"], packet["assessments"][0]["source_commit"])
         for call in client.ask.call_args_list:
             supplied = call.args[1]["cards"][0]
             self.assertEqual(card["commit"], supplied["commit"])

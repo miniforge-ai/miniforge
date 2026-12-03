@@ -64,7 +64,10 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
     for directory in (cache, site, batch, site / "products" / "miniforge"):
         directory.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    catalog = read(site / "catalog.json", {"cards": []})
+    catalog = read(site / "catalog.json", {"schema_version": 1, "cards": []})
+    if catalog.get("schema_version") != 1 or any(not {"id", "key", "source_id"} <= card.keys() or card["key"] != card["id"]
+                                                for card in catalog["cards"]):
+        raise ValueError("Catalog state needs registry schema_version 1; unversioned source captures are incoming data, not persisted state")
     decisions = read(state / "decisions.json", {})
     receipt = read(site / "receipt.json", {})
     prior_packet = read(site / "products/miniforge/assessment.json", {

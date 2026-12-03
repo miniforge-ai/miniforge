@@ -90,6 +90,7 @@ class ScoutTest(unittest.TestCase):
             cache.mkdir()
             collect.write_json(root / "selection.json", [{"repo": "test/repo"}])
             pin = {"repo": "test/repo", "id": 1, "commit": "a" * 40, "license": "MIT",
+                   "license_detection_url": "https://api.github.com/repos/test/repo/license?ref=" + "a" * 40,
                    "license_notice": "Permission is hereby granted", "license_path": "LICENSE",
                    "description": "test", "paths": ["README.md", "source.py"], "tree_truncated": False,
                    "readme_path": "README.md", "readme": "Test implementation"}
@@ -111,18 +112,6 @@ class ScoutTest(unittest.TestCase):
             collect.write_json(root / "pins.json", {"sources": [{"repo": "test/repo", "commit": "a" * 40}]})
             with patch.object(collect, "fetch", side_effect=AssertionError("Unexpected network request")):
                 collect.prepare(root, root / "pins.json")
-
-    def test_output_html_escapes_upstream_text(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            collect.write_json(root / "public-evidence.json", [])
-            collect.write_json(root / "catalog.json", {"cards": [{"title": "<script>alert(1)</script>",
-                "repo": "test/repo", "mechanism": "<img src=x onerror=alert(1)>", "benefit": "test",
-                "conditions": [], "baggage": [], "uncertainties": [], "evidence": []}]})
-            scout.publish(root, root)
-            content = (root / "index.html").read_text()
-            self.assertNotIn("<script>", content)
-            self.assertIn("&lt;script&gt;", content)
 
 
 if __name__ == "__main__":

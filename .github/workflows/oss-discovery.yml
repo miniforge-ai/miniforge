@@ -21,7 +21,7 @@ on:
         default: table
       reason:
         type: string
-        description: Decision reason or condition for revisiting
+        description: Public decision reason or revisit condition
   schedule:
     - cron: '23 9 * * 2'
 

@@ -27,6 +27,18 @@ def sample() -> dict:
 
 
 class CatalogTest(unittest.TestCase):
+    def test_invalid_registry_state_is_rejected_before_crawling_or_model_calls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            (state / "site").mkdir()
+            for value in ({"cards": [sample()]}, {"schema_version": 1, "cards": [{"source_id": "raw"}]}):
+                (state / "site/catalog.json").write_text(json.dumps(value))
+                with patch.object(app, "Model") as model, patch.object(app, "shortlist") as intake:
+                    with self.assertRaisesRegex(ValueError, "registry schema_version"):
+                        app.refresh(state, "fixture/model", "refresh", "", "", "")
+                    model.assert_not_called()
+                    intake.assert_not_called()
+
     def test_successful_empty_batch_publishes_an_explicit_empty_state_and_advances_intake(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
@@ -93,7 +105,8 @@ class CatalogTest(unittest.TestCase):
             resolve([row, dict(row, id="other")], [sample(), dict(sample(), id="other")], files, "abc")
 
     def test_portal_escapes_untrusted_text_and_preserves_feedback(self):
-        card = merge_catalog({}, {"cards": [dict(sample(), title="<script>alert(1)</script>")]}, "now")["cards"][0]
+        card = merge_catalog({}, {"cards": [dict(sample(), title="<script>alert(1)</script>",
+                                               mechanism="<img src=x onerror=alert(1)>")]}, "now")["cards"][0]
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory)
             render(output, {"cards": [card]}, {"assessments": []},
@@ -104,4 +117,5 @@ class CatalogTest(unittest.TestCase):
             self.assertIn("&lt;unsafe&gt;", content)
             self.assertIn('data-status="table"', content)
             self.assertNotIn("<script>alert", content)
+            self.assertNotIn("<img src=x", content)
             self.assertEqual("table", json.loads((output / "products/miniforge/decisions.json").read_text())[card["key"]]["decision"])

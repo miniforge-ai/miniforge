@@ -12,7 +12,7 @@ Search all cards or filter the review queue, deferred ideas, and recorded choice
 
 To mark an idea for adoption or table it, copy its card key and open the
 [discovery workflow](https://github.com/miniforge-ai/miniforge/actions/workflows/oss-discovery.yml).
-Run the `decide` action with the key, choice, and a reason or revisit condition.
+Run the `decide` action with the key, choice, and a public reason or revisit condition.
 Use `reopen` to return a choice to the assessment pool. These choices persist.
 Changed model IDs are reconciled against up to eight prior mechanisms per source.
 Known aliases reuse the same key. Uncertain matches stay separate.
