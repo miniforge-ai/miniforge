@@ -55,6 +55,10 @@ class RegistryTest(unittest.TestCase):
             merge_catalog(prior, {"cards": [card("other", "another/repo")]}, "second", {"other": key})
         with self.assertRaisesRegex(ValueError, "Two incoming"):
             merge_catalog(prior, {"cards": [card("one"), card("two")]}, "second", {"one": key, "two": key})
+        two = merge_catalog(prior, {"cards": [card("another")]}, "second")
+        other_key = two["cards"][1]["key"]
+        with self.assertRaisesRegex(ValueError, "alias ownership"):
+            merge_catalog(two, {"cards": [card()]}, "third", {"first": other_key})
 
     def test_decisions_remain_attached_to_a_reconciled_identity(self):
         prior = merge_catalog({}, {"cards": [card()]}, "first")
@@ -67,14 +71,18 @@ class RegistryTest(unittest.TestCase):
     def test_prior_product_fit_retains_provenance_outside_the_active_queue(self):
         cards = merge_catalog({}, {"cards": [card(), card("second")]}, "first")["cards"]
         first_id, second_id = [row["id"] for row in cards]
-        old = {"commit": "b" * 40, "assessments": [{"id": first_id, "disposition": "review", "priority": 1,
+        old = {"commit": "b" * 40, "scope": "Earlier bounded inspection", "inspected_files": ["earlier.clj"],
+               "assessments": [{"id": first_id, "disposition": "review", "priority": 1,
                 "experiment": "Interrupt a transition", "evidence": [{"url": "https://example.test/old-snapshot"}]}]}
-        incoming = {"commit": "c" * 40, "assessments": [{"id": second_id, "disposition": "review", "priority": 1}]}
+        incoming = {"commit": "c" * 40, "scope": "Current bounded inspection", "inspected_files": ["current.clj"],
+                    "assessments": [{"id": second_id, "disposition": "review", "priority": 1}]}
         packet = merge_assessments(old, incoming, cards, "now")
         retained = packet["assessments"][0]
         self.assertEqual("b" * 40, retained["target_commit"])
         self.assertEqual("Interrupt a transition", retained["experiment"])
         self.assertTrue(retained["stale"])
+        self.assertEqual(["earlier.clj"], retained["inspected_files"])
+        self.assertEqual("Earlier bounded inspection", retained["scope"])
         self.assertEqual("defer", retained["disposition"])
         self.assertEqual([second_id], packet["review_ids"])
         self.assertFalse(packet["assessments"][1]["stale"])
