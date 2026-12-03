@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -15,6 +16,45 @@ from verify import verify
 
 
 class CollectionTest(unittest.TestCase):
+    def test_revision_mismatch_is_rejected_before_a_source_request(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            collect.write_json(root / "public-inputs.json", [{"repo": "test/repo", "commit": "old"}])
+            collect.write_json(root / "test_repo.pin.json", {"repo": "test/repo", "commit": "new"})
+            collect.write_json(root / "plan.json", {"repositories": [{"repo": "test/repo", "files": []}]})
+            with patch.object(collect, "raw") as request:
+                with self.assertRaisesRegex(ValueError, "revisions differ"):
+                    collect.inspect_selected(root, root / "plan.json")
+                request.assert_not_called()
+
+    def test_uncached_local_request_starts_a_new_batch_budget(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True):
+            root = Path(directory)
+            (root / "requests.jsonl").write_text(json.dumps({"run": "local", "bytes": 32_000_000}) + "\n")
+            def download(*args, **kwargs):
+                (root / (hashlib.sha256(b"https://api.github.com/example").hexdigest() + ".pending")).write_bytes(b"ok")
+                return type("Response", (), {"returncode": 0})()
+            with patch.object(collect.subprocess, "run", side_effect=download), patch.object(collect.time, "sleep"):
+                self.assertEqual(b"ok", collect.fetch("https://api.github.com/example", root))
+            self.assertNotEqual("local", os.environ["OSS_DISCOVERY_RUN"])
+
+    def test_crlf_source_digest_is_preserved(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            content = "def explicit_contract_with_long_unique_name():\r\n    pass\r\n"
+            (root / "source.py").write_bytes(content.encode())
+            collect.write_json(root / "public-evidence.json", [{"repo": "test/repo", "commit": "abc", "license": "MIT",
+                "source_files": [{"path": "source.py", "local_path": str(root / "source.py"),
+                                  "sha256": hashlib.sha256(content.encode()).hexdigest()}]}])
+            card = {key: "test" for key in ("id", "repo", "commit", "title", "mechanism", "benefit")}
+            card.update(repo="test/repo", commit="abc", conditions=[], baggage=[], uncertainties=[],
+                        evidence=[{"path": "source.py", "kind": "implementation", "claim": "source function",
+                                   "anchor": content.rstrip()}])
+            collect.write_json(root / "proposals.json", {"cards": [card]})
+            verify(root, root / "proposals.json", root / "catalog.json")
+            self.assertEqual(hashlib.sha256(content.encode()).hexdigest(),
+                             json.loads((root / "catalog.json").read_text())["cards"][0]["evidence"][0]["source_sha256"])
+
     def test_public_license_filter_and_rotation(self):
         row = {"full_name": "new/repo", "id": 9, "license": {"spdx_id": "MIT"}}
         self.assertTrue(intake.eligible(row))

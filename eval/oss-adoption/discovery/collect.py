@@ -33,7 +33,7 @@ def fetch(url: str, cache: Path, limit: int = LIMIT, max_age: int | None = None)
     pause = cache / "deferred-until.json"
     if pause.is_file() and time.time() < json.loads(pause.read_text())["until"]:
         raise RuntimeError("Source host is paused after a failed request; see deferred-until.json")
-    run = os.environ.get("OSS_DISCOVERY_RUN", "local")
+    run = os.environ.setdefault("OSS_DISCOVERY_RUN", os.urandom(8).hex())
     log_path = cache / "requests.jsonl"
     requests = [json.loads(line) for line in log_path.read_text().splitlines()] if log_path.exists() else []
     current = [row for row in requests if row.get("run") == run]
@@ -158,6 +158,8 @@ def inspect_selected(cache: Path, plan: Path) -> None:
         repo = selection["repo"]
         entry = by_repo[repo]
         pin = json.loads((cache / (repo.replace("/", "_") + ".pin.json")).read_text())
+        if pin["commit"] != entry["commit"] or pin["repo"] != entry["repo"]:
+            raise ValueError("Pin and prepared input revisions differ; run prepare before inspection")
         paths = list(dict.fromkeys(selection["files"]))
         if len(paths) > 3 or not set(paths) <= set(pin["paths"]):
             raise ValueError(f"Selection exceeds scope or references a missing file: {repo}")
