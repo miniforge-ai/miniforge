@@ -83,7 +83,7 @@ def path_sample(paths: list[str]) -> list[str]:
                 and not any(part in path.split("/") for part in ("vendor", "node_modules", "generated", ".git", "dist"))]
     groups = {}
     for path in eligible:
-        group = path.split("/")[0]
+        group = "/".join(path.split("/")[:2])
         groups.setdefault(group, []).append(path)
     sample = []
     for index in range(200):
@@ -110,7 +110,11 @@ def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None =
         if repo not in pins or entry is None:
             metadata = json.loads(fetch(f"https://api.github.com/repos/{repo}", cache, max_age=86400))
             if metadata.get("private") or metadata.get("fork") or metadata.get("archived"):
-                raise ValueError(f"Candidate requires separate admission review: {repo}")
+                print("deferred", repo, "private, fork, or archived", flush=True)
+                continue
+            if (metadata.get("license") or {}).get("spdx_id") not in ("MIT", "Apache-2.0"):
+                print("deferred", repo, "license requires review", flush=True)
+                continue
             repo = metadata["full_name"]
             head = quote(metadata["default_branch"], safe="")
             commit = pins[repo]["commit"] if repo in pins else json.loads(
@@ -120,15 +124,19 @@ def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None =
         if entry is None:
             tree = json.loads(fetch(f"https://api.github.com/repos/{repo}/git/trees/{commit}?recursive=1", cache, 8_000_000))
             paths = [node["path"] for node in tree["tree"] if node["type"] == "blob"]
-            readme = next(p for p in paths if p.lower() == "readme.md")
-            license_path = next(p for p in paths if p.lower() in ("license", "license.md", "license.txt"))
+            readme = next((p for p in paths if p.lower() in ("readme.md", "readme.rst", "readme.txt", "readme")), None)
+            license_path = next((p for p in paths if p.lower() in ("license", "license.md", "license.txt")), None)
+            if not readme or not license_path:
+                print("deferred", repo, "no root README or license notice", flush=True)
+                continue
             notice = raw(repo, commit, license_path, cache)
             spdx = (metadata.get("license") or {}).get("spdx_id")
             if spdx not in ("MIT", "Apache-2.0"):
                 raise ValueError(f"Pilot has no approved retention basis: {repo} {spdx}")
             expected = "Permission is hereby granted" if spdx == "MIT" else "Apache License"
             if expected not in notice:
-                raise ValueError(f"License notice needs review: {repo}")
+                print("deferred", repo, "license notice needs review", flush=True)
+                continue
             entry = {"repo": repo, "id": metadata["id"], "commit": commit, "license": spdx,
                      "license_path": license_path, "license_notice": notice,
                      "description": metadata["description"], "paths": paths,
