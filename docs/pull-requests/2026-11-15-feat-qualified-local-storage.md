@@ -53,10 +53,10 @@ held-descriptor identity with the pre-acquisition observation before transferrin
 ownership. An A→B→A swap that pins B while restoring the path to A refuses and
 releases B. No pathname-only observation is accepted as descriptor identity.
 
-The initial Linux profile accepts an unambiguous writable single-device XFS mount,
-recognized AHCI or PCIe-NVMe driver ancestry, exact no-virtualization evidence from
-the installed native detector, and no known unsafe flags or separate journal/realtime
-devices. Missing or unknown evidence refuses. Ext4 remains deferred until positive
+The Linux profile requires an unambiguous writable single-device XFS mount with
+recognized AHCI or PCIe-NVMe driver ancestry. The installed native detector must
+report exact no-virtualization evidence. Unsafe flags and separate journal or
+realtime devices are rejected. Missing or unknown evidence refuses. Ext4 remains deferred until positive
 journal-topology evidence exists. Mount observation must match the kernel device
 identity and visible parent chain; hidden and stacked mounts refuse.
 macOS requires writable APFS, enabled volume
@@ -82,7 +82,7 @@ The prepared descriptor-helper composition passes 77 tests /
 The exact project integration alias passes 24 tests / 83 assertions. The same
 native packet is wired into the hosted Darwin gate. Local positive checks
 qualify and resolve a disposable APFS root, attach a protected child and release
-the owned handle, with four successful assertions in each runtime mode.
+the owned handle. Each runtime mode passes four assertions.
 These are runtime/storage-contract checks, not power-loss certification or
 proof that an unsupported hosted VM qualifies as persistent authority storage.
 
