@@ -38,3 +38,19 @@
     (testing "no temp files are left behind and keys list cleanly"
       (is (= ["prompt/a/1.0.0"] (vec (store/list-keys s))))
       (is (= 1 (count (.listFiles (io/file dir))))))))
+
+(deftest failed-overwrite-keeps-previous-value-test
+  (let [dir      (temp-dir)
+        s        (store/create-local-store {:path dir})
+        real-spit spit
+        key      "prompt/a/1.0.0"]
+    (store/put-value s key {:v 1})
+    (testing "a write that fails after partial output leaves the old value readable"
+      (with-redefs [spit (fn [f content & opts]
+                           (apply real-spit f (subs content 0 2) opts)
+                           (throw (ex-info "disk full" {})))]
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (store/put-value s key {:v 2})))))
+    (testing "normal I/O restored: previous value intact, temp file removed"
+      (is (= {:v 1} (store/get-value s key)))
+      (is (= 1 (count (.listFiles (io/file dir))))))))
