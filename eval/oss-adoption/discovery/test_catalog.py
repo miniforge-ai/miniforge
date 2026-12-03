@@ -6,7 +6,10 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock
+from unittest.mock import patch
 
+import catalog as app
 from assessment import resolve
 from catalog import decide
 from catalog import merge_catalog
@@ -20,6 +23,40 @@ def sample() -> dict:
 
 
 class CatalogTest(unittest.TestCase):
+    def test_changed_model_identity_is_reconciled_and_invalid_targets_rejected(self):
+        prior = merge_catalog({}, {"cards": [sample()]}, "first")
+        key = prior["cards"][0]["key"]
+        incoming = {"cards": [dict(sample(), id="renamed")]}
+        client = Mock()
+        client.ask.return_value = {"matches": [{"id": "renamed", "existing_key": key, "reason": "Same invariant"}]}
+        self.assertEqual({"renamed": key}, app.reconcile(prior, incoming, client))
+        self.assertEqual({}, app.reconcile(prior, {"cards": [sample()]}, client))
+        self.assertEqual(1, client.ask.call_count)
+        client.ask.return_value = {"matches": [{"id": "renamed", "existing_key": "invented", "reason": "unsupported"}]}
+        with self.assertRaisesRegex(ValueError, "invalid source identity"):
+            app.reconcile(prior, incoming, client)
+
+    def test_render_failure_does_not_advance_intake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            (state / "cache").mkdir()
+            (state / "cache/intake.json").write_text('{"round": 7, "visits": {}}')
+            def extract(cache, batch, *args):
+                fixtures = {"catalog.json": {"cards": [sample()]}, "sources.json": {"sources": []},
+                            "rejections.json": {"rejections": []}, "next-intake.json": {"round": 8, "visits": {}},
+                            "intake.json": {"query": "example"}}
+                for name, value in fixtures.items():
+                    (batch / name).write_text(json.dumps(value))
+            with patch.object(app, "shortlist", return_value=state / "selection.json"), \
+                 patch.object(app, "run", side_effect=extract), patch.object(app, "Model") as model, \
+                 patch.object(app, "assess", return_value={"commit": "a" * 40, "assessments": []}), \
+                 patch.object(app, "render", side_effect=OSError("render failed")), \
+                 patch.dict(app.os.environ, {"OSS_DISCOVERY_RUN": "failed-publication"}):
+                model.return_value.calls = model.return_value.input_bytes = 0
+                with self.assertRaisesRegex(OSError, "render failed"):
+                    app.refresh(state, "fixture/model", "refresh", "", "", "")
+            self.assertEqual(7, json.loads((state / "cache/intake.json").read_text())["round"])
+
     def test_refresh_keeps_other_sources_and_first_observation(self):
         first = merge_catalog({}, {"cards": [sample()]}, "first")
         updated = dict(sample(), commit="b" * 40)
@@ -42,13 +79,12 @@ class CatalogTest(unittest.TestCase):
 
     def test_review_requires_real_product_evidence_and_unique_ranks(self):
         row = {"id": "idea", "disposition": "review", "priority": 1,
+               "mode": "adapt_idea", "experiment": "Interrupt and resume", "uncertainties": "Static evidence.",
                "evidence": [{"path": "source.clj", "anchor": "unique long integration point"}]}
         files = {"source.clj": "(def unique long integration point)"}
         self.assertIn("#L1", resolve([copy.deepcopy(row)], [sample()], files, "a" * 40)[0]["evidence"][0]["url"])
-        with self.assertRaisesRegex(ValueError, "unique source anchor"):
-            resolve([copy.deepcopy(row)], [sample()], {"source.clj": "missing"}, "abc")
-        with self.assertRaisesRegex(ValueError, "implementation evidence"):
-            resolve([dict(row, evidence=[])], [sample()], files, "abc")
+        self.assertEqual("defer", resolve([copy.deepcopy(row)], [sample()], {"source.clj": "missing"}, "abc")[0]["disposition"])
+        self.assertEqual("defer", resolve([dict(row, evidence=[])], [sample()], files, "abc")[0]["disposition"])
         with self.assertRaises(ValueError):
             resolve([row, dict(row, id="other")], [sample(), dict(sample(), id="other")], files, "abc")
 
