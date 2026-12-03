@@ -76,6 +76,7 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
             'code{overflow-wrap:anywhere}.decision{background:#fff1cf;padding:12px}[hidden]{display:none!important}</style>'
             '<main><p>MINIFORGE · OSS DISCOVERY</p><h1>Ideas worth bringing home.</h1>'
             '<p>Reusable mechanisms, their baggage, and evidence of where they could improve Miniforge.</p>'
+            + ('<p>No supported ideas yet. Future refreshes will keep looking.</p>' if not cards else '') +
             f'<p>{len(cards)} catalog cards · up to {len(selected)} direct-review candidates · '
             f'updated {ESC(receipt["completed_at"])}</p>'
             '<p><a href="catalog.json">Generic OSS catalog JSON</a> · '

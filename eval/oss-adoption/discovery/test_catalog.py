@@ -23,6 +23,25 @@ def sample() -> dict:
 
 
 class CatalogTest(unittest.TestCase):
+    def test_successful_empty_batch_publishes_an_explicit_empty_state_and_advances_intake(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            def extract(cache, batch, *args):
+                fixtures = {"catalog.json": {"cards": []}, "sources.json": {"sources": []},
+                            "rejections.json": {"rejections": []}, "next-intake.json": {"round": 1, "visits": {}},
+                            "intake.json": {"query": "example"}}
+                for name, value in fixtures.items():
+                    (batch / name).write_text(json.dumps(value))
+            with patch.object(app, "shortlist", return_value=state / "selection.json"), \
+                 patch.object(app, "run", side_effect=extract), patch.object(app, "Model") as model, \
+                 patch.object(app, "assess") as assess, patch.dict(app.os.environ, {"OSS_DISCOVERY_RUN": "empty-batch"}):
+                model.return_value.calls = model.return_value.input_bytes = 0
+                app.refresh(state, "fixture/model", "refresh", "", "", "")
+                assess.assert_not_called()
+            self.assertEqual(1, json.loads((state / "cache/intake.json").read_text())["round"])
+            self.assertIn("No supported ideas yet", (state / "site/index.html").read_text())
+            self.assertEqual([], json.loads((state / "site/catalog.json").read_text())["cards"])
+
     def test_changed_model_identity_is_reconciled_and_invalid_targets_rejected(self):
         prior = merge_catalog({}, {"cards": [sample()]}, "first")
         key = prior["cards"][0]["key"]

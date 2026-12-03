@@ -67,7 +67,9 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
     catalog = read(site / "catalog.json", {"cards": []})
     decisions = read(state / "decisions.json", {})
     receipt = read(site / "receipt.json", {})
-    prior_packet = read(site / "products/miniforge/assessment.json", {"assessments": []})
+    prior_packet = read(site / "products/miniforge/assessment.json", {
+        "target": "miniforge-ai/miniforge", "commit": None, "assessments": [], "inspected_files": [],
+        "scope": "No candidates; product snapshot has not been assessed"})
     if action == "decide":
         decisions = decide(catalog["cards"], decisions, key, decision, reason, now)
         write_json(state / "decisions.json", decisions)
@@ -76,8 +78,6 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
         client = Model(cache, model)
         selection = shortlist(cache, batch)
         run(cache, batch, model, selection, client)
-        if not read(batch / "catalog.json", {}).get("cards"):
-            raise ValueError("No supported cards extracted; keep the last completed catalog")
         incoming = read(batch / "catalog.json", {})
         matches = reconcile(catalog, incoming, client)
         catalog = merge_catalog(catalog, incoming, now, matches)
