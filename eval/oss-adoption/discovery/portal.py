@@ -19,7 +19,8 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
     (product / "decisions.json").write_text(json.dumps(decisions, indent=2) + "\n")
     rows = {row["id"]: row for row in packet["assessments"]}
     cards = catalog["cards"]
-    selected = sorted((card for card in cards if rows.get(card["id"], {}).get("disposition") == "review"),
+    active = set(packet.get("review_ids", [row["id"] for row in packet["assessments"] if row["disposition"] == "review"]))
+    selected = sorted((card for card in cards if card["id"] in active and card["key"] not in decisions),
                       key=lambda card: rows[card["id"]]["priority"])
     sections = []
     summary = ["# Miniforge improvement catalog", "", f"Updated {receipt['completed_at']}", "",
@@ -40,6 +41,9 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
                    f'· {ESC(row["effort"])} effort</b></p><p>{ESC(row["benefit"])}</p>'
                    f'<p>{ESC(row["rationale"])}</p><h3>Smallest useful experiment</h3>'
                    f'<p>{ESC(row["experiment"])}</p><p>{ESC(row["uncertainties"])}</p>{local}')
+            if row.get("target_commit"):
+                fit += f'<p class="meta">Assessed against {ESC(row["target_commit"][:12])}. '
+                fit += 'Earlier assessment; awaiting reevaluation.</p>' if row.get("stale") else 'Current review batch.</p>'
         recorded = (f'<p class="decision"><b>Your decision: {ESC(decision["decision"])}</b> '
                     f'{ESC(decision["reason"])}</p>') if decision else ""
         # Feedback is an authenticated workflow dispatch, never a public mutation endpoint.

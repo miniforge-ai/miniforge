@@ -16,6 +16,17 @@ from verify import verify
 
 
 class CollectionTest(unittest.TestCase):
+    def test_duplicate_repository_rows_are_rejected_before_collection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            collect.write_json(root / "selection.json", [{"repo": "Example/Repo"}, {"repo": "example/repo"}])
+            collect.write_json(root / "plan.json", {"repositories": [{"repo": "example/repo"}, {"repo": "example/repo"}]})
+            with patch.object(collect, "fetch", side_effect=AssertionError("Unexpected request")):
+                with self.assertRaisesRegex(ValueError, "distinct repositories"):
+                    collect.prepare(root, selection=root / "selection.json")
+                with self.assertRaisesRegex(ValueError, "once per acquisition"):
+                    collect.inspect_selected(root, root / "plan.json")
+
     def test_repository_casing_keeps_the_requested_pin_and_cache_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

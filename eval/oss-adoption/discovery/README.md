@@ -14,6 +14,8 @@ To mark an idea for adoption or table it, copy its card key and open the
 [discovery workflow](https://github.com/miniforge-ai/miniforge/actions/workflows/oss-discovery.yml).
 Run the `decide` action with the key, choice, and a reason or revisit condition.
 Use `reopen` to return a choice to the assessment pool. These choices persist.
+Changed model IDs are reconciled against up to eight prior mechanisms per source.
+Known aliases reuse the same key. Uncertain matches stay separate.
 Marking adoption records intent. It does not change product code.
 
 ## Continuous operation
@@ -63,6 +65,8 @@ Completed cards are hypotheses from bounded static inspection. Citation checks
 prove anchor integrity. They do not prove benefit, global novelty, or complete
 knowledge of the target. Product review inspects at most six files and reassesses
 at most 16 recent, undecided cards per run. Older cards remain in the catalog.
+Earlier product judgments retain their source and target revisions. Only the
+current batch contributes to the active review queue; earlier judgments are marked stale.
 
 ## Validation
 
