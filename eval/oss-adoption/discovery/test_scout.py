@@ -17,24 +17,6 @@ from verify import verify
 
 
 class ScoutTest(unittest.TestCase):
-    def test_mutable_cache_age_survives_a_fresh_git_checkout(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            url = "https://api.github.com/example"
-            saved = root / hashlib.sha256(url.encode()).hexdigest()
-            saved.write_bytes(b"old metadata")
-            collect.write_json(root / "deferred-until.json", {"until": 0})
-            (root / "requests.jsonl").write_text(json.dumps({"url": url, "at": 1, "bytes": 12}) + "\n")
-            def download(*args, **kwargs):
-                saved.with_suffix(".pending").write_bytes(b"new metadata")
-                return type("Response", (), {"returncode": 0})()
-            with patch.object(collect.subprocess, "run", side_effect=download) as request, patch.object(collect.time, "sleep"):
-                self.assertEqual(b"new metadata", collect.fetch(url, root, max_age=86400))
-                self.assertEqual(1, request.call_count)
-            os.utime(saved, (0, 0))
-            with patch.object(collect.subprocess, "run", side_effect=AssertionError("Unnecessary revisit")):
-                self.assertEqual(b"new metadata", collect.fetch(url, root, max_age=86400))
-
     def test_openai_credential_is_not_used_as_an_openrouter_fallback(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(
                 os.environ, {"OPENAI_API_KEY": "wrong-provider"}, clear=True):

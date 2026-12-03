@@ -24,6 +24,8 @@ def merge_catalog(previous: dict, incoming: dict, now: str, matches: dict | None
     for original in incoming["cards"]:
         card = dict(original)
         alias = card["id"]
+        if matched.get(alias) and known.get((card["repo"], alias)) not in (None, matched[alias]):
+            raise ValueError("Identity match conflicts with saved alias ownership")
         key = matched.get(alias) or known.get((card["repo"], alias))
         if key and (key not in entries or entries[key]["repo"] != card["repo"]):
             raise ValueError("An identity match must reference the same source repository")
@@ -45,10 +47,13 @@ def merge_assessments(previous: dict, incoming: dict, cards: list[dict], now: st
     for row in previous.get("assessments", []):
         if row["id"] in snapshots:
             rows[row["id"]] = dict(row, target_commit=row.get("target_commit", previous.get("commit")),
+                                   scope=row.get("scope", previous.get("scope")),
+                                   inspected_files=row.get("inspected_files", previous.get("inspected_files", [])),
                                    previous_disposition=row.get("previous_disposition", row["disposition"]),
                                    disposition="defer", priority=0, stale=True)
     for row in incoming.get("assessments", []):
         rows[row["id"]] = dict(row, target_commit=incoming["commit"], source_commit=snapshots[row["id"]],
+                               scope=incoming.get("scope"), inspected_files=incoming.get("inspected_files", []),
                                assessed_at=now, stale=False)
     active = sorted((row for row in incoming.get("assessments", []) if row["disposition"] == "review"),
                     key=lambda row: row["priority"])

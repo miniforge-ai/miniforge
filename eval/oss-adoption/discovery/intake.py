@@ -23,17 +23,20 @@ def shortlist(cache: Path, output: Path) -> Path:
     ledger_path = cache / "intake.json"
     ledger = json.loads(ledger_path.read_text()) if ledger_path.exists() else {"round": 0, "visits": {}}
     seeds = json.loads((ROOT / "selection.json").read_text())
+    visits = ledger["visits"]
+    names = {repo.lower(): repo for repo in visits}
+    for seed in seeds:
+        names.setdefault(seed["repo"].lower(), seed["repo"])
     query = QUERIES[ledger["round"] % len(QUERIES)]
     parameters = urlencode({"q": query + " stars:>=5 fork:false archived:false",
                             "sort": "updated", "order": "desc", "per_page": 12})
     result = json.loads(fetch("https://api.github.com/search/repositories?" + parameters, cache, max_age=86400))
-    admitted = [{"repo": row["full_name"], "id": row["id"], "reason": query}
+    admitted = [{"repo": names.get(row["full_name"].lower(), row["full_name"]), "id": row["id"], "reason": query}
                 for row in result["items"] if eligible(row)
                 and row["full_name"].lower() != "miniforge-ai/miniforge"]
     write_json(output / "intake.json", {"query": query, "checked_at": time.time(),
                "screened": len(result["items"]), "eligible": admitted,
                "policy": "MIT/Apache-2.0, public, active, non-fork; metadata only"})
-    visits = ledger["visits"]
     known = {row["repo"]: row for row in seeds + admitted}
     for repo in visits:
         known.setdefault(repo, {"repo": repo, "reason": "previously admitted source"})

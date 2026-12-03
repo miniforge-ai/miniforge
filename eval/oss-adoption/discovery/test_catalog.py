@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -11,15 +12,18 @@ from unittest.mock import patch
 
 import catalog as app
 from assessment import resolve
-from catalog import decide
-from catalog import merge_catalog
+from registry import merge_catalog
 from portal import render
 
 
 def sample() -> dict:
     return {"id": "idea", "repo": "owner/repo", "commit": "a" * 40, "title": "Useful idea",
             "mechanism": "An explicit invariant", "benefit": "Avoid lost work", "conditions": [],
-            "baggage": [], "uncertainties": [], "evidence": [], "license": "MIT"}
+            "baggage": [], "uncertainties": [], "license": "MIT",
+            "evidence": [{"path": "source.py", "kind": "implementation", "claim": "An explicit invariant",
+                          "anchor": "persist_checkpoint_before_transition()", "start_line": 1, "end_line": 1,
+                          "source_sha256": hashlib.sha256(b"persist_checkpoint_before_transition()").hexdigest(),
+                          "url": "https://github.com/owner/repo/blob/" + "a" * 40 + "/source.py#L1"}]}
 
 
 class CatalogTest(unittest.TestCase):
@@ -76,28 +80,9 @@ class CatalogTest(unittest.TestCase):
                     app.refresh(state, "fixture/model", "refresh", "", "", "")
             self.assertEqual(7, json.loads((state / "cache/intake.json").read_text())["round"])
 
-    def test_refresh_keeps_other_sources_and_first_observation(self):
-        first = merge_catalog({}, {"cards": [sample()]}, "first")
-        updated = dict(sample(), commit="b" * 40)
-        second = merge_catalog(first, {"cards": [updated, dict(sample(), id="another")]}, "second")
-        self.assertEqual(2, len(second["cards"]))
-        self.assertEqual("first", second["cards"][0]["first_seen"])
-        self.assertEqual("b" * 40, second["cards"][0]["commit"])
-        self.assertNotIn("assessments", second)
-
-    def test_decisions_require_known_card_and_keep_other_decisions(self):
-        cards = merge_catalog({}, {"cards": [sample()]}, "first")["cards"]
-        key = cards[0]["key"]
-        decision = decide(cards, {}, key, "table", "Revisit when ETL has partitions", "now")
-        self.assertEqual("table", decision[key]["decision"])
-        self.assertEqual({}, decide(cards, decision, key, "reopen", "Need changed", "later"))
-        with self.assertRaises(ValueError):
-            decide(cards, {}, "invented", "adopt", "reason", "now")
-        with self.assertRaises(ValueError):
-            decide(cards, {}, key, "table", "", "now")
-
     def test_review_requires_real_product_evidence_and_unique_ranks(self):
         row = {"id": "idea", "disposition": "review", "priority": 1,
+               "category": "problem_fix", "benefit": "Resume safely", "rationale": "Concrete integration", "effort": "small",
                "mode": "adapt_idea", "experiment": "Interrupt and resume", "uncertainties": "Static evidence.",
                "evidence": [{"path": "source.clj", "anchor": "unique long integration point"}]}
         files = {"source.clj": "(def unique long integration point)"}

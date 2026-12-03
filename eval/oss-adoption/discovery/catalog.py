@@ -93,7 +93,8 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
         write_json(site / "sources.json", {"sources": list(sources.values())})
         shutil.copyfile(batch / "intake.json", site / "intake.json")
         shutil.copyfile(batch / "rejections.json", site / "rejections.json")
-        receipt = {"schema_version": 1, "completed_at": now, "model": model,
+        receipt = {"schema_version": 1, "started_at": now,
+                   "completed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "model": model,
                    "new_model_requests": client.calls, "input_bytes": client.input_bytes,
                    "cards": len(catalog["cards"]), "assessed": len(candidates),
                    "rejected_cards": len(read(batch / "rejections.json", {})["rejections"]),

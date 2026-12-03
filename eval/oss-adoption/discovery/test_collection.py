@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import contextlib
+import io
 import json
 import os
+import runpy
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -16,6 +20,43 @@ from verify import verify
 
 
 class CollectionTest(unittest.TestCase):
+    def test_collection_cli_requires_a_shared_batch_identifier_before_requests(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {}, clear=True), \
+             patch.object(sys, "argv", ["collect.py", "prepare", directory]), \
+             patch.object(collect.subprocess, "run", side_effect=AssertionError("Unexpected request")), \
+             contextlib.redirect_stderr(io.StringIO()) as errors:
+            with self.assertRaises(SystemExit) as status:
+                runpy.run_path(str(Path(collect.__file__)), run_name="__main__")
+            self.assertEqual(2, status.exception.code)
+            self.assertIn("OSS_DISCOVERY_RUN", errors.getvalue())
+
+    def test_license_filter_precedes_tree_and_content_fetches(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            collect.write_json(root / "selection.json", [{"repo": "example/repo"}])
+            with patch.object(collect, "fetch", return_value=b'{"license":{"spdx_id":"GPL-3.0"}}') as fetch:
+                collect.prepare(root, selection=root / "selection.json")
+            self.assertEqual(1, fetch.call_count)
+            self.assertEqual([], json.loads((root / "public-inputs.json").read_text()))
+
+    def test_mutable_cache_age_survives_a_fresh_git_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            url = "https://api.github.com/example"
+            saved = root / hashlib.sha256(url.encode()).hexdigest()
+            saved.write_bytes(b"old metadata")
+            collect.write_json(root / "deferred-until.json", {"until": 0})
+            (root / "requests.jsonl").write_text(json.dumps({"url": url, "at": 1, "bytes": 12}) + "\n")
+            def download(*args, **kwargs):
+                saved.with_suffix(".pending").write_bytes(b"new metadata")
+                return type("Response", (), {"returncode": 0})()
+            with patch.object(collect.subprocess, "run", side_effect=download) as request, patch.object(collect.time, "sleep"):
+                self.assertEqual(b"new metadata", collect.fetch(url, root, max_age=86400))
+                self.assertEqual(1, request.call_count)
+            os.utime(saved, (0, 0))
+            with patch.object(collect.subprocess, "run", side_effect=AssertionError("Unnecessary revisit")):
+                self.assertEqual(b"new metadata", collect.fetch(url, root, max_age=86400))
+
     def test_duplicate_repository_rows_are_rejected_before_collection(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -35,7 +76,7 @@ class CollectionTest(unittest.TestCase):
             collect.write_json(root / "pins.json", {"sources": [{"repo": "Example/Repo", "commit": revision}]})
             metadata = {"full_name": "example/repo", "id": 1, "default_branch": "main",
                         "license": {"spdx_id": "MIT"}, "description": "example"}
-            tree = {"tree": [{"path": p, "type": "blob"} for p in ("README.md", "LICENSE", "source.py")]}
+            tree = {"tree": [{"path": p, "type": "blob"} for p in ("README.rst", "LICENSE", "NOTICE", "source.py")]}
             def request(url, *args, **kwargs):
                 if url.endswith("/repos/Example/Repo"):
                     return json.dumps(metadata).encode()
@@ -50,6 +91,9 @@ class CollectionTest(unittest.TestCase):
                 collect.inspect_selected(root, root / "plan.json")
             entry = json.loads((root / "public-evidence.json").read_text())[0]
             self.assertEqual(("Example/Repo", revision), (entry["repo"], entry["commit"]))
+            pin = json.loads((root / "Example_Repo.pin.json").read_text())
+            self.assertEqual("README.rst", pin["readme_path"])
+            self.assertEqual("example implementation source text", pin["attribution_notice"])
 
     def test_mutable_or_abbreviated_pins_are_rejected_before_requests(self):
         for revision in ("main", "abc123", "v1.0", "a" * 39):
@@ -105,7 +149,7 @@ class CollectionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             collect.write_json(root / "intake.json", {"round": 1, "visits": {"old/repo": 1}})
-            with patch.object(intake, "fetch", return_value=json.dumps({"items": [row]}).encode()):
+            with patch.object(intake, "fetch", return_value=json.dumps({"items": [row, dict(row, full_name="OLD/REPO")]}).encode()):
                 output = root / "output"
                 output.mkdir()
                 path = intake.shortlist(root, output)

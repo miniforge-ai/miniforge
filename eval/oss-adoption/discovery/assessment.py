@@ -32,6 +32,7 @@ RATINGS = obj(assessments={"type": "array", "items": RATING})
 
 
 def resolve(rows: list[dict], cards: list[dict], files: dict[str, str], commit: str) -> list[dict]:
+    source_cards = {card["id"]: card for card in cards}
     if len(rows) != len(cards) or {r["id"] for r in rows} != {c["id"] for c in cards}:
         raise ValueError("Each candidate needs exactly one assessment")
     selected = [row for row in rows if row["disposition"] == "review"]
@@ -41,10 +42,17 @@ def resolve(rows: list[dict], cards: list[dict], files: dict[str, str], commit: 
     for row in rows:
         rejected = False
         verified = []
+        upstream = []
         for ref in row["evidence"]:
             content = files.get(ref["path"], "")
             anchor = ref["anchor"]
             if len(anchor) < 20 or content.count(anchor) != 1:
+                source = next((citation for citation in source_cards[row["id"]].get("evidence", [])
+                               if citation["path"] == ref["path"] and len(anchor) >= 20
+                               and citation["anchor"].count(anchor) == 1), None)
+                if source:
+                    upstream.append(dict(source))
+                    continue
                 rejected = True
                 continue
             line = content[:content.index(anchor)].count("\n") + 1
@@ -53,6 +61,7 @@ def resolve(rows: list[dict], cards: list[dict], files: dict[str, str], commit: 
                        url=f"https://github.com/{TARGET}/blob/{commit}/{quote(ref['path'], safe='/')}#L{line}")
             verified.append(ref)
         row["evidence"] = verified
+        row["source_evidence"] = upstream
         actionable = (row["mode"] != "none" and row["experiment"].strip()
                       and any(ref["kind"] == "implementation" for ref in verified))
         if row["disposition"] == "review" and (rejected or not actionable):
@@ -64,6 +73,7 @@ def resolve(rows: list[dict], cards: list[dict], files: dict[str, str], commit: 
 
 
 def assess(cache: Path, output: Path, cards: list[dict], client: Model) -> dict:
+    source_cards = cards
     cards = [{**{key: card[key] for key in ("id", "repo", "commit", "title", "mechanism", "benefit",
                                            "conditions", "baggage", "uncertainties")},
               "evidence": [{**{key: ref[key] for key in ("path", "kind", "claim")}, "anchor": ref["anchor"][:400]}
@@ -102,7 +112,7 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model) -> dict:
             "Use priority 0 for defer/suppress. Explain adopt dependency vs adapt idea vs build. "
             "Preserve existing invariants and legitimate empty-set semantics. Return all dispositions.")
     result = client.ask(task, request, RATINGS)
-    rows = resolve(result["assessments"], cards, files, commit)
+    rows = resolve(result["assessments"], source_cards, files, commit)
     packet = {"target": TARGET, "commit": commit, "scope": "Public snapshot; six-file bounded static review",
               "assessments": rows, "inspected_files": list(files)}
     product = output / "products" / "miniforge"

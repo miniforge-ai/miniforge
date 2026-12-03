@@ -1,7 +1,6 @@
 # Copyright 2025-2026 Christopher Lester. SPDX-License-Identifier: Apache-2.0
 from __future__ import annotations
 
-import copy
 import json
 from pathlib import Path
 import tempfile
@@ -10,17 +9,30 @@ from unittest.mock import Mock
 from unittest.mock import patch
 
 import assessment
+from contracts import validate
 
 CONTENT = "(defn unique-implementation-integration-point [state] state)"
 
 
 def rating() -> dict:
     return {"id": "idea", "disposition": "review", "priority": 1, "mode": "adapt_idea",
+            "category": "problem_fix", "benefit": "Resume work safely", "rationale": "A concrete integration point", "effort": "small",
             "experiment": "Interrupt and resume a workflow", "uncertainties": "Static inspection only.",
             "evidence": [{"path": "source.clj", "anchor": CONTENT}]}
 
 
 class AssessmentTest(unittest.TestCase):
+    def test_product_and_upstream_citations_keep_their_own_provenance(self):
+        upstream = {"path": "upstream.py", "anchor": "persist_checkpoint_before_transition()",
+                    "kind": "implementation", "url": "https://example.test/pinned-upstream"}
+        row = rating()
+        row["evidence"].append({key: upstream[key] for key in ("path", "anchor")})
+        result = assessment.resolve([row], [{"id": "idea", "evidence": [upstream]}], {"source.clj": CONTENT}, "a" * 40)[0]
+        self.assertEqual("review", result["disposition"])
+        self.assertEqual([upstream], result["source_evidence"])
+        self.assertEqual(["source.clj"], [ref["path"] for ref in result["evidence"]])
+        self.assertIn("/miniforge/", result["evidence"][0]["url"])
+
     def test_nonactionable_or_unsupported_recommendations_are_deferred(self):
         cases = [dict(rating(), mode="none"), dict(rating(), experiment="  "),
                  dict(rating(), evidence=[]),
@@ -43,6 +55,7 @@ class AssessmentTest(unittest.TestCase):
         responses = [{"full_name": assessment.TARGET, "private": False, "default_branch": "main"},
                      {"sha": "a" * 40}, {"tree": [{"type": "blob", "path": path} for path in ("readme.md", "source.clj")]}]
         client = Mock()
+        validate({"assessments": [rating()]}, assessment.RATINGS)
         client.ask.side_effect = [{"files": ["source.clj"], "why": "Integration point"}, {"assessments": [rating()]}]
         with tempfile.TemporaryDirectory() as directory, patch.object(assessment, "fetch", side_effect=[json.dumps(r).encode() for r in responses]), \
                 patch.object(assessment, "raw", return_value=CONTENT) as raw:
