@@ -14,6 +14,7 @@ from collect import write_json
 from scout import Model
 from scout import TEXT
 from scout import obj
+from verify import unique_anchor
 
 TARGET = "miniforge-ai/miniforge"
 FILE_LIMIT = 6
@@ -46,10 +47,9 @@ def resolve(rows: list[dict], cards: list[dict], files: dict[str, str], commit: 
         for ref in row["evidence"]:
             content = files.get(ref["path"], "")
             anchor = ref["anchor"]
-            if len(anchor) < 20 or content.count(anchor) != 1:
+            if not unique_anchor(content, anchor):
                 source = next((citation for citation in source_cards[row["id"]].get("evidence", [])
-                               if citation["path"] == ref["path"] and len(anchor) >= 20
-                               and citation["anchor"].count(anchor) == 1), None)
+                               if citation["path"] == ref["path"] and unique_anchor(citation["anchor"], anchor)), None)
                 if source:
                     upstream.append(dict(source))
                     continue

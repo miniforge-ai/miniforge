@@ -17,6 +17,12 @@ from verify import verify
 
 
 class ScoutTest(unittest.TestCase):
+    def test_retry_after_supports_seconds_and_http_dates(self):
+        self.assertEqual(1010, scout.retry_at("10", 1000))
+        self.assertEqual(1200, scout.retry_at("Thu, 01 Jan 1970 00:20:00 GMT", 1000))
+        self.assertEqual(172800, scout.retry_at("Sat, 03 Jan 1970 00:00:00 GMT", 1000))
+        self.assertEqual(1000 + 86400, scout.retry_at("invalid", 1000))
+
     def test_openai_credential_is_not_used_as_an_openrouter_fallback(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(
                 os.environ, {"OPENAI_API_KEY": "wrong-provider"}, clear=True):
