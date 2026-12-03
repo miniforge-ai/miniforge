@@ -1,0 +1,62 @@
+name: OSS catalog live verification
+on:
+  push:
+    branches: [test/oss-catalog-live-check-20261203]
+permissions:
+  contents: write
+concurrency:
+  group: oss-improvement-catalog
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      OSS_DISCOVERY_MODEL: ${{ vars.OSS_DISCOVERY_MODEL || 'openai/gpt-6.1-terra' }}
+      OSS_DISCOVERY_RUN: pilot-${{ github.run_id }}-${{ github.run_attempt }}
+      OSS_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m unittest discover -s eval/oss-adoption/discovery -p 'test_*.py'
+      - name: Check model credential
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
+        run: |
+          test -n "$OPENROUTER_API_KEY" || { echo 'Organization OpenRouter secret is unavailable to this repository.'; exit 1; }
+      - uses: actions/checkout@v4
+        id: state
+        with:
+          ref: oss-catalog-state
+          path: .oss-state
+      - name: Live collection, extraction and product assessment
+        id: refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
+        run: python3 eval/oss-adoption/discovery/catalog.py .oss-state
+      - name: Save receipts and completed catalog
+        if: ${{ !cancelled() && steps.state.outcome == 'success' }}
+        env:
+          REFRESH_OUTCOME: ${{ steps.refresh.outcome }}
+        working-directory: .oss-state
+        run: |
+          git config user.name 'Miniforge catalog'
+          git config user.email 'catalog@miniforge.ai'
+          test ! -d cache || git add cache
+          if [ "$REFRESH_OUTCOME" = success ]; then
+            git add site history
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "Catalog live verification $OSS_DISCOVERY_RUN"
+            git push origin HEAD:oss-catalog-state
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-catalog
+          path: .oss-state/site
+          if-no-files-found: error
