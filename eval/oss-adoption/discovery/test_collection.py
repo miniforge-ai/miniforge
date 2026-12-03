@@ -16,6 +16,30 @@ from verify import verify
 
 
 class CollectionTest(unittest.TestCase):
+    def test_repository_casing_keeps_the_requested_pin_and_cache_identity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            revision = "a" * 40
+            collect.write_json(root / "selection.json", [{"repo": "Example/Repo"}])
+            collect.write_json(root / "pins.json", {"sources": [{"repo": "Example/Repo", "commit": revision}]})
+            metadata = {"full_name": "example/repo", "id": 1, "default_branch": "main",
+                        "license": {"spdx_id": "MIT"}, "description": "example"}
+            tree = {"tree": [{"path": p, "type": "blob"} for p in ("README.md", "LICENSE", "source.py")]}
+            def request(url, *args, **kwargs):
+                if url.endswith("/repos/Example/Repo"):
+                    return json.dumps(metadata).encode()
+                self.assertIn("/git/trees/" + revision, url)
+                return json.dumps(tree).encode()
+            def source(repo, commit, path, cache):
+                self.assertEqual(("Example/Repo", revision), (repo, commit))
+                return "Permission is hereby granted" if path == "LICENSE" else "example implementation source text"
+            with patch.object(collect, "fetch", side_effect=request), patch.object(collect, "raw", side_effect=source):
+                collect.prepare(root, root / "pins.json", root / "selection.json")
+                collect.write_json(root / "plan.json", {"repositories": [{"repo": "Example/Repo", "files": ["source.py"]}]})
+                collect.inspect_selected(root, root / "plan.json")
+            entry = json.loads((root / "public-evidence.json").read_text())[0]
+            self.assertEqual(("Example/Repo", revision), (entry["repo"], entry["commit"]))
+
     def test_mutable_or_abbreviated_pins_are_rejected_before_requests(self):
         for revision in ("main", "abc123", "v1.0", "a" * 39):
             with self.assertRaisesRegex(ValueError, "commit SHAs"):

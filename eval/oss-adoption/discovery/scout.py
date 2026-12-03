@@ -123,6 +123,25 @@ def collect(stage: str, cache: Path, *extra: str) -> None:
     subprocess.run([sys.executable, str(ROOT / "collect.py"), stage, str(cache), *extra], check=True)
 
 
+def screen_anchors(cache: Path, cards: list[dict]) -> dict:
+    sources = {entry["repo"]: entry for entry in json.loads((cache / "public-evidence.json").read_text())}
+    supported, rejected = [], []
+    for card in cards:
+        files = {file["path"]: file for file in sources[card["repo"]].get("source_files", [])}
+        invalid = []
+        for ref in card["evidence"]:
+            source = files.get(ref["path"])
+            content = Path(source["local_path"]).read_bytes().decode("utf-8") if source else ""
+            if not source or len(ref["anchor"]) < 20 or content.count(ref["anchor"]) != 1:
+                invalid.append(ref["path"])
+        if invalid:
+            rejected.append({"id": card["id"], "repo": card["repo"], "commit": card["commit"],
+                             "paths": invalid, "reason": "Citation needs a unique verbatim anchor of at least 20 characters"})
+        else:
+            supported.append(card)
+    return {"cards": supported, "rejections": rejected}
+
+
 def publish(cache: Path, output: Path) -> None:
     cards = json.loads((output / "catalog.json").read_text())["cards"]
     inputs = json.loads((cache / "public-evidence.json").read_text())
@@ -174,6 +193,7 @@ def run(cache: Path, output: Path, model: str, selection: Path | None = None,
         if len(files) > 3 or len(set(files)) != len(files) or not set(files) <= set(pin["paths"]):
             raise ValueError("Model selected an invalid source path")
         plan.append({"repo": entry["repo"], **result})
+        print(f"Selected {entry['repo']}: {len(files)} source files", flush=True)
     write_json(output / "file-plan.json", {"repositories": plan})
     collect("inspect", cache, "--plan", str(output / "file-plan.json"))
     proposals = []
@@ -192,9 +212,14 @@ def run(cache: Path, output: Path, model: str, selection: Path | None = None,
         if any(card["repo"] != entry["repo"] or card["commit"] != entry["commit"] for card in result["cards"]):
             raise ValueError("Model changed the source identity")
         proposals.extend(result["cards"])
+        print(f"Extracted {entry['repo']}: {len(result['cards'])} proposed cards", flush=True)
     proposed = output / "proposed-cards.json"
     write_json(proposed, {"cards": proposals})
-    verify(cache, proposed, output / "catalog.json")
+    screened = screen_anchors(cache, proposals)
+    supported = output / "supported-cards.json"
+    write_json(supported, {"cards": screened["cards"]})
+    write_json(output / "rejections.json", {"rejections": screened["rejections"]})
+    verify(cache, supported, output / "catalog.json")
     publish(cache, output)
     print(f"Public catalog ready; {client.calls} new model requests. No product assessment was run.")
 

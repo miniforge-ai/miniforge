@@ -129,7 +129,8 @@ def prepare(cache: Path, pins_path: Path | None = None, selection: Path | None =
             if (metadata.get("license") or {}).get("spdx_id") not in ("MIT", "Apache-2.0"):
                 print("deferred", repo, "license requires review", flush=True)
                 continue
-            repo = metadata["full_name"]
+            if metadata["full_name"].lower() != repo.lower():
+                raise ValueError(f"Repository moved; review admission before following it: {repo}")
             head = quote(metadata["default_branch"], safe="")
             commit = require_sha(pins[repo]["commit"] if repo in pins else json.loads(
                 fetch(f"https://api.github.com/repos/{repo}/commits/{head}", cache, max_age=86400))["sha"])
@@ -185,6 +186,7 @@ def inspect_selected(cache: Path, plan: Path) -> None:
         pin = json.loads((cache / (repo.replace("/", "_") + ".pin.json")).read_text())
         if pin["commit"] != entry["commit"] or pin["repo"] != entry["repo"]:
             raise ValueError("Pin and prepared input revisions differ; run prepare before inspection")
+        require_sha(pin["commit"])
         paths = list(dict.fromkeys(selection["files"]))
         if len(paths) > 3 or not set(paths) <= set(pin["paths"]):
             raise ValueError(f"Selection exceeds scope or references a missing file: {repo}")
