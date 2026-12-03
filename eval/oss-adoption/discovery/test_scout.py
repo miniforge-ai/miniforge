@@ -90,6 +90,7 @@ class ScoutTest(unittest.TestCase):
             cache.mkdir()
             collect.write_json(root / "selection.json", [{"repo": "test/repo"}])
             pin = {"repo": "test/repo", "id": 1, "commit": "a" * 40, "license": "MIT",
+                   "license_detection_url": "https://api.github.com/repos/test/repo/license?ref=" + "a" * 40,
                    "license_notice": "Permission is hereby granted", "license_path": "LICENSE",
                    "description": "test", "paths": ["README.md", "source.py"], "tree_truncated": False,
                    "readme_path": "README.md", "readme": "Test implementation"}
