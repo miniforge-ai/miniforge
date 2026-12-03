@@ -103,15 +103,10 @@
   (let [tmp (java.io.File/createTempFile "heuristic-" ".tmp" (.getParentFile file))]
     (try
       (spit tmp content :encoding "UTF-8")
-      (try
-        (Files/move (.toPath tmp) (.toPath file)
-                    (into-array StandardCopyOption
-                                [StandardCopyOption/ATOMIC_MOVE
-                                 StandardCopyOption/REPLACE_EXISTING]))
-        (catch java.nio.file.AtomicMoveNotSupportedException _
-          (Files/move (.toPath tmp) (.toPath file)
-                      (into-array StandardCopyOption
-                                  [StandardCopyOption/REPLACE_EXISTING]))))
+      (Files/move (.toPath tmp) (.toPath file)
+                  (into-array java.nio.file.CopyOption
+                              [StandardCopyOption/ATOMIC_MOVE
+                               StandardCopyOption/REPLACE_EXISTING]))
       (finally
         (Files/deleteIfExists (.toPath tmp))))))
 
