@@ -163,8 +163,9 @@ def run(cache: Path, output: Path, model: str, selection: Path | None = None,
     proposals = []
     for entry in json.loads((cache / "public-evidence.json").read_text()):
         # Exclude machine-local cache paths from model inputs and cache keys.
-        entry = dict(entry, source_files=[{k: v for k, v in file.items() if k != "local_path"}
-                                         for file in entry.get("source_files", [])])
+        entry = {**{key: entry[key] for key in ("repo", "commit", "license")},
+                 "source_files": [{k: v for k, v in file.items() if k != "local_path"}
+                                  for file in entry.get("source_files", [])]}
         if not entry["source_files"]:
             continue
         result = client.ask("Extract at most two distinct mechanism cards. Copy repo and commit exactly. "
