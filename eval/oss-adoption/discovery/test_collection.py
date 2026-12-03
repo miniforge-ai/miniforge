@@ -18,9 +18,15 @@ from unittest.mock import patch
 import collect
 import intake
 from verify import verify
+from verify import unique_anchor
 
 
 class CollectionTest(unittest.TestCase):
+    def test_overlapping_anchor_matches_are_ambiguous(self):
+        self.assertFalse(unique_anchor("a" * 21, "a" * 20))
+        self.assertTrue(unique_anchor("b" + "a" * 20 + "c", "a" * 20))
+        self.assertFalse(unique_anchor("a" * 20, "a" * 19))
+
     def test_missing_source_is_deferred_without_pausing_other_repositories(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
