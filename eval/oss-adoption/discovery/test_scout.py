@@ -17,6 +17,24 @@ from verify import verify
 
 
 class ScoutTest(unittest.TestCase):
+    def test_mutable_cache_age_survives_a_fresh_git_checkout(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            url = "https://api.github.com/example"
+            saved = root / hashlib.sha256(url.encode()).hexdigest()
+            saved.write_bytes(b"old metadata")
+            collect.write_json(root / "deferred-until.json", {"until": 0})
+            (root / "requests.jsonl").write_text(json.dumps({"url": url, "at": 1, "bytes": 12}) + "\n")
+            def download(*args, **kwargs):
+                saved.with_suffix(".pending").write_bytes(b"new metadata")
+                return type("Response", (), {"returncode": 0})()
+            with patch.object(collect.subprocess, "run", side_effect=download) as request, patch.object(collect.time, "sleep"):
+                self.assertEqual(b"new metadata", collect.fetch(url, root, max_age=86400))
+                self.assertEqual(1, request.call_count)
+            os.utime(saved, (0, 0))
+            with patch.object(collect.subprocess, "run", side_effect=AssertionError("Unnecessary revisit")):
+                self.assertEqual(b"new metadata", collect.fetch(url, root, max_age=86400))
+
     def test_openai_credential_is_not_used_as_an_openrouter_fallback(self):
         with tempfile.TemporaryDirectory() as directory, patch.dict(
                 os.environ, {"OPENAI_API_KEY": "wrong-provider"}, clear=True):
@@ -65,11 +83,11 @@ class ScoutTest(unittest.TestCase):
             source = root / "source.py"
             content = "def explicit_contract_with_long_unique_name(): pass\n"
             source.write_text(content)
-            collect.write_json(root / "public-evidence.json", [{"repo": "test/repo", "commit": "abc",
+            collect.write_json(root / "public-evidence.json", [{"repo": "test/repo", "commit": "a" * 40,
                 "license": "MIT", "source_files": [{"path": "source.py", "local_path": str(source),
                 "sha256": hashlib.sha256(content.encode()).hexdigest()}]}])
             card = {key: "test" for key in scout.CARD["required"]}
-            card.update(repo="test/repo", commit="abc", conditions=[], baggage=[], uncertainties=[],
+            card.update(repo="test/repo", commit="a" * 40, conditions=[], baggage=[], uncertainties=[],
                         evidence=[{"path": "source.py", "kind": "implementation", "claim": "test",
                                    "anchor": "this fabricated behavior is absent"}])
             proposals = root / "proposals.json"
@@ -85,13 +103,13 @@ class ScoutTest(unittest.TestCase):
             cache = root / "cache"
             cache.mkdir()
             collect.write_json(root / "selection.json", [{"repo": "test/repo"}])
-            pin = {"repo": "test/repo", "id": 1, "commit": "abc", "license": "MIT",
+            pin = {"repo": "test/repo", "id": 1, "commit": "a" * 40, "license": "MIT",
                    "license_notice": "Permission is hereby granted", "license_path": "LICENSE",
                    "description": "test", "paths": ["README.md", "source.py"], "tree_truncated": False,
                    "readme_path": "README.md", "readme": "Test implementation"}
             collect.write_json(cache / "test_repo.pin.json", pin)
             metadata = {"full_name": "test/repo", "default_branch": "main", "license": {"spdx_id": "MIT"}}
-            with patch.object(collect, "fetch", side_effect=[json.dumps(metadata).encode(), b'{"sha":"abc"}']) as fetch:
+            with patch.object(collect, "fetch", side_effect=[json.dumps(metadata).encode(), json.dumps({"sha": "a" * 40}).encode()]) as fetch:
                 collect.prepare(cache)
                 self.assertEqual(2, fetch.call_count)
                 self.assertTrue(all("max_age" in call.kwargs for call in fetch.call_args_list))
@@ -101,10 +119,10 @@ class ScoutTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(collect, "ROOT", Path(directory)):
             root = Path(directory)
             collect.write_json(root / "selection.json", [{"repo": "test/repo"}])
-            collect.write_json(root / "test_repo.pin.json", {"repo": "test/repo", "commit": "abc",
+            collect.write_json(root / "test_repo.pin.json", {"repo": "test/repo", "commit": "a" * 40,
                 "license": "MIT", "description": "test", "paths": ["README.md"],
                 "readme_path": "README.md", "readme": "README content", "tree_truncated": False})
-            collect.write_json(root / "pins.json", {"sources": [{"repo": "test/repo", "commit": "abc"}]})
+            collect.write_json(root / "pins.json", {"sources": [{"repo": "test/repo", "commit": "a" * 40}]})
             with patch.object(collect, "fetch", side_effect=AssertionError("Unexpected network request")):
                 collect.prepare(root, root / "pins.json")
 

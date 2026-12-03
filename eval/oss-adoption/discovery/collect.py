@@ -28,14 +28,18 @@ def write_json(path: Path, value: object) -> None:
 def fetch(url: str, cache: Path, limit: int = LIMIT, max_age: int | None = None) -> bytes:
     key = hashlib.sha256(url.encode()).hexdigest()
     saved = cache / key
-    if saved.is_file() and (max_age is None or time.time() - saved.stat().st_mtime < max_age):
+    if saved.is_file() and max_age is None:
+        return saved.read_bytes()
+    log_path = cache / "requests.jsonl"
+    requests = [json.loads(line) for line in log_path.read_text().splitlines()] if log_path.exists() else []
+    checked_at = max((row.get("at", 0) for row in requests if row.get("url") == url), default=0)
+    # Filesystem mtimes are reset by Git checkout; the visit ledger survives transport.
+    if saved.is_file() and max_age is not None and time.time() - checked_at < max_age:
         return saved.read_bytes()
     pause = cache / "deferred-until.json"
     if pause.is_file() and time.time() < json.loads(pause.read_text())["until"]:
         raise RuntimeError("Source host is paused after a failed request; see deferred-until.json")
     run = os.environ.get("OSS_DISCOVERY_RUN", "local")
-    log_path = cache / "requests.jsonl"
-    requests = [json.loads(line) for line in log_path.read_text().splitlines()] if log_path.exists() else []
     current = [row for row in requests if row.get("run") == run]
     if len(current) >= 100 or sum(row["bytes"] for row in current) + limit > 32_000_000:
         raise RuntimeError("Source request or byte budget exhausted")
