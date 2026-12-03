@@ -1,6 +1,10 @@
 name: OSS discovery
 
 on:
+  pull_request:
+    paths:
+      - 'eval/oss-adoption/discovery/**'
+      - '.github/workflows/oss-discovery.yml'
   workflow_dispatch:
     inputs:
       action:
@@ -29,7 +33,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m unittest discover -s eval/oss-adoption/discovery -p 'test_*.py'
   catalog:
+    needs: contracts
     if: >-
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       (github.event_name == 'workflow_dispatch' || vars.OSS_DISCOVERY_ENABLED == 'true')
