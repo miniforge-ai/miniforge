@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -64,12 +65,15 @@ class Model:
         key = hashlib.sha256(ENDPOINT.encode() + b"\n" + body).hexdigest()
         saved = self.cache / (key + ".json")
         pending = self.cache / (key + ".pending")
+        rejected = self.cache / (key + ".rejected.json")
         if saved.exists():
             result = json.loads(saved.read_text())["result"]
             validate(result, schema)
             return result
         if pending.exists():
             raise RuntimeError("An earlier model request has an uncertain outcome; inspect its pending receipt before retrying")
+        if rejected.exists() and time.time() < json.loads(rejected.read_text()).get("retry_after", 0):
+            raise RuntimeError("Model request is paused after a rate-limit rejection")
         if self.calls >= 20 or self.input_bytes + len(body) > 1_500_000:
             raise RuntimeError("Model call or input-byte budget exhausted")
         token = os.environ.get("OPENROUTER_API_KEY")
@@ -85,10 +89,21 @@ class Model:
             with urlopen(request, timeout=300) as response:
                 raw = response.read(2_000_001)
         except HTTPError as error:
-            raise RuntimeError(f"Model request returned HTTP {error.code}; no automatic retry") from None
+            # An explicit rejection is different from losing an in-flight response.
+            detail = error.read(2000).decode("utf-8", errors="replace").replace(token, "[redacted]") if error.fp else ""
+            if error.code in (400, 401, 402, 403, 404, 422, 429):
+                pause = error.headers.get("Retry-After", "3600") if error.code == 429 else "0"
+                delay = int(pause) if pause.isdigit() else 86400
+                write_json(rejected, {"http_status": error.code, "detail": detail,
+                                      "retry_after": time.time() + delay})
+                pending.unlink()
+            raise RuntimeError(f"Model request returned HTTP {error.code}; no retry in this run. {detail}") from None
         if len(raw) > 2_000_000:
             raise ValueError("Model response exceeds its byte budget")
         response = json.loads(raw)
+        write_json(pending, {"model": self.model, "request_sha256": key,
+                             "response_id": response.get("id"), "status": response.get("status"),
+                             "usage": response.get("usage")})
         if response.get("status") != "completed":
             raise RuntimeError("Model response did not complete; inspect the pending receipt")
         parts = [part for item in response.get("output", []) if item.get("type") == "message"

@@ -46,8 +46,17 @@ class ScoutTest(unittest.TestCase):
             with patch.object(scout, "urlopen", side_effect=HTTPError("test", 429, "limited", {}, None)) as request:
                 with self.assertRaisesRegex(RuntimeError, "HTTP 429"):
                     scout.Model(cache, "test-model").ask("different request", {}, scout.PLAN)
-                with self.assertRaisesRegex(RuntimeError, "uncertain outcome"):
+                with self.assertRaisesRegex(RuntimeError, "paused"):
                     scout.Model(cache, "test-model").ask("different request", {}, scout.PLAN)
+                self.assertEqual(1, request.call_count)
+
+    def test_lost_model_response_blocks_automatic_resubmission(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"OPENROUTER_API_KEY": "test-only"}):
+            with patch.object(scout, "urlopen", side_effect=TimeoutError("lost response")) as request:
+                with self.assertRaises(TimeoutError):
+                    scout.Model(Path(directory), "test/model").ask("select", {}, scout.PLAN)
+                with self.assertRaisesRegex(RuntimeError, "uncertain outcome"):
+                    scout.Model(Path(directory), "test/model").ask("select", {}, scout.PLAN)
                 self.assertEqual(1, request.call_count)
 
     def test_fabricated_citation_prevents_catalog_publication(self):

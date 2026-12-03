@@ -56,6 +56,8 @@ reused when their inputs match.
 An interrupted model call leaves a `.pending` receipt and blocks the identical
 request. Investigate that receipt before permitting a retry. Persisting the state
 at job end cannot guarantee exactly-once billing after abrupt runner loss.
+Explicit API rejections are recorded separately and can be retried on a later
+run after configuration is fixed. Rate-limit rejections have a cooldown.
 Completed cards are hypotheses from bounded static inspection. Citation checks
 prove anchor integrity. They do not prove benefit, global novelty, or complete
 knowledge of the target. Product review inspects at most six files and reassesses
