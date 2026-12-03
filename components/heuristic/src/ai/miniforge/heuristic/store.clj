@@ -95,6 +95,28 @@
       (str/replace "_" "/")
       (str/replace ".edn" "")))
 
+(def ^:private atomic-move-unsupported-class
+  "Class name of the exception Files/move throws when the filesystem cannot
+   move atomically. Matched by name because Babashka cannot resolve the class
+   literal in a catch clause."
+  "java.nio.file.AtomicMoveNotSupportedException")
+
+(defn- move-into-place!
+  "Move tmp over target atomically, or with a plain replace when the
+   filesystem does not support atomic moves. Other failures propagate."
+  [^java.io.File tmp ^java.io.File target]
+  (try
+    (Files/move (.toPath tmp) (.toPath target)
+                (into-array java.nio.file.CopyOption
+                            [StandardCopyOption/ATOMIC_MOVE
+                             StandardCopyOption/REPLACE_EXISTING]))
+    (catch Exception e
+      (if (= atomic-move-unsupported-class (.getName (class e)))
+        (Files/move (.toPath tmp) (.toPath target)
+                    (into-array java.nio.file.CopyOption
+                                [StandardCopyOption/REPLACE_EXISTING]))
+        (throw e)))))
+
 (defn write-atomically!
   "Write content to file via a sibling temp file and a move, so a crash
    mid-write never leaves a truncated .edn that get-value cannot parse.
@@ -103,10 +125,7 @@
   (let [tmp (java.io.File/createTempFile "heuristic-" ".tmp" (.getParentFile file))]
     (try
       (spit tmp content :encoding "UTF-8")
-      (Files/move (.toPath tmp) (.toPath file)
-                  (into-array java.nio.file.CopyOption
-                              [StandardCopyOption/ATOMIC_MOVE
-                               StandardCopyOption/REPLACE_EXISTING]))
+      (move-into-place! tmp file)
       (finally
         (Files/deleteIfExists (.toPath tmp))))))
 
