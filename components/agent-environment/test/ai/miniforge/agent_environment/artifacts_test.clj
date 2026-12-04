@@ -115,13 +115,14 @@
 (deftest ^{:stratum 2} test-a-persist-that-stored-nothing-writes-nothing
   (let [w (outage-world)
         lease (acquired-lease w (fx/request w (:a w)))]
-    (swap! (:faults w) assoc :writes 0)
-    (is (= :not-found (:anomaly/type (env/persist-artifacts! (:c w) (:a w) lease [missing-path]))))))
+    (testing "given the ledger takes only the call's admission and its clearing → the persist's own failure"
+      (swap! (:faults w) assoc :writes 2)
+      (is (= :not-found (:anomaly/type (env/persist-artifacts! (:c w) (:a w) lease [missing-path])))))))
 
 (deftest ^{:stratum 2} test-references-the-ledger-did-not-record-are-not-returned
   (let [w (outage-world)
         lease (acquired-lease w (fx/request w (:a w)))]
-    (swap! (:faults w) assoc :writes 0)
+    (swap! (:faults w) assoc :writes 1)
     (is (= :anomalies.agent-environment/ledger-unavailable (reason (env/persist-artifacts! (:c w) (:a w) lease [log-path]))))
     (swap! (:faults w) assoc :writes nil)
     (is (= [[:outcome/applied :anomalies.agent-environment/ledger-unavailable]]

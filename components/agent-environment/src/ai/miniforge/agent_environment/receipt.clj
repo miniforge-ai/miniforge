@@ -47,6 +47,8 @@
    :receipt/environment-uid (:lease/environment-uid lease)
    :receipt/lease-generation (:lease/generation lease)})
 
+(defn ^{:stratum 0} step [step-name outcome] {:step/name step-name :step/outcome outcome})
+
 (defn ^{:stratum 0} steps-outcome
   "Summarize provider steps: any failure after something took effect is
    partial; an unconfirmed step with no failure is uncertain."

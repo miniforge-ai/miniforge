@@ -39,11 +39,16 @@
      bool}` for `target`; the generation is the one recorded at provision.")
   (exec! [provider target command]
     "Run `{:exec/argv [s] :exec/timeout-ms n}`. Returns `{:exec/exit n
-     :exec/stdout s :exec/stderr s}`. Refuses a target whose UID differs.")
+     :exec/stdout s :exec/stderr s}`. Refuses a target whose UID differs. A
+     failure after the command may have started, whose end the provider did
+     not see, such as its client timing out, carries `:call/may-still-run?
+     true` in its anomaly data.")
   (write-file! [provider target path text]
-    "Write UTF-8 `text` at `path` inside the environment.")
+    "Write UTF-8 `text` at `path` inside the environment; a failure whose
+     end was unseen is marked as for `exec!`.")
   (read-file [provider target path]
-    "The UTF-8 text at `path` inside the environment, or an anomaly.")
+    "The UTF-8 text at `path` inside the environment, or an anomaly; a
+     failure whose end was unseen is marked as for `exec!`.")
   (cancel! [provider target]
     "Stop running work; returns `{:cancel/steps [Step]}`.")
   (deprovision! [provider target]

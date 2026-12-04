@@ -27,6 +27,7 @@
    [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
+   [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.anomaly.interface :as anomaly]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -79,7 +80,8 @@
    step when another controller's cleanup took the entry first."
   [{:cleanup/keys [receipt recorded]}]
   (let [released? (= :state/released (get-in recorded [:ledger/after :entry/state]))
-        step {:step/name :step/abandoned :step/outcome (if released? :outcome/applied :outcome/uncertain)}
+        outcome (if released? :outcome/applied :outcome/uncertain)
+        step (receipt/step :step/abandoned outcome)
         steps (if receipt [step] [])]
     (if (anomaly/anomaly? recorded) recorded {:call/value recorded :call/steps steps})))
 
