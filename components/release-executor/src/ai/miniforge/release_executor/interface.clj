@@ -25,6 +25,7 @@
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
    [ai.miniforge.release-executor.metadata :as metadata]
+   [ai.miniforge.release-executor.publication :as publication]
    [ai.miniforge.release-executor.shell :as shell]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -33,6 +34,10 @@
   "Return the stable release branch for [run-id task-id description].
    Root workflows use nil task-id. Retries resolve the same branch."
   metadata/release-branch-name)
+
+(def ^{:stratum 0} publish-committed-release
+  "Publish a prepared release with a committed PR document; no post-push amend."
+  publication/publish-committed-release)
 
 ;; Main execution function
 (def ^{:stratum 0} execute-release-phase
