@@ -25,6 +25,7 @@
    [clojure.test :refer [deftest testing is]]
    [cheshire.core :as json]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
    [ai.miniforge.llm.protocols.records.llm-client :as records]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -141,6 +142,24 @@
                 0)]
       (is (true? (:usage-unavailable? resp)))
       (is (= 0.42 (:cost-usd resp))))))
+
+(deftest ^{:stratum 1} the-empty-stream-fallback-adds-the-first-reported-cost-test
+  (let [empty-result [(json/generate-string {:type "result" :subtype "success"
+                                             :result "" :total_cost_usd 0.02})]
+        priced-retry {:success true :content "retried" :tokens 10 :cost-usd 0.01
+                      :usage {:input-tokens 7 :output-tokens 3}}]
+    (testing "both invocations reported a cost: the sum is exact"
+      (let [resp (with-redefs [llm-client/complete-impl (fn [_ _] priced-retry)]
+                   (streamed-claude-response empty-result 0))]
+        (is (< (Math/abs (- 0.03 (:cost-usd resp))) 1e-9))
+        (is (true? (:usage-unavailable? resp)))
+        (is (not (contains? resp :cost-unavailable?)))))
+    (testing "the retry reported no cost: the first one's is kept, as a lower bound"
+      (let [resp (with-redefs [llm-client/complete-impl
+                               (fn [_ _] (dissoc priced-retry :cost-usd))]
+                   (streamed-claude-response empty-result 0))]
+        (is (= 0.02 (:cost-usd resp)))
+        (is (true? (:cost-unavailable? resp)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

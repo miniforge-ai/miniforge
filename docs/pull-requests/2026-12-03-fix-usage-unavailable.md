@@ -57,6 +57,9 @@ the summary.
      recovery sentinel carries the recovery turn's cost for this check.
    - The LLM client's empty-stream fallback: when the first invocation
      wrote output but no usage, the fallback's response is marked too.
+     A cost the first invocation reported (a Claude result frame can carry
+     `total_cost_usd` without usage) adds to the retry's, and the sum is
+     `:cost-unavailable? true` when either one's cost is unknown.
    - A role whose invoke function threw, such as the stall watchdog's or
      a run stop's interrupt during the LLM stream. The agent wrapper
      (`invoke-impl`) turns the throw into an error result, which used to
@@ -70,6 +73,13 @@ the summary.
      recovery's when it produced no artifact. The no-artifact sentinel
      now always carries the recovery turn's spend. A two-turn total with
      an unpriced turn is `:cost-unavailable? true`.
+   - A recovery turn that throws, such as on an interrupt. The turn fails
+     with the throw's error, as it did at the agent boundary, but keeps
+     the primary turn's measured spend, and the recovery's usage and cost
+     are unknown.
+   - A response's `:cost-unavailable?` (see the empty-stream fallback
+     below) passes through normalization, `error-response`, the reviewer's
+     timeout result and the implementer's metrics.
 
    The planner, tester and reviewer build their own success metrics in
    `planner.clj`, `tester.clj` and `reviewer.clj`. All three are over the
@@ -126,6 +136,11 @@ skipped that warning.
    stays exact, and an unpriced recovery leaves the cost incomplete.
    `implementer_test.clj`'s recovery max-turns cut now expects both turns'
    tokens. Removing the addition fails 5 assertions.
+   A recovery that throws keeps the primary's spend, with the throw as the
+   error; a response's cost marker reaches the metrics and the error
+   helper. `usage_unavailable_test.clj`: the empty-stream fallback adds the
+   first invocation's reported cost and marks a sum missing the retry's.
+   Removing each of these fails its test.
 7. Mutation check: removing the mark at the LLM client, the result
    boundary, the merge or the display fails 9 assertions across the four
    namespaces.
@@ -135,15 +150,15 @@ skipped that warning.
 
 ## PR size
 
-This PR exceeds the 600-line budget (about 840 reportable lines). It grew
-over eight Copilot rounds, each finding another path that dropped the mark.
+This PR exceeds the 600-line budget (about 930 reportable lines). It grew
+over nine Copilot rounds, each finding another path that dropped the mark.
 The fixes span the llm, agent, phase, workflow and CLI layers, and each
 fix ships with the test that fails without it. Splitting now would
 separate each fix from its test, or leave main with a mark that some
 layers carry and others drop.
 
 MINIFORGE_PR_BUDGET_OVERRIDE: one feature (unknown LLM usage marked end to
-end) grown by eight review rounds of edge-case fixes, each with its own
+end) grown by nine review rounds of edge-case fixes, each with its own
 regression test; still far below the size at which Copilot stops
 reviewing.
 

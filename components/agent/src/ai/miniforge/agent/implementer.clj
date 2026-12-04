@@ -36,7 +36,8 @@
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.repo-index.interface :as messages]
    [ai.miniforge.response.interface :as response]
-   [ai.miniforge.workspace.interface :as workspace]))
+   [ai.miniforge.workspace.interface :as workspace]
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -133,6 +134,7 @@
                                :num-turns   (:num-turns recovery-response)
                                :tokens      (:tokens recovery-response)
                                :usage-unavailable? (true? (:usage-unavailable? recovery-response))
+                               :cost-unavailable? (true? (:cost-unavailable? recovery-response))
                                :cost-usd    (:cost-usd recovery-response)}})
       (let [recovered (impl-collect/normalize-implementer-result raw context working-dir)]
         (if (or (:structured-artifact recovered)
@@ -152,6 +154,8 @@
            :recovery-normalized {:tokens (:tokens recovery-response)
                                  :usage-unavailable?
                                  (true? (:usage-unavailable? recovery-response))
+                                 :cost-unavailable?
+                                 (true? (:cost-unavailable? recovery-response))
                                  :cost-usd (:cost-usd recovery-response)}})))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -275,11 +279,25 @@
                                (not cut-by-max-turns?)
                                (submission-recovery/submission-retry?
                                 response submitted parsed (:content normalized)))
-                      (recover-implementer-submission
-                       {:llm-client llm-client :config config :context context
-                        :on-chunk on-chunk :working-dir working-dir
-                        :effective-system-prompt effective-system-prompt
-                        :input input :normalized normalized :logger logger}))
+                      (try+
+                        (recover-implementer-submission
+                         {:llm-client llm-client :config config :context context
+                          :on-chunk on-chunk :working-dir working-dir
+                          :effective-system-prompt effective-system-prompt
+                          :input input :normalized normalized :logger logger})
+                        (catch Error _
+                          (throw+))
+                        ;; The recovery turn threw (an interrupt from the stall
+                        ;; watchdog or a run stop, a read failure). The turn
+                        ;; fails as it would have at the agent boundary, but
+                        ;; the primary turn's measured spend is kept and the
+                        ;; recovery's usage is unknown. `Object` also matches
+                        ;; ex-info.
+                        (catch Object _
+                          (log/warn logger :implementer :implementer/submission-retry-failed
+                                    {:data {:error (ex-message (:throwable &throw-context))}})
+                          {::recovery-threw (:throwable &throw-context)
+                           :recovery-normalized {:usage-unavailable? true}})))
           ;; recover-implementer-submission returns a sentinel map when the
           ;; recovery turn itself hits the max-turns budget, and an
           ;; answers-only sentinel when it produced no promotable artifact
@@ -288,20 +306,19 @@
           recovery-codex-answers (::recovery-codex-answers recovered)
           recovery-answer-log (::recovery-codex-answer-log recovered)
           recovery-cut-by-max-turns? (::recovery-cut-by-max-turns? recovered)
-          final     (if (or recovery-cut-by-max-turns?
-                            (::no-recovered-artifact? recovered))
-                      normalized
-                      (or recovered normalized))
+          recovery-threw (::recovery-threw recovered)
+          ;; A sentinel stands for the recovery turn; the primary stays final.
+          sentinel? (or recovery-cut-by-max-turns?
+                        (::no-recovered-artifact? recovered)
+                        (some? recovery-threw))
+          final     (if sentinel? normalized (or recovered normalized))
           ;; The recovery turn's own metadata, when a recovery ran.
-          recovery-turn (if (or recovery-cut-by-max-turns?
-                                (::no-recovered-artifact? recovered))
-                          (:recovery-normalized recovered)
-                          recovered)
+          recovery-turn (if sentinel? (:recovery-normalized recovered) recovered)
           turns (keep identity [normalized recovery-turn])
           ;; The turn the result below is NOT built from: the recovery
-          ;; turn when it produced no artifact, else the primary turn.
+          ;; turn when it produced no artifact or threw, else the primary.
           other-turn (cond
-                       (::no-recovered-artifact? recovered) recovery-turn
+                       (or (::no-recovered-artifact? recovered) recovery-threw) recovery-turn
                        recovered normalized)
           ;; Container-promotion precedence: if the agent wrote files into
           ;; the worktree (file-artifact via collect-written-files) or
@@ -311,6 +328,14 @@
           ;; successful stream of edits; the old path discarded a real
           ;; artifact because the LLM response was classified as failure.
           result    (cond
+                      recovery-threw
+                      ;; The error the agent boundary built from the throw
+                      ;; before, now carrying the primary turn's spend.
+                      (response/error recovery-threw
+                                      {:data (assoc (ex-data recovery-threw) :role :implementer)
+                                       :tokens (:tokens normalized)
+                                       :metrics {:cost-usd (:cost-usd normalized)}})
+
                       cut-by-ceiling?
                       ;; Ceiling cut: always a failed result, whatever is on
                       ;; disk. `:data` keeps the llm-error (with its
@@ -374,7 +399,8 @@
         ;; A turn with unknown usage and no reported cost leaves the phase
         ;; cost a lower bound, even when the other turn reported its cost;
         ;; so does an unpriced turn in a two-turn total.
-        (or (some #(and (:usage-unavailable? %) (not (number? (:cost-usd %)))) turns)
+        (or (some :cost-unavailable? turns)
+            (some #(and (:usage-unavailable? %) (not (number? (:cost-usd %)))) turns)
             (and other-turn (not-every? cost-known? turns)))
         (assoc-in [:metrics :cost-unavailable?] true)
         (some? context-reads) (assoc :context-reads context-reads)

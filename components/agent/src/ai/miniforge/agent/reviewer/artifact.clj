@@ -291,7 +291,8 @@
               :duration-ms duration
               :tokens tokens}
        cost-usd (assoc :cost-usd cost-usd)
-       (:usage-unavailable? normalized) (assoc :usage-unavailable? true)))))
+       (:usage-unavailable? normalized) (assoc :usage-unavailable? true)
+       (:cost-unavailable? normalized) (assoc :cost-unavailable? true)))))
 
 (defn ^{:stratum 1} context-overflow-error-result
   "Reviewer exit when the assembled prompt exceeds the model's context window

@@ -65,6 +65,9 @@
      ;; measured zero.
      :usage-unavailable? (true? (:usage-unavailable? response))
      :cost-usd (get response :cost-usd)
+     ;; The cost covers only part of the call (an empty-stream retry whose
+     ;; first or second invocation reported none).
+     :cost-unavailable? (true? (:cost-unavailable? response))
      :stop-reason (:stop-reason response)
      :num-turns (:num-turns response)
      :tools-called (get response :tools-called [])
@@ -174,7 +177,8 @@
    common response metadata for post-mortem."
   ([normalized default-message]
    (error-response normalized default-message {}))
-  ([{:keys [llm-error stop-reason num-turns tokens cost-usd usage-unavailable?]}
+  ([{:keys [llm-error stop-reason num-turns tokens cost-usd usage-unavailable?
+            cost-unavailable?]}
     default-message extra]
    (let [error-msg (or (:message llm-error) default-message)
          data (cond-> (merge (or llm-error {}) (:data extra))
@@ -185,6 +189,7 @@
                        tokens   (assoc :tokens tokens)
                        cost-usd (update :metrics #(assoc (or % {}) :cost-usd cost-usd))
                        usage-unavailable? (update :metrics #(assoc (or % {}) :usage-unavailable? true))
+                       cost-unavailable? (update :metrics #(assoc (or % {}) :cost-unavailable? true))
                        (seq data) (assoc :data data))))))
 
 (defn ^{:stratum 0} usable-content?

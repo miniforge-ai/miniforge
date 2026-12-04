@@ -450,9 +450,19 @@
                               :reason :empty-stream-success
                               :stderr (:err result)}}))
           ;; The first invocation wrote output but no usage: the fallback's
-          ;; count is a lower bound of the call's consumption.
-          (cond-> fallback-response
-            usage-unavailable? (assoc :usage-unavailable? true)))
+          ;; count is a lower bound of the call's consumption. Its reported
+          ;; cost (a Claude result frame can carry total_cost_usd without
+          ;; usage) adds to the retry's; a cost either one leaves unknown
+          ;; makes the sum incomplete. One that wrote nothing spent nothing.
+          (let [first-cost @accumulated-cost
+                retry-cost (:cost-usd fallback-response)
+                costs (filter number? [first-cost retry-cost])
+                cost-incomplete? (or (not (number? retry-cost))
+                                     (and @saw-output (not (number? first-cost))))]
+            (cond-> fallback-response
+              usage-unavailable? (assoc :usage-unavailable? true)
+              (seq costs) (assoc :cost-usd (reduce + costs))
+              (and (seq costs) cost-incomplete?) (assoc :cost-unavailable? true))))
         (do
           (on-chunk {:delta ""
                      :done? true

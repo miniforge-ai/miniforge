@@ -63,7 +63,8 @@
 
 (defn- ^{:stratum 0} invoke-with-turns
   "Run the implementer's LLM turn on `primary`, with an empty worktree and
-   a submission-recovery turn answering `recovery` and no artifact."
+   a submission-recovery turn answering `recovery` and no artifact. A
+   function `recovery` runs as the recovery session itself."
   [primary recovery]
   (let [[logger _] (log/collecting-logger {:min-level :trace})
         session {:dir "/tmp/miniforge-artifact-test"
@@ -78,9 +79,11 @@
                   budget/resolve-cost-budget-usd (fn [& _] 1.0)
                   llm/chat (fn [& _] primary)
                   submission-recovery/run-recovery-session
-                  (fn [& _] {:llm-result recovery :artifact nil :worktree-artifacts {}
-                             :session-mode :host
-                             :pre-session-snapshot (:pre-session-snapshot session)})
+                  (if (fn? recovery)
+                    recovery
+                    (fn [& _] {:llm-result recovery :artifact nil :worktree-artifacts {}
+                               :session-mode :host
+                               :pre-session-snapshot (:pre-session-snapshot session)}))
                   file-artifacts/collect-written-files (fn [_ _] nil)
                   file-artifacts/collect-worktree-files (fn [_ _] nil)]
       (@#'implementer/invoke-with-llm nil "prompt" "system" {} {} nil logger [] {}))))
@@ -148,3 +151,33 @@
                                                :error {:message "no files"} :tokens 40})]
         (is (= 940 (get-in result [:metrics :tokens])))
         (is (true? (get-in result [:metrics :cost-unavailable?])))))))
+
+(deftest ^{:stratum 1} a-recovery-turn-that-throws-keeps-the-primary-spend-test
+  (testing "an interrupted recovery fails the turn but keeps the primary's measured spend"
+    (let [result (invoke-with-turns
+                  {:success true :content "I would change core.clj like so." :tokens 900
+                   :cost-usd 0.5}
+                  (fn [& _] (throw (InterruptedException. "watchdog"))))]
+      (is (= :error (:status result)))
+      (is (= "watchdog" (get-in result [:error :message])) "the throw is the error")
+      (is (= "java.lang.InterruptedException"
+             (get-in result [:error :data :exception/class])))
+      (is (= 900 (get-in result [:metrics :tokens])))
+      (is (= 0.5 (get-in result [:metrics :cost-usd])))
+      (is (true? (get-in result [:metrics :usage-unavailable?])))
+      (is (true? (get-in result [:metrics :cost-unavailable?]))))))
+
+(deftest ^{:stratum 1} a-response-cost-marker-reaches-the-metrics-test
+  (testing "a response whose cost covers only part of the call marks the turn's cost"
+    (let [result (invoke-with-turns
+                  {:success true :content "I would change core.clj like so." :tokens 900
+                   :cost-usd 0.5 :cost-unavailable? true}
+                  {:success false :content "" :error {:message "no files"} :tokens 40
+                   :cost-usd 0.01})]
+      (is (true? (get-in result [:metrics :cost-unavailable?])))))
+  (testing "the shared error helper carries it"
+    (is (true? (get-in (result-boundary/error-response
+                        {:llm-error {:message "x"} :tokens 10 :cost-usd 0.02
+                         :cost-unavailable? true}
+                        "failed")
+                       [:metrics :cost-unavailable?])))))
