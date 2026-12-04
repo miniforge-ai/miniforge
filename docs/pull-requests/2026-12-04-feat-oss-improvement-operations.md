@@ -40,12 +40,15 @@ include bounded outcome history in subsequent product assessments. Generic OSS f
 
 ## Testing Plan
 
-Forty-two catalog contract tests pass. The regression harness ran the same two tests against two real Git revisions. The
+Forty-three catalog contract tests pass, including publication before any discovery run without inventing a receipt. The
+regression harness ran the same two tests against two real Git revisions. The
 baseline had one assertion failure and no errors. The candidate passed both assertions with a matching test digest.
 Shared test helpers and test-resources fixtures are frozen and hashed with their candidate input roots. Helper-only and
 resource-only counterexamples pass on both revisions and correctly demonstrate no product improvement. A durable Git
 integration test verifies identical test inputs, removed test roots, and unchanged baseline production. Workflow tests
-verify credential separation and prevent execution in privileged jobs. Native model metadata refresh works without a
+verify credential separation and prevent execution in privileged jobs. A durable end-to-end producer test runs both real
+Clojure processes and checks the saved receipt identities, observed commits, matching test digests, counts, and exit
+codes. Native model metadata refresh works without a
 provider key before claiming paid work. Required repository checks and current-head review must pass
 before deployment.
 

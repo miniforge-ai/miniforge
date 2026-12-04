@@ -67,7 +67,8 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
                        and _needs_review(card, attempts)),
                       key=lambda card: rows[card["id"]]["priority"])
     sections = []
-    summary = [CONTENT_HEADER, "# Miniforge improvement catalog", "", f"Updated {receipt['completed_at']}", "",
+    updated = f"Updated {receipt['completed_at']}" if receipt.get("completed_at") else "No completed discovery run yet"
+    summary = [CONTENT_HEADER, "# Miniforge improvement catalog", "", updated, "",
                f"{len(cards)} mechanism cards; {len(selected)} suggestions for direct review.", ""]
     for card in sorted(cards, key=lambda card: (card not in selected,
                        rows.get(card["id"], {}).get("priority", 99), card["title"])):
@@ -127,7 +128,7 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
             '<p>Reusable mechanisms, their baggage, and evidence of where they could improve Miniforge.</p>'
             + ('<p>No supported ideas yet. Future refreshes will keep looking.</p>' if not cards else '') +
             f'<p>{len(cards)} catalog cards · up to {len(selected)} direct-review candidates · '
-            f'updated {ESC(receipt["completed_at"])}</p>'
+            f'{ESC(updated)}</p>'
             '<p><a href="catalog.json">Generic OSS catalog JSON</a> · '
             '<a href="products/miniforge/assessment.json">Miniforge assessment JSON</a> · '
             '<a href="products/miniforge/decisions.json">Review decisions JSON</a> · '
@@ -145,7 +146,7 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
             '<option value="tabled">Implementation tabled</option><option value="failed">Failed attempts</option></select><span id="count" role="status"></span></div>'
             '<p id="empty" hidden>No cards match this view. Try All catalog cards or another search.</p>'
             + "".join(sections) + f'<footer>{ESC(checks)} '
-            f'<a href="{ESC(receipt["run_url"], quote=True)}">Refresh receipt</a> · '
+            f'<a href="{ESC(receipt.get("run_url", "receipt.json"), quote=True)}">Refresh receipt</a> · '
             '<a href="https://github.com/miniforge-ai/miniforge/actions/workflows/oss-discovery.yml">Discovery health</a> · '
             '<a href="https://github.com/miniforge-ai/miniforge/actions/workflows/oss-improvement.yml">Improvement health</a></footer></main>'
             '<script>const search=document.querySelector("#search"),scope=document.querySelector("#scope");'

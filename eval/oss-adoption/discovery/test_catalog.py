@@ -27,6 +27,18 @@ def sample() -> dict:
 
 
 class CatalogTest(unittest.TestCase):
+    def test_projection_before_first_discovery_publishes_an_honest_empty_catalog(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            with patch.object(app, "Model") as model, patch.object(app, "shortlist") as intake:
+                app.refresh(state, "fixture/model", "project", "", "", "")
+                model.assert_not_called()
+                intake.assert_not_called()
+            self.assertEqual({}, app.read(state / "site/receipt.json", None))
+            self.assertEqual([], app.read(state / "site/catalog.json", {})["cards"])
+            for name in ("index.html", "SUMMARY.md"):
+                self.assertIn("No completed discovery run yet", (state / "site" / name).read_text())
+
     def test_invalid_registry_state_is_rejected_before_crawling_or_model_calls(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
