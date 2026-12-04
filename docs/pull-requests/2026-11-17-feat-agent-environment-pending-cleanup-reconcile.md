@@ -67,8 +67,8 @@ clock-skew caveat from PR #2524 applies to this claim too.
 4. Each of these tests fails with its fix removed, checked by mutation: the takeover test without
    the releasing arm in `acquire-decision` or without the claim on the entry, and the cleanup test
    without the claim cleared under a lease.
-5. The agent-environment suite passes: 112 tests with 413 assertions. clj-kondo and stratum-lint are
-   clean.
+5. The agent-environment suite passes on `main` at ac57df34a with PR #2551 applied: 113 tests with
+   422 assertions. clj-kondo and stratum-lint are clean.
 
 Fake-provider evidence only. Receipts stay `:profile/unqualified`.
 
@@ -78,7 +78,7 @@ Nothing deploys. The component is opt-in.
 
 ## Related Issues/PRs
 
-Issue #2506; parent tracker issue #2439. Stacked on PR #2524.
+Issue #2506; parent tracker issue #2439. Follows PR #2524, merged.
 
 ## Checklist
 
