@@ -32,21 +32,30 @@ a reference to `read-ledger`.
 ## Changes in Detail
 
 1. `token-referenced?` (new, public for tests): whether a line refers to
-   a token. It applies `token-present?`. For a def'd name it first reads
-   each `/` as a separator, so an alias-qualified call counts. For a
-   keyword, `/` stays part of the keyword, so `:ledger/skipped` is not a
-   reference to `:ledger/skip`.
-2. `grep-hit` (new): parses one `git grep -n` line into
-   `{:file :line :text}`. This is the parsing `first-hit` did inline.
+   a token. It applies `token-present?`. For a def'd name it first drops
+   each `alias-qualifier`, a `p/` that starts a form, so `(p/read-ledger)`
+   and `#'p/read-ledger` count. A keyword's namespace is not a qualifier,
+   so `:ledger/read-ledger` does not count, and neither does the def name
+   used as a qualifier, `read-ledger/other`. For a keyword token, `/`
+   stays part of the keyword, so `:ledger/skipped` is not a reference to
+   `:ledger/skip`.
+2. `grep-hit` (new): parses one `git grep -n -z` line,
+   `path NUL lineno NUL text`, into `{:file :line :text}`.
 3. `first-hit` returns the first line of the file that references the
    token, or nil when none does. It moves to Layer 2 because it now calls
    `token-referenced?`.
-4. `check-stale-references` builds `hits` from the in-scope candidates
+4. Both `git grep` calls print file names as on disk (`-z`), and
+   `first-hit` passes its path with `--literal-pathspecs`. Before, `-l`
+   printed a name git quotes, such as `tasks/café.clj`, as
+   `"tasks/caf\303\251.clj"`, and a pathspec of that string matches
+   nothing. With every listed file now needing a hit, that quoting would
+   have dropped the consumer and passed the gate.
+5. `check-stale-references` builds `hits` from the in-scope candidates
    whose `first-hit` is non-nil, up to `max-files-per-token`, and `files`
    from those hits. Before, `files` was the first `max-files-per-token`
    candidates, and a file with no hit could be listed without evidence.
    Now each listed file has a hit.
-5. The namespace docstring states that a stale reference is a whole-token
+6. The namespace docstring states that a stale reference is a whole-token
    reference.
 
 Cost: `first-hit` runs one `git grep` per in-scope candidate until
@@ -64,7 +73,8 @@ by itself list a file, because the file must still reference the token.
 ## Testing Plan
 
 1. `token-referenced?-reads-whole-tokens-and-aliases`: `p/read-ledger`
-   references `read-ledger`; `p/read-ledger-fast` does not;
+   and `#'p/read-ledger` reference `read-ledger`; `p/read-ledger-fast`,
+   `:ledger/read-ledger` and `read-ledger/other` do not;
    `:ledger/skipped` does not reference `:ledger/skip`; `:ledger/skip`
    does.
 2. `check-ignores-consumers-of-a-longer-keyword`: removing
@@ -74,8 +84,12 @@ by itself list a file, because the file must still reference the token.
    `read-ledger` lists only the importer that calls `p/read-ledger`, and
    its hit is line 3, not the earlier `p/read-ledger-fast` line. It fails
    on main (two assertions).
-4. Ran all 26 gate test namespaces on the JVM with `LANG=C.UTF-8`: 258
-   tests, 944 assertions, 0 failures.
+4. `check-lists-a-consumer-git-would-quote`: a consumer named
+   `tasks/café.clj` is listed under that name, with its hit on line 2. It
+   fails on main, which lists the quoted name with no hit, and on
+   `65feee2`, which passes the gate.
+5. Ran all 26 gate test namespaces on the JVM with `LANG=C.UTF-8`: 259
+   tests, 950 assertions, 0 failures.
 
 ## Deployment Plan
 

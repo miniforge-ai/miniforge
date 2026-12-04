@@ -102,6 +102,12 @@
     (is (true? (stale/token-referenced? "(p/read-ledger)" "read-ledger"))))
   (testing "given a longer def name that starts with the token → it is not"
     (is (false? (stale/token-referenced? "(p/read-ledger-fast)" "read-ledger"))))
+  (testing "given a var-quoted qualified def name → it is referenced"
+    (is (true? (stale/token-referenced? "(with-redefs [#'p/read-ledger f])" "read-ledger"))))
+  (testing "given a keyword named like the def → it is not"
+    (is (false? (stale/token-referenced? "(get r :ledger/read-ledger)" "read-ledger"))))
+  (testing "given the def name as a qualifier → it is not"
+    (is (false? (stale/token-referenced? "(read-ledger/other)" "read-ledger"))))
   (testing "given a keyword whose name extends the token → it is not"
     (is (false? (stale/token-referenced? "(get r :ledger/skipped)" ":ledger/skip"))))
   (testing "given the keyword itself → it is referenced"
@@ -228,6 +234,24 @@
              (mapv (juxt :token :files) (:errors result))))
       (is (= [{:file "tasks/both.clj" :line 3 :text "(p/read-ledger)"}]
              (-> result :errors first :hits))))))
+
+(deftest ^{:stratum 1} check-lists-a-consumer-git-would-quote
+  (testing "given a consumer whose name git quotes → it is listed as named
+            on disk, with its hit"
+    (let [producer "src/producer.clj"
+          consumer "tasks/café.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
+                consumer "(ns cafe (:require [producer :as p]))\n(get (p/read-ledger) :skipped)"})
+          new-producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (stale/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [[":skipped" [consumer]]]
+             (mapv (juxt :token :files) (:errors result))))
+      (is (= [2] (mapv :line (-> result :errors first :hits)))))))
 
 (deftest ^{:stratum 1} check-passes-when-consumers-updated
   (let [producer "src/producer.clj"

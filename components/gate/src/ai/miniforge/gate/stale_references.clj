@@ -102,6 +102,11 @@
   "Names bound by def/defn/defn-/defmacro/defmulti at any nesting."
   #"\(def(?:n-?|macro|multi)?\s+(?:\^\S+\s+|\^\{[^}]*\}\s+)*([A-Za-z][A-Za-z0-9*+!?_<>=<-]*[A-Za-z0-9*+!?_<>=-])")
 
+(def ^{:stratum 0} alias-qualifier
+  "The `p/` of a qualified symbol such as `(p/read-ledger)`: a qualifier
+   that starts a form, so never a keyword's namespace."
+  #"(?:^|(?<=[\s(\[{'`#@^~]))[A-Za-z*+!?<>=_.-][\w*+!?<>=.-]*/(?=[^\s/)\]}])")
+
 (def ^{:stratum 0} ns-pattern
   "The name bound by a file's (ns ...) form."
   #"\(ns\s+(?:\^\S+\s+|\^\{[^}]*\}\s+)*([A-Za-z][\w.*+!?<>=-]*)")
@@ -163,9 +168,8 @@
 
 (defn- ^{:stratum 0} grep-hit
   [path line]
-  ;; git grep -n prints path:lineno:text, and a path may contain ":".
-  (let [rest (subs line (min (count line) (inc (count path))))
-        [lineno text] (str/split rest #":" 2)]
+  ;; git grep -n -z prints path NUL lineno NUL text.
+  (let [[_ lineno text] (str/split line #"\u0000" 3)]
     {:file path
      :line (some-> lineno str/trim parse-long)
      :text (str/trim (str text))}))
@@ -216,26 +220,27 @@
          vec)))
 
 (defn- ^{:stratum 1} referencing-files
-  "Repo files outside `changed-paths` mentioning `needle`. Always a
+  "Repo files outside `changed-paths` mentioning `needle`, named as on
+   disk (NUL-delimited, as `worktree-changed-paths` lists them). Always a
    whole-repo `git grep` -- cheap, and the argv stays constant-size;
    scoping to importers is a set intersection in the caller, never a
    pathspec list that could outgrow the OS argument limit."
   [worktree changed-paths needle]
   ;; -e makes the needle an explicit pattern — it can never be parsed
   ;; as an option or pathspec regardless of its first character.
-  (when-let [out (git worktree "grep" "-I" "-l" "-F" "-e" needle "--")]
-    (->> (str/split-lines out)
-         (remove str/blank?)
+  (when-let [out (git worktree "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
+    (->> (str/split out #"\u0000")
+         (remove empty?)
          (remove (set changed-paths))
          vec)))
 
 (defn ^{:stratum 1} token-referenced?
   "Whether `line` refers to `token`, read as `token-present?` reads it.
-   A def'd name also counts after an alias (`p/read-ledger`); in a
-   keyword, `/` is part of the keyword. Public for tests."
+   A def'd name also counts after an `alias-qualifier` (`p/read-ledger`),
+   not as a keyword's name or a qualifier itself. Public for tests."
   [line token]
   (token-present? (cond-> (str line)
-                    (not (str/starts-with? token ":")) (str/replace "/" " "))
+                    (not (str/starts-with? token ":")) (str/replace alias-qualifier ""))
                   token))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -245,7 +250,8 @@
    `token` (`token-referenced?`) -- the evidence an implementer can act
    on without re-running the search. Nil when no line does."
   [worktree token path]
-  (when-let [out (git worktree "grep" "-n" "-I" "-F" "-e" token "--" path)]
+  (when-let [out (git worktree "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
+                     "-e" token "--" path)]
     (->> (str/split-lines out)
          (remove str/blank?)
          (map #(grep-hit path %))
