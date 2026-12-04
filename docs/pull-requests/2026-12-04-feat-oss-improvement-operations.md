@@ -32,8 +32,10 @@ include bounded outcome history in subsequent product assessments. Generic OSS f
 
 Forty-two catalog contract tests pass. The regression harness ran the same two tests against two real Git revisions. The
 baseline had one assertion failure and no errors. The candidate passed both assertions with a matching test digest.
-Shared test helpers and fixtures are frozen and hashed with their candidate test roots. A helper-only counterexample
-passes on both revisions and correctly demonstrates no product improvement. Native OpenCode model metadata refresh
+Shared test helpers and test-resources fixtures are frozen and hashed with their candidate input roots. Helper-only and
+resource-only counterexamples pass on both revisions and correctly demonstrate no product improvement. A durable Git
+integration test verifies identical test inputs, removed test roots, and unchanged baseline production. Native model
+metadata refresh
 works without a provider key before claiming paid work. Required repository checks and current-head review must pass
 before deployment.
 

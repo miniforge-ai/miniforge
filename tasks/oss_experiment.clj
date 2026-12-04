@@ -42,17 +42,21 @@
 (defn ^{:stratum 0} namespace-for [path]
   (test-runner/path->ns-symbol (str/replace (second (str/split path #"/test/" 2)) #"\.cljc$" ".clj")))
 
+(defn ^{:stratum 0} test-input-root [path]
+  (second (re-find #"^((?:components|bases)/[^/]+/(?:test|test-resources))/" path)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} frozen-tests! [checkout baseline head]
   (let [diff (execute! checkout "git" "diff" "--no-renames" "--name-status" baseline head "--" "components/" "bases/")
         changes (map #(str/split % #"\t" 2) (str/split-lines diff))
-        inputs (filter #(re-matches #"(components|bases)/[^/]+/test/.+" (second %)) changes)
-        tests (mapv second (filter #(and (not= "D" (first %)) (re-matches #".+_test\.cljc?" (second %))) inputs))
-        roots (vec (sort (set (map #(str (first (str/split (second %) #"/test/" 2)) "/test") inputs))))
+        inputs (filter #(test-input-root (second %)) changes)
+        tests (mapv second (filter #(and (not= "D" (first %))
+                                        (re-matches #"(components|bases)/[^/]+/test/.+_test\.cljc?" (second %))) inputs))
+        roots (vec (sort (set (map #(test-input-root (second %)) inputs))))
         tree (if (seq roots) (apply execute! checkout "git" "ls-tree" "-r" head "--" roots) "")
         linked? (boolean (re-find #"(?m)^(120000|160000)\s" tree))]
-    (when (and (seq roots) (not linked?))
+    (when (and (seq roots) (not linked?) (not= head (execute! checkout "git" "rev-parse" "HEAD")))
       (apply execute! checkout "git" "restore" "--source" head "--staged" "--worktree" "--" roots))
     {:tests tests :roots roots :tree tree :linked? linked?}))
 
