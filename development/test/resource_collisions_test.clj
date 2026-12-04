@@ -76,9 +76,10 @@
 
 (defn ^{:stratum 1} ^:private check-output
   "[exit output] of `check-all!` over a scratch git repo: a deps.edn whose
-   :dev alias lists `a`, `b` and `a-src`, plus `files` (path -> content),
-   all in the index. No duplicate is allowed unless `opts` says otherwise."
-  [files opts]
+   :dev alias lists `a`, `b` and `a-src`, plus `files` (path -> content)
+   in the index and `untracked` files written after it. No duplicate is
+   allowed unless `opts` says otherwise."
+  [files untracked opts]
   (let [dir (.toFile (java.nio.file.Files/createTempDirectory
                       "resource-collisions" (make-array java.nio.file.attribute.FileAttribute 0)))
         deps (pr-str {:aliases {:dev {:extra-paths [a b a-src]}}})
@@ -87,6 +88,7 @@
     (try
       (run! (fn [[path content]] (write-file! dir path content)) (assoc files "deps.edn" deps))
       (git-index! dir)
+      (run! (fn [[path content]] (write-file! dir path content)) untracked)
       [(binding [*out* out] (check-all! args)) (str out)]
       (finally (delete-tree! dir)))))
 
@@ -123,17 +125,21 @@
 
 (deftest ^{:stratum 2} check-all-reads-the-tracked-files-test
   (testing "given two resources dirs tracking one path → exit 1 naming both"
-    (let [[exit out] (check-output {(str a "/config/x.edn") "{}" (str b "/config/x.edn") "{}"} {})]
+    (let [[exit out] (check-output {(str a "/config/x.edn") "{}" (str b "/config/x.edn") "{}"} {} {})]
       (is (= 1 exit))
       (is (str/includes? out (str "config/x.edn is shipped by " a ", " b)))))
   (testing "given distinct paths and a copy under a source dir → exit 0"
     (let [[exit out] (check-output {(str a "/config/x.edn") "{}" (str b "/config/y.edn") "{}"
                                     (str a-src "/config/y.edn") "{}"}
+                                   {}
                                    {})]
       (is (= 0 exit))
-      (is (str/includes? out "across 2 resources directories"))))
+      (is (str/includes? out "by two of 2 resources directories"))))
+  (testing "given an untracked copy of a tracked resource → exit 0, untracked files do not count"
+    (let [[exit _] (check-output {(str a "/config/x.edn") "{}"} {(str b "/config/x.edn") "{}"} {})]
+      (is (= 0 exit))))
   (testing "given a classpath with no resources directory → exit 1, not a check of nothing"
     (let [no-roots {:aliases {:dev {:extra-paths [a-src]}}}
-          [exit out] (check-output {"no-roots.edn" (pr-str no-roots)} {:deps-edn-path "no-roots.edn"})]
+          [exit out] (check-output {"no-roots.edn" (pr-str no-roots)} {} {:deps-edn-path "no-roots.edn"})]
       (is (= 1 exit))
       (is (str/includes? out "no resources directory")))))

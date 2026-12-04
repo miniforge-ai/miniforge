@@ -147,7 +147,8 @@
   (run! (comp println finding-line) found)
   (if (seq found)
     1
-    (do (println "✓ no resource path is shipped twice across" root-count "resources directories")
+    (do (println "✓ no resource path is shipped by two of" root-count
+                 "resources directories, beyond allowed-duplicates")
         0)))
 
 ;------------------------------------------------------------------------------ Layer 2

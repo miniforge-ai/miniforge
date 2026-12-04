@@ -105,11 +105,13 @@ Limits and choices:
      a further directory on a pinned path is a collision, and pins on paths
      no longer shipped twice are stale.
    - `check-all!` over scratch git repos: two directories tracking one path
-     exit 1 and are both named; distinct paths exit 0; a classpath with no
-     resources directory exits 1.
-2. Two mutations of the check (dropping the `/` after a directory name, and
-   accepting any pin regardless of its directories) and removing the
-   empty-roots guard each fail a test.
+     exit 1 and are both named; distinct paths exit 0; an untracked copy of
+     a tracked resource exits 0; a classpath with no resources directory
+     exits 1.
+2. Each of these changes to the check fails a test: dropping the `/` after
+   a directory name, accepting any pin regardless of its directories,
+   removing the empty-roots guard, and listing untracked files too
+   (`git ls-files --cached --others`).
 3. `bb check:resource-collisions` passes on this branch and fails on the
    dogfood task's head with both collisions.
 
