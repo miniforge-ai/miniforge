@@ -9,8 +9,8 @@
 ## Overview
 
 For issue #2506. `journal-ledger` is a durable ledger store that keeps every revision. Each key's
-entries form a chain of record files, one per revision, each naming the hash of the one before. A
-write appends the key's next record and never replaces one. `ledger-history` returns a key's
+entries form a chain of record files, one per revision, each naming the SHA-256 of the stored bytes
+of the one before. A write appends the key's next record and never replaces one. `ledger-history` returns a key's
 revisions with the whole chain verified.
 
 API surface class 1: in-process EDN.
@@ -30,12 +30,12 @@ admission or cleanup intent is gone once the next write lands, and nothing shows
 
 ## Changes in Detail
 
-1. `ledger.chain`, pure: a record holds the key, revision, entry and the previous record's hash,
-   and its own hash covers all of them. `extended` checks a chain against a known head: every
-   revision from 1 to the last is present, the record at the head is the one verified, and each
-   later record is at the next revision, links to the previous hash, matches its own hash and has
-   the record shape. A gap is `:history/missing-record`; anything else is `:history/broken-chain`.
-   `next-record` refuses an entry no reader would accept as `:history/invalid-record`.
+1. `ledger.chain`, pure: a record holds the key, revision, entry and the digest of the previous
+   record's stored bytes. `extended` checks a chain against a known head: every revision from 1 to
+   the last is present, the record at the head still has the digest it was verified with, and each
+   later record is at the next revision, names the previous digest and has the record shape. A gap
+   is `:history/missing-record`; anything else is `:history/broken-chain`. `next-record` refuses an
+   entry no reader would accept as `:history/invalid-record`.
 2. `ledger.chain-files`: a directory per key, one file per revision, named by the zero-padded
    revision.
 3. `ledger.journal`, the store. A write, under the key's lock, verifies the chain head, checks the
@@ -44,7 +44,8 @@ admission or cleanup intent is gone once the next write lands, and nothing shows
    only the records written since. The store keeps each key's verified head and never lets a reader
    replace it with an older one. A chain that shrinks below a head the store read is refused.
 4. `disk/publish-new!`: publication by hard link, which fails when the target exists, so a record
-   file is never replaced, even by a writer outside the lock.
+   file is never replaced, even by a writer outside the lock. `disk/read-digested` reads a record
+   with the SHA-256 of its bytes.
 5. `interface/journal-ledger` and `interface/ledger-history`.
 
 ## Design Notes
@@ -61,14 +62,18 @@ With this store as the ledger, the admission a controller writes before dispatch
 appended record, so history that cannot be written means no provider call. The existing admission
 tests show that for any ledger failure.
 
+Records link by the SHA-256 of their stored bytes, not by the shared canonical content hash. That
+hash collapses some distinct values, such as a set holding 1 and 1.0, and throws on others, such as
+`Instant/MAX`. Over the stored bytes, every change counts and digesting cannot fail.
+
 The file ledger stays, one compact file per key, for callers that do not need history.
 
 Limits:
 
-1. The chain proves every record that has a successor. A key's newest record, rewritten and
-   resealed or deleted, is caught by a store that already read it; otherwise it needs an anchor
-   outside the directory, such as an export digest. An earlier record rewritten and resealed after
-   a store read it is caught by `ledger-history` or a fresh store, not by that store's reads.
+1. The chain proves every record that has a successor. A key's newest record, rewritten or
+   deleted, is caught by a store that already read it; otherwise it needs an anchor outside the
+   directory, such as an export digest. An earlier record rewritten after a store read it is
+   caught by `ledger-history` or a fresh store, not by that store's reads.
 2. Anyone who can write the directory can still delete a whole key's chain. The store's own API
    never rewrites or deletes a record.
 3. Every decision is a file, including two per exec call (admission and clear). Retention is not
@@ -87,8 +92,18 @@ Copilot's first review found five gaps, each reproduced with a test before the f
    later truncation. The cached head only moves forward.
 4. An entry that round-trips as EDN but no reader accepts, such as a vector, was published. The
    record is checked against the chain rules before it is written.
-5. A set holding a Date and an Instant for one moment made the hash throw on the read path. The
-   hash's failure is now a link that does not hold, as in `ledger.transfer`.
+5. A set holding a Date and an Instant for one moment made the hash throw on the read path.
+
+Its second review found three more, all from hashing values with the canonical content hash:
+
+1. That hash collapses a set holding 1 and 1.0 to one element, so cutting the set to the surviving
+   element kept every hash and link, and even `ledger-history` accepted it.
+2. It throws `DateTimeException` for `Instant/MAX`, which the catch for finding 5 above missed.
+3. Naming a damaged first record's key, to match it to its directory, threw outside any exception
+   boundary.
+
+Records now link by the digest of their stored bytes, which closes the first two and finding 5
+above, and a key the content hash cannot name is refused as `:history/broken-chain`.
 
 ## Not in This PR
 
@@ -109,24 +124,25 @@ Copilot's first review found five gaps, each reproduced with a test before the f
       is in the chain, revisions run 1 to n with no gap, and the only failures are the conflicts
       `ledger/change!` reports after its retries.
    5. Tampering on disk is refused, with the revision and reason where the chain decides it: an
-      entry changed under its old hash; changed and resealed; the last record resealed with a
-      changed entry shape, key, revision or field; an entry the hash cannot canonicalize; a record
-      that is not one EDN value; a deleted middle record; a first record holding `nil`; a stray
-      file; a chain copied under another key.
-   6. A store that already read the chain: the last record rewritten, resealed or not, is refused
-      and nothing appends to it; the last record made unreadable; an earlier record deleted; the
-      last record deleted.
+      entry changed, refused at its successor; the last record changed in entry shape, key,
+      revision or by an extra field; a set the content hash collapses, cut to either element; a
+      record that is not one EDN value; a deleted middle record; a first record holding `nil`, or
+      a key the content hash cannot name; a stray file; a chain copied under another key.
+   6. A store that already read the chain: the last record rewritten is refused and nothing
+      appends to it; the last record made unreadable; an earlier record deleted; the last record
+      deleted.
    7. A reader paused between listing the chain and keeping its head, across another write, does
       not move the store's head back: a later truncation is still refused.
    8. `publish-new!` refuses to replace an existing record file.
-   9. An entry that would not read back, is not a map, or cannot be hashed is refused with nothing
+   9. An entry that would not read back, or is not a map, is refused with nothing written.
+      Entries the content hash cannot canonicalize or collapses are written and read back as
       written.
    10. A controller over the journal acquires, runs one exec, and releases. The history runs
        from `provisioning` to `released` with contiguous revisions and holds the exec's
        admission; a fresh controller over the same directory reads the lease as released.
 2. Mutation check: with each of the 24 new checks removed or inverted in turn, at least one test
    fails.
-3. The agent-environment suite passes: 169 tests with 648 assertions. clj-kondo and stratum-lint
+3. The agent-environment suite passes: 170 tests with 649 assertions. clj-kondo and stratum-lint
    are clean.
 
 Fake-provider evidence only.

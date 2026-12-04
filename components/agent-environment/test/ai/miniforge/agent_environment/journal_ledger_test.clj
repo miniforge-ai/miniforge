@@ -24,7 +24,6 @@
    [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
    [ai.miniforge.agent-environment.ledger.codec :as codec]
    [ai.miniforge.agent-environment.ledger.disk :as disk]
-   [ai.miniforge.agent-environment.ledger.printing :as printing]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.java.io :as io]
@@ -81,8 +80,6 @@
 
 (defn- ^{:stratum 0} bump [existing] (update existing :count (fnil inc 0)))
 
-(defn- ^{:stratum 0} resealed [record] (assoc record :history/hash (printing/plain-content-hash (dissoc record :history/hash))))
-
 (defn- ^{:stratum 0} chain-dir [dir key] (.getParentFile (chain-files/chain-file dir key 1)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -98,14 +95,14 @@
       (.await resume latch-timeout-ms TimeUnit/MILLISECONDS))
     result))
 
-(def ^{:stratum 1} unacceptable-entries
-  "Entries that round-trip as EDN but that no reader would accept in a
-   chain record."
-  [[:not-a-map] same-moment-entry])
+(def ^{:stratum 1} uncanonical-entries
+  "Entries the content hash cannot canonicalize, or collapses into one
+   another: each is stored and read back exactly as written."
+  [same-moment-entry {:entry/at Instant/MAX} {:entry/set #{1 1.0}}])
 
-(def ^{:stratum 1} resealed-tampering
-  "Changes to a chain's last record that its own hash, recomputed, would
-   accept: each is still refused, by the record's shape or its position."
+(def ^{:stratum 1} tip-tampering
+  "Changes to a chain's last record, which no successor's digest covers:
+   a fresh store still refuses each, by the record's shape or position."
   [[:ledger/entry [:not-a-map]]
    [:ledger/revision 5]
    [:ledger/key sibling]
@@ -126,13 +123,15 @@
   (vec (repeatedly bumps #(ledger/change! s k bump))))
 
 (defn- ^{:stratum 1} written-chain
-  "A fresh journal directory with `k` written to `revisions` revisions."
-  []
-  (let [dir (temp-dir)
-        s (env/journal-ledger dir)]
-    (doseq [n (range 1 (inc revisions))]
-      (store/write-entry! s k (when (< 1 n) (dec n)) (entry-at n)))
-    dir))
+  "A fresh journal directory with `k` written once per entry, by default
+   to `revisions` revisions."
+  ([] (written-chain (mapv entry-at (range 1 (inc revisions)))))
+  ([entries]
+   (let [dir (temp-dir)
+         s (env/journal-ledger dir)]
+     (doseq [[n entry] (map vector (iterate inc 1) entries)]
+       (store/write-entry! s k (when (< 1 n) (dec n)) entry))
+     dir)))
 
 (deftest ^{:stratum 1} test-a-controller-over-the-journal-keeps-each-decision
   (let [dir (temp-dir)
@@ -153,15 +152,25 @@
       (is (= :anomalies.agent-environment/environment-released
              (reason (env/readiness (faults/controller-over w (env/journal-ledger dir)) (:a w) lease)))))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(deftest ^{:stratum 2} test-a-write-no-reader-would-accept-writes-nothing
+(deftest ^{:stratum 1} test-a-write-no-reader-would-accept-writes-nothing
   (let [dir (temp-dir)
         s (env/journal-ledger dir)]
     (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k nil {:entry/handle (Object.)}))))
-    (doseq [entry unacceptable-entries]
-      (is (= :history/invalid-record (:ledger/detail (:anomaly/data (store/write-entry! s k nil entry)))) (str entry)))
+    (is (= :history/invalid-record (:ledger/detail (:anomaly/data (store/write-entry! s k nil [:not-a-map])))))
     (is (= [] (env/ledger-history dir k)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-entries-the-content-hash-mishandles-are-kept-as-written
+  (let [dir (written-chain uncanonical-entries)]
+    (is (= uncanonical-entries (mapv :ledger/entry (env/ledger-history dir k))))
+    (is (= (peek uncanonical-entries) (:ledger/entry (store/read-entry (env/journal-ledger dir) k))))
+    (testing "given the collapsible set cut to either element → its successor no longer links"
+      (doseq [kept [#{1} #{1.0}]]
+        (rewrite! dir 2 #(assoc % :ledger/entry {:entry/set kept}))
+        (is (= {:ledger/detail :history/broken-chain :ledger/revision 3}
+               (refusal-detail (store/read-entry (env/journal-ledger dir) k)))
+            (str kept))))))
 
 (deftest ^{:stratum 2} test-each-write-appends-a-record-and-keeps-the-earlier-ones
   (let [dir (temp-dir)
@@ -201,43 +210,32 @@
     (is (= (range 1 (inc landed)) (map :ledger/revision (env/ledger-history dir k))))))
 
 (deftest ^{:stratum 2} test-a-rewritten-record-makes-the-key-unavailable
-  (testing "given an entry changed under its old hash → that record no longer matches its hash"
+  (testing "given an entry changed → its successor no longer links to it"
     (let [dir (written-chain)]
       (rewrite! dir 2 #(assoc % :ledger/entry (entry-at 9)))
-      (is (= {:ledger/detail :history/broken-chain :ledger/revision 2}
-             (refusal-detail (store/read-entry (env/journal-ledger dir) k))))
-      (is (= {:ledger/detail :history/broken-chain :ledger/revision 2} (refusal-detail (env/ledger-history dir k))))))
-  (testing "given an entry changed and resealed → the next record no longer links to it"
-    (let [dir (written-chain)]
-      (rewrite! dir 2 (comp resealed #(assoc % :ledger/entry (entry-at 9))))
       (is (= {:ledger/detail :history/broken-chain :ledger/revision 3}
-             (refusal-detail (store/read-entry (env/journal-ledger dir) k))))))
-  (testing "given the last record changed and resealed → refused by its shape or position"
-    (doseq [[field value] resealed-tampering]
+             (refusal-detail (store/read-entry (env/journal-ledger dir) k))))
+      (is (= {:ledger/detail :history/broken-chain :ledger/revision 3} (refusal-detail (env/ledger-history dir k))))))
+  (testing "given the last record changed → refused by its shape or position"
+    (doseq [[field value] tip-tampering]
       (let [dir (written-chain)]
-        (rewrite! dir revisions (comp resealed #(assoc % field value)))
+        (rewrite! dir revisions #(assoc % field value))
         (is (= {:ledger/detail :history/broken-chain :ledger/revision revisions}
                (refusal-detail (store/read-entry (env/journal-ledger dir) k)))
             (str field)))))
-  (testing "given an entry the hash cannot canonicalize → refused, not thrown"
-    (let [dir (written-chain)]
-      (rewrite! dir 2 #(assoc % :ledger/entry same-moment-entry))
-      (is (= {:ledger/detail :history/broken-chain :ledger/revision 2}
-             (refusal-detail (store/read-entry (env/journal-ledger dir) k))))))
   (testing "given a record that is not one EDN value → the read's own refusal"
     (let [dir (written-chain)]
       (spit (chain-files/chain-file dir k 2) "1 2")
       (is (= :ledger/not-one-value (:ledger/detail (:anomaly/data (store/read-entry (env/journal-ledger dir) k))))))))
 
 (deftest ^{:stratum 2} test-a-store-rechecks-the-chain-it-already-read
-  (testing "given the last record rewritten, resealed or not, after a store read it → refused, and nothing appends to it"
-    (doseq [seal [resealed identity]]
-      (let [dir (written-chain)
-            s (env/journal-ledger dir)]
-        (store/read-entry s k)
-        (rewrite! dir revisions (comp seal #(assoc % :ledger/entry (entry-at 9))))
-        (is (= {:ledger/detail :history/broken-chain :ledger/revision revisions} (refusal-detail (store/read-entry s k))))
-        (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k revisions (entry-at 4))))))))
+  (testing "given the last record rewritten after a store read it → refused, and nothing appends to it"
+    (let [dir (written-chain)
+          s (env/journal-ledger dir)]
+      (store/read-entry s k)
+      (rewrite! dir revisions #(assoc % :ledger/entry (entry-at 9)))
+      (is (= {:ledger/detail :history/broken-chain :ledger/revision revisions} (refusal-detail (store/read-entry s k))))
+      (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k revisions (entry-at 4)))))))
   (testing "given the last record made unreadable after a store read it → the read's own refusal"
     (let [dir (written-chain)
           s (env/journal-ledger dir)]
@@ -303,7 +301,14 @@
     (spit (io/file (chain-dir dir k) "notes.edn") "{}")
     (is (= :history/stray-file (:ledger/detail (:anomaly/data (store/read-entry (env/journal-ledger dir) k)))))))
 
-(deftest ^{:stratum 2} test-a-first-record-that-is-nil-is-refused-not-skipped
-  (let [dir (written-chain)]
-    (spit (chain-files/chain-file dir k 1) "nil")
-    (is (= :history/broken-chain (:ledger/detail (:anomaly/data (store/entries (env/journal-ledger dir))))))))
+(deftest ^{:stratum 2} test-a-first-record-without-a-usable-key-is-refused-not-skipped
+  (testing "given a first record that is nil → refused"
+    (let [dir (written-chain)]
+      (spit (chain-files/chain-file dir k 1) "nil")
+      (is (= :history/broken-chain (:ledger/detail (:anomaly/data (store/entries (env/journal-ledger dir))))))))
+  (testing "given a first record whose key the content hash cannot name → refused, not thrown"
+    (doseq [bad-key [[(:entry/at same-moment-entry)] [Instant/MAX]]]
+      (let [dir (written-chain)]
+        (rewrite! dir 1 #(assoc % :ledger/key bad-key))
+        (is (= :history/broken-chain (:ledger/detail (:anomaly/data (store/entries (env/journal-ledger dir)))))
+            (str bad-key))))))
