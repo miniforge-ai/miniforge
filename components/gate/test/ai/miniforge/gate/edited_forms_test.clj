@@ -188,7 +188,9 @@
   (is (= #{3} (edited-forms/edited-lines data-path "{\n :a 1\n :b 2}\n" "{\n :a 1\n}\n{\n :b 2}\n" #{}))
       "two top-level maps merged by deleting the lines between them")
   (is (= #{1} (edited-forms/edited-lines data-path "{:b 2}\n" "{:a 1}\n{:b 2}\n" #{}))
-      "removing a top-level map moves the next one's entries up a position"))
+      "removing a top-level map moves the next one's entries up a position")
+  (is (= #{1 2} (edited-forms/edited-lines data-path "{:a 1}\n{:a 1}\n" "#_\n{:a 1}\n{:a 1}\n" #{}))
+      "removing a #_ line activates a second copy at another position: both copies are edited"))
 
 (deftest ^{:stratum 1} a-map-in-clojure-source-is-one-form-test
   (is (= #{1 2 3} (edited-forms/edited-lines path "(def m\n  {:a 1\n   :b 3})\n"

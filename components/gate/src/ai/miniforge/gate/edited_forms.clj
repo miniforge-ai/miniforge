@@ -126,17 +126,27 @@
   [added {:keys [start end]}]
   (boolean (some #(<= start % end) added)))
 
-(defn- ^{:stratum 0} unmatched-forms
-  "FORMS the base cannot vouch for: every form whose :context and :text more
-   FORMS share than BASE-FORMS hold. Which of such copies is the new one
-   cannot be told apart, so none is vouched for."
-  [forms base-forms]
-  (let [source (juxt :context :text)
-        base   (frequencies (map source base-forms))
-        found  (frequencies (map source forms))]
-    (filterv #(> (get found (source %) 0) (get base (source %) 0)) forms)))
+(defn- ^{:stratum 0} outnumbered
+  "A predicate true of a form whose SOURCE (a function of a form) more
+   FORMS share than BASE-FORMS hold."
+  [source forms base-forms]
+  (let [base  (frequencies (map source base-forms))
+        found (frequencies (map source forms))]
+    #(> (get found (source %) 0) (get base (source %) 0))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} unmatched-forms
+  "FORMS the base cannot vouch for: every form whose :context and :text
+   more FORMS share than BASE-FORMS hold, or whose :text and context
+   without its position do. Which of such copies is the new one cannot be
+   told apart, so none is vouched for: a position tells top-level maps
+   apart, yet a copy activated at another position (a deleted `#_` line)
+   still outnumbers the base."
+  [forms base-forms]
+  (let [placed   (outnumbered (juxt :context :text) forms base-forms)
+        unplaced (outnumbered (juxt (comp rest :context) :text) forms base-forms)]
+    (filterv (some-fn placed unplaced) forms)))
 
 (defn ^{:stratum 1} form-file?
   "True when PATH's content is read as top-level forms."
