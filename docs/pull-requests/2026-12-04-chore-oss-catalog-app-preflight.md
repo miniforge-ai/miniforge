@@ -14,16 +14,15 @@ Do not merge this experiment.
 
 ## Contract
 
-Use the pinned v3 action with the public client ID of the known read-only App.
-First request contents-read access to verify the credentials and installation.
-Then request pull-request write access with the same credentials. Token creation must reject the second request.
-Inspect the service error to confirm the reason is denied permissions.
+Request the exact production catalog role with the pinned v3 action and configured credentials.
+The role permits contents and pull-request writes, plus reads of Actions, checks, and commit statuses.
+Limit the token to miniforge. Then read repository, pull-request, check-run, status, and Actions metadata.
+Missing installation access or permissions must stop token creation before any work.
 
-The prior metadata probes identified two contents-only writer Apps and a read-only CI App.
 This experiment grants no new App access and performs no repository write, checkout or model call.
 The action revokes issued tokens at job completion. Credential values stay inside Actions.
 
 ## Validation
 
 Run actionlint, normal commit hooks, and dispatch this branch through the existing notify-website workflow identifier.
-Inspect the actual token creation and target metadata before selecting the production credentials.
+Inspect the actual token creation and target metadata before running the production improvement workflow.

@@ -1,4 +1,4 @@
-name: Catalog App permission rejection test
+name: Catalog App capability preflight
 
 on:
   workflow_dispatch:
@@ -10,25 +10,27 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Verify the read App credentials with a supported read capability
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
-        with:
-          client-id: Iv23liQUf79NZq0mGIr1
-          private-key: ${{ secrets.MINIFORGE_CI_BOT_KEY }}
-          owner: miniforge-ai
-          repositories: miniforge
-          permission-contents: read
-      - name: Require PR write from the same read-only App
+      - name: Require the production catalog role before any work
         id: app
-        continue-on-error: true
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
-          client-id: Iv23liQUf79NZq0mGIr1
-          private-key: ${{ secrets.MINIFORGE_CI_BOT_KEY }}
+          client-id: ${{ vars.OSS_IMPROVEMENT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OSS_IMPROVEMENT_APP_PRIVATE_KEY || secrets.CI_BOT_WRITE_PEM }}
           owner: miniforge-ai
           repositories: miniforge
+          permission-actions: read
+          permission-checks: read
+          permission-contents: write
           permission-pull-requests: write
-      - name: Insufficient permissions must stop token creation
+          permission-statuses: read
+      - name: Verify access without publishing a branch or invoking a model
         env:
-          APP_OUTCOME: ${{ steps.app.outcome }}
-        run: test "$APP_OUTCOME" = failure
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_HOST: github.com
+        run: |
+          gh api repos/miniforge-ai/miniforge --jq '{full_name,default_branch}'
+          gh api 'repos/miniforge-ai/miniforge/pulls?state=open&per_page=1' --jq length
+          catalog_head=$(gh api repos/miniforge-ai/miniforge/git/ref/heads/main --jq .object.sha)
+          gh api "repos/miniforge-ai/miniforge/commits/$catalog_head/check-runs" --jq .total_count
+          gh api "repos/miniforge-ai/miniforge/commits/$catalog_head/status" --jq .state
+          gh api 'repos/miniforge-ai/miniforge/actions/runs?per_page=1' --jq .total_count
