@@ -41,6 +41,11 @@
   [{:handle/keys [cluster-uid namespace-uid]} identity]
   (and (= cluster-uid (:cluster/uid identity)) (not= namespace-uid (:namespace/uid identity))))
 
+(defn- ^{:stratum 0} still-there?
+  "True when a read on the handle's cluster shows the name still carrying its namespace UID."
+  [{:handle/keys [cluster-uid namespace-uid]} identity]
+  (and (= cluster-uid (:cluster/uid identity)) (= namespace-uid (:namespace/uid identity))))
+
 (defn- ^{:stratum 0} awaited!
   "Wait for the name to be deleted. Its exit is not trusted: the outcome
    comes from reading the namespace afterwards."
@@ -56,15 +61,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} delete-namespace!
-  "Delete `namespace` while it still has the handle's namespace UID, then
-   wait up to `timeout-seconds`: `:outcome/applied` once a read on the
-   handle's cluster shows the name no longer carries that UID,
-   `:outcome/failed` when the read before the delete failed or reached
-   another cluster, so nothing was sent, or when the API refused the delete
-   and a read shows the UID still there, else `:outcome/uncertain`
-   (accepted but not confirmed, unanswered, or unreadable afterwards).
-   `bound` is `handle/parts` of the environment UID. `run` must allow the
-   wait its full timeout."
+  "Delete `namespace` while it has the namespace UID `bound` names, then wait
+   up to `timeout-seconds`. Applied once a read on the handle's cluster shows
+   the UID gone; failed when nothing was sent (the first read failed or
+   reached another cluster) or the API refused and the UID is still there;
+   else uncertain. `run` must allow the wait its full timeout."
   [run namespace bound timeout-seconds]
   (if (not= (:handle/cluster-uid bound) (:cluster/uid (cluster/namespace-identity run namespace)))
     :outcome/failed
@@ -74,5 +75,5 @@
           after (cluster/namespace-identity run namespace)]
       (cond
         (gone? bound after) :outcome/applied
-        (and (cluster/refused? deleted) (= uid (:namespace/uid after))) :outcome/failed
+        (and (cluster/refused? deleted) (still-there? bound after)) :outcome/failed
         :else :outcome/uncertain))))

@@ -61,8 +61,10 @@ provision. That left two gaps:
 5. Both new refusals are `:conflict` anomalies, which the controller receipts as
    `:outcome/refused`.
 6. Below the provider, manifests and file calls take the target as its namespace sees it, with
-   `:target/uid` the namespace's own UID. `files/written` and `files/read-back` now take the
-   path first and that target last, so the guard passes them on with `partial`.
+   `:target/uid` the namespace's own UID.
+7. Each operation reads the API server URL its context names (`kubectl config view --minify`, no
+   cluster call) and pins every kubectl call of that operation to it with `--server`. When the
+   kubeconfig names no server, every call returns `server-unresolved` and nothing is sent.
 
 ## Design Notes
 
@@ -83,6 +85,15 @@ environments of the other.
 
 Cancel and release skip the profile check: stopping and deleting are how an environment made
 under old settings is retired.
+
+Copilot's first review found that each kubectl process re-reads the kubeconfig, so a context
+retargeted between the cluster read and the creates could create the environment on one
+cluster and return a UID naming another. The `--server` pin closes that: after a retarget,
+later calls still go to the first API server, where the new context's CA or credentials fail
+them, rather than to another cluster. It pins the endpoint for one operation; it is not a
+settings pin across operations. The same review found that a refused delete followed by a read
+from another cluster showing the same namespace UID counted as failed; it now needs the
+handle's cluster too, so it stays uncertain.
 
 A release reads before it deletes. The delete carries the namespace UID as a precondition, so
 on another cluster it could remove nothing, but the read keeps it from being sent at all, and
@@ -111,8 +122,8 @@ such namespaces by hand; they carry the label
    no exec sent; cancel still applied under a changed profile; observe never absent on another
    cluster; provision binds the UID, records the profile hash, and creates nothing when the
    cluster UID is unreadable.
-5. Component suite: 47 tests, 224 assertions. The `agent-environments` project with all
-   bricks: green.
+5. Component suite: 49 tests, 233 assertions; the kubectl boundary test checks `--server`. The
+   `agent-environments` project with all bricks: green.
 6. Mutations, each caught by the tests named:
    1. no cluster check in the guard: 7 failures, `test-calls-run-only-on-the-handles-cluster-and-profile`;
    2. no profile check in the guard: 7 failures, same test;
@@ -123,7 +134,11 @@ such namespaces by hand; they carry the label
    7. `gone?` ignoring the cluster: 1 failure, `test-an-unconfirmed-delete-is-uncertain`;
    8. an unsorted node selector, or the image left out of the hash: 1 failure each,
       `test-the-profile-hash-covers-what-shapes-the-pod`;
-   9. provision creating on an unreadable cluster: 2 failures, `test-provision-step-outcomes`.
+   9. provision creating on an unreadable cluster: 2 failures, `test-provision-step-outcomes`;
+   10. no `--server` pin: 1 failure, and ignoring an unresolved server: 3 failures, both
+       `test-every-call-of-an-operation-reaches-one-api-server`;
+   11. the refusal branch ignoring the cluster: 1 failure,
+       `test-a-refusal-is-failed-only-while-the-uid-is-seen`.
 7. `bb test:kind` on a local kind cluster (kubectl v1.35.0): 8 tests, 59 assertions, no
    namespaces left. The contract
    suite passes with joined UIDs. A new test provisions an environment, then shows that a handle
@@ -149,6 +164,7 @@ Issue #2507; parent tracker issue #2439.
 - [x] Environment UID names its cluster; namespace records its profile hash
 - [x] Exec and file calls refused off the handle's cluster or profile, before dispatch
 - [x] Observe and release never read another cluster as the environment gone
-- [x] Unit tests, 10 mutations and kind tests
+- [x] Unit tests, 13 mutations and kind tests
+- [x] Copilot round 1: one API server per operation; off-cluster reads never confirm a refusal
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged

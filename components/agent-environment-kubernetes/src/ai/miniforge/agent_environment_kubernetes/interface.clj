@@ -54,12 +54,10 @@
 
 (defn ^{:stratum 0} create-provider
   "An `EnvironmentProvider` over `settings`, or the `invalid-settings`
-   anomaly. One namespace and one pod per environment. An environment's
-   UID names the cluster it was made on and its namespace's UID; every
-   call on an existing environment checks both, exec and file calls also
-   the profile hash recorded on the namespace, and a release deletes only
-   under that namespace UID. `runner` (default: kubectl) is `(runner
-   settings args stdin)`, shaped like `kubectl-run`."
+   anomaly. One namespace and one pod per environment; every call on an
+   existing environment checks the cluster and namespace its UID names,
+   and a release deletes only under that UID. `runner` (default: kubectl)
+   is `(runner settings args stdin)`, shaped like `kubectl-run`."
   ([settings] (create-provider settings kubectl/run))
   ([settings runner]
    (or (settings/failure settings) (provider/->KubernetesProvider settings runner))))

@@ -33,6 +33,10 @@
   "A namespace read that reached another cluster, which has no namespace of that name."
   (fx/result 0 (fx/listing fx/other-cluster-uid nil)))
 
+(def ^{:stratum 0} same-uid-elsewhere
+  "A namespace read from another cluster showing the environment's namespace UID."
+  (fx/result 0 (fx/listing fx/other-cluster-uid (fx/namespace-metadata fx/uid nil nil))))
+
 (defn- ^{:stratum 0} first-read-answered
   "`run`, except that the first namespace read answers `before`."
   [run before]
@@ -95,7 +99,10 @@
 (deftest ^{:stratum 2} test-a-refusal-is-failed-only-while-the-uid-is-seen
   (testing "given a refused delete and an unreadable namespace afterwards → uncertain, not failed"
     (is (= :outcome/uncertain (:outcome (deleted [[["delete"] (fx/refusal "Forbidden")]
-                                                  [["get" "namespace"] fx/unreachable]]))))))
+                                                  [["get" "namespace"] fx/unreachable]])))))
+  (testing "given a refused delete and a read afterwards from another cluster showing the same namespace UID → uncertain"
+    (is (= :outcome/uncertain (:outcome (deleted [[["delete"] (fx/refusal "Forbidden")]
+                                                  [["get" "namespace"] same-uid-elsewhere]]))))))
 
 (deftest ^{:stratum 2} test-a-precondition-conflict-means-the-name-was-reused
   (let [{:keys [outcome calls]} (deleted [[["delete"] (fx/refusal "Conflict")]

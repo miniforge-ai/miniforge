@@ -52,7 +52,7 @@
 (deftest ^{:stratum 1} test-a-symlink-escape-in-the-container-is-refused
   (let [escape (fx/remote-exit files/path-escape-exit "")]
     (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch
-           (anomaly/subtype (files/read-back "/work/link" (run-answering escape) fx/placed))))
+           (anomaly/subtype (files/read-back fx/target "/work/link" (run-answering escape)))))
     (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch
-           (anomaly/subtype (files/written "/work/link" "text" (run-answering escape) fx/placed))))
-    (is (= :unauthorized (:anomaly/type (files/read-back "/work/link" (run-answering escape) fx/placed))))))
+           (anomaly/subtype (files/written fx/target "/work/link" "text" (run-answering escape)))))
+    (is (= :unauthorized (:anomaly/type (files/read-back fx/target "/work/link" (run-answering escape)))))))

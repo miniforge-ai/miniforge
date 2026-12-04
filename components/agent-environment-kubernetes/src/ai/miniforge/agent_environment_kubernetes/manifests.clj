@@ -119,8 +119,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} namespace-manifest
-  "The environment's namespace, annotated with `profile`, the provider
-   profile hash it is made under, when there is one."
+  "The environment's namespace, annotated with `profile` when there is one."
   [target request profile]
   (let [metadata (cond-> {:name (:target/namespace target) :labels (labels target request)}
                    profile (assoc :annotations {handle/profile-annotation profile}))]
