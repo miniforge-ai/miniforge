@@ -21,9 +21,19 @@
             [babashka.fs :as fs]
             [babashka.process :as process]
             [cheshire.core :as json]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [malli.core :as m]
+            [ai.miniforge.bb-config.interface :as config]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ToolVersions [:map [:markdownlint-cli :string] [:opencode :string]])
+
+(def ^{:stratum 0} PublicationConfig [:map [:state-branch [:string {:min 1}]]])
+
+(defn ^{:stratum 0} checked [schema value]
+  (if (m/validate schema value) value
+      (throw (ex-info (str :catalog/invalid-input) {:contract schema}))))
 
 (defn ^{:stratum 0} command! [directory & argv]
   (apply process/shell {:dir directory :out :inherit :err :inherit} argv))
@@ -39,19 +49,21 @@
   (command! directory "git" "config" "commit.gpgsign" "false"))
 
 (defn ^{:stratum 1} setup-factory! []
-  (let [versions (json/parse-string (slurp ".github/tool-versions.json") true)]
+  (let [versions (checked ToolVersions (json/parse-string (slurp ".github/tool-versions.json") true))]
     (command! "." "npm" "install" "--global" (str "markdownlint-cli@" (:markdownlint-cli versions))
                (str "opencode-ai@" (:opencode versions)))
     (command! "." "bb" "hooks:install")))
 
 (defn ^{:stratum 1} publish! [args]
   (let [opts (cli/parse-opts args)
-        root (str (fs/absolutize (:state opts)))]
+        root (str (fs/absolutize (:state opts)))
+        policy (checked PublicationConfig (config/load "bases/cli/resources/config/cli/catalog.edn"))
+        branch (:state-branch policy)]
     (command! "." "python3" "eval/oss-adoption/discovery/catalog.py" root "--action" "project")
     (command! root "git" "add" "--" "site")
     (when (staged? root)
       (command! root "git" "commit" "-m" "Publish implementation outcomes")
-      (command! root "git" "push" "origin" "HEAD:oss-catalog-state"))))
+      (command! root "git" "push" "origin" (str "HEAD:" branch)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

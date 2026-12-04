@@ -28,7 +28,6 @@ jobs:
       head_commit: ${{ steps.turn.outputs.head_commit }}
       experiment_passed: ${{ steps.turn.outputs.experiment_passed }}
     env:
-      MINIFORGE_HOME: ${{ runner.temp }}/miniforge-home
       MINIFORGE_LLM_BACKEND: opencode
       MINIFORGE_LLM_MODEL: openrouter/${{ vars.OSS_DISCOVERY_MODEL || 'openai/gpt-6.1-terra' }}
       OSS_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -62,6 +61,7 @@ jobs:
         id: turn
         working-directory: source
         env:
+          MINIFORGE_HOME: ${{ runner.temp }}/miniforge-home
           GH_TOKEN: ${{ steps.app.outputs.token }}
           OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
         run: bb miniforge catalog turn --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
