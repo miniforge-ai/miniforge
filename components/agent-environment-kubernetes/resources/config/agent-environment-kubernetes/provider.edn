@@ -19,4 +19,8 @@
   ;; exec output or artifact larger than this fails rather than filling the
   ;; controller's heap; raise it for larger artifacts.
   :kubernetes/max-output-bytes 16777216
+  ;; How long a stopped kubectl gets on SIGTERM before SIGKILL, and again
+  ;; after it. kubectl and its credential plugins exit at once on SIGTERM;
+  ;; raise it for a wrapper that needs time to clean up.
+  :kubernetes/stop-grace-ms 2000
   :kubernetes/delete-timeout-seconds 120}}

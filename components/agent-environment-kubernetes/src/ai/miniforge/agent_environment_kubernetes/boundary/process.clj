@@ -62,6 +62,13 @@
   (when (= :interrupted ended) (.interrupt (Thread/currentThread)))
   {:outcome ended})
 
+(defn- ^{:stratum 0} overflow-kept
+  "`ended`, or `:overflowed` when a stream already passed its limit: the
+   stop that overflow started can outlast the deadline, and the call must
+   still report the overflow. An interrupt is never overridden."
+  [ended drains]
+  (if (and (not= :interrupted ended) (some subprocess/overflowed? drains)) :overflowed ended))
+
 (defn- ^{:stratum 0} exited
   "An exited call's result, or `:overflowed` when either stream passed its
    limit, at which point the drain had already stopped the process."
@@ -103,7 +110,7 @@
         drains [(subprocess/drain-stream (.getInputStream process) limits)
                 (subprocess/drain-stream (.getErrorStream process) limits)]
         _ (fed! process stdin)
-        ended (ending process drains deadline)]
+        ended (overflow-kept (ending process drains deadline) drains)]
     (if (= :exited ended)
       (exited process drains)
       (stopped process drains grace-ms ended))))

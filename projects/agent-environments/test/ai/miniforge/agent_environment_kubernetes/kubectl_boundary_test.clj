@@ -56,6 +56,25 @@
   "A stand-in that ignores its arguments and copies stdin to stdout."
   "cat")
 
+(def ^{:stratum 0} test-grace-ms
+  "SIGTERM grace for the stand-ins: longer than `short-deadline-ms`, so a
+   stop still running at the deadline is exercised."
+  1000)
+
+(def ^{:stratum 0} overflow-deadline-ms
+  "Long enough for a stand-in to start and pass the output limit on a busy
+   runner, shorter than `overflow-grace-ms`."
+  1500)
+
+(def ^{:stratum 0} overflow-grace-ms
+  "A SIGTERM grace that outlasts `overflow-deadline-ms`, so the stop the
+   overflow starts is still running at the deadline."
+  3000)
+
+(def ^{:stratum 0} stubborn-writer
+  "A stand-in that ignores SIGTERM and prints without end."
+  "trap '' TERM\nexec yes")
+
 (def ^{:stratum 0} endless-writer
   "A stand-in that ignores its arguments and prints without end. GNU `yes`
    itself would reject kubectl's `--context` and exit."
@@ -102,7 +121,8 @@
   {:kubernetes/kubectl binary
    :kubernetes/context context
    :kubernetes/command-timeout-ms deadline-ms
-   :kubernetes/max-output-bytes ample-output-bytes})
+   :kubernetes/max-output-bytes ample-output-bytes
+   :kubernetes/stop-grace-ms test-grace-ms})
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -159,3 +179,9 @@
     (testing "given 4 MiB of stdin to a stand-in that ignores SIGTERM and never reads → timed out and killed, no hang"
       (is (= :anomalies.agent-environment-kubernetes/kubectl-timeout (anomaly/subtype result)))
       (is (not (alive? pids))))))
+
+(deftest ^{:stratum 2} test-an-overflow-is-reported-even-when-its-stop-outlasts-the-deadline
+  (let [limits {:kubernetes/max-output-bytes small-output-bytes :kubernetes/stop-grace-ms overflow-grace-ms}
+        result (kubectl/run (merge (settings (stand-in stubborn-writer) overflow-deadline-ms) limits) ["get" "namespace"] nil)]
+    (testing "given output past the limit from a stand-in ignoring SIGTERM, under a deadline shorter than its stop → output-limit-exceeded"
+      (is (= :anomalies.agent-environment-kubernetes/output-limit-exceeded (anomaly/subtype result))))))
