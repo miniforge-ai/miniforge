@@ -17,16 +17,18 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.kubectl-boundary-test
   "The kubectl boundary against real processes standing in for kubectl:
-   the argument vector it builds, a binary that cannot start, and a call
-   that outlives its deadline. No cluster is involved."
+   the argument vector, stdin, a binary that cannot start, the deadline,
+   the output limit, an interrupted caller, and a stand-in that ignores
+   SIGTERM. No cluster is involved."
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
-   [java.nio.file Files]
-   [java.nio.file.attribute FileAttribute]))
+   (java.lang ProcessHandle)
+   (java.nio.file Files)
+   (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,12 +41,16 @@
   10000)
 
 (def ^{:stratum 0} short-deadline-ms
-  "A deadline `sleep` is certain to outlive."
-  200)
+  "A deadline every sleeping stand-in is certain to outlive."
+  300)
 
-(def ^{:stratum 0} sleeper
-  "A stand-in that ignores its arguments and sleeps far past `short-deadline-ms`."
-  "sleep 30")
+(def ^{:stratum 0} small-output-bytes
+  "An output limit `yes` passes at once."
+  4096)
+
+(def ^{:stratum 0} ample-output-bytes
+  "An output limit no well-behaved stand-in comes near."
+  1048576)
 
 (def ^{:stratum 0} stdin-echo
   "A stand-in that ignores its arguments and copies stdin to stdout."
@@ -59,6 +65,22 @@
     (.deleteOnExit file)
     (.getPath file)))
 
+(defn- ^{:stratum 0} pid-file []
+  (.toFile (Files/createTempFile "kubectl-stand-in" ".pid" (make-array FileAttribute 0))))
+
+(defn- ^{:stratum 0} recording
+  "A stand-in body that records its pid in `file`, then runs `then`."
+  [file then]
+  (str "echo $$ > " (.getPath ^java.io.File file) "\n" then))
+
+(defn- ^{:stratum 0} alive?
+  "True while the pid recorded in `file` names a live process."
+  [file]
+  (let [recorded (some-> (slurp file) str/trim not-empty parse-long)]
+    (boolean (and recorded (.isPresent (.filter (ProcessHandle/of recorded)
+                                                (reify java.util.function.Predicate
+                                                  (test [_ handle] (.isAlive ^ProcessHandle handle)))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} settings
@@ -66,7 +88,8 @@
   [binary deadline-ms]
   {:kubernetes/kubectl binary
    :kubernetes/context context
-   :kubernetes/command-timeout-ms deadline-ms})
+   :kubernetes/command-timeout-ms deadline-ms
+   :kubernetes/max-output-bytes ample-output-bytes})
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -88,6 +111,29 @@
     (is (anomaly/anomaly? result))
     (is (= :unavailable (:anomaly/type result)))))
 
-(deftest ^{:stratum 2} test-a-call-past-its-deadline-times-out
-  (let [result (kubectl/run (settings (stand-in sleeper) short-deadline-ms) ["get" "namespace"] nil)]
-    (is (= :anomalies.agent-environment-kubernetes/kubectl-timeout (anomaly/subtype result)))))
+(deftest ^{:stratum 2} test-a-call-past-its-deadline-times-out-and-is-stopped
+  (let [pids (pid-file)
+        result (kubectl/run (settings (stand-in (recording pids "exec sleep 30")) short-deadline-ms) ["get" "namespace"] nil)]
+    (is (= :anomalies.agent-environment-kubernetes/kubectl-timeout (anomaly/subtype result)))
+    (is (not (alive? pids)))))
+
+(deftest ^{:stratum 2} test-a-stand-in-ignoring-sigterm-is-killed-at-its-deadline
+  (let [pids (pid-file)
+        result (kubectl/run (settings (stand-in (recording pids "trap '' TERM\nsleep 30")) short-deadline-ms) ["get" "namespace"] nil)]
+    (is (= :anomalies.agent-environment-kubernetes/kubectl-timeout (anomaly/subtype result)))
+    (is (not (alive? pids)))))
+
+(deftest ^{:stratum 2} test-output-past-the-limit-stops-the-call
+  (let [result (kubectl/run (assoc (settings "yes" generous-deadline-ms) :kubernetes/max-output-bytes small-output-bytes)
+                            ["get" "namespace"] nil)]
+    (is (= :anomalies.agent-environment-kubernetes/output-limit-exceeded (anomaly/subtype result)))
+    (is (= :exhausted (:anomaly/type result)))))
+
+(deftest ^{:stratum 2} test-an-interrupted-caller-stops-the-call-and-keeps-its-interrupt
+  (let [pids (pid-file)
+        _ (.interrupt (Thread/currentThread))
+        result (kubectl/run (settings (stand-in (recording pids "exec sleep 30")) generous-deadline-ms) ["get" "namespace"] nil)
+        still-interrupted? (Thread/interrupted)]
+    (is (= :anomalies.agent-environment-kubernetes/kubectl-interrupted (anomaly/subtype result)))
+    (is (true? still-interrupted?))
+    (is (not (alive? pids)))))
