@@ -76,6 +76,12 @@
            (usage-ledger/record usage-ledger/empty-totals
                                 {:success false :usage {:input-tokens 70 :output-tokens 20}
                                  :tokens 90 :cost-usd 0.04}))))
+  (testing "a cache-only call with no cost is not free"
+    (is (true? (:cost-unavailable?
+                (usage-ledger/record usage-ledger/empty-totals
+                                     {:success true :tokens 0
+                                      :usage {:input-tokens 0 :output-tokens 0
+                                              :cache-read-input-tokens 5000}})))))
   (testing "a call that spent nothing marks nothing"
     (is (= {:calls 1 :tokens 0 :cost-usd 0.0}
            (usage-ledger/record usage-ledger/empty-totals {:tokens 0}))))
@@ -101,6 +107,24 @@
     (llm/record-usage! ledger {:tokens 13689})
     (is (= 13689 (:tokens (llm/usage-totals ledger))))
     (is (= 1 (:calls (llm/usage-totals ledger))))))
+
+(deftest ^{:stratum 0} an-empty-stream-retry-counts-both-invocations-test
+  (testing "the empty streamed call and its buffered retry are two calls"
+    (let [ledger (llm/create-usage-ledger)
+          started (json/generate-string {:type "thread.started" :thread_id "t"})
+          client (llm/create-client
+                  {:backend :codex
+                   :usage-ledger ledger
+                   :stream-exec-fn (fn [_cmd on-line _opts]
+                                     (on-line started)
+                                     {:out started :err "" :exit 0})
+                   :exec-fn (fn
+                              ([_cmd] {:out "retried answer" :err "" :exit 0})
+                              ([_cmd _opts] {:out "retried answer" :err "" :exit 0}))})
+          resp (llm/complete-stream client {:prompt "one"} (fn [_] nil))]
+      (is (:success resp))
+      (is (= 2 (:calls (llm/usage-totals ledger))))
+      (is (true? (:tokens-unavailable? (llm/usage-totals ledger)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

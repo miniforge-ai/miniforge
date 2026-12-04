@@ -47,6 +47,7 @@
    [ai.miniforge.llm.protocols.impl.llm-client.stream-exec :as stream-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.stream-reader :as stream-reader]
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
+   [ai.miniforge.llm.usage-ledger :as usage-ledger]
    [ai.miniforge.logging.interface :as log]
    [slingshot.slingshot :refer [throw+ try+]]))
 
@@ -418,6 +419,13 @@
                       {:data {:backend backend
                               :reason :empty-stream-success
                               :stderr (:err result)}}))
+          ;; The empty first invocation was a backend call too; the client
+          ;; records the fallback's response when it returns. Output with
+          ;; no usage leaves the first call's consumption unknown.
+          (usage-ledger/record! (:usage-ledger client)
+                                (cond-> {}
+                                  (not (str/blank? raw-output))
+                                  (assoc :usage-unavailable? true)))
           fallback-response)
         (do
           (on-chunk {:delta ""

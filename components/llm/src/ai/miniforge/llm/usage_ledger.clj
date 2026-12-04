@@ -43,11 +43,13 @@
      without a `:usage` that has both counts: an error, a timeout or a
      cut call can spend tokens it never reports.
    - Tokens with no cost (an unpriced model) make the cost a lower bound:
-     `:cost-unavailable?`."
+     `:cost-unavailable?`. Cache counts are spending too: a Claude call
+     that only read its cache reports 0 input and output tokens."
   [totals response]
   (let [tokens (:tokens response)
         cost (:cost-usd response)
-        spent? (and (number? tokens) (pos? tokens))
+        spent? (or (and (number? tokens) (pos? tokens))
+                   (some #(and (number? %) (pos? %)) (vals (:usage response))))
         {:keys [input-tokens output-tokens]} (:usage response)
         unknown? (or (true? (:usage-unavailable? response))
                      (and (false? (:success response))

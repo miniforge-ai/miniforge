@@ -42,7 +42,9 @@ any future helper call, without threading usage through each caller.
      a cut call can spend tokens it never reports. Partial usage on a
      stream cut before its final usage event is marked at the client by
      #2589.
-   - Tokens with no cost set `:cost-unavailable?`.
+   - Tokens with no cost set `:cost-unavailable?`. A positive cache count
+     counts as spending too. A Claude call that only read its cache
+     reports 0 input and output tokens, and it is not free.
    - `create-ledger` and `record!` complete the namespace.
    - `record-call!` makes one call and records its response. A call that
      throws, such as an interrupt from the stall watchdog or a run stop, is
@@ -51,7 +53,9 @@ any future helper call, without threading usage through each caller.
 2. `CLIClient` gains a `usage-ledger` field. `complete*` and
    `complete-stream*` record each call through `record-call!` when it is
    set. `chat` goes through `complete`, so it is covered. A client without
-   a ledger behaves as before.
+   a ledger behaves as before. When an empty stream is retried without
+   streaming, `handle-streaming` records the empty first invocation as a
+   call as well; it is unknown usage when it wrote output.
 3. `responses/llm-success` marks a success built without a usage map, or
    with an empty one, `:usage-unavailable? true`. An HTTP provider that
    sends neither count produces the empty map. Its `:tokens` stays 0 so arithmetic holds,
@@ -76,9 +80,12 @@ any future helper call, without threading usage through each caller.
      ledger counts the call with unknown tokens and cost.
    - A failed call with no usage, or one missing a count, is unknown
      usage; one with complete usage and a cost is exact.
+   - A cache-only call with no cost leaves the cost incomplete.
+   - An empty stream and its retry count as two calls.
 2. Mutation check: without recording in `complete*`, the client test
    fails. Without recording the thrown call, the throw test fails. Treating
-   failed calls as exact fails 3 assertions.
+   failed calls as exact fails 3 assertions. Dropping the cache check or
+   the first-invocation record fails its test.
 3. All 24 llm test namespaces under the shared JVM lock: 275 tests,
    1583 assertions, 0 failures.
 
