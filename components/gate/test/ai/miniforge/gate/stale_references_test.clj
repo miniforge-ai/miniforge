@@ -48,6 +48,13 @@
     (shell/sh "git" "-C" dir "commit" "-q" "-m" "base")
     dir))
 
+(def ^{:stratum 0} prose-keyword-src
+  "A producer whose comment names two keywords as `:completed/:failed`,
+   as workflow_runner.clj's does: prose, not keyword literals."
+  (str "(ns a.b)\n"
+       ";; happy path below marks :completed/:failed after drain;\n"
+       "(defn f [] {:status :running})"))
+
 (deftest ^{:stratum 0} content-tokens-extracts-keywords-and-def-names
   (let [tokens (stale/content-tokens
                 "(defn read-ledger [x]\n  {:entries [] :skipped 0 :a 1})\n(def ^{:stratum 0} ledger-filename \"f\")")]
@@ -58,34 +65,11 @@
     (is (contains? tokens ":a")
         "extraction keeps short tokens; removed-tokens filters length")))
 
-(deftest ^{:stratum 0} removed-tokens-semantics
-  (testing "a token absent from every after-content is removed"
-    (is (= [":skipped"]
-           (stale/removed-tokens ["{:entries [] :skipped 0}"]
-                                 ["{:entries [] :torn-lines 0}"]))))
-  (testing "a token that MOVED to another changed file is not removed"
-    (is (= []
-           (stale/removed-tokens ["{:skipped 0}"]
-                                 ["{}" "(get m :skipped)"]))))
-  (testing "boundary-anchored presence: :skip is removed even though
-            :skipped survives in the after-content"
-    (is (= [":skip"]
-           (stale/removed-tokens ["{:skip 1 :skipped 0}"]
-                                 ["{:skipped 0}"]))))
-  (testing "short tokens are filtered"
-    (is (= []
-           (stale/removed-tokens ["{:a 1}"] ["{}"]))))
-  (testing "unchanged content removes nothing, even where a keyword-shaped
-            match is not a whole token (the comment that blocked a
-            dogfood run's implement gate)"
-    (let [src (str "(ns a.b)\n"
-                   ";; happy path below marks :completed/:failed after drain;\n"
-                   "(defn f [] {:status :running})")]
-      (is (= [] (stale/removed-tokens [src] [src]))))))
-
 (deftest ^{:stratum 0} content-tokens-are-whole-tokens
   (testing "a keyword-shaped match after a token constituent is not extracted"
     (let [tokens (stale/content-tokens ";; marks :completed/:failed, x.:dotted, foo-:dashed")]
+      (is (not (contains? tokens ":completed/")))
+      (is (not (contains? tokens ":completed")))
       (is (not (contains? tokens ":failed")))
       (is (not (contains? tokens ":dotted")))
       (is (not (contains? tokens ":dashed")))))
@@ -107,6 +91,33 @@
   (is (true? (stale/token-present? "(read-ledger x)" "read-ledger"))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} removed-tokens-semantics
+  (testing "a token absent from every after-content is removed"
+    (is (= [":skipped"]
+           (stale/removed-tokens ["{:entries [] :skipped 0}"]
+                                 ["{:entries [] :torn-lines 0}"]))))
+  (testing "a token that MOVED to another changed file is not removed"
+    (is (= []
+           (stale/removed-tokens ["{:skipped 0}"]
+                                 ["{}" "(get m :skipped)"]))))
+  (testing "boundary-anchored presence: :skip is removed even though
+            :skipped survives in the after-content"
+    (is (= [":skip"]
+           (stale/removed-tokens ["{:skip 1 :skipped 0}"]
+                                 ["{:skipped 0}"]))))
+  (testing "short tokens are filtered"
+    (is (= []
+           (stale/removed-tokens ["{:a 1}"] ["{}"]))))
+  (testing "unchanged content removes nothing, even where a keyword-shaped
+            match is not a whole token"
+    (is (= [] (stale/removed-tokens [prose-keyword-src] [prose-keyword-src]))))
+  (testing "rewording that comment removes no keyword: `:completed/` is
+            not a keyword"
+    (is (= [] (stale/removed-tokens [prose-keyword-src]
+                                    [(str/replace prose-keyword-src
+                                                  ":completed/:failed"
+                                                  "the terminal status")])))))
 
 (deftest ^{:stratum 1} check-guards
   (testing "no changed files -> pass, no warnings"

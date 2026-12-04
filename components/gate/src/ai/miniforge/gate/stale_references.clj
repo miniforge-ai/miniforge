@@ -91,8 +91,10 @@
   8)
 
 (def ^{:stratum 0} keyword-pattern
-  "Clojure keyword literals, namespaced or bare."
-  #"(?<![\w:]):[A-Za-z][A-Za-z0-9*+!?_<>=./-]*")
+  "Clojure keyword literals, namespaced or bare. A keyword never ends in
+   `/`, so a trailing `/` is prose (`:completed/:failed`), not part of
+   the match."
+  #"(?<![\w:]):[A-Za-z](?:[A-Za-z0-9*+!?_<>=./-]*[A-Za-z0-9*+!?_<>=.-])?")
 
 (def ^{:stratum 0} def-name-pattern
   "Names bound by def/defn/defn-/defmacro/defmulti at any nesting."

@@ -8,10 +8,11 @@
 
 ## Overview
 
-The stale-references gate reported a keyword as removed from a file whose
-text still contained it. `content-tokens` now keeps only the tokens that
-`token-present?` finds as whole tokens in the same content, so content that
-did not change removes nothing.
+The stale-references gate read keywords out of prose. It reported a
+keyword as removed from a file whose text still contained it, and it
+treated `:completed/` in a comment as a keyword. `content-tokens` now keeps
+only the tokens that `token-present?` finds as whole tokens in the same
+content, and `keyword-pattern` no longer ends a match in `/`.
 
 ## Motivation
 
@@ -43,8 +44,20 @@ The gate extracts and checks tokens with two different boundaries:
 after-content with (2). For the same comment, a token was extracted from
 the before-content but not found in the after-content, so the gate
 reported a removal and listed every file that names `:failed`. The
-repair loop sent the implementer back to fix a removal it had not made,
-and the next attempt failed the same way.
+repair loop sent the implementer back to fix a removal it had not made.
+
+The implementer then reworded the comment, and the next attempt failed
+on the other half of it:
+
+```text
+gate stale-references failed: ':completed/' was removed by this change
+but is still referenced by: components/tui-views/src/.../schema.clj, ...
+```
+
+`keyword-pattern` had matched `:completed/`, trailing slash included. A
+token containing `/` counts as namespaced, so the gate searched the whole
+repo for that text and listed every file with a `:completed/...` keyword.
+No Clojure keyword ends in `/`.
 
 ## Changes in Detail
 
@@ -57,6 +70,9 @@ and the next attempt failed the same way.
    put a keyword directly after a token constituent, so the filter drops
    only matches inside prose and symbols.
 2. The docstring states the contract: unchanged content removes nothing.
+3. `keyword-pattern` cannot end a match in `/`. In `:completed/:failed`
+   it now matches `:completed`, which the filter then drops, because a `/`
+   follows it. The comment contributes no token at all.
 
 The rejected alternative was to copy `token-present?`'s lookbehind class
 into `keyword-pattern`. That keeps two literal copies of one boundary,
@@ -70,14 +86,15 @@ over the after-content, so the gate's scanning roughly doubles.
 ## Testing Plan
 
 1. `removed-tokens-semantics`: identical before and after content
-   containing the run's comment removes nothing. It fails on main
-   (`[":failed"]`).
+   containing the run's comment removes nothing; it fails on main
+   (`[":failed"]`). Rewording the comment removes nothing; it fails
+   without the `keyword-pattern` change (`[":completed/"]`).
 2. `content-tokens-are-whole-tokens`: keyword-shaped matches after `/`,
    `.` and `-` are not extracted. The same keyword is still extracted
    where it also appears as a whole token. Every extracted token is
-   `token-present?` in its own content, across three fixtures. Five of
+   `token-present?` in its own content, across three fixtures. Six of
    these assertions fail on main.
-3. Ran all 26 gate test namespaces on the JVM: 254 tests, 929
+3. Ran all 26 gate test namespaces on the JVM: 254 tests, 931
    assertions, 0 failures. `changed-paths-are-listed-as-named-on-disk`
    needs a UTF-8 locale (`LANG=C.UTF-8`). Without one it fails on main
    too.
@@ -87,6 +104,12 @@ over the after-content, so the gate's scanning roughly doubles.
 No migration. The gate passes some changes it refused before: those whose
 only "removed" tokens were matches inside prose. Real removals are judged
 as before.
+
+Not changed here: the consumer search (`referencing-files`, `first-hit`)
+matches the token as a substring, so a removed `:ledger/skip` also flags
+files that use `:ledger/skipped`. A whole-token filter there must still
+count `alias/name` references to a def'd name, which `token-present?`
+does not, so it is left for its own change.
 
 ## Related Issues/PRs
 
