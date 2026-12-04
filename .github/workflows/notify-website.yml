@@ -9,25 +9,35 @@ jobs:
   preflight:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - label: homebrew
+            id_secret: HOMEBREW_APP_ID
+            key_secret: HOMEBREW_APP_PRIVATE_KEY
+            repository: homebrew-tap
+          - label: website
+            id_secret: CI_BOT_WRITE_APPID
+            key_secret: CI_BOT_WRITE_PEM
+            repository: miniforge-website
     steps:
-      - name: Verify existing installation can issue the required scoped token
+      - name: Inspect an existing installation without granting permissions
         id: app
         uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547
         with:
-          app-id: ${{ secrets.MINIFORGE_CI_BOT_APPID }}
-          private-key: ${{ secrets.MINIFORGE_CI_BOT_KEY }}
+          app-id: ${{ secrets[matrix.app.id_secret] }}
+          private-key: ${{ secrets[matrix.app.key_secret] }}
           owner: miniforge-ai
-          repositories: miniforge
-          permission-actions: read
-          permission-checks: read
-          permission-contents: write
-          permission-pull-requests: write
-          permission-statuses: read
-      - name: Inspect public App and target permission metadata without repository writes
+          repositories: ${{ matrix.app.repository }}
+      - name: Inspect App and installation metadata without repository writes
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           GH_HOST: github.com
           APP_SLUG: ${{ steps.app.outputs.app-slug }}
+          INSTALLATION_ID: ${{ steps.app.outputs.installation-id }}
+          TARGET_REPOSITORY: miniforge-ai/${{ matrix.app.repository }}
         run: |
-          gh api repos/miniforge-ai/miniforge --jq '{repository: .full_name, permissions: .permissions}'
+          gh api "repos/$TARGET_REPOSITORY" --jq '{repository: .full_name, permissions: .permissions}'
           gh api "apps/$APP_SLUG" --jq '{slug, permissions}'
+          echo "installation=$INSTALLATION_ID"

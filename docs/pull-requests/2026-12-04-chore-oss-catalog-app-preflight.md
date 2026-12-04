@@ -14,9 +14,10 @@ Do not merge this experiment.
 
 ## Contract
 
-Request one short-lived installation token for miniforge with contents and pull-request write access, and actions,
-checks and statuses read access. GitHub must already have granted those permissions; this run cannot grant access.
-The action revokes the token at job completion. Read repository and public App permission metadata.
+Mint short-lived tokens for the existing Homebrew and website installations, using their current permissions.
+This run cannot grant access. The action revokes each token at job completion.
+Read repository, installation identifier and App permission metadata. The earlier Miniforge CI App probe identified a
+read-only App.
 
 The experiment performs no repository writes, checkout, dependency installation, catalog claim, model call or message.
 It uses the organization credentials inside Actions and never returns their values to the local machine.
