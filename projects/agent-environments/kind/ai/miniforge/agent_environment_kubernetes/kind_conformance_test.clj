@@ -100,6 +100,10 @@
        "cp /tmp/named.sh \"$n\" && ('/tmp/w) Z x' /tmp/named.pid &) && (\"$n\" /tmp/newline.pid &) && "
        "until [ -s /tmp/named.pid ] && [ -s /tmp/newline.pid ]; do sleep 0.1; done"))
 
+(def ^{:stratum 0} link-target-text "real")
+
+(def ^{:stratum 0} decoy-text "decoy")
+
 (def ^{:stratum 0} server-query
   "Reads the context's API server URL from the kubeconfig file; no cluster call."
   ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}"])
@@ -134,6 +138,14 @@
   {:target/namespace (str "mf-env-kind-" (subs (str (random-uuid)) 0 8)) :target/uid nil :target/generation 1})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} plant-command
+  "Plant links a workload could leave in /work: two that leave the scratch
+   volumes, and a plainly named one whose target's name ends in a newline,
+   beside a decoy holding the same name without it."
+  (str "ln -s /etc/hostname /work/link && ln -s /etc /work/etcdir && "
+       "n=$(printf '/work/report\\nx'); n=${n%x}; printf " link-target-text " > \"$n\" && "
+       "printf " decoy-text " > /work/report && ln -s \"$n\" /work/nl-link"))
 
 (defn- ^{:stratum 1} live-command
   "Print `alive` while the pid recorded in `file` names a running process,
@@ -278,7 +290,7 @@
           target (forced-target)
           uid (:provision/uid (protocol/provision! provider target (shared-request)))
           leased (assoc target :target/uid uid)
-          plant {:exec/argv ["sh" "-c" "ln -s /etc/hostname /work/link && ln -s /etc /work/etcdir"] :exec/timeout-ms 30000}]
+          plant {:exec/argv ["sh" "-c" plant-command] :exec/timeout-ms probe-timeout-ms}]
       (try
         (await-observed provider leased)
         (is (= 0 (:exec/exit (protocol/exec! provider leased plant))))
@@ -295,5 +307,7 @@
         (testing "given a new directory under a symlinked parent → refused before any directory is made"
           (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch
                  (anomaly/subtype (protocol/write-file! provider leased "/work/etcdir/new/planted" "x"))))
-          (is (= 0 (:exec/exit (protocol/exec! provider leased {:exec/argv ["sh" "-c" "[ ! -e /etc/new ]"] :exec/timeout-ms 30000})))))
+          (is (= 0 (:exec/exit (protocol/exec! provider leased {:exec/argv ["sh" "-c" "[ ! -e /etc/new ]"] :exec/timeout-ms probe-timeout-ms})))))
+        (testing "given a plainly named link to a target whose name ends in a newline → the read returns that target"
+          (is (= link-target-text (protocol/read-file provider leased "/work/nl-link"))))
         (finally (protocol/deprovision! provider leased))))))
