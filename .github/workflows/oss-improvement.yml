@@ -1,0 +1,168 @@
+name: OSS improvement
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '43 * * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oss-improvement-catalog
+  cancel-in-progress: false
+
+jobs:
+  cycle:
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'workflow_dispatch' || vars.OSS_IMPROVEMENT_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    outputs:
+      id: ${{ steps.turn.outputs.id }}
+      status: ${{ steps.turn.outputs.status }}
+      baseline_commit: ${{ steps.turn.outputs.baseline_commit }}
+      head_commit: ${{ steps.turn.outputs.head_commit }}
+      experiment_passed: ${{ steps.turn.outputs.experiment_passed }}
+    env:
+      MINIFORGE_HOME: ${{ runner.temp }}/miniforge-home
+      MINIFORGE_LLM_BACKEND: opencode
+      MINIFORGE_LLM_MODEL: openrouter/${{ vars.OSS_DISCOVERY_MODEL || 'openai/gpt-6.1-terra' }}
+      OSS_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: oss-catalog-state
+          path: state
+      - uses: ./source/.github/actions/setup-catalog-runtime
+        with:
+          factory: 'true'
+      - uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547
+        id: app
+        with:
+          app-id: ${{ secrets.HOMEBREW_APP_ID }}
+          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          owner: miniforge-ai
+          repositories: miniforge
+      - name: Configure normal factory commits and authenticated publication
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        working-directory: source
+        run: bb catalog:configure --source "$GITHUB_WORKSPACE/source" --state "$GITHUB_WORKSPACE/state" --authenticate
+      - name: Select, execute, or reconcile one attempt
+        id: turn
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
+        run: bb miniforge catalog turn --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
+
+  experiment:
+    needs: cycle
+    if: needs.cycle.outputs.status == 'pr_open' && needs.cycle.outputs.experiment_passed != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [baseline, candidate]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: product
+          ref: ${{ matrix.variant == 'baseline' && needs.cycle.outputs.baseline_commit || needs.cycle.outputs.head_commit }}
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - uses: ./source/.github/actions/setup-catalog-runtime
+      - name: Run identical frozen regression cases without model or write credentials
+        working-directory: source
+        env:
+          BASELINE_COMMIT: ${{ needs.cycle.outputs.baseline_commit }}
+          HEAD_COMMIT: ${{ needs.cycle.outputs.head_commit }}
+          ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
+          VARIANT: ${{ matrix.variant }}
+        run: >-
+          bb catalog:experiment --source "$GITHUB_WORKSPACE/source" --checkout "$GITHUB_WORKSPACE/product"
+          --baseline_commit "$BASELINE_COMMIT" --head_commit "$HEAD_COMMIT" --attempt_id "$ATTEMPT_ID"
+          --variant "$VARIANT" --output "$GITHUB_WORKSPACE/receipts/$VARIANT.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalog-experiment-${{ matrix.variant }}
+          path: receipts/*.json
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    needs: [cycle, experiment]
+    if: always() && !cancelled() && needs.cycle.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: oss-catalog-state
+          path: state
+      - uses: ./source/.github/actions/setup-catalog-runtime
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547
+        id: app
+        with:
+          app-id: ${{ secrets.HOMEBREW_APP_ID }}
+          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          owner: miniforge-ai
+          repositories: miniforge
+      - name: Configure catalog checkpoints
+        working-directory: source
+        run: bb catalog:configure --source "$GITHUB_WORKSPACE/source" --state "$GITHUB_WORKSPACE/state"
+      - uses: actions/download-artifact@v4
+        if: needs.experiment.result == 'success'
+        with:
+          pattern: catalog-experiment-*
+          path: receipts
+          merge-multiple: true
+      - name: Record the independently observed experiment
+        if: needs.experiment.result == 'success'
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
+        run: >-
+          bb miniforge catalog complete --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
+          --id "$ATTEMPT_ID" --receipts "$GITHUB_WORKSPACE/receipts"
+      - name: Project and persist implementation outcomes
+        working-directory: source
+        run: bb catalog:publish --state "$GITHUB_WORKSPACE/state"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: state/site
+      - uses: actions/deploy-pages@v4
+        id: deployment

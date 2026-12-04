@@ -1,0 +1,33 @@
+name: Catalog runtime
+description: Install the pinned toolchain for catalog implementation or isolated regression comparison
+inputs:
+  factory:
+    description: Install the factory provider and normal commit hooks
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '21'
+    - id: tools
+      shell: bash
+      working-directory: source
+      run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
+    - uses: DeLaGuardo/setup-clojure@12.5
+      with:
+        cli: ${{ steps.tools.outputs.clojure-cli }}
+        bb: ${{ steps.tools.outputs.babashka }}
+        clj-kondo: ${{ steps.tools.outputs.clj-kondo }}
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.m2/repository
+          ~/.gitlibs
+        key: catalog-clojure-${{ runner.os }}-${{ hashFiles('source/deps.edn', 'source/**/deps.edn') }}
+        restore-keys: clojure-${{ runner.os }}-
+    - if: inputs.factory == 'true'
+      shell: bash
+      working-directory: source
+      run: bb catalog:setup-factory
