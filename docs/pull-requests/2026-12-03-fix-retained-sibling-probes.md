@@ -1,0 +1,62 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix: bind sibling storage proofs to the retained scratch directory
+
+## Overview
+
+Keep both sides of the storage handshake on the same directory inode after ancestor replacement.
+This is the bounded foundation for #2603 finding4795808478 and qualification in #2555.
+
+## Layer and dependencies
+
+Infrastructure foundation on main, after #2587 and #2596.
+No qualified-root capability or workload execution is introduced.
+The concrete next consumer is the fixed qualification runner in #2603.
+
+## Changes in detail
+
+Use one native launcher with an allowlist of two installed storage-proof entrypoints.
+It opens without following the final symlink and verifies device/inode.
+It changes cwd, then executes the selected installed runtime.
+The sibling uses relative publication and lock paths, including publication after the handoff.
+Its inherited environment is cleared, retaining only an explicit host UTF-8 locale.
+This preserves Unicode native filenames without admitting interpreter options.
+Finite lock limits are encoded independently of host printer settings.
+
+Separate relative publication confirmation from ordinary absolute ancestry forcing.
+Existing public publication arities retain their absolute confirmation behavior.
+The generic lock probe remains a disposable primitive check, not persistence qualification.
+
+## Testing plan
+
+Pause the host only after the real sibling initializes, publishes, and confirms exclusion.
+Replace its ancestor, then require real lock handoff, sibling publication, and cleanup on the retained inode.
+Exercise both Java 21 products, source Babashka, and a fresh isolated package serially.
+Deliberately omit native cwd binding or restore an absolute sibling root to prove the regression detects each fault.
+Run the complete native packet, component tests, strict lint, inferred strata, and Poly check.
+
+The native packet passed 77 tests/335 assertions in each of the four runtime contexts.
+Both Java products passed all 43 component tests/270 assertions.
+Both deliberate faults produced one intended assertion failure and zero errors in each context.
+The live sibling itself is never mocked; its initialization and first publication precede the replacement barrier.
+
+## Deployment plan
+
+Only local disposable proof processes and scratch files change.
+No infrastructure actions, permanent policy changes, recovery authority, or full-stop dispatch are added.
+
+## Related issues/PRs
+
+Supports #2603, #2555, and downstream #2530.
+
+## Checklist
+
+- [x] Implementation and real hot-sibling regression; strict lint and strata clean.
+- [x] Cross-runtime proof and deliberate fault controls.
+- [x] Owner adversarial standards review.
+- [ ] Bounded signed commits.
+- [ ] Current-head CI, settled automatic review, one green full review, and normal merge.
