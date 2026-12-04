@@ -38,6 +38,9 @@
 (defn ^{:stratum 0} command! [directory & argv]
   (apply process/shell {:dir directory :out :inherit :err :inherit} argv))
 
+(defn ^{:stratum 0} current-branch [directory]
+  (str/trim (:out (process/shell {:dir directory :out :string} "git" "branch" "--show-current"))))
+
 (defn ^{:stratum 0} staged? [directory]
   (seq (str/trim (:out (process/shell {:dir directory :out :string} "git" "diff" "--cached" "--name-only")))))
 
@@ -59,6 +62,7 @@
         root (str (fs/absolutize (:state opts)))
         policy (checked PublicationConfig (config/load "bases/cli/resources/config/cli/catalog.edn"))
         branch (:state-branch policy)]
+    (checked [:= branch] (current-branch root))
     (command! "." "python3" "eval/oss-adoption/discovery/catalog.py" root "--action" "project")
     (command! root "git" "add" "--" "site")
     (when (staged? root)

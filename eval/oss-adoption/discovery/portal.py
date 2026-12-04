@@ -47,6 +47,12 @@ def paragraphs(values: list[str]) -> str:
     return "<ul>" + "".join("<li>" + ESC(value) + "</li>" for value in values) + "</ul>"
 
 
+def _needs_review(card: dict, attempts: dict) -> bool:
+    attempt = attempts.get(card["key"])
+    return not attempt or (attempt["status"] not in {"running", "pr_open", "adopted"}
+                           and attempt.get("source_commit") != card["commit"])
+
+
 def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: dict, implementations: dict | None = None) -> None:
     product = output / "products" / "miniforge"
     product.mkdir(parents=True, exist_ok=True)
@@ -57,7 +63,8 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
     rows = {row["id"]: row for row in packet["assessments"]}
     cards = catalog["cards"]
     active = set(packet.get("review_ids", [row["id"] for row in packet["assessments"] if row["disposition"] == "review"]))
-    selected = sorted((card for card in cards if card["id"] in active and card["key"] not in decisions),
+    selected = sorted((card for card in cards if card["id"] in active and card["key"] not in decisions
+                       and _needs_review(card, attempts)),
                       key=lambda card: rows[card["id"]]["priority"])
     sections = []
     summary = [CONTENT_HEADER, "# Miniforge improvement catalog", "", f"Updated {receipt['completed_at']}", "",
@@ -100,7 +107,7 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
                         f'<p>Copy this card key, open <a href="{action}">Run workflow</a>, select decide, '
                         f'and enter the key, decision, and a public reason or revisit condition.</p>'
                         f'<code>{ESC(key)}</code></details></article>')
-        if row and row["disposition"] == "review" and not decision:
+        if row and row["disposition"] == "review" and not decision and _needs_review(card, attempts):
             summary.extend([f"## {row['priority']}. {card['title']}", "", row["benefit"], "", row["experiment"], ""])
     checks = "Citation anchors verified. Implementation outcomes distinguish merged changes, completed comparisons, and tabled attempts."
     page = ('<!doctype html><html lang="en"><meta charset="utf-8">'
@@ -138,7 +145,8 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
             '<p id="empty" hidden>No cards match this view. Try All catalog cards or another search.</p>'
             + "".join(sections) + f'<footer>{ESC(checks)} '
             f'<a href="{ESC(receipt["run_url"], quote=True)}">Refresh receipt</a> · '
-            '<a href="https://github.com/miniforge-ai/miniforge/actions/workflows/oss-discovery.yml">Latest workflow health</a></footer></main>'
+            '<a href="https://github.com/miniforge-ai/miniforge/actions/workflows/oss-discovery.yml">Discovery health</a> · '
+            '<a href="https://github.com/miniforge-ai/miniforge/actions/workflows/oss-improvement.yml">Improvement health</a></footer></main>'
             '<script>const search=document.querySelector("#search"),scope=document.querySelector("#scope");'
             'function filter(){let n=0;document.querySelectorAll("article").forEach(a=>{'
             'a.hidden=!(scope.value==="all"||a.dataset.status===scope.value)||'

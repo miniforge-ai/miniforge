@@ -115,7 +115,7 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model, implemen
             "Upstream evidence includes at most two anchors truncated to 400 characters; distinguish docs from implementation. "
             "unique verbatim product source anchors of at least 20 characters, copied from supplied files. "
             "Use priority 0 for defer/suppress. Explain adopt dependency vs adapt idea vs build. "
-            "Use product implementation outcomes as feedback. A failed factory run or CI infrastructure error is not evidence against the OSS mechanism; distinguish it from a valid experiment finding no benefit. Do not propose an already adopted mechanism again. "
+            "Use product implementation outcomes as feedback. A failed factory run, incomparable experiment, or CI infrastructure error is not evidence against the OSS mechanism; distinguish it from a valid experiment finding no benefit. Do not propose an already adopted mechanism again. "
             "Preserve existing invariants and legitimate empty-set semantics. Return all dispositions.")
     result = client.ask(task, request, RATINGS)
     rows = resolve(result["assessments"], source_cards, files, commit)

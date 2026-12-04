@@ -13,6 +13,7 @@ import catalog as app
 from registry import merge_catalog
 from portal import render
 from portal import implementation_history
+from portal import _needs_review
 
 
 def sample() -> dict:
@@ -141,6 +142,15 @@ class CatalogTest(unittest.TestCase):
             self.assertIn("Frozen regression comparison passed", (state / "site/index.html").read_text())
             self.assertIn("/pull/42", (state / "site/index.html").read_text())
             self.assertEqual(history, app.read(state / "products/miniforge/implementations.json", {}))
+
+    def test_completed_implementations_leave_the_attention_queue_until_source_changes(self):
+        card = dict(sample(), key="idea")
+        for status in ("running", "pr_open", "adopted", "tabled", "failed"):
+            attempts = {"idea": {"status": status, "source_commit": card["commit"]}}
+            self.assertFalse(_needs_review(card, attempts))
+        self.assertTrue(_needs_review(card, {}))
+        self.assertTrue(_needs_review(card, {"idea": {"status": "tabled", "source_commit": "b" * 40}}))
+        self.assertFalse(_needs_review(card, {"idea": {"status": "adopted", "source_commit": "b" * 40}}))
 
     def test_implementation_text_is_escaped_and_links_are_restricted(self):
         history = {"schema_version": 1, "attempts": [{"card_key": "idea", "status": "tabled",

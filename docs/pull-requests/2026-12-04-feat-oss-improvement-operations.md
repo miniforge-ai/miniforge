@@ -30,7 +30,7 @@ include bounded outcome history in subsequent product assessments. Generic OSS f
 
 ## Testing Plan
 
-Forty catalog contract tests pass. The regression harness ran the same two tests against two real Git revisions. The
+Forty-one catalog contract tests pass. The regression harness ran the same two tests against two real Git revisions. The
 baseline had one assertion failure and no errors. The candidate passed both assertions with a matching test digest.
 Required repository checks and current-head review must pass before deployment.
 
