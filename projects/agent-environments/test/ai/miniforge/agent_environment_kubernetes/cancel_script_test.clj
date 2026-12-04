@@ -52,6 +52,11 @@
 (defn- ^{:stratum 0} fake-root []
   (str (Files/createTempDirectory "fake-proc" (make-array FileAttribute 0))))
 
+(defn- ^{:stratum 0} listed!
+  "An entry at `path` under `root` with no status file in it."
+  [root path]
+  (.mkdirs (io/file root path)))
+
 (defn- ^{:stratum 0} put! [root path text]
   (let [f (io/file root path)]
     (io/make-parents f)
@@ -91,3 +96,13 @@
     (is (= provider/still-running-exit (exit-of (table leader-id "S" [[leader-id "S"]])))))
   (testing "given only the keep-alive → nothing left"
     (is (= 0 (exit-of (table keep-alive-id "S" [[keep-alive-id "S"]]))))))
+
+(deftest ^{:stratum 2} test-an-entry-still-listed-but-unreadable-is-not-spared
+  (testing "given a zombie leader with a listed thread whose status cannot be read → still running"
+    (let [root (table leader-id "Z" [[leader-id "Z"]])]
+      (listed! root (str leader-id "/task/" worker-id))
+      (is (= provider/still-running-exit (exit-of root)))))
+  (testing "given a listed process whose status cannot be read → still running"
+    (let [root (fake-root)]
+      (listed! root leader-id)
+      (is (= provider/still-running-exit (exit-of root))))))

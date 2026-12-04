@@ -126,14 +126,15 @@
    newlines cannot pose as another state or parent. A zombie is spared only
    when every thread in its group is a zombie too: a leader whose main
    thread exited shows `Z` while its other threads run, and one whose
-   threads cannot be listed is not spared. A process gone before it is read
-   is spared; one whose status cannot be parsed is not. Exact only while the
+   threads cannot be listed is not spared. A process or thread gone before
+   it is read is spared; one still listed whose status cannot be read or
+   parsed is not. Exact only while the
    keep-alive starts no children, which the shipped one does not."
   (str "r=$1; "
        "live() { for t in \"$r/$1\"/task/[0-9]*; do [ -e \"$t\" ] || return 0; "
-       "u=$(cat \"$t/stat\" 2>/dev/null) || continue; set -- ${u##*) }; "
+       "u=$(cat \"$t/stat\" 2>/dev/null) || { [ -e \"$t\" ] && return 0; continue; }; set -- ${u##*) }; "
        "[ \"$1\" = Z ] || [ \"$1\" = X ] || return 0; done; return 1; }; "
-       "spared() { [ \"$1\" = 1 ] || [ \"$1\" = $$ ] || { q=$1; s=$(cat \"$r/$q/stat\" 2>/dev/null) || return 0; "
+       "spared() { [ \"$1\" = 1 ] || [ \"$1\" = $$ ] || { q=$1; s=$(cat \"$r/$q/stat\" 2>/dev/null) || { [ -e \"$r/$q\" ] && return 1; return 0; }; "
        "set -- ${s##*) }; [ \"$2\" = $$ ] || { [ \"$1\" = Z ] && ! live \"$q\"; }; }; }; "
        "for p in \"$r\"/[0-9]*; do spared \"${p##*/}\" || kill -TERM \"${p##*/}\" 2>/dev/null; done; "
        "sleep 1; for p in \"$r\"/[0-9]*; do spared \"${p##*/}\" || exit " still-running-exit "; done"))
