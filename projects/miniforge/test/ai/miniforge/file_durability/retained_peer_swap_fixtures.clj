@@ -2,7 +2,9 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.retained-peer-swap-fixtures
-  (:require [ai.miniforge.file-durability.interface :as durability]
+  (:require [ai.miniforge.file-durability.boundary.root-identity :as identity]
+            [ai.miniforge.file-durability.interface :as durability]
+            [ai.miniforge.file-durability.retained-identity-fixtures :as prelaunch]
             [ai.miniforge.file-durability.retained-peer-fixtures :as fixture]
             [babashka.fs :as fs]
             [clojure.test :refer [is]])
@@ -34,6 +36,15 @@
     (is (= fixture/ready-token observed))
     (when (= fixture/ready-token observed)
       (replace-and-complete! root retained child))))
+
+(defn ^{:stratum 1} verify-prelaunch! [parent]
+  (let [root (durability/prepare-protected-directory! (fs/file parent root-name))
+        expected (identity/read-identity root)
+        acknowledgement (fs/path parent "acknowledgement")]
+    (spit (fs/file acknowledgement) "1")
+    (fs/move root (fs/path parent retained-name))
+    (durability/prepare-protected-directory! (fs/file root))
+    (prelaunch/call! root expected acknowledgement)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

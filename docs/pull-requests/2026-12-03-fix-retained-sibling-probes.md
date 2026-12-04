@@ -44,6 +44,13 @@ Both Java products passed all 43 component tests/270 assertions.
 Both deliberate faults produced one intended assertion failure and zero errors in each context.
 The live sibling itself is never mocked; its initialization and first publication precede the replacement barrier.
 
+Full review additionally requested a distinct prelaunch substitution regression.
+Capture A's real identity, rename it, create B at its pathname, then launch with a valid acknowledgement.
+Require native refusal status 64 and no identity receipt before the installed proof can execute.
+The updated native packet passed 78 tests/338 assertions in all four contexts.
+Removing only the expected-identity comparison produced two intended failures and zero errors in each.
+All three changed namespace examples also executed in all four contexts.
+
 ## Deployment plan
 
 Only local disposable proof processes and scratch files change.
@@ -58,5 +65,5 @@ Supports #2603, #2555, and downstream #2530.
 - [x] Implementation and real hot-sibling regression; strict lint and strata clean.
 - [x] Cross-runtime proof and deliberate fault controls.
 - [x] Owner adversarial standards review.
-- [ ] Bounded signed commits.
+- [x] Bounded signed commits.
 - [ ] Current-head CI, settled automatic review, one green full review, and normal merge.
