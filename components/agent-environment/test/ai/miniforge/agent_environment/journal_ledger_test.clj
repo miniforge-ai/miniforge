@@ -97,8 +97,8 @@
 
 (def ^{:stratum 1} uncanonical-entries
   "Entries the content hash cannot canonicalize, or collapses into one
-   another: each is stored and read back exactly as written."
-  [same-moment-entry {:entry/at Instant/MAX} {:entry/set #{1 1.0}}])
+   another, the collapsible set first so a record follows it."
+  [{:entry/set #{1 1.0}} same-moment-entry {:entry/at Instant/MAX}])
 
 (def ^{:stratum 1} tip-tampering
   "Changes to a chain's last record, which no successor's digest covers:
@@ -159,6 +159,14 @@
     (is (= :history/invalid-record (:ledger/detail (:anomaly/data (store/write-entry! s k nil [:not-a-map])))))
     (is (= [] (env/ledger-history dir k)))))
 
+(deftest ^{:stratum 1} test-a-read-returns-the-stored-entry-not-a-shared-object
+  (let [at (Date. 0)
+        s (env/journal-ledger (temp-dir))]
+    (store/write-entry! s k nil {:entry/at at})
+    (.setTime at 1000)
+    (.setTime ^Date (get-in (store/read-entry s k) [:ledger/entry :entry/at]) 2000)
+    (is (= (Date. 0) (get-in (store/read-entry s k) [:ledger/entry :entry/at])))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-entries-the-content-hash-mishandles-are-kept-as-written
@@ -167,8 +175,8 @@
     (is (= (peek uncanonical-entries) (:ledger/entry (store/read-entry (env/journal-ledger dir) k))))
     (testing "given the collapsible set cut to either element → its successor no longer links"
       (doseq [kept [#{1} #{1.0}]]
-        (rewrite! dir 2 #(assoc % :ledger/entry {:entry/set kept}))
-        (is (= {:ledger/detail :history/broken-chain :ledger/revision 3}
+        (rewrite! dir 1 #(assoc % :ledger/entry {:entry/set kept}))
+        (is (= {:ledger/detail :history/broken-chain :ledger/revision 2}
                (refusal-detail (store/read-entry (env/journal-ledger dir) k)))
             (str kept))))))
 

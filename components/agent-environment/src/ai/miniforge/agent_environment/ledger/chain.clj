@@ -119,7 +119,8 @@
    revision from 1 to the last must be present, the last must not be older
    than `head`, the record at `head`'s revision must still have the digest
    `head` was verified with, and each record after it must link. Records
-   come as `{:ledger/document :ledger/digest}` or their read's refusal."
+   come as `{:ledger/document :ledger/digest}` or their read's refusal.
+   The head returned holds the entry as read now, never `head`'s."
   [k head {revisions :chain/revisions tip :chain/tip records :chain/records}]
   (let [gap (first-gap revisions)
         last-revision (or (peek revisions) 0)]
@@ -128,7 +129,7 @@
       (< last-revision (get head :chain/revision 0)) (broken k :history/missing-record (inc last-revision))
       (anomaly/anomaly? tip) tip
       (and head (not= (:chain/hash head) (:ledger/digest tip))) (broken k :history/broken-chain (:chain/revision head))
-      :else (loop [head head
+      :else (loop [head (when tip (head-of (:ledger/document tip) (:ledger/digest tip)))
                    [[revision {record :ledger/document digest :ledger/digest :as read}] & more :as remaining] records]
               (cond
                 (empty? remaining) head
