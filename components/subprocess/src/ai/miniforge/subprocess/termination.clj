@@ -17,10 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.termination
   "Stopping a child process together with every process it started:
-   politely first, then by force, each with a bounded wait."
+   politely first, then by force, each phase with a bounded wait for the
+   child and all of its listed descendants."
   (:import
    (java.lang ProcessHandle)
-   (java.util.concurrent TimeUnit)))
+   (java.util.concurrent ExecutionException TimeUnit TimeoutException)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,18 +36,54 @@
     (vec (rseq (vec (.toArray (.descendants process)))))
     (catch UnsupportedOperationException _ [])))
 
-(defn- ^{:stratum 0} signal!
-  "Send every live descendant, then `process`, SIGTERM, or SIGKILL when `force?`."
-  [force? ^Process process descendants]
-  (doseq [^ProcessHandle handle descendants :when (.isAlive handle)]
-    (if force? (.destroyForcibly handle) (.destroy handle)))
-  (if force? (.destroyForcibly process) (.destroy process)))
+(defn- ^{:stratum 0} root-handle
+  "The process's own handle, or nil for a Process with no native handle."
+  [^Process process]
+  (try
+    (.toHandle process)
+    (catch UnsupportedOperationException _ nil)))
 
-(defn- ^{:stratum 0} wait-slice
+(defn- ^{:stratum 0} signal!
+  "Send every live descendant, then the process, SIGTERM, or SIGKILL when
+   `force?`. The process is signalled through its handle, never
+   `Process.destroy`: that also closes the process's stdin, which blocks
+   while another thread is stuck writing to a child that does not read, so
+   a child ignoring SIGTERM would never get SIGKILL. Only a Process with no
+   handle is signalled directly."
+  [force? ^Process process descendants root]
+  (doseq [^ProcessHandle handle (cond-> descendants root (conj root)) :when (.isAlive handle)]
+    (if force? (.destroyForcibly handle) (.destroy handle)))
+  (when-not root
+    (if force? (.destroyForcibly process) (.destroy process))))
+
+(defn- ^{:stratum 0} process-slice
+  "Wait up to `left-ns` for `process`: true once it exited, false when it
+   has not, `::interrupted` when the wait was."
   [^Process process left-ns]
   (try
     (.waitFor process (max 0 left-ns) TimeUnit/NANOSECONDS)
     (catch InterruptedException _ ::interrupted)))
+
+(defn- ^{:stratum 0} handle-slice
+  "Wait up to `left-ns` for a descendant: as `process-slice`."
+  [^ProcessHandle handle left-ns]
+  (try
+    (.get (.onExit handle) (max 0 left-ns) TimeUnit/NANOSECONDS)
+    true
+    (catch TimeoutException _ false)
+    (catch ExecutionException _ (not (.isAlive handle)))
+    (catch InterruptedException _ ::interrupted)))
+
+(defn- ^{:stratum 0} until-deadline!
+  "Run `slice` with the time left before `until` until it answers. An
+   interrupt is recorded in `interrupted` and the wait resumes for the time
+   left, so it never shortens the wait."
+  [slice until interrupted]
+  (loop []
+    (let [outcome (slice (- until (System/nanoTime)))]
+      (if (= ::interrupted outcome)
+        (do (vreset! interrupted true) (recur))
+        outcome))))
 
 (defn- ^{:stratum 0} gone?
   [^Process process descendants]
@@ -54,28 +91,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} waited!
-  "Wait up to `ms` for `process` to exit. An interrupt is recorded in
-   `interrupted` and the wait resumes for the time left, so it never
-   shortens the wait."
-  [process ms interrupted]
+(defn- ^{:stratum 1} awaited!
+  "Wait up to `ms`, one deadline for all, for `process` and each descendant
+   to exit."
+  [process descendants ms interrupted]
   (let [until (+ (System/nanoTime) (* ms nanos-per-ms))]
-    (loop []
-      (let [outcome (wait-slice process (- until (System/nanoTime)))]
-        (if (= ::interrupted outcome)
-          (do (vreset! interrupted true) (recur))
-          outcome)))))
+    (until-deadline! (partial process-slice process) until interrupted)
+    (doseq [handle descendants]
+      (until-deadline! (partial handle-slice handle) until interrupted))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} stop-tree!
   [^Process process grace-ms]
   (let [descendants (descendants-of process)
+        root (root-handle process)
         interrupted (volatile! (Thread/interrupted))]
     (try
-      (signal! false process descendants)
-      (waited! process grace-ms interrupted)
-      (signal! true process descendants)
-      (waited! process grace-ms interrupted)
+      (signal! false process descendants root)
+      (awaited! process descendants grace-ms interrupted)
+      (signal! true process descendants root)
+      (awaited! process descendants grace-ms interrupted)
       (gone? process descendants)
       (finally (when @interrupted (.interrupt (Thread/currentThread)))))))

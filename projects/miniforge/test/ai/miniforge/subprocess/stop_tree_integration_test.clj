@@ -37,6 +37,24 @@
    ignore; it prints once the child exists, so the test never polls."
   "trap '' TERM; sleep 60 & echo started; wait")
 
+(def ^{:stratum 0} obedient-parent
+  "A shell that dies on SIGTERM, with a child `sleep` that ignores it. The
+   child prints once its trap is set, so the polite signal cannot reach it
+   first."
+  "(trap '' TERM; echo started; exec sleep 60) & wait")
+
+(def ^{:stratum 0} non-reader
+  "A shell that ignores SIGTERM and never reads its stdin."
+  "trap '' TERM; echo started; exec sleep 60")
+
+(def ^{:stratum 0} unread-stdin-bytes
+  "Far more than a pipe buffer, so a writer blocks until the child dies."
+  (* 4 1024 1024))
+
+(def ^{:stratum 0} hang-ms
+  "Past both grace periods with room to spare: a stop still running then has hung."
+  10000)
+
 (defn- ^{:stratum 0} started!
   "Start `argv` and block until it prints its first line."
   ^Process [argv]
@@ -54,6 +72,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} blocked-writer!
+  "Write `unread-stdin-bytes` to the process on another thread; the write
+   blocks until the process dies, since it never reads."
+  [^Process process]
+  (future
+    (try
+      (with-open [out (.getOutputStream process)]
+        (.write out (byte-array unread-stdin-bytes)))
+      (catch java.io.IOException _ nil))))
+
 (deftest ^{:stratum 1} test-a-tree-ignoring-sigterm-is-killed
   (let [process (started! ["sh" "-c" stubborn-tree])
         tree (tree-of process)]
@@ -62,6 +90,18 @@
         (is (< 1 (count tree)))
         (is (true? (subprocess/stop-tree! process grace-ms)))
         (is (empty? (alive tree))))
+      (finally (kill! tree)))))
+
+(deftest ^{:stratum 1} test-a-child-outliving-its-obedient-parent-is-killed-and-awaited
+  (let [process (started! ["sh" "-c" obedient-parent])
+        tree (tree-of process)
+        stopped? (subprocess/stop-tree! process grace-ms)
+        left (alive tree)]
+    (try
+      (testing "given the parent exits on SIGTERM but its child ignores it → SIGKILL, and the child's exit is awaited"
+        (is (< 1 (count tree)))
+        (is (true? stopped?))
+        (is (empty? left)))
       (finally (kill! tree)))))
 
 (deftest ^{:stratum 1} test-a-process-obeying-sigterm-stops-within-the-grace-period
@@ -85,3 +125,15 @@
           (is (empty? (alive tree)))
           (is (true? still-interrupted?))))
       (finally (kill! tree)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-blocked-stdin-writer-never-holds-up-the-kill
+  (let [process (started! ["sh" "-c" non-reader])
+        tree (tree-of process)
+        writer (blocked-writer! process)]
+    (try
+      (testing "given a writer stuck on a child that ignores SIGTERM and never reads → SIGKILL still sent"
+        (is (true? (deref (future (subprocess/stop-tree! process grace-ms)) hang-ms ::hung)))
+        (is (empty? (alive tree))))
+      (finally (kill! tree) (future-cancel writer)))))
