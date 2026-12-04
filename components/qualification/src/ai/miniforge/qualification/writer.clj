@@ -17,7 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.qualification.writer
   "Write a report as EDN and JSON under an output directory, one directory
-   per gate and one file pair per run."
+   per gate and one file pair per run. Each file is written in full to a
+   temp file beside it, then hard-linked into place, so a crash never
+   leaves a partial report under a report's name."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.qualification.messages :as msg]
@@ -89,17 +91,26 @@
   [message-key out-dir paths]
   (anomaly/anomaly :invalid-input (msg/t message-key) {:out-dir out-dir :paths paths}))
 
-(defn- ^{:stratum 0} write-new!
-  "Create `path` with `text`; java.nio throws if anything, a symlink too, is
-   there. A write that fails after creating the file deletes it."
-  [path text]
-  (let [p      (.toPath (io/file path))
+(defn- ^{:stratum 0} write-temp!
+  "Write `text` to a new hidden temp file in `dir`, synced to disk; returns
+   its path. A write that fails deletes the temp file."
+  [dir text]
+  (let [p      (.toPath (io/file dir (str "." (random-uuid) ".tmp")))
         out    (Files/newOutputStream p ^"[Ljava.nio.file.OpenOption;"
-                                      (into-array OpenOption [StandardOpenOption/CREATE_NEW StandardOpenOption/WRITE]))
+                                      (into-array OpenOption [StandardOpenOption/CREATE_NEW StandardOpenOption/WRITE
+                                                              StandardOpenOption/SYNC]))
         wrote? (volatile! false)]
     (try (with-open [o out] (.write o (.getBytes ^String text "UTF-8")))
          (vreset! wrote? true)
+         p
          (finally (when-not @wrote? (Files/deleteIfExists p))))))
+
+(defn- ^{:stratum 0} publish!
+  "Hard-link `tmp` at `target`. java.nio throws, replacing nothing, when
+   anything (a symlink too) is at `target`, or when the file system has no
+   hard links."
+  [tmp target]
+  (Files/createLink (.toPath (io/file target)) tmp))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -113,6 +124,24 @@
   "The report as JSON; keys and keyword values keep their namespaces."
   [report]
   (json/generate-string report {:pretty true :key-fn json-key}))
+
+(defn- ^{:stratum 1} publish-pair!
+  "Write both bodies to temp files in `dir`, then link the JSON and then the
+   EDN into place. A crash can leave temp files, or a JSON without its EDN,
+   but never a partial report or an EDN without its JSON. When the EDN
+   cannot be linked, the JSON this call linked is removed. Temp files are
+   always removed."
+  [dir [json json-body] [edn edn-body]]
+  (let [json-tmp (write-temp! dir json-body)]
+    (try
+      (let [edn-tmp (write-temp! dir edn-body)
+            done?   (volatile! false)]
+        (try (publish! json-tmp json)
+             (try (publish! edn-tmp edn)
+                  (vreset! done? true)
+                  (finally (when-not @done? (Files/deleteIfExists (.toPath (io/file json))))))
+             (finally (Files/deleteIfExists edn-tmp))))
+      (finally (Files/deleteIfExists json-tmp)))))
 
 (defn ^{:stratum 1} report-paths
   "{:edn path :json path} for `report` under `out-dir`."
@@ -130,7 +159,8 @@
    (as written or through a symlink), when JSON would merge two keys or the
    report holds a Java collection the key check cannot see into, or when
    the EDN would not read back as `report`. java.nio's own exceptions (a file
-   exists, a write fails) reach the caller, leaving no new file."
+   exists, a write fails, no hard links) reach the caller, leaving no new
+   report file."
   [out-dir report]
   (let [{:keys [edn json] :as paths} (report-paths out-dir report)
         edn-body  (edn-text report)
@@ -143,12 +173,8 @@
         (do (io/make-parents edn)
             (if-not (and (real-inside? out-dir edn) (real-inside? out-dir json))
               (refusal :write/directory-resolves-outside out-dir paths)
-              (let [both? (volatile! false)]
-                (write-new! edn edn-body)
-                (try (write-new! json json-body)
-                     (vreset! both? true)
-                     (finally (when-not @both? (Files/deleteIfExists (.toPath (io/file edn))))))
-                paths))))))
+              (do (publish-pair! (.getParent (io/file edn)) [json json-body] [edn edn-body])
+                  paths))))))
 
 (comment
   (report-paths "target/qualification"
