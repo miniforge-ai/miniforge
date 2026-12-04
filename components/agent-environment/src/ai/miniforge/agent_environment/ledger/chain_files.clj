@@ -27,7 +27,8 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.java.io :as io])
   (:import
-   [java.io File]))
+   [java.io File]
+   [java.time DateTimeException]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -47,7 +48,18 @@
 
 (defn- ^{:stratum 0} read-pair
   [[revision file]]
-  [revision (disk/read-document file)])
+  [revision (disk/read-digested file)])
+
+;; Plain try: this component has no slingshot dependency (rule 211, exemption 1).
+(defn- ^{:stratum 0} name-of
+  "The directory name for key `k`, or nil for a key read from a damaged
+   record that the content hash cannot canonicalize: a set holding a Date
+   and an Instant for one moment, or an Instant it cannot print."
+  [k]
+  (try
+    (when (vector? k) (disk/key-name k))
+    (catch IllegalArgumentException _ nil)
+    (catch DateTimeException _ nil)))
 
 (defn- ^{:stratum 0} unreadable
   "The refusal for `file`, under `k`'s chain or naming `k`, for the reason
@@ -79,11 +91,12 @@
   (let [first-file (io/file dir (chain/record-name 1))]
     (anomaly/let-ok [files (disk/record-files dir)
                      first-record (when (seq files) (disk/read-document first-file))]
-      (let [k (:ledger/key first-record)]
+      (let [k (:ledger/key first-record)
+            named (name-of k)]
         (cond
           (empty? files) nil
-          (not (vector? k)) (unreadable k :history/broken-chain first-file)
-          (= (.getName dir) (disk/key-name k)) k
+          (nil? named) (unreadable k :history/broken-chain first-file)
+          (= (.getName dir) named) k
           :else (unreadable k :history/misplaced-chain first-file))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -93,13 +106,14 @@
    reads it: `{:chain/revisions [n ...] :chain/tip record :chain/records
    [[revision record] ...]}`. Every revision present, in order; the record
    at `after` read again, nil when `after` is 0; and each record after it.
-   A record is read whole or is its read's refusal. The refusal when the
+   A record is read whole with its digest, `disk/read-digested`, or is its
+   read's refusal. The refusal when the
    chain's directory cannot be listed or holds a file that is not a record."
   [dir k after]
   (anomaly/let-ok [files (disk/record-files (key-dir dir k))
                    pairs (numbered k files)]
     {:chain/revisions (mapv first pairs)
-     :chain/tip (when (pos? after) (disk/read-document (chain-file dir k after)))
+     :chain/tip (when (pos? after) (disk/read-digested (chain-file dir k after)))
      :chain/records (into [] (comp (filter (partial newer? after)) (map read-pair)) pairs)}))
 
 (defn ^{:stratum 2} chain-keys

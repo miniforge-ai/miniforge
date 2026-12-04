@@ -36,7 +36,8 @@
    [java.nio ByteBuffer]
    [java.nio.charset CodingErrorAction StandardCharsets]
    [java.nio.file Files NoSuchFileException Path StandardCopyOption StandardOpenOption]
-   [java.nio.file.attribute FileAttribute]))
+   [java.nio.file.attribute FileAttribute]
+   [java.security MessageDigest]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -128,6 +129,12 @@
   target)
 
 (defn- ^{:stratum 0} directory? [^File file] (.isDirectory file))
+
+(defn ^{:stratum 0} bytes-digest
+  "The SHA-256 of `bytes`, as 64 lowercase hex digits: every byte counts,
+   so no two different encodings share one."
+  [^bytes bytes]
+  (format "%064x" (BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") bytes))))
 
 (defn- ^{:stratum 0} locked-call
   "Hold `lock-file`'s file lock, blocking until it is free, while `thunk` runs."
@@ -263,6 +270,15 @@
    unreadable, or holds anything else."
   [^File file]
   (with-io-failure :read file #(document file (read-text file))))
+
+(defn ^{:stratum 2} read-digested
+  "`{:ledger/document v :ledger/digest d}`: the one EDN value `file` holds
+   and the SHA-256 of its bytes, or the anomaly `read-document` returns."
+  [^File file]
+  (with-io-failure :read file
+    #(let [text (read-text file)]
+       (anomaly/let-ok [value (document file text)]
+         {:ledger/document value :ledger/digest (bytes-digest (.getBytes ^String text StandardCharsets/UTF_8))}))))
 
 (defn ^{:stratum 2} with-lock
   "Run `thunk` holding key `k`'s lock in `dir` against every other writer,

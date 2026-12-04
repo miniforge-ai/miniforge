@@ -17,12 +17,12 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.ledger.chain
   "A key's history as a chain of records, one per revision. Each record
-   holds the entry its revision wrote and names the hash of the record
-   before it, and its own hash covers both, so a record rewritten, dropped
-   or moved to another position no longer links. Pure: reading and
-   writing the records is the journal store's."
+   holds the entry its revision wrote and names the digest of the record
+   before it: the SHA-256 of that record's stored bytes. A record
+   rewritten in any byte no longer matches the digest its successor names,
+   and one dropped or moved breaks the run of revisions. Pure: reading,
+   writing and digesting the records is the journal store's."
   (:require
-   [ai.miniforge.agent-environment.ledger.printing :as printing]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
    [malli.core :as m])
@@ -37,8 +37,7 @@
    [:ledger/key vector?]
    [:ledger/revision pos-int?]
    [:ledger/entry [:maybe map?]]
-   [:history/previous [:maybe string?]]
-   [:history/hash string?]])
+   [:history/previous [:maybe string?]]])
 
 (def ^{:stratum 0} record-name-format
   "A record's file name: its revision zero-padded to twelve digits, so a
@@ -49,21 +48,19 @@
   "The names `record-name-format` writes, capturing the revision."
   #"([0-9]{12})\.edn")
 
-;; Plain try: this component has no slingshot dependency (rule 211, exemption 1).
-(defn- ^{:stratum 0} hash-of
-  "The content hash of `x`, or nil where the hash throws for a set or map
-   holding a Date and an Instant for one moment: the catch site for it."
-  [x]
-  (try
-    (printing/plain-content-hash x)
-    (catch IllegalArgumentException _ nil)))
-
 (defn ^{:stratum 0} head-of
-  "The chain head `record` makes: its revision, hash and entry."
-  [record]
+  "The chain head `record`, stored as bytes with SHA-256 `digest`, makes:
+   its revision, digest and entry."
+  [record digest]
   {:chain/revision (:ledger/revision record)
-   :chain/hash (:history/hash record)
+   :chain/hash digest
    :chain/entry (:ledger/entry record)})
+
+(defn ^{:stratum 0} hashed
+  "A record as read with its digest, `{:ledger/document :ledger/digest}`,
+   as history returns it: the record with its digest as `:history/hash`."
+  [{:ledger/keys [document digest]}]
+  (assoc document :history/hash digest))
 
 (defn ^{:stratum 0} later
   "Whichever of two verified heads of one chain is further along, so a
@@ -96,39 +93,23 @@
   [file-name]
   (some->> (re-matches record-name-pattern file-name) second parse-long))
 
-(defn- ^{:stratum 1} sealed
-  "`record` with its hash, computed over everything else in it."
-  [record]
-  (assoc record :history/hash (hash-of record)))
-
 (defn- ^{:stratum 1} links?
-  "True when `record` is `k`'s record at `revision`, follows the record
-   hashed `previous`, and its hash matches its content."
+  "True when `record` is `k`'s record at `revision` and follows the record
+   whose digest is `previous`."
   [k previous revision record]
   (and (m/validate ChainRecord record)
-       (= [k revision previous] ((juxt :ledger/key :ledger/revision :history/previous) record))
-       (= (:history/hash record) (hash-of (dissoc record :history/hash)))))
-
-(defn- ^{:stratum 1} tip-intact?
-  "True when `tip`, the record at `head`'s revision read again, is still
-   the one `head` was verified from: the same hash, still matching its
-   content."
-  [head tip]
-  (and (map? tip)
-       (= (:chain/hash head) (:history/hash tip))
-       (= (:history/hash tip) (hash-of (dissoc tip :history/hash)))))
+       (= [k revision previous] ((juxt :ledger/key :ledger/revision :history/previous) record))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} next-record
   "The record that appends `entry` to `k`'s chain after `head`, nil for a
    chain with no records yet; or the refusal when no reader would accept
-   it, as for an entry that is not a map or that the hash cannot
-   canonicalize."
+   it, as for an entry that is not a map."
   [k head entry]
   (let [revision (inc (get head :chain/revision 0))
         previous (:chain/hash head)
-        record (sealed {:ledger/key k :ledger/revision revision :ledger/entry entry :history/previous previous})]
+        record {:ledger/key k :ledger/revision revision :ledger/entry entry :history/previous previous}]
     (if (links? k previous revision record)
       record
       (broken k :history/invalid-record revision))))
@@ -137,8 +118,9 @@
   "`head` extended over `listing`, the chain as found on disk: the new
    head, nil while the chain has no records, or the refusal. Every
    revision from 1 to the last must be present, the last must not be older
-   than `head`, the record at `head`'s revision must still be the one it
-   was verified from, and each record after it must link."
+   than `head`, the record at `head`'s revision must still have the digest
+   `head` was verified with, and each record after it must link. Records
+   come as `{:ledger/document :ledger/digest}` or their read's refusal."
   [k head {revisions :chain/revisions tip :chain/tip records :chain/records}]
   (let [gap (first-gap revisions)
         last-revision (or (peek revisions) 0)]
@@ -146,11 +128,11 @@
       gap (broken k :history/missing-record gap)
       (< last-revision (get head :chain/revision 0)) (broken k :history/missing-record (inc last-revision))
       (anomaly/anomaly? tip) tip
-      (and head (not (tip-intact? head tip))) (broken k :history/broken-chain (:chain/revision head))
+      (and head (not= (:chain/hash head) (:ledger/digest tip))) (broken k :history/broken-chain (:chain/revision head))
       :else (loop [head head
-                   [[revision record] & more :as remaining] records]
+                   [[revision {record :ledger/document digest :ledger/digest :as read}] & more :as remaining] records]
               (cond
                 (empty? remaining) head
-                (anomaly/anomaly? record) record
-                (links? k (:chain/hash head) revision record) (recur (head-of record) more)
+                (anomaly/anomaly? read) read
+                (links? k (:chain/hash head) revision record) (recur (head-of record digest) more)
                 :else (broken k :history/broken-chain revision))))))

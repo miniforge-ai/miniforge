@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.ledger.journal
   "A durable ledger store that keeps every revision. A key's entries form
-   a chain of record files, one per revision, each naming the hash of the
-   record before it (`ledger.chain`). A write appends the key's next
+   a chain of record files, one per revision, each naming the digest of
+   the record before it (`ledger.chain`). A write appends the key's next
    record and never replaces one, so a read returns the last record's
    entry and every earlier revision stays on disk as written. A store
    verifies each record once, as it first reads it: a record rewritten,
@@ -28,6 +28,7 @@
    [ai.miniforge.agent-environment.interface.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger.chain :as chain]
    [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
+   [ai.miniforge.agent-environment.ledger.codec :as codec]
    [ai.miniforge.agent-environment.ledger.disk :as disk]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -61,7 +62,7 @@
   [dir k]
   (anomaly/let-ok [on-disk (chain-files/listing dir k 0)
                    _ (chain/extended k nil on-disk)]
-    (mapv second (:chain/records on-disk))))
+    (mapv (comp chain/hashed second) (:chain/records on-disk))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -75,7 +76,7 @@
       (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k})
       (anomaly/let-ok [record (chain/next-record k current entry)
                        _ (disk/publish-new! (chain-files/chain-file dir k (:ledger/revision record)) record)]
-        (swap! seen update k chain/later (chain/head-of record))
+        (swap! seen update k chain/later (chain/head-of record (disk/bytes-digest (codec/encode record))))
         {:ledger/revision (:ledger/revision record)}))))
 
 (defn- ^{:stratum 1} stored
