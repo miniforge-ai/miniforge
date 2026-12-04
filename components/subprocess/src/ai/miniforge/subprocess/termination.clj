@@ -36,12 +36,25 @@
     (vec (rseq (vec (.toArray (.descendants process)))))
     (catch UnsupportedOperationException _ [])))
 
+(defn- ^{:stratum 0} root-handle
+  "The process's own handle, or nil for a Process with no native handle."
+  [^Process process]
+  (try
+    (.toHandle process)
+    (catch UnsupportedOperationException _ nil)))
+
 (defn- ^{:stratum 0} signal!
-  "Send every live descendant, then `process`, SIGTERM, or SIGKILL when `force?`."
-  [force? ^Process process descendants]
-  (doseq [^ProcessHandle handle descendants :when (.isAlive handle)]
+  "Send every live descendant, then the process, SIGTERM, or SIGKILL when
+   `force?`. The process is signalled through its handle, never
+   `Process.destroy`: that also closes the process's stdin, which blocks
+   while another thread is stuck writing to a child that does not read, so
+   a child ignoring SIGTERM would never get SIGKILL. Only a Process with no
+   handle is signalled directly."
+  [force? ^Process process descendants root]
+  (doseq [^ProcessHandle handle (cond-> descendants root (conj root)) :when (.isAlive handle)]
     (if force? (.destroyForcibly handle) (.destroy handle)))
-  (if force? (.destroyForcibly process) (.destroy process)))
+  (when-not root
+    (if force? (.destroyForcibly process) (.destroy process))))
 
 (defn- ^{:stratum 0} process-slice
   "Wait up to `left-ns` for `process`: true once it exited, false when it
@@ -92,11 +105,12 @@
 (defn ^{:stratum 2} stop-tree!
   [^Process process grace-ms]
   (let [descendants (descendants-of process)
+        root (root-handle process)
         interrupted (volatile! (Thread/interrupted))]
     (try
-      (signal! false process descendants)
+      (signal! false process descendants root)
       (awaited! process descendants grace-ms interrupted)
-      (signal! true process descendants)
+      (signal! true process descendants root)
       (awaited! process descendants grace-ms interrupted)
       (gone? process descendants)
       (finally (when @interrupted (.interrupt (Thread/currentThread)))))))
