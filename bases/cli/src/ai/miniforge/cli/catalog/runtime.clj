@@ -17,9 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.catalog.runtime
   "Factory and GitHub effects for a single scheduled turn."
-  (:require [babashka.fs :as fs]
-            [ai.miniforge.cli.catalog.attempt :as attempt]
-            [ai.miniforge.cli.catalog.factory :as factory]
+  (:require [ai.miniforge.cli.catalog.attempt :as attempt]
             [ai.miniforge.cli.catalog.github :as github]
             [ai.miniforge.cli.catalog.state :as state]
             [ai.miniforge.redaction.interface :as redaction]
@@ -90,15 +88,6 @@
       (save! root config (attempt/record-attempt ledger observed) observed))))
 
 ;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} execute! [config source candidate record]
-  (try
-    (let [path (str (fs/create-temp-file {:prefix "catalog-spec-" :suffix ".edn"}))
-        _ (spit path (pr-str (factory/specification config candidate record)))
-        context (factory/execute! config candidate record source path)
-        publication (factory/publish! config record context source)]
-      (factory/outcome record context publication (now)))
-    (catch Exception error (execution-failed! config source record error))))
 
 (defn ^{:stratum 2} recover! [root source config ledger record pr]
   (if (or (expired? config record) (previous-run-completed? source config record))

@@ -17,10 +17,13 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.catalog.execution-test
   (:require [clojure.test :refer [deftest is]]
+            [babashka.process :as process]
             [ai.miniforge.cli.catalog.cycle :as cycle]
             [ai.miniforge.cli.catalog.command :as command]
             [ai.miniforge.cli.catalog.evidence :as evidence]
             [ai.miniforge.cli.catalog.factory :as factory]
+            [ai.miniforge.cli.catalog.publication :as publication]
+            [ai.miniforge.cli.catalog.worker :as worker]
             [ai.miniforge.cli.catalog.fixtures :as f]
             [ai.miniforge.cli.catalog.github :as github]
             [ai.miniforge.cli.catalog.state :as state]
@@ -49,20 +52,21 @@
 (defn ^{:stratum 0} now [] "2026-12-04T00:00:00Z")
 
 (defn ^{:stratum 0} capture-merge! [calls _directory _number _policy context]
-  (reset! calls context))
+  (reset! calls (assoc context :provider-repository
+                      (:out (process/sh "bb" "-e" "(print (str (System/getenv \"GH_REPO\") \"|\" (System/getenv \"GIT_DIR\")))")))))
 
 (deftest ^{:stratum 0} test-protected-paths-cannot-be-published
   (let [config (state/configuration)]
-    (is (factory/allowed-path? config "components/example/src/ai/miniforge/example/core.clj"))
-    (is (= :missing-committed-pr-document (factory/publication-refusal config [["M" "components/example/src/example/core.clj"]])))
-    (is (= :missing-committed-pr-document (factory/publication-refusal config [["D" "docs/pull-requests/old.md"]])))
-    (is (nil? (factory/publication-refusal config [["A" "docs/pull-requests/change.md"]])))
+    (is (publication/allowed-path? config "components/example/src/ai/miniforge/example/core.clj"))
+    (is (= :missing-committed-pr-document (publication/publication-refusal config [["M" "components/example/src/example/core.clj"]])))
+    (is (= :missing-committed-pr-document (publication/publication-refusal config [["D" "docs/pull-requests/old.md"]])))
+    (is (nil? (publication/publication-refusal config [["A" "docs/pull-requests/change.md"]])))
     (doseq [path [".github/workflows/ci.yml" "deps.edn" "standards/miniforge/agents.md"
                   "components/example/deps.edn" "bases/cli/src/ai/miniforge/cli/catalog/state.clj"
                   "components/example/.credentials.edn" "components/llm/resources/llm/client-defaults.edn"
                   "components/workflow-software-factory/resources/workflows/canonical-sdlc-v2.0.0.edn"
                   "components/agent/resources/config/agent/tool-policy.edn"]]
-      (is (not (factory/allowed-path? config path))))))
+      (is (not (publication/allowed-path? config path))))))
 
 (deftest ^{:stratum 0} test-merge-needs-all-independent-receipts-on-the-owned-head
   (let [config (state/configuration)
@@ -110,24 +114,23 @@
 
 (deftest ^{:stratum 0} test-publication-rejects-another-branch-before-any-git-effect
   (let [record (f/record)
-        context {:execution/status :completed
-                 :execution/phase-results {:review {:result {:status :success}}
-                                          :release {:result {:output {:release/prepared {:branch "main" :base-branch "main"}}}}}}]
-    (with-redefs [factory/restore-publication-worktree! (fn [& _] (throw (AssertionError. "Must not mutate Git")))]
+        prepared {:branch "main" :base-branch "main"}]
+    (with-redefs [publication/restore-publication-worktree! (fn [& _] (throw (AssertionError. "Must not mutate Git")))]
       (is (= :publication-ownership-mismatch
-             (get-in (factory/publish! (state/configuration) record context "/tmp") [:errors 0 :type]))))))
+             (get-in (publication/with-checkout! (state/configuration) record prepared "/tmp" identity) [:errors 0 :type]))))))
 
 (deftest ^{:stratum 0} test-definite-failure-is-recorded-but-uncertain-publication-stays-active
   (doseq [pr [nil (f/pull-request)]]
-    (with-redefs [factory/execute! (fn [& _] (throw (ex-info "Fixture failure" {})))
-                  github/find-pr (constantly pr)]
-      (let [result (runtime/execute! (state/configuration) "/tmp" {:card (f/card) :assessment (f/assessment)} (f/record))]
+    (with-redefs [github/find-pr (constantly pr)]
+      (let [result (runtime/execution-failed! (state/configuration) "/tmp" (f/record) (ex-info "Fixture failure" {}))]
         (is (= (if pr "running" "failed") (:status result)))))))
 
 (deftest ^{:stratum 0} test-interruption-is-propagated-for-orphan-reconciliation
-  (with-redefs [factory/execute! (fn [& _] (throw (InterruptedException. "Fixture interruption")))]
+  (with-redefs [factory/execute! (fn [& _] (throw (InterruptedException. "Fixture interruption")))
+                state/verify-source! (fn [& _] nil) state/execute! (fn [& _] "")]
     (let [observed (try
-                     (runtime/execute! (state/configuration) "/tmp" {:card (f/card) :assessment (f/assessment)} (f/record))
+                     (worker/execute-request! (state/configuration) "/tmp"
+                                              {:candidate {:card (f/card) :assessment (f/assessment)} :record (f/record)} "/tmp")
                      (catch InterruptedException _ {:caught true :interrupted (.isInterrupted (Thread/currentThread))})
                      (finally (Thread/interrupted)))]
       (is (:caught observed))
@@ -140,7 +143,7 @@
     (with-redefs [state/execute! (fn [_ & args] (swap! calls conj args)
                                   (if (= "git" (first args)) "https://github.com/other/repo.git" "other/repo"))]
       (is (thrown? Exception (command/plan! "/tmp/source" "" (state/configuration) {} (now)))))
-    (is (= 2 (count @calls)))))
+    (is (not-any? #(some #{"fetch"} %) @calls))))
 
 (deftest ^{:stratum 1} test-unresolved-publication-retains-the-reconciliation-lane
   (doseq [type [:pr-unresolved :pr-unconfirmed :pr-create-failed]]
@@ -189,8 +192,13 @@
 (deftest ^{:stratum 1} test-merge-adapts-persisted-identity-to-the-governed-grant-contract
   (let [seen (atom nil)
         record (f/record)]
-    (with-redefs [lifecycle/attempt-merge (partial capture-merge! seen)]
-      (github/merge! "/tmp" (state/configuration) record))
+    (with-redefs [lifecycle/attempt-merge (partial capture-merge! seen)
+                  state/verify-source! (fn [& _] nil)]
+      (binding [process/*defaults* (update process/*defaults* :extra-env merge
+                                          {"GH_REPO" "other/repository" "GIT_DIR" "/not-the-task-repository"})]
+        (github/merge! "/tmp" (state/configuration) record)
+        (is (= "other/repository" (get-in process/*defaults* [:extra-env "GH_REPO"])))))
     (is (uuid? (:run-id @seen)))
     (is (= (:id record) (str (:run-id @seen))))
+    (is (= "miniforge-ai/miniforge|" (:provider-repository @seen)))
     (is (= (:head_commit record) (:expected-head-sha @seen)))))

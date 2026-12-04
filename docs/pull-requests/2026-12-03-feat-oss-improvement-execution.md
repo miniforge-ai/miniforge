@@ -8,37 +8,50 @@
 
 ## Overview
 
-Run one catalog improvement through Miniforge's existing SDLC workflow and persist its observed outcome.
+Turn a catalog mechanism into a bounded implementation, an independently checked PR, and a durable product outcome.
 
 ## Motivation
 
-Discovery needs an implementation path with durable ownership, review, and adoption evidence.
+Discovery needs an implementation path with durable ownership, review, and adoption evidence. Builders must not hold
+catalog or PR write authority.
 
 ## Changes in Detail
 
-Depends on #2579. Checkpoint an attempt before calling the factory, preserve its run identity, and reconcile the actual
-produced pull request. Reuse OpenCode with OpenRouter, existing review repair, and governed merge machinery. Pin
-execution to the claimed baseline. Publish one normally hooked commit whose tree matches the reviewed tree, without a
-post-push amend. Preserve a head-bound adoption receipt before merging and retry review requests within a bounded
-policy. Forward prepare-only options to the actual pipeline and disable child workflows for this bounded lane. Pin the
-publication hook path so task-local Git configuration cannot disable repository checks. Require a surviving PR document
-in the actual committed diff.
+Depends on #2579. Checkpoint an attempt before emitting its work request. A separate builder runs the existing
+canonical SDLC through OpenCode and OpenRouter. Disable root and child PR publication. Preserve the attempt identity,
+provenance, configured model, and actual pinned starting revision.
+
+The builder creates one normally hooked commit whose tree matches the reviewed tree. Hooks receive no provider or
+workflow credentials. Export that commit as a Git bundle. A fresh trusted publisher imports the bundle as data and
+validates its identity, scope, direct parent, and head. It never runs candidate code or hooks. Reuse the existing
+committed-release publisher without a post-push amend.
+
+Compare independent baseline and candidate receipts with identical tests and positive assertion totals. Require normal
+CI, the latest current-head Copilot approval recommendation, and resolved threads. Preserve a head-bound adoption receipt
+before a governed merge. Unknown publication remains recoverable; closed and failed attempts release the lane.
+
+Verify every fetch and push destination. Pin GitHub routing and remove inherited Git repository overrides. This protects
+publication from caller defaults and hook environments. Generic OSS facts remain separate from these product outcomes.
+
+```mermaid
+flowchart TD
+  Controller["Catalog controller"] --> Builder["Read-only builder"]
+  Builder --> Publisher["PR publisher"]
+  Publisher --> Tests["Frozen experiments"]
+  Publisher --> Review["CI and review"]
+  Tests --> Controller
+  Review --> Controller
+```
 
 ## Testing Plan
 
-Verify cold state, checkpoint ordering, resumed PR ownership, review and CI gates, and failure retention. Run a real
-hosted implementation and experiment. Sixty-six targeted tests with 226 assertions pass, including real Git hooks,
-hook configuration override, pipeline option forwarding, immutable publication, and adoption receipts. Catalog provenance
-survives spec normalization. Ambiguous PR creation remains active for branch reconciliation, and head-read errors retain
-their original classification. Reject a mismatched source origin before claiming work, and verify the actual acquired
-worktree head before agent execution. Definite failures checkpoint immediately; ambiguous publication remains active for
-reconciliation, and interruptions propagate. Malformed receipts fail comparison without throwing.
-The latest current-head Copilot overview must recommend approval; summary-only findings block adoption even when no
-inline review thread was created.
-Recommitted messages use the existing secret redactor. Reject an unexpected prepared branch before Git mutations and
-require both variants to execute the same positive number of assertions.
-The configured model reaches the shared client and its backend health probe, including the OpenCode model argument.
+Run catalog policy, execution, context, merge lifecycle, and publication tests. Real Git fixtures verify normal hooks,
+credential removal, reviewed-tree identity, remote routing, bundle transfer, and rejection of another branch.
+The publisher test refuses any attempt to execute the factory or recommit candidate code. It also rejects runtime
+handles supplied by a worker. Run the hosted implementation and inspect the resulting catalog evidence before enabling
+the schedule.
 
 ## Deployment Plan
 
-The scheduled publication layer enables this command after its tests and review pass.
+Merge the execution and operations layers after current-head checks and review. Run one hosted cycle manually, inspect
+its implementation or table outcome, then enable scheduled operation.

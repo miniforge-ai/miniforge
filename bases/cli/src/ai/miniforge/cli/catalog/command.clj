@@ -18,14 +18,15 @@
 (ns ai.miniforge.cli.catalog.command
   "Command boundary for the catalog implementation loop."
   (:require [cheshire.core :as json]
-            [clojure.string :as str]
             [ai.miniforge.cli.catalog.cycle :as cycle]
             [ai.miniforge.cli.catalog.attempt :as attempt]
             [ai.miniforge.cli.catalog.evidence :as evidence]
             [ai.miniforge.cli.catalog.factory :as factory]
             [ai.miniforge.cli.catalog.github :as github]
+            [ai.miniforge.cli.catalog.publisher :as publisher]
             [ai.miniforge.cli.catalog.runtime :as runtime]
-            [ai.miniforge.cli.catalog.state :as state]))
+            [ai.miniforge.cli.catalog.state :as state]
+            [ai.miniforge.cli.catalog.worker :as worker]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -33,9 +34,7 @@
   (state/persist! root config ledger))
 
 (defn ^{:stratum 0} plan! [source run-url config candidate now]
-  (let [origin (state/execute! source "git" "remote" "get-url" "origin")
-        repository (state/execute! source "gh" "repo" "view" origin "--json" "nameWithOwner" "--jq" ".nameWithOwner")]
-    (state/checked [:= (str/lower-case (:target-repo config))] (str/lower-case repository)))
+  (state/verify-source! source config)
   (state/execute! source "git" "fetch" "origin" (:source-branch config))
   (let [baseline (state/execute! source "git" "rev-parse" "FETCH_HEAD^{commit}")]
     (factory/planned-attempt config candidate baseline run-url now)))
@@ -72,17 +71,32 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} effects [root source config]
+(defn ^{:stratum 1} effects [root source config request-path]
   (let [run-url (get (System/getenv) "OSS_RUN_URL" "")]
     {:now runtime/now
      :plan (partial plan! source run-url)
      :checkpoint (partial checkpoint! root config)
-     :execute (partial runtime/execute! config source)
+     :execute (partial worker/enqueue! request-path)
      :published (partial published! root source config)
      :find-pr (partial find-pr! source config)
      :recover (partial runtime/recover! root source config)
      :advance-pr (partial runtime/advance! root source)
      :save (partial runtime/save! root config)}))
+
+(defn ^{:stratum 1} publish! [{:keys [opts]}]
+  (let [config (state/configuration)
+        root (:state opts)
+        source (:source opts)
+        ledger (:ledger (state/snapshot root config))
+        record (state/checked [:map [:id :string]] (first (filter #(= (:id opts) (:id %)) (:attempts ledger))))
+        outcome (if (= "running" (:status record))
+                  (publisher/publish! config source record (state/json-file (:result opts) nil) (:bundle opts))
+                  record)]
+    (runtime/save! root config (attempt/record-attempt ledger outcome) outcome)
+    (when (and (= "pr_open" (:status outcome)) (not= "pr_open" (:status record)))
+      (published! root source config outcome))
+    (write-outputs! outcome)
+    (println (json/generate-string outcome))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -91,6 +105,6 @@
         root (:state opts)
         source (:source opts)
         snapshot (state/snapshot root config)
-        record (cycle/turn! (effects root source config) config snapshot)]
+        record (cycle/turn! (effects root source config (:request opts)) config snapshot)]
     (write-outputs! record)
     (println (json/generate-string record))))
