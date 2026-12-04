@@ -20,7 +20,7 @@ API surface class 1: in-process EDN.
 Domain (`lease/orphan?`, the ownership rule) and application (the sweep over the ledger and the
 provider).
 
-Base branch: `main`, once PR #2615 merges; until then this branch also carries #2615's commits.
+Base branch: `main`. Depends on nothing open; PR #2615, which it builds on, is merged.
 
 ## Motivation
 
@@ -91,7 +91,7 @@ work on the issue.
    newer generation, and an environment with no UID, no generation, generation 0, or a
    generation that is not an integer.
 3. Mutation check: with each of the 11 new checks removed in turn, at least one test fails.
-4. The agent-environment suite passes: 155 tests with 599 assertions, counting #2615's tests this branch carries.
+4. The agent-environment suite passes: 155 tests with 599 assertions.
   clj-kondo and stratum-lint
    are clean.
 
@@ -103,7 +103,7 @@ Nothing deploys. The component is opt-in.
 
 ## Related Issues/PRs
 
-Issue #2506 (two-controller row); parent tracker issue #2439. Stacked on PR #2615.
+Issue #2506 (two-controller row); parent tracker issue #2439. Builds on PR #2615 (merged).
 
 ## Checklist
 
