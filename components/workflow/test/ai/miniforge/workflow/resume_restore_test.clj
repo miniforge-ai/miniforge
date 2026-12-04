@@ -51,6 +51,13 @@
                                      :env hermetic)]
     (when (zero? exit) (str/trim out))))
 
+(defn- ^{:stratum 0} worktree-count
+  "How many worktrees the repository at DIR has, its own included."
+  [dir]
+  (let [hermetic (into {} (remove (fn [[k _]] (str/starts-with? k "GIT_"))) (isolation/launch-env))
+        {:keys [out]} (shell/sh "git" "-C" (str dir) "worktree" "list" "--porcelain" :env hermetic)]
+    (count (filter #(str/starts-with? % "worktree ") (str/split-lines out)))))
+
 (defn- ^{:stratum 0} acquire!
   "A local environment from HOST's seed branch, restoring CHECKPOINT when given."
   [run-id host checkpoint]
@@ -154,15 +161,19 @@
   (with-two-phases
     (fn [{:keys [host environment] [plan] :checkpoints}]
       (release! environment)
-      (testing "a worktree whose HEAD cannot be read is refused, whatever the provisioner recorded"
-        (with-redefs [boundary/head-sha (constantly nil)]
-          (is (refused? (random-uuid) host plan)))))))
+      (let [before (worktree-count host)]
+        (testing "a worktree whose HEAD cannot be read is refused, whatever the provisioner recorded"
+          (with-redefs [boundary/head-sha (constantly nil)]
+            (is (refused? (random-uuid) host plan))))
+        (testing "the refused attempt's worktree is released"
+          (is (= before (worktree-count host))))))))
 
 (deftest ^{:stratum 2} branch-moved-after-the-pin-refuses-the-resume-test
   (with-two-phases
     (fn [{:keys [host environment] [plan implement] :checkpoints}]
       (release! environment)
-      (let [build env/build-env-record]
+      (let [build  env/build-env-record
+            before (worktree-count host)]
         (testing "another attempt moves the branch between the pin and the worktree: refused"
           (with-redefs [env/build-env-record
                         (fn [& args]
@@ -170,8 +181,31 @@
                                           "branch" "-f" (:branch plan) (:commit-sha implement))
                           (apply build args))]
             (is (refused? (random-uuid) host plan))))
-        (testing "the refused attempt left no worktree holding the branch's commit"
-          (is (= (:commit-sha plan) (resumed-head (random-uuid) host plan))))))))
+        (testing "the refused attempt's worktree is released"
+          (is (= before (worktree-count host))))))))
+
+(deftest ^{:stratum 2} interrupted-start-check-releases-the-worktree-test
+  (with-two-phases
+    (fn [{:keys [host environment] [plan] :checkpoints}]
+      (release! environment)
+      (let [before    (worktree-count host)
+            read-head boundary/head-sha
+            reads     (atom 0)
+            outcome   (with-redefs [boundary/head-sha
+                                    (fn [dir]
+                                      ;; The environment record reads HEAD first; the start check is the second read.
+                                      (when (< 1 (swap! reads inc))
+                                        (throw (InterruptedException. "cancelled")))
+                                      (read-head dir))]
+                        (try (release! (acquire! (random-uuid) host plan))
+                             :acquired
+                             (catch InterruptedException _
+                               ;; Read and clear the flag before asserting.
+                               (if (Thread/interrupted) :interrupt-kept :interrupt-lost))))]
+        (testing "an interrupt during the start check propagates with the flag set"
+          (is (= :interrupt-kept outcome)))
+        (testing "the worktree acquired before the interrupt is released"
+          (is (= before (worktree-count host))))))))
 
 ;; Worktrees and bundles go under a throwaway root, never the checkout the
 ;; test JVM was launched in.

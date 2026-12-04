@@ -28,6 +28,7 @@
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
    [ai.miniforge.phase.interface.task-base :as task-base]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.boundary.environment :as boundary]
    [ai.miniforge.workflow.checkpoint-branch :as checkpoint-branch]
@@ -37,7 +38,8 @@
    [ai.miniforge.workflow.governed-environment :as governed]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as defaults]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -271,6 +273,18 @@
                       :workspace/commit-sha expected
                       :workspace/start-sha  actual})))
 
+(defn- ^{:stratum 0} worktree-head
+  "HEAD of ENVIRONMENT's worktree, or nil when it cannot be read. When the
+   read throws, as it does on an interrupt, ENVIRONMENT is released before
+   the cause propagates: the runner installs its own cleanup only after
+   acquisition returns."
+  [environment]
+  (try+ (boundary/head-sha (:worktree-path environment))
+    (catch Object _
+      (cleanup/after-failure!
+       (:throwable &throw-context)
+       #(boundary/release! (:executor environment) (:environment-id environment))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} started-at-checkpoint
@@ -283,8 +297,7 @@
   [checkpoint pinned environment]
   (let [expected (pinned-commit checkpoint pinned)
         mismatch (when (and expected environment)
-                   (start-mismatch (:branch checkpoint) expected
-                                   (boundary/head-sha (:worktree-path environment))))]
+                   (start-mismatch (:branch checkpoint) expected (worktree-head environment)))]
     (if mismatch
       (do (boundary/release! (:executor environment) (:environment-id environment))
           mismatch)

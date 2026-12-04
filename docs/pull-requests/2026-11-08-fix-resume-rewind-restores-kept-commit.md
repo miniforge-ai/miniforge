@@ -55,7 +55,8 @@ the worktree at the kept phase's commit, then resets files to that phase's snaps
       attempts share the task branch, so one can move it between the pin and `git worktree add`.
       On a mismatch the environment is released and a `:conflict` anomaly with the new
       `:env/resume-start-mismatch` message is thrown the same way. A worktree whose HEAD cannot
-      be read counts as a mismatch.
+      be read counts as a mismatch. When the HEAD read itself throws, as on an interrupt, the
+      environment is released before the cause propagates.
 3. Two system-locale messages for `pin-branch!`'s errors.
 
 ## Behaviour change for a resume without `--from-phase`
@@ -88,16 +89,19 @@ otherwise it is refused. Before, it warned and resumed from whatever the branch 
       attempt leaves no worktree behind;
    6. an interrupt during the pin's git lookup is rethrown with the interrupt flag set;
    7. a worktree whose HEAD cannot be read is refused, though the provisioner recorded the
-      pinned commit.
+      pinned commit;
+   8. an interrupt during the start check propagates with the flag set, and the worktree
+      acquired before it is released.
 2. On `main`'s `runner_environment.clj` the new test fails 9 of 15 assertions: the worktree HEAD
    and the branch are at the second phase's commit, the second phase's file is present, nothing
    is refused, and the missing-bundle resume also starts at the second phase's commit.
 3. Tests 5 and 6 fail when their fix is disabled: the moved branch is accepted, and the
    interrupt comes back as a failed git call. Test 7 fails when the check compares the
-   environment's recorded `:base-sha` instead of reading HEAD.
+   environment's recorded `:base-sha` instead of reading HEAD. Tests 5, 7 and 8 count the host's
+   worktrees, and each fails when the release is removed.
 4. This branch, merged with `main`: `resume-restore-test`, `runner-environment-test`,
    `environment-notifications-test`, `runner-test`, `runner-environment-runtime-config-test` and
-   `runner-environment-selection-failure-test` run 53 tests and 173 assertions with no failures.
+   `runner-environment-selection-failure-test` run 54 tests and 176 assertions with no failures.
 
 ## Notes
 
