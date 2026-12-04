@@ -373,18 +373,28 @@
         ;; Lines the parser could not parse: counted, logged and reported
         ;; on the response instead of dropped without a trace.
         parse-anomalies (atom {})
+        ;; The last final usage event (Claude's result frame, Codex's
+        ;; turn.completed); per-message usage alone is not a final total.
+        final-usage (atom nil)
+        ;; Whether the CLI wrote any line: a call that ran, as opposed to one
+        ;; that never started.
+        saw-output (atom false)
         ;; The text of the last text message when the CLI wrote it itself
         ;; (its rate-limit notice), kept apart from the accumulated answer,
         ;; so a notice after earlier answer text is still read as one. A
         ;; later message from the model clears it: the notice was not the
         ;; run's last word.
         observed-parser (fn [line]
+                          (when-not (str/blank? line)
+                            (reset! saw-output true))
                           (let [parsed (stream-parser line)]
                             (if (anomaly/anomaly? parsed)
                               (do (swap! parse-anomalies cli-output/record-parse-anomaly parsed)
                                   nil)
                               (do (when-not (str/blank? (:delta parsed))
                                     (reset! cli-text (:cli-text parsed)))
+                                  (when-let [reported (:usage parsed)]
+                                    (reset! final-usage reported))
                                   parsed))))]
     (when logger
       (log/info logger :system :agent/streaming-prompt-sent
@@ -397,14 +407,20 @@
                       (settings/network-monitor-enabled?) (assoc :backend-key backend))
           stream-opts (merge base-opts
                              (prompts/exec-opts-for-prompt-via prompt-via prompt))
-          result (stream-fn
-                  full-cmd
-                  (stream-with-parser observed-parser on-chunk progress-monitor
-                                      accumulated-content accumulated-usage
-                                      accumulated-cost accumulated-tools
-                                      accumulated-session-id
-                                      accumulated-stop-reason accumulated-turns)
-                  stream-opts)
+          ;; A stream that throws (an interrupt on cancel, a read failure)
+          ;; still logs the lines it could not parse before rethrowing.
+          result (try+
+                   (stream-fn
+                     full-cmd
+                     (stream-with-parser observed-parser on-chunk progress-monitor
+                                         accumulated-content accumulated-usage
+                                         accumulated-cost accumulated-tools
+                                         accumulated-session-id
+                                         accumulated-stop-reason accumulated-turns)
+                     stream-opts)
+                   (catch Object _
+                     (cli-output/log-parse-anomalies! logger backend @parse-anomalies)
+                     (throw+)))
           exit-code (:exit result)
           timeout-info (:timeout result)
           final-content @accumulated-content
@@ -421,6 +437,12 @@
           parse-anomaly-report (cli-output/log-parse-anomalies! logger backend
                                                                 @parse-anomalies)
           usage @accumulated-usage
+          ;; The CLI wrote output but reported no complete final usage:
+          ;; Codex reports it only when a turn completes, and a Claude run
+          ;; cut before its result frame has per-message usage only. The
+          ;; consumption is then unknown, or the count a lower bound (#2378).
+          usage-unavailable? (and (not (cli-output/complete-usage? @final-usage))
+                                  @saw-output)
           ;; A caller that journals every provider call sets
           ;; `:empty-stream-fallback? false`, so an empty stream is
           ;; returned as it is instead of retried unjournaled.
@@ -430,8 +452,8 @@
           ;; The empty first invocation exited 0, so the backend ran it, and
           ;; it reported no usage, though it may have reported its cost. It
           ;; is recorded before the retry, so a retry that throws still
-          ;; leaves both calls counted; the client records the retry's
-          ;; response itself.
+          ;; leaves both calls counted; the client records a thrown retry
+          ;; itself.
           _ (when fallback?
               (usage-ledger/record! (:usage-ledger client)
                                     (cond-> {:usage-unavailable? true}
@@ -449,7 +471,24 @@
                       {:data {:backend backend
                               :reason :empty-stream-success
                               :stderr (:err result)}}))
-          fallback-response)
+          ;; The first invocation wrote output but no usage: the fallback's
+          ;; count is a lower bound of the call's consumption. Its reported
+          ;; cost (a Claude result frame can carry total_cost_usd without
+          ;; usage) adds to the retry's; a cost either one leaves unknown
+          ;; makes the sum incomplete. One that wrote nothing spent nothing.
+          (let [first-cost @accumulated-cost
+                retry-cost (:cost-usd fallback-response)
+                costs (filter number? [first-cost retry-cost])
+                cost-incomplete? (or (not (number? retry-cost))
+                                     (and @saw-output (not (number? first-cost))))]
+            ;; The ledger gets the retry's own response. The combined one
+            ;; returned already holds the first invocation's cost, which
+            ;; the ledger has, so it is marked recorded.
+            (usage-ledger/record! (:usage-ledger client) fallback-response)
+            (cond-> (assoc fallback-response :usage-ledger/recorded? true)
+              usage-unavailable? (assoc :usage-unavailable? true)
+              (seq costs) (assoc :cost-usd (reduce + costs))
+              (and (seq costs) cost-incomplete?) (assoc :cost-unavailable? true))))
         (do
           (on-chunk {:delta ""
                      :done? true
@@ -472,8 +511,11 @@
           ;; cached, unpriced or out-of-range estimate would read
           ;; downstream as a measured cost (#2378).
           (let [effective-model (:model request-with-model)
-                resolved-cost (or @accumulated-cost
-                                  (cost-estimate/known-estimate usage effective-model))]
+                ;; Never estimate from partial usage: it would read as the
+            ;; call's cost. A cost the backend reported stays exact.
+            resolved-cost (or @accumulated-cost
+                              (when-not usage-unavailable?
+                                (cost-estimate/known-estimate usage effective-model)))]
             (if (zero? exit-code)
               (cond-> (streaming-success-response final-content exit-code
                                                   usage resolved-cost
@@ -482,6 +524,7 @@
                                                   (:err result) @cli-text)
                 (seq tools) (assoc :tools-called tools)
                 session-id  (assoc :session-id session-id)
+                usage-unavailable? (assoc :usage-unavailable? true)
                 (seq parse-anomaly-report)
                 (assoc :stream-parse-anomalies parse-anomaly-report))
               ;; A run that was cut (timeout) or died still consumed
@@ -504,6 +547,7 @@
                 (some? resolved-cost)
                 (assoc :cost-usd resolved-cost)
                 session-id    (assoc :session-id session-id)
+                usage-unavailable? (assoc :usage-unavailable? true)
                 (seq parse-anomaly-report)
                 (assoc :stream-parse-anomalies parse-anomaly-report)))))))))
 

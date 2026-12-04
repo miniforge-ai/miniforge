@@ -50,10 +50,18 @@
 (defn ^{:stratum 0} metrics-lines
   "The metrics line. When some spend had no known price
    (`:cost-unavailable?`), the cost reads as unavailable, or as a lower
-   bound when part of the run was priced; never as a measured $0.0000."
+   bound when part of the run was priced; never as a measured $0.0000.
+   Tokens follow the same rule: when some LLM call reported no usage
+   (`:tokens-unavailable?`), they read as unavailable, or as a lower bound
+   when the rest was measured; never as a measured 0."
   [metrics]
   (when metrics
     (let [cost-usd (get metrics :cost-usd 0.0)
+          token-count (get metrics :tokens 0)
+          tokens (cond
+                   (not (:tokens-unavailable? metrics)) token-count
+                   (pos? token-count) (messages/t :workflow-runner/tokens-partial {:tokens token-count})
+                   :else (messages/t :workflow-runner/tokens-unavailable))
           cost (cond
                  (not (:cost-unavailable? metrics))
                  (messages/t :workflow-runner/cost {:cost (format "%.4f" cost-usd)})
@@ -64,7 +72,7 @@
                  :else
                  (messages/t :workflow-runner/cost-unavailable))]
       [(messages/t :workflow-runner/metrics
-                   {:tokens   (get metrics :tokens 0)
+                   {:tokens   tokens
                     :cost     cost
                     :duration (fmt/format-duration (get metrics :duration-ms 0))})])))
 

@@ -83,10 +83,16 @@
    to `ledger`; return the response. A call that throws (an interrupt from
    the stall watchdog or a run stop, a stream read failure) is added as a
    call whose usage is unknown, then rethrown: its CLI may have run for
-   minutes, and the throw leaves no usage report."
+   minutes, and the throw leaves no usage report. A response marked
+   `:usage-ledger/recorded?` was added by the call itself (an empty stream
+   retried without streaming adds both invocations); it is returned
+   without the mark and not added again."
   [ledger call]
   (try+
-    (record! ledger (call))
+    (let [response (call)]
+      (if (:usage-ledger/recorded? response)
+        (dissoc response :usage-ledger/recorded?)
+        (record! ledger response)))
     (catch Object _
       (record! ledger {:usage-unavailable? true})
       (throw+))))

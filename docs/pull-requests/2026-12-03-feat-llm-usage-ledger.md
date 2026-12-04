@@ -61,7 +61,12 @@ any future helper call, without threading usage through each caller.
    counted. It exited 0, so the backend ran it, and it reported no usage:
    it is unknown usage even when its stdout was blank. A cost it
    reported (a Claude result frame with `total_cost_usd` and no usage)
-   is kept.
+   is kept. Since #2589, the response returned after the retry carries
+   both invocations' costs. `handle-streaming` therefore records the
+   retry's own response and marks the returned one
+   `:usage-ledger/recorded?`; `record-call!` removes the mark and does not
+   add that response again, so the first invocation's cost is counted
+   once.
 3. `responses/llm-success` marks a success built without a usage map, or
    with an empty one, `:usage-unavailable? true`. An HTTP provider that
    sends neither count produces the empty map. Its `:tokens` stays 0 so arithmetic holds,
@@ -92,13 +97,18 @@ any future helper call, without threading usage through each caller.
      retry reports its own, and the first call's reported cost is kept.
    - A Claude call whose system prompt goes by file counts once; a failed
      write of that file counts nothing.
+   - After an empty-stream retry, the ledger counts the first
+     invocation's cost once, and the returned response, with or without
+     a ledger, carries no `:usage-ledger/recorded?` mark.
 2. Mutation check: without recording in `complete*`, the client test
    fails. Without recording the thrown call, the throw test fails. Treating
    failed calls as exact fails 3 assertions. Dropping the cache check or
    the first-invocation record fails its test. Wrapping the ledger
    around the system-prompt file instead fails the failed-write case.
+   Without the mark, the ledger counts the first cost twice (0.05, not
+   0.03); without removing it, two assertions fail.
 3. All llm test namespaces under the shared JVM lock, after merging main:
-   314 tests, 1754 assertions, 0 failures.
+   322 tests, 1785 assertions, 0 failures.
 
 ## Deployment Plan
 

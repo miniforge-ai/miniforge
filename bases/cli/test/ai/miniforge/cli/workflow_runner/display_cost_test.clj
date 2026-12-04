@@ -55,3 +55,18 @@
   (testing "a fully priced run keeps the measured cost"
     (is (str/includes? (metrics-line {:tokens 3000 :cost-usd 0.0123 :duration-ms 1000})
                        "Cost: $0.0123"))))
+
+(deftest ^{:stratum 1} unreported-usage-shows-tokens-unavailable-test
+  (testing "no usage reported at all: not a measured 0"
+    (let [line (metrics-line {:tokens 0 :cost-usd 0.0 :duration-ms 15000
+                              :tokens-unavailable? true :cost-unavailable? true})]
+      (is (str/includes? line "Tokens: unavailable"))
+      (is (str/includes? line "Cost: unavailable"))
+      (is (not (str/includes? line "Tokens: 0")))))
+  (testing "part of the usage reported: a lower bound"
+    (is (str/includes? (metrics-line {:tokens 3000 :cost-usd 0.0 :duration-ms 1000
+                                      :tokens-unavailable? true :cost-unavailable? true})
+                       "Tokens: at least 3000")))
+  (testing "fully reported usage keeps the measured count"
+    (is (str/includes? (metrics-line {:tokens 3000 :cost-usd 0.0123 :duration-ms 1000})
+                       "Tokens: 3000"))))

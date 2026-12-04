@@ -841,6 +841,23 @@
                (get-in result [:phase :result :error :message]))
             "Error message should be preserved")))))
 
+(deftest ^{:stratum 2} leave-implement-marks-a-thrown-turn-usage-unknown-test
+  (testing "an implementer turn that threw records unknown usage, not a measured 0 (#2378)"
+    (with-redefs [agent/create-implementer
+                  (fn [_] (agent/create-base-agent
+                           {:role :implementer
+                            :system-prompt "test"
+                            :invoke-fn (fn [_ _] (throw (InterruptedException. "watchdog")))
+                            :validate-fn (fn [_] {:valid? true})
+                            :repair-fn (fn [output _ _] output)}))
+                  agent/curate-implement-output mock-curator-error]
+      (let [interceptor (phase/get-phase-interceptor {:phase :implement})
+            entered ((:enter interceptor) (assoc (create-base-context)
+                                                 :phase-config {:phase :implement}))
+            left ((:leave interceptor) entered)]
+        (is (= 0 (get-in left [:phase :metrics :tokens])))
+        (is (true? (get-in left [:phase :metrics :usage-unavailable?])))))))
+
 ;; Interceptor Leave Tests
 (deftest ^{:stratum 2} leave-implement-records-metrics-test
   (testing "leave-implement records duration and token metrics"

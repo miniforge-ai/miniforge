@@ -128,16 +128,22 @@
                    :usage-ledger ledger
                    :stream-exec-fn (fn [_cmd on-line _opts]
                                      (on-line result-line)
-                                     {:out result-line :err "" :exit 0})})]
-      (with-redefs [llm-client/complete-impl
-                    (fn [_ _] {:success true :content "retried" :tokens 10 :cost-usd 0.01
-                               :usage {:input-tokens 7 :output-tokens 3}})]
-        (llm/complete-stream client {:prompt "one"} (fn [_] nil)))
-      (let [totals (llm/usage-totals ledger)]
-        (is (= 2 (:calls totals)))
+                                     {:out result-line :err "" :exit 0})})
+          resp (with-redefs [llm-client/complete-impl
+                             (fn [_ _] {:success true :content "retried" :tokens 10
+                                        :cost-usd 0.01
+                                        :usage {:input-tokens 7 :output-tokens 3}})]
+                 (llm/complete-stream client {:prompt "one"} (fn [_] nil)))
+          totals (llm/usage-totals ledger)]
+      (is (= 2 (:calls totals)))
+      (testing "the first invocation's cost is counted once"
         (is (< (Math/abs (- 0.03 (:cost-usd totals))) 1e-9))
-        (is (true? (:tokens-unavailable? totals)))
-        (is (not (contains? totals :cost-unavailable?)))))))
+        (is (= 10 (:tokens totals))))
+      (is (true? (:tokens-unavailable? totals)))
+      (is (not (contains? totals :cost-unavailable?)))
+      (testing "the response carries both costs and no ledger mark"
+        (is (< (Math/abs (- 0.03 (:cost-usd resp))) 1e-9))
+        (is (not (contains? resp :usage-ledger/recorded?)))))))
 
 (deftest ^{:stratum 0} the-ledger-counts-the-cli-call-not-the-prompt-file-test
   (let [result-line (json/generate-string {:type "result" :result "done" :total_cost_usd 0.42
