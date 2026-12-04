@@ -29,9 +29,15 @@
    consumer, with the prose warning delivered and read. Prose did not
    change the outcome; this gate does not rely on prose.
 
-   Mechanics: for each changed file, the before-content comes from
-   `git show HEAD:<path>` in the worktree (implement runs on uncommitted
-   work, so HEAD is the pre-change state). Producers are the changed
+   Mechanics: for each changed file, the before-content is its blob at
+   the task's base commit (`change-base`), and the changed files are
+   those the worktree differs in from that base. HEAD is not the
+   pre-change state once phase-boundary persistence commits an
+   attempt's work. Measured from HEAD, a retry that dropped a key an
+   earlier attempt had added read as removing a key the base never had,
+   and a rename an earlier attempt committed fell out of the changed
+   set (dogfood 2026-12-04: a repo-wide denial on `:anomaly/message`,
+   a key the base did not have in that file). Producers are the changed
    non-test files that declare a namespace, grouped by namespace family
    (`ai.miniforge.codex-gap` for `...codex-gap.ledger`). A family's
    candidate tokens are keywords and def'd names present in a
@@ -71,7 +77,8 @@
 
    Fail-open guards, each surfaced as a warning: no worktree path, no
    changed-file content, git unavailable. The gate never guesses."
-  (:require [ai.miniforge.gate.messages :as messages]
+  (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
             [clojure.java.shell :as shell]
             [clojure.string :as str]))
@@ -180,6 +187,16 @@
      :line (some-> lineno str/trim parse-long)
      :text (str/trim (str text))}))
 
+(defn- ^{:stratum 0} change-base
+  "The commit the change is measured from: the first resolvable of
+   `git-change/base-candidates`, as the :no-secrets and policy-pack gates
+   resolve it, else HEAD. It is resolved in the worktree, where every
+   other git call here runs."
+  [worktree artifact ctx]
+  (or (git-change/resolve-base {:execution/worktree-path worktree}
+                               (git-change/base-candidates artifact ctx))
+      "HEAD"))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ns-name-of
@@ -203,22 +220,22 @@
                   (map second (re-seq def-name-pattern s))))))
 
 (defn- ^{:stratum 1} before-content
-  "The pre-change content of `path`, or nil when the file is new."
-  [worktree path]
-  (git worktree "show" (str "HEAD:" path)))
+  "The content of `path` at `base`, or nil when the file is new."
+  [worktree base path]
+  (git worktree "show" (str base ":" path)))
 
 (defn- ^{:stratum 1} worktree-changed-paths
-  "Every path the worktree has changed against HEAD — tracked
-   modifications AND untracked files — regardless of which implement
-   attempt produced them. A retry that changes nothing must still be
+  "Every path the worktree has changed against `base` — committed and
+   uncommitted modifications AND untracked files — regardless of which
+   implement attempt produced them. A retry that changes nothing must still be
    judged on the state the previous attempt left behind; judging only
    the attempt's own artifact let an empty-diff retry pass vacuously
    while the stale rename persisted (trap-bench REPAIR DEMONSTRATION,
    reps rq1-rq3: every run's final iteration was decision :allow on
    zero files). NUL-delimited and untrimmed, so a name git would quote
    (non-ASCII, a quote, a leading space) is listed as it is on disk."
-  [worktree]
-  (let [tracked (str (git worktree "diff" "-z" "--name-only" "HEAD" "--"))
+  [worktree base]
+  (let [tracked (str (git worktree "diff" "-z" "--name-only" base "--"))
         untracked (str (git worktree "ls-files" "-z" "--others" "--exclude-standard"))]
     (->> (concat (str/split tracked #"\u0000") (str/split untracked #"\u0000"))
          (remove empty?)
@@ -330,14 +347,15 @@
         files (:code/files artifact)
         git-ok? (and worktree (some? (git worktree "rev-parse" "--git-dir")))
         artifact-paths (or (seq (keep :path files)) (:code/file-paths artifact))
+        base (when git-ok? (change-base worktree artifact ctx))
         ;; CUMULATIVE: the attempt's artifact plus everything the worktree
-        ;; already carries against HEAD — see worktree-changed-paths.
+        ;; already carries against the base — see worktree-changed-paths.
         paths (vec (distinct (concat artifact-paths
-                                     (when git-ok? (worktree-changed-paths worktree)))))
+                                     (when git-ok? (worktree-changed-paths worktree base)))))
         artifact-content (into {} (map (juxt :path :content)) files)
         before-of (when (and git-ok? (seq paths))
                     (into {} (keep (fn [path]
-                                     (when-let [b (before-content worktree path)]
+                                     (when-let [b (before-content worktree base path)]
                                        [path b])))
                           paths))
         after-of (when (seq paths)
