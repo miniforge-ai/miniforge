@@ -87,12 +87,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} settled!
-  "Adopt the ready environment the reservation made, delete what the key
-   left behind, or release the reservation when nothing of the key exists.
-   Receipts name the adopted or deleted environment when there is one."
-  [c acting request stale target seen]
-  (let [adopted (when-not (anomaly/anomaly? seen) (adoptable stale target seen))
+(defn ^{:stratum 1} settled!
+  "Settle `stale`, an entry a replayed acquire would reconcile, from what
+   the provider holds for it: adopt the ready environment the reservation
+   made, delete what the key left behind, or release the reservation when
+   nothing of the key exists. Receipts name `acting`, `request`'s run and
+   task, and the adopted or deleted environment when there is one. Returns
+   the settle's ledger change, or the provider's or the ledger's anomaly."
+  [c acting request stale]
+  (let [target (controller/target stale)
+        seen (protocol/observe (support/provider c) target)
+        adopted (when-not (anomaly/anomaly? seen) (adoptable stale target seen))
         leftover (when-not (or (anomaly/anomaly? seen) adopted) (doomed stale target seen))
         subject (support/subject-of acting request (or adopted leftover))]
     (cond
@@ -108,8 +113,5 @@
    `request` again under `grant-id`: the fresh decision, or the provider's
    or the ledger's anomaly when either could not answer."
   [c acting request grant-id decision]
-  (let [stale (:decision/entry decision)
-        target (controller/target stale)
-        seen (protocol/observe (support/provider c) target)]
-    (anomaly/let-ok [_ (settled! c acting request stale target seen)]
-      (controller/claim! c request grant-id))))
+  (anomaly/let-ok [_ (settled! c acting request (:decision/entry decision))]
+    (controller/claim! c request grant-id)))
