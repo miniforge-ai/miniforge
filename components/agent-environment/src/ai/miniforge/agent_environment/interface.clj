@@ -64,7 +64,13 @@
    carries this controller's claim for `:claim-ttl-ms` (default 15 minutes);
    provisioning starts only while that claim is held, and past it an acquire
    of the same request reconciles the reservation with what the provider
-   holds before submitting anything new."
+   holds before submitting anything new. `:current-grant` is the trusted
+   grant authority: `(current-grant grant-id)` returns that grant as it
+   stands now, revocation included, nil when absent, or an anomaly. The
+   controller is the layer that checks authority: every call after acquire
+   must come from the principal that acquired the environment, and exec,
+   copy and export also need the acquire's grant to still authorize it
+   when they run. Providers check no authority of their own."
   [opts]
   (or (v/check v/ControllerOptions opts) (controller/create opts)))
 
@@ -92,40 +98,48 @@
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/readiness c acting lease)))
 
 (defn ^{:stratum 0} exec!
-  "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`."
+  "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`.
+   Refused, with no provider call, unless `acting` is the principal that
+   acquired it and the grant that authorized the acquire still does now."
   [c acting lease command]
   (or (v/check v/Acting acting schema/Lease lease schema/Command command)
       (lifecycle/exec! c acting lease command)))
 
 (defn ^{:stratum 0} write-file!
-  "Write UTF-8 `text` at absolute `path` inside the leased environment."
+  "Write UTF-8 `text` at absolute `path` inside the leased environment,
+   under the same principal and live-grant checks as `exec!`."
   [c acting lease path text]
   (or (v/check v/Acting acting schema/Lease lease schema/AbsolutePath path :string text)
       (lifecycle/write-file! c acting lease path text)))
 
 (defn ^{:stratum 0} read-file
-  "The UTF-8 text at `path` inside the leased environment, or an anomaly."
+  "The UTF-8 text at `path` inside the leased environment, or an anomaly;
+   under the same principal and live-grant checks as `exec!`."
   [c acting lease path]
   (or (v/check v/Acting acting schema/Lease lease schema/AbsolutePath path)
       (lifecycle/read-file c acting lease path)))
 
 (defn ^{:stratum 0} persist-artifacts!
   "Copy each path out of the environment to the controller's artifact store;
-   returns the store's references in path order, or the first anomaly."
+   returns the store's references in path order, or the first anomaly.
+   Under the same principal and live-grant checks as `exec!`."
   [c acting lease paths]
   (or (v/check v/Acting acting schema/Lease lease [:vector schema/AbsolutePath] paths)
       (lifecycle/persist-artifacts! c acting lease paths)))
 
 (defn ^{:stratum 0} cancel!
   "Stop admitting new work and ask the provider to stop running work.
-   Returns `{:call/outcome o}`: what the provider confirmed."
+   Returns `{:call/outcome o}`: what the provider confirmed. Only the
+   principal that acquired the environment may cancel; no live grant is
+   needed, so work can be stopped after its grant is revoked."
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/cancel! c acting lease)))
 
 (defn ^{:stratum 0} release!
   "Deprovision the environment. `{:call/outcome :outcome/applied}` only when
    the provider confirmed every delete; otherwise the ledger keeps it as
-   cleanup-uncertain and a later release retries."
+   cleanup-uncertain and a later release retries. Only the principal that
+   acquired it may release; no live grant is needed, as with `cancel!`."
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/release! c acting lease)))
 
