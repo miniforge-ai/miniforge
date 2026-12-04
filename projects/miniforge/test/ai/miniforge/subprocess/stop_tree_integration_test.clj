@@ -37,6 +37,36 @@
    ignore; it prints once the child exists, so the test never polls."
   "trap '' TERM; sleep 60 & echo started; wait")
 
+(def ^{:stratum 0} obedient-parent
+  "A shell that dies on SIGTERM, with a child `sleep` that ignores it. The
+   child prints once its trap is set, so the polite signal cannot reach it
+   first."
+  "(trap '' TERM; echo started; exec sleep 60) & wait")
+
+(def ^{:stratum 0} non-reader
+  "A shell that ignores SIGTERM and never reads its stdin."
+  "trap '' TERM; echo started; exec sleep 60")
+
+(def ^{:stratum 0} unread-stdin-bytes
+  "Far more than a pipe buffer, so a writer blocks until the child dies."
+  (* 4 1024 1024))
+
+(def ^{:stratum 0} hang-ms
+  "Past both grace periods with room to spare: a stop still running then has hung."
+  10000)
+
+(def ^{:stratum 0} blocked-write-frame
+  "The JDK 21 frame a thread writing to a full process pipe is parked in."
+  "writeBytes")
+
+(def ^{:stratum 0} settle-ms
+  "Longest the test waits for another thread to reach the state it needs."
+  5000)
+
+(defn- ^{:stratum 0} started-thread!
+  ^Thread [f]
+  (doto (Thread. ^Runnable f) (.setDaemon true) (.start)))
+
 (defn- ^{:stratum 0} started!
   "Start `argv` and block until it prints its first line."
   ^Process [argv]
@@ -52,6 +82,21 @@
 (defn- ^{:stratum 0} kill! [handles]
   (doseq [^ProcessHandle handle handles] (.destroyForcibly handle)))
 
+(defn- ^{:stratum 0} until-true
+  "Spin until `ready?` holds, giving up after `ms`; true when it held."
+  [ms ready?]
+  (let [until (+ (System/currentTimeMillis) ms)]
+    (loop []
+      (cond
+        (ready?) true
+        (> (System/currentTimeMillis) until) false
+        :else (do (Thread/onSpinWait) (recur))))))
+
+(defn- ^{:stratum 0} in-frame?
+  "True while `thread`'s stack holds a frame of method `frame`."
+  [frame ^Thread thread]
+  (boolean (some #(= frame (.getMethodName ^StackTraceElement %)) (.getStackTrace thread))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-tree-ignoring-sigterm-is-killed
@@ -62,6 +107,18 @@
         (is (< 1 (count tree)))
         (is (true? (subprocess/stop-tree! process grace-ms)))
         (is (empty? (alive tree))))
+      (finally (kill! tree)))))
+
+(deftest ^{:stratum 1} test-a-child-outliving-its-obedient-parent-is-killed-and-awaited
+  (let [process (started! ["sh" "-c" obedient-parent])
+        tree (tree-of process)
+        stopped? (subprocess/stop-tree! process grace-ms)
+        left (alive tree)]
+    (try
+      (testing "given the parent exits on SIGTERM but its child ignores it → SIGKILL, and the child's exit is awaited"
+        (is (< 1 (count tree)))
+        (is (true? stopped?))
+        (is (empty? left)))
       (finally (kill! tree)))))
 
 (deftest ^{:stratum 1} test-a-process-obeying-sigterm-stops-within-the-grace-period
@@ -84,4 +141,49 @@
           (is (true? stopped?))
           (is (empty? (alive tree)))
           (is (true? still-interrupted?))))
+      (finally (kill! tree)))))
+
+(defn- ^{:stratum 1} blocked-writer!
+  "A thread writing `unread-stdin-bytes` to the process, returned once it is
+   parked in the write while holding the stdin stream: the process never
+   reads, so the write blocks until it dies."
+  ^Thread [^Process process]
+  (let [writer (started-thread! (fn []
+                                  (try
+                                    (with-open [out (.getOutputStream process)]
+                                      (.write out (byte-array unread-stdin-bytes)))
+                                    (catch java.io.IOException _ nil))))]
+    (until-true settle-ms #(in-frame? blocked-write-frame writer))
+    writer))
+
+(deftest ^{:stratum 1} test-an-interrupt-during-a-wait-never-shortens-it
+  (let [process (started! ["sh" "-c" non-reader])
+        tree (tree-of process)
+        outcome (promise)
+        started (System/nanoTime)
+        stopper (started-thread! #(deliver outcome {:stopped? (subprocess/stop-tree! process grace-ms)
+                                                    :interrupted? (Thread/interrupted)}))]
+    (try
+      (until-true settle-ms #(= Thread$State/TIMED_WAITING (.getState stopper)))
+      (.interrupt stopper)
+      (let [{:keys [stopped? interrupted?]} (deref outcome hang-ms {})
+            elapsed-ms (quot (- (System/nanoTime) started) 1000000)]
+        (testing "given a lone process ignoring SIGTERM, its stopper interrupted mid-wait → the full grace still runs, then SIGKILL"
+          (is (true? stopped?))
+          (is (empty? (alive tree)))
+          (is (<= grace-ms elapsed-ms))
+          (is (true? interrupted?))))
+      (finally (kill! tree)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-blocked-stdin-writer-never-holds-up-the-kill
+  (let [process (started! ["sh" "-c" non-reader])
+        tree (tree-of process)
+        writer (blocked-writer! process)]
+    (try
+      (testing "given a writer parked on a child that ignores SIGTERM and never reads → SIGKILL still sent"
+        (is (in-frame? blocked-write-frame writer))
+        (is (true? (deref (future (subprocess/stop-tree! process grace-ms)) hang-ms ::hung)))
+        (is (empty? (alive tree))))
       (finally (kill! tree)))))
