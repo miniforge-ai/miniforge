@@ -53,7 +53,6 @@
   (into {} (map (juxt :ledger/key :ledger/entry)) (store/entries s)))
 
 (defn- ^{:stratum 0} rewritten!
-  "Replace the export in `file` with `(f export)`."
   [file f]
   (disk/write-document! (io/file file) (f (disk/read-document (io/file file)))))
 
@@ -64,6 +63,11 @@
 (def ^{:stratum 0} bare-key
   "A key no request names: only the store under test ever sees it."
   [:tenant :run :task])
+
+(defn- ^{:stratum 0} keyed-entry
+  "An entry whose request names key `k`, so a controller reads it there."
+  [[tenant run task]]
+  {:entry/request {:environment/tenant-id tenant :environment/run-id run :environment/task-id task}})
 
 (def ^{:stratum 0} lost-acks
   "Writes that land but report the store unavailable, as a record renamed
@@ -92,7 +96,6 @@
       (entries [_] (store/entries inner)))))
 
 (defn- ^{:stratum 0} marked
-  "The export with `marks` added to its first record's entry."
   [marks doc]
   (assoc-in doc [:ledger-export/records 0 :ledger/entry :entry/marks] marks))
 
@@ -138,8 +141,22 @@
     (assoc (fx/world (faults/counting (env/fake-provider) calls (atom {})) :isolation/shared-kernel (env/file-ledger (temp-dir)))
            :calls calls)))
 
+(defn- ^{:stratum 1} holding
+  "A memory ledger holding an entry under each key in `ks`, written in order."
+  [ks]
+  (let [s (env/memory-ledger)]
+    (doseq [k ks] (store/write-entry! s k nil (keyed-entry k)))
+    s))
+
+(def ^{:stratum 1} unexportable-entries
+  "Each entry export refuses, with the detail it refuses it under: one
+   restore would refuse as misplaced, one with no canonical form, and one
+   that would not read back as written."
+  [[{:entry/state :state/released} :ledger/misplaced-entry]
+   [(assoc (keyed-entry bare-key) :entry/marks one-moment-twice) :ledger/no-canonical-form]
+   [(assoc (keyed-entry bare-key) :entry/requested-at (java.sql.Timestamp. 0)) :ledger/round-trip-mismatch]])
+
 (defn- ^{:stratum 1} untrusted-exports
-  "Each refusal detail with an edit of a one-record export that earns it."
   [w]
   (let [tenant-b (:acting/tenant-id (:b w))]
     [[:ledger-export/digest-mismatch state-changed]
@@ -220,28 +237,10 @@
           (is (= [k] (get-in result [:anomaly/data :ledger/keys]))))
         (is (= {k held} (by-key target)))))))
 
-(deftest ^{:stratum 2} test-an-entry-that-would-not-read-back-is-not-exported
-  (let [s (env/memory-ledger)
-        file (export-path)]
-    (store/write-entry! s bare-key nil {:entry/requested-at (java.sql.Timestamp. 0)})
-    (let [result (env/export-ledger! s file)]
-      (is (= [:anomalies.agent-environment/ledger-unavailable :ledger/round-trip-mismatch]
-             [(reason result) (get-in result [:anomaly/data :ledger/detail])])))
-    (is (not (.exists (io/file file))))))
-
-(deftest ^{:stratum 2} test-an-entry-with-no-canonical-form-is-not-exported
-  (let [s (env/memory-ledger)
-        file (export-path)]
-    (store/write-entry! s bare-key nil {:entry/marks one-moment-twice})
-    (let [result (env/export-ledger! s file)]
-      (is (= [:anomalies.agent-environment/ledger-unavailable :ledger/no-canonical-form]
-             [(reason result) (get-in result [:anomaly/data :ledger/detail])])))
-    (is (not (.exists (io/file file))))))
-
 (deftest ^{:stratum 2} test-a-date-that-refuses-an-instant-exports-as-a-plain-date
   (doseq [at [(java.sql.Time. 0) instantless-date]]
     (let [s (env/memory-ledger)]
-      (store/write-entry! s bare-key nil {:entry/requested-at at})
+      (store/write-entry! s bare-key nil (assoc (keyed-entry bare-key) :entry/requested-at at))
       (is (= 1 (:ledger-export/count (env/export-ledger! s (export-path))))))))
 
 (deftest ^{:stratum 2} test-a-restore-reports-only-what-the-store-acknowledged
@@ -259,6 +258,22 @@
     (testing "given the store acknowledging again → the entry is written once more and reported"
       (is (= {:ledger-restore/written [] :ledger-restore/unchanged [k]} (env/restore-ledger! target file)))
       (is (= (inc lost-acks) (:ledger/revision (store/read-entry inner k)))))))
+
+(deftest ^{:stratum 2} test-an-entry-restore-could-not-take-is-not-exported
+  (doseq [[entry expected] unexportable-entries]
+    (let [s (env/memory-ledger)
+          file (export-path)]
+      (store/write-entry! s bare-key nil entry)
+      (let [result (env/export-ledger! s file)]
+        (is (= [:anomalies.agent-environment/ledger-unavailable expected]
+               [(reason result) (get-in result [:anomaly/data :ledger/detail])])))
+      (is (not (.exists (io/file file)))))))
+
+(deftest ^{:stratum 2} test-keys-whose-ids-print-alike-export-in-one-order
+  (let [ids [(random-uuid) (random-uuid) (random-uuid)]
+        ks [ids (mapv str ids)]]
+    (is (= (:ledger-export/digest (env/export-ledger! (holding ks) (export-path)))
+           (:ledger-export/digest (env/export-ledger! (holding (reverse ks)) (export-path)))))))
 
 (deftest ^{:stratum 2} test-a-key-without-an-entry-is-not-exported
   (let [s (env/memory-ledger)

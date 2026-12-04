@@ -59,27 +59,24 @@
   (select-keys record [:ledger/key :ledger/entry]))
 
 (defn- ^{:stratum 0} key-order
-  "Records sort by a hash of their key's ids as strings, as namespace names
-   are derived, so one ledger exports the same bytes whatever order its
-   store lists them in."
-  [record]
-  (printing/plain-content-hash (mapv str (:ledger/key record))))
+  "Records sort by a hash of their key's ids as strings, then by the printed
+   key, which keeps their types: a UUID and its string tie on the first. So
+   one ledger exports the same bytes whatever order its store lists them in."
+  [{k :ledger/key}]
+  [(printing/plain-content-hash (mapv str k)) (printing/plain-pr-str k)])
 
 (defn- ^{:stratum 0} plain-date
-  "A `Date` subclass as the equal `java.util.Date` of the same millisecond,
-   since `java.sql.Date` and `java.sql.Time` refuse the `toInstant` the
-   digest needs. A `java.sql.Timestamp` is kept: a plain Date would drop its
-   nanoseconds, and the lossless write check refuses it instead."
+  "A `Date` subclass as the equal `java.util.Date`: `java.sql.Date` refuses
+   the `toInstant` the digest needs. A `java.sql.Timestamp` is kept, as a
+   plain Date drops its nanoseconds; the lossless write check refuses it."
   [x]
   (if (and (instance? Date x) (not= Date (class x)) (not (instance? java.sql.Timestamp x)))
     (Date. (.getTime ^Date x))
     x))
 
 (defn- ^{:stratum 0} digest-of
-  "The content hash of `records`, or nil when they have no canonical form:
-   one set or map holding a Date and an Instant for the same moment, which
-   the hash refuses by throwing rather than collapse them. The ledger's
-   catch site for that refusal, so it reaches callers as data."
+  "The content hash of `records`, or nil where the hash throws for a set or
+   map holding a Date and an Instant for one moment: the catch site for it."
   [records]
   (try
     (printing/plain-content-hash records)
@@ -143,17 +140,18 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} document
-  "The export of the records a store listed, or a ledger anomaly when they
-   have no canonical form to digest."
   [listed]
   (let [records (->> listed (filter :ledger/entry) (map exported) (map (partial walk/postwalk plain-date)) (sort-by key-order) vec)
+        misplaced (first (filter misplaced? records))
         digest (digest-of records)
         doc {:ledger-export/format export-format
              :ledger-export/records records
              :ledger-export/digest digest}]
-    (if digest
-      doc
-      (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable {:ledger/detail :ledger/no-canonical-form}))))
+    (cond
+      misplaced (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
+                                        {:ledger/key (:ledger/key misplaced) :ledger/detail :ledger/misplaced-entry})
+      (nil? digest) (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable {:ledger/detail :ledger/no-canonical-form})
+      :else doc)))
 
 (defn- ^{:stratum 1} read-export
   [file]
@@ -183,7 +181,6 @@
       (not= (count records) distinct-keys) (invalid :ledger-export/duplicate-key {}))))
 
 (defn- ^{:stratum 1} plan-for
-  "Every record's restore action, grouped by action, or the first store anomaly."
   [s records]
   (let [plan (mapv (partial planned s) records)]
     (or (first (filter anomaly/anomaly? plan)) (group-by :restore/action plan))))
