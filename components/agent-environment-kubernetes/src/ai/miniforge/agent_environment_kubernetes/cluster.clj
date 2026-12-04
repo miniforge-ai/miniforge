@@ -53,6 +53,14 @@
   [run namespace pod argv stdin]
   (run (into ["exec" "-i" "-n" namespace pod "-c" manifests/container-name "--"] argv) stdin))
 
+(def ^{:stratum 0} unseen-endings
+  "Boundary failures after kubectl started whose end it did not see: the
+   deadline passed, the caller was interrupted, or the output limit stopped
+   it. The command it sent into the pod may still run."
+  #{:anomalies.agent-environment-kubernetes/kubectl-timeout
+    :anomalies.agent-environment-kubernetes/kubectl-interrupted
+    :anomalies.agent-environment-kubernetes/output-limit-exceeded})
+
 (defn ^{:stratum 0} create!
   "Create one manifest; kubectl's result, whose output is the created object."
   [run manifest]
@@ -82,6 +90,16 @@
    :namespace/isolation (get-in metadata [:labels :miniforge.ai/isolation])})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} marked-if-unseen
+  "A dispatched call's runner `result`, with `:call/may-still-run? true` in
+   its anomaly data when kubectl started but did not see the call end, so
+   the controller keeps the call in flight. Pass only a call sent into the
+   pod: a read made before dispatch can end the same way with nothing run."
+  [result]
+  (if (contains? unseen-endings (anomaly/subtype result))
+    (assoc-in result [:anomaly/data :call/may-still-run?] true)
+    result))
 
 (defn ^{:stratum 1} refused?
   "The API server answered and refused. A timeout, a lost answer or an

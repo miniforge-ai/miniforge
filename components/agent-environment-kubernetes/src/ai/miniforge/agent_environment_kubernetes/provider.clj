@@ -52,7 +52,7 @@
 
 (defn- ^{:stratum 0} exec-result [result]
   (if (anomaly/anomaly? result)
-    result
+    (cluster/marked-if-unseen result)
     {:exec/exit (:kubectl/exit result) :exec/stdout (:kubectl/out result) :exec/stderr (:kubectl/err result)}))
 
 (defn- ^{:stratum 0} runner-for

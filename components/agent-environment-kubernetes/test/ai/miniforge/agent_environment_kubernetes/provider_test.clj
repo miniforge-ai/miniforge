@@ -41,6 +41,19 @@
    [["get" "namespace"] (fx/namespace-read fx/uid)]
    [["create"] (fx/namespace-read fx/uid)]])
 
+(def ^{:stratum 0} unseen-failures
+  "What the kubectl boundary returns when a call it started ends without
+   kubectl seeing the command finish."
+  [(anomaly/sub-anomaly :timeout :anomalies.agent-environment-kubernetes/kubectl-timeout "deadline" {})
+   (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-interrupted "interrupted" {})
+   (anomaly/sub-anomaly :exhausted :anomalies.agent-environment-kubernetes/output-limit-exceeded "overflow" {})])
+
+(def ^{:stratum 0} never-started
+  "What the boundary returns when kubectl could not be started at all."
+  (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-unavailable "no kubectl" {}))
+
+(defn- ^{:stratum 0} marked? [result] (true? (get-in result [:anomaly/data :call/may-still-run?])))
+
 (defn- ^{:stratum 0} provider
   [calls answers]
   (kubernetes/create-provider (fx/settings) (fx/provider-runner calls answers)))
@@ -60,6 +73,13 @@
          (anomaly/subtype (kubernetes/create-provider (kubernetes/default-settings))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} file-calls
+  "Exec, write and read through `p` on the fixture target."
+  [p]
+  [(protocol/exec! p fx/target probe-command)
+   (protocol/write-file! p fx/target "/work/out.txt" "text")
+   (protocol/read-file p fx/target "/work/out.txt")])
 
 (defn- ^{:stratum 1} pod-create-answered
   "A provider over `answers` whose pod create answers `answer` instead."
@@ -197,3 +217,25 @@
 (deftest ^{:stratum 2} test-a-lost-pod-create-is-uncertain-not-failed
   (let [result (protocol/provision! (pod-create-answered healthy lost) fx/target fx/request)]
     (is (= [:outcome/applied :outcome/uncertain] (outcomes (:provision/steps result))))))
+
+(deftest ^{:stratum 2} test-a-call-whose-end-kubectl-did-not-see-may-still-run
+  (testing "given the dispatched call timing out, interrupted or overflowing → each failure marked"
+    (doseq [failure unseen-failures
+            result (file-calls (provider (atom []) (into [[["exec"] failure]] healthy)))]
+      (is (marked? result) (anomaly/subtype failure))))
+  (testing "given kubectl never starting for the call → not marked"
+    (doseq [result (file-calls (provider (atom []) (into [[["exec"] never-started]] healthy)))]
+      (is (anomaly/anomaly? result))
+      (is (not (marked? result))))))
+
+(deftest ^{:stratum 2} test-a-failure-before-dispatch-is-never-marked
+  (testing "given the namespace check timing out before the call → not marked, and nothing sent into the pod"
+    (let [calls (atom [])]
+      (doseq [result (file-calls (provider calls (into [[["get" "namespace"] (first unseen-failures)]] healthy)))]
+        (is (anomaly/anomaly? result))
+        (is (not (marked? result))))
+      (is (not (contains? (verbs calls) "exec")))))
+  (testing "given a refused path or a command that exited nonzero → not marked"
+    (is (not (marked? (protocol/read-file (provider (atom []) healthy) fx/target "/etc/passwd"))))
+    (is (not (marked? (protocol/read-file (provider (atom []) (into [[["exec"] (fx/result 1 "")]] healthy))
+                                          fx/target "/work/out.txt"))))))
