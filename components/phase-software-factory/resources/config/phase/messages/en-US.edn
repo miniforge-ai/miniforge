@@ -27,6 +27,9 @@
   :review/backend-timeout
   "Reviewer LLM hit its adaptive timeout (stream-idle, stagnation, hard-limit, or generic) with no verdict produced — the call errored before any review artifact could be parsed. Routed to the :review/backend-timeout terminal verdict instead of synthesizing a false :rejected from the timeout text. Operator should retry from the last persisted checkpoint once provider is responsive."
 
+  :review/reviewer-failed
+  "Reviewer agent returned an error and no review decision, so the change was never reviewed. Routed to the :review/reviewer-failed verdict instead of redirecting to implement, which cannot fix a reviewer that did not run."
+
   ;; Verify phase
   :verify/no-environment      "Verify phase has no execution environment"
   :verify/no-environment-hint "Workflow runner must acquire an execution environment before verify phase"
