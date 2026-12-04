@@ -124,7 +124,7 @@
       (is (not (contains? (verbs calls) "exec")))))
   (testing "given a target with no UID, even with the name absent → refused"
     (let [calls (atom [])
-          absent (provider calls (into [[["get" "namespace"] fx/not-found]] healthy))]
+          absent (provider calls (into [[["get" "namespace"] fx/absent-read]] healthy))]
       (is (= :anomalies.agent-environment-kubernetes/target-missing
              (anomaly/subtype (protocol/exec! absent (assoc fx/target :target/uid nil) probe-command))))
       (is (not (contains? (verbs calls) "exec"))))))
@@ -132,7 +132,7 @@
 (deftest ^{:stratum 1} test-release-deletes-only-under-the-target-uid
   (let [deprovisioned #(outcomes (:deprovision/steps (protocol/deprovision! (provider %1 (into %2 healthy)) %3)))]
     (testing "given the namespace then absent → applied"
-      (is (= [:outcome/applied] (deprovisioned (atom []) [[["get" "namespace"] fx/not-found]] fx/target))))
+      (is (= [:outcome/applied] (deprovisioned (atom []) [[["get" "namespace"] fx/absent-read]] fx/target))))
     (testing "given it lingering after the wait → uncertain; a refused delete → failed"
       (is (= [:outcome/uncertain] (deprovisioned (atom []) [] fx/target)))
       (is (= [:outcome/failed] (deprovisioned (atom []) [[["delete"] (fx/refusal "Forbidden")]] fx/target))))
@@ -152,7 +152,7 @@
              (outcomes (:provision/steps (protocol/provision! (pod-create-answered healthy (fx/refusal "Forbidden")) fx/target fx/request))))))
     (testing "given a refused or vanished namespace create → failed; a lost answer with it present → uncertain"
       (is (= [:outcome/failed] (steps [[["create"] (fx/refusal "AlreadyExists")]])))
-      (is (= [:outcome/failed] (steps [[["create"] lost] [["get" "namespace"] fx/not-found]])))
+      (is (= [:outcome/failed] (steps [[["create"] lost] [["get" "namespace"] fx/absent-read]])))
       (is (= [:outcome/uncertain] (steps [[["create"] lost]])))
       (is (= [:outcome/uncertain] (steps [[["create"] lost] [["get" "namespace"] fx/unreachable]]))))))
 
