@@ -233,6 +233,13 @@
         (spit config-file "[1,2]")
         (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
         (is (= "{not json" (slurp backup-file))))
+      (testing "a blank mcp.json holds nothing to keep and is not backed up"
+        (.delete backup-file)
+        (spit config-file " \n")
+        (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
+        (is (not (.exists backup-file)))
+        (is (= "mf" (get-in (json/parse-string (slurp config-file))
+                            ["mcpServers" "artifact" "command"]))))
       (testing "a valid mcp.json is merged and not backed up"
         (.delete backup-file)
         (spit config-file (json/generate-string {"mcpServers" {"other" {"command" "x"}}}))
