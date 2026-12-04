@@ -17,10 +17,12 @@
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.interface
   "Bounded capture of a child process's stdout and stderr, so no stream a
-   child writes can grow the JVM heap without limit."
+   child writes can grow the JVM heap without limit, and stopping a child
+   with every process it started."
   (:require
    [ai.miniforge.subprocess.capture :as capture]
-   [ai.miniforge.subprocess.config :as config]))
+   [ai.miniforge.subprocess.config :as config]
+   [ai.miniforge.subprocess.termination :as termination]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -88,6 +90,17 @@
    future cancelled after. A no-op on a finished drain."
   [handle]
   (capture/cancel-drain! handle))
+
+(defn ^{:stratum 0} stop-tree!
+  "Stop `process` and every process it started. Its descendants are listed
+   first, while it lives. Each live one, leaf first, then the process, gets
+   SIGTERM; after up to `grace-ms` for all of them to exit, every survivor
+   gets SIGKILL and all get up to `grace-ms` more. Returns true when the
+   process and the listed descendants are no longer alive. An interrupt on
+   the calling thread never shortens a wait; it is kept and set again on
+   return."
+  [process grace-ms]
+  (termination/stop-tree! process grace-ms))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
