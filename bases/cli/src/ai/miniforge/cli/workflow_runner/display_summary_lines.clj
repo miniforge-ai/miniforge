@@ -28,14 +28,18 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} phase-outcome-symbol
-  "Return a display symbol for a phase outcome keyword."
+  "Return a display symbol for a phase outcome keyword. Only a completed
+   phase shows ✓. A phase the run left unfinished (`:retrying` when a
+   cancel stopped it between attempts, or any status this table does not
+   know) shows …, never ✓."
   [outcome]
   (case outcome
-    :failure "✗"
-    :failed  "✗"
-    :error   "✗"
-    :skipped "○"
-    "✓"))
+    :completed "✓"
+    :failure   "✗"
+    :failed    "✗"
+    :error     "✗"
+    :skipped   "○"
+    "…"))
 
 (defn ^{:stratum 0} failed-task-lines
   [result]
