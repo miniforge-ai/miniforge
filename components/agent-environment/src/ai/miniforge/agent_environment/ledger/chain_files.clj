@@ -58,6 +58,10 @@
     (catch IllegalArgumentException _ nil)
     (catch DateTimeException _ nil)))
 
+(defn- ^{:stratum 0} directory? [^File file] (.isDirectory file))
+
+(defn- ^{:stratum 0} lock-file? [^File file] (and (.isFile file) (.endsWith (.getName file) disk/lock-suffix)))
+
 (defn- ^{:stratum 0} unreadable
   "The refusal for `file`, under or naming `k`'s chain, for the reason `detail` names."
   [k detail ^File file]
@@ -111,9 +115,13 @@
        :chain/records (map (partial read-at dir k) (range (inc after) (inc (or (peek revisions) 0))))})))
 
 (defn ^{:stratum 2} chain-keys
-  "The key of every chain under `dir`, or the refusal when `dir` cannot
-   be listed or a chain's first record cannot be read or is misplaced."
+  "The key of every chain under `dir`, or the refusal when `dir` cannot be
+   listed, holds anything but chain directories and lock files (a chain
+   that cannot be reached is never skipped), or a chain's first record
+   cannot be read or is misplaced."
   [dir]
-  (anomaly/let-ok [dirs (disk/subdirectories (io/file dir))]
-    (let [ks (mapv chain-key dirs)]
-      (or (first (filter anomaly/anomaly? ks)) (filterv some? ks)))))
+  (anomaly/let-ok [entries (disk/directory-entries (io/file dir))]
+    (if-let [other (first (remove (some-fn directory? lock-file?) entries))]
+      (unreadable nil :history/stray-file other)
+      (let [ks (mapv chain-key (filter directory? entries))]
+        (or (first (filter anomaly/anomaly? ks)) (filterv some? ks))))))

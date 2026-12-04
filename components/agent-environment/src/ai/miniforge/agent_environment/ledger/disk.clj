@@ -128,8 +128,6 @@
   (Files/createLink (.toPath target) (.toPath tmp))
   target)
 
-(defn- ^{:stratum 0} directory? [^File file] (.isDirectory file))
-
 (defn ^{:stratum 0} bytes-digest
   "The SHA-256 of `bytes`, as 64 lowercase hex digits: every byte counts,
    so no two different encodings share one."
@@ -259,11 +257,11 @@
          (written-via-temp! (.getParentFile target) target bytes (bytes-digest bytes) link-into-place!)
          (unavailable :encode target :ledger/round-trip-mismatch)))))
 
-(defn ^{:stratum 2} subdirectories
-  "Every directory directly under `dir`; none when `dir` does not exist,
-   and the store's anomaly when it cannot be listed."
+(defn ^{:stratum 2} directory-entries
+  "Every entry directly under `dir`; none when `dir` does not exist, and
+   the store's anomaly when it cannot be listed."
   [^File dir]
-  (with-io-failure :list dir #(filterv directory? (directory-files dir))))
+  (with-io-failure :list dir #(directory-files dir)))
 
 (defn ^{:stratum 2} read-document
   "The one EDN value `file` holds, or the anomaly when it is missing,

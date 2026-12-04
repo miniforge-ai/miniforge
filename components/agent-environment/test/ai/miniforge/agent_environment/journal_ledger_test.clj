@@ -335,6 +335,12 @@
     (spit (io/file (chain-dir dir k) "notes.edn") "{}")
     (is (= :history/stray-file (:ledger/detail (:anomaly/data (store/read-entry (env/journal-ledger dir) k)))))))
 
+(deftest ^{:stratum 2} test-a-store-directory-entry-that-is-not-a-chain-is-refused-not-skipped
+  (doseq [make! [#(spit (io/file % "notes") "") #(Files/createSymbolicLink (.toPath (io/file % "gone")) (.toPath (io/file % "nowhere")) (into-array FileAttribute []))]]
+    (let [dir (written-chain)]
+      (make! dir)
+      (is (= :history/stray-file (:ledger/detail (:anomaly/data (store/entries (env/journal-ledger dir)))))))))
+
 (deftest ^{:stratum 2} test-a-first-record-without-a-usable-key-is-refused-not-skipped
   (testing "given a first record that is nil → refused"
     (let [dir (written-chain)]
