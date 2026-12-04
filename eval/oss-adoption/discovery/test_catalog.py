@@ -12,6 +12,7 @@ from unittest.mock import patch
 import catalog as app
 from registry import merge_catalog
 from portal import render
+from portal import implementation_history
 
 
 def sample() -> dict:
@@ -91,7 +92,7 @@ class CatalogTest(unittest.TestCase):
                             "next-intake.json": {"round": 8, "visits": {}}, "intake.json": {"query": "example"}}
                 for name, value in fixtures.items():
                     app.write_json(batch / name, value)
-            def assess(cache, output, cards, client):
+            def assess(cache, output, cards, client, implementations=None):
                 return {"commit": "b" * 40, "assessments": [{"id": cards[0]["id"], "source_commit": "b" * 40,
                         "disposition": "defer", "priority": 0}]}
             def fail_render(output, *args):
@@ -114,6 +115,39 @@ class CatalogTest(unittest.TestCase):
                 app.refresh(state, "fixture/model", "decide", key, "reopen", "test complete")
                 self.assertEqual({}, app.read(site / "products/miniforge/decisions.json", {}))
                 model.assert_not_called()
+
+    def test_outcome_projection_uses_no_model_and_keeps_generic_facts_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            catalog = merge_catalog({}, {"cards": [sample()]}, "first")
+            key = catalog["cards"][0]["key"]
+            packet = {"commit": "a" * 40, "assessments": []}
+            receipt = {"completed_at": "before", "run_url": "https://github.com/miniforge-ai/miniforge/actions"}
+            (state / "site/products/miniforge").mkdir(parents=True)
+            (state / "products/miniforge").mkdir(parents=True)
+            history = {"schema_version": 1, "attempts": [{"id": "attempt", "card_key": key,
+                       "status": "adopted", "experiment_passed": True,
+                       "pr_url": "https://github.com/miniforge-ai/miniforge/pull/42", "runtime_handle": "private"}]}
+            app.write_json(state / "site/catalog.json", catalog)
+            app.write_json(state / "site/receipt.json", receipt)
+            app.write_json(state / "site/products/miniforge/assessment.json", packet)
+            app.write_json(state / "products/miniforge/implementations.json", history)
+            with patch.object(app, "Model") as model:
+                app.refresh(state, "fixture/model", "project", "", "", "")
+                model.assert_not_called()
+            self.assertEqual(catalog, app.read(state / "site/catalog.json", {}))
+            published = app.read(state / "site/products/miniforge/implementations.json", {})
+            self.assertNotIn("runtime_handle", published["attempts"][0])
+            self.assertIn("Frozen regression comparison passed", (state / "site/index.html").read_text())
+            self.assertIn("/pull/42", (state / "site/index.html").read_text())
+            self.assertEqual(history, app.read(state / "products/miniforge/implementations.json", {}))
+
+    def test_implementation_text_is_escaped_and_links_are_restricted(self):
+        history = {"schema_version": 1, "attempts": [{"card_key": "idea", "status": "tabled",
+                   "reason": "<script>attack</script>", "run_url": "javascript:attack()"}]}
+        rendered = implementation_history(history, "idea")
+        self.assertIn("&lt;script&gt;", rendered)
+        self.assertNotIn("javascript:", rendered)
 
     def test_promotion_rolls_back_and_recovers_an_interrupted_directory_swap(self):
         with tempfile.TemporaryDirectory() as directory:

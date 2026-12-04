@@ -1,0 +1,40 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat: Operate the OSS improvement flywheel
+
+## Overview
+
+Schedule one bounded implementation lane and publish its actual outcomes into the improvement catalog.
+
+## Motivation
+
+An implementation PR is an experiment in progress. The catalog needs to show what improved the product and what was
+tabled, and use that history in its next assessment.
+
+## Changes in Detail
+
+Depends on the catalog execution adapter. Reuse the repository's GitHub App, OpenCode with the existing OpenRouter
+model, normal commit hooks, CI and current-head Copilot review. Reconcile hourly, with at most one new paid attempt per
+UTC day. Discovery and implementation share a concurrency group and the durable catalog state branch.
+
+Run frozen candidate regression tests in separate baseline and candidate jobs with no model or repository write
+credential. Bind receipts to the attempt, actual checkout commits and test-content digest. Record a table outcome when
+benefit is not demonstrated. Merge only after all implementation gates pass.
+
+Keep implementation history under the product boundary, project it into the static catalog without model calls, and
+include bounded outcome history in subsequent product assessments. Generic OSS facts stay unchanged.
+
+## Testing Plan
+
+Forty catalog contract tests pass. The regression harness ran the same two tests against two real Git revisions. The
+baseline had one assertion failure and no errors. The candidate passed both assertions with a matching test digest.
+Required repository checks and current-head review must pass before deployment.
+
+## Deployment Plan
+
+Merge the execution and operations layers, enable OSS_IMPROVEMENT_ENABLED, and run the hosted workflow. Inspect its
+implementation or table evidence and the published catalog before declaring the flywheel operational.
