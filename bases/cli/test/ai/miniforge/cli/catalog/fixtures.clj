@@ -52,7 +52,8 @@
 (defn ^{:stratum 1} record [& {:as overrides}]
   (merge {:id "00000000-0000-4000-8000-000000000001" :card_key "idea" :source_commit source-sha
           :status "pr_open" :branch "mf/idea" :base_branch "main"
-          :head_commit target-sha :target_repo "miniforge-ai/miniforge" :pr_number 9} overrides))
+          :head_commit target-sha :target_repo "miniforge-ai/miniforge" :pr_number 9
+          :factory_review_passed true :experiment_passed true :adoption_head target-sha} overrides))
 
 ;------------------------------------------------------------------------------ Layer 2
 

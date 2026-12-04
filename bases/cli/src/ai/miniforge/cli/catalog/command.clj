@@ -31,8 +31,13 @@
 (defn ^{:stratum 0} checkpoint! [root config ledger _record _candidate]
   (state/persist! root config ledger))
 
-(defn ^{:stratum 0} plan! [baseline run-url config candidate now]
-  (factory/planned-attempt config candidate baseline run-url now))
+(defn ^{:stratum 0} plan! [source run-url config candidate now]
+  (state/execute! source "git" "fetch" "origin" (:source-branch config))
+  (let [baseline (state/execute! source "git" "rev-parse" "FETCH_HEAD^{commit}")]
+    (factory/planned-attempt config candidate baseline run-url now)))
+
+(defn ^{:stratum 0} published! [root source config record]
+  (runtime/request-review! root source config (:ledger (state/snapshot root config)) record))
 
 (defn ^{:stratum 0} find-pr! [source config record]
   (if (:pr_number record)
@@ -64,13 +69,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} effects [root source config]
-  (let [baseline (state/execute! source "git" "rev-parse" "HEAD")
-        run-url (get (System/getenv) "OSS_RUN_URL" "")]
+  (let [run-url (get (System/getenv) "OSS_RUN_URL" "")]
     {:now runtime/now
-     :plan (partial plan! baseline run-url)
+     :plan (partial plan! source run-url)
      :checkpoint (partial checkpoint! root config)
      :execute (partial runtime/execute! config source)
-     :published (partial github/request-review! source config)
+     :published (partial published! root source config)
      :find-pr (partial find-pr! source config)
      :recover (partial runtime/recover! root source config)
      :advance-pr (partial runtime/advance! root source)

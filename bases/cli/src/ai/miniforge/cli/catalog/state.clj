@@ -25,7 +25,8 @@
             [clojure.string :as str]
             [malli.core :as m]
             [ai.miniforge.cli.messages :as messages]
-            [ai.miniforge.response.interface :as response]))
+            [ai.miniforge.response.interface :as response]
+            [ai.miniforge.redaction.interface :as redaction]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,6 +41,7 @@
    [:required-checks [:set :string]]
    [:max-new-attempts-per-day pos-int?]
    [:max-pr-age-hours pos-int?]
+   [:max-review-requests pos-int?] [:review-retry-hours pos-int?]
    [:allowed-path-prefixes [:vector :string]]
    [:blocked-path-prefixes [:vector :string]]
    [:merge-policy :map]])
@@ -64,6 +66,7 @@
 (defn ^{:stratum 0} execute! [directory & args]
   (let [result (apply process/sh {:dir (str directory)} args)]
     (when-not (zero? (:exit result))
+      (binding [*out* *err*] (println (redaction/redact (:err result))))
       (response/throw-anomaly! :anomalies/fault (messages/t :catalog/command-failed)
                                {:command (first args) :exit (:exit result)}))
     (str/trim (:out result))))

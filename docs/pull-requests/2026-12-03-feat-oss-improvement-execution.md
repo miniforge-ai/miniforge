@@ -17,7 +17,10 @@ Discovery needs an implementation path with durable ownership, review, and adopt
 ## Changes in Detail
 
 Depends on #2579. Checkpoint an attempt before calling the factory, preserve its run identity, and reconcile the actual
-produced pull request. Reuse OpenCode with OpenRouter, existing review repair, and governed merge machinery.
+produced pull request. Reuse OpenCode with OpenRouter, existing review repair, and governed merge machinery. Pin
+execution to the claimed baseline. Publish one normally hooked commit whose tree matches the reviewed tree, without a
+post-push amend. Preserve a head-bound adoption receipt before merging and retry review requests within a bounded
+policy.
 
 ## Testing Plan
 

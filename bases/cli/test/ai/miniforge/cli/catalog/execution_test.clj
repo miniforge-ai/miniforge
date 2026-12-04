@@ -23,6 +23,7 @@
             [ai.miniforge.cli.catalog.fixtures :as f]
             [ai.miniforge.cli.catalog.github :as github]
             [ai.miniforge.cli.catalog.state :as state]
+            [ai.miniforge.cli.catalog.runtime :as runtime]
             [ai.miniforge.pr-lifecycle.interface :as lifecycle]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -52,7 +53,8 @@
     (is (factory/allowed-path? config "components/example/src/ai/miniforge/example/core.clj"))
     (doseq [path [".github/workflows/ci.yml" "deps.edn" "standards/miniforge/agents.md"
                   "components/example/deps.edn" "bases/cli/src/ai/miniforge/cli/catalog/state.clj"
-                  "components/example/.credentials.edn"]]
+                  "components/example/.credentials.edn" "components/llm/resources/llm/client-defaults.edn"
+                  "components/agent/resources/config/agent/tool-policy.edn"]]
       (is (not (factory/allowed-path? config path))))))
 
 (deftest ^{:stratum 0} test-merge-needs-all-independent-receipts-on-the-owned-head
@@ -68,6 +70,19 @@
     (is (not (github/merge-ready? config (dissoc record :experiment_passed) pr threads)))
     (is (not (github/merge-ready? config record (assoc pr :reviews []) threads)))
     (is (not (github/merge-ready? config record (assoc pr :headRefOid f/source-sha) threads)))))
+
+(deftest ^{:stratum 0} test-workflow-source-is-pinned-to-the-claimed-baseline
+  (let [record (f/record :baseline_commit f/source-sha)
+        spec (factory/specification (state/configuration) {:card (f/card) :assessment (f/assessment)} record)]
+    (is (= f/source-sha (:spec/branch spec)))))
+
+(deftest ^{:stratum 0} test-review-retries-are-bounded-and-orphans-expire
+  (let [config (state/configuration)
+        record (f/record :review_requests 0)
+        pr (f/pull-request :state "OPEN" :reviews [])]
+    (is (runtime/review-due? config record pr))
+    (is (not (runtime/review-due? config (assoc record :review_requests (:max-review-requests config)) pr)))
+    (is (runtime/expired? config (assoc record :started_at "2020-01-01T00:00:00Z")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -32,9 +32,8 @@
   (some #(contains? #{"FAILURE" "CANCELLED" "TIMED_OUT" "ACTION_REQUIRED"} (:conclusion %))
         (:statusCheckRollup pr)))
 
-(defn ^{:stratum 0} expired? [config record]
-  (>= (.toHours (Duration/between (Instant/parse (:started_at record)) (Instant/now)))
-      (:max-pr-age-hours config)))
+(defn ^{:stratum 0} elapsed? [timestamp hours]
+  (>= (.toHours (Duration/between (Instant/parse timestamp) (Instant/now))) hours))
 
 (defn ^{:stratum 0} save! [root config ledger record]
   (state/persist! root config ledger)
@@ -46,6 +45,9 @@
                                    (str "repos/" (:target-repo config) "/actions/runs/" id) "--jq" ".status"))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} expired? [config record]
+  (elapsed? (:started_at record) (:max-pr-age-hours config)))
 
 (defn ^{:stratum 1} execute! [config source candidate record]
   (let [path (str (fs/create-temp-file {:prefix "catalog-spec-" :suffix ".edn"}))
@@ -60,16 +62,30 @@
   (let [finished (assoc record :status "tabled" :reason reason :updated_at (now))]
     (save! root config (attempt/record-attempt ledger finished) finished)))
 
+(defn ^{:stratum 1} request-review! [root source config ledger record]
+  (let [pending (-> record (update :review_requests (fnil inc 0)) (assoc :review_requested_at (now)))]
+    (save! root config (attempt/record-attempt ledger pending) pending)
+    (github/request-review! source config pending)
+    pending))
+
+(defn ^{:stratum 1} review-due? [config record pr]
+  (and (not (github/current-copilot-review? pr))
+       (< (get record :review_requests 0) (:max-review-requests config))
+       (or (nil? (:review_requested_at record))
+           (elapsed? (:review_requested_at record) (:review-retry-hours config)))))
+
 (defn ^{:stratum 1} merge-and-observe! [root source config ledger record]
-  (github/merge! source config record)
-  (let [pr (github/read-pr source config record)
-        observed (attempt/reconcile record pr (now))]
-    (save! root config (attempt/record-attempt ledger observed) observed)))
+  (let [validated (assoc record :adoption_head (:head_commit record) :adoption_checked_at (now))]
+    (save! root config (attempt/record-attempt ledger validated) validated)
+    (github/merge! source config validated)
+    (let [pr (github/read-pr source config validated)
+          observed (attempt/reconcile validated pr (now))]
+      (save! root config (attempt/record-attempt ledger observed) observed))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} recover! [root source config ledger record pr]
-  (if (previous-run-completed? source config record)
+  (if (or (expired? config record) (previous-run-completed? source config record))
     (let [recovered (cond-> record pr (assoc :pr_number (:number pr) :pr_url (:url pr))) ]
       (terminal! root source config ledger recovered pr "interrupted_without_review_receipt"))
     (assoc record :observation "previous_run_pending")))
@@ -81,5 +97,6 @@
       (failed-check? pr) (terminal! root source config ledger record pr "ci_failed")
       (and threads (not (github/no-open-threads? threads))) (terminal! root source config ledger record pr "external_review_findings")
       (expired? config record) (terminal! root source config ledger record pr "validation_timed_out")
+      (review-due? config record pr) (request-review! root source config ledger record)
       (github/merge-ready? config record pr threads) (merge-and-observe! root source config ledger record)
       :else (assoc record :observation "awaiting_validation"))))
