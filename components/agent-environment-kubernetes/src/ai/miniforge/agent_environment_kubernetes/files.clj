@@ -101,8 +101,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} written
-  "Write `text` at `path` in the target's workload container through `run`."
-  [target path text run]
+  "Write `text` at `path` in the workload container of `target`, a target
+   as its namespace sees it, through `run`."
+  [path text run target]
   (let [result (cluster/exec run (:target/namespace target) (manifests/pod-name (:target/uid target))
                              ["sh" "-c" (:write scripts) "sh" path] text)]
     (cond
@@ -111,8 +112,9 @@
       :else (failed :unavailable :anomalies.agent-environment-kubernetes/file-write-failed path result))))
 
 (defn ^{:stratum 2} read-back
-  "The text at `path` in the target's workload container, read through `run`."
-  [target path run]
+  "The text at `path` in the workload container of `target`, a target as
+   its namespace sees it, read through `run`."
+  [path run target]
   (let [result (cluster/exec run (:target/namespace target) (manifests/pod-name (:target/uid target))
                              ["sh" "-c" (:read scripts) "sh" path] nil)]
     (cond
