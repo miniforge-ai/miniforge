@@ -35,21 +35,28 @@
 
    - Every response counts as a call.
    - `:tokens` and `:cost-usd` add when they are numbers.
-   - A response marked `:usage-unavailable?` (the call ran but reported
-     no complete usage) makes the totals' tokens a lower bound
-     (`:tokens-unavailable?`), and its cost too (`:cost-unavailable?`)
-     unless the backend reported the call's cost.
+   - A response whose usage is unknown makes the totals' tokens a lower
+     bound (`:tokens-unavailable?`), and its cost too (`:cost-unavailable?`)
+     unless the backend reported the call's cost. Usage is unknown when
+     the response is marked `:usage-unavailable?` (the call ran but
+     reported no complete usage), or when it failed (`:success false`)
+     without a `:usage` that has both counts: an error, a timeout or a
+     cut call can spend tokens it never reports.
    - Tokens with no cost (an unpriced model) make the cost a lower bound:
      `:cost-unavailable?`."
   [totals response]
   (let [tokens (:tokens response)
         cost (:cost-usd response)
-        spent? (and (number? tokens) (pos? tokens))]
+        spent? (and (number? tokens) (pos? tokens))
+        {:keys [input-tokens output-tokens]} (:usage response)
+        unknown? (or (true? (:usage-unavailable? response))
+                     (and (false? (:success response))
+                          (not (and (number? input-tokens) (number? output-tokens)))))]
     (cond-> (update totals :calls inc)
       (number? tokens) (update :tokens + tokens)
       (number? cost) (update :cost-usd + cost)
-      (true? (:usage-unavailable? response)) (assoc :tokens-unavailable? true)
-      (and (true? (:usage-unavailable? response)) (not (number? cost)))
+      unknown? (assoc :tokens-unavailable? true)
+      (and unknown? (not (number? cost)))
       (assoc :cost-unavailable? true)
       (and spent? (not (number? cost))) (assoc :cost-unavailable? true))))
 

@@ -60,6 +60,22 @@
       (is (true? (:tokens-unavailable? totals)))
       (is (not (contains? totals :cost-unavailable?)))
       (is (= 0.42 (:cost-usd totals)))))
+  (testing "a failed call that reported no usage is unknown usage, not an exact 0"
+    (let [totals (usage-ledger/record usage-ledger/empty-totals
+                                      {:success false :error {:message "exit 1"}})]
+      (is (true? (:tokens-unavailable? totals)))
+      (is (true? (:cost-unavailable? totals)))))
+  (testing "a failed call missing a count is a lower bound; its reported cost stays exact"
+    (let [totals (usage-ledger/record usage-ledger/empty-totals
+                                      {:success false :usage {:input-tokens 70} :tokens 70
+                                       :cost-usd 0.03})]
+      (is (true? (:tokens-unavailable? totals)))
+      (is (not (contains? totals :cost-unavailable?)))))
+  (testing "a failed call with complete usage and a cost is exact"
+    (is (= {:calls 1 :tokens 90 :cost-usd 0.04}
+           (usage-ledger/record usage-ledger/empty-totals
+                                {:success false :usage {:input-tokens 70 :output-tokens 20}
+                                 :tokens 90 :cost-usd 0.04}))))
   (testing "a call that spent nothing marks nothing"
     (is (= {:calls 1 :tokens 0 :cost-usd 0.0}
            (usage-ledger/record usage-ledger/empty-totals {:tokens 0}))))
