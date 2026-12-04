@@ -261,16 +261,17 @@
     (may-still-run? result) (kept-unseen! c lease admission result)
     :else (uncleared (controller/settle! c lease (partial admission-cleared (:admission/id admission))) result)))
 
-(defn ^{:stratum 2} drained!
-  "`drained-step` for the calls `ids` once the provider's stop answered
-   with `reported` steps. A stop that applied ended the calls `unseen`,
-   those already returned with their end unseen before it, so they leave
-   the entry first. A call marked only after the stop may have started
-   after it, and stays."
+(defn ^{:stratum 2} stop-steps
+  "A cancel's steps once the provider's stop answered `reported`. A stop
+   that applied ended the calls `unseen`, those already returned with their
+   end unseen when the cancel was recorded, whatever their operation, so
+   they leave the entry first; a call marked only after may have started
+   after the stop, and stays. Then, when the cancel refuses calls `ids`
+   admitted before it, `drained-step` says whether they ended."
   [c lease ids unseen reported]
-  (when (= :outcome/applied (receipt/steps-outcome reported))
+  (when (and (seq unseen) (= :outcome/applied (receipt/steps-outcome reported)))
     (controller/settle! c lease (partial unseen-ended unseen)))
-  (drained-step c lease ids))
+  (cond-> reported (seq ids) (conj (drained-step c lease ids))))
 
 (defn ^{:stratum 2} entry-check
   "The ledger entry for `lease` as read now, with why `acting` may not run
