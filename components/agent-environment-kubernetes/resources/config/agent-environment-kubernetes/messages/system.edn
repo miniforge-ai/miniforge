@@ -6,6 +6,8 @@
  {:anomalies.agent-environment-kubernetes/invalid-settings "Kubernetes provider settings failed validation"
   :anomalies.agent-environment-kubernetes/kubectl-timeout "kubectl did not finish before its deadline"
   :anomalies.agent-environment-kubernetes/kubectl-unavailable "kubectl could not be started"
+  :anomalies.agent-environment-kubernetes/kubectl-interrupted "The calling thread was interrupted; kubectl was stopped"
+  :anomalies.agent-environment-kubernetes/output-limit-exceeded "kubectl's output passed the configured limit; kubectl was stopped"
   :anomalies.agent-environment-kubernetes/target-missing "The namespace no longer carries the environment's UID"
   :anomalies.agent-environment-kubernetes/file-write-failed "The file could not be written in the environment"
   :anomalies.agent-environment-kubernetes/file-read-failed "The file could not be read in the environment"

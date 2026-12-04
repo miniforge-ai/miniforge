@@ -30,6 +30,10 @@
   "A pinned reference followed by a newline, which a `$`-anchored pattern accepts."
   "\n")
 
+(def ^{:stratum 0} digest
+  "A well-formed sha256 digest suffix."
+  (str "@sha256:" (apply str (repeat 64 "0"))))
+
 (defn- ^{:stratum 0} reason [settings] (anomaly/subtype (kubernetes/settings-failure settings)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -45,6 +49,15 @@
   (testing "given a pinned image followed by a newline → invalid"
     (is (= :anomalies.agent-environment-kubernetes/invalid-settings
            (reason (update (fx/settings) :kubernetes/image str trailing-newline))))))
+
+(deftest ^{:stratum 1} test-an-image-names-its-registry
+  (let [with-image #(kubernetes/settings-failure (assoc (fx/settings) :kubernetes/image (str % digest)))]
+    (testing "given no registry, only a repository namespace → invalid"
+      (is (some? (with-image "library/busybox"))))
+    (testing "given a registry host with a dot, a port, or localhost → valid"
+      (is (nil? (with-image "registry.example.com/team/tool")))
+      (is (nil? (with-image "registry:5000/tool")))
+      (is (nil? (with-image "localhost/tool"))))))
 
 (deftest ^{:stratum 1} test-a-dedicated-kernel-always-names-a-runtime-class
   (is (= :anomalies.agent-environment-kubernetes/invalid-settings

@@ -208,6 +208,17 @@
   (is (:isError (cache/handle-context-write {"path" "f" "content" nil}))
       "nil content rejected"))
 
+(def ^{:stratum 0} cache-file-name "context-cache.edn")
+
+(def ^{:stratum 0} partial-write-chars
+  "Characters an injected failing write emits before it throws."
+  2)
+
+(defn- ^{:stratum 0} cache-dir-file-names
+  "Names of the files in the worktree's .miniforge directory."
+  [dir]
+  (mapv #(.getName ^java.io.File %) (.listFiles (io/file dir ".miniforge"))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} handle-context-grep-no-match-test
@@ -364,6 +375,42 @@
               "the earlier phase's read is present in the next phase's cache")
           (is (contains? (:mtimes @cache/cache-state) "src/b.clj")
               "its mtime is restored so staleness is still detectable"))))))
+
+(deftest ^{:stratum 1} save-cache-leaves-no-temp-file-test
+  (testing "save-cache! renames into place; the .miniforge dir holds only the cache file"
+    (with-temp-dir
+      (fn [dir]
+        (let [f (io/file dir "src/c.clj")]
+          (io/make-parents f)
+          (spit f "CCC")
+          (cache/load-cache! dir dir)
+          (cache/handle-context-read {"path" "src/c.clj"})
+          (cache/save-cache!)
+          (cache/save-cache!)
+          (is (= [cache-file-name] (cache-dir-file-names dir))
+              "no leftover temp file after repeated saves"))))))
+
+(deftest ^{:stratum 1} save-cache-failure-keeps-previous-cache-test
+  (testing "a save that fails after a partial write leaves the previous cache intact"
+    (with-temp-dir
+      (fn [dir]
+        (let [f          (io/file dir "src/d.clj")
+              cache-file (io/file dir ".miniforge" cache-file-name)
+              real-spit  spit]
+          (io/make-parents f)
+          (spit f "DDD")
+          (cache/load-cache! dir dir)
+          (cache/handle-context-read {"path" "src/d.clj"})
+          (cache/save-cache!)
+          (let [saved (slurp cache-file)]
+            (with-redefs [spit (fn [target content & opts]
+                                 (apply real-spit target (subs content 0 partial-write-chars) opts)
+                                 (throw (java.io.IOException. "disk full")))]
+              (cache/save-cache!))
+            (is (= saved (slurp cache-file))
+                "the previous cache file is unchanged")
+            (is (= [cache-file-name] (cache-dir-file-names dir))
+                "the partially written temp file is removed")))))))
 
 ;; context_write handler
 (deftest ^{:stratum 1} handle-context-write-writes-to-workdir-and-caches-test
