@@ -16,9 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.fixtures
-  "Settings, targets and requests for provider tests."
+  "Settings, targets, requests and a scripted kubectl for provider tests."
   (:require
-   [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]))
+   [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [cheshire.core :as json]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,9 +29,15 @@
 
 (def ^{:stratum 0} uid "ns-uid-1")
 
+(def ^{:stratum 0} other-uid
+  "The UID of a namespace recreated under the environment's name."
+  "ns-uid-2")
+
 (def ^{:stratum 0} namespace-name "mf-env-0123456789abcdef01234567")
 
 (def ^{:stratum 0} generation 1)
+
+(def ^{:stratum 0} delete-timeout-seconds 5)
 
 (def ^{:stratum 0} request
   {:environment/tenant-id #uuid "00000000-0000-0000-0000-00000000000a"
@@ -39,10 +46,45 @@
    :environment/isolation :isolation/dedicated-kernel
    :environment/limits {:limits/cpu-millicores 500 :limits/memory-mib 512 :limits/ephemeral-storage-mib 1024}})
 
+(defn ^{:stratum 0} result [exit out] {:kubectl/exit exit :kubectl/out out :kubectl/err ""})
+
+(defn ^{:stratum 0} failed-with
+  "A kubectl call that exited nonzero with `err`."
+  [err]
+  {:kubectl/exit 1 :kubectl/out "" :kubectl/err err})
+
+(defn ^{:stratum 0} namespace-json
+  "What `kubectl get namespace -o json` prints for a namespace with `ns-uid`
+   labelled with lease `gen`."
+  [ns-uid gen]
+  (json/generate-string {:metadata {:uid ns-uid :labels {:miniforge.ai/lease-generation (str gen)}}}))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} scripted
+  "A runner answering by the first kubectl argument words; unmatched calls
+   succeed with no output. Records every call in `calls`."
+  [calls answers]
+  (fn [args stdin]
+    (swap! calls conj {:args args :stdin stdin})
+    (or (some (fn [[prefix answer]] (when (= prefix (take (count prefix) args)) answer)) answers)
+        (result 0 ""))))
+
+(def ^{:stratum 1} not-found (failed-with "Error from server (NotFound): namespaces \"x\" not found"))
+
+(def ^{:stratum 1} unreachable
+  "What kubectl prints when it cannot reach the API server at all."
+  (failed-with "Unable to connect to the server: dial tcp 127.0.0.1:6443: connect: connection refused"))
+
+(defn ^{:stratum 1} refusal [reason] (failed-with (str "Error from server (" reason "): refused")))
 
 (def ^{:stratum 1} target
   {:target/namespace namespace-name :target/uid uid :target/generation generation})
+
+(defn ^{:stratum 1} namespace-read
+  "A `get namespace` answer showing `ns-uid` at the fixture generation."
+  [ns-uid]
+  (result 0 (namespace-json ns-uid generation)))
 
 (defn ^{:stratum 1} settings
   "Defaults plus a test context, with `:isolation/dedicated-kernel` mapped
