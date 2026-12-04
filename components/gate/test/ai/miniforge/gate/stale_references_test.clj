@@ -111,8 +111,14 @@
     (is (true? (stale/token-referenced? "(p$/read-ledger)" "read-ledger")))
     (is (true? (stale/token-referenced? "(p'/read-ledger)" "read-ledger")))
     (is (true? (stale/token-referenced? "(ledger.v2&x/read-ledger)" "read-ledger"))))
+  (testing "given a quoted qualified def name, or a namespace with ' or # inside → it is referenced"
+    (is (true? (stale/token-referenced? "(require 'p/read-ledger)" "read-ledger")))
+    (is (true? (stale/token-referenced? "(ledger'v2/read-ledger)" "read-ledger")))
+    (is (true? (stale/token-referenced? "(ledger#v2/read-ledger)" "read-ledger"))))
   (testing "given a keyword named like the def → it is not"
-    (is (false? (stale/token-referenced? "(get r :ledger/read-ledger)" "read-ledger"))))
+    (is (false? (stale/token-referenced? "(get r :ledger/read-ledger)" "read-ledger")))
+    (is (false? (stale/token-referenced? "(get r :ledger'v2/read-ledger)" "read-ledger")))
+    (is (false? (stale/token-referenced? "(get r :ledger#v2/read-ledger)" "read-ledger"))))
   (testing "given the def name as a qualifier → it is not"
     (is (false? (stale/token-referenced? "(read-ledger/other)" "read-ledger"))))
   (testing "given a keyword whose name extends the token → it is not"

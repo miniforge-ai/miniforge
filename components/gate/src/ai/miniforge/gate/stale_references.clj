@@ -106,10 +106,12 @@
   "The `p/` of a qualified symbol such as `(p/read-ledger)` or
    `(p'/read-ledger)`: the characters the reader keeps in a symbol (all but
    whitespace, comma, `/` and a terminating macro character), not starting
-   with a digit, `:`, `'` or `#`, after a reader boundary (whitespace, comma,
-   delimiter, quote, reader macro or comment), so never a keyword's
-   namespace."
-  #"(?:^|(?<=[\s,()\[\]{}\"'`#@^~;]))[^\s,()\[\]{}\"'`#@^~;\\/:\d][^\s,()\[\]{}\"`@^~;\\/]*/(?=[^\s/)\]}])")
+   with a digit, `:`, `'` or `#`. It follows a reader boundary (line start,
+   whitespace, comma, delimiter, terminating macro or comment), optionally
+   through a quote or var quote (`'p/`, `#'p/`), which group 1 keeps. The
+   reader reads `'` and `#` as macros only there, so a keyword such as
+   `:ledger'v2/read-ledger` has no qualifier."
+  #"((?:^|[\s,()\[\]{}\"`@^~;])(?:#?')?)[^\s,()\[\]{}\"'`#@^~;\\/:\d][^\s,()\[\]{}\"`@^~;\\/]*/(?=[^\s/)\]}])")
 
 (def ^{:stratum 0} ns-pattern
   "The name bound by a file's (ns ...) form."
@@ -244,7 +246,7 @@
    not as a keyword's name or a qualifier itself. Public for tests."
   [line token]
   (token-present? (cond-> (str line)
-                    (not (str/starts-with? token ":")) (str/replace alias-qualifier ""))
+                    (not (str/starts-with? token ":")) (str/replace alias-qualifier "$1"))
                   token))
 
 ;------------------------------------------------------------------------------ Layer 2
