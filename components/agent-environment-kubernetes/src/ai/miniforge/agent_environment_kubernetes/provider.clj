@@ -38,6 +38,12 @@
    after the signal."
   3)
 
+(def ^{:stratum 0} proc-root
+  "Where the container's process table is mounted. It is passed to
+   `cancel-script` as an argument, never read from the environment, which
+   the workload's image sets."
+  "/proc")
+
 (defn- ^{:stratum 0} step [name outcome] {:step/name name :step/outcome outcome})
 
 (defn- ^{:stratum 0} missing [target]
@@ -113,17 +119,24 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} cancel-script
-  "Signal every process in the container but the keep-alive (PID 1), this
-   shell and its own children, wait a second, then exit
-   `still-running-exit` if any is left. Zombies hold no work. Each status is
-   read past the last `)`, so a process name holding spaces or parentheses
-   cannot pose as another state or parent. A process gone before it is read
-   is spared; one whose status cannot be parsed is not. Exact only while
-   the keep-alive starts no children, which the shipped one does not."
-  (str "spared() { [ \"$1\" = 1 ] || [ \"$1\" = $$ ] || { read -r s 2>/dev/null < /proc/$1/stat || return 0; "
-       "set -- ${s##*) }; [ \"$1\" = Z ] || [ \"$2\" = $$ ]; }; }; "
-       "for p in /proc/[0-9]*; do spared \"${p#/proc/}\" || kill -TERM \"${p#/proc/}\" 2>/dev/null; done; "
-       "sleep 1; for p in /proc/[0-9]*; do spared \"${p#/proc/}\" || exit " still-running-exit "; done"))
+  "Signal every process in the process table at $1 but the keep-alive
+   (PID 1), this shell and its own children, wait a second, then exit
+   `still-running-exit` if any is left. Each status is read whole, then
+   past its last `)`, so a process name holding spaces, parentheses or
+   newlines cannot pose as another state or parent. A zombie is spared only
+   when every thread in its group is a zombie too: a leader whose main
+   thread exited shows `Z` while its other threads run, and one whose
+   threads cannot be listed is not spared. A process gone before it is read
+   is spared; one whose status cannot be parsed is not. Exact only while the
+   keep-alive starts no children, which the shipped one does not."
+  (str "r=$1; "
+       "live() { for t in \"$r/$1\"/task/[0-9]*; do [ -e \"$t\" ] || return 0; "
+       "u=$(cat \"$t/stat\" 2>/dev/null) || continue; set -- ${u##*) }; "
+       "[ \"$1\" = Z ] || [ \"$1\" = X ] || return 0; done; return 1; }; "
+       "spared() { [ \"$1\" = 1 ] || [ \"$1\" = $$ ] || { q=$1; s=$(cat \"$r/$q/stat\" 2>/dev/null) || return 0; "
+       "set -- ${s##*) }; [ \"$2\" = $$ ] || { [ \"$1\" = Z ] && ! live \"$q\"; }; }; }; "
+       "for p in \"$r\"/[0-9]*; do spared \"${p##*/}\" || kill -TERM \"${p##*/}\" 2>/dev/null; done; "
+       "sleep 1; for p in \"$r\"/[0-9]*; do spared \"${p##*/}\" || exit " still-running-exit "; done"))
 
 (defn- ^{:stratum 1} cancel-outcome
   "Applied only when nothing but the keep-alive is left. Uncertain when
@@ -209,6 +222,6 @@
     (or (files/scope-refusal path) (guarded this target nil (partial files/read-back target path))))
   (cancel! [this target]
     (let [stopped (guarded this target nil #(dispatched (cluster/exec % (:target/namespace target) (manifests/pod-name (:target/uid target))
-                                                                    ["sh" "-c" cancel-script] nil)))]
+                                                                    ["sh" "-c" cancel-script "sh" proc-root] nil)))]
       {:cancel/steps [(step :step/workload-stopped (cancel-outcome stopped))]}))
   (deprovision! [this target] (deprovision this target)))

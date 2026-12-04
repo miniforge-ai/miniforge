@@ -115,15 +115,24 @@
    "https://localhost:6443" true
    "https://10.0.0.5:6443" false
    "https://kind-shared.example.com" false
-   "https://127.0.0.1.example.com:6443" false})
+   "https://127.0.0.1.example.com:6443" false
+   "https://127.0.0.1:6443@kind-shared.example.com:6443" false})
 
 (defn- ^{:stratum 0} loopback-server?
   "True when an https API server URL names a host on this machine, where
    kind publishes its API server; a remote cluster under a `kind-*` name
-   does not. The host must match exactly, so `127.0.0.1.example.com` is not."
+   does not. The whole authority must be a host and an optional port, so
+   user-info such as `127.0.0.1:6443@remote` matches nothing, and the host
+   must match exactly, so `127.0.0.1.example.com` is not local."
   [server]
   (contains? #{"127.0.0.1" "localhost" "[::1]"}
-             (second (re-find #"\Ahttps://(\[[^\]]*\]|[^:/]+)" (str server)))))
+             (second (re-find #"\Ahttps://(\[[^\]]*\]|[^:/@\[\]]+)(?::[0-9]+)?(?:/.*)?\z" (str server)))))
+
+(defn- ^{:stratum 0} cleanup-outcomes
+  "Deprovision `target` and return its step outcomes, so a test can require
+   that its own cleanup applied rather than leave a namespace behind."
+  [provider target]
+  (mapv :step/outcome (:deprovision/steps (protocol/deprovision! provider target))))
 
 (defn- ^{:stratum 0} on-context
   "The shipped defaults pointed at context `ctx` in `config-file`."
@@ -263,7 +272,7 @@
         (is (not= first-uid second-uid))
         (is (= [:outcome/applied] (mapv :step/outcome (:deprovision/steps stale))))
         (is (= second-uid (:observed/uid still-there))))
-      (protocol/deprovision! provider (assoc target :target/uid second-uid)))))
+      (is (= [:outcome/applied] (cleanup-outcomes provider (assoc target :target/uid second-uid))) "the newcomer is removed"))))
 
 (deftest ^{:stratum 2} test-cancel-stops-orphans-and-oddly-named-processes
   (when (local-kind? context kubeconfig)
@@ -282,7 +291,7 @@
         (testing "given an orphan reparented to PID 1 and processes named `w) Z x`, one with a newline after it → all stopped, cancel applied"
           (is (= [:outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! provider leased)))))
           (doseq [f pid-files] (is (= stopped-marker (process-state provider leased (live-command f))) f)))
-        (finally (protocol/deprovision! provider leased))))))
+        (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
 
 (deftest ^{:stratum 2} test-file-calls-stay-in-the-scratch-volumes
   (when (local-kind? context kubeconfig)
@@ -310,4 +319,4 @@
           (is (= 0 (:exec/exit (protocol/exec! provider leased {:exec/argv ["sh" "-c" "[ ! -e /etc/new ]"] :exec/timeout-ms probe-timeout-ms})))))
         (testing "given a plainly named link to a target whose name ends in a newline → the read returns that target"
           (is (= link-target-text (protocol/read-file provider leased "/work/nl-link"))))
-        (finally (protocol/deprovision! provider leased))))))
+        (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))

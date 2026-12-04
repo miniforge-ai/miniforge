@@ -73,6 +73,17 @@ Its review of that fix found one it had missed: the write script took the parent
 In the pinned busybox image the old script made the wrong directory and exited 1; the new one wrote
 the exact path.
 
+The review after that found one more: cancel spared any process in state `Z`, but a thread-group
+leader whose main thread exits shows `Z` while its other threads keep running, so a workload could
+survive a cancel reported applied. A zombie is now spared only when every thread under its
+`task` directory is a zombie; one whose threads cannot be listed is signalled, and still listed
+after the wait makes the cancel `uncertain`. The script takes the process-table root as its first
+argument, always `/proc` in production (an argument, never the environment the image sets), so a
+project test, `cancel_script_test`, runs the shipped script over a fake table: a zombie leader with
+a live thread and one with no task directory both count as still running, a fully exited group
+and the keep-alive alone do not. Sparing every zombie, as before, fails two of its assertions. The
+same cases pass in the pinned busybox image.
+
 ## Changes in Detail
 
 1. `provider`: `KubernetesProvider` implements `EnvironmentProvider`:
