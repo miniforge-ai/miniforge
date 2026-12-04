@@ -21,10 +21,12 @@
 
 (defn- ^{:stratum 0} verify-profile-refusal! [parent]
   (let [root (fixture/prepared! parent)
+        calls (atom 0)
         other (if (= :macos-apfs-internal fixture/profile) :linux-block-posix :macos-apfs-internal)]
-    (with-redefs [store/observers (fixture/observers fixture/refuse-io!)]
+    (with-redefs [store/observers (fixture/counted-observers calls)]
       (is (= :unavailable (:anomaly/type (fixture/observe! :unknown root))))
-      (is (= :unavailable (:anomaly/type (fixture/observe! other root)))))
+      (is (= :unavailable (:anomaly/type (fixture/observe! other root))))
+      (is (zero? @calls)))
     (is (empty? (fs/list-dir root)))))
 
 (defn- ^{:stratum 0} verify-identity! [parent]

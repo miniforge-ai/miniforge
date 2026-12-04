@@ -29,11 +29,13 @@ Exercise profile refusal, canonical-path admission, identity replacement during
 observation, and actual macOS APFS observation in the four-runtime native packet.
 Check strict lint, inferred strata, Poly and exact namespace examples serially.
 
-Validation: the native packet passed 76 tests/329 assertions in both JVM products,
-source Babashka, and a fresh isolated package. The new suite passed 6 tests/12 assertions in each context.
+Validation: the native packet passed 76 tests/330 assertions in both JVM products,
+source Babashka, and a fresh isolated package. The new suite passed 6 tests/13 assertions in each context.
 Late identity capture, unconditional refusal, and omitted identity confirmation caused one, three, and one assertion
 failures respectively.
 Every control had zero errors in each runtime.
+Removing the OS restriction causes two assertion failures and zero errors per runtime.
+The foreign-profile fixture preserves both production registry keys and asserts no observer was invoked.
 The local harness requires a positive qualified-APFS observation in every runtime.
 Generic hosted tests instead require agreement with the native detector, including correct refusal on unsupported storage.
 Four exact namespace examples passed in each context. Strict lint reported zero errors/warnings; inferred strata and

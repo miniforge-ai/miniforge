@@ -34,21 +34,32 @@
 
 (defn ^{:stratum 0} native-macos-observation [root] (mac/observe (fs/path root)))
 
+(defn ^{:stratum 0} evidence-for [selected _root] {:storage/backend selected})
+
 (defn ^{:stratum 0} observe! [selected root]
   (boundary/call-with-exception-handling :observe-local-store root
                                         (partial store/observe selected root) identity))
 
+(defn ^{:stratum 0} observers [observe]
+  (update-vals store/observers (constantly observe)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} evidence [_root] {:storage/backend profile})
+(defn ^{:stratum 1} evidence [root] (evidence-for profile root))
 
-(defn ^{:stratum 1} observers [observe]
-  {[profile (System/getProperty "os.name")] observe})
+(defn ^{:stratum 1} count-observation! [calls selected root]
+  (swap! calls inc)
+  (evidence-for selected root))
 
 (defn ^{:stratum 1} prepared! [parent]
   (fs/file (durability/prepare-protected-directory! (fs/file parent root-name))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} counted-observers [calls]
+  (into {} (map (fn [[selection _observe]]
+                  [selection (partial count-observation! calls (first selection))])
+                store/observers)))
 
 (defn ^{:stratum 2} replace! [retained root]
   (fs/move root retained)
