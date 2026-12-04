@@ -16,20 +16,28 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.llm.agent-process-exit-test
-  "A registry's stop takes every registered process tree down, and a closed
-   registry starts nothing. The stop is called directly; the test JVM does
-   not exit."
+  "An agent CLI process is registered while it runs, and the exit hook's
+   stop takes every registered process tree down. The hook's function is
+   called directly; the test JVM does not exit."
   (:require
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
    [ai.miniforge.llm.protocols.impl.llm-client.process-registry :as sut]
+   [ai.miniforge.llm.protocols.impl.llm-client.stream-exec :as stream-exec]
+   [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [ai.miniforge.subprocess.interface :as process-tree]
    [slingshot.slingshot :refer [try+]])
   (:import
    [java.io BufferedReader InputStreamReader]
    [java.lang ProcessHandle]
-   [java.util.concurrent RejectedExecutionException]))
+   [java.util.concurrent RejectedExecutionException TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private exit-wait-ms
+  "Bound on waiting for a stub to exit or to leave the registry. A deadline,
+   not a sleep: the full wait is only spent when the behaviour is broken."
+  5000)
 
 (def ^{:stratum 0} ^:private stop-grace-ms
   "Grace for each stop phase. The stubs exit on their first SIGTERM, so a
@@ -39,6 +47,10 @@
 (def ^{:stratum 0} ^:private stub-cli-cmd
   "A stub agent CLI that runs until its stdin closes, then exits 0."
   ["cat"])
+
+(def ^{:stratum 0} ^:private long-running-cmd
+  "A stub agent CLI that outlives the test unless stopped."
+  ["sleep" "600"])
 
 (def ^{:stratum 0} ^:private stub-tree-cmd
   "A stub agent CLI with one child: it prints the child's pid, then waits.
@@ -50,6 +62,11 @@
 (def ^{:stratum 0} ^:private exiting-cmd
   "A process that exits at once."
   ["true"])
+
+(def ^{:stratum 0} ^:private spawn-paths
+  "The client's two ways of starting an agent CLI."
+  {:capture #'subprocess/start-capture-process!
+   :stream #'stream-exec/start-stream-process!})
 
 (defn- ^{:stratum 0} builder
   ^ProcessBuilder [cmd]
@@ -80,6 +97,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} deregistered?
+  "True once `process` leaves `reg`, false when `exit-wait-ms` passes first."
+  [reg process]
+  (let [left (promise)
+        check! #(when-not (contains? (sut/processes reg) process)
+                  (deliver left true))]
+    (add-watch reg left (fn [_ _ _ _] (check!)))
+    (check!)
+    (try
+      (deref left exit-wait-ms false)
+      (finally
+        (remove-watch reg left)))))
+
 (defn- ^{:stratum 1} child-handle
   "The stub tree's child, from the pid its parent printed."
   ^ProcessHandle [process]
@@ -90,6 +120,15 @@
   (doto (.start (builder exiting-cmd))
     (.waitFor)))
 
+(deftest ^{:stratum 1} test-every-spawn-path-registers-its-agent
+  (doseq [[path start] spawn-paths]
+    (testing (str "given an agent CLI started on the " (name path) " path → it is registered")
+      (let [{:keys [^Process process]} (start long-running-cmd {})]
+        (try
+          (is (contains? (sut/processes agent-processes/registry) process))
+          (finally
+            (.destroyForcibly process)))))))
+
 (deftest ^{:stratum 1} test-a-closed-registry-starts-nothing
   (testing "given a registry whose exit stop has begun → start! throws :anomalies/interrupted and registers nothing"
     (let [reg (sut/registry)]
@@ -99,6 +138,20 @@
       (is (= #{} (sut/processes reg))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-an-agent-process-is-registered-until-it-exits
+  (testing "given a stub agent CLI → registered while it runs, deregistered after a normal exit"
+    (let [process (agent-processes/start! (builder stub-cli-cmd))]
+      (try
+        (is (contains? (sut/processes agent-processes/registry) process))
+        (is (realized? @#'agent-processes/exit-hook) "the start installed the exit hook")
+        (is (pos-int? (#'agent-processes/exit-stop-grace-ms)) "the exit stop's grace is configured")
+        (.close (.getOutputStream process))
+        (is (.waitFor process exit-wait-ms TimeUnit/MILLISECONDS))
+        (is (zero? (.exitValue process)) "the stub exited on its own")
+        (is (deregistered? agent-processes/registry process))
+        (finally
+          (.destroyForcibly process))))))
 
 (deftest ^{:stratum 2} test-the-exit-stop-takes-down-each-registered-tree
   (testing "given a registered stub agent with a child, and the agent pool shut down as the CLI may do before exiting → the exit hook's stop leaves neither alive"

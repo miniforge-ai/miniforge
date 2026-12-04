@@ -69,6 +69,13 @@
   :parse-anomaly-preview-chars 200
   :parse-anomaly-samples 5}
 
+ ;; miniforge's exit (Ctrl-C, SIGTERM, System/exit) stops every agent CLI
+ ;; still running, with the MCP servers and tool commands it started:
+ ;; SIGTERM, then SIGKILL for what is left. Each phase waits up to this
+ ;; long, so exit waits at most twice this.
+ :agent-process
+ {:exit-stop-grace-ms 1000}
+
  ;; OpenCode allows most tools when its config says nothing. A call
  ;; outside an artifact session has no miniforge hook, so it runs with this
  ;; permission block as OPENCODE_CONFIG_CONTENT, the inline config OpenCode

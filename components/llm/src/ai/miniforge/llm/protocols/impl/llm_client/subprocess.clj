@@ -23,6 +23,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [ai.miniforge.llm.cancellation :as cancellation]
+   [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
    [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
    [ai.miniforge.subprocess.interface :as subprocess]
    [slingshot.slingshot :refer [try+]])
@@ -188,7 +189,7 @@
     (apply-process-env! builder (merge (agent-env) env))
     (when workdir
       (.directory builder (io/file workdir)))
-    (let [process (.start builder)
+    (let [process (agent-processes/start! builder)
           stdout (atom "")
           stderr (atom "")
           stdin-thread (write-process-stdin! process stdin)
