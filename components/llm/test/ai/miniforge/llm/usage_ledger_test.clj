@@ -93,7 +93,17 @@
       (let [totals (llm/usage-totals ledger)
             per-turn (+ (:input_tokens turn-usage) (:output_tokens turn-usage))]
         (is (= 3 (:calls totals)))
-        (is (= (* 2 per-turn) (:tokens totals)))))))
+        (is (= (* 2 per-turn) (:tokens totals)))
+        (testing "the buffered call reported no usage: the totals are lower bounds"
+          (is (true? (:tokens-unavailable? totals)))
+          (is (true? (:cost-unavailable? totals))))))))
+
+(deftest ^{:stratum 2} reported-usage-leaves-the-totals-exact-test
+  (testing "streamed calls that all reported their usage carry no unavailable mark"
+    (let [ledger (llm/create-usage-ledger)
+          client (ledger-client ledger streamed-turn)]
+      (llm/complete-stream client {:prompt "one"} (fn [_] nil))
+      (is (not (contains? (llm/usage-totals ledger) :tokens-unavailable?))))))
 
 (deftest ^{:stratum 2} a-client-without-a-ledger-is-unchanged-test
   (let [resp (llm/complete-stream (ledger-client nil streamed-turn) {:prompt "one"} (fn [_] nil))]
