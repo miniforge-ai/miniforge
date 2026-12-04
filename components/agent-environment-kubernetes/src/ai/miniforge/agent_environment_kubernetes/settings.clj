@@ -34,8 +34,10 @@
 (def ^{:stratum 0} NonBlank [:and :string [:fn (complement str/blank?)]])
 
 (def ^{:stratum 0} PinnedImage
-  "A fully qualified image reference pinned to a sha256 digest."
-  [:re #"\A[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+@sha256:[0-9a-f]{64}\z"])
+  "An image reference pinned to a sha256 digest and naming its registry: a
+   host with a dot or a port, or localhost, so the node's runtime never
+   picks one (`library/busybox@sha256:...` names none)."
+  [:re #"\A(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]+)?|[a-z0-9-]+:[0-9]+|localhost)/[a-z0-9._/-]+@sha256:[0-9a-f]{64}\z"])
 
 (def ^{:stratum 0} Isolation [:enum :isolation/shared-kernel :isolation/dedicated-kernel])
 
@@ -70,6 +72,7 @@
                                               [:runtime/node-selector [:map-of NonBlank NonBlank]]]]]
     [:kubernetes/max-limits Limits]
     [:kubernetes/command-timeout-ms pos-int?]
+    [:kubernetes/max-output-bytes pos-int?]
     [:kubernetes/delete-timeout-seconds pos-int?]]
    [:fn dedicated-kernel-names-a-class?]])
 
