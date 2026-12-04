@@ -55,6 +55,14 @@
       (is (= "worker_required=true\n" (slurp output)))
       (finally (fs/delete-tree root)))))
 
+(deftest ^{:stratum 0} relative-request-filename-can-be-queued-without-a-parent-directory
+  (let [path (str "catalog-relative-" (random-uuid) ".json")
+        record (f/record :status "running")]
+    (try
+      (is (= record (worker/enqueue! path nil {} record)))
+      (is (= record (:record (state/json-file path nil))))
+      (finally (fs/delete-if-exists path) (fs/delete-if-exists (str path ".pending"))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} bundle-fixture! []

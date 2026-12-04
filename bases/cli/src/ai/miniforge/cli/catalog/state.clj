@@ -68,7 +68,8 @@
 (def ^{:stratum 0} ^:dynamic *command-environment* nil)
 
 (defn ^{:stratum 0} atomic-json! [path value]
-  (let [pending (str path ".pending")]
+  (let [path (fs/absolutize path)
+        pending (str path ".pending")]
     (fs/create-dirs (fs/parent path))
     (spit pending (str (json/generate-string value {:pretty true}) "\n"))
     (fs/move pending path {:replace-existing true :atomic-move true})))
