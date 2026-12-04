@@ -32,20 +32,24 @@ API server. CI runs no cluster, so this is a manual task, kept out of CI's integ
    launcher sanitizes git's environment like the others.
 3. `kind_conformance_test`, from PR #2465. Before any cluster call it requires a context named
    `kind-*`, a dedicated kubeconfig file, and an API server for that context on loopback, read
-   from the file with `kubectl config view --minify`. A remote cluster under a `kind-*` name is
+   from the file with `kubectl config view --minify`. The URL's whole authority must be a loopback
+   host and an optional port, so user-info that looks like loopback does not pass. A remote cluster under a `kind-*`
+   name is
    refused, so the suite never reaches a shared cluster; unconfigured, it fails. It covers:
    1. the full contract conformance suite;
    2. a dedicated-kernel request refused at preflight, and the API refusing a pod whose RuntimeClass
       is absent;
    3. a namespace recreated under the same name, then released under the old UID: the newcomer
-      stays. Both UIDs must be present and different, so a failed provision cannot pass;
+      stays. Both UIDs must be present and different, so a failed provision cannot pass, and the
+      newcomer's own cleanup must apply;
    4. cancel with a workload orphan reparented to PID 1, a process named `w) Z x`, and one named
       `w) Z x`, a newline, then `q`: all running before, all stopped after. A killed orphan stays a
       zombie under the keep-alive, so the test reads each process's state rather than trusting
       `kill -0`. The probe prints `alive` or `stopped` and exits 0, so a kubectl error or timeout
-      reads as neither and fails the test.
+      reads as neither and fails the test. The test's cleanup must apply.
 4. A test with no cluster pins the locality check: loopback servers count as local; a private
-   address, a hostname, and `127.0.0.1.example.com` do not.
+   address, a hostname, `127.0.0.1.example.com`, and a remote host behind loopback-looking
+   user-info do not.
 
 ## Testing Plan
 
