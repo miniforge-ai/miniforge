@@ -8,10 +8,10 @@
 
 ## Overview
 
-Third of three PRs for issue #2507. It implements the agent-environment provider protocol on
-Kubernetes over the settings, manifests, kubectl boundary, cluster reads and UID-bound delete from
-the first two PRs, and runs the contract's conformance suite against a real local kind cluster
-through a new `bb test:kind` task.
+Third PR for issue #2507. It implements the agent-environment provider protocol on Kubernetes over
+the settings, manifests, kubectl boundary, cluster reads and UID-bound delete from the first two
+PRs. The `bb test:kind` runner and the kind conformance test that exercise it against a real local
+cluster are the next PR in the stack, split out to keep this one under the 600-line budget.
 
 API surface class 1: in-process EDN.
 
@@ -78,12 +78,6 @@ Copilot's first review found six more, fixed here:
    `tail -f /dev/null`.
 4. `interface`: `create-provider` (returns the `invalid-settings` anomaly for bad settings) and
    `kubectl-run`, the default runner, for callers that wrap it.
-5. `bb test:kind`: runs `projects/agent-environments/kind`, a test root outside the one
-   `bb test:integration` discovers, under a new `:kind` alias. `test_runner_test` pins that CI's
-   integration run discovers none of those tests and that the new launcher sanitizes git's
-   environment like the others.
-6. `kind_conformance_test`, from PR #2465: refuses any context not named `kind-*` and any run
-   without a dedicated kubeconfig file, so it never reaches a shared cluster; unconfigured, it fails.
 
 ## Known limits
 
@@ -107,7 +101,8 @@ could no longer tell apart from workload processes.
 2. Mutation checks, each failing the tests named: the guard without its UID check, `observe` taking an
    unreadable namespace as empty, a lost pod create as failed, release without the UID check, and on
    kind, the old cancel script that spared PPID-1 processes by name and split `stat` on whitespace.
-3. `bb test:kind` against a local kind cluster (Kubernetes v1.37.0, kubectl v1.35.0, podman provider):
+3. `bb test:kind`, from the next PR in the stack, against a local kind cluster (Kubernetes v1.37.0,
+   kubectl v1.35.0, podman provider):
    5 tests, 22 assertions, in about six minutes, rerun on the final code after each change in the
    stack:
    1. the full conformance suite, every check passed, the cleanup and partial-provisioning checks
@@ -121,16 +116,15 @@ could no longer tell apart from workload processes.
       so the test reads each process's state rather than trusting `kill -0`.
 
    No namespaces were left behind.
-4. `test_runner_test` and `opt_in_profile_test` pass; `poly check`, clj-kondo and stratum-lint are
-   clean; pre-commit passed on every commit.
+4. `opt_in_profile_test` passes; `poly check`, clj-kondo and stratum-lint are clean; pre-commit
+   passed on every commit.
 
 Not verified: a real EKS cluster, Nitro Sandbox or any sandboxed RuntimeClass. Everything here is
 scripted or local kind evidence and stays unqualified for the pilot.
 
 ## Deployment Plan
 
-Nothing deploys. The component is opt-in; no default project depends on it. `bb test:kind` is a
-manual task; no CI job runs a cluster.
+Nothing deploys. The component is opt-in; no default project depends on it.
 
 ## Related Issues/PRs
 
