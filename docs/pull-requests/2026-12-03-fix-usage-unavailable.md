@@ -63,6 +63,13 @@ the summary.
      carry a plain `:tokens 0`. Its metrics now carry the mark: the call
      may have run for minutes, and a throw leaves no usage report. The
      catch is now `try+` (rule 211), and an `Error` still propagates.
+   - A submission recovery: both turns ran, and the recovery is a fresh
+     session, so the result's metrics add the other turn's tokens and cost
+     to the turn the result was built from. Before, the primary turn's
+     spend was dropped when the recovery's result stood in, and the
+     recovery's when it produced no artifact. The no-artifact sentinel
+     now always carries the recovery turn's spend. A two-turn total with
+     an unpriced turn is `:cost-unavailable? true`.
 
    The planner, tester and reviewer build their own success metrics in
    `planner.clj`, `tester.clj` and `reviewer.clj`. All three are over the
@@ -114,6 +121,11 @@ skipped that warning.
 6. `invoke_error_shape_test.clj` (agent) and `implement_test.clj` (phase):
    a role that throws carries the mark, through the implement phase's
    metrics. An `Error` propagates. Removing the mark fails both.
+   `usage_unavailable_marker_test.clj` also covers a no-artifact recovery:
+   both turns' tokens and cost add up, a reported cost with unknown usage
+   stays exact, and an unpriced recovery leaves the cost incomplete.
+   `implementer_test.clj`'s recovery max-turns cut now expects both turns'
+   tokens. Removing the addition fails 5 assertions.
 7. Mutation check: removing the mark at the LLM client, the result
    boundary, the merge or the display fails 9 assertions across the four
    namespaces.
@@ -123,15 +135,15 @@ skipped that warning.
 
 ## PR size
 
-This PR exceeds the 600-line budget (about 800 reportable lines). It grew
-over seven Copilot rounds, each finding another path that dropped the mark.
+This PR exceeds the 600-line budget (about 840 reportable lines). It grew
+over eight Copilot rounds, each finding another path that dropped the mark.
 The fixes span the llm, agent, phase, workflow and CLI layers, and each
 fix ships with the test that fails without it. Splitting now would
 separate each fix from its test, or leave main with a mark that some
 layers carry and others drop.
 
 MINIFORGE_PR_BUDGET_OVERRIDE: one feature (unknown LLM usage marked end to
-end) grown by seven review rounds of edge-case fixes, each with its own
+end) grown by eight review rounds of edge-case fixes, each with its own
 regression test; still far below the size at which Copilot stops
 reviewing.
 

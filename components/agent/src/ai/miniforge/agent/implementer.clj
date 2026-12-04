@@ -40,6 +40,23 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} cost-known?
+  "True when `turn`'s cost is known: reported or priced, or the turn
+   measurably spent nothing."
+  [{:keys [tokens cost-usd usage-unavailable?]}]
+  (or (number? cost-usd)
+      (and (not usage-unavailable?)
+           (not (and (number? tokens) (pos? tokens))))))
+
+(defn- ^{:stratum 0} with-other-turn-spend
+  "Add `turn`'s tokens and cost to `result`'s metrics. A result is built
+   from one turn's response; when a submission recovery ran, the other
+   turn spent tokens too."
+  [result {:keys [tokens cost-usd]}]
+  (cond-> result
+    (number? tokens) (update-in [:metrics :tokens] (fnil + 0) tokens)
+    (number? cost-usd) (update-in [:metrics :cost-usd] (fnil + 0) cost-usd)))
+
 (defn- ^{:stratum 0} normalized-artifact-source
   "Return a keyword artifact source for telemetry, defaulting malformed values to :none."
   [normalized]
@@ -49,8 +66,9 @@
 (defn- ^{:stratum 0} recover-implementer-submission
   "When the main turn produced usable analysis but NO artifact, run one short
    submission-only retry that asks the implementer to write the files now, then
-   re-normalize. Returns the recovered normalized map, or nil when recovery
-   produced no artifact either.
+   re-normalize. Returns the recovered normalized map, or, when recovery
+   produced no artifact either, a `::no-recovered-artifact?` sentinel with
+   the recovery turn's answers and spend.
 
    When the recovery turn itself is cut by max_turns (exit-0 with
    stop_reason=max_turns), returns a sentinel
@@ -123,22 +141,18 @@
           (assoc recovered
                  ::recovery-codex-answers recovery-answers
                  ::recovery-codex-answer-log recovery-answer-log)
-          ;; No promotable artifact: the recovery turn still RAN, and any
-          ;; answers it recorded are observations (SPEC $7.7.2) -- carry
-          ;; them out on the sentinel-only shape the call site unwraps.
-          ;; A torn recovery answer log (:unreadable) is itself an
-          ;; observation about the channel and rides out the same way.
-          ;; Its unreported usage rides out the same way, so the turn's
-          ;; total stays a lower bound.
-          (when (or (some? recovery-answers)
-                    (= :unreadable recovery-answer-log)
-                    (:usage-unavailable? recovery-response))
-            {::no-recovered-artifact? true
-             ::recovery-codex-answers recovery-answers
-             ::recovery-codex-answer-log recovery-answer-log
-             :recovery-normalized {:usage-unavailable?
-                                   (true? (:usage-unavailable? recovery-response))
-                                   :cost-usd (:cost-usd recovery-response)}}))))))
+          ;; No promotable artifact: the recovery turn still RAN. Any
+          ;; answers it recorded are observations (SPEC $7.7.2), and a torn
+          ;; answer log (:unreadable) is an observation about the channel.
+          ;; Its spend counts toward the turn's total. All of it rides out
+          ;; on the sentinel the call site unwraps.
+          {::no-recovered-artifact? true
+           ::recovery-codex-answers recovery-answers
+           ::recovery-codex-answer-log recovery-answer-log
+           :recovery-normalized {:tokens (:tokens recovery-response)
+                                 :usage-unavailable?
+                                 (true? (:usage-unavailable? recovery-response))
+                                 :cost-usd (:cost-usd recovery-response)}})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -278,6 +292,17 @@
                             (::no-recovered-artifact? recovered))
                       normalized
                       (or recovered normalized))
+          ;; The recovery turn's own metadata, when a recovery ran.
+          recovery-turn (if (or recovery-cut-by-max-turns?
+                                (::no-recovered-artifact? recovered))
+                          (:recovery-normalized recovered)
+                          recovered)
+          turns (keep identity [normalized recovery-turn])
+          ;; The turn the result below is NOT built from: the recovery
+          ;; turn when it produced no artifact, else the primary turn.
+          other-turn (cond
+                       (::no-recovered-artifact? recovered) recovery-turn
+                       recovered normalized)
           ;; Container-promotion precedence: if the agent wrote files into
           ;; the worktree (file-artifact via collect-written-files) or
           ;; submitted via the MCP artifact path, honor that even when the
@@ -340,14 +365,17 @@
       ;; which is a different fact from "no log surfaced" (capsule mode) —
       ;; dropping it would turn a real unread into unknown downstream.
       (cond-> result
+        ;; Both turns of a submission recovery spent tokens.
+        other-turn (with-other-turn-spend other-turn)
         ;; Some of this turn's usage is unknown: its :tokens is a lower
         ;; bound, not a measurement.
-        (some :usage-unavailable? [normalized final (:recovery-normalized recovered)])
+        (some :usage-unavailable? turns)
         (assoc-in [:metrics :usage-unavailable?] true)
         ;; A turn with unknown usage and no reported cost leaves the phase
-        ;; cost a lower bound, even when the other turn reported its cost.
-        (some #(and (:usage-unavailable? %) (not (number? (:cost-usd %))))
-              [normalized final (:recovery-normalized recovered)])
+        ;; cost a lower bound, even when the other turn reported its cost;
+        ;; so does an unpriced turn in a two-turn total.
+        (or (some #(and (:usage-unavailable? %) (not (number? (:cost-usd %)))) turns)
+            (and other-turn (not-every? cost-known? turns)))
         (assoc-in [:metrics :cost-unavailable?] true)
         (some? context-reads) (assoc :context-reads context-reads)
         ;; §7.7.2 explicit answers: same some?-not-seq reasoning as reads.

@@ -85,6 +85,11 @@
                   file-artifacts/collect-worktree-files (fn [_ _] nil)]
       (@#'implementer/invoke-with-llm nil "prompt" "system" {} {} nil logger [] {}))))
 
+(defn- ^{:stratum 0} close?
+  "True when doubles `a` and `b` agree to 1e-9."
+  [a b]
+  (< (Math/abs (- (double a) (double b))) 1e-9))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} error-response-keeps-the-mark-test
@@ -120,3 +125,26 @@
                   {:success false :content "" :error {:message "no files"} :tokens 40
                    :cost-usd 0.01})]
       (is (not (contains? (:metrics result) :cost-unavailable?))))))
+
+(deftest ^{:stratum 1} a-recovery-turn-with-no-artifact-adds-its-spend-test
+  (let [primary {:success true :content "I would change core.clj like so." :tokens 900
+                 :cost-usd 0.5}]
+    (testing "both turns' tokens and cost are in the total"
+      (let [result (invoke-with-turns primary {:success false :content ""
+                                               :error {:message "no files"}
+                                               :tokens 40 :cost-usd 0.01})]
+        (is (= 940 (get-in result [:metrics :tokens])))
+        (is (close? 0.51 (get-in result [:metrics :cost-usd])))
+        (is (not (contains? (:metrics result) :cost-unavailable?)))))
+    (testing "a reported recovery cost with unknown usage is added and stays exact"
+      (let [result (invoke-with-turns primary {:success false :content ""
+                                               :error {:message "cancelled"}
+                                               :cost-usd 0.2 :usage-unavailable? true})]
+        (is (close? 0.7 (get-in result [:metrics :cost-usd])))
+        (is (true? (get-in result [:metrics :usage-unavailable?])))
+        (is (not (contains? (:metrics result) :cost-unavailable?)))))
+    (testing "an unpriced recovery turn leaves the two-turn cost incomplete"
+      (let [result (invoke-with-turns primary {:success false :content ""
+                                               :error {:message "no files"} :tokens 40})]
+        (is (= 940 (get-in result [:metrics :tokens])))
+        (is (true? (get-in result [:metrics :cost-unavailable?])))))))
