@@ -23,7 +23,10 @@
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import
+   (java.nio.file Files LinkOption Path StandardCopyOption)
+   (java.nio.file.attribute FileAttribute PosixFilePermissions)))
 
 ;; ============================================================================
 ;; Store Protocol
@@ -93,6 +96,69 @@
       (str/replace "_" "/")
       (str/replace ".edn" "")))
 
+(def ^:private atomic-move-unsupported-class
+  "Class name of the exception Files/move throws when the filesystem cannot
+   move atomically. Matched by name because Babashka cannot resolve the class
+   literal in a catch clause."
+  "java.nio.file.AtomicMoveNotSupportedException")
+
+(defn- move-into-place!
+  "Move tmp over target atomically, or with a plain replace when the
+   filesystem does not support atomic moves. Other failures propagate."
+  [^java.io.File tmp ^java.io.File target]
+  (try
+    (Files/move (.toPath tmp) (.toPath target)
+                (into-array java.nio.file.CopyOption
+                            [StandardCopyOption/ATOMIC_MOVE
+                             StandardCopyOption/REPLACE_EXISTING]))
+    (catch Exception e
+      (if (= atomic-move-unsupported-class (.getName (class e)))
+        (Files/move (.toPath tmp) (.toPath target)
+                    (into-array java.nio.file.CopyOption
+                                [StandardCopyOption/REPLACE_EXISTING]))
+        (throw e)))))
+
+(defn- resolve-target
+  "An existing entry is followed through a symlink so the replace updates the
+   file it points at instead of swapping the link for a regular file."
+  ^java.io.File [^java.io.File file]
+  (if (.exists file)
+    (.toFile (.toRealPath (.toPath file) (into-array LinkOption [])))
+    file))
+
+(defn- create-temp-like!
+  "Create an empty sibling temp file for target. When target exists on a POSIX
+   filesystem the temp file has exactly its permissions from creation, so an
+   owner-only entry is neither loosened nor exposed while being written. The
+   temp name does not end in .edn, so list-keys never reports it."
+  ^java.io.File [^java.io.File target]
+  (let [^Path dir  (.toPath (.getParentFile target))
+        existing?  (.exists target)
+        posix?     (.supportsFileAttributeView (Files/getFileStore dir) "posix")
+        perms      (when (and existing? posix?)
+                     (Files/getPosixFilePermissions
+                      (.toPath target) (into-array LinkOption [])))
+        attrs      (if perms
+                     [(PosixFilePermissions/asFileAttribute perms)]
+                     [])
+        ^Path tmp  (Files/createTempFile dir "heuristic-" ".tmp"
+                                         (into-array FileAttribute attrs))]
+    (when perms
+      (Files/setPosixFilePermissions tmp perms))
+    (.toFile tmp)))
+
+(defn write-atomically!
+  "Write content to file via a sibling temp file and a move, so a crash
+   mid-write never leaves a truncated .edn that get-value cannot parse."
+  [^java.io.File file content]
+  (let [target (resolve-target file)
+        tmp    (create-temp-like! target)]
+    (try
+      (spit tmp content)
+      (move-into-place! tmp target)
+      (finally
+        (Files/deleteIfExists (.toPath tmp))))))
+
 (defrecord LocalFileStore [base-path]
   HeuristicStore
   (get-value [_ key]
@@ -103,7 +169,7 @@
   (put-value [_ key value]
     (ensure-directory base-path)
     (let [file (io/file base-path (str (key->filename key) ".edn"))]
-      (spit file (pr-str value))
+      (write-atomically! file (pr-str value))
       true))
 
   (list-keys [_]
