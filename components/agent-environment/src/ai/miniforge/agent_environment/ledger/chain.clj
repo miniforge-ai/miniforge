@@ -39,8 +39,7 @@
    [:history/previous [:maybe string?]]])
 
 (def ^{:stratum 0} record-name-format
-  "A record's file name: its revision zero-padded to twelve digits, so a
-   listing sorts in revision order. `record-name-pattern` reads it back."
+  "A record's file name: its revision zero-padded to twelve digits, so names sort by revision."
   "%012d.edn")
 
 (def ^{:stratum 0} record-name-pattern
@@ -48,34 +47,29 @@
   #"([0-9]{12})\.edn")
 
 (defn ^{:stratum 0} head-of
-  "The chain head `record`, stored as bytes with SHA-256 `digest`, makes:
-   its revision, digest and entry."
+  "The chain head made by `record`, whose stored bytes have SHA-256 `digest`."
   [record digest]
   {:chain/revision (:ledger/revision record)
    :chain/hash digest
    :chain/entry (:ledger/entry record)})
 
 (defn ^{:stratum 0} hashed
-  "A record as read with its digest, `{:ledger/document :ledger/digest}`,
-   as history returns it: the record with its digest as `:history/hash`."
+  "A record read with its digest, as history returns it: its digest as `:history/hash`."
   [{:ledger/keys [document digest]}]
   (assoc document :history/hash digest))
 
 (defn ^{:stratum 0} later
-  "Whichever of two verified heads of one chain is further along, so a
-   reader that verified an older head never replaces a newer one."
+  "The further-along of two verified heads, so an older one never replaces a newer one."
   [cached fresh]
   (if (< (get cached :chain/revision 0) (get fresh :chain/revision 0)) fresh cached))
 
 (defn- ^{:stratum 0} first-gap
-  "The first revision missing from `revisions`, which run 1, 2, 3 and on
-   in an intact chain; nil when none is missing."
+  "The first revision missing from `revisions`, which run 1, 2, 3 ... when intact; or nil."
   [revisions]
   (ffirst (remove (partial apply =) (map vector (iterate inc 1) revisions))))
 
 (defn- ^{:stratum 0} broken
-  "The refusal for `k`'s chain at `revision`: the key's ledger is
-   unavailable, for the reason `detail` names."
+  "The refusal for `k`'s chain at `revision`: its ledger is unavailable, for `detail`."
   [k detail revision]
   (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
                           {:ledger/key k :ledger/detail detail :ledger/revision revision}))
@@ -93,8 +87,7 @@
   (some->> (re-matches record-name-pattern file-name) second parse-long))
 
 (defn- ^{:stratum 1} links?
-  "True when `record` is `k`'s record at `revision` and follows the record
-   whose digest is `previous`."
+  "True when `record` is `k`'s record at `revision`, after the record digested `previous`."
   [k previous revision record]
   (and (m/validate ChainRecord record)
        (= [k revision previous] ((juxt :ledger/key :ledger/revision :history/previous) record))))

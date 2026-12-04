@@ -37,8 +37,7 @@
   (chain/revision-of (.getName file)))
 
 (defn- ^{:stratum 0} key-dir
-  "The directory holding `k`'s chain: one key names the same directory in
-   every process."
+  "The directory holding `k`'s chain, the same in every process."
   ^File [dir k]
   (io/file dir (disk/key-name k)))
 
@@ -60,8 +59,7 @@
     (catch DateTimeException _ nil)))
 
 (defn- ^{:stratum 0} unreadable
-  "The refusal for `file`, under `k`'s chain or naming `k`, for the reason
-   `detail` names."
+  "The refusal for `file`, under or naming `k`'s chain, for the reason `detail` names."
   [k detail ^File file]
   (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
                           {:ledger/key k :ledger/detail detail :ledger/path (.getPath file)}))
@@ -74,8 +72,7 @@
   (io/file (key-dir dir k) (chain/record-name revision)))
 
 (defn- ^{:stratum 1} numbered
-  "`files` as `[revision file]` pairs in revision order, or the refusal
-   for the first file whose name is not a revision."
+  "`files` as `[revision file]` pairs in order, or the refusal for one not named by a revision."
   [k files]
   (if-let [unnumbered (first (remove revision-of files))]
     (unreadable k :history/stray-file unnumbered)
