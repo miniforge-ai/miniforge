@@ -42,6 +42,14 @@ the summary.
      no-files result stands in for the implementer's.
    - The LLM client's empty-stream fallback: when the first invocation
      wrote output but no usage, the fallback's response is marked too.
+
+   The planner, tester and reviewer build their own success metrics in
+   `planner.clj`, `tester.clj` and `reviewer.clj`. All three are over the
+   three-layer budget, so the pre-commit stratum check refuses any edit to
+   them until each is split. Their phase metrics do not carry the mark
+   yet. The run summary does not
+   depend on them once the client usage ledger (#2590, #2591) reports
+   the run's tokens; the ledger records each response's own mark.
 3. Workflow: `context/merge-metrics` turns a phase's `:usage-unavailable?`
    (or a rolled-up run's `:tokens-unavailable?`) into `:tokens-unavailable?`
    and `:cost-unavailable?` on the run's metrics. The DAG roll-ups
