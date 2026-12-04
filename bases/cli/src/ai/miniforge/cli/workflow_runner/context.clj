@@ -144,7 +144,9 @@
    governed run whose client has it (`refuse-network-access-when-governed!`
    here, and again where the workflow acquires its environment)."
   ([workflow spec quiet] (create-llm-client workflow spec quiet nil))
-  ([workflow spec _quiet backend-override]
+  ([workflow spec quiet backend-override]
+   (create-llm-client workflow spec quiet backend-override nil))
+  ([workflow spec _quiet backend-override usage-ledger]
    (let [cfg (config/load-config)
          llm-backend (config/get-llm-backend
                       cfg
@@ -161,6 +163,7 @@
          (throw+ invalid (:anomaly/message invalid))))
      (if (contains? llm/backends llm-backend)
        (llm/create-client (cond-> {:backend llm-backend}
+                            usage-ledger (assoc :usage-ledger usage-ledger)
                             (and (true? network-access) (= :codex llm-backend))
                             (assoc :network-access? true)))
        (let [unknown (anomaly/anomaly :invalid-input
