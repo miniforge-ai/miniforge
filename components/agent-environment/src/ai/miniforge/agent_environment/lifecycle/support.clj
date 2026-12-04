@@ -100,10 +100,20 @@
   [refusal-of admission entry]
   (if (refusal-of entry) entry (assoc-in entry [:entry/admissions (:admission/id admission)] admission)))
 
-(defn ^{:stratum 0} admission-cleared
+(defn ^{:stratum 0} with-admissions
+  "`entry` holding `admissions`, without the key once none are left."
+  [entry admissions]
+  (if (seq admissions) (assoc entry :entry/admissions admissions) (dissoc entry :entry/admissions)))
+
+(defn ^{:stratum 0} may-still-run?
+  "True for a provider failure that says the call may have reached the
+   environment and still run there, its end unseen."
+  [result]
+  (true? (get-in result [:anomaly/data :call/may-still-run?])))
+
+(defn ^{:stratum 0} admission-end-unseen
   [id entry]
-  (let [left (dissoc (:entry/admissions entry) id)]
-    (if (seq left) (assoc entry :entry/admissions left) (dissoc entry :entry/admissions))))
+  (assoc-in entry [:entry/admissions id :admission/end-unseen?] true))
 
 (defn ^{:stratum 0} uncleared
   "`result` once the ledger cleared its admission, `cleared` being the
@@ -158,6 +168,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} admission-cleared
+  [id entry]
+  (with-admissions entry (dissoc (:entry/admissions entry) id)))
+
+(defn ^{:stratum 1} unseen-ended
+  "`entry` without the admissions whose end was unseen: a confirmed stop ended them."
+  [entry]
+  (with-admissions entry (into {} (remove (comp :admission/end-unseen? val)) (:entry/admissions entry))))
+
 (defn ^{:stratum 1} reported-steps
   "The steps under `k` in a provider response. A response without any, such
    as an anomaly, is one unconfirmed step, never an empty success."
@@ -202,14 +221,13 @@
                        _ (lost-lease changed lease :environment/persist-artifacts at)]
         changed))))
 
-(defn ^{:stratum 1} cleared!
-  "Clear `admission` from `lease`'s entry once the provider answered, and
-   return `result`, or `uncleared`'s when the ledger did not clear it. A
-   call with no admission returns `result`."
+(defn ^{:stratum 1} kept-unseen!
+  "Mark `admission` on `lease`'s entry as returned with its end unseen and
+   return `result`, the provider's failure: the call may still run, so it
+   stays in flight until a confirmed stop or a verified release ends it."
   [c lease admission result]
-  (if admission
-    (uncleared (controller/settle! c lease (partial admission-cleared (:admission/id admission))) result)
-    result))
+  (controller/settle! c lease (partial admission-end-unseen (:admission/id admission)))
+  result)
 
 (defn ^{:stratum 1} cancel-stops
   "Ids of the calls admitted on `entry` that a cancel refuses: the work a
@@ -223,6 +241,26 @@
     ((:controller/persist! c) lease path text)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} cleared!
+  "Clear `admission` from `lease`'s entry once the provider answered, and
+   return `result`, or `uncleared`'s when the ledger did not clear it. A
+   failure whose end the provider did not see keeps the admission. A call
+   with no admission returns `result`."
+  [c lease admission result]
+  (cond
+    (nil? admission) result
+    (may-still-run? result) (kept-unseen! c lease admission result)
+    :else (uncleared (controller/settle! c lease (partial admission-cleared (:admission/id admission))) result)))
+
+(defn ^{:stratum 2} drained!
+  "`drained-step` for the calls `ids` once the provider's stop answered
+   with `reported` steps. A stop that applied ended every call whose end
+   was unseen, so those leave the entry first."
+  [c lease ids reported]
+  (when (= :outcome/applied (receipt/steps-outcome reported))
+    (controller/settle! c lease unseen-ended))
+  (drained-step c lease ids))
 
 (defn ^{:stratum 2} entry-check
   "The ledger entry for `lease` as read now, with why `acting` may not run
