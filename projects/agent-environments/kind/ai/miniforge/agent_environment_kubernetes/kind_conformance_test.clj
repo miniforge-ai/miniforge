@@ -26,6 +26,7 @@
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -57,6 +58,17 @@
 (def ^{:stratum 0} small-limits
   {:limits/cpu-millicores 100 :limits/memory-mib 64 :limits/ephemeral-storage-mib 64})
 
+(defn- ^{:stratum 0} polled
+  "Call `poll` until `done?` holds for its answer or `attempts` run out,
+   `interval-ms` apart. Real pods start asynchronously; this is the one
+   place these tests wait."
+  [attempts interval-ms done? poll]
+  (loop [n attempts]
+    (let [r (poll)]
+      (if (or (done? r) (zero? n))
+        r
+        (do (Thread/sleep (long interval-ms)) (recur (dec n)))))))
+
 (defn- ^{:stratum 0} configured?
   [ctx config-file]
   (boolean (and ctx (str/starts-with? ctx "kind-") (not (str/blank? config-file)))))
@@ -76,14 +88,9 @@
     (kubernetes/kubectl-run settings args stdin)))
 
 (defn- ^{:stratum 1} await-ready
-  "Poll a readiness thunk until ready or out of attempts. Real pods start
-   asynchronously; this is the one place a test waits."
+  "Poll a readiness thunk until ready or out of attempts."
   [poll]
-  (loop [n ready-attempts]
-    (let [r (poll)]
-      (if (or (:readiness/ready? r) (zero? n))
-        r
-        (do (Thread/sleep (long ready-interval-ms)) (recur (dec n)))))))
+  (polled ready-attempts ready-interval-ms :readiness/ready? poll))
 
 (def ^{:stratum 1} context (System/getenv context-env))
 
@@ -91,6 +98,13 @@
 
 (defn- ^{:stratum 1} dedicated-request []
   {:environment/isolation :isolation/dedicated-kernel
+   :environment/limits small-limits
+   :environment/tenant-id (random-uuid)
+   :environment/run-id (random-uuid)
+   :environment/task-id (random-uuid)})
+
+(defn- ^{:stratum 1} shared-request []
+  {:environment/isolation :isolation/shared-kernel
    :environment/limits small-limits
    :environment/tenant-id (random-uuid)
    :environment/run-id (random-uuid)
@@ -105,6 +119,11 @@
       (assoc :kubernetes/kubeconfig config-file)
       (assoc-in [:kubernetes/runtimes :isolation/dedicated-kernel]
                 {:runtime/class absent-runtime-class :runtime/node-selector {}})))
+
+(defn- ^{:stratum 1} await-observed
+  "Poll `observe` until the target is ready or out of attempts."
+  [provider target]
+  (polled ready-attempts ready-interval-ms :observed/ready? #(protocol/observe provider target)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -148,3 +167,25 @@
         (is (= [:outcome/applied] (mapv :step/outcome (:deprovision/steps stale))))
         (is (= second-uid (:observed/uid still-there))))
       (protocol/deprovision! provider (assoc target :target/uid second-uid)))))
+
+(deftest ^{:stratum 2} test-file-calls-stay-in-the-scratch-volumes
+  (when (configured? context kubeconfig)
+    (let [provider (kubernetes/create-provider (settings context kubeconfig))
+          target (forced-target)
+          uid (:provision/uid (protocol/provision! provider target (shared-request)))
+          leased (assoc target :target/uid uid)
+          plant {:exec/argv ["sh" "-c" "ln -s /etc/hostname /work/link && ln -s /etc /work/etcdir"] :exec/timeout-ms 30000}]
+      (try
+        (await-observed provider leased)
+        (is (= 0 (:exec/exit (protocol/exec! provider leased plant))))
+        (testing "given a plain path in /work → written and read back"
+          (is (= {:file/path "/work/out.txt"} (protocol/write-file! provider leased "/work/out.txt" "inside")))
+          (is (= "inside" (protocol/read-file provider leased "/work/out.txt"))))
+        (testing "given symlinks planted in /work → a read or write through them is refused in the container"
+          (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch
+                 (anomaly/subtype (protocol/read-file provider leased "/work/link"))))
+          (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch
+                 (anomaly/subtype (protocol/write-file! provider leased "/work/etcdir/planted" "x"))))
+          (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch
+                 (anomaly/subtype (protocol/write-file! provider leased "/work/link" "x")))))
+        (finally (protocol/deprovision! provider leased))))))
