@@ -14,13 +14,14 @@ Do not merge this experiment.
 
 ## Contract
 
-Mint short-lived tokens for the existing Homebrew and website installations, using their current permissions.
-This run cannot grant access. The action revokes each token at job completion.
-Read repository, installation identifier and App permission metadata. The earlier Miniforge CI App probe identified a
-read-only App.
+Use the pinned v3 action with the public client ID of the known read-only App.
+First request contents-read access to verify the credentials and installation.
+Then request pull-request write access with the same credentials. Token creation must reject the second request.
+Inspect the service error to confirm the reason is denied permissions.
 
-The experiment performs no repository writes, checkout, dependency installation, catalog claim, model call or message.
-It uses the organization credentials inside Actions and never returns their values to the local machine.
+The prior metadata probes identified two contents-only writer Apps and a read-only CI App.
+This experiment grants no new App access and performs no repository write, checkout or model call.
+The action revokes issued tokens at job completion. Credential values stay inside Actions.
 
 ## Validation
 
