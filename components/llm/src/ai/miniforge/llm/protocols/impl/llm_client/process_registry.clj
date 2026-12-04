@@ -77,7 +77,6 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} stop-registered!
-  "Close `reg`, then `stop-trees!` every process registered in it."
   [reg grace-ms]
   (close! reg)
   (stop-trees! (processes reg) grace-ms))

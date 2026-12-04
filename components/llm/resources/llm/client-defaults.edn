@@ -69,10 +69,8 @@
   :parse-anomaly-preview-chars 200
   :parse-anomaly-samples 5}
 
- ;; miniforge's exit (Ctrl-C, SIGTERM, System/exit) stops every agent CLI
- ;; still running, with the MCP servers and tool commands it started:
- ;; SIGTERM, then SIGKILL for what is left. Each phase waits up to this
- ;; long, so exit waits at most twice this.
+ ;; Wait per phase (SIGTERM, then SIGKILL) when miniforge's exit stops the
+ ;; agent CLIs still running; exit waits at most twice this.
  :agent-process
  {:exit-stop-grace-ms 1000}
 

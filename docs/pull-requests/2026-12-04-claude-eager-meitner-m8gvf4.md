@@ -152,13 +152,28 @@ needed.
 
 ## Related Issues/PRs
 
-1. #2588: `subprocess/stop-tree!`, the polite-then-forced tree stop used
-   here.
+- Base branch: `main`.
+- Depends on #2588 (merged): `subprocess/stop-tree!`, the
+  polite-then-forced tree stop used here.
 
 ## Notes
 
+- `process-registry/start!` throws its refusal instead of returning an
+  anomaly, a deliberate reading of `exceptions-as-data` (005). The refusal
+  is raised on the same channel as the `IOException` a failed
+  `ProcessBuilder.start` already throws from that call. Returning an
+  anomaly would give `start!` two failure channels, or would mean converting
+  the whole spawn path to anomaly returns across the llm interface. Starting
+  the process and stopping it at once would not throw, but the JVM could
+  halt mid-stop and leave exactly the orphan the closed registry prevents.
+- Exit statuses are unchanged: 130 on SIGINT and 143 on SIGTERM, as N5
+  requires. A process stops only the agents it started itself, so a console
+  following a workflow that runs elsewhere stops nothing.
 - `llm/client-defaults.edn` has no Malli schema. This gap already existed;
   this change only adds one key.
+- The llm message catalog keeps system-audience keys in `en-US.edn` under
+  `.system/` names. The component has no `system.edn`, and the new key
+  follows that existing convention.
 - SIGKILL to miniforge still leaves agents running. No process can run code
   after it receives SIGKILL.
 - Each stop lists its process's descendants by scanning the process table.

@@ -81,6 +81,11 @@
   [handles]
   (run! #(.destroyForcibly ^ProcessHandle %) handles))
 
+(defn- ^{:stratum 0} deliver-once-gone!
+  [left reg process]
+  (when-not (contains? (sut/processes reg) process)
+    (deliver left true)))
+
 (defn- ^{:stratum 0} rejecting-future-call
   "`future-call` once `shutdown-agents` has run."
   [_]
@@ -101,8 +106,7 @@
   "True once `process` leaves `reg`, false when `exit-wait-ms` passes first."
   [reg process]
   (let [left (promise)
-        check! #(when-not (contains? (sut/processes reg) process)
-                  (deliver left true))]
+        check! #(deliver-once-gone! left reg process)]
     (add-watch reg left (fn [_ _ _ _] (check!)))
     (check!)
     (try
