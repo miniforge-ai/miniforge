@@ -19,7 +19,10 @@
   "The namespace and pod one environment is made of. The pod names the
    RuntimeClass its isolation level maps to, so a missing RuntimeClass
    fails admission instead of running on the node default; it mounts no
-   host path and no service-account token, and runs non-root.")
+   host path and no service-account token, and runs non-root. `:target/uid`
+   here is the namespace's own UID, not the environment UID."
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.handle :as handle]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -116,10 +119,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} namespace-manifest
-  [target request]
-  {:apiVersion "v1"
-   :kind "Namespace"
-   :metadata {:name (:target/namespace target) :labels (labels target request)}})
+  "The environment's namespace, annotated with `profile` when there is one."
+  [target request profile]
+  (let [metadata (cond-> {:name (:target/namespace target) :labels (labels target request)}
+                   profile (assoc :annotations {handle/profile-annotation profile}))]
+    {:apiVersion "v1"
+     :kind "Namespace"
+     :metadata metadata}))
 
 (defn ^{:stratum 2} pod-manifest
   "The environment's single long-lived pod. `runtime` is the isolation

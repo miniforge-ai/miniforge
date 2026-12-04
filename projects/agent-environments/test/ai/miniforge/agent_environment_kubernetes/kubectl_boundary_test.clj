@@ -36,6 +36,8 @@
 
 (def ^{:stratum 0} kubeconfig "/nonexistent/kubeconfig")
 
+(def ^{:stratum 0} server "https://pinned.cluster.example:6443")
+
 (def ^{:stratum 0} generous-deadline-ms
   "Long enough for `echo` or `cat` to start and exit on a loaded CI runner."
   10000)
@@ -133,7 +135,10 @@
       (is (= (str "--context " context " get namespace") (str/trim (:kubectl/out result))))))
   (testing "given a kubeconfig → --kubeconfig before --context"
     (let [result (kubectl/run (assoc (settings "echo" generous-deadline-ms) :kubernetes/kubeconfig kubeconfig) ["version"] nil)]
-      (is (= (str "--kubeconfig " kubeconfig " --context " context " version") (str/trim (:kubectl/out result)))))))
+      (is (= (str "--kubeconfig " kubeconfig " --context " context " version") (str/trim (:kubectl/out result))))))
+  (testing "given a pinned API server → --server after --context"
+    (let [result (kubectl/run (assoc (settings "echo" generous-deadline-ms) :kubernetes/server server) ["version"] nil)]
+      (is (= (str "--context " context " --server " server " version") (str/trim (:kubectl/out result)))))))
 
 (deftest ^{:stratum 2} test-stdin-reaches-the-process
   (let [result (kubectl/run (settings (stand-in stdin-echo) generous-deadline-ms) ["apply" "-f" "-"] "manifest body")]

@@ -28,15 +28,19 @@
 (def ^{:stratum 0} default-runtime {:runtime/class nil :runtime/node-selector {}})
 
 (deftest ^{:stratum 0} test-namespace-is-labelled-with-its-owner-and-generation
-  (let [labels (get-in (manifests/namespace-manifest fx/target fx/request) [:metadata :labels])]
+  (let [labels (get-in (manifests/namespace-manifest fx/placed fx/request fx/stale-profile) [:metadata :labels])]
     (is (= manifests/managed-by (get labels "app.kubernetes.io/managed-by")))
     (is (= "1" (get labels "miniforge.ai/lease-generation")))
     (is (= (str (:environment/tenant-id fx/request)) (get labels "miniforge.ai/tenant-id")))))
 
+(deftest ^{:stratum 0} test-namespace-records-its-profile-hash-when-it-has-one
+  (is (= {"miniforge.ai/profile-hash" fx/stale-profile} (get-in (manifests/namespace-manifest fx/placed fx/request fx/stale-profile) [:metadata :annotations])))
+  (is (not (contains? (:metadata (manifests/namespace-manifest fx/placed fx/request nil)) :annotations))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-pod-names-the-runtime-class-it-requires
-  (let [spec (:spec (manifests/pod-manifest (fx/settings) kata-runtime fx/target fx/request))]
+  (let [spec (:spec (manifests/pod-manifest (fx/settings) kata-runtime fx/placed fx/request))]
     (testing "given a dedicated-kernel runtime → its RuntimeClass and nodes, never the node default"
       (is (= fx/kata (:runtimeClassName spec)))
       (is (= fx/kata-nodes (:nodeSelector spec))))
@@ -48,7 +52,7 @@
     (is (= {:cpu "500m" :memory "512Mi" :ephemeral-storage "1024Mi"} (get-in spec [:containers 0 :resources :limits])))))
 
 (deftest ^{:stratum 1} test-every-mount-is-a-declared-scratch-volume
-  (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/target fx/request))
+  (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request))
         declared (set (map :name (:volumes spec)))
         container (get-in spec [:containers 0])
         mounted (set (map :mountPath (:volumeMounts container)))]
@@ -57,13 +61,13 @@
     (is (= declared (set (map :name (:volumeMounts container)))))))
 
 (deftest ^{:stratum 1} test-the-pod-name-is-bound-to-the-namespace-uid
-  (is (= fx/pod (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/target fx/request) [:metadata :name]))))
+  (is (= fx/pod (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request) [:metadata :name]))))
 
 (deftest ^{:stratum 1} test-the-pod-is-owned-by-the-namespace-uid-it-was-made-for
-  (is (= [{:apiVersion "v1" :kind "Namespace" :name (:target/namespace fx/target) :uid (:target/uid fx/target)}]
-         (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/target fx/request) [:metadata :ownerReferences]))))
+  (is (= [{:apiVersion "v1" :kind "Namespace" :name (:target/namespace fx/placed) :uid (:target/uid fx/placed)}]
+         (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request) [:metadata :ownerReferences]))))
 
 (deftest ^{:stratum 1} test-node-default-runtime-omits-the-runtime-class
-  (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/target fx/request))]
+  (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request))]
     (is (not (contains? spec :runtimeClassName)))
     (is (not (contains? spec :nodeSelector)))))

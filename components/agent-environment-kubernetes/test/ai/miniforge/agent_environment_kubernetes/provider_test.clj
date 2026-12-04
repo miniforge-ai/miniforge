@@ -18,9 +18,11 @@
 (ns ai.miniforge.agent-environment-kubernetes.provider-test
   (:require
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+   [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [cheshire.core :as json]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -35,11 +37,20 @@
   (anomaly/anomaly :timeout "kubectl deadline" {}))
 
 (def ^{:stratum 0} healthy
-  [[["get" "--raw"] (fx/result 0 "ok")]
+  [[["config" "view"] (fx/result 0 fx/server)]
+   [["get" "--raw"] (fx/result 0 "ok")]
    [["get" "runtimeclass"] (fx/result 0 "runtimeclass.node.k8s.io/kata-test")]
    [["get" "nodes"] (fx/result 0 "node/sandbox-1")]
    [["get" "namespace"] (fx/namespace-read fx/uid)]
-   [["create"] (fx/namespace-read fx/uid)]])
+   [["create"] (fx/created fx/uid)]])
+
+(def ^{:stratum 0} elsewhere
+  "A namespace read that reached another cluster, which has no namespace of that name."
+  (fx/result 0 (fx/listing fx/other-cluster-uid nil)))
+
+(def ^{:stratum 0} unbound-target
+  "A target whose UID is a bare namespace UID, naming no cluster."
+  (assoc fx/target :target/uid fx/uid))
 
 (def ^{:stratum 0} unseen-failures
   "What the kubectl boundary returns when a call it started ends without
@@ -62,6 +73,13 @@
   "What the boundary returns when kubectl could not be started at all."
   (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-unavailable "no kubectl" {}))
 
+(defn- ^{:stratum 0} answered-at
+  "A namespace read at `server` lists only its kube-system; a create succeeds."
+  [server args]
+  (if (= ["get" "namespace"] (take 2 args))
+    (fx/result 0 (fx/listing (get {fx/server fx/cluster-uid fx/other-server fx/other-cluster-uid} server) nil))
+    (fx/created fx/uid)))
+
 (defn- ^{:stratum 0} marked? [result] (true? (get-in result [:anomaly/data :call/may-still-run?])))
 
 (defn- ^{:stratum 0} provider
@@ -83,6 +101,19 @@
          (anomaly/subtype (kubernetes/create-provider (kubernetes/default-settings))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} retargeting-runner
+  "kubectl whose context names `fx/server` until the first namespace read,
+   then `fx/other-server`; a call reaches its pinned server, else the
+   context's. Records `[server verb]` for each cluster call in `calls`."
+  [calls]
+  (let [current (atom fx/server)]
+    (fn [settings args _stdin]
+      (let [reached (get settings :kubernetes/server @current)
+            config? (= ["config" "view"] (take 2 args))]
+        (when-not config? (swap! calls conj [reached (first args)]))
+        (when (= ["get" "namespace"] (take 2 args)) (reset! current fx/other-server))
+        (if config? (fx/result 0 @current) (answered-at reached args))))))
 
 (defn- ^{:stratum 1} file-calls
   "Exec, write and read through `p` on the fixture target."
@@ -168,13 +199,22 @@
       (is (false? (observed dedicated (fx/pod-json "dedicated-kernel" nil "True"))))
       (is (false? (observed dedicated (fx/pod-json "dedicated-kernel" fx/kata "False")))))
     (testing "given a namespace with no isolation label, or one the settings do not map → not ready"
-      (is (false? (observed (fx/namespace-read fx/uid) (fx/pod-json "dedicated-kernel" fx/kata "True"))))
-      (is (false? (observed (fx/labelled-read fx/uid "unmapped") (fx/pod-json "unmapped" nil "True")))))))
+      (is (false? (observed (fx/unlabelled-read fx/uid) (fx/pod-json "dedicated-kernel" fx/kata "True"))))
+      (is (false? (observed (fx/labelled-read fx/uid "unmapped") (fx/pod-json "unmapped" nil "True")))))
+    (testing "given a namespace made under another profile, its pod Ready on the mapped RuntimeClass → not ready"
+      (is (false? (observed (fx/profiled-read fx/uid fx/stale-profile) (fx/pod-json "dedicated-kernel" fx/kata "True")))))))
 
 (deftest ^{:stratum 1} test-observe-reports-the-labelled-generation-and-unreadable-namespaces
-  (testing "given the namespace → its UID and labelled generation"
-    (is (= {:observed/uid fx/uid :observed/generation fx/generation}
+  (testing "given the namespace → its UID joined to the cluster's, and its labelled generation"
+    (is (= {:observed/uid (:target/uid fx/target) :observed/generation fx/generation}
            (select-keys (protocol/observe (provider (atom []) healthy) fx/target) [:observed/uid :observed/generation]))))
+  (testing "given a target with no UID yet → the UID joined to the cluster the read reached"
+    (is (= (:target/uid fx/target) (:observed/uid (protocol/observe (provider (atom []) healthy) (assoc fx/target :target/uid nil))))))
+  (testing "given the read reaching another cluster, or a UID naming none → cluster-mismatch, never an absent namespace"
+    (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch
+           (anomaly/subtype (protocol/observe (provider (atom []) (into [[["get" "namespace"] elsewhere]] healthy)) fx/target))))
+    (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch
+           (anomaly/subtype (protocol/observe (provider (atom []) healthy) unbound-target)))))
   (testing "given an unreachable API server → an anomaly, never an absent namespace"
     (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed
            (anomaly/subtype (protocol/observe (provider (atom []) (into [[["get" "namespace"] fx/unreachable]] healthy)) fx/target))))))
@@ -205,12 +245,51 @@
     (testing "given it lingering after the wait → uncertain; a refused delete → failed"
       (is (= [:outcome/uncertain] (deprovisioned (atom []) [] fx/target)))
       (is (= [:outcome/failed] (deprovisioned (atom []) [[["delete"] (fx/refusal "Forbidden")]] fx/target))))
-    (testing "given a target with no UID → failed, and nothing is deleted by name"
+    (testing "given a target with no UID, or one naming no cluster → failed, and nothing is deleted by name"
+      (doseq [target [(assoc fx/target :target/uid nil) unbound-target]]
+        (let [calls (atom [])]
+          (is (= [:outcome/failed] (deprovisioned calls [] target)))
+          (is (not (contains? (verbs calls) "delete"))))))
+    (testing "given the read reaching another cluster → failed, and no delete is sent"
       (let [calls (atom [])]
-        (is (= [:outcome/failed] (deprovisioned calls [] (assoc fx/target :target/uid nil))))
+        (is (= [:outcome/failed] (deprovisioned calls [[["get" "namespace"] elsewhere]] fx/target)))
         (is (not (contains? (verbs calls) "delete")))))))
 
+(deftest ^{:stratum 1} test-provision-binds-the-uid-to-the-cluster-and-records-the-profile
+  (let [calls (atom [])
+        provisioned (protocol/provision! (provider calls (into [[["get" "namespace"] fx/absent-read]] healthy)) fx/target fx/request)
+        namespace-create (some #(when (= "create" (first (:args %))) (json/parse-string (:stdin %))) @calls)]
+    (is (= (:target/uid fx/target) (:provision/uid provisioned)))
+    (is (= "Namespace" (get namespace-create "kind")))
+    (is (= (handle/profile-hash (fx/settings) :isolation/dedicated-kernel)
+           (get-in namespace-create ["metadata" "annotations" handle/profile-annotation])))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-calls-run-only-on-the-handles-cluster-and-profile
+  (testing "given the read reaching another cluster, even one showing the same namespace UID → refused, nothing runs"
+    (let [calls (atom [])
+          same-uid-elsewhere (fx/result 0 (fx/listing fx/other-cluster-uid (fx/namespace-metadata fx/uid "dedicated-kernel" nil)))]
+      (doseq [answer [elsewhere same-uid-elsewhere]
+              result (file-calls (provider calls (into [[["get" "namespace"] answer]] healthy)))]
+        (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype result))))
+      (is (= [:outcome/failed] (outcomes (:cancel/steps (protocol/cancel! (provider calls (into [[["get" "namespace"] elsewhere]] healthy)) fx/target)))))
+      (is (not (contains? (verbs calls) "exec")))))
+  (testing "given a UID naming no cluster → refused, nothing runs"
+    (let [calls (atom [])]
+      (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch
+             (anomaly/subtype (protocol/exec! (provider calls healthy) unbound-target probe-command))))
+      (is (not (contains? (verbs calls) "exec")))))
+  (testing "given the namespace made under another profile, or recording none → exec and file calls refused, nothing runs"
+    (let [calls (atom [])]
+      (doseq [answer [(fx/profiled-read fx/uid fx/stale-profile) (fx/unlabelled-read fx/uid)]
+              result (file-calls (provider calls (into [[["get" "namespace"] answer]] healthy)))]
+        (is (= :anomalies.agent-environment-kubernetes/profile-changed (anomaly/subtype result))))
+      (is (not (contains? (verbs calls) "exec")))))
+  (testing "given the namespace made under another profile → a cancel still stops its work"
+    (is (= [:outcome/applied]
+           (outcomes (:cancel/steps (protocol/cancel! (provider (atom []) (into [[["get" "namespace"] (fx/profiled-read fx/uid fx/stale-profile)]] healthy))
+                                                      fx/target)))))))
 
 (deftest ^{:stratum 2} test-provision-step-outcomes
   (let [steps #(outcomes (:provision/steps (protocol/provision! (provider (atom []) (into % healthy)) fx/target fx/request)))]
@@ -223,8 +302,12 @@
       (is (= [:outcome/failed] (steps [[["create"] (fx/refusal "AlreadyExists")]]))))
     (testing "given a lost answer → uncertain, even with the name then absent, since the request may still commit"
       (is (= [:outcome/uncertain] (steps [[["create"] lost] [["get" "namespace"] fx/absent-read]])))
-      (is (= [:outcome/uncertain] (steps [[["create"] lost]])))
-      (is (= [:outcome/uncertain] (steps [[["create"] lost] [["get" "namespace"] fx/unreachable]]))))))
+      (is (= [:outcome/uncertain] (steps [[["create"] lost]]))))
+    (testing "given the cluster's UID unreadable → failed, and nothing is created"
+      (let [calls (atom [])
+            provisioned (protocol/provision! (provider calls (into [[["get" "namespace"] fx/unreachable]] healthy)) fx/target fx/request)]
+        (is (= {:provision/uid nil :provision/steps [{:step/name :step/namespace :step/outcome :outcome/failed}]} provisioned))
+        (is (not (contains? (verbs calls) "create")))))))
 
 (deftest ^{:stratum 2} test-a-lost-pod-create-is-uncertain-not-failed
   (let [result (protocol/provision! (pod-create-answered healthy lost) fx/target fx/request)]
@@ -261,3 +344,15 @@
   (testing "given the command's own nonzero exit → its exit and stderr, kubectl's line removed, not marked"
     (is (= {:exec/exit 2 :exec/stdout "" :exec/stderr "err"}
            (protocol/exec! (provider (atom []) (into [[["exec"] (fx/remote-exit 2 "err")]] healthy)) fx/target probe-command)))))
+
+(deftest ^{:stratum 2} test-every-call-of-an-operation-reaches-one-api-server
+  (testing "given the context retargeted between the cluster read and the creates → every call still reaches the first server"
+    (let [calls (atom [])
+          provisioned (protocol/provision! (kubernetes/create-provider (fx/settings) (retargeting-runner calls)) fx/target fx/request)]
+      (is (= (:target/uid fx/target) (:provision/uid provisioned)))
+      (is (= [[fx/server "get"] [fx/server "create"] [fx/server "create"]] @calls))))
+  (testing "given a kubeconfig naming no server → refused before any cluster call"
+    (let [calls (atom [])
+          unresolved (provider calls (into [[["config" "view"] (fx/result 0 "")]] healthy))]
+      (is (= :anomalies.agent-environment-kubernetes/server-unresolved (anomaly/subtype (protocol/exec! unresolved fx/target probe-command))))
+      (is (= #{"config"} (verbs calls))))))

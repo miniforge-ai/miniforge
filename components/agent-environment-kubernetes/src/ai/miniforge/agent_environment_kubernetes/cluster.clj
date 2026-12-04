@@ -21,6 +21,7 @@
    turns into a failed step, a preflight reason or an anomaly; nothing here
    throws. A read the API server did not answer is never taken as absence."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -36,10 +37,6 @@
   "kubectl error reasons by which the API server refused a request outright,
    so nothing was created or deleted."
   ["(AlreadyExists)" "(Forbidden)" "(Invalid)" "(BadRequest)"])
-
-(def ^{:stratum 0} absent
-  "The identity of a namespace the API server says does not exist."
-  {:namespace/uid nil :namespace/generation nil :namespace/isolation nil})
 
 (defn ^{:stratum 0} selector-arg [selector]
   (str/join "," (map (fn [[k v]] (str k "=" v)) (sort selector))))
@@ -72,6 +69,10 @@
     :anomalies.agent-environment-kubernetes/output-limit-exceeded
     :anomalies.agent-environment-kubernetes/exec-status-unknown})
 
+(def ^{:stratum 0} server-query
+  "Reads the API server URL the context names from the kubeconfig; no cluster call."
+  ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}"])
+
 (defn ^{:stratum 0} create!
   "Create one manifest; kubectl's result, whose output is the created object."
   [run manifest]
@@ -95,10 +96,17 @@
                          {:kubectl/exit (:kubectl/exit result) :kubectl/err (:kubectl/err result)})))
 
 (defn- ^{:stratum 0} identity-of
+  "What a namespace's `metadata` records; all nil for no metadata."
   [metadata]
   {:namespace/uid (:uid metadata)
    :namespace/generation (some-> (get-in metadata [:labels :miniforge.ai/lease-generation]) parse-long)
-   :namespace/isolation (get-in metadata [:labels :miniforge.ai/isolation])})
+   :namespace/isolation (get-in metadata [:labels :miniforge.ai/isolation])
+   :namespace/profile (get-in metadata [:annotations (keyword handle/profile-annotation)])})
+
+(defn- ^{:stratum 0} metadata-by-name
+  "Each listed object's metadata by name; a one-name read prints no List."
+  [listed]
+  (into {} (map (juxt (comp :name :metadata) :metadata)) (get listed :items [listed])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -127,6 +135,15 @@
   [result]
   (boolean (some #(answered-with? % result) refusal-reasons)))
 
+(defn ^{:stratum 1} server
+  "The API server URL the context names now, or a `server-unresolved`
+   anomaly when the kubeconfig cannot be read or names none."
+  [run]
+  (let [result (run server-query nil)
+        url (when (ok? result) (not-empty (str/trim (:kubectl/out result))))]
+    (or url (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/server-unresolved
+                                 (msg/t :anomalies.agent-environment-kubernetes/server-unresolved) {}))))
+
 (defn ^{:stratum 1} parsed [result]
   (when (ok? result) (json/parse-string (:kubectl/out result) true)))
 
@@ -153,18 +170,17 @@
       :else (or (remote-exit result) (status-unknown result)))))
 
 (defn ^{:stratum 2} namespace-identity
-  "`{:namespace/uid s :namespace/generation n-or-nil :namespace/isolation
-   s-or-nil}`: the UID of `namespace`, and the lease generation and
-   isolation level labelled on it at provision. All
-   are nil only when a read that succeeded found nothing
-   (`--ignore-not-found` prints nothing for an absent object); a read that
-   failed is an anomaly, never absence, whatever its error text says."
+  "The cluster's UID (its kube-system namespace's) with `namespace`'s UID,
+   lease generation, isolation and profile hash, read in one call. The
+   namespace fields are nil only when a read listed kube-system without it;
+   any other read is an anomaly, never absence, whatever its error text says."
   [run namespace]
-  (let [result (run ["get" "namespace" namespace "-o" "json" "--ignore-not-found=true"] nil)]
-    (cond
-      (not (ok? result)) (unreadable result)
-      (str/blank? (:kubectl/out result)) absent
-      :else (identity-of (:metadata (parsed result))))))
+  (let [result (run ["get" "namespace" handle/cluster-namespace namespace "-o" "json" "--ignore-not-found=true"] nil)
+        listed (metadata-by-name (parsed result))
+        cluster-uid (get-in listed [handle/cluster-namespace :uid])]
+    (if cluster-uid
+      (assoc (identity-of (get listed namespace)) :cluster/uid cluster-uid)
+      (unreadable result))))
 
 (defn ^{:stratum 2} pod-state
   "`{:pod/ready? bool :pod/runtime-class s-or-nil :pod/isolation s-or-nil}`

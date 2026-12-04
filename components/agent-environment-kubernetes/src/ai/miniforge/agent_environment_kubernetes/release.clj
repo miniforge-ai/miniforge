@@ -16,13 +16,13 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.release
-  "Deleting an environment's namespace only while it is the one provisioned.
-   The delete carries the namespace UID as an API precondition, so a
-   namespace recreated under the same name is never deleted in its place,
-   and the delete counts as applied only once that UID is confirmed gone."
+  "Deleting an environment's namespace only while it is the one provisioned,
+   on the handle's own cluster. The delete carries the namespace UID as an
+   API precondition, so a namespace recreated under the same name is never
+   deleted in its place; it is sent only after a read shows the handle's
+   cluster, and counts as applied only once a read there shows the UID gone."
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
-   [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -35,10 +35,16 @@
   {:apiVersion "v1" :kind "DeleteOptions" :preconditions {:uid uid}})
 
 (defn- ^{:stratum 0} gone?
-  "True when a read shows the name no longer carries `uid`: absent, or
-   recreated under another UID. A read that failed shows nothing."
-  [uid identity]
-  (and (not (anomaly/anomaly? identity)) (not= uid (:namespace/uid identity))))
+  "True when a read on `cluster-uid`'s cluster shows the name no longer
+   carries `namespace-uid`: absent, or recreated under another UID. A read
+   that failed, or that reached another cluster, shows nothing."
+  [{:handle/keys [cluster-uid namespace-uid]} identity]
+  (and (= cluster-uid (:cluster/uid identity)) (not= namespace-uid (:namespace/uid identity))))
+
+(defn- ^{:stratum 0} still-there?
+  "True when a read on the handle's cluster shows the name still carrying its namespace UID."
+  [{:handle/keys [cluster-uid namespace-uid]} identity]
+  (and (= cluster-uid (:cluster/uid identity)) (= namespace-uid (:namespace/uid identity))))
 
 (defn- ^{:stratum 0} awaited!
   "Wait for the name to be deleted. Its exit is not trusted: the outcome
@@ -55,17 +61,19 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} delete-namespace!
-  "Delete `namespace` while it still has `uid`, then wait up to
-   `timeout-seconds`: `:outcome/applied` once a read shows the name no
-   longer carries `uid`, `:outcome/failed` when the API refused the delete
-   and a read shows `uid` still there, else `:outcome/uncertain` (accepted
-   but not confirmed, unanswered, or unreadable afterwards). `run` must
-   allow the wait its full timeout."
-  [run namespace uid timeout-seconds]
-  (let [deleted (deleted! run namespace uid)
-        _ (when (cluster/ok? deleted) (awaited! run namespace timeout-seconds))
-        after (cluster/namespace-identity run namespace)]
-    (cond
-      (gone? uid after) :outcome/applied
-      (and (cluster/refused? deleted) (= uid (:namespace/uid after))) :outcome/failed
-      :else :outcome/uncertain)))
+  "Delete `namespace` while it has the namespace UID `bound` names, then wait
+   up to `timeout-seconds`. Applied once a read on the handle's cluster shows
+   the UID gone; failed when nothing was sent (the first read failed or
+   reached another cluster) or the API refused and the UID is still there;
+   else uncertain. `run` must allow the wait its full timeout."
+  [run namespace bound timeout-seconds]
+  (if (not= (:handle/cluster-uid bound) (:cluster/uid (cluster/namespace-identity run namespace)))
+    :outcome/failed
+    (let [uid (:handle/namespace-uid bound)
+          deleted (deleted! run namespace uid)
+          _ (when (cluster/ok? deleted) (awaited! run namespace timeout-seconds))
+          after (cluster/namespace-identity run namespace)]
+      (cond
+        (gone? bound after) :outcome/applied
+        (and (cluster/refused? deleted) (still-there? bound after)) :outcome/failed
+        :else :outcome/uncertain))))
