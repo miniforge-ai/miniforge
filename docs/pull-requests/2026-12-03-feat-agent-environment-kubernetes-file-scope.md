@@ -17,8 +17,8 @@ API surface class 1: in-process EDN.
 
 ## Layer
 
-Adapters: the provider's file calls. Base branch: `feat/agent-environment-kubernetes-provider`,
-which is PR #2592; this PR retargets to `main` once the stack below it merges.
+Adapters: the provider's file calls. Base branch: `feat/agent-environment-kubernetes-kind`, which
+is PR #2600 (stacked on PR #2592); this PR retargets to `main` once the stack below it merges.
 
 ## Motivation
 
@@ -28,16 +28,26 @@ symlinks a workload planted in `/work` were all followed. The pod's root filesys
 the container runs as `nobody`, so writes outside the scratch volumes already failed. Reads did not,
 and the contract should not rest on image details.
 
+Copilot's first review found two more, fixed here:
+
+1. The write script ran `mkdir -p` before checking where the parent resolves, so writing
+   `/work/etcdir/new/file` with `/work/etcdir -> /etc` tried to create `/etc/new` first. It now
+   checks the nearest ancestor that exists (a symlink counts) before creating anything, then checks
+   the created parent again.
+2. Shell command substitution drops a trailing newline, so `/work/report\n` could resolve as
+   `/work/report`. A path holding any control character is now refused before any call.
+
 ## Changes in Detail
 
 1. `files` (new):
    1. `scope-refusal`: nil only for a path strictly under a scratch root (taken from the manifests'
-      volume list, so the two cannot drift) with no empty, `.` or `..` segment. A root itself and a
-      prefix lookalike such as `/workshop/a` are refused.
+      volume list, so the two cannot drift) with no empty, `.` or `..` segment and no control
+      character. A root itself and a prefix lookalike such as `/workshop/a` are refused.
    2. `scripts`: the read script resolves the path with `readlink -f` and reads it only when the
-      result is under a scratch root. The write script creates the parent, resolves it, and when the
-      path itself is a symlink resolves its target, writing only when both stay inside. Either exits
-      `path-escape-exit` (3) otherwise.
+      result is under a scratch root. The write script first resolves the nearest existing ancestor,
+      then creates the parent and resolves it, and when the path itself is a symlink resolves its
+      target, writing only when all stay inside. Either exits `path-escape-exit` (3) otherwise, or
+      when a symlink cannot be resolved.
    3. `written` and `read-back`, moved from the provider, map that exit to `path-escapes-scratch`.
 2. `provider`: `write-file!` and `read-file` check `scope-refusal` before the UID guard, so a refused
    path makes no cluster call at all.
@@ -54,15 +64,19 @@ RuntimeClass.
 
 ## Testing Plan
 
-1. Brick tests, 32 tests and 109 assertions in the component: every allowed and refused path shape,
+1. Brick tests, 36 tests and 121 assertions in the component: every allowed and refused path shape
+   (control characters included),
    the escape exit mapped to `path-escapes-scratch` for reads and writes, both scripts checking every
    scratch root, and a provider write to `/etc/passwd` and read of `/work/../etc/passwd` refused with
    no kubectl call.
-2. `bb test:kind` on a local kind cluster: 5 tests, 23 assertions. The new test plants
-   `/work/link -> /etc/hostname` and `/work/etcdir -> /etc` in a running pod; a write and read of
-   `/work/out.txt` work; reading `/work/link`, writing `/work/etcdir/planted` and writing `/work/link`
-   are all refused in the container. No namespaces were left.
-3. Mutation check on kind: with the read script reduced to `cat "$1"`, the symlink read test fails.
+2. `bb test:kind` on a local kind cluster. The new test plants `/work/link -> /etc/hostname` and
+   `/work/etcdir -> /etc` in a running pod. A write and read of `/work/out.txt` work. Reading
+   `/work/link`, writing `/work/etcdir/planted`, writing `/work/link` and writing
+   `/work/etcdir/new/planted` are all refused in the container, and `/etc/new` does not exist
+   afterwards. No namespaces were left.
+3. Mutation checks on kind: with the read script reduced to `cat "$1"`, the symlink read test fails;
+   with `mkdir -p` before the ancestor check, the nested write returns `file-write-failed` instead
+   of the refusal, and the test fails.
 4. clj-kondo and stratum-lint are clean; pre-commit passed on every commit.
 
 Local kind evidence only; nothing here is a real EKS observation.
@@ -73,11 +87,12 @@ Nothing deploys. The component is opt-in.
 
 ## Related Issues/PRs
 
-Issue #2507; parent tracker issue #2439. Depends on PR #2592 and the PRs under it.
+Issue #2507; parent tracker issue #2439. Depends on PR #2600 and the PRs under it.
 
 ## Checklist
 
 - [x] Lexical and in-container scope checks, with brick and kind tests
 - [x] Gate 1 and gate 2 reviews before the first push
+- [x] Copilot round 1: ancestors checked before mkdir; control characters refused
 - [ ] Stack below merged; this PR retargeted to `main`
 - [ ] CI green, Copilot threads resolved, squash-merged

@@ -41,6 +41,11 @@
   "Path segments that could leave a scratch root or hide where a path points."
   #{"" "." ".."})
 
+(def ^{:stratum 0} control-character
+  "Characters a path may not hold. Shell command substitution drops a
+   trailing newline, so `/work/report\n` would resolve as `/work/report`."
+  #"[\x00-\x1f\x7f]")
+
 (defn- ^{:stratum 0} refused
   [reason path]
   (anomaly/sub-anomaly :unauthorized reason (msg/t reason) {:file/path path}))
@@ -59,23 +64,29 @@
 (def ^{:stratum 1} scripts
   "The shell scripts file calls run, with the path as $1. Both resolve
    symlinks with `readlink -f` and exit `path-escape-exit` when the result
-   leaves the scratch roots. A write creates the parent first, checks it
-   and, when the path is a symlink, its target, then writes stdin."
+   leaves the scratch roots or cannot be resolved. A write first checks the
+   nearest ancestor that exists (a symlink counts), so no directory is ever
+   created through a symlink out; then creates the parent, checks it again,
+   checks the path itself when it is a symlink, and writes stdin."
   (let [inside (str/join "|" (map #(str % "/*") scratch-roots))
-        escape (str ") ;; *) exit " path-escape-exit " ;; esac")]
+        escape (str ") ;; *) exit " path-escape-exit " ;; esac")
+        resolved (str " || exit " path-escape-exit)]
     {:read (str "t=$(readlink -f \"$1\") || exit 1; case \"$t\" in " inside ") exec cat \"$t\" ;; *) exit "
                 path-escape-exit " ;; esac")
-     :write (str "d=$(dirname \"$1\"); mkdir -p \"$d\" && r=$(readlink -f \"$d\") && case \"$r/\" in " inside escape
-                 " && if [ -L \"$1\" ]; then t=$(readlink -f \"$1\"); case \"$t\" in " inside escape "; fi"
+     :write (str "d=$(dirname \"$1\"); a=$d; while [ ! -e \"$a\" ] && [ ! -L \"$a\" ]; do a=$(dirname \"$a\"); done; "
+                 "r=$(readlink -f \"$a\")" resolved "; case \"$r/\" in " inside escape
+                 " && mkdir -p \"$d\" && r=$(readlink -f \"$d\") && case \"$r/\" in " inside escape
+                 " && if [ -L \"$1\" ]; then t=$(readlink -f \"$1\")" resolved "; case \"$t\" in " inside escape "; fi"
                  " && cat > \"$1\"")}))
 
 (defn ^{:stratum 1} scope-refusal
   "Nil when `path` lies strictly under a scratch root with no empty, `.` or
-   `..` segment; otherwise the `path-outside-scratch` refusal."
+   `..` segment and no control character; otherwise the
+   `path-outside-scratch` refusal."
   [path]
   (let [segments (rest (str/split path #"/" -1))
         under-root? (some #(str/starts-with? path (str % "/")) scratch-roots)]
-    (when (or (not under-root?) (some unsafe-segments segments))
+    (when (or (not under-root?) (some unsafe-segments segments) (re-find control-character path))
       (refused :anomalies.agent-environment-kubernetes/path-outside-scratch path))))
 
 ;------------------------------------------------------------------------------ Layer 2

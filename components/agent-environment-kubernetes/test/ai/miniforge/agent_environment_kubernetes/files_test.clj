@@ -27,7 +27,8 @@
 
 (def ^{:stratum 0} outside
   "Paths that name, or could reach, somewhere outside the scratch volumes."
-  ["/etc/passwd" "/work" "/workshop/a.txt" "/work/../etc/passwd" "/work/./a.txt" "/work//a.txt" "/tmp/a/../../etc"])
+  ["/etc/passwd" "/work" "/workshop/a.txt" "/work/../etc/passwd" "/work/./a.txt" "/work//a.txt" "/tmp/a/../../etc"
+   "/work/report\n" "/work/a\tb" "/work/nul\u0000"])
 
 (def ^{:stratum 0} inside ["/work/a.txt" "/work/deep/dir/b.txt" "/tmp/conformance-probe.txt"])
 
@@ -44,7 +45,7 @@
   (testing "given a path under /work or /tmp with plain segments → allowed"
     (doseq [path inside]
       (is (nil? (files/scope-refusal path)) path)))
-  (testing "given a root itself, another directory, a prefix lookalike, or ., .. or empty segments → refused"
+  (testing "given a root itself, another directory, a prefix lookalike, ., .. or empty segments, or a control character → refused"
     (doseq [path outside]
       (is (= :anomalies.agent-environment-kubernetes/path-outside-scratch (anomaly/subtype (files/scope-refusal path))) path))))
 

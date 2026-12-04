@@ -224,4 +224,8 @@
                  (anomaly/subtype (protocol/write-file! provider leased "/work/etcdir/planted" "x"))))
           (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch
                  (anomaly/subtype (protocol/write-file! provider leased "/work/link" "x")))))
+        (testing "given a new directory under a symlinked parent → refused before any directory is made"
+          (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch
+                 (anomaly/subtype (protocol/write-file! provider leased "/work/etcdir/new/planted" "x"))))
+          (is (= 0 (:exec/exit (protocol/exec! provider leased {:exec/argv ["sh" "-c" "[ ! -e /etc/new ]"] :exec/timeout-ms 30000})))))
         (finally (protocol/deprovision! provider leased))))))

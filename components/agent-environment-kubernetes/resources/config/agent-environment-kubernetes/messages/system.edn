@@ -11,6 +11,6 @@
   :anomalies.agent-environment-kubernetes/target-missing "The namespace no longer carries the environment's UID"
   :anomalies.agent-environment-kubernetes/file-write-failed "The file could not be written in the environment"
   :anomalies.agent-environment-kubernetes/file-read-failed "The file could not be read in the environment"
-  :anomalies.agent-environment-kubernetes/path-outside-scratch "File calls may only name paths under the environment's scratch volumes"
+  :anomalies.agent-environment-kubernetes/path-outside-scratch "File calls may only name plain paths under the environment's scratch volumes: no control characters, no empty, . or .. segments"
   :anomalies.agent-environment-kubernetes/path-escapes-scratch "The path resolves through a symlink to outside the environment's scratch volumes"
   :anomalies.agent-environment-kubernetes/cluster-read-failed "The API server did not answer the read, or answered with an error other than not found"}}
