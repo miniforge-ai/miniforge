@@ -130,12 +130,12 @@
    ValidatorException caused by SunCertPathBuilderException; java.base
    does not export those sun.* classes, so their public parents stand in."
   []
-  {:no-trust-anchor (CertificateException.
-                     no-trust-anchor-message
-                     (CertPathBuilderException. no-trust-anchor-message))
-   :expired (CertPathValidatorException. "validity check failed")
-   :hostname-mismatch (CertificateException.
-                       "No subject alternative DNS name matching api.example.com found.")})
+  (let [no-path (CertPathBuilderException. no-trust-anchor-message)
+        no-trust-anchor (CertificateException. no-trust-anchor-message no-path)]
+    {:no-trust-anchor no-trust-anchor
+     :expired (CertPathValidatorException. "validity check failed")
+     :hostname-mismatch (CertificateException.
+                         "No subject alternative DNS name matching api.example.com found.")}))
 
 (defn- ^{:stratum 1} handshake-drops
   "TLS handshakes cut short by the network, not refused by the trust store:
@@ -281,33 +281,30 @@
 
 ;------------------------------------------------------------------------------ TLS trust failures
 (deftest ^{:stratum 2} probe-network-reports-trust-failure-as-untrusted-test
-  ;; A TLS-inspecting proxy's CA missing from the probe's trust store
-  ;; (Babashka ignores JAVA_TOOL_OPTIONS) failed every probe and killed a
-  ;; healthy agent as a network drop.
-  (let [test-url "https://api.anthropic.com/"]
-    (doseq [[kind failure] (certificate-failures)]
+  (let [test-url "https://api.example.com/"]
+    (doseq [[kind failure] (certificate-failures)
+            :let [refused (tls-failure failure)]]
       (testing (str "TLS handshake refused for " (name kind) " in :error → :probe-untrusted")
         (is (untrusted?
               test-url
-              {:env no-proxy-env :http-client (stub-http-client {:error (tls-failure failure)})})))
+              {:env no-proxy-env :http-client (stub-http-client {:error refused})})))
 
       (testing (str "TLS handshake refused for " (name kind) ", thrown → :probe-untrusted")
         (is (untrusted?
               test-url
-              {:env no-proxy-env :http-client (throwing-http-client (tls-failure failure))}))
+              {:env no-proxy-env :http-client (throwing-http-client refused)}))
         (is (untrusted?
               test-url
-              {:env no-proxy-env
-               :http-client (throwing-on-deref-http-client (tls-failure failure))}))))
+              {:env no-proxy-env :http-client (throwing-on-deref-http-client refused)}))))
 
     (testing "a certificate failure outside a TLS handshake is not a trust failure"
-      (is (unreachable?
-            test-url
-            {:env no-proxy-env
-             :http-client (stub-http-client {:error (:no-trust-anchor (certificate-failures))})})))))
+      (let [bare (:no-trust-anchor (certificate-failures))]
+        (is (unreachable?
+              test-url
+              {:env no-proxy-env :http-client (stub-http-client {:error bare})}))))))
 
 (deftest ^{:stratum 2} probe-network-keeps-handshake-drops-unreachable-test
-  (let [test-url "https://api.anthropic.com/"]
+  (let [test-url "https://api.example.com/"]
     (doseq [[kind failure] (handshake-drops)]
       (testing (str "TLS handshake cut short by " (name kind) " → :unreachable")
         (is (unreachable?

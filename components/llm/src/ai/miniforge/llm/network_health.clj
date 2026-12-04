@@ -256,6 +256,6 @@
        ;; http-kit can also surface connection failures as a thrown
        ;; exception (see `llm_client/http-post-request` comments).
        ;; Swallow both shapes here so the scheduler loop never crashes
-       ;; on a probe. Plain `try`: `try+` would not catch an `ex-info`
-       ;; carrying a map under `(catch Exception ...)`.
+       ;; on a probe. Plain `try`: `try+` matches `(catch Exception ...)`
+       ;; against an `ex-info`'s data map, so the `ex-info` would escape.
        (failure-status e)))))

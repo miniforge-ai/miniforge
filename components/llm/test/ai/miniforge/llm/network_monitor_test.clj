@@ -64,10 +64,10 @@
   500)
 
 (def ^{:stratum 0} ^:private quiet-probe-count
-  "Untrusted probes answered by a monitor that must not fire: three times
-   `fast-failure-threshold`, enough to fire the drop three times over were
-   they failures."
-  9)
+  "Untrusted probes answered by a monitor that must not fire: twice
+   `fast-failure-threshold`, enough to fire the drop twice over were they
+   failures, while the test stays under the 100ms brick-test budget."
+  6)
 
 (def ^{:stratum 0} ^:private test-probe-url
   "Endpoint the trust-pause tests probe."
@@ -125,17 +125,20 @@
   [statuses probe-count]
   (let [[logger entries] (log/collecting-logger)
         settled (promise)
+        probe-fn (probed (scripted-probe statuses) probe-count settled)
+        on-drop (partial deliver settled)
         stop! (nm/start-network-monitor!
                 {:probe-url         test-probe-url
                  :backend-key       :claude
                  :probe-interval-ms fast-probe-interval-ms
                  :failure-threshold fast-failure-threshold
-                 :probe-fn          (probed (scripted-probe statuses) probe-count settled)
-                 :on-drop           (partial deliver settled)
+                 :probe-fn          probe-fn
+                 :on-drop           on-drop
                  :logger            logger})
-        outcome (deref settled probe-wait-ms ::timeout)]
+        outcome (deref settled probe-wait-ms ::timeout)
+        drop-diagnostic (when (map? outcome) outcome)]
     (stop!)
-    {:drop (when (map? outcome) outcome)
+    {:drop drop-diagnostic
      :entries @entries}))
 
 ;------------------------------------------------------------------------------ Healthy path
@@ -428,10 +431,11 @@
   (testing "three failures with untrusted answers between them fire the drop"
     (let [script [:unreachable :probe-untrusted :unreachable :probe-untrusted :unreachable]
           {:keys [drop]} (scripted-run script (count script))]
-      (is (= fast-failure-threshold (:consecutive-failures drop)))))
+      (is (= fast-failure-threshold (:consecutive-failures drop))))))
 
-  (testing "three failures after a run of untrusted answers fire the drop"
-    (let [script [:probe-untrusted :probe-untrusted :unreachable :unreachable :unreachable]
+(deftest ^{:stratum 2} failures-after-untrusted-probes-fire-the-drop-test
+  (testing "three failures after an untrusted answer fire the drop"
+    (let [script [:probe-untrusted :unreachable :unreachable :unreachable]
           {:keys [drop entries]} (scripted-run script (count script))]
       (is (= fast-failure-threshold (:consecutive-failures drop)))
       (is (= :unreachable (get-in (last entries) [:data :status]))

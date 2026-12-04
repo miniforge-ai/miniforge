@@ -28,29 +28,33 @@
 (defn- ^{:stratum 0} log-proxy-auth-required!
   [logger probe-url]
   (let [proxy (or (nh/probe-proxy-host probe-url (System/getenv))
-                  (msg/t :network-monitor.system/unknown-proxy))]
+                  (msg/t :network-monitor.system/unknown-proxy))
+        data {:proxy proxy
+              :probe-url probe-url}
+        message (msg/t :network-monitor.system/proxy-auth-required data)]
     (log/warn logger :system :llm/network-probe-proxy-auth-required
-              {:message (msg/t :network-monitor.system/proxy-auth-required
-                               {:proxy proxy :probe-url probe-url})
-               :data {:proxy proxy
-                      :probe-url probe-url}})))
+              {:message message
+               :data data})))
 
 (defn- ^{:stratum 0} log-probe-untrusted!
   [logger probe-url]
-  (log/warn logger :system :llm/network-probe-untrusted
-            {:message (msg/t :network-monitor.system/probe-untrusted
-                             {:probe-url probe-url})
-             :data {:probe-url probe-url}}))
+  (let [data {:probe-url probe-url}
+        message (msg/t :network-monitor.system/probe-untrusted data)]
+    (log/warn logger :system :llm/network-probe-untrusted
+              {:message message
+               :data data})))
 
 (defn- ^{:stratum 0} log-pause-ended!
   "The entry names the status that ended the pause and does not claim the
    probe got through: it may be :unreachable, in the same probe that
    declares a drop."
   [logger probe-url status {:keys [ended-event ended-message]}]
-  (log/info logger :system ended-event
-            {:message (msg/t ended-message {:probe-url probe-url :status status})
-             :data {:probe-url probe-url
-                    :status status}}))
+  (let [data {:probe-url probe-url
+              :status status}
+        message (msg/t ended-message data)]
+    (log/info logger :system ended-event
+              {:message message
+               :data data})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
