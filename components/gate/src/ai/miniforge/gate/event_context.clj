@@ -26,3 +26,9 @@
    context carries only `:execution/id`."
   [ctx]
   (or (:execution/id ctx) (:workflow/id ctx) (:workflow-id ctx)))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (workflow-id {:execution/id (random-uuid)})
+  (workflow-id {:workflow/id "wf-1"})
+  :leave-this-here)
