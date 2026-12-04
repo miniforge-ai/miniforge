@@ -29,7 +29,6 @@
             [ai.miniforge.repo-index.scanner :as scanner]
             [ai.miniforge.repo-index.repo-map :as repo-map]
             [ai.miniforge.repo-index.search-lex :as search-lex]
-            [ai.miniforge.repo-index.storage :as storage]
             [clojure.java.io :as io]
             [clojure.string :as str]))
 
@@ -79,9 +78,12 @@
 
 ;; Index building
 (defn ^{:stratum 0} build-index
-  "Build a repo index for a git repository.
+  "Build a repo index for a git repository by scanning it.
 
-   Uses cached index if tree-sha hasn't changed, otherwise performs a full scan.
+   No cache: the scan reads each file's line count from this checkout's
+   working tree, so an index of the same HEAD tree from another checkout
+   (or from before an edit) can be wrong for this one. A cache looked up
+   after the scan saved no work either.
 
    Arguments:
    - repo-root - Path to the repository root
@@ -89,16 +91,7 @@
    Returns:
    - RepoIndex map, or nil if not a git repo"
   [repo-root]
-  (when-let [index (scanner/scan repo-root)]
-    (let [cached (storage/load-index repo-root (:tree-sha index))]
-      (if cached
-        ;; Worktrees of one repository share the cache, so a hit can be
-        ;; another worktree's index of the same tree. File reads go
-        ;; through :repo-root, so it must name this checkout.
-        (assoc cached :repo-root (:repo-root index))
-        (do
-          (storage/save-index repo-root index)
-          index)))))
+  (scanner/scan repo-root))
 
 ;; Repo map
 (defn ^{:stratum 0} repo-map

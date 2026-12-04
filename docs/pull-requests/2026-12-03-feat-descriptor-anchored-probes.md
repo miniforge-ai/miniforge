@@ -78,5 +78,5 @@ Foundation for #2555 finding4793860321; downstream authority-file protection and
 ## Checklist
 
 - [x] Final composed cross-runtime proofs and fault controls.
-- [ ] Actual post-hook standards and adversarial owner review.
+- [x] Actual post-hook standards and adversarial owner review.
 - [ ] Bounded signed commits, current-head CI and settled automatic/full reviews.
