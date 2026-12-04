@@ -53,13 +53,15 @@
   "Persist every path, then record each reference the store accepted on the
    entry. The receipt has one step per path; the caller gets the references
    or the first failure, or the ledger's anomaly when it did not record the
-   accepted ones."
+   accepted ones. When any path's failure may still run, so may the call."
   [c lease target paths]
   (let [stored (mapv #(support/persist-one c lease target %) paths)
         accepted (filterv (complement anomaly/anomaly?) stored)
         value (or (first (filter anomaly/anomaly? stored)) stored)
-        steps (mapv support/artifact-step stored)]
-    (support/recorded-call (support/accepted! c lease accepted) value steps)))
+        steps (mapv support/artifact-step stored)
+        unseen? (some support/may-still-run? stored)]
+    (cond-> (support/recorded-call (support/accepted! c lease accepted) value steps)
+      unseen? (assoc :call/may-still-run? true))))
 
 (defn- ^{:stratum 0} recorded-artifacts
   "The references `acting` stored, from a fresh read checked again: after
@@ -82,8 +84,9 @@
     (anomaly/let-ok [changed (controller/settle! c lease (partial support/cancelled lease now))
                      _ (support/lost-lease changed lease :environment/cancel now)]
       (let [stopping (support/cancel-stops (:ledger/after changed))
+            unseen (support/unseen-ids (:ledger/after changed))
             reported (support/reported-steps (protocol/cancel! (support/provider c) target) :cancel/steps)
-            steps (cond-> reported (seq stopping) (conj (support/drained! c lease stopping reported)))]
+            steps (cond-> reported (seq stopping) (conj (support/drained! c lease stopping unseen reported)))]
         {:call/value {:call/outcome (receipt/steps-outcome steps)} :call/steps steps}))))
 
 (defn- ^{:stratum 0} provisioned
