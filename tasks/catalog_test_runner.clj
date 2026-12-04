@@ -23,8 +23,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} -main [manifest output]
-  (let [namespaces (edn/read-string (slurp manifest))]
-    (doseq [namespace namespaces] (require namespace))
+  (let [{:keys [namespaces paths]} (edn/read-string (slurp manifest))]
+    (doseq [namespace namespaces] (when (find-ns namespace) (remove-ns namespace)))
+    (doseq [path paths] (load-file path))
     (let [counts (apply test/run-tests namespaces)]
       (spit output (pr-str counts))
       (System/exit (if (zero? (+ (:fail counts) (:error counts))) 0 1)))))

@@ -12,7 +12,7 @@ ESC = html.escape
 CONTENT_HEADER = '<!--\n  Title: Miniforge.ai\n  Author: Christopher Lester (christopher@miniforge.ai)\n  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.\n-->\n'
 
 
-PUBLIC_FIELDS = frozenset("id card_key title source_repo source_commit assessment_commit target_repo baseline_commit branch run_url status started_at updated_at head_commit pr_number pr_url merge_commit reason factory_review_passed experiment_passed experiment".split())
+PUBLIC_FIELDS = frozenset("id card_key title source_repo source_commit assessment_commit target_repo baseline_commit branch run_url status started_at updated_at head_commit pr_number pr_url merge_commit adoption_head adoption_checked_at reason factory_review_passed experiment_passed experiment".split())
 
 
 def project_implementations(ledger: dict) -> dict:

@@ -41,13 +41,13 @@
     (apply str (map #(format "%02x" (bit-and 255 %)) bytes))))
 
 (defn ^{:stratum 0} namespace-for [path]
-  (test-runner/path->ns-symbol (second (str/split path #"/test/" 2))))
+  (test-runner/path->ns-symbol (str/replace (second (str/split path #"/test/" 2)) #"\.cljc$" ".clj")))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} frozen-tests! [checkout baseline head]
-  (let [changed (execute! checkout "git" "diff" "--name-only" baseline head "--" "components/" "bases/")
-        paths (filter #(re-matches #"(components|bases)/[^/]+/test/.+_test\.clj" %) (str/split-lines changed))]
+  (let [changed (execute! checkout "git" "diff" "--no-renames" "--diff-filter=ACMR" "--name-only" baseline head "--" "components/" "bases/")
+        paths (filter #(re-matches #"(components|bases)/[^/]+/test/.+_test\.cljc?" %) (str/split-lines changed))]
     (into (sorted-map) (map #(vector % (execute! checkout "git" "show" (str head ":" %)))) paths)))
 
 (defn ^{:stratum 1} run-tests! [source checkout cases]
@@ -58,7 +58,7 @@
     (doseq [[path content] cases]
       (fs/create-dirs (fs/parent (fs/path checkout path)))
       (spit (str (fs/path checkout path)) content))
-    (spit manifest (pr-str namespaces))
+    (spit manifest (pr-str {:namespaces namespaces :paths (mapv #(str (fs/path checkout %)) (keys cases))}))
     (let [result (process/sh {:dir checkout} "clojure" "-M:test:dev" "-i" runner "-e"
                              "(apply catalog-test-runner/-main *command-line-args*)" "--" manifest counts-path)
           counts (when (seq (slurp counts-path)) (edn/read-string (slurp counts-path)))]
