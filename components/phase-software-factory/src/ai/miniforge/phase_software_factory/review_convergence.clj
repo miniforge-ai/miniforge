@@ -239,8 +239,8 @@
    leave-review a thin gather → decide → apply → emit orchestration.
 
    Returns {:verdict :review-cause :phase-status :reviewer-blocked?
-            :current-fp :current-blocking-count :warning-only-count
-            :review-cycle-count :feedback}."
+            :failed-review? :current-fp :current-blocking-count
+            :warning-only-count :review-cycle-count :feedback}."
   [{:keys [review-artifact review-decision result
            prior-fingerprints prior-blocking-counts prior-warning-only-count
            within-budget? gate-failed?
@@ -281,6 +281,7 @@
                                                  review-cycle-count review-artifact)
      :phase-status           phase-status
      :reviewer-blocked?      reviewer-blocked?
+     :failed-review?         failed-review?
      :current-fp             current-fp
      :current-blocking-count current-blocking-count
      :warning-only-count     warning-only-count

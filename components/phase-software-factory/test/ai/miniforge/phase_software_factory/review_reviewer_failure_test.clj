@@ -66,19 +66,35 @@
    :max-warning-only-cycles rconv/default-max-warning-only-cycles
    :warning-churn-policy rconv/default-warning-churn-policy})
 
+(def ^{:stratum 0} ^:private converging-history
+  "Convergence history after four reviews whose blocking count shrank each
+   cycle: two cycles short of the default ceiling of six."
+  {:review-fingerprints    [[[:blocking "src/a.clj" 1 "A"]] [[:blocking "src/b.clj" 2 "B"]]
+                            [[:blocking "src/c.clj" 3 "C"]] [[:blocking "src/d.clj" 4 "D"]]]
+   :review-blocking-counts [5 4 3 2]})
+
+(def ^{:stratum 0} ^:private one-blocking-review-result
+  "A review that requests changes for one new blocking issue."
+  {:output {:review/decision :changes-requested
+            :review/issues [{:severity :blocking :file "src/e.clj" :line 5
+                             :description "E"}]}
+   :metrics {:tokens 100 :duration-ms 5000}})
+
 (defn- ^{:stratum 0} leave-review-with
-  "Run the review interceptor's leave step on a first-cycle context whose
-   phase result is `result`."
-  [result]
-  (let [ctx {:phase {:started-at (- (System/currentTimeMillis) 100)
-                     :iterations 1
-                     :budget {:iterations 4}
-                     :result result}
-             :phase-config {:phase :review}
-             :execution/phase-results {}
-             :execution/input {:description "test task"}
-             :execution/metrics {}}]
-    ((:leave (phase/get-phase-interceptor {:phase :review})) ctx)))
+  "Run the review interceptor's leave step on a first-iteration context
+   whose phase result is `result` and whose execution state is `execution`."
+  ([result] (leave-review-with result {}))
+  ([result execution]
+   (let [ctx {:phase {:started-at (- (System/currentTimeMillis) 100)
+                      :iterations 1
+                      :budget {:iterations 4}
+                      :result result}
+              :phase-config {:phase :review}
+              :execution execution
+              :execution/phase-results {}
+              :execution/input {:description "test task"}
+              :execution/metrics {}}]
+     ((:leave (phase/get-phase-interceptor {:phase :review})) ctx))))
 
 (deftest ^{:stratum 0} reviewer-failed-is-a-review-verdict-test
   (testing "given the verdict set the FSM reads → it declares :review/reviewer-failed"
@@ -124,6 +140,17 @@
       (is (= :anomalies.review/reviewer-failed (get-in phase-state [:error :anomaly/category])))
       (is (= launch-failure-message (get-in phase-state [:error :message])))
       (is (nil? (:phase/handoff phase-state)) "no repair handoff to implement"))))
+
+(deftest ^{:stratum 2} failed-review-leaves-convergence-history-alone-test
+  (testing "given a failed reviewer → no fingerprint or blocking count is recorded"
+    (let [execution (:execution (leave-review-with launch-failure-result converging-history))]
+      (is (= converging-history
+             (select-keys execution [:review-fingerprints :review-blocking-counts])))))
+  (testing "given the retry then requests changes → the fifth review, not the ceiling"
+    (let [failed (leave-review-with launch-failure-result converging-history)
+          retry  (leave-review-with one-blocking-review-result (:execution failed))]
+      (is (= :repair-requested (get-in retry [:phase :verdict])))
+      (is (= [5 4 3 2 1] (get-in retry [:execution :review-blocking-counts]))))))
 
 (deftest ^{:stratum 2} failed-reviewer-gets-the-terminal-verdict-test
   (doseq [[label result] [["a launch failure" launch-failure-result]

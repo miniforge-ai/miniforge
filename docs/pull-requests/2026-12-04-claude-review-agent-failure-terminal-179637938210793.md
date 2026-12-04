@@ -56,6 +56,10 @@ looked only at a blocking decision and at gates.
    with category `:anomalies.review/reviewer-failed`. Either anomaly's
    message is the reviewer's own error, so the run records "Argument list
    too long" rather than "decision=nil".
+   `leave-review` appends the review's fingerprint and blocking count to
+   the convergence history (`record-review-cycle`, split out of
+   `accumulate-base-ctx`) only when the reviewer did not fail;
+   `compute-review-decision` returns `:failed-review?` for it.
 3. `messages/en-US.edn`: catalog text for `:review/reviewer-failed`, used
    when the error has no message.
 4. `standard_guards_and_actions.clj`: `:review/reviewer-failed` joins
@@ -65,6 +69,14 @@ looked only at a blocking decision and at gates.
 A reviewer result that carries a review decision is unchanged, whatever
 its status. A backend timeout keeps its verdict and anomaly; it now also
 fails the phase when no gate fails, since `reviewer-failed?` holds for it.
+
+A failed review no longer enters the convergence history. It used to
+append an empty fingerprint and a blocking count of 0, and both survive
+the infra retry: four shrinking reviews (`[5 4 3 2]`), a failed attempt,
+and a retry with one blocking issue reached the six-cycle
+`:needs-decomposition` ceiling after five reviews, and the 0 broke the
+shrinking trend. This applies to a backend timeout too, which already
+retried review on the infra budget.
 
 ## Testing Plan
 
@@ -77,7 +89,11 @@ fails the phase when no gate fails, since `reviewer-failed?` holds for it.
       `:review/reviewer-failed` and phase `:failed`, also with no failed
       gate; a backend timeout keeps `:review/backend-timeout`.
    3. `verdicts` declares `:review/reviewer-failed`.
-   4. `leave-review` on the launch failure: verdict
+   4. After four reviews, a failed attempt leaves the convergence history
+      as it was, and the retry that requests changes gets
+      `:repair-requested` with counts `[5 4 3 2 1]`. Before the history
+      change it got `:needs-decomposition` with `[5 4 3 2 0 1]`.
+   5. `leave-review` on the launch failure: verdict
       `:review/reviewer-failed` in both slots, phase `:failed`, anomaly
       category `:anomalies.review/reviewer-failed` with the launch error
       as its message, and no repair handoff.
@@ -90,11 +106,10 @@ fails the phase when no gate fails, since `reviewer-failed?` holds for it.
    `:completed` with no failing gate, no anomaly, and the FSM redirects to
    implement.
 5. All phase-software-factory and workflow test namespaces on the
-   workspace dev classpath: 1431 tests, 5316 assertions. The one failure,
-   `run-owner-lock-test/an-unreadable-owners-directory-is-not-no-owner-test`,
-   came from running as root, which can read a directory without read
-   permission; that namespace passes with the DAC override capabilities
-   dropped.
+   workspace dev classpath, with the DAC override capabilities dropped:
+   1432 tests, 5324 assertions. Five release tests failed on files with
+   non-ASCII names because that run had no UTF-8 locale; their three
+   namespaces pass with `LANG=C.UTF-8`.
 
 ## Deployment Plan
 

@@ -203,6 +203,21 @@
   [ctx ex]
   (phase/handle-error ctx ex 2))
 
+(defn- ^{:stratum 0} accumulate-base-ctx
+  "Apply the always-on context updates: phase metadata, metrics, and
+   execution-level rollups."
+  [ctx end-time duration-ms phase-status metrics iterations]
+  (-> ctx
+      (assoc-in [:phase :ended-at] end-time)
+      (assoc-in [:phase :duration-ms] duration-ms)
+      (assoc-in [:phase :status] phase-status)
+      (assoc-in [:phase :metrics] metrics)
+      (assoc-in [:metrics :review :duration-ms] duration-ms)
+      (assoc-in [:metrics :review :repair-cycles] (dec iterations))
+      (update-in [:execution/metrics :tokens] (fnil + 0) (:tokens metrics 0))
+      (update-in [:execution/metrics :cost-usd] (fnil + 0.0) (:cost-usd metrics 0.0))
+      (update-in [:execution/metrics :duration-ms] (fnil + 0) (:duration-ms metrics 0))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} resolve-implement-artifact
@@ -293,21 +308,11 @@
     :approved
     (cond-> updated-ctx (not gate-failed?) mark-completed)))
 
-(defn- ^{:stratum 1} accumulate-base-ctx
-  "Apply the always-on context updates: phase metadata, metrics,
-   execution-level rollups, the new fingerprint, and the cycle's
-   blocking-issue count (convergence trend)."
-  [ctx end-time duration-ms phase-status metrics iterations current-fp current-blocking-count]
+(defn- ^{:stratum 1} record-review-cycle
+  "Append this review's fingerprint and blocking-issue count to the
+   convergence history (stagnation, the no-progress trend, the cycle cap)."
+  [ctx current-fp current-blocking-count]
   (-> ctx
-      (assoc-in [:phase :ended-at] end-time)
-      (assoc-in [:phase :duration-ms] duration-ms)
-      (assoc-in [:phase :status] phase-status)
-      (assoc-in [:phase :metrics] metrics)
-      (assoc-in [:metrics :review :duration-ms] duration-ms)
-      (assoc-in [:metrics :review :repair-cycles] (dec iterations))
-      (update-in [:execution/metrics :tokens] (fnil + 0) (:tokens metrics 0))
-      (update-in [:execution/metrics :cost-usd] (fnil + 0.0) (:cost-usd metrics 0.0))
-      (update-in [:execution/metrics :duration-ms] (fnil + 0) (:duration-ms metrics 0))
       (record-fingerprint current-fp)
       (record-blocking-count current-blocking-count)))
 
@@ -435,14 +440,16 @@
                                                   conv/default-max-warning-only-cycles)
                    :warning-churn-policy     (get default-config :review/warning-churn-policy
                                                   conv/default-warning-churn-policy)})
-        {:keys [verdict review-cause phase-status reviewer-blocked? current-fp
+        {:keys [verdict review-cause phase-status reviewer-blocked? failed-review? current-fp
                 current-blocking-count warning-only-count review-cycle-count feedback]} decision
         prior-history (get-in ctx [:execution :review-fingerprints] [])
+        ;; A reviewer that failed reviewed nothing: its empty fingerprint and
+        ;; zero count would spend a cycle of the cap and break the trend.
         updated-ctx (cond-> (-> ctx
                                 (accumulate-base-ctx end-time duration-ms phase-status
-                                                     metrics iterations current-fp
-                                                     current-blocking-count)
+                                                     metrics iterations)
                                 (attach-verdict verdict))
+                      (not failed-review?) (record-review-cycle current-fp current-blocking-count)
                       reviewer-blocked? (record-warning-cycle-count warning-only-count))
         next-ctx (apply-verdict verdict updated-ctx feedback
                                 (conj prior-history current-fp) review-cycle-count
