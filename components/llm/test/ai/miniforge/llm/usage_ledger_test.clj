@@ -136,3 +136,21 @@
   (let [resp (llm/complete-stream (ledger-client nil streamed-turn) {:prompt "one"} (fn [_] nil))]
     (is (:success resp))
     (is (= (+ (:input_tokens turn-usage) (:output_tokens turn-usage)) (:tokens resp)))))
+
+(deftest ^{:stratum 2} a-call-that-throws-is-counted-as-unknown-usage-test
+  (testing "an interrupted stream rethrows, and the ledger counts the call as unknown usage"
+    (let [ledger (llm/create-usage-ledger)
+          client (llm/create-client
+                  {:backend :codex
+                   :usage-ledger ledger
+                   :stream-exec-fn (fn [_cmd on-line _opts]
+                                     (run! on-line (butlast streamed-turn))
+                                     (throw (InterruptedException. "watchdog")))})]
+      (is (thrown? InterruptedException
+                   (llm/complete-stream client {:prompt "one"} (fn [_] nil))))
+      (is (= {:calls 1 :tokens 0 :cost-usd 0.0
+              :tokens-unavailable? true :cost-unavailable? true}
+             (llm/usage-totals ledger)))))
+  (testing "no ledger: the throw still propagates"
+    (is (thrown? IllegalStateException
+                 (usage-ledger/record-call! nil #(throw (IllegalStateException. "read")))))))

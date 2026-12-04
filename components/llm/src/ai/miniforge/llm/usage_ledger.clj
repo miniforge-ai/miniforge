@@ -20,7 +20,9 @@
    ledger adds every call it completes: its tokens, its cost, and whether
    either is unknown. The agent roles report only their own calls; a run
    also spends tokens on helper calls (the implement curator's report,
-   the rules judge), and the ledger is the one place that sees them all.")
+   the rules judge), and the ledger is the one place that sees them all."
+  (:require
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -64,3 +66,18 @@
   (when ledger
     (swap! ledger record response))
   response)
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} record-call!
+  "Make one LLM call (`call`, a no-argument function) and add its response
+   to `ledger`; return the response. A call that throws (an interrupt from
+   the stall watchdog or a run stop, a stream read failure) is added as a
+   call whose usage is unknown, then rethrown: its CLI may have run for
+   minutes, and the throw leaves no usage report."
+  [ledger call]
+  (try+
+    (record! ledger (call))
+    (catch Object _
+      (record! ledger {:usage-unavailable? true})
+      (throw+))))
