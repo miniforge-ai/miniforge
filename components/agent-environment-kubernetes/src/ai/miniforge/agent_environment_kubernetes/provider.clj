@@ -24,6 +24,7 @@
    anomaly, never taken as absent."
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
+   [ai.miniforge.agent-environment-kubernetes.files :as files]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
    [ai.miniforge.agent-environment-kubernetes.release :as release]
@@ -37,24 +38,11 @@
    still running after the signal."
   3)
 
-(def ^{:stratum 0} write-script
-  "Write stdin to $1, creating its parent directory."
-  "mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\"")
-
 (defn- ^{:stratum 0} step [name outcome] {:step/name name :step/outcome outcome})
 
 (defn- ^{:stratum 0} missing [target]
   (anomaly/sub-anomaly :not-found :anomalies.agent-environment-kubernetes/target-missing
                        (msg/t :anomalies.agent-environment-kubernetes/target-missing) {:target target}))
-
-(defn- ^{:stratum 0} file-failed
-  "A runner anomaly as it is; a nonzero exit as `reason`, keeping the path,
-   exit and output."
-  [type reason path result]
-  (if (anomaly/anomaly? result)
-    result
-    (anomaly/sub-anomaly type reason (msg/t reason) {:file/path path :exec/exit (:kubectl/exit result)
-                                                     :exec/stdout (:kubectl/out result) :exec/stderr (:kubectl/err result)})))
 
 (defn- ^{:stratum 0} exec-result [result]
   (if (anomaly/anomaly? result)
@@ -172,18 +160,6 @@
         known (cluster/namespace-identity run namespace)]
     (if (anomaly/anomaly? known) known (observed-state settings run namespace known))))
 
-(defn- ^{:stratum 1} written [target path text run]
-  (let [result (cluster/exec run (:target/namespace target) ["sh" "-c" write-script "sh" path] text)]
-    (if (cluster/ok? result)
-      {:file/path path}
-      (file-failed :unavailable :anomalies.agent-environment-kubernetes/file-write-failed path result))))
-
-(defn- ^{:stratum 1} read-back [target path run]
-  (let [result (cluster/exec run (:target/namespace target) ["cat" path] nil)]
-    (if (cluster/ok? result)
-      (:kubectl/out result)
-      (file-failed :not-found :anomalies.agent-environment-kubernetes/file-read-failed path result))))
-
 (defn- ^{:stratum 1} deprovision
   "Delete the target's namespace only under its UID. A target with no UID
    shows no ownership, so nothing is deleted by name and the step fails."
@@ -206,8 +182,10 @@
   (exec! [this target command]
     (guarded this target (:exec/timeout-ms command)
              #(exec-result (cluster/exec % (:target/namespace target) (:exec/argv command) (:exec/stdin command)))))
-  (write-file! [this target path text] (guarded this target nil (partial written target path text)))
-  (read-file [this target path] (guarded this target nil (partial read-back target path)))
+  (write-file! [this target path text]
+    (or (files/scope-refusal path) (guarded this target nil (partial files/written target path text))))
+  (read-file [this target path]
+    (or (files/scope-refusal path) (guarded this target nil (partial files/read-back target path))))
   (cancel! [this target]
     (let [stopped (guarded this target nil #(cluster/exec % (:target/namespace target) ["sh" "-c" cancel-script] nil))]
       {:cancel/steps [(step :step/workload-stopped (cancel-outcome stopped))]}))

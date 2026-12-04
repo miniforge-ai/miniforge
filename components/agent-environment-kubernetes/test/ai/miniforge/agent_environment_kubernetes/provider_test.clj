@@ -26,7 +26,7 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} read-only "sh: can't create /etc/report.txt: Read-only file system")
+(def ^{:stratum 0} read-only "sh: can't create /work/report.txt: Read-only file system")
 
 (def ^{:stratum 0} probe-command {:exec/argv ["true"] :exec/timeout-ms 1000})
 
@@ -89,12 +89,22 @@
 
 (deftest ^{:stratum 1} test-a-failed-file-command-keeps-its-path-and-output
   (let [failing (provider (atom []) (into [[["exec"] (assoc (fx/result 1 "") :kubectl/err read-only)]] healthy))
-        written (protocol/write-file! failing fx/target "/etc/report.txt" "text")
+        written (protocol/write-file! failing fx/target "/work/report.txt" "text")
         read (protocol/read-file failing fx/target "/work/missing.txt")]
     (is (= :anomalies.agent-environment-kubernetes/file-write-failed (anomaly/subtype written)))
     (is (= read-only (get-in written [:anomaly/data :exec/stderr])))
     (is (= :anomalies.agent-environment-kubernetes/file-read-failed (anomaly/subtype read)))
     (is (= "/work/missing.txt" (get-in read [:anomaly/data :file/path])))))
+
+(deftest ^{:stratum 1} test-a-file-call-outside-scratch-makes-no-cluster-call
+  (let [calls (atom [])
+        scoped (provider calls healthy)]
+    (testing "given a path outside the scratch volumes → refused before any kubectl call"
+      (is (= :anomalies.agent-environment-kubernetes/path-outside-scratch
+             (anomaly/subtype (protocol/write-file! scoped fx/target "/etc/passwd" "text"))))
+      (is (= :anomalies.agent-environment-kubernetes/path-outside-scratch
+             (anomaly/subtype (protocol/read-file scoped fx/target "/work/../etc/passwd"))))
+      (is (empty? @calls)))))
 
 (deftest ^{:stratum 1} test-cancel-is-applied-only-when-nothing-is-left-running
   (let [cancel-with #(protocol/cancel! (provider (atom []) (into [[["exec"] %]] healthy)) fx/target)]
