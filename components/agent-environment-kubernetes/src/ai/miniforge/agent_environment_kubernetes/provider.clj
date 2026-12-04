@@ -1,0 +1,253 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.provider
+  "The Kubernetes environment provider: one namespace and one pod per
+   environment, the pod on the RuntimeClass its isolation level maps to.
+   Every call on an existing environment first checks the namespace still
+   has the target's UID, so a namespace recreated under the same name is
+   never treated as the leased one; a namespace that cannot be read is an
+   anomaly, never taken as absent."
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [ai.miniforge.agent-environment-kubernetes.messages :as msg]
+   [ai.miniforge.agent-environment-kubernetes.release :as release]
+   [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [ai.miniforge.anomaly.interface :as anomaly]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} still-running-exit
+  "Exit status of `cancel-script` when a workload process is still running
+   after the signal."
+  3)
+
+(def ^{:stratum 0} proc-root
+  "Where the container's process table is mounted. It is passed to
+   `cancel-script` as an argument, never read from the environment, which
+   the workload's image sets."
+  "/proc")
+
+(def ^{:stratum 0} write-script
+  "Write stdin to $1, creating its parent directory. The parent is cut from
+   $1 by parameter expansion: command substitution would drop a trailing
+   newline from its name and create a different directory."
+  "d=${1%/*}; mkdir -p \"${d:-/}\" && cat > \"$1\"")
+
+(defn- ^{:stratum 0} step [name outcome] {:step/name name :step/outcome outcome})
+
+(defn- ^{:stratum 0} missing [target]
+  (anomaly/sub-anomaly :not-found :anomalies.agent-environment-kubernetes/target-missing
+                       (msg/t :anomalies.agent-environment-kubernetes/target-missing) {:target target}))
+
+(defn- ^{:stratum 0} file-failed
+  "A runner anomaly as it is; a nonzero exit as `reason`, keeping the path,
+   exit and output."
+  [type reason path result]
+  (if (anomaly/anomaly? result)
+    result
+    (anomaly/sub-anomaly type reason (msg/t reason) {:file/path path :exec/exit (:kubectl/exit result)
+                                                     :exec/stdout (:kubectl/out result) :exec/stderr (:kubectl/err result)})))
+
+(defn- ^{:stratum 0} exec-result [result]
+  (if (anomaly/anomaly? result)
+    result
+    {:exec/exit (:kubectl/exit result) :exec/stdout (:kubectl/out result) :exec/stderr (:kubectl/err result)}))
+
+(defn- ^{:stratum 0} runner-for
+  "The kubectl port for one call; a call with its own deadline carries it."
+  [{:keys [settings runner]} timeout-ms]
+  (partial runner (cond-> settings timeout-ms (assoc :kubernetes/command-timeout-ms timeout-ms))))
+
+(defn- ^{:stratum 0} deletion-deadline-ms
+  "Room for the delete's own wait plus one ordinary call on either side."
+  [settings]
+  (+ (* 1000 (:kubernetes/delete-timeout-seconds settings)) (:kubernetes/command-timeout-ms settings)))
+
+(defn- ^{:stratum 0} namespace-outcome
+  "Applied with the created UID, failed when the API refused the create.
+   A create whose answer was lost is uncertain even when the name then
+   reads absent, since the request may still commit; the lifecycle
+   recovers it by generation and cleans it up."
+  [created uid]
+  (cond
+    uid :outcome/applied
+    (cluster/refused? created) :outcome/failed
+    :else :outcome/uncertain))
+
+(defn- ^{:stratum 0} created-outcome
+  "Applied when the API answered with the object, failed when it refused,
+   uncertain when the answer was lost."
+  [result]
+  (cond
+    (cluster/ok? result) :outcome/applied
+    (cluster/refused? result) :outcome/failed
+    :else :outcome/uncertain))
+
+(defn- ^{:stratum 0} capabilities-of
+  "What the settings offer: each isolation level they map, and the ceilings."
+  [settings]
+  (let [offered (set (keys (:kubernetes/runtimes settings)))]
+    {:capabilities/provider :provider/kubernetes
+     :capabilities/isolation offered
+     :capabilities/max-limits (:kubernetes/max-limits settings)}))
+
+(defn- ^{:stratum 0} observed-state
+  "What `observe` reports for a namespace read as `known`. Ready only when
+   the namespace's own isolation label, set at provision, is mapped in the
+   settings, and its UID-bound pod is Ready, carries that same label and
+   runs on that mapping's RuntimeClass: a replacement pod labelled or
+   placed for weaker isolation is never ready."
+  [settings run namespace known]
+  (let [uid (:namespace/uid known)
+        label (:namespace/isolation known)
+        runtime (when label (get-in settings [:kubernetes/runtimes (keyword "isolation" label)]))
+        pod (when uid (cluster/pod-state run namespace (manifests/pod-name uid)))
+        ready? (boolean (and runtime
+                             (:pod/ready? pod)
+                             (= label (:pod/isolation pod))
+                             (= (:runtime/class runtime) (:pod/runtime-class pod))))]
+    {:observed/uid uid :observed/generation (:namespace/generation known) :observed/ready? ready?}))
+
+(defn- ^{:stratum 0} dispatched
+  "A call's result once it was sent into the pod, told apart from a refusal
+   before dispatch."
+  [result]
+  {:dispatched result})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} cancel-script
+  "Signal every process in the process table at $1 but the keep-alive
+   (PID 1), this shell and its own children, wait a second, then exit
+   `still-running-exit` if any is left. Each status is read whole, then
+   past its last `)`, so a process name holding spaces, parentheses or
+   newlines cannot pose as another state or parent. A zombie is spared only
+   when every thread in its group is a zombie too: a leader whose main
+   thread exited shows `Z` while its other threads run, and one whose
+   threads cannot be listed is not spared. A process or thread gone before
+   it is read is spared; one still listed whose status cannot be read or
+   parsed is not. Exact only while the
+   keep-alive starts no children, which the shipped one does not."
+  (str "r=$1; "
+       "live() { for t in \"$r/$1\"/task/[0-9]*; do [ -e \"$t\" ] || return 0; "
+       "u=$(cat \"$t/stat\" 2>/dev/null) || { [ -e \"$t\" ] && return 0; continue; }; set -- ${u##*) }; "
+       "[ \"$1\" = Z ] || [ \"$1\" = X ] || return 0; done; return 1; }; "
+       "spared() { [ \"$1\" = 1 ] || [ \"$1\" = $$ ] || { q=$1; s=$(cat \"$r/$q/stat\" 2>/dev/null) || { [ -e \"$r/$q\" ] && return 1; return 0; }; "
+       "set -- ${s##*) }; [ \"$2\" = $$ ] || { [ \"$1\" = Z ] && ! live \"$q\"; }; }; }; "
+       "for p in \"$r\"/[0-9]*; do spared \"${p##*/}\" || kill -TERM \"${p##*/}\" 2>/dev/null; done; "
+       "sleep 1; for p in \"$r\"/[0-9]*; do spared \"${p##*/}\" || exit " still-running-exit "; done"))
+
+(defn- ^{:stratum 1} cancel-outcome
+  "Applied only when nothing but the keep-alive is left. Uncertain when
+   something still runs after the signal, or when the call was sent but its
+   answer lost (a timeout or interrupt), since the signal may have gone out.
+   Failed when the call was refused before dispatch or kubectl reported an
+   error."
+  [stopped]
+  (let [result (:dispatched stopped)]
+    (cond
+      (nil? result) :outcome/failed
+      (anomaly/anomaly? result) :outcome/uncertain
+      (cluster/ok? result) :outcome/applied
+      (= still-running-exit (:kubectl/exit result)) :outcome/uncertain
+      :else :outcome/failed)))
+
+(defn- ^{:stratum 1} guarded
+  "`(f run)` only while the target namespace still carries the target's
+   UID; the read's anomaly when the namespace cannot be read, and
+   `target-missing` when it is gone, recreated, or the target names no UID."
+  [provider target timeout-ms f]
+  (let [run (runner-for provider timeout-ms)
+        uid (:target/uid target)
+        known (cluster/namespace-identity run (:target/namespace target))]
+    (cond
+      (anomaly/anomaly? known) known
+      (and uid (= uid (:namespace/uid known))) (f run)
+      :else (missing target))))
+
+(defn- ^{:stratum 1} preflight-failures [{:keys [settings] :as provider} request]
+  (let [run (runner-for provider nil)
+        {:runtime/keys [class node-selector]} (get-in settings [:kubernetes/runtimes (:environment/isolation request)])]
+    (cond
+      (not (cluster/ok? (run ["get" "--raw" "/readyz"] nil))) [:anomalies.agent-environment-kubernetes/cluster-unreachable]
+      (and class (not (cluster/runtime-class? run class))) [:anomalies.agent-environment-kubernetes/runtime-class-missing]
+      (not (cluster/eligible-nodes? run node-selector)) [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
+      :else [])))
+
+(defn- ^{:stratum 1} provision [{:keys [settings] :as provider} target request]
+  (let [run (runner-for provider nil)
+        runtime (get-in settings [:kubernetes/runtimes (:environment/isolation request)])
+        created (cluster/create! run (manifests/namespace-manifest target request))
+        uid (get-in (cluster/parsed created) [:metadata :uid])
+        namespace-step (step :step/namespace (namespace-outcome created uid))
+        pod (when uid (cluster/create! run (manifests/pod-manifest settings runtime (assoc target :target/uid uid) request)))
+        pod-step (when pod (step :step/workload (created-outcome pod)))
+        steps (filterv some? [namespace-step pod-step])]
+    {:provision/uid uid
+     :provision/steps steps}))
+
+(defn- ^{:stratum 1} observe [{:keys [settings] :as provider} target]
+  (let [run (runner-for provider nil)
+        namespace (:target/namespace target)
+        known (cluster/namespace-identity run namespace)]
+    (if (anomaly/anomaly? known) known (observed-state settings run namespace known))))
+
+(defn- ^{:stratum 1} written [target path text run]
+  (let [result (cluster/exec run (:target/namespace target) (manifests/pod-name (:target/uid target))
+                             ["sh" "-c" write-script "sh" path] text)]
+    (if (cluster/ok? result)
+      {:file/path path}
+      (file-failed :unavailable :anomalies.agent-environment-kubernetes/file-write-failed path result))))
+
+(defn- ^{:stratum 1} read-back [target path run]
+  (let [result (cluster/exec run (:target/namespace target) (manifests/pod-name (:target/uid target)) ["cat" path] nil)]
+    (if (cluster/ok? result)
+      (:kubectl/out result)
+      (file-failed :not-found :anomalies.agent-environment-kubernetes/file-read-failed path result))))
+
+(defn- ^{:stratum 1} deprovision
+  "Delete the target's namespace only under its UID. A target with no UID
+   shows no ownership, so nothing is deleted by name and the step fails."
+  [{:keys [settings] :as provider} target]
+  (let [run (runner-for provider (deletion-deadline-ms settings))
+        uid (:target/uid target)
+        outcome (if uid
+                  (release/delete-namespace! run (:target/namespace target) uid (:kubernetes/delete-timeout-seconds settings))
+                  :outcome/failed)]
+    {:deprovision/steps [(step :step/namespace-deleted outcome)]}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defrecord ^{:stratum 2} KubernetesProvider [settings runner]
+  protocol/EnvironmentProvider
+  (capabilities [_] (capabilities-of settings))
+  (probe [this request] (preflight-failures this request))
+  (provision! [this target request] (provision this target request))
+  (observe [this target] (observe this target))
+  (exec! [this target command]
+    (guarded this target (:exec/timeout-ms command)
+             #(exec-result (cluster/exec % (:target/namespace target) (manifests/pod-name (:target/uid target))
+                                         (:exec/argv command) (:exec/stdin command)))))
+  (write-file! [this target path text] (guarded this target nil (partial written target path text)))
+  (read-file [this target path] (guarded this target nil (partial read-back target path)))
+  (cancel! [this target]
+    (let [stopped (guarded this target nil #(dispatched (cluster/exec % (:target/namespace target) (manifests/pod-name (:target/uid target))
+                                                                    ["sh" "-c" cancel-script "sh" proc-root] nil)))]
+      {:cancel/steps [(step :step/workload-stopped (cancel-outcome stopped))]}))
+  (deprovision! [this target] (deprovision this target)))

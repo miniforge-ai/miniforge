@@ -20,6 +20,7 @@
    clock, step and call shapes, and the receipt subject for a request."
   (:require
    [ai.miniforge.agent-environment.admission :as admission]
+   [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.receipt :as receipt]
@@ -92,6 +93,18 @@
     {:call/value recorded :call/steps steps :call/reason (anomaly/subtype recorded)}
     {:call/value value :call/steps steps}))
 
+(defn ^{:stratum 0} live-grant
+  "The grant `entry`'s acquire was authorized by, read now through the
+   controller's `:current-grant`: nil when the entry records none or the
+   authority holds none, or a `grant-unavailable` anomaly when the
+   authority cannot be read."
+  [c entry]
+  (let [grant-id (:entry/grant-id entry)
+        current (when grant-id ((:controller/current-grant c) grant-id))]
+    (if (anomaly/anomaly? current)
+      (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
+      current)))
+
 (defn ^{:stratum 0} subject-of
   [acting request environment]
   (if environment
@@ -112,7 +125,39 @@
   (let [declared (admission/capability-failures (protocol/capabilities (provider c)) request)]
     (if (seq declared) declared (protocol/probe (provider c) request))))
 
+(defn ^{:stratum 1} call-refusal
+  "Why `acting` may not run `operation` on `entry` under `lease`, or nil:
+   the lease and the entry's state first, then the acquiring principal."
+  [c operation acting lease entry]
+  (or (lease/lease-refusal entry operation lease (now c))
+      (admission/principal-refusal acting (:entry/request entry))))
+
+(defn ^{:stratum 1} authority-refusal
+  "Nil when `operation` runs under no live grant, or when the grant that
+   authorized `entry` still authorizes `acting` for its request now; else
+   the refusal reason, or the anomaly when the authority cannot be read.
+   Checked at each call, so a revoked grant refuses even a call queued
+   before the revocation."
+  [c operation acting entry]
+  (let [effect (get admission/operation-effects operation)
+        grant (when effect (live-grant c entry))]
+    (cond
+      (nil? effect) nil
+      (anomaly/anomaly? grant) grant
+      :else (admission/grant-refusal effect grant acting (:entry/request entry) (now c)))))
+
 (defn ^{:stratum 1} persist-one
   [c lease target path]
   (anomaly/let-ok [text (protocol/read-file (provider c) target path)]
     ((:controller/persist! c) lease path text)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} entry-check
+  "The ledger entry for `lease` as read now, with why `acting` may not run
+   `operation` on it: the read's anomaly, the lease, state or principal
+   refusal, or nil."
+  [c operation acting lease]
+  (let [entry (controller/entry c (lease/lease-key lease))]
+    {:entry entry
+     :refusal (if (anomaly/anomaly? entry) entry (call-refusal c operation acting lease entry))}))

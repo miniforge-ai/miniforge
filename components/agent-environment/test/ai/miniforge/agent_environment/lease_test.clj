@@ -81,8 +81,8 @@
 
 (deftest ^{:stratum 2} test-reserve-advances-generation-past-released
   (let [claim (lease/claim controller-id expires-at)]
-    (is (= 1 (:entry/generation (lease/reserve nil (request) claim))))
-    (is (= 4 (:entry/generation (lease/reserve (entry :state/released (request) :generation 3) (request) claim))))))
+    (is (= 1 (:entry/generation (lease/reserve nil (request) claim nil))))
+    (is (= 4 (:entry/generation (lease/reserve (entry :state/released (request) :generation 3) (request) claim nil))))))
 
 (deftest ^{:stratum 2} test-requests-compare-by-digest
   (testing "given the same moment as a Date → the same request, a duplicate"

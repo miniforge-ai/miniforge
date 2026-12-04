@@ -26,6 +26,7 @@
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.ledger.file :as file-ledger]
    [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
+   [ai.miniforge.agent-environment.ledger.transfer :as transfer]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.schema :as schema]
    [ai.miniforge.agent-environment.validation :as v]))
@@ -63,7 +64,13 @@
    carries this controller's claim for `:claim-ttl-ms` (default 15 minutes);
    provisioning starts only while that claim is held, and past it an acquire
    of the same request reconciles the reservation with what the provider
-   holds before submitting anything new."
+   holds before submitting anything new. `:current-grant` is the trusted
+   grant authority: `(current-grant grant-id)` returns that grant as it
+   stands now, revocation included, nil when absent, or an anomaly. The
+   controller is the layer that checks authority: every call after acquire
+   must come from the principal that acquired the environment, and exec,
+   copy and export also need the acquire's grant to still authorize it
+   when they run. Providers check no authority of their own."
   [opts]
   (or (v/check v/ControllerOptions opts) (controller/create opts)))
 
@@ -91,40 +98,48 @@
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/readiness c acting lease)))
 
 (defn ^{:stratum 0} exec!
-  "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`."
+  "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`.
+   Refused, with no provider call, unless `acting` is the principal that
+   acquired it and the grant that authorized the acquire still does now."
   [c acting lease command]
   (or (v/check v/Acting acting schema/Lease lease schema/Command command)
       (lifecycle/exec! c acting lease command)))
 
 (defn ^{:stratum 0} write-file!
-  "Write UTF-8 `text` at absolute `path` inside the leased environment."
+  "Write UTF-8 `text` at absolute `path` inside the leased environment,
+   under the same principal and live-grant checks as `exec!`."
   [c acting lease path text]
   (or (v/check v/Acting acting schema/Lease lease schema/AbsolutePath path :string text)
       (lifecycle/write-file! c acting lease path text)))
 
 (defn ^{:stratum 0} read-file
-  "The UTF-8 text at `path` inside the leased environment, or an anomaly."
+  "The UTF-8 text at `path` inside the leased environment, or an anomaly;
+   under the same principal and live-grant checks as `exec!`."
   [c acting lease path]
   (or (v/check v/Acting acting schema/Lease lease schema/AbsolutePath path)
       (lifecycle/read-file c acting lease path)))
 
 (defn ^{:stratum 0} persist-artifacts!
   "Copy each path out of the environment to the controller's artifact store;
-   returns the store's references in path order, or the first anomaly."
+   returns the store's references in path order, or the first anomaly.
+   Under the same principal and live-grant checks as `exec!`."
   [c acting lease paths]
   (or (v/check v/Acting acting schema/Lease lease [:vector schema/AbsolutePath] paths)
       (lifecycle/persist-artifacts! c acting lease paths)))
 
 (defn ^{:stratum 0} cancel!
   "Stop admitting new work and ask the provider to stop running work.
-   Returns `{:call/outcome o}`: what the provider confirmed."
+   Returns `{:call/outcome o}`: what the provider confirmed. Only the
+   principal that acquired the environment may cancel; no live grant is
+   needed, so work can be stopped after its grant is revoked."
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/cancel! c acting lease)))
 
 (defn ^{:stratum 0} release!
   "Deprovision the environment. `{:call/outcome :outcome/applied}` only when
    the provider confirmed every delete; otherwise the ledger keeps it as
-   cleanup-uncertain and a later release retries."
+   cleanup-uncertain and a later release retries. Only the principal that
+   acquired it may release; no live grant is needed, as with `cancel!`."
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/release! c acting lease)))
 
@@ -140,7 +155,36 @@
    stable storage, and controllers in any process sharing `dir` share its
    leases. Instants in entries read back as Instants."
   [dir]
-  (or (v/check v/LedgerDir dir) (file-ledger/create dir)))
+  (or (v/check v/LocalPath dir) (file-ledger/create dir)))
+
+(defn ^{:stratum 0} export-ledger!
+  "Write every entry in ledger store `store` to `file`, one EDN document
+   forced to stable storage, with a digest of its records, so a fresh
+   service can restore the ledger. Stop every controller using `store`
+   first: an entry written after the export is not in it. Keep `file` out
+   of every file ledger's directory, whose `.edn` files that store reads
+   as its records. Returns
+   `{:ledger-export/count n :ledger-export/digest d}`, or a ledger anomaly:
+   the store's own, or one for an entry with no single EDN form to write
+   or digest."
+  [store file]
+  (or (v/check v/LedgerStore store v/LocalPath file) (transfer/export! store file)))
+
+(defn ^{:stratum 0} restore-ledger!
+  "Restore the export in `file` into ledger store `store`, overwriting
+   nothing. Every record is checked and every key read before the first
+   write, so nothing is written when the export cannot be read, was
+   changed after export, or stores an entry under a key its request or
+   lease does not name (`ledger-export-invalid`); when `store` holds
+   another entry for one of its keys (`ledger-restore-conflict`); or when
+   `store` cannot answer. A key already holding the same entry is written
+   again, so every key a restore reports was acknowledged by `store` in
+   that restore. Returns `{:ledger-restore/written [k]
+   :ledger-restore/unchanged [k]}`. A write the store refuses returns its
+   anomaly carrying both lists so far, and restoring the same export again
+   finishes the job."
+  [store file]
+  (or (v/check v/LedgerStore store v/LocalPath file) (transfer/restore! store file)))
 
 (defn ^{:stratum 0} fake-provider
   "An in-memory provider; `ai.miniforge.agent-environment.fake` documents
