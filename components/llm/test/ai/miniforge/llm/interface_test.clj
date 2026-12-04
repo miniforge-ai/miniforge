@@ -1080,7 +1080,7 @@
       (is (seq @output)))))
 
 (deftest ^{:stratum 0} stop-capture-process-waits-after-destroy-test
-  (testing "capture timeout waits again after forcible destroy before returning"
+  (testing "capture timeout waits again after forcible destroy, then reports the timeout, not the killed process's exit"
     (let [destroyed? (atom false)
           wait-calls (atom [])
           process (proxy [Process] []
@@ -1111,9 +1111,10 @@
                         5)]
             (is @destroyed?)
             (is (= [5 7] @wait-calls))
-            (is (= 0 (:exit result)))
+            (is (= -1 (:exit result))
+                "a shell whose child was killed first can exit 0 before its own kill lands")
             (is (= "" (:out result)))
-            (is (= "" (:err result)))))))))
+            (is (= "Process timed out" (:err result)))))))))
 
 (deftest ^{:stratum 0} complete-impl-passes-workdir-to-exec-fn-test
   (testing "non-streaming CLI completion runs in the requested workdir"
