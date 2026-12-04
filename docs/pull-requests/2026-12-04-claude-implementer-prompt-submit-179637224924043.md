@@ -85,7 +85,8 @@ Found by the Linux dogfood loop running `work/spec-kanban-thrown-run.spec.edn`.
 ## Notes
 
 1. Both tests define the same `submit-mention` pattern. They live in
-   different bricks, and neither test namespace can require the other.
+   different bricks; one shared definition would make one brick's tests
+   depend on the other brick's test code.
 2. `prompts_test.clj` gains Layer headings and `:stratum` metadata. It had
    none, so stratum-lint skipped it.
 
