@@ -23,8 +23,9 @@ keeps a copy instead.
 ## Changes in detail
 
 - `read-cursor-mcp-config` returns the JSON object, `{}` for a blank
-  file, or nil for anything else. Anything else means text that does
-  not parse, or JSON of another type.
+  file, or nil for anything else.
+- Anything else covers three cases: text that does not parse, JSON of
+  another type, and content after the first JSON object.
 - For the nil case the file is copied once to
   `mcp.json.unparseable.bak`, with its permissions, and then replaced.
   An earlier backup is never overwritten.
@@ -33,15 +34,16 @@ keeps a copy instead.
 
 ## Testing plan
 
-`write-cursor-mcp-config-preserves-unparseable-test` covers four cases:
+`write-cursor-mcp-config-preserves-unparseable-test` covers five cases:
 
 1. An unparseable file is backed up.
 2. A second bad file does not replace the first backup.
-3. A blank file gets no backup.
-4. A valid file is merged with no backup.
+3. A file with content after its first JSON object is backed up.
+4. A blank file gets no backup.
+5. A valid file is merged with no backup.
 
 The test errors against the previous code. The namespace runs 35 tests
-and 185 assertions with no failures.
+and 186 assertions with no failures.
 
 ## Deployment plan
 
