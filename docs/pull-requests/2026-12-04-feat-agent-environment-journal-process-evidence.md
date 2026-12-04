@@ -38,10 +38,10 @@ process or a process that dies mid-write.
       changes, revisions run from 1 with no gap, the count matches, and the writers
       interleave.
    2. A writer killed (SIGKILL) at an arbitrary point in its loop, once it has 20 records and
-      has published one more after the test last counted them, so it is still writing. It is
-      alive until the kill and exits with status 137. A fresh store reads the whole chain with
-      contiguous revisions, and the next write appends, which shows the killed process's lock
-      was released.
+      has published the first revision the test found missing by name after that, so it is
+      still writing. It is alive until the kill and exits with status 137. A fresh store reads
+      the whole chain with contiguous revisions, reaching at least that revision, and the next
+      write appends, which shows the killed process's lock was released.
 3. `file_ledger_processes` takes the writer namespace as an argument, and its process steps are
    public, so both ledgers' process tests share one way to start, step, time out and kill a
    writer.
@@ -77,8 +77,13 @@ Its second review found two more, both fixed:
 
 Its third review summary asked for a closer look at whether the kill test could pass without
 killing a writer still at work. It could: a child that stopped writing at record 20 and was still
-shutting down passed. The test now waits for one record past the count it last read before it
-kills, and checks the child is alive and exits by SIGKILL.
+shutting down passed. The test now waits for one more record before it kills, and checks the
+child is alive and exits by SIGKILL.
+
+Its fourth review found two gaps in that: counting records from a listing taken during a write
+could land on a revision already published, and recovery was checked only against revision 20.
+The test now finds the next missing revision by name, waits for it, and requires the recovered
+chain to reach it.
 
 ## Not in This PR
 
@@ -90,7 +95,7 @@ kills, and checks the child is alive and exits by SIGKILL.
 
 1. Both tests pass in repeated runs, about 13 seconds for both, most of it JVM start-up. The
    file ledger's process test passes over the shared helpers.
-2. With the child's writer stopping on its own at record 20, the kill test fails 3 assertions.
+2. With the child's writer stopping on its own at record 20, the kill test fails 4 assertions.
 3. With the child's store refusing about one write in 37 as ledger-unavailable, the race test
    fails on the child's reported failures.
 4. With the per-key lock and the create-only link both removed from the record publish, so the

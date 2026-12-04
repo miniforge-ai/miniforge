@@ -44,11 +44,12 @@
   "How long a writer still running may take to publish one more record."
   10000)
 
-(defn- ^{:stratum 0} published
-  "How many records the chain under `dir` holds on disk."
-  [dir]
-  (count (filter (fn [^File f] (.endsWith (.getName f) ".edn"))
-                 (.listFiles (.getParentFile (chain-files/chain-file dir processes/k 1))))))
+(defn- ^{:stratum 0} first-absent
+  "The first revision from `from` with no record file under `dir`, found by
+   name, since a listing taken during a write may omit a file it then shows
+   a later one past."
+  [dir from]
+  (first (remove #(.exists (chain-files/chain-file dir processes/k %)) (iterate inc from))))
 
 (def ^{:stratum 0} killed-exit
   "The exit status of a process ended by SIGKILL: 128 plus signal 9."
@@ -112,15 +113,16 @@
       (is (= {:ready true} (processes/next-value (processes/reader-of p))))
       (processes/release! p)
       (is (appeared? (chain-files/chain-file dir processes/k records-before-kill) processes/step-timeout-ms))
-      (is (appeared? (chain-files/chain-file dir processes/k (inc (published dir))) advance-timeout-ms)
-          "the writer is still publishing records just before it is killed")
-      (is (.isAlive p))
-      (processes/destroy! p)
-      (is (= killed-exit (processes/exit-code p)))
-      (let [records (env/ledger-history dir processes/k)
-            n (count records)]
-        (is (<= records-before-kill n))
-        (is (= (range 1 (inc n)) (map :ledger/revision records)))
-        (testing "given the killed writer's lock → released, and the next write appends"
-          (is (= {:ledger/revision (inc n)} (bounded #(store/write-entry! (env/journal-ledger dir) processes/k n {:count -1}))))))
+      (let [awaited (first-absent dir records-before-kill)]
+        (is (appeared? (chain-files/chain-file dir processes/k awaited) advance-timeout-ms)
+            "the writer is still publishing records just before it is killed")
+        (is (.isAlive p))
+        (processes/destroy! p)
+        (is (= killed-exit (processes/exit-code p)))
+        (let [records (env/ledger-history dir processes/k)
+              n (count records)]
+          (is (<= awaited n) "the recovered chain keeps every record seen published")
+          (is (= (range 1 (inc n)) (map :ledger/revision records)))
+          (testing "given the killed writer's lock → released, and the next write appends"
+            (is (= {:ledger/revision (inc n)} (bounded #(store/write-entry! (env/journal-ledger dir) processes/k n {:count -1})))))))
       (finally (processes/destroy! p)))))
