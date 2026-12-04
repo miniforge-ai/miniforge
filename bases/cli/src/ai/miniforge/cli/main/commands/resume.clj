@@ -39,6 +39,7 @@
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.cli.workflow-runner.control :as control]
    [ai.miniforge.event-stream.interface :as es]
+   [ai.miniforge.fsm.interface :as fsm]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.supervisory-state.interface :as supervisory]
    [ai.miniforge.tenancy.interface :as tenancy]
@@ -72,16 +73,31 @@
    fast-fail blocker filed as work/workflow-resume-status-handling.spec.edn."
   #{:completed :completed-with-warnings :failed :aborted :cancelled})
 
-(defn- ^{:stratum 0} resume-print-phase
-  "Pick the phase name to render in `Resuming from phase: X`. Prefer
-   the FSM machine snapshot's recorded `:execution/current-phase` so
-   the print reflects where the run actually parked — falling back to
-   the first remaining-pipeline entry only when no snapshot exists
-   (cold pipeline-trim resume)."
+(defn- ^{:stratum 0} resume-phase
+  "The phase a resume starts at, printed in `Resuming from phase: X` and
+   named in its :workflow/resumed event: the FSM machine snapshot's
+   recorded `:execution/current-phase`, where the run parked, else the
+   first remaining-pipeline phase (a snapshot-less or failed-checkpoint
+   resume). nil when neither names one."
   [machine-snapshot remaining-pipeline]
-  (or (when machine-snapshot
-        (some-> (:execution/current-phase machine-snapshot) name))
-      (some-> (:phase (first remaining-pipeline)) name)))
+  (or (when machine-snapshot (:execution/current-phase machine-snapshot))
+      (:phase (first remaining-pipeline))))
+
+(defn- ^{:stratum 0} skipped-phases
+  "The phases of `pipeline` before `phase`, in pipeline order; [] when
+   `phase` is not one of them."
+  [pipeline phase]
+  (let [phases (mapv :phase pipeline)
+        index  (.indexOf ^java.util.List phases phase)]
+    (if (neg? index) [] (subvec phases 0 index))))
+
+(defn- ^{:stratum 0} resumed-from-state
+  "The FSM state a resume continues from: the machine snapshot's state
+   keyword, else :checkpointed (no snapshot, as after a rewind: the run
+   continues from checkpointed phase results)."
+  [machine-snapshot]
+  (or (some-> machine-snapshot :execution/fsm-state fsm/current-state)
+      :checkpointed))
 
 (defn- ^{:stratum 0} recorded-phase?
   "True when the run recorded `phase`: completed it, has a result for it,
@@ -503,6 +519,7 @@
                               (wr/trim-pipeline workflow completed-phases))
             _ (resume-anomaly/throw-resume-anomaly! resume-workflow)
             remaining-pipeline (:workflow/pipeline resume-workflow)
+            resumed-at (resume-phase machine-snapshot remaining-pipeline)
             _ (when-not quiet
                 (if (= (str resume-run-id) (str (:execution/id restored-snapshot)))
                   (display/print-info
@@ -514,8 +531,7 @@
                 (if (seq remaining-pipeline)
                   (display/print-info
                     (messages/t :resume/resuming-from-phase
-                                {:phase (or (resume-print-phase machine-snapshot
-                                                                remaining-pipeline)
+                                {:phase (or (some-> resumed-at name)
                                             (messages/t :cp/unknown-fallback))
                                  :count (count remaining-pipeline)}))
                   (display/print-info (messages/t :resume/all-phases-completed))))
@@ -536,17 +552,15 @@
                                     from-phase
                                     (:completed-phases reconstructed))]
                   (es/publish! event-stream (es/workspace-persisted event-stream resume-run-id checkpoint))))
-            ;; `skipping` uses the full (pre-trim) workflow pipeline so the
-            ;; event records every phase bypassed, including those stripped
-            ;; by trim-pipeline that do not appear in remaining-pipeline.
-            _ (let [from-phase-kw (some-> (resume-print-phase machine-snapshot remaining-pipeline) keyword)
-                    from-state    (or (:execution/fsm-state machine-snapshot) :checkpointed)
-                    skipping      (into []
-                                        (comp (map :phase)
-                                              (take-while #(not= % from-phase-kw)))
-                                        (:workflow/pipeline workflow))]
+            ;; Skipped phases come from the full workflow pipeline: the
+            ;; trimmed remaining-pipeline no longer holds them. With no
+            ;; phase left to name, the event would not validate.
+            _ (when resumed-at
                 (es/publish! event-stream
-                             (es/workflow-resumed event-stream resume-run-id from-state from-phase-kw skipping)))]
+                             (es/workflow-resumed event-stream resume-run-id
+                                                  (resumed-from-state machine-snapshot)
+                                                  resumed-at
+                                                  (skipped-phases (:workflow/pipeline workflow) resumed-at))))]
 
         (try
           ;; Governed control path: the resumed run gets the same
