@@ -30,12 +30,14 @@
 
 (defrecord ^{:stratum 0} CLIClient [config logger exec-fn stream-exec-fn usage-ledger]
   p/LLMClient
-  ;; Every completed call is added to the client's usage ledger, if any.
+  ;; Every call is added to the client's usage ledger, if any; one that
+  ;; throws is added as a call whose usage is unknown.
   (complete* [this request]
-    (usage-ledger/record! usage-ledger (impl/complete-impl this request)))
+    (usage-ledger/record-call! usage-ledger #(impl/complete-impl this request)))
 
   (complete-stream* [this request on-chunk]
-    (usage-ledger/record! usage-ledger (impl/complete-stream-impl this request on-chunk)))
+    (usage-ledger/record-call! usage-ledger
+                               #(impl/complete-stream-impl this request on-chunk)))
 
   (get-config [this]
     (impl/get-config-impl this)))

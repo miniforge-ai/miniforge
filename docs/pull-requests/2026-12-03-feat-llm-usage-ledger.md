@@ -39,10 +39,14 @@ any future helper call, without threading usage through each caller.
      and `:cost-unavailable?`.
    - Tokens with no cost set `:cost-unavailable?`.
    - `create-ledger` and `record!` complete the namespace.
+   - `record-call!` makes one call and records its response. A call that
+     throws, such as an interrupt from the stall watchdog or a run stop, is
+     recorded as a call with unknown usage, then rethrown. Its CLI may have
+     run for minutes, and the throw leaves no usage report.
 2. `CLIClient` gains a `usage-ledger` field. `complete*` and
-   `complete-stream*` record their response when it is set. `chat` goes
-   through `complete`, so it is covered. A client without a ledger behaves
-   as before.
+   `complete-stream*` record each call through `record-call!` when it is
+   set. `chat` goes through `complete`, so it is covered. A client without
+   a ledger behaves as before.
 3. `responses/llm-success` marks a success built without a usage map, or
    with an empty one, `:usage-unavailable? true`. An HTTP provider that
    sends neither count produces the empty map. Its `:tokens` stays 0 so arithmetic holds,
@@ -63,8 +67,10 @@ any future helper call, without threading usage through each caller.
      as lower bounds. Calls that all reported usage leave no mark.
    - `record-usage!` adds an outside call.
    - A client without a ledger is unchanged.
+   - A stream that throws mid-call propagates the exception, and the
+     ledger counts the call with unknown tokens and cost.
 2. Mutation check: without recording in `complete*`, the client test
-   fails.
+   fails. Without recording the thrown call, the throw test fails.
 3. All 24 llm test namespaces under the shared JVM lock: 275 tests,
    1583 assertions, 0 failures.
 
