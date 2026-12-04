@@ -249,7 +249,35 @@
                       :workspace/bundle-path bundle-path
                       :restore/error         (:error result)})))
 
+(defn- ^{:stratum 0} start-mismatch
+  "A `:conflict` anomaly when ENVIRONMENT, acquired for a CHECKPOINT that
+   recorded its commit, does not start at the commit PINNED holds; nil
+   otherwise, including when nothing was pinned. PINNED is what
+   `restore-local-workspace-checkpoint!` returned. Other attempts share the
+   branch, so one can move it between the pin and `git worktree add`. A
+   worktree whose HEAD cannot be read counts as a mismatch."
+  [{:keys [branch commit-sha]} pinned environment]
+  (let [expected (when (and commit-sha (some? pinned) (dag/ok? pinned)) (dag/unwrap pinned))
+        actual   (get-in environment [:environment-metadata :base-sha])]
+    (when (and expected environment (not= expected actual))
+      (anomaly/anomaly :conflict
+                       (messages/t :env/resume-start-mismatch {:branch   branch
+                                                               :expected expected
+                                                               :actual   actual})
+                       {:workspace/branch     branch
+                        :workspace/commit-sha expected
+                        :workspace/start-sha  actual}))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} started-at-checkpoint
+  "ENVIRONMENT when it starts where its checkpoint was pinned; otherwise
+   the `start-mismatch` anomaly, after releasing ENVIRONMENT."
+  [checkpoint pinned environment]
+  (if-let [mismatch (start-mismatch checkpoint pinned environment)]
+    (do (boundary/release! (:executor environment) (:environment-id environment))
+        mismatch)
+    environment))
 
 (defn- ^{:stratum 1} restore-local-workspace-checkpoint!
   "Restore a persisted local workspace branch before acquiring a worktree.
@@ -425,7 +453,8 @@
    checkpoint commit cannot be restored (`restore-refusal`) throws
    `:anomalies.executor/acquisition-failed` and acquires nothing: a
    worktree cut from the branch as it stands would start from the wrong
-   commit.
+   commit. A worktree that does not start at the pinned commit
+   (`start-mismatch`) is released and throws the same anomaly.
 
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
@@ -456,14 +485,16 @@
                                        (merge {:anomaly.executor/mode (get-in a [:anomaly/data :mode])
                                                :hint (get-in a [:anomaly/data :hint])}
                                               (select-keys (:anomaly/data a) [:runtime-selection]))))
-            ;; A refused restore stops here, before a worktree is cut.
-            (or (when (= :local mode)
-                  (restore-refusal resume-workspace
-                                   (restore-local-workspace-checkpoint! executor repo-path resume-workspace)))
-                (when executor
-                  (if (= :governed mode)
-                    (governed/acquire! executor workflow-id mode env-config fns)
-                    (build-env-record executor workflow-id mode env-config fns)))))
+            (let [restored (when (= :local mode)
+                             (restore-local-workspace-checkpoint! executor repo-path resume-workspace))]
+              ;; A refused restore stops here, before a worktree is cut.
+              (or (restore-refusal resume-workspace restored)
+                  (when executor
+                    (if (= :governed mode)
+                      (governed/acquire! executor workflow-id mode env-config fns)
+                      (started-at-checkpoint
+                       resume-workspace restored
+                       (build-env-record executor workflow-id mode env-config fns)))))))
           (catch Exception e
             (boundary/preserve-critical! e)
             (when (= :governed mode) (throw e))

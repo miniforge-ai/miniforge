@@ -21,7 +21,8 @@
    is the latest phase's commit; a rewind that keeps an earlier phase must
    resume at that phase's commit instead. Real git throughout: the bug is
    in which commit the branch ends up at."
-  (:require [ai.miniforge.workflow.isolation-test-support :as isolation]
+  (:require [ai.miniforge.workflow.checkpoint-branch :as checkpoint-branch]
+            [ai.miniforge.workflow.isolation-test-support :as isolation]
             [ai.miniforge.workflow.runner-environment :as env]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
@@ -105,6 +106,16 @@
   (try+ (release! (acquire! run-id host checkpoint)) false
         (catch [:anomaly/category :anomalies.executor/acquisition-failed] _ true)))
 
+(deftest ^{:stratum 1} interrupted-pin-propagates-the-interrupt-test
+  (testing "an interrupt during the pin's git lookup is rethrown with the flag set, not returned as a result"
+    (let [outcome (with-redefs [shell/sh (fn [& _] (throw (InterruptedException. "cancelled")))]
+                    (try (checkpoint-branch/pin-branch! "." "any-branch" missing-commit)
+                         :returned
+                         (catch InterruptedException _
+                           ;; Read and clear the flag before asserting.
+                           (if (Thread/interrupted) :interrupt-kept :interrupt-lost))))]
+      (is (= :interrupt-kept outcome)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} rewind-resumes-at-the-kept-phase-commit-test
@@ -137,6 +148,21 @@
       (testing "a missing bundle does not matter while the host repo holds the checkpoint's commit"
         (is (= (:commit-sha plan)
                (resumed-head (random-uuid) host (assoc plan :bundle-path (str host "/missing.bundle")))))))))
+
+(deftest ^{:stratum 2} branch-moved-after-the-pin-refuses-the-resume-test
+  (with-two-phases
+    (fn [{:keys [host environment] [plan implement] :checkpoints}]
+      (release! environment)
+      (let [build env/build-env-record]
+        (testing "another attempt moves the branch between the pin and the worktree: refused"
+          (with-redefs [env/build-env-record
+                        (fn [& args]
+                          (isolation/git! (isolation/launch-env) host
+                                          "branch" "-f" (:branch plan) (:commit-sha implement))
+                          (apply build args))]
+            (is (refused? (random-uuid) host plan))))
+        (testing "the refused attempt left no worktree holding the branch's commit"
+          (is (= (:commit-sha plan) (resumed-head (random-uuid) host plan))))))))
 
 ;; Worktrees and bundles go under a throwaway root, never the checkout the
 ;; test JVM was launched in.

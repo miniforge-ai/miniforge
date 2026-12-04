@@ -6,7 +6,7 @@
    phase of a task persists to one bundle, so a bundle restore leaves the
    branch at the task's latest persist, not at an earlier checkpoint's."
   (:require [ai.miniforge.dag-executor.interface :as dag]
-            [ai.miniforge.workflow.dag-merge-git :as git]
+            [ai.miniforge.workflow.boundary.environment :as boundary]
             [ai.miniforge.workflow.messages :as messages]
             [clojure.string :as str]))
 
@@ -15,7 +15,7 @@
 (defn- ^{:stratum 0} resolved
   "REV as a full sha in the repository at REPO, or nil when it names nothing."
   [repo rev]
-  (let [{:keys [exit out]} (git/run-git repo "rev-parse" "--verify" "--quiet" rev)
+  (let [{:keys [exit out]} (boundary/git repo "rev-parse" "--verify" "--quiet" rev)
         sha (str/trim (str out))]
     (when (and (zero? exit) (seq sha)) sha)))
 
@@ -24,7 +24,7 @@
    The refusal is returned, not worked around: moving the ref under a
    checkout would leave its files behind."
   [repo branch sha]
-  (let [{:keys [exit err]} (git/run-git repo "branch" "-f" branch sha)]
+  (let [{:keys [exit err]} (boundary/git repo "branch" "-f" branch sha)]
     (if (zero? exit)
       (dag/ok sha)
       (dag/err :checkpoint-branch-move-failed

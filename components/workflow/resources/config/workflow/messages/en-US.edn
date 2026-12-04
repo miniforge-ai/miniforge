@@ -193,6 +193,7 @@
   :env/persist-unscanned    "Workspace at {phase} could not be scanned for secrets: committing locally, not pushing"
   :env/restore-failed       "Workspace restore failed: {error}"
   :env/restore-refused      "Resume refused: branch {branch} could not be put at its checkpoint commit {commit-sha}: {error}"
+  :env/resume-start-mismatch "Resume refused: the worktree for branch {branch} starts at {actual}, not at its checkpoint commit {expected}"
 
   ;; v2 multi-parent merge (DAG orchestrator) — anomaly + log messages
   :dag.merge/branch-name-invalid      "Parent branch name is structurally invalid (empty, leading dash, or whitespace)"

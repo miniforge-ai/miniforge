@@ -34,8 +34,9 @@ the worktree at the kept phase's commit, then resets files to that phase's snaps
 1. New `checkpoint_branch.clj`, workflow: `pin-branch!` resolves `<sha>^{commit}` in the host
    repo and fails with `:checkpoint-commit-missing` when it does not resolve. A branch already at
    the commit is left alone. Otherwise it runs `git branch -f`, which refuses a branch another
-   worktree has checked out; that refusal is returned. It shells out through the existing
-   `dag-merge-git/run-git`.
+   worktree has checked out; that refusal is returned. It shells out through `boundary/git`,
+   new in `boundary/environment.clj`. That function returns an ordinary failure to run git as a
+   failed call. It rethrows an interrupt or a fatal error with the interrupt flag set.
 2. `runner_environment.clj`, workflow:
    1. `restore-local-workspace-checkpoint!` restores the bundle as before, then calls
       `pin-checkpoint-commit!`. For a checkpoint that recorded its commit, that pins the branch,
@@ -50,6 +51,11 @@ the worktree at the kept phase's commit, then resets files to that phase's snaps
       is acquired. After the `try` it is thrown as `:anomalies.executor/acquisition-failed`. The
       throw sits outside the `try` because local mode turns what it catches into a warning and a
       nil environment. Every other local acquisition failure still does that.
+   5. `started-at-checkpoint` compares the new worktree's HEAD with the pinned commit. Other
+      attempts share the task branch, so one can move it between the pin and `git worktree add`.
+      On a mismatch the environment is released and a `:conflict` anomaly with the new
+      `:env/resume-start-mismatch` message is thrown the same way. A worktree whose HEAD cannot
+      be read counts as a mismatch.
 3. Two system-locale messages for `pin-branch!`'s errors.
 
 ## Behaviour change for a resume without `--from-phase`
@@ -77,12 +83,18 @@ otherwise it is refused. Before, it warned and resumed from whatever the branch 
    2. a branch a live worktree has checked out at the checkpoint's commit restores;
    3. the resume is refused when that branch would have to move back, and when the commit is
       not in the host repo;
-   4. a missing bundle does not stop a resume whose commit the host repo holds.
+   4. a missing bundle does not stop a resume whose commit the host repo holds;
+   5. a branch moved between the pin and the worktree refuses the resume, and the refused
+      attempt leaves no worktree behind;
+   6. an interrupt during the pin's git lookup is rethrown with the interrupt flag set.
 2. On `main`'s `runner_environment.clj` the new test fails 9 of 15 assertions: the worktree HEAD
    and the branch are at the second phase's commit, the second phase's file is present, nothing
    is refused, and the missing-bundle resume also starts at the second phase's commit.
-3. This branch: `resume-restore-test`, `runner-environment-test`,
-   `environment-notifications-test` and `runner-test`, 44 tests, 149 assertions, 0 failures.
+3. Tests 5 and 6 fail when their fix is disabled: the moved branch is accepted, and the
+   interrupt comes back as a failed git call.
+4. This branch, merged with `main`: `resume-restore-test`, `runner-environment-test`,
+   `environment-notifications-test`, `runner-test`, `runner-environment-runtime-config-test` and
+   `runner-environment-selection-failure-test` run 52 tests and 172 assertions with no failures.
 
 ## Notes
 
