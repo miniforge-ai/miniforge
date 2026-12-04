@@ -169,6 +169,11 @@
    :requires ([test-runner])
    :task (test-runner/integration)}
 
+  test:kind
+  {:doc  "Run the opt-in agent-environment tests against a local kind cluster (needs MINIFORGE_KIND_CONTEXT and MINIFORGE_KIND_KUBECONFIG)"
+   :requires ([test-runner])
+   :task (test-runner/kind-integration)}
+
   test:dev
   {:doc  "Run development/test (task and tooling tests; poly test :all skips the development project)"
    :requires ([test-runner])
