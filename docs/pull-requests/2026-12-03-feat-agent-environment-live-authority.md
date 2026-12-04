@@ -46,16 +46,18 @@ or whether their authority still held. Issue #2507 asks for three things:
       and export run under the provision grant that created the environment. Readiness, cancel and
       release are absent, so work can still be stopped after a revocation.
    3. `grant-refusal` takes the effect class; acquire passes `provision-effect`.
-   4. The conformance fixture `provision-grant` records each grant it issues in the world's grant
-      authority, and takes optional constraints.
-4. `lifecycle/leased`, after the tenant, lease and state checks:
-   1. the principal check (`support/call-refusal`, after the lease and state checks), for every
-      leased call, readiness, cancel and release included;
+4. `lifecycle/leased`, after the tenant check:
+   1. the lease, state and principal checks (`support/call-refusal`), for every leased call,
+      readiness, cancel and release included;
    2. for operations with an effect class, the live grant check through `support/authority-refusal`.
-      An authority that cannot answer is `grant-unavailable` (`:unavailable`).
-5. New reasons `foreign-principal` (`:unauthorized`) and `grant-unavailable` (`:unavailable`), with
+      An authority that cannot answer is `grant-unavailable` (`:unavailable`);
+   3. after a grant lookup, the entry is read and checked again before dispatch, so a cancel or
+      release that lands while the lookup blocks refuses the call.
+5. The conformance fixture `provision-grant` records each grant it issues in the world's grant
+   authority, and takes optional constraints.
+6. New reasons `foreign-principal` (`:unauthorized`) and `grant-unavailable` (`:unavailable`), with
    messages.
-6. Interface docstrings state which checks each call runs, and that the controller is the layer that
+7. Interface docstrings state which checks each call runs, and that the controller is the layer that
    checks authority; providers check none.
 
 ## Design Notes
@@ -76,6 +78,11 @@ No interface signature changes: the grant is found through the ledger, so caller
 
 A call already dispatched when its grant is revoked runs to completion; stopping it is `cancel!`.
 
+The grant lookup can block, so the entry is read again after it and the lease, state and principal
+checks run on that read. What remains is the window that already existed between the last ledger
+read and the provider call: a cancel that lands inside it does not stop that one call. Closing it
+needs admission recorded in the ledger, where cancel can see it; this change does not widen it.
+
 A duplicate acquire returns the existing lease and leaves its recorded grant id unchanged, so a
 fresh grant does not revive an environment whose grant was revoked: release it and acquire again.
 An entry written before this change records no grant id; exec, copy and export on it are refused
@@ -92,11 +99,14 @@ as `grant-absent`.
       applied;
    3. a single-use grant: the entry records its id, and two execs both run;
    4. a grant authority that cannot answer: exec refused as `grant-unavailable`, `:unavailable`,
-      with no provider call.
-2. The existing suite, conformance included, runs with the fixtures' grant authority: 117 tests,
-   448 assertions in the component.
+      with no provider call;
+   5. an exec paused inside its grant lookup while a cancel completes: once resumed, refused as
+      `environment-cancelled`, with no exec dispatched.
+2. The existing suite, conformance included, runs with the fixtures' grant authority: 118 tests,
+   452 assertions in the component.
 3. Mutation checks, each failing tests: no principal check (9 failures), the live grant never
-   refused (6), an unreadable authority read as no grant (1), cancel put under the grant check (1).
+   refused (6), an unreadable authority read as no grant (1), cancel put under the grant check (1),
+   no re-read after the lookup (2).
 4. clj-kondo and stratum-lint are clean; pre-commit passed on every commit.
 
 Fake-provider evidence only. Receipts stay `:profile/unqualified`.

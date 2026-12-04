@@ -42,6 +42,11 @@
   "A count ceiling of one: a recheck that consumed uses would refuse the second call."
   {:constraint/max-count 1})
 
+(def ^{:stratum 0} pause-limit-ms
+  "Longest the paused-lookup test waits on another thread: far past an
+   in-memory call, short enough that a hang fails instead of stalling."
+  5000)
+
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
 
 (defn- ^{:stratum 0} colleague
@@ -60,6 +65,14 @@
 (defn- ^{:stratum 0} revoke!
   [w grant-id]
   (swap! (:grants w) update grant-id grant/revoke :revocation/operator))
+
+(defn- ^{:stratum 0} paused-lookup
+  "Signal `entered`, wait up to `limit-ms` for `resume`, then answer
+   `grant-id` from `lookup`."
+  [lookup entered resume limit-ms grant-id]
+  (deliver entered true)
+  (deref resume limit-ms nil)
+  (lookup grant-id))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -82,6 +95,14 @@
     (testing "given a grant with a count ceiling of one → every call still authorized"
       (is (= 0 (:exec/exit (env/exec! (:c w) (:a w) lease fx/probe-command))))
       (is (= 0 (:exec/exit (env/exec! (:c w) (:a w) lease fx/probe-command)))))))
+
+(defn- ^{:stratum 1} paused-controller
+  "A controller over `w`'s ledger and provider whose grant lookup pauses
+   between `entered` and `resume`."
+  [w entered resume]
+  (let [lookup (get-in w [:c :controller/current-grant])]
+    (faults/controller-over w (get-in w [:c :controller/ledger])
+                            {:current-grant (partial paused-lookup lookup entered resume pause-limit-ms)})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -124,3 +145,17 @@
       (is (= :anomalies.agent-environment/grant-unavailable (reason result)))
       (is (= :unavailable (:anomaly/type result)))
       (is (= before (calls w))))))
+
+(deftest ^{:stratum 2} test-a-cancel-during-the-grant-lookup-stops-the-call
+  (let [w (outage-world)
+        lease (acquired w)
+        entered (promise)
+        resume (promise)
+        before (:exec! (calls w))
+        pending (future (env/exec! (paused-controller w entered resume) (:a w) lease fx/probe-command))]
+    (testing "given an exec paused in its grant lookup while a cancel completes → refused as cancelled, no exec dispatched"
+      (is (true? (deref entered pause-limit-ms false)))
+      (is (= :outcome/applied (:call/outcome (env/cancel! (:c w) (:a w) lease))))
+      (deliver resume true)
+      (is (= :anomalies.agent-environment/environment-cancelled (reason (deref pending pause-limit-ms nil))))
+      (is (= before (:exec! (calls w)))))))

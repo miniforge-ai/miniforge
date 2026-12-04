@@ -20,6 +20,7 @@
    clock, step and call shapes, and the receipt subject for a request."
   (:require
    [ai.miniforge.agent-environment.admission :as admission]
+   [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.receipt :as receipt]
@@ -149,3 +150,14 @@
   [c lease target path]
   (anomaly/let-ok [text (protocol/read-file (provider c) target path)]
     ((:controller/persist! c) lease path text)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} entry-check
+  "The ledger entry for `lease` as read now, with why `acting` may not run
+   `operation` on it: the read's anomaly, the lease, state or principal
+   refusal, or nil."
+  [c operation acting lease]
+  (let [entry (controller/entry c (lease/lease-key lease))]
+    {:entry entry
+     :refusal (if (anomaly/anomaly? entry) entry (call-refusal c operation acting lease entry))}))
