@@ -97,6 +97,16 @@
   (is (false? (stale/token-present? "read-ledger-fast" "read-ledger")))
   (is (true? (stale/token-present? "(read-ledger x)" "read-ledger"))))
 
+(deftest ^{:stratum 0} token-referenced?-reads-whole-tokens-and-aliases
+  (testing "given an alias-qualified def name → it is referenced"
+    (is (true? (stale/token-referenced? "(p/read-ledger)" "read-ledger"))))
+  (testing "given a longer def name that starts with the token → it is not"
+    (is (false? (stale/token-referenced? "(p/read-ledger-fast)" "read-ledger"))))
+  (testing "given a keyword whose name extends the token → it is not"
+    (is (false? (stale/token-referenced? "(get r :ledger/skipped)" ":ledger/skip"))))
+  (testing "given the keyword itself → it is referenced"
+    (is (true? (stale/token-referenced? "(get r :ledger/skip)" ":ledger/skip")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} removed-tokens-semantics
@@ -182,6 +192,42 @@
       (is (false? (:passed? result)))
       (is (= [":skipped"] (mapv :token (:errors result))))
       (is (= [[consumer]] (mapv :files (:errors result)))))))
+
+(deftest ^{:stratum 1} check-ignores-consumers-of-a-longer-keyword
+  (testing "given a removed namespaced keyword → a file using only a longer
+            keyword it prefixes is not listed"
+    (let [producer "src/producer.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:ledger/skip 0})"
+                "tasks/longer.clj" "(ns longer)\n(get {} :ledger/skipped)"
+                "tasks/exact.clj" "(ns exact)\n(get {} :ledger/skip)"})
+          new-producer "(ns producer)\n(defn read-ledger [] {:ledger/torn 0})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (stale/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [[":ledger/skip" ["tasks/exact.clj"]]]
+             (mapv (juxt :token :files) (:errors result)))))))
+
+(deftest ^{:stratum 1} check-lists-alias-references-to-a-removed-def
+  (testing "given a removed def name → importers that call only a longer
+            name are not listed, and the hit is the line that calls it"
+    (let [producer "src/producer.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {})\n(defn read-ledger-fast [] {})"
+                "tasks/fast.clj" "(ns fast (:require [producer :as p]))\n(p/read-ledger-fast)"
+                "tasks/both.clj" "(ns both (:require [producer :as p]))\n(p/read-ledger-fast)\n(p/read-ledger)"})
+          new-producer "(ns producer)\n(defn load-ledger [] {})\n(defn read-ledger-fast [] {})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (stale/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [["read-ledger" ["tasks/both.clj"]]]
+             (mapv (juxt :token :files) (:errors result))))
+      (is (= [{:file "tasks/both.clj" :line 3 :text "(p/read-ledger)"}]
+             (-> result :errors first :hits))))))
 
 (deftest ^{:stratum 1} check-passes-when-consumers-updated
   (let [producer "src/producer.clj"

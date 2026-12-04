@@ -48,10 +48,11 @@
    a quote, as a ns :require, a bb.edn :requires, or a quoted require
    write it (spelled out in `import-needles`; not repeated here, since
    this docstring would otherwise import every family it names) -- with
-   namespaced keywords searched repo-wide; any hit is a stale reference
-   and fails the gate with the token, its files, and each file's first
-   matching line. Three kinds of file are never importers: prose that
-   merely mentions the namespace, test files, and the producer's own
+   namespaced keywords searched repo-wide; a line that references the
+   token whole (`token-referenced?`) is a stale reference and fails the
+   gate with the token, its files, and each file's first such line.
+   Three kinds of file are never importers: prose that merely mentions
+   the namespace, test files, and the producer's own
    component -- the last two are exercised by verify's tests, and this
    gate exists for the consumer no test covers. Trap-bench series 4:
    the denial listed the gate's own docstring, a test fixture and a
@@ -160,6 +161,15 @@
                              "(?![\\w*+!?<>=./-])"))
             (str blob))))
 
+(defn- ^{:stratum 0} grep-hit
+  [path line]
+  ;; git grep -n prints path:lineno:text, and a path may contain ":".
+  (let [rest (subs line (min (count line) (inc (count path))))
+        [lineno text] (str/split rest #":" 2)]
+    {:file path
+     :line (some-> lineno str/trim parse-long)
+     :text (str/trim (str text))}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ns-name-of
@@ -219,23 +229,28 @@
          (remove (set changed-paths))
          vec)))
 
-(defn- ^{:stratum 1} first-hit
-  "`{:file :line :text}` for the first line of `path` mentioning `token`
-   -- the evidence an implementer can act on without re-running the
-   search. Nil when git reports nothing."
-  [worktree token path]
-  (when-let [out (git worktree "grep" "-n" "-I" "-F" "-e" token "--" path)]
-    (when-let [line (first (remove str/blank? (str/split-lines out)))]
-      ;; git grep -n prints path:lineno:text; the path may itself
-      ;; contain ":" only on exotic filesystems, so split from the
-      ;; known prefix rather than on the first two colons.
-      (let [rest (subs line (min (count line) (inc (count path))))
-            [lineno text] (str/split rest #":" 2)]
-        {:file path
-         :line (some-> lineno str/trim parse-long)
-         :text (str/trim (str text))}))))
+(defn ^{:stratum 1} token-referenced?
+  "Whether `line` refers to `token`, read as `token-present?` reads it.
+   A def'd name also counts after an alias (`p/read-ledger`); in a
+   keyword, `/` is part of the keyword. Public for tests."
+  [line token]
+  (token-present? (cond-> (str line)
+                    (not (str/starts-with? token ":")) (str/replace "/" " "))
+                  token))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn- ^{:stratum 2} first-hit
+  "`{:file :line :text}` for the first line of `path` that references
+   `token` (`token-referenced?`) -- the evidence an implementer can act
+   on without re-running the search. Nil when no line does."
+  [worktree token path]
+  (when-let [out (git worktree "grep" "-n" "-I" "-F" "-e" token "--" path)]
+    (->> (str/split-lines out)
+         (remove str/blank?)
+         (map #(grep-hit path %))
+         (filter #(token-referenced? (:text %) token))
+         first)))
 
 (defn ^{:stratum 2} removed-tokens
   "Tokens present in some before-content and absent (as whole tokens)
@@ -336,11 +351,11 @@
                           :let [in-scope? (if (namespaced-keyword? token)
                                             (constantly true)
                                             @consumers)
-                                files (->> (referencing-files worktree paths token)
-                                           (filter in-scope?)
-                                           (take max-files-per-token)
-                                           vec)
-                                hits (into [] (keep #(first-hit worktree token %)) files)
+                                hits (into [] (comp (filter in-scope?)
+                                                    (keep #(first-hit worktree token %))
+                                                    (take max-files-per-token))
+                                           (referencing-files worktree paths token))
+                                files (mapv :file hits)
                                 survives-in (->> after-of
                                                  (keep (fn [[path a]]
                                                          (when (and (not (test-path? path))
