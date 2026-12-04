@@ -78,13 +78,13 @@
     {:exec/exit (:kubectl/exit result) :exec/stdout (:kubectl/out result) :exec/stderr (:kubectl/err result)}))
 
 (defn- ^{:stratum 0} runner-for
-  "The kubectl port for one operation, pinned with `--server` to the API
-   server the context names at its start, so a kubeconfig retargeted
+  "The kubectl port for one operation, pinned to the API server and optional
+   TLS hostname the context names at its start, so a kubeconfig retargeted
    mid-operation fails later calls instead of moving them; or
    `server-unresolved` for every call. A deadline given is carried."
   [{:keys [settings runner]} timeout-ms]
   (let [server (cluster/server (partial runner settings))
-        pinned (cond-> (assoc settings :kubernetes/server server)
+        pinned (cond-> (merge settings server)
                  timeout-ms (assoc :kubernetes/command-timeout-ms timeout-ms))]
     (if (anomaly/anomaly? server) (constantly server) (partial runner pinned))))
 

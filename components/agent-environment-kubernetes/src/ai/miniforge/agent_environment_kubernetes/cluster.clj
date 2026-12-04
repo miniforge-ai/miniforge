@@ -70,8 +70,8 @@
     :anomalies.agent-environment-kubernetes/exec-status-unknown})
 
 (def ^{:stratum 0} server-query
-  "Reads the API server URL the context names from the kubeconfig; no cluster call."
-  ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}"])
+  "Reads the API server URL and optional TLS hostname without loading credentials."
+  ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}{\"\\n\"}{.clusters[0].cluster.tls-server-name}"])
 
 (defn ^{:stratum 0} create!
   "Create one manifest; kubectl's result, whose output is the created object."
@@ -136,13 +136,16 @@
   (boolean (some #(answered-with? % result) refusal-reasons)))
 
 (defn ^{:stratum 1} server
-  "The API server URL the context names now, or a `server-unresolved`
+  "The context's server URL and optional TLS hostname, or a `server-unresolved`
    anomaly when the kubeconfig cannot be read or names none."
   [run]
   (let [result (run server-query nil)
-        url (when (ok? result) (not-empty (str/trim (:kubectl/out result))))]
-    (or url (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/server-unresolved
-                                 (msg/t :anomalies.agent-environment-kubernetes/server-unresolved) {}))))
+        [url tls-name] (when (ok? result) (map str/trim (str/split-lines (:kubectl/out result))))]
+    (if (str/blank? url)
+      (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/server-unresolved
+                           (msg/t :anomalies.agent-environment-kubernetes/server-unresolved) {})
+      (cond-> {:kubernetes/server url}
+        (not (str/blank? tls-name)) (assoc :kubernetes/tls-server-name tls-name)))))
 
 (defn ^{:stratum 1} parsed [result]
   (when (ok? result) (json/parse-string (:kubectl/out result) true)))

@@ -40,15 +40,17 @@
 
 (defn- ^{:stratum 0} argv
   "kubectl's arguments: the configured kubeconfig when set, always the
-   configured context, the API server the provider pinned for the operation
+   configured context, the API server and TLS identity pinned for the operation
    when set, then `args`."
   [settings args]
   (let [kubeconfig (:kubernetes/kubeconfig settings)
-        server (:kubernetes/server settings)]
+        server (:kubernetes/server settings)
+        tls-name (:kubernetes/tls-server-name settings)]
     (-> [(:kubernetes/kubectl settings)]
         (cond-> kubeconfig (into ["--kubeconfig" kubeconfig]))
         (into ["--context" (:kubernetes/context settings)])
         (cond-> server (into ["--server" server]))
+        (cond-> tls-name (into ["--tls-server-name" tls-name]))
         (into args))))
 
 (defn- ^{:stratum 0} started
