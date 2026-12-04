@@ -126,6 +126,19 @@ Its fifth review found that those reads were eager: a stray file named for a rev
 the chain made the store read every revision up to it before verification could stop. They are
 now lazy, and verification stops at the first gap.
 
+Its seventh review summary named two findings for a human to assess, both real. A write encoded
+the record once to publish it and again to digest it, so a Date another thread changed in between
+left the cached digest unlike the bytes on disk, and the next append linked to the wrong digest.
+`publish-new!` now returns the digest of the bytes it wrote. And `entries` listed only the key
+directories on disk, so a key's whole chain deleted after a store read it was dropped from the
+listing, and from any export; keys the store has read are now listed too, and such a key is
+refused as missing.
+
+## Size
+
+The PR is 616 reportable lines, over the 600 budget, with an override in its description. It
+opened at 476; the rest is the fixes and regression tests from seven review rounds.
+
 ## Not in This PR
 
 1. Exporting and restoring a key's history, and replay checks across an export. The ledger export
@@ -151,23 +164,25 @@ now lazy, and verification stops at the first gap.
       a key the content hash cannot name; a stray file; a chain copied under another key.
    6. A store that already read the chain: the last record rewritten is refused and nothing
       appends to it; the last record made unreadable; an earlier record deleted; the last record
-      deleted.
-   7. A reader paused between listing the chain and keeping its head, across another write, does
+      deleted; the whole chain deleted, which `entries` refuses instead of omitting.
+   7. An entry whose Date changes while it is written: the chain stays readable after the next
+      append.
+   8. A reader paused between listing the chain and keeping its head, across another write, does
       not move the store's head back: a later truncation is still refused.
-   8. `publish-new!` refuses to replace an existing record file.
-   9. A listing that misses a record linked during it does not read as a gap: the record is read
-      by name. A stray name far past the chain is refused at the first gap, within a time bound.
-   10. A read returns the entry as stored: mutating a Date written or returned earlier changes
+   9. `publish-new!` refuses to replace an existing record file.
+   10. A listing that misses a record linked during it does not read as a gap: the record is read
+       by name. A stray name far past the chain is refused at the first gap, within a time bound.
+   11. A read returns the entry as stored: mutating a Date written or returned earlier changes
        nothing.
-   11. An entry that would not read back, or is not a map, is refused with nothing written.
+   12. An entry that would not read back, or is not a map, is refused with nothing written.
        Entries the content hash cannot canonicalize or collapses are written and read back as
        written.
-   12. A controller over the journal acquires, runs one exec, and releases. The history runs
+   13. A controller over the journal acquires, runs one exec, and releases. The history runs
        from `provisioning` to `released` with contiguous revisions and holds the exec's
        admission; a fresh controller over the same directory reads the lease as released.
-2. Mutation check: with each of the 29 new checks removed or inverted in turn, at least one test
+2. Mutation check: with each of the 31 new checks removed or inverted in turn, at least one test
    fails.
-3. The agent-environment suite passes: 172 tests with 652 assertions. clj-kondo and stratum-lint
+3. The agent-environment suite passes: 173 tests with 654 assertions. clj-kondo and stratum-lint
    are clean.
 
 Fake-provider evidence only.
