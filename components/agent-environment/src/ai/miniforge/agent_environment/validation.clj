@@ -55,9 +55,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} LedgerDir
-  "A ledger store directory: a non-blank path or a File."
+(def ^{:stratum 1} LocalPath
+  "A ledger directory or export file: a non-blank path or a File."
   [:or schema/NonBlank [:fn file?]])
+
+(def ^{:stratum 1} LedgerStore [:fn ledger?])
 
 (def ^{:stratum 1} ControllerOptions
   [:map
