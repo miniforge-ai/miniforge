@@ -73,7 +73,9 @@
       (is (not (lease/orphan? released {:observed/uid uid :observed/generation 3}))))
     (testing "given nothing, or what this contract did not make → never an orphan"
       (is (not (lease/orphan? released {:observed/uid nil :observed/generation 1})))
-      (is (not (lease/orphan? released {:observed/uid uid :observed/generation nil}))))))
+      (is (not (lease/orphan? released {:observed/uid uid :observed/generation nil})))
+      (is (not (lease/orphan? released {:observed/uid uid :observed/generation 0})))
+      (is (not (lease/orphan? released {:observed/uid uid :observed/generation "1"}))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

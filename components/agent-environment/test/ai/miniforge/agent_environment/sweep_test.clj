@@ -47,6 +47,11 @@
   "A provider's answer to a delete it accepted but has not confirmed."
   {:deprovision/steps [{:step/name :step/namespace-deleted :step/outcome :outcome/uncertain}]})
 
+(def ^{:stratum 0} invalid-generation
+  "What the fake holds for a namespace labelled generation 0, which this
+   contract never writes: its generations start at 1."
+  {:uid "zero-generation" :generation 0 :ready? true :files {} :cancelled? false})
+
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
 
 (defn- ^{:stratum 0} live-count [w] (count (fake/live-namespaces (:fake w))))
@@ -80,6 +85,14 @@
     (env/cancel! (:c w) (:a w) cancelled)
     (is (= nothing-found (env/sweep-orphans! (:c w) (:a w))))
     (is (= 2 (live-count w)))))
+
+(deftest ^{:stratum 1} test-a-namespace-with-no-valid-generation-is-never-swept
+  (let [w (outage-world)
+        req (fx/request w (:a w))]
+    (env/release! (:c w) (:a w) (:environment/lease (fx/acquire w (:a w) req)))
+    (swap! (:state (:fake w)) assoc (lease/namespace-name req) invalid-generation)
+    (is (= nothing-found (env/sweep-orphans! (:c w) (:a w))))
+    (is (= 1 (live-count w)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

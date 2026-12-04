@@ -36,8 +36,9 @@ acquire of that key fails as `provisioning-failed` on the existing namespace.
 1. `lease/orphan?`: what the provider holds at an entry's namespace is an orphan when it carries
    a UID and a generation, and that generation is older than the entry's, or equal to it once the
    entry is released. A newer generation belongs to a reservation made after the entry was read,
-   so a sweep racing a fresh acquire never deletes it. An environment with no UID or generation
-   was not made by this contract.
+   so a sweep racing a fresh acquire never deletes it. An environment with no UID, or with a
+   generation that is missing or not a positive integer, was not made by this contract, whose
+   generations start at 1.
 2. `lifecycle.sweep/sweep-orphans!`: for each of the acting tenant's ledger entries, observe the
    namespace the key names, since a key always names the same namespace. Delete an orphan by its
    observed UID and verify it gone. Report namespaces the provider could not be asked about.
@@ -47,6 +48,13 @@ acquire of that key fails as `provisioning-failed` on the existing namespace.
    cleanup's delete-and-verify.
 5. `interface/sweep-orphans!`: any principal of the tenant may sweep. It returns
    `{:sweep/orphans [...] :sweep/unobserved [...]}` or the ledger's anomaly.
+
+## Review Findings
+
+Copilot's first two reviews raised nothing. Its third found that an environment observed with
+generation 0 counted as older than any entry, so a sweep deleted it and emitted a receipt that
+fails the receipt schema, which requires a positive generation. Reproduced, and a generation that
+was not an integer threw. Fixed: only a positive integer generation can make an orphan.
 
 ## Design Notes
 
@@ -77,11 +85,14 @@ work on the issue.
    2. A sweep keeps a provisioned and a cancelled environment.
    3. Tenant B's sweep leaves tenant A's orphan.
    4. A namespace the provider cannot observe is reported and nothing is deleted.
-   5. An unconfirmed delete is reported uncertain; the next sweep sends it again and confirms it.
+   5. A namespace labelled generation 0 at a released key is left alone.
+   6. An unconfirmed delete is reported uncertain; the next sweep sends it again and confirms it.
 2. `lease_test`: `orphan?` for an older generation, the entry's own before and after release, a
-   newer generation, and an environment with no UID or no generation.
-3. Mutation check: with each of the 10 new checks removed in turn, at least one test fails.
-4. The agent-environment suite passes: 151 tests with 582 assertions. clj-kondo and stratum-lint
+   newer generation, and an environment with no UID, no generation, generation 0, or a
+   generation that is not an integer.
+3. Mutation check: with each of the 11 new checks removed in turn, at least one test fails.
+4. The agent-environment suite passes: 155 tests with 599 assertions, counting #2615's tests this branch carries.
+  clj-kondo and stratum-lint
    are clean.
 
 Fake-provider evidence only. Receipts stay `:profile/unqualified`.
