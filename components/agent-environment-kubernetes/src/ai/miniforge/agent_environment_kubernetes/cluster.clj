@@ -1,0 +1,110 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.cluster
+  "Cluster reads and writes as data, through a `run` port shaped like
+   `boundary.kubectl/run`. A failed kubectl call is a value the provider
+   turns into a failed step, a preflight reason or an anomaly; nothing here
+   throws. A read the API server did not answer is never taken as absence."
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [ai.miniforge.agent-environment-kubernetes.messages :as msg]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [cheshire.core :as json]
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} ok? [result]
+  (and (not (anomaly/anomaly? result)) (zero? (:kubectl/exit result))))
+
+(def ^{:stratum 0} refusal-reasons
+  "kubectl error reasons by which the API server refused a request outright,
+   so nothing was created or deleted."
+  ["(AlreadyExists)" "(Forbidden)" "(Invalid)" "(BadRequest)"])
+
+(def ^{:stratum 0} absent
+  "The identity of a namespace the API server says does not exist."
+  {:namespace/uid nil :namespace/generation nil})
+
+(defn ^{:stratum 0} selector-arg [selector]
+  (str/join "," (map (fn [[k v]] (str k "=" v)) (sort selector))))
+
+(defn ^{:stratum 0} ready? [pod]
+  (boolean (some #(and (= "Ready" (:type %)) (= "True" (:status %))) (get-in pod [:status :conditions]))))
+
+(defn- ^{:stratum 0} answered-with?
+  "True when the API server answered with an error naming `reason`."
+  [reason result]
+  (and (not (anomaly/anomaly? result))
+       (not (zero? (:kubectl/exit result)))
+       (str/includes? (str (:kubectl/err result)) reason)))
+
+(defn ^{:stratum 0} unreadable
+  "A read that failed for any reason but not-found: the runner's anomaly
+   as it is, or the kubectl error as a `cluster-read-failed` anomaly."
+  [result]
+  (if (anomaly/anomaly? result)
+    result
+    (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/cluster-read-failed
+                         (msg/t :anomalies.agent-environment-kubernetes/cluster-read-failed)
+                         {:kubectl/exit (:kubectl/exit result) :kubectl/err (:kubectl/err result)})))
+
+(defn- ^{:stratum 0} identity-of
+  [metadata]
+  {:namespace/uid (:uid metadata)
+   :namespace/generation (some-> (get-in metadata [:labels :miniforge.ai/lease-generation]) parse-long)})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} refused?
+  "The API server answered and refused. A timeout, a lost answer or an
+   unconfirmed wait is not a refusal."
+  [result]
+  (boolean (some #(answered-with? % result) refusal-reasons)))
+
+(defn ^{:stratum 1} parsed [result]
+  (when (ok? result) (json/parse-string (:kubectl/out result) true)))
+
+(defn ^{:stratum 1} eligible-nodes? [run selector]
+  (let [args (cond-> ["get" "nodes" "-o" "name"] (seq selector) (into ["-l" (selector-arg selector)]))
+        result (run args nil)]
+    (and (ok? result) (not (str/blank? (:kubectl/out result))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} namespace-identity
+  "`{:namespace/uid s :namespace/generation n-or-nil}`: the UID of
+   `namespace` and the lease generation labelled on it at provision. Both
+   are nil only when a read that succeeded found nothing
+   (`--ignore-not-found` prints nothing for an absent object); a read that
+   failed is an anomaly, never absence, whatever its error text says."
+  [run namespace]
+  (let [result (run ["get" "namespace" namespace "-o" "json" "--ignore-not-found=true"] nil)]
+    (cond
+      (not (ok? result)) (unreadable result)
+      (str/blank? (:kubectl/out result)) absent
+      :else (identity-of (:metadata (parsed result))))))
+
+(defn ^{:stratum 2} pod-state
+  "`{:pod/ready? bool :pod/runtime-class s-or-nil :pod/isolation s-or-nil}`
+   for the workload pod; a pod that cannot be read is not ready."
+  [run namespace]
+  (let [pod (parsed (run ["get" "pod" manifests/pod-name "-n" namespace "-o" "json"] nil))]
+    {:pod/ready? (ready? pod)
+     :pod/runtime-class (get-in pod [:spec :runtimeClassName])
+     :pod/isolation (get-in pod [:metadata :labels :miniforge.ai/isolation])}))

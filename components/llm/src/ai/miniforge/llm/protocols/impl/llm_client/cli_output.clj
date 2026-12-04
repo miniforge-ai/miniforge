@@ -23,11 +23,14 @@
   (:require
    [clojure.string :as str]
    [cheshire.core :as json]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.progress-monitor :as pm]
    [ai.miniforge.llm.protocols.impl.llm-client.prompts :as prompts]
    [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
-   [ai.miniforge.logging.interface :as log]))
+   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
+   [ai.miniforge.logging.interface :as log]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -159,6 +162,47 @@
     (responses/llm-error :anomalies.agent/llm-error "cli_error" (str/trim error-message)
                {:exit-code exit-code :stderr stderr :stdout output})))
 
+(defn ^{:stratum 0} stream-parse-anomaly
+  "The anomaly a stream parser returns for a line it could not parse,
+   instead of nil: the backend, the error, and the line's length and
+   first `[:stream :parse-anomaly-preview-chars]` characters. The caller
+   counts and logs it; a dropped `result` line would otherwise lose the
+   run's usage with no trace."
+  [backend line ex]
+  (let [preview-chars (settings/client-default [:stream :parse-anomaly-preview-chars])]
+    (anomaly/anomaly :fault
+                     (msg/t :cli-output.system/unparseable-stream-line
+                            {:backend (name backend)
+                             :error (or (ex-message ex) (str (type ex)))})
+                     {:backend backend
+                      :line-length (when (string? line) (count line))
+                      :line-preview (when (string? line)
+                                      (subs line 0 (min (count line) preview-chars)))})))
+
+(defn ^{:stratum 0} record-parse-anomaly
+  "Fold one stream-parse anomaly into `{:count n :samples [...]}`. Every
+   anomaly counts; only the first `[:stream :parse-anomaly-samples]` are
+   kept, so a CLI that writes nothing but unparseable lines cannot grow
+   the run's memory. A sample drops `:anomaly/at`: a `java.time.Instant`
+   prints as `#object[...]`, which the EDN log reader cannot read back,
+   and the report goes to the log and onto the response."
+  [state parse-anomaly]
+  (let [{:keys [samples] :as counted} (update state :count (fnil inc 0))
+        sample-limit (settings/client-default [:stream :parse-anomaly-samples])]
+    (if (< (count samples) sample-limit)
+      (update counted :samples (fnil conj []) (dissoc parse-anomaly :anomaly/at))
+      counted)))
+
+(defn ^{:stratum 0} log-parse-anomalies!
+  "Log one warning for a stream's parse-anomaly `report` when it holds any,
+   and return the report. Called as soon as the stream ends, before any
+   empty-stream fallback call, so a failing fallback cannot lose it."
+  [logger backend report]
+  (when (and logger (seq report))
+    (log/warn logger :system :agent/stream-parse-anomalies
+              {:data (assoc report :backend backend)}))
+  report)
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} parse-codex-stream-line
@@ -174,7 +218,8 @@
      command_execution, file_change, mcp_tool_call, collab_tool_call and
      web_search
    - turn.completed: carries usage data (and finish_reason, when present)
-   - turn.failed / error: failure events
+   - turn.failed / error: failure events, marked `:error? true` so a
+     buffered reader can keep their text apart from the answer
 
    A native tool item parses to one tool-use signal on its item.completed
    event only. The exec event processor emits item.completed once per
@@ -196,9 +241,11 @@
    Arguments:
      line - String line from stream
 
-   Returns: {:delta string :done? boolean :usage map} or nil"
+   Returns: {:delta string :done? boolean :usage map}; nil for a blank
+            line or an ignored event; a `stream-parse-anomaly` for a line
+            that does not parse"
   [line]
-  (try
+  (try+
     (when-not (str/blank? line)
       (let [data (json/parse-string line true)]
         (case (:type data)
@@ -302,13 +349,14 @@
           ;; carry :invocation-ended?.
           "turn.failed"
           {:delta (codex-error-delta (get-in data [:error :message])) :done? true
+           :error? true
            :invocation-ended? true}
 
           ;; A top-level error notification. The exec processor keeps
           ;; running after it (it can still reconcile items and emit
           ;; turn.failed), so it does not end the invocation.
           "error"
-          {:delta (codex-error-delta (:message data)) :done? true}
+          {:delta (codex-error-delta (:message data)) :done? true :error? true}
 
           ;; Each `codex exec` starts a thread and numbers its items
           ;; item_0, item_1, ... afresh, so an item id is unique only
@@ -320,8 +368,12 @@
 
           ;; turn.started, item.started, item.updated — ignore
           nil)))
-    (catch Exception _e
-      nil)))
+    ;; JVM Errors stay fatal; anything else, ex-info included (`Object`),
+    ;; is a line this parser could not handle.
+    (catch Error fatal
+      (throw fatal))
+    (catch Object _
+      (stream-parse-anomaly :codex line (:throwable &throw-context)))))
 
 (defn ^{:stratum 1} terminated-by
   "Return the `:llm/terminated-by` marker for an adaptive-timeout envelope,
@@ -350,10 +402,10 @@
    Arguments:
      line - String line from stream
 
-   Returns: {:delta string :done? boolean ...} or nil
-            (nil for blank lines or parse failures only)"
+   Returns: {:delta string :done? boolean ...}; nil for a blank line; a
+            `stream-parse-anomaly` for a line that does not parse"
   [line]
-  (try
+  (try+
     (when-not (str/blank? line)
       (let [data (json/parse-string line true)]
         (case (:type data)
@@ -492,8 +544,12 @@
           ;; Any other unrecognised event type — emit a heartbeat so the
           ;; stream stays alive during tool-heavy phases
           {:delta "" :done? false :heartbeat true})))
-    (catch Exception _e
-      nil)))
+    ;; JVM Errors stay fatal; anything else, ex-info included (`Object`),
+    ;; is a line this parser could not handle.
+    (catch Error fatal
+      (throw fatal))
+    (catch Object _
+      (stream-parse-anomaly :claude line (:throwable &throw-context)))))
 
 (defn ^{:stratum 1} stream-with-parser
   [stream-parser on-chunk progress-monitor accumulated-content accumulated-usage accumulated-cost accumulated-tools accumulated-session-id accumulated-stop-reason accumulated-turns]
@@ -543,6 +599,74 @@
           (swap! accumulated-content str delta)
           (record-parsed-progress! progress-monitor parsed accumulated-content)
           (on-chunk (assoc parsed :content @accumulated-content)))))))
+
+(defn ^{:stratum 1} parse-jsonl-output
+  "Read the buffered output of a backend that writes JSONL events even
+   when not streaming (`:buffered-output :jsonl`, Codex's `exec --json`).
+   Each line goes through the backend's `stream-parser`, as on the
+   streaming path. Read as plain text instead, the answer was the raw
+   event stream and the reported usage was lost.
+
+   - The answer is the text of the agent's content deltas. Error events
+     (`:error? true`) are kept apart: a top-level error notification
+     followed by an answer does not corrupt the answer, and the error
+     text is the message when there is no answer or the call failed.
+   - The usage keeps only numeric counts. Usage without both input and
+     output counts, or none at all, is `:usage-unavailable? true`.
+   - The last reported `:stop-reason` and the turn count (absolute
+     `:num-turns`, else one per `:increment-turns`) are kept, so a
+     truncated turn still reads as truncated.
+   - Native tool items are `:tools-called`.
+   - Lines the parser could not parse are reported, bounded, as
+     `:stream-parse-anomalies`, as on the streaming path."
+  [stream-parser output exit-code stderr]
+  (let [signals (keep stream-parser (str/split-lines (or output "")))
+        parse-anomalies (reduce record-parse-anomaly {} (filter anomaly/anomaly? signals))
+        parsed (remove anomaly/anomaly? signals)
+        delta-text (fn [events] (->> events (keep :delta) (apply str) str/trim))
+        text (delta-text (remove #(or (:tool-use %) (:tool-result %) (:heartbeat %) (:error? %))
+                                 parsed))
+        error-text (delta-text (filter :error? parsed))
+        usage (some->> (keep :usage parsed)
+                       seq
+                       (reduce merge)
+                       (into {} (filter (comp number? val)))
+                       not-empty)
+        complete-usage? (and (number? (:input-tokens usage)) (number? (:output-tokens usage)))
+        cost (last (keep :cost-usd parsed))
+        stop-reason (last (keep :stop-reason parsed))
+        turn-count (count (filter :increment-turns parsed))
+        num-turns (or (last (keep :num-turns parsed)) (when (pos? turn-count) turn-count))
+        tools (vec (keep :tool-name parsed))
+        response (cond
+                   ;; All blank: "" lets error-response fall back to stderr,
+                   ;; and an exec-fn result without :err does not throw.
+                   (not (zero? exit-code))
+                   (error-response (or (first (remove str/blank? [error-text text output])) "")
+                                   exit-code stderr)
+
+                   (and (str/blank? text) (not (str/blank? error-text)))
+                   (error-response error-text exit-code stderr)
+
+                   (str/blank? text)
+                   (responses/llm-error :anomalies.agent/llm-error "empty_success_output"
+                                        (msg/t :cli-output.system/empty-success-output)
+                                        {:exit-code exit-code :stderr stderr :stdout output})
+
+                   :else
+                   (responses/llm-success text {:exit-code exit-code :usage usage}))]
+    (cond-> response
+      (and usage (not (:success response)))
+      (assoc :usage usage
+             :tokens (+ (get usage :input-tokens 0) (get usage :output-tokens 0)))
+      (and (not complete-usage?) (not (str/blank? output)))
+      (assoc :usage-unavailable? true)
+      (number? cost) (assoc :cost-usd cost)
+      stop-reason (assoc :stop-reason stop-reason)
+      num-turns (assoc :num-turns num-turns)
+      (seq tools) (assoc :tools-called tools)
+      (seq parse-anomalies) (assoc :stream-parse-anomalies parse-anomalies)
+      (seq stderr) (assoc :stderr stderr))))
 
 (defn ^{:stratum 1} success-response
   ([output exit-code]

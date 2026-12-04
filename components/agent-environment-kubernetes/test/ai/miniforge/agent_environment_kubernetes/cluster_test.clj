@@ -1,0 +1,86 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.cluster-test
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
+   [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [cheshire.core :as json]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} lost
+  "A runner answer for a kubectl call that outlived its deadline."
+  (anomaly/anomaly :timeout "kubectl deadline" {}))
+
+(defn- ^{:stratum 0} pod-json
+  "A Running pod whose Ready condition has `status`."
+  [status]
+  (json/generate-string {:status {:phase "Running" :conditions [{:type "Ready" :status status}]}}))
+
+(defn- ^{:stratum 0} identity-given
+  [answer]
+  (cluster/namespace-identity (fx/scripted (atom []) [[["get" "namespace"] answer]]) fx/namespace-name))
+
+(deftest ^{:stratum 0} test-eligible-nodes-need-a-match
+  (let [calls (atom [])
+        eligible? #(cluster/eligible-nodes? (fx/scripted calls [[["get" "nodes"] %]]) fx/kata-nodes)]
+    (is (true? (eligible? (fx/result 0 "node/sandbox-1"))))
+    (is (false? (eligible? (fx/result 0 ""))))
+    (is (false? (eligible? fx/unreachable)))
+    (is (= ["get" "nodes" "-o" "name" "-l" "sandbox.example/kata=true"] (:args (first @calls))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-namespace-identity-is-absent-only-when-the-api-says-so
+  (testing "given an existing namespace → its UID and labelled generation"
+    (is (= {:namespace/uid fx/uid :namespace/generation fx/generation} (identity-given (fx/namespace-read fx/uid)))))
+  (testing "given a read that found nothing → absent, and the read asks kubectl to ignore not-found"
+    (let [calls (atom [])]
+      (is (= cluster/absent (cluster/namespace-identity (fx/scripted calls [[["get" "namespace"] fx/absent-read]]) fx/namespace-name)))
+      (is (some #{"--ignore-not-found=true"} (:args (first @calls))))))
+  (testing "given a failed read whose error text says NotFound, as a credential helper's might → unreadable, never absent"
+    (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (identity-given fx/not-found)))))
+  (testing "given an unreachable API server → an anomaly, never absence"
+    (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (identity-given fx/unreachable))))
+    (is (= lost (identity-given lost)))))
+
+(deftest ^{:stratum 1} test-a-namespace-without-a-generation-label-has-none
+  (is (= {:namespace/uid fx/uid :namespace/generation nil}
+         (identity-given (fx/result 0 (json/generate-string {:metadata {:uid fx/uid}}))))))
+
+(deftest ^{:stratum 1} test-only-an-answered-refusal-counts-as-refused
+  (testing "given the API server refusing → refused"
+    (is (cluster/refused? (fx/refusal "AlreadyExists")))
+    (is (cluster/refused? (fx/refusal "Forbidden"))))
+  (testing "given a lost answer, success or not-found → not refused"
+    (is (not (cluster/refused? lost)))
+    (is (not (cluster/refused? (fx/result 0 ""))))
+    (is (not (cluster/refused? fx/not-found)))))
+
+(deftest ^{:stratum 1} test-a-pod-is-ready-only-on-its-ready-condition
+  (let [pod-state #(cluster/pod-state (fx/scripted (atom []) [[["get" "pod"] %]]) fx/namespace-name)
+        running (pod-json "False")
+        ready (pod-json "True")]
+    (testing "given a Running pod whose Ready condition is false → not ready"
+      (is (false? (:pod/ready? (pod-state (fx/result 0 running))))))
+    (testing "given Ready true → ready"
+      (is (true? (:pod/ready? (pod-state (fx/result 0 ready))))))
+    (testing "given a pod that cannot be read → not ready"
+      (is (false? (:pod/ready? (pod-state fx/unreachable)))))))
