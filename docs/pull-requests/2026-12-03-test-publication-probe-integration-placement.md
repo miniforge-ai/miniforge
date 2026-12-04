@@ -51,5 +51,5 @@ Precedes the descriptor-anchored probe foundation for #2555 finding4793860321.
 ## Checklist
 
 - [x] Four-runtime test evidence.
-- [ ] Post-hook owner standards and adversarial pass.
+- [x] Post-hook owner standards and adversarial pass.
 - [ ] Signed bounded commit; current-head CI, automatic and settled full review.
