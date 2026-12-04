@@ -97,6 +97,35 @@
   (is (false? (stale/token-present? "read-ledger-fast" "read-ledger")))
   (is (true? (stale/token-present? "(read-ledger x)" "read-ledger"))))
 
+(deftest ^{:stratum 0} token-referenced?-reads-whole-tokens-and-aliases
+  (testing "given an alias-qualified def name → it is referenced"
+    (is (true? (stale/token-referenced? "(p/read-ledger)" "read-ledger"))))
+  (testing "given a longer def name that starts with the token → it is not"
+    (is (false? (stale/token-referenced? "(p/read-ledger-fast)" "read-ledger"))))
+  (testing "given a var-quoted qualified def name → it is referenced"
+    (is (true? (stale/token-referenced? "(with-redefs [#'p/read-ledger f])" "read-ledger"))))
+  (testing "given a qualified def name after a comma or a closing delimiter → it is referenced"
+    (is (true? (stale/token-referenced? "[identity,p/read-ledger]" "read-ledger")))
+    (is (true? (stale/token-referenced? "[(identity)p/read-ledger]" "read-ledger"))))
+  (testing "given an alias with symbol characters past letters → it is referenced"
+    (is (true? (stale/token-referenced? "(p$/read-ledger)" "read-ledger")))
+    (is (true? (stale/token-referenced? "(p'/read-ledger)" "read-ledger")))
+    (is (true? (stale/token-referenced? "(ledger.v2&x/read-ledger)" "read-ledger"))))
+  (testing "given a quoted qualified def name, or a namespace with ' or # inside → it is referenced"
+    (is (true? (stale/token-referenced? "(require 'p/read-ledger)" "read-ledger")))
+    (is (true? (stale/token-referenced? "(ledger'v2/read-ledger)" "read-ledger")))
+    (is (true? (stale/token-referenced? "(ledger#v2/read-ledger)" "read-ledger"))))
+  (testing "given a keyword named like the def → it is not"
+    (is (false? (stale/token-referenced? "(get r :ledger/read-ledger)" "read-ledger")))
+    (is (false? (stale/token-referenced? "(get r :ledger'v2/read-ledger)" "read-ledger")))
+    (is (false? (stale/token-referenced? "(get r :ledger#v2/read-ledger)" "read-ledger"))))
+  (testing "given the def name as a qualifier → it is not"
+    (is (false? (stale/token-referenced? "(read-ledger/other)" "read-ledger"))))
+  (testing "given a keyword whose name extends the token → it is not"
+    (is (false? (stale/token-referenced? "(get r :ledger/skipped)" ":ledger/skip"))))
+  (testing "given the keyword itself → it is referenced"
+    (is (true? (stale/token-referenced? "(get r :ledger/skip)" ":ledger/skip")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} removed-tokens-semantics
@@ -182,6 +211,60 @@
       (is (false? (:passed? result)))
       (is (= [":skipped"] (mapv :token (:errors result))))
       (is (= [[consumer]] (mapv :files (:errors result)))))))
+
+(deftest ^{:stratum 1} check-ignores-consumers-of-a-longer-keyword
+  (testing "given a removed namespaced keyword → a file using only a longer
+            keyword it prefixes is not listed"
+    (let [producer "src/producer.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:ledger/skip 0})"
+                "tasks/longer.clj" "(ns longer)\n(get {} :ledger/skipped)"
+                "tasks/exact.clj" "(ns exact)\n(get {} :ledger/skip)"})
+          new-producer "(ns producer)\n(defn read-ledger [] {:ledger/torn 0})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (stale/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [[":ledger/skip" ["tasks/exact.clj"]]]
+             (mapv (juxt :token :files) (:errors result)))))))
+
+(deftest ^{:stratum 1} check-lists-alias-references-to-a-removed-def
+  (testing "given a removed def name → importers that call only a longer
+            name are not listed, and the hit is the line that calls it"
+    (let [producer "src/producer.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {})\n(defn read-ledger-fast [] {})"
+                "tasks/fast.clj" "(ns fast (:require [producer :as p]))\n(p/read-ledger-fast)"
+                "tasks/both.clj" "(ns both (:require [producer :as p]))\n(p/read-ledger-fast)\n(p/read-ledger)"})
+          new-producer "(ns producer)\n(defn load-ledger [] {})\n(defn read-ledger-fast [] {})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (stale/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [["read-ledger" ["tasks/both.clj"]]]
+             (mapv (juxt :token :files) (:errors result))))
+      (is (= [{:file "tasks/both.clj" :line 3 :text "(p/read-ledger)"}]
+             (-> result :errors first :hits))))))
+
+(deftest ^{:stratum 1} check-lists-a-consumer-git-would-quote
+  (testing "given a consumer whose name git quotes → it is listed as named
+            on disk, with its hit"
+    (let [producer "src/producer.clj"
+          consumer "tasks/café.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
+                consumer "(ns cafe (:require [producer :as p]))\n(get (p/read-ledger) :skipped)"})
+          new-producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (stale/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [[":skipped" [consumer]]]
+             (mapv (juxt :token :files) (:errors result))))
+      (is (= [2] (mapv :line (-> result :errors first :hits)))))))
 
 (deftest ^{:stratum 1} check-passes-when-consumers-updated
   (let [producer "src/producer.clj"

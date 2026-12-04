@@ -7,6 +7,10 @@
   :stream.system/run-cancelled
   "Run cancelled; agent process stopped"
 
+  ;; An agent CLI start refused because miniforge's exit stop has begun.
+  :agent-process.system/exit-in-progress
+  "miniforge is exiting; agent process not started"
+
   ;; System-locale diagnostics for a CLI run that exited 0.
   :cli-output.system/empty-success-output
   "CLI backend exited successfully but produced no output"

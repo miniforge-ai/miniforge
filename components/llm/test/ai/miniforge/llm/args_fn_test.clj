@@ -203,6 +203,13 @@
       (is (some #(= "--system-prompt" %) args))
       (is (some #(= "You are helpful" %) args)))))
 
+(deftest ^{:stratum 1} claude-args-system-prompt-file-test
+  (testing "given a system prompt file → --system-prompt-file names it and the text stays off argv"
+    (let [args ((private-fn 'claude-args) {:prompt "p" :system "You are helpful"
+                                           :system-prompt-file "/tmp/sys.txt"})]
+      (is (= "/tmp/sys.txt" (second (drop-while #(not= "--system-prompt-file" %) args))))
+      (is (not-any? #{"--system-prompt" "You are helpful"} args)))))
+
 (deftest ^{:stratum 1} claude-args-budget-test
   (testing "explicit budget-usd sets --max-budget-usd"
     (let [args ((private-fn 'claude-args) {:prompt "p" :budget-usd 5.0})]

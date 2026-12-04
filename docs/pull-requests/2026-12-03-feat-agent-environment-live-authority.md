@@ -10,7 +10,7 @@
 
 For issue #2507's agency-control rows. Every call on an acquired environment now has to come from
 the principal that acquired it. Exec, copy and export also need the grant that authorized the
-acquire to still authorize it at the moment they run, read from a trusted grant authority rather
+acquire to still authorize it at the moment they run. It is read from a trusted grant authority rather
 than from anything the caller holds. A refusal reaches no provider.
 
 API surface class 1: in-process EDN.
@@ -51,8 +51,8 @@ or whether their authority still held. Issue #2507 asks for three things:
       readiness, cancel and release included;
    2. for operations with an effect class, the live grant check through `support/authority-refusal`.
       An authority that cannot answer is `grant-unavailable` (`:unavailable`);
-   3. after a grant lookup, the entry is read and checked again before dispatch, so a cancel or
-      release that lands while the lookup blocks refuses the call.
+   3. After a grant lookup, the entry is read and checked again before dispatch.
+      A cancel or release that lands while the lookup blocks refuses the call.
 5. The conformance fixture `provision-grant` records each grant it issues in the world's grant
    authority, and takes optional constraints.
 6. New reasons `foreign-principal` (`:unauthorized`) and `grant-unavailable` (`:unavailable`), with
@@ -63,8 +63,8 @@ or whether their authority still held. Issue #2507 asks for three things:
 ## Design Notes
 
 The principal is read from the ledger entry's stored request, never from the lease, which a caller
-can copy. The grant is looked up by the id the ledger recorded, never taken from the caller, so a
-stale copy of a revoked grant cannot pass.
+can copy. The grant is looked up by the id the ledger recorded, never taken from the caller.
+A stale copy of a revoked grant cannot pass.
 
 Rechecks consume nothing: `authorize` compares one use per call against `:constraint/max-count`, so
 a single-use grant authorizes every later call. A test pins it.
@@ -78,24 +78,24 @@ No interface signature changes: the grant is found through the ledger, so caller
 
 A call already dispatched when its grant is revoked runs to completion; stopping it is `cancel!`.
 
-The grant lookup can block, so the entry is read again after it and the lease, state and principal
-checks run on that read. What remains is the window that already existed between the last ledger
-read and the provider call: a cancel that lands inside it does not stop that one call. Closing it
+The grant lookup can block, so the entry is read again afterwards. The lease, state and principal checks run on that read.
+The existing window remains between the last ledger read and the provider call.
+A cancel that lands inside it does not stop that one call. Closing it
 needs admission recorded in the ledger, where cancel can see it; this change does not widen it.
 
-A duplicate acquire returns the existing lease and leaves its recorded grant id unchanged, so a
-fresh grant does not revive an environment whose grant was revoked: release it and acquire again.
+A duplicate acquire returns the existing lease and leaves its recorded grant id unchanged.
+A fresh grant does not revive an environment whose grant was revoked. Release it and acquire again.
 An entry written before this change records no grant id; exec, copy and export on it are refused
 as `grant-absent`.
 
 ## Testing Plan
 
 1. `authority_test`, against a fake provider that counts its calls:
-   1. another principal of the same tenant with the lease: exec, write, read, export, readiness,
-      cancel and release all refused as `foreign-principal`, with no provider call; the acquiring
-      principal's exec runs;
+   1. Another principal of the same tenant holds the lease. Exec, write, read, export, readiness, cancel and release are
+     refused as `foreign-principal` without provider calls.
+      The acquiring principal's exec runs.
    2. the acquire's grant revoked: exec, write, read, export, and a call queued before the
-      revocation, all refused as `grant-inactive` with no provider call; cancel and release still
+      revocation, all refused as `grant-inactive` with no provider call. Cancel and release still
       applied;
    3. a single-use grant: the entry records its id, and two execs both run;
    4. a grant authority that cannot answer: exec refused as `grant-unavailable`, `:unavailable`,
@@ -104,9 +104,10 @@ as `grant-absent`.
       `environment-cancelled`, with no exec dispatched.
 2. The existing suite, conformance included, runs with the fixtures' grant authority: 118 tests,
    452 assertions in the component.
-3. Mutation checks, each failing tests: no principal check (9 failures), the live grant never
-   refused (6), an unreadable authority read as no grant (1), cancel put under the grant check (1),
-   no re-read after the lookup (2).
+3. Mutation checks each fail tests. Removing the principal check causes nine failures.
+   Never refusing the live grant causes six failures.
+   Reading an unreadable authority as no grant causes one, as does putting cancel under the grant check.
+   Omitting the re-read after lookup causes two.
 4. clj-kondo and stratum-lint are clean; pre-commit passed on every commit.
 
 Fake-provider evidence only. Receipts stay `:profile/unqualified`.

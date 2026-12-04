@@ -41,6 +41,8 @@
    [babashka.cli :as cli]
    [clojure.string :as str]
    [ai.miniforge.cli.app-config :as app-config]
+   [ai.miniforge.cli.catalog.command :as catalog]
+   [ai.miniforge.cli.catalog.worker :as catalog-worker]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner :as workflow-runner]
    [ai.miniforge.cli.workflow-runner.help :as wr-help]
@@ -692,6 +694,18 @@
    {:cmds ["artifact" "list"]       :fn artifact-list-cmd}
    {:cmds ["artifact" "provenance"] :fn artifact-provenance-cmd :args->opts [:id]}
 
+   {:cmds ["catalog" "turn"] :fn catalog/turn! :restrict true
+    :spec {:state {:require true} :source {:require true} :request {:require true}}}
+
+   {:cmds ["catalog" "execute"] :fn catalog-worker/execute! :restrict true
+    :spec {:source {:require true} :request {:require true} :output {:require true}}}
+
+   {:cmds ["catalog" "publish"] :fn catalog/publish! :restrict true
+    :spec {:state {:require true} :source {:require true} :id {:require true}
+           :result {:require true} :bundle {:require true}}}
+
+   {:cmds ["catalog" "complete"] :fn catalog/complete! :restrict true
+    :spec {:state {:require true} :source {:require true} :id {:require true} :receipts {:require true}}}
    ;; ETL commands (N5)
    {:cmds ["etl" "repo"]      :fn etl-repo-cmd     :args->opts [:url]}
    {:cmds ["etl" "run"]       :fn etl-run-cmd      :args->opts [:pack]}

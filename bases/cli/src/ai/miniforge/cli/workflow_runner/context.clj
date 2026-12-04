@@ -151,7 +151,8 @@
                       (or backend-override
                           (get-in workflow [:workflow/config :llm-backend])
                           (:spec/llm-backend spec)))
-         network-access (get-in cfg [:llm :codex :network-access?])]
+         network-access (get-in cfg [:llm :codex :network-access?])
+         model (some-> (get-in cfg [:llm :model]) str str/trim not-empty)]
      (when-not (or (nil? network-access) (boolean? network-access))
        (let [invalid (anomaly/anomaly :invalid-input
                                       (messages/t :workflow-runner/codex-network-access-invalid
@@ -161,6 +162,8 @@
          (throw+ invalid (:anomaly/message invalid))))
      (if (contains? llm/backends llm-backend)
        (llm/create-client (cond-> {:backend llm-backend}
+                            (and model (llm/backend-serves-model? llm-backend model))
+                            (assoc :model model)
                             (and (true? network-access) (= :codex llm-backend))
                             (assoc :network-access? true)))
        (let [unknown (anomaly/anomaly :invalid-input
@@ -245,7 +248,7 @@
    file (:spec/source-dir) when it has one, else the working directory's:
    the run cuts its task worktree from that repository, and the branch is
    its default base, so it must name a branch there."
-  [spec {:keys [iteration parent-task-id] :or {iteration 1}}]
+  [spec {:keys [iteration parent-task-id session-id] :or {iteration 1}}]
   (let [cwd (or (worktree/worktree-root) (str (fs/cwd)))
         git-info (git/get-git-info (get spec :spec/source-dir cwd))
         files-in-scope (get-files-in-scope (:spec/intent spec))]
@@ -257,9 +260,9 @@
              git-info (merge git-info))
 
            :spec/metadata
-           (cond-> {:submitted-at (java.util.Date.)
-                    :session-id (random-uuid)
-                    :iteration iteration}
+           (cond-> (merge (:spec/metadata spec) {:submitted-at (java.util.Date.)
+                    :session-id (if (some? session-id) session-id (random-uuid))
+                    :iteration iteration})
              parent-task-id (assoc :parent-task-id parent-task-id)))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -300,7 +303,7 @@
       event-stream (assoc :event-stream event-stream)
       control-state (assoc :control-state control-state)
       skip-lifecycle-events (assoc :skip-lifecycle-events true)
-      execution-opts (assoc :execution/opts execution-opts)
+      execution-opts (merge execution-opts)
       source-root (assoc :source-root source-root)
       git-info (merge git-info)
       ;; Resolved once, here, at the run boundary. `create-context`

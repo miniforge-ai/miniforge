@@ -1020,14 +1020,17 @@
       (is (= 6 (get-in result [:error :data :num-turns])))
       (is (= ["src/recovery-partial.clj"] (get-in result [:error :data :partial-files])))
       (is (true? (get-in result [:error :data :recovery-turn?])))
-      ;; Token/cost provenance: the error must reflect the RECOVERY turn's
-      ;; usage (2000 tokens / $0.003), not the primary session's (1500) or zero.
-      ;; Validates that :recovery-normalized flows through error-response and
-      ;; that result-boundary/error-response propagates both tokens and cost-usd.
-      (is (= 2000 (get-in result [:metrics :tokens]))
-          "recovery turn token usage must be preserved in the error metrics")
+      ;; Token/cost provenance: the error carries the RECOVERY turn's usage
+      ;; (2000 tokens / $0.003) through error-response, plus the primary
+      ;; turn's 1500 tokens: the recovery is a fresh session, and both
+      ;; turns spent. The primary reported no cost, so the cost is a lower
+      ;; bound.
+      (is (= 3500 (get-in result [:metrics :tokens]))
+          "both turns' tokens are in the error metrics")
       (is (= 0.003 (get-in result [:metrics :cost-usd]))
           "recovery turn cost-usd must be preserved in the error metrics")
+      (is (true? (get-in result [:metrics :cost-unavailable?]))
+          "the unpriced primary turn leaves the cost incomplete")
       (is (nil? (find-log-entry entries :implementer/file-artifact-fallback))
           "no silent file-artifact promotion")
       (is (some? cut-log) "the recovery max-turns cut is logged")
