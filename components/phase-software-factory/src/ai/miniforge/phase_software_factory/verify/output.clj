@@ -43,7 +43,9 @@
 
 (defn- ^{:stratum 0} exit-message
   "Why a run that named no failing test failed: its exit code, and the
-   signal when the code is `config/signal-exit-base` plus a signal number."
+   signal it likely stands for when the code is `config/signal-exit-base`
+   plus a signal number. The code alone cannot prove a signal: a program
+   can exit with it directly."
   [exit-code]
   (let [signal (- exit-code config/signal-exit-base)]
     (if (<= 1 signal config/max-signal)

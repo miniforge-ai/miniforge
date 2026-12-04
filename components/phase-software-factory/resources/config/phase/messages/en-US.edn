@@ -39,7 +39,7 @@
   :verify/more-failing-tests  "{tests} (+{count} more)"
   :verify/output-unparseable  "Test output could not be parsed"
   :verify/exited-without-failure "The test command exited with code {exit-code}, but no test in its output failed, so the run failed outside any test (for example, a brick that did not compile)"
-  :verify/killed-by-signal    "The test command exited with code {exit-code}, meaning signal {signal} killed a process in the test run before it finished, and no test in its output failed. Signal 9 (SIGKILL) is what the kernel's out-of-memory killer sends, so the code under test may not have caused the failure"
+  :verify/killed-by-signal    "The test command exited with code {exit-code}, and no test in its output failed. That is the code a shell reports for a process that signal {signal} killed, so a process in the test run was likely stopped before it finished, though a program can also exit with that code itself. Signal 9 (SIGKILL) is what the kernel's out-of-memory killer sends, so the code under test may not have caused the failure"
   :verify/gate-failed         "Gate validation failed"
   :verify/failed              "Verification failed"
   :verify/timed-out           "Verify test runner timed out after {timeout-ms}ms (cmd: {test-cmd})"
