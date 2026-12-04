@@ -25,10 +25,20 @@ the summary.
 
 ## Changes in Detail
 
-1. LLM client (`handle-streaming`): when the CLI wrote output but no usage
-   was parsed, the response carries `:usage-unavailable? true`. A CLI that
-   wrote nothing gets no mark, because nothing ran far enough to spend
-   tokens. Error responses already omit `:tokens` when usage is unknown.
+1. LLM client (`handle-streaming`): when the CLI wrote any line but
+   reported no complete final usage, the response carries
+   `:usage-unavailable? true`. Complete means a final usage event
+   (Claude's result frame, Codex's `turn.completed`) with both an input
+   and an output count (`cli-output/complete-usage?`). Per-message usage
+   from a Claude run cut before its result frame is a lower bound.
+   - A CLI that wrote nothing gets no mark: nothing ran far enough to
+     spend tokens.
+   - No cost is estimated from incomplete usage, because it would read as
+     the call's cost. A cost the backend reported (`total_cost_usd`)
+     stays.
+   - The token sums in the success and error builders treat a `nil`
+     count as 0. Codex keeps a missing count as `nil`, and the old
+     `get` default threw a NullPointerException on it.
 2. Agent: `result-boundary/normalize-llm-result` passes the mark through.
    The implementer puts `:usage-unavailable? true` in its result's
    `:metrics` when the primary or recovery turn carries it. Each path that
@@ -52,7 +62,8 @@ the summary.
    the run's tokens; the ledger records each response's own mark.
 3. Workflow: `context/merge-metrics` turns a phase's `:usage-unavailable?`
    (or a rolled-up run's `:tokens-unavailable?`) into `:tokens-unavailable?`
-   and `:cost-unavailable?` on the run's metrics. The DAG roll-ups
+   on the run's metrics. It sets `:cost-unavailable?` only when the phase
+   has no `:cost-usd`, so a cost the backend reported stays exact. The DAG roll-ups
    (`dag-finalize`, `dag-plan`, `execution-dag`) carry `:tokens-unavailable?`
    the way they carry `:cost-unavailable?`.
 4. CLI: the metrics line prints `unavailable` when no usage was measured,
@@ -63,7 +74,14 @@ the summary.
 
 1. `usage_unavailable_test.clj` (llm): a cut Codex turn carries the mark
    and no `:tokens`. A completed turn reports 120 tokens and no mark. A CLI
-   that wrote nothing gets no mark.
+   that wrote nothing gets no mark. These are also marked:
+   - a Claude run cut before its result frame, with no cost estimate;
+   - a Codex `turn.completed` missing a count, which also no longer
+     throws.
+   A complete Claude result frame carries no mark, and a reported cost
+   with no usage stays exact.
+   `interface_test.clj`'s hard-limit cut test now expects the mark and no
+   estimated cost.
 2. `result_boundary_test.clj` (agent): the mark passes through
    normalization.
 3. `tokens_unavailable_metrics_test.clj` (workflow): phase merges, a later

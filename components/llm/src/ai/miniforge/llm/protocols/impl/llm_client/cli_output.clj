@@ -162,6 +162,14 @@
     (responses/llm-error :anomalies.agent/llm-error "cli_error" (str/trim error-message)
                {:exit-code exit-code :stderr stderr :stdout output})))
 
+(defn ^{:stratum 0} complete-usage?
+  "True when `usage` reports both an input and an output token count. A
+   final usage event without both, per-message usage with no final event
+   (a Claude run cut before its result frame), or none at all leaves the
+   call's consumption a lower bound."
+  [usage]
+  (and (number? (:input-tokens usage)) (number? (:output-tokens usage))))
+
 (defn ^{:stratum 0} stream-parse-anomaly
   "The anomaly a stream parser returns for a line it could not parse,
    instead of nil: the backend, the error, and the line's length and
@@ -716,8 +724,10 @@
                          :timeout timeout-info})
        (terminated-by timeout-info) (assoc :llm/terminated-by (terminated-by timeout-info))
        (some? usage)               (assoc :usage usage
-                                          :tokens (+ (get usage :input-tokens 0)
-                                                     (get usage :output-tokens 0)))
+                                          ;; `or`, not a get default: a missing
+                                          ;; Codex count stays as nil.
+                                          :tokens (+ (or (:input-tokens usage) 0)
+                                                     (or (:output-tokens usage) 0)))
        stop-reason                 (assoc :stop-reason stop-reason)
        num-turns                   (assoc :num-turns num-turns)
        (some? tool-call-count)     (assoc :tool-call-count tool-call-count)

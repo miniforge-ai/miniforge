@@ -359,18 +359,28 @@
         ;; Lines the parser could not parse: counted, logged and reported
         ;; on the response instead of dropped without a trace.
         parse-anomalies (atom {})
+        ;; The last final usage event (Claude's result frame, Codex's
+        ;; turn.completed); per-message usage alone is not a final total.
+        final-usage (atom nil)
+        ;; Whether the CLI wrote any line: a call that ran, as opposed to one
+        ;; that never started.
+        saw-output (atom false)
         ;; The text of the last text message when the CLI wrote it itself
         ;; (its rate-limit notice), kept apart from the accumulated answer,
         ;; so a notice after earlier answer text is still read as one. A
         ;; later message from the model clears it: the notice was not the
         ;; run's last word.
         observed-parser (fn [line]
+                          (when-not (str/blank? line)
+                            (reset! saw-output true))
                           (let [parsed (stream-parser line)]
                             (if (anomaly/anomaly? parsed)
                               (do (swap! parse-anomalies cli-output/record-parse-anomaly parsed)
                                   nil)
                               (do (when-not (str/blank? (:delta parsed))
                                     (reset! cli-text (:cli-text parsed)))
+                                  (when-let [reported (:usage parsed)]
+                                    (reset! final-usage reported))
                                   parsed))))]
     (when logger
       (log/info logger :system :agent/streaming-prompt-sent
@@ -407,10 +417,12 @@
           parse-anomaly-report (cli-output/log-parse-anomalies! logger backend
                                                                 @parse-anomalies)
           usage @accumulated-usage
-          ;; The CLI wrote output but reported no usage: Codex reports it
-          ;; only when a turn completes, so a cancelled or cut turn has
-          ;; none. Its consumption is unknown, not zero (#2378).
-          usage-unavailable? (and (nil? usage) (not (str/blank? raw-output)))
+          ;; The CLI wrote output but reported no complete final usage:
+          ;; Codex reports it only when a turn completes, and a Claude run
+          ;; cut before its result frame has per-message usage only. The
+          ;; consumption is then unknown, or the count a lower bound (#2378).
+          usage-unavailable? (and (not (cli-output/complete-usage? @final-usage))
+                                  @saw-output)
           ;; A caller that journals every provider call sets
           ;; `:empty-stream-fallback? false`, so an empty stream is
           ;; returned as it is instead of retried unjournaled.
@@ -457,8 +469,11 @@
           ;; cached, unpriced or out-of-range estimate would read
           ;; downstream as a measured cost (#2378).
           (let [effective-model (:model request-with-model)
-                resolved-cost (or @accumulated-cost
-                                  (cost-estimate/known-estimate usage effective-model))]
+                ;; Never estimate from partial usage: it would read as the
+            ;; call's cost. A cost the backend reported stays exact.
+            resolved-cost (or @accumulated-cost
+                              (when-not usage-unavailable?
+                                (cost-estimate/known-estimate usage effective-model)))]
             (if (zero? exit-code)
               (cond-> (streaming-success-response final-content exit-code
                                                   usage resolved-cost

@@ -54,6 +54,17 @@
                                    {:out (str/join "\n" lines) :err "" :exit exit})})]
     (llm/complete-stream client {:prompt "Run it."} (fn [_] nil))))
 
+(defn ^{:stratum 0} streamed-claude-response
+  "Run a Claude client whose CLI writes `lines`, then exits with `exit`."
+  [lines exit]
+  (let [client (records/create-client
+                {:backend :claude
+                 :model "claude-sonnet-4-6"
+                 :stream-exec-fn (fn [_cmd on-line _opts]
+                                   (run! on-line lines)
+                                   {:out (str/join "\n" lines) :err "" :exit exit})})]
+    (llm/complete-stream client {:prompt "Answer."} (fn [_] nil))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} completed-turn-events
@@ -89,6 +100,39 @@
       (is (:success resp))
       (is (= "fallback answer" (:content resp)))
       (is (true? (:usage-unavailable? resp))))))
+
+(deftest ^{:stratum 1} usage-without-a-complete-final-total-is-marked-test
+  (testing "Claude cut before its result frame: per-message tokens are a lower bound, no cost estimate"
+    (let [resp (streamed-claude-response
+                [(json/generate-string {:type "assistant"
+                                        :message {:id "msg_1"
+                                                  :content [{:type "text" :text "Working"}]
+                                                  :usage {:input_tokens 1000 :output_tokens 40}}})]
+                killed-exit)]
+      (is (true? (:usage-unavailable? resp)))
+      (is (pos? (:tokens resp)))
+      (is (not (contains? resp :cost-usd)))))
+  (testing "Codex turn.completed missing a count: marked"
+    (let [resp (streamed-codex-response (conj (pop cut-turn-events)
+                                              {:type "turn.completed"
+                                               :usage {:output_tokens 20}})
+                                        0)]
+      (is (true? (:usage-unavailable? resp)))))
+  (testing "Claude's result frame with a complete usage: no mark"
+    (let [resp (streamed-claude-response
+                [(json/generate-string {:type "result" :result "done" :total_cost_usd 0.42
+                                        :usage {:input_tokens 1000 :output_tokens 40}})]
+                0)]
+      (is (not (contains? resp :usage-unavailable?)))
+      (is (= 0.42 (:cost-usd resp))))))
+
+(deftest ^{:stratum 1} a-reported-cost-without-usage-stays-exact-test
+  (testing "Claude reports total_cost_usd with no usage: tokens unknown, cost known"
+    (let [resp (streamed-claude-response
+                [(json/generate-string {:type "result" :result "done" :total_cost_usd 0.42})]
+                0)]
+      (is (true? (:usage-unavailable? resp)))
+      (is (= 0.42 (:cost-usd resp))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

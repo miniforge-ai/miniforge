@@ -264,16 +264,17 @@
 
    A phase whose LLM usage is partly unknown (`:usage-unavailable?`, or
    `:tokens-unavailable?` from a rolled-up DAG run) marks the total
-   `:tokens-unavailable? true` and `:cost-unavailable? true`: the summed
-   `:tokens` is then a lower bound, and so is any cost."
+   `:tokens-unavailable? true`: the summed `:tokens` is then a lower bound.
+   Its cost is incomplete too unless the phase carries a `:cost-usd` the
+   backend reported (Claude can report `total_cost_usd` with no usage)."
   [exec-metrics phase-metrics]
   (let [tokens (:tokens phase-metrics)
         usage-unknown? (or (true? (:usage-unavailable? phase-metrics))
                            (true? (:tokens-unavailable? phase-metrics)))
         unpriced? (or (true? (:cost-unavailable? phase-metrics))
-                      usage-unknown?
-                      (and (number? tokens) (pos? tokens)
-                           (nil? (:cost-usd phase-metrics))))]
+                      (and (nil? (:cost-usd phase-metrics))
+                           (or usage-unknown?
+                               (and (number? tokens) (pos? tokens)))))]
     (cond-> (merge-with (fn [a b] (+ (or a 0) (or b 0)))
                         exec-metrics
                         (select-keys phase-metrics [:tokens :cost-usd :duration-ms]))

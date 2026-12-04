@@ -77,6 +77,12 @@
                      (context/merge-metrics {:tokens 100 :cost-usd 0.01 :duration-ms 5}))]
       (is (true? (:tokens-unavailable? merged)))
       (is (= 100 (:tokens merged)))))
+  (testing "a cost the backend reported stays exact when the tokens are unknown"
+    (let [merged (context/merge-metrics start {:tokens 0 :cost-usd 0.42 :duration-ms 5
+                                               :usage-unavailable? true})]
+      (is (true? (:tokens-unavailable? merged)))
+      (is (not (contains? merged :cost-unavailable?)))
+      (is (= 0.42 (:cost-usd merged)))))
   (testing "a rolled-up run that carries the mark passes it on"
     (is (true? (:tokens-unavailable? (context/merge-metrics
                                       start {:tokens 10 :cost-usd 0.5
