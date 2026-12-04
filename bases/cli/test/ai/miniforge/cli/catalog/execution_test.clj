@@ -1,0 +1,93 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.cli.catalog.execution-test
+  (:require [clojure.test :refer [deftest is]]
+            [ai.miniforge.cli.catalog.cycle :as cycle]
+            [ai.miniforge.cli.catalog.evidence :as evidence]
+            [ai.miniforge.cli.catalog.factory :as factory]
+            [ai.miniforge.cli.catalog.fixtures :as f]
+            [ai.miniforge.cli.catalog.github :as github]
+            [ai.miniforge.cli.catalog.state :as state]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} receipt [record variant failures]
+  {:schema_version 1 :attempt_id (:id record) :variant variant
+   :baseline_commit (:baseline_commit record) :head_commit (:head_commit record)
+   :observed_commit (if (= variant "baseline") (:baseline_commit record) (:head_commit record))
+   :test_digest (apply str (repeat 64 "a")) :exit (if (pos? failures) 1 0)
+   :counts {:test 2 :pass (- 3 failures) :fail failures :error 0}})
+
+(defn ^{:stratum 0} checkpoint! [calls _ledger _record _candidate] (swap! calls conj :checkpoint))
+
+(defn ^{:stratum 0} execute! [calls _candidate record]
+  (swap! calls conj :paid-execution)
+  (assoc record :status "failed" :reason "no_benefit"))
+
+(defn ^{:stratum 0} plan! [_config _candidate _now] (f/record :status "running"))
+
+(defn ^{:stratum 0} now [] "2026-12-04T00:00:00Z")
+
+(deftest ^{:stratum 0} test-protected-paths-cannot-be-published
+  (let [config (state/configuration)]
+    (is (factory/allowed-path? config "components/example/src/ai/miniforge/example/core.clj"))
+    (doseq [path [".github/workflows/ci.yml" "deps.edn" "standards/miniforge/agents.md"
+                  "components/example/deps.edn" "bases/cli/src/ai/miniforge/cli/catalog/state.clj"
+                  "components/example/.credentials.edn"]]
+      (is (not (factory/allowed-path? config path))))))
+
+(deftest ^{:stratum 0} test-merge-needs-all-independent-receipts-on-the-owned-head
+  (let [config (state/configuration)
+        checks (mapv #(hash-map :name % :conclusion "SUCCESS") (:required-checks config))
+        record (f/record :factory_review_passed true :experiment_passed true)
+        review {:author {:login "copilot-pull-request-reviewer"} :commit {:oid f/target-sha} :state "COMMENTED"}
+        pr (f/pull-request :state "OPEN" :statusCheckRollup checks :reviews [review])
+        threads {:nodes [] :pageInfo {:hasNextPage false}}]
+    (is (github/merge-ready? config record pr threads))
+    (is (not (github/merge-ready? config record pr nil)))
+    (is (not (github/merge-ready? config record pr {:nodes [] :pageInfo {:hasNextPage true}})))
+    (is (not (github/merge-ready? config (dissoc record :experiment_passed) pr threads)))
+    (is (not (github/merge-ready? config record (assoc pr :reviews []) threads)))
+    (is (not (github/merge-ready? config record (assoc pr :headRefOid f/source-sha) threads)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-claim-is-durable-before-paid-work-and-failure-is-retained
+  (let [calls (atom [])
+        effects {:now now :plan plan! :checkpoint (partial checkpoint! calls) :execute (partial execute! calls)}
+        result (cycle/start! effects {} {:ledger (state/empty-ledger)} {:card (f/card)})]
+    (is (= [:checkpoint :paid-execution :checkpoint] @calls))
+    (is (= "failed" (:status result)))))
+
+(deftest ^{:stratum 1} test-one-daily-start-does-not-block-cheap-reconciliation
+  (let [config {:max-new-attempts-per-day 1}
+        started (f/record :started_at (now))]
+    (is (cycle/daily-budget-available? config (state/empty-ledger) (now)))
+    (is (not (cycle/daily-budget-available? config {:attempts [started]} (now))))))
+
+(deftest ^{:stratum 1} test-independent-experiment-rejects-invalid-comparisons
+  (let [record (f/record :baseline_commit f/source-sha)
+        baseline (receipt record "baseline" 1)
+        candidate (receipt record "candidate" 0)]
+    (is (evidence/improved? record baseline candidate))
+    (doseq [[before after] [[(assoc-in baseline [:counts :error] 1) candidate]
+                           [(assoc-in baseline [:counts :fail] 0) candidate]
+                           [baseline (assoc candidate :head_commit f/merged-sha)]
+                           [baseline (assoc candidate :test_digest (apply str (repeat 64 "b")))]
+                           [baseline (assoc-in candidate [:counts :test] 0)]]]
+      (is (not (evidence/improved? record before after))))))

@@ -58,7 +58,7 @@
 
 (defn ^{:stratum 0} restore-publication-worktree! [source prepared]
   (let [directory (str (fs/create-temp-dir {:prefix "catalog-release-"}))]
-    (state/execute! source "git" "worktree" "add" directory (:branch prepared))
+    (state/execute! source "git" "worktree" "add" "-B" (:branch prepared) directory (:commit-sha prepared))
     (state/execute! directory "git" "submodule" "update" "--init" "standards/miniforge")
     directory))
 

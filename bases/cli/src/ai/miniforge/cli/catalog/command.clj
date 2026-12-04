@@ -41,7 +41,7 @@
 
 (defn ^{:stratum 0} write-outputs! [record]
   (when-let [path (System/getenv "GITHUB_OUTPUT")]
-    (let [values (select-keys record [:id :status :baseline_commit :head_commit :pr_number])]
+    (let [values (select-keys record [:id :status :baseline_commit :head_commit :pr_number :experiment_passed])]
       (doseq [[key value] values] (spit path (str (name key) "=" value "\n") :append true)))))
 
 (defn ^{:stratum 0} complete! [{:keys [opts]}]

@@ -1,0 +1,29 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat: Execute catalog experiments through the software factory
+
+## Overview
+
+Run one catalog improvement through Miniforge's existing SDLC workflow and persist its observed outcome.
+
+## Motivation
+
+Discovery needs an implementation path with durable ownership, review, and adoption evidence.
+
+## Changes in Detail
+
+Depends on #2579. Checkpoint an attempt before calling the factory, preserve its run identity, and reconcile the actual
+produced pull request. Reuse OpenCode with OpenRouter, existing review repair, and governed merge machinery.
+
+## Testing Plan
+
+Verify cold state, checkpoint ordering, resumed PR ownership, review and CI gates, and failure retention. Run a real
+hosted implementation and experiment.
+
+## Deployment Plan
+
+The scheduled publication layer enables this command after its tests and review pass.
