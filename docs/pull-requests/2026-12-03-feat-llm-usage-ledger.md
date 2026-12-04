@@ -35,8 +35,13 @@ any future helper call, without threading usage through each caller.
 1. `ai.miniforge.llm.usage-ledger` (new):
    - `record` folds a response into the totals. Each response is a call;
      numeric `:tokens` and `:cost-usd` add.
-   - A response marked `:usage-unavailable?` sets `:tokens-unavailable?`
-     and `:cost-unavailable?`.
+   - A response whose usage is unknown sets `:tokens-unavailable?`, and
+     `:cost-unavailable?` unless the backend reported a cost. Usage is
+     unknown when the response is marked `:usage-unavailable?`, or when it
+     failed without a `:usage` that has both counts. An error, a timeout or
+     a cut call can spend tokens it never reports. Partial usage on a
+     stream cut before its final usage event is marked at the client by
+     #2589.
    - Tokens with no cost set `:cost-unavailable?`.
    - `create-ledger` and `record!` complete the namespace.
    - `record-call!` makes one call and records its response. A call that
@@ -69,8 +74,11 @@ any future helper call, without threading usage through each caller.
    - A client without a ledger is unchanged.
    - A stream that throws mid-call propagates the exception, and the
      ledger counts the call with unknown tokens and cost.
+   - A failed call with no usage, or one missing a count, is unknown
+     usage; one with complete usage and a cost is exact.
 2. Mutation check: without recording in `complete*`, the client test
-   fails. Without recording the thrown call, the throw test fails.
+   fails. Without recording the thrown call, the throw test fails. Treating
+   failed calls as exact fails 3 assertions.
 3. All 24 llm test namespaces under the shared JVM lock: 275 tests,
    1583 assertions, 0 failures.
 
