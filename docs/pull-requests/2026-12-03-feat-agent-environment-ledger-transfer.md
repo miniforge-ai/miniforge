@@ -44,9 +44,11 @@ cleanup.
    3. `read-document`: the one EDN value a file holds, or the anomaly for a missing file, bad
       text, or trailing content.
 3. `ledger.transfer`, new:
-   1. `export!`: lists the store and writes the export. Entries are sorted by their key's content
-      hash, so one ledger always exports the same bytes. Keys without an entry are left out.
-      Store revisions are not exported; the target assigns its own.
+   1. `export!`: lists the store and writes the export. Entries are sorted by a hash of their
+      key's ids as strings, so one ledger always exports the same bytes. Keys without an entry are
+      left out. Store revisions are not exported; the target assigns its own. An entry with no
+      canonical form to digest is refused as `ledger-unavailable` with the detail
+      `no-canonical-form`, and no file is written.
    2. `restore!`: reads and checks the export, reads every key in the target, and only then
       writes. It refuses an export it cannot trust as `ledger-export-invalid`, with one of these
       details:
@@ -55,14 +57,18 @@ cleanup.
          never reported as malformed.
       3. `malformed`: the shape is wrong.
       4. `digest-mismatch`: a record changed after export.
-      5. `misplaced-entry`: an entry stored under a key that its request or its lease does not
+      5. `no-canonical-form`: a record holds a Date and an Instant for one moment in one set or
+         map, which the content hash refuses rather than collapse.
+      6. `misplaced-entry`: an entry stored under a key that its request or its lease does not
          name, such as another tenant's.
-      6. `duplicate-key`.
+      7. `duplicate-key`.
    3. A key the target holds with another entry refuses the whole restore as
-      `ledger-restore-conflict`, before any write. A key holding the same entry is left as it is.
+      `ledger-restore-conflict`, before any write. A key already holding the same entry is written
+      again: a write that failed after its record became visible may not be durable, so restore
+      reports a key only once the store acknowledged it in that restore.
    4. Each write is a compare-and-set against the revision read during planning. A write the
-      store refuses stops the restore with the store's anomaly, naming the keys already written.
-      Restoring the same export again finishes the job.
+      store refuses stops the restore with the store's anomaly, carrying the keys written and
+      rewritten so far. Restoring the same export again finishes the job.
 4. `interface`: `export-ledger!` and `restore-ledger!`, validated at the boundary.
    `validation/LedgerDir` is renamed `LocalPath`, since it now also checks export file paths.
    `validation/LedgerStore` is new.
@@ -77,6 +83,19 @@ Import graph (arrows point down; no cycles):
 interface ─► ledger.transfer ─► ledger, ledger.disk, lease, ledger.printing
                                    ledger.disk ─► ledger.codec ─► ledger.printing
 ```
+
+## Review Findings
+
+Copilot's first review raised two findings. Both reproduced: the new tests fail, or throw, against
+the first version.
+
+1. A file-store write can rename its record into place and then fail to sync the directory. A
+   retried restore then found the entry equal and reported it restored without the store ever
+   acknowledging it. Fixed: an equal entry is written again, and the restore reports it only
+   once that write is acknowledged.
+2. A Date and an Instant for one moment in one set make the content hash throw, so export and
+   restore threw instead of returning an anomaly. Fixed: the digest's refusal is caught at one
+   place and returned as data, and keys sort by their ids as strings, which cannot throw.
 
 ## Design Notes
 
@@ -118,18 +137,21 @@ as one of its records.
       claim expires, with one `provision!` call in all.
    3. One export restored twice writes nothing the second time. A store holding another entry
       for one key refuses the restore and keeps only its own entry.
-   4. Each untrusted export writes nothing: an edited record, an entry moved to tenant B's key
+   4. Each untrusted export writes nothing: an edited record, a record with no canonical form, an
+      entry moved to tenant B's key
       (once with its lease still naming tenant A, once with its request still naming tenant A), a
       duplicated record, a later format with an extra key, a dropped digest, a missing file, and
       trailing content.
    5. An entry that would not read back as written, such as a `java.sql.Timestamp`, is not
-      exported, and no file is left.
-   6. A key with no entry is not exported.
-   7. A restore the store interrupts after one write names that key, and a second restore writes
+      exported, and neither is one with no canonical form. No file is left either time.
+   6. A restore whose writes land but go unacknowledged reports the store's refusal each time;
+      once the store acknowledges again, the entry is written once more and reported.
+   7. A key with no entry is not exported.
+   8. A restore the store interrupts after one write names that key, and a second restore writes
       the rest.
-2. Mutation check: with each of the 11 checks in `transfer` and 3 in `disk` (record trailing
+2. Mutation check: with each of the 15 checks in `transfer` and 3 in `disk` (record trailing
    content, one document value, lossless write) removed in turn, at least one test fails.
-3. The agent-environment suite passes: 120 tests with 461 assertions. clj-kondo, stratum-lint
+3. The agent-environment suite passes: 122 tests with 469 assertions. clj-kondo, stratum-lint
    and `bb lint:malli-types:check` are clean.
 
 Fake-provider evidence only. Receipts stay `:profile/unqualified`.

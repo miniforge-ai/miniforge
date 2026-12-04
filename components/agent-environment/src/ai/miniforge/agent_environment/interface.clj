@@ -150,8 +150,9 @@
    first: an entry written after the export is not in it. Keep `file` out
    of every file ledger's directory, whose `.edn` files that store reads
    as its records. Returns
-   `{:ledger-export/count n :ledger-export/digest d}` or the store's
-   anomaly."
+   `{:ledger-export/count n :ledger-export/digest d}`, or a ledger anomaly:
+   the store's own, or one for an entry with no single EDN form to write
+   or digest."
   [store file]
   (or (v/check v/LedgerStore store v/LocalPath file) (transfer/export! store file)))
 
@@ -162,10 +163,12 @@
    changed after export, or stores an entry under a key its request or
    lease does not name (`ledger-export-invalid`); when `store` holds
    another entry for one of its keys (`ledger-restore-conflict`); or when
-   `store` cannot answer. A key already holding the same entry is left as
-   it is. Returns `{:ledger-restore/written [k] :ledger-restore/unchanged
-   [k]}`. A write the store refuses returns its anomaly naming the keys
-   already written, and restoring the same export again finishes the job."
+   `store` cannot answer. A key already holding the same entry is written
+   again, so every key a restore reports was acknowledged by `store` in
+   that restore. Returns `{:ledger-restore/written [k]
+   :ledger-restore/unchanged [k]}`. A write the store refuses returns its
+   anomaly carrying both lists so far, and restoring the same export again
+   finishes the job."
   [store file]
   (or (v/check v/LedgerStore store v/LocalPath file) (transfer/restore! store file)))
 

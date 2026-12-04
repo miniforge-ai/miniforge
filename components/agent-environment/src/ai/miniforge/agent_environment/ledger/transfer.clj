@@ -56,10 +56,21 @@
   (select-keys record [:ledger/key :ledger/entry]))
 
 (defn- ^{:stratum 0} key-order
-  "Records sort by their key's content hash, so one ledger exports the same
-   bytes whatever order its store lists them in."
+  "Records sort by a hash of their key's ids as strings, as namespace names
+   are derived, so one ledger exports the same bytes whatever order its
+   store lists them in."
   [record]
-  (printing/plain-content-hash (:ledger/key record)))
+  (printing/plain-content-hash (mapv str (:ledger/key record))))
+
+(defn- ^{:stratum 0} digest-of
+  "The content hash of `records`, or nil when they have no canonical form:
+   one set or map holding a Date and an Instant for the same moment, which
+   the hash refuses by throwing rather than collapse them. The ledger's
+   catch site for that refusal, so it reaches callers as data."
+  [records]
+  (try
+    (printing/plain-content-hash records)
+    (catch IllegalArgumentException _ nil)))
 
 (defn- ^{:stratum 0} misplaced?
   "True when a controller would not read `record`'s entry under its key:
@@ -83,24 +94,32 @@
 
 (defn- ^{:stratum 0} planned
   "What restoring `record` into `s` does, given what its key holds now:
-   `:write` against the key's revision when it holds no entry, `:unchanged`
-   when it holds this entry, else `:conflict`."
+   `:write` when it holds no entry, `:unchanged` when it holds this entry,
+   else `:conflict`. Both of the first are written against the key's
+   revision: a write that failed after its record became visible may not
+   be durable, so an entry is reported only once the store acknowledges it."
   [s {:ledger/keys [key entry] :as record}]
-  (let [stored (store/read-entry s key)]
+  (let [stored (store/read-entry s key)
+        revision (:ledger/revision stored)]
     (cond
       (anomaly/anomaly? stored) (ledger/store-failure stored key)
-      (nil? (:ledger/entry stored)) (assoc record :restore/action :write :ledger/revision (:ledger/revision stored))
-      (= entry (:ledger/entry stored)) (assoc record :restore/action :unchanged)
+      (nil? (:ledger/entry stored)) (assoc record :restore/action :write :ledger/revision revision)
+      (= entry (:ledger/entry stored)) (assoc record :restore/action :unchanged :ledger/revision revision)
       :else (assoc record :restore/action :conflict))))
 
+(def ^{:stratum 0} nothing-restored
+  "What a restore reports before its first acknowledged write."
+  {:ledger-restore/written [] :ledger-restore/unchanged []})
+
 (defn- ^{:stratum 0} write-step
-  "Add `record`'s key to those written; a write the store refuses ends the
-   restore with its anomaly naming the keys already written."
-  [s written {:ledger/keys [key entry revision]}]
-  (let [result (store/write-entry! s key revision entry)]
+  "Write `record` and report its key under its action; a write the store
+   refuses ends the restore with its anomaly carrying what was restored."
+  [s restored {:ledger/keys [key entry revision] :restore/keys [action]}]
+  (let [result (store/write-entry! s key revision entry)
+        reported (case action :write :ledger-restore/written :unchanged :ledger-restore/unchanged)]
     (if (anomaly/anomaly? result)
-      (reduced (assoc-in (ledger/store-failure result key) [:anomaly/data :ledger-restore/written] written))
-      (conj written key))))
+      (reduced (update (ledger/store-failure result key) :anomaly/data merge restored))
+      (update restored reported conj key))))
 
 (defn- ^{:stratum 0} conflict-failure
   [plan]
@@ -111,12 +130,17 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} document
+  "The export of the records a store listed, or a ledger anomaly when they
+   have no canonical form to digest."
   [listed]
   (let [records (->> listed (filter :ledger/entry) (map exported) (sort-by key-order) vec)
-        digest (printing/plain-content-hash records)]
-    {:ledger-export/format export-format
-     :ledger-export/records records
-     :ledger-export/digest digest}))
+        digest (digest-of records)
+        doc {:ledger-export/format export-format
+             :ledger-export/records records
+             :ledger-export/digest digest}]
+    (if digest
+      doc
+      (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable {:ledger/detail :ledger/no-canonical-form}))))
 
 (defn- ^{:stratum 1} read-export
   [file]
@@ -136,10 +160,12 @@
 
 (defn- ^{:stratum 1} content-failure
   [{:ledger-export/keys [records digest]}]
-  (let [misplaced (first (filter misplaced? records))
+  (let [computed (digest-of records)
+        misplaced (first (filter misplaced? records))
         distinct-keys (count (set (map :ledger/key records)))]
     (cond
-      (not= digest (printing/plain-content-hash records)) (invalid :ledger-export/digest-mismatch {})
+      (nil? computed) (invalid :ledger-export/no-canonical-form {})
+      (not= digest computed) (invalid :ledger-export/digest-mismatch {})
       misplaced (invalid :ledger-export/misplaced-entry {:ledger/key (:ledger/key misplaced)})
       (not= (count records) distinct-keys) (invalid :ledger-export/duplicate-key {}))))
 
@@ -151,11 +177,7 @@
 
 (defn- ^{:stratum 1} write-plan!
   [s plan]
-  (let [written (reduce (partial write-step s) [] (:write plan))
-        unchanged (mapv :ledger/key (:unchanged plan))]
-    (if (anomaly/anomaly? written)
-      written
-      {:ledger-restore/written written :ledger-restore/unchanged unchanged})))
+  (reduce (partial write-step s) nothing-restored (concat (:write plan) (:unchanged plan))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -32,7 +32,9 @@
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.nio.file Files]
-   [java.nio.file.attribute FileAttribute]))
+   [java.nio.file.attribute FileAttribute]
+   [java.time Instant]
+   [java.util Date]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -62,6 +64,32 @@
 (def ^{:stratum 0} bare-key
   "A key no request names: only the store under test ever sees it."
   [:tenant :run :task])
+
+(def ^{:stratum 0} lost-acks
+  "Writes that land but report the store unavailable, as a record renamed
+   into place whose directory sync then failed, before one is acknowledged."
+  2)
+
+(def ^{:stratum 0} one-moment-twice
+  "A Date and an Instant for one moment. They are unequal, so one set holds
+   both, but they share one canonical form, so the content hash refuses it."
+  (hash-set (Date. 0) Instant/EPOCH))
+
+(defn- ^{:stratum 0} unacknowledged
+  "`inner`, whose next `losses` writes land but report the store unavailable."
+  [inner losses]
+  (let [left (atom losses)]
+    (reify store/LedgerStore
+      (read-entry [_ k] (store/read-entry inner k))
+      (write-entry! [_ k revision entry]
+        (let [written (store/write-entry! inner k revision entry)]
+          (if (pos? (first (swap-vals! left dec))) faults/down written)))
+      (entries [_] (store/entries inner)))))
+
+(defn- ^{:stratum 0} marked
+  "The export with `marks` added to its first record's entry."
+  [marks doc]
+  (assoc-in doc [:ledger-export/records 0 :ledger/entry :entry/marks] marks))
 
 (defn- ^{:stratum 0} state-changed
   [doc]
@@ -107,6 +135,7 @@
      [:ledger-export/misplaced-entry (comp redigested (partial moved-to tenant-b #{:lease}))]
      [:ledger-export/misplaced-entry (comp redigested (partial moved-to tenant-b #{:request}))]
      [:ledger-export/duplicate-key record-doubled]
+     [:ledger-export/no-canonical-form (partial marked one-moment-twice)]
      [:ledger-export/unsupported-format later-format]
      [:ledger-export/malformed digest-dropped]]))
 
@@ -155,7 +184,7 @@
         file (export-path)]
     (run! #(fx/acquire w (:a w) %) reqs)
     (env/export-ledger! (ledger-of w) file)
-    (testing "given one export restored twice → the second writes nothing"
+    (testing "given one export restored twice → the second finds every key already restored"
       (let [target (env/memory-ledger)]
         (is (= ks (set (:ledger-restore/written (env/restore-ledger! target file)))))
         (is (= [[] ks] ((juxt :ledger-restore/written (comp set :ledger-restore/unchanged)) (env/restore-ledger! target file))))))
@@ -169,25 +198,6 @@
           (is (= [k] (get-in result [:anomaly/data :ledger/keys]))))
         (is (= {k held} (by-key target)))))))
 
-(deftest ^{:stratum 2} test-an-export-it-cannot-trust-writes-nothing
-  (let [w (file-world)]
-    (fx/acquire w (:a w) (fx/request w (:a w)))
-    (doseq [[expected edit] (untrusted-exports w)]
-      (testing (str "given an export refused as " expected " → nothing written")
-        (let [file (export-path)
-              target (env/memory-ledger)]
-          (env/export-ledger! (ledger-of w) file)
-          (rewritten! file edit)
-          (let [result (env/restore-ledger! target file)]
-            (is (= [:anomalies.agent-environment/ledger-export-invalid expected] [(reason result) (detail result)])))
-          (is (empty? (store/entries target))))))
-    (testing "given a missing file, or content after the export → unreadable"
-      (let [file (export-path)]
-        (is (= :ledger-export/unreadable (detail (env/restore-ledger! (env/memory-ledger) file))))
-        (env/export-ledger! (ledger-of w) file)
-        (spit file " {}" :append true)
-        (is (= :ledger-export/unreadable (detail (env/restore-ledger! (env/memory-ledger) file))))))))
-
 (deftest ^{:stratum 2} test-an-entry-that-would-not-read-back-is-not-exported
   (let [s (env/memory-ledger)
         file (export-path)]
@@ -196,6 +206,31 @@
       (is (= [:anomalies.agent-environment/ledger-unavailable :ledger/round-trip-mismatch]
              [(reason result) (get-in result [:anomaly/data :ledger/detail])])))
     (is (not (.exists (io/file file))))))
+
+(deftest ^{:stratum 2} test-an-entry-with-no-canonical-form-is-not-exported
+  (let [s (env/memory-ledger)
+        file (export-path)]
+    (store/write-entry! s bare-key nil {:entry/marks one-moment-twice})
+    (let [result (env/export-ledger! s file)]
+      (is (= [:anomalies.agent-environment/ledger-unavailable :ledger/no-canonical-form]
+             [(reason result) (get-in result [:anomaly/data :ledger/detail])])))
+    (is (not (.exists (io/file file))))))
+
+(deftest ^{:stratum 2} test-a-restore-reports-only-what-the-store-acknowledged
+  (let [w (file-world)
+        req (fx/request w (:a w))
+        k (lease/request-key req)
+        file (export-path)
+        inner (env/memory-ledger)
+        target (unacknowledged inner lost-acks)]
+    (fx/acquire w (:a w) req)
+    (env/export-ledger! (ledger-of w) file)
+    (testing "given each write landing unacknowledged → every restore reports the store's refusal"
+      (dotimes [_ lost-acks]
+        (is (= :anomalies.agent-environment/ledger-unavailable (reason (env/restore-ledger! target file))))))
+    (testing "given the store acknowledging again → the entry is written once more and reported"
+      (is (= {:ledger-restore/written [] :ledger-restore/unchanged [k]} (env/restore-ledger! target file)))
+      (is (= (inc lost-acks) (:ledger/revision (store/read-entry inner k)))))))
 
 (deftest ^{:stratum 2} test-a-key-without-an-entry-is-not-exported
   (let [s (env/memory-ledger)
@@ -217,3 +252,22 @@
     (swap! faults assoc :writes nil)
     (is (= [1 1] ((juxt (comp count :ledger-restore/written) (comp count :ledger-restore/unchanged))
                   (env/restore-ledger! target file))))))
+
+(deftest ^{:stratum 2} test-an-export-it-cannot-trust-writes-nothing
+  (let [w (file-world)]
+    (fx/acquire w (:a w) (fx/request w (:a w)))
+    (doseq [[expected edit] (untrusted-exports w)]
+      (testing (str "given an export refused as " expected " → nothing written")
+        (let [file (export-path)
+              target (env/memory-ledger)]
+          (env/export-ledger! (ledger-of w) file)
+          (rewritten! file edit)
+          (let [result (env/restore-ledger! target file)]
+            (is (= [:anomalies.agent-environment/ledger-export-invalid expected] [(reason result) (detail result)])))
+          (is (empty? (store/entries target))))))
+    (testing "given a missing file, or content after the export → unreadable"
+      (let [file (export-path)]
+        (is (= :ledger-export/unreadable (detail (env/restore-ledger! (env/memory-ledger) file))))
+        (env/export-ledger! (ledger-of w) file)
+        (spit file " {}" :append true)
+        (is (= :ledger-export/unreadable (detail (env/restore-ledger! (env/memory-ledger) file))))))))
