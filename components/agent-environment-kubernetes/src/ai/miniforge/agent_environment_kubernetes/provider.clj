@@ -92,6 +92,14 @@
     (cluster/refused? result) :outcome/failed
     :else :outcome/uncertain))
 
+(defn- ^{:stratum 0} capabilities-of
+  "What the settings offer: each isolation level they map, and the ceilings."
+  [settings]
+  (let [offered (set (keys (:kubernetes/runtimes settings)))]
+    {:capabilities/provider :provider/kubernetes
+     :capabilities/isolation offered
+     :capabilities/max-limits (:kubernetes/max-limits settings)}))
+
 (defn- ^{:stratum 0} observed-state
   "What `observe` reports for a namespace read as `known`: ready only when
    the pod is Ready on the RuntimeClass its own isolation label maps to."
@@ -153,9 +161,10 @@
         uid (get-in (cluster/parsed created) [:metadata :uid])
         namespace-step (step :step/namespace (namespace-outcome run (:target/namespace target) created uid))
         pod (when uid (cluster/create! run (manifests/pod-manifest settings runtime target request)))
-        pod-step (when pod (step :step/workload (created-outcome pod)))]
+        pod-step (when pod (step :step/workload (created-outcome pod)))
+        steps (filterv some? [namespace-step pod-step])]
     {:provision/uid uid
-     :provision/steps (filterv some? [namespace-step pod-step])}))
+     :provision/steps steps}))
 
 (defn- ^{:stratum 1} observe [{:keys [settings] :as provider} target]
   (let [run (runner-for provider nil)
@@ -190,10 +199,7 @@
 
 (defrecord ^{:stratum 2} KubernetesProvider [settings runner]
   protocol/EnvironmentProvider
-  (capabilities [_]
-    {:capabilities/provider :provider/kubernetes
-     :capabilities/isolation (set (keys (:kubernetes/runtimes settings)))
-     :capabilities/max-limits (:kubernetes/max-limits settings)})
+  (capabilities [_] (capabilities-of settings))
   (probe [this request] (preflight-failures this request))
   (provision! [this target request] (provision this target request))
   (observe [this target] (observe this target))
