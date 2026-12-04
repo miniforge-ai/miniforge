@@ -43,12 +43,13 @@
    :environment/exec #{:state/provisioned}
    :environment/copy #{:state/provisioned}
    :environment/persist-artifacts #{:state/provisioned :state/cancelled}
+   :environment/artifacts #{:state/provisioned :state/cancelled}
    :environment/cancel #{:state/provisioned :state/cancelled}
    :environment/release #{:state/provisioned :state/cancelled :state/cleanup-uncertain :state/releasing}})
 
 (def ^{:stratum 0} cleanup-operations
   "Calls still admitted after an environment expires: audit and cleanup."
-  #{:environment/persist-artifacts :environment/cancel :environment/release})
+  #{:environment/persist-artifacts :environment/artifacts :environment/cancel :environment/release})
 
 (def ^{:stratum 0} state->refusal
   "Why a call is refused when the ledger entry is in this state."
@@ -156,17 +157,20 @@
   "The entry a `:new` decision writes: provisioning under `claim`, one
    generation past whatever the key held before, keeping the request, its
    digest, and the id of the grant that authorized it, which every later
-   call on the environment is rechecked against."
+   call on the environment is rechecked against. Artifact references the
+   key accepted under earlier generations are kept."
   [entry request claim grant-id]
   (let [generation (inc (get entry :entry/generation 0))
-        digest (request-digest request)]
-    {:entry/state :state/provisioning
-     :entry/generation generation
-     :entry/request request
-     :entry/request-digest digest
-     :entry/claim claim
-     :entry/grant-id grant-id
-     :entry/environment nil}))
+        digest (request-digest request)
+        artifacts (:entry/artifacts entry)]
+    (cond-> {:entry/state :state/provisioning
+             :entry/generation generation
+             :entry/request request
+             :entry/request-digest digest
+             :entry/claim claim
+             :entry/grant-id grant-id
+             :entry/environment nil}
+      (seq artifacts) (assoc :entry/artifacts artifacts))))
 
 (defn ^{:stratum 2} acquire-decision
   "`:new` when the key has no live entry; `:duplicate` when the same request

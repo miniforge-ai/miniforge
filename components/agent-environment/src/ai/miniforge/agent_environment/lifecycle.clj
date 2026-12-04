@@ -50,12 +50,22 @@
       (refusal/reason-anomaly :anomalies.agent-environment/uid-mismatch {:observed/uid (:observed/uid seen)}))))
 
 (defn- ^{:stratum 0} persisted
-  "Persist every path; the receipt has one step per path, and the caller
-   gets the references or the first failure."
+  "Persist every path, then record each reference the store accepted on the
+   entry. The receipt has one step per path; the caller gets the references
+   or the first failure, or the ledger's anomaly when it did not record the
+   accepted ones."
   [c lease target paths]
-  (let [stored (mapv #(support/persist-one c lease target %) paths)]
-    {:call/value (or (first (filter anomaly/anomaly? stored)) stored)
-     :call/steps (mapv support/artifact-step stored)}))
+  (let [stored (mapv #(support/persist-one c lease target %) paths)
+        accepted (filterv (complement anomaly/anomaly?) stored)
+        value (or (first (filter anomaly/anomaly? stored)) stored)
+        steps (mapv support/artifact-step stored)]
+    (support/recorded-call (support/accepted! c lease accepted) value steps)))
+
+(defn- ^{:stratum 0} recorded-artifacts
+  "The references the entry has accepted, read again after the call's checks."
+  [c lease _target]
+  (anomaly/let-ok [entry (controller/entry c (lease/lease-key lease))]
+    (support/as-call (get entry :entry/artifacts []))))
 
 (defn- ^{:stratum 0} stopped
   "Cancel in the ledger first, so no call is admitted while the provider
@@ -183,6 +193,10 @@
 (defn ^{:stratum 2} persist-artifacts!
   [c acting lease paths]
   (leased c :environment/persist-artifacts acting lease #(persisted c lease % paths)))
+
+(defn ^{:stratum 2} artifacts
+  [c acting lease]
+  (leased c :environment/artifacts acting lease (partial recorded-artifacts c lease)))
 
 (defn ^{:stratum 2} cancel!
   [c acting lease]

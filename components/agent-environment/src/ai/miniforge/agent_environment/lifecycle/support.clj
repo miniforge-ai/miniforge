@@ -86,6 +86,12 @@
   (when-let [reason (lease/lease-refusal (:ledger/after changed) operation lease now)]
     (refusal/reason-anomaly reason {})))
 
+(defn ^{:stratum 0} artifacts-accepted
+  "`entry` with `references` appended to the artifacts it has accepted, in
+   the order they were stored."
+  [references entry]
+  (update entry :entry/artifacts (fnil into []) references))
+
 (defn ^{:stratum 0} recorded-call
   "`value` for provider `steps` the ledger recorded, else its anomaly and reason."
   [recorded value steps]
@@ -145,6 +151,17 @@
       (nil? effect) nil
       (anomaly/anomaly? grant) grant
       :else (admission/grant-refusal effect grant acting (:entry/request entry) (now c)))))
+
+(defn ^{:stratum 1} accepted!
+  "Record `references` on `lease`'s entry while it still admits a persist
+   under `lease`: nil when there are none, else the ledger's change, or its
+   anomaly or the refusal when it did not record them."
+  [c lease references]
+  (let [at (now c)]
+    (when (seq references)
+      (anomaly/let-ok [changed (controller/settle! c lease (partial artifacts-accepted references))
+                       _ (lost-lease changed lease :environment/persist-artifacts at)]
+        changed))))
 
 (defn ^{:stratum 1} persist-one
   [c lease target path]

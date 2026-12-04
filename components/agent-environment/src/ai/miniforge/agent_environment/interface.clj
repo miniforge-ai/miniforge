@@ -120,12 +120,22 @@
       (lifecycle/read-file c acting lease path)))
 
 (defn ^{:stratum 0} persist-artifacts!
-  "Copy each path out of the environment to the controller's artifact store;
-   returns the store's references in path order, or the first anomaly.
-   Under the same principal and live-grant checks as `exec!`."
+  "Copy each path out of the environment to the controller's artifact store
+   and record every reference the store accepted on the lease's ledger
+   entry. Returns the references in path order, or the first anomaly; when
+   the ledger did not record the accepted ones, its anomaly. Under the same
+   principal and live-grant checks as `exec!`."
   [c acting lease paths]
   (or (v/check v/Acting acting schema/Lease lease [:vector schema/AbsolutePath] paths)
       (lifecycle/persist-artifacts! c acting lease paths)))
+
+(defn ^{:stratum 0} artifacts
+  "Every artifact reference the ledger accepted for the lease's tenant, run
+   and task, in the order stored, earlier generations included; they travel
+   with the ledger through export and restore. Only the principal that
+   acquired the environment may read them; no live grant is needed."
+  [c acting lease]
+  (or (v/check v/Acting acting schema/Lease lease) (lifecycle/artifacts c acting lease)))
 
 (defn ^{:stratum 0} cancel!
   "Stop admitting new work and ask the provider to stop running work.

@@ -34,8 +34,9 @@
   "The grant effect class each leased operation is rechecked against when
    it runs. Work in an environment runs under the provision grant that
    created it, so revoking or expiring that grant stops further exec, copy
-   and export. Readiness, cancel and release are absent on purpose: they
-   read state or stop work, and must still run after a revocation."
+   and export. Readiness, artifacts, cancel and release are absent on
+   purpose: they read state or stop work, and must still run after a
+   revocation."
   {:environment/exec :effect/provision
    :environment/copy :effect/provision
    :environment/persist-artifacts :effect/provision})
