@@ -1,0 +1,10 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:agent-environment-kubernetes/messages
+ {:anomalies.agent-environment-kubernetes/invalid-settings "Kubernetes provider settings failed validation"
+  :anomalies.agent-environment-kubernetes/kubectl-timeout "kubectl did not finish before its deadline"
+  :anomalies.agent-environment-kubernetes/kubectl-unavailable "kubectl could not be started"
+  :anomalies.agent-environment-kubernetes/kubectl-interrupted "The calling thread was interrupted; kubectl was stopped"
+  :anomalies.agent-environment-kubernetes/output-limit-exceeded "kubectl's output passed the configured limit; kubectl was stopped"}}
