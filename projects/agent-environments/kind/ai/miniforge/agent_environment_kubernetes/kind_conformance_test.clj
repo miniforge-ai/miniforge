@@ -19,9 +19,10 @@
   "Runs the Kubernetes provider against a real local kind cluster through
    `bb test:kind`. Set MINIFORGE_KIND_CONTEXT to a context whose name starts
    with `kind-` and MINIFORGE_KIND_KUBECONFIG to a kubeconfig file holding
-   it. Any other context, or no dedicated file, is refused before a cluster
-   call, so this never reads the operator's default kubeconfig or reaches a
-   shared cluster; unconfigured, it fails rather than passing."
+   it, whose API server for that context is on loopback, as kind's is. Any
+   other context, no dedicated file, or a server elsewhere is refused before
+   a cluster call, so this never reads the operator's default kubeconfig or
+   reaches a shared cluster; unconfigured, it fails rather than passing."
   (:require
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
    [ai.miniforge.agent-environment.interface :as env]
@@ -74,16 +75,57 @@
    process is started."
   5000)
 
-(defn- ^{:stratum 0} live-command
-  "A command exiting 0 only while the pid recorded in `file` names a running
-   process. A killed orphan stays a zombie under the keep-alive, which does
-   not reap, so `kill -0` alone would count it alive."
-  [file]
-  (str "s=$(cat /proc/$(cat " file ")/stat 2>/dev/null) || exit 1; set -- ${s##*) }; [ \"$1\" != Z ]"))
+(def ^{:stratum 0} probe-timeout-ms
+  "Deadline for a probe exec, which returns at once; generous for a loaded node."
+  30000)
 
-(defn- ^{:stratum 0} configured?
+(def ^{:stratum 0} alive-marker "alive")
+
+(def ^{:stratum 0} stopped-marker "stopped")
+
+(def ^{:stratum 0} pid-files
+  "Where each process the cancel test starts records its pid."
+  ["/tmp/orphan.pid" "/tmp/named.pid" "/tmp/newline.pid"])
+
+(def ^{:stratum 0} named-script
+  "A script that records its pid in the file it is given, then runs until killed."
+  "#!/bin/sh\necho $$ > \"$1\"\nwhile :; do sleep 1; done\n")
+
+(def ^{:stratum 0} odd-names-command
+  "Start /tmp/named.sh under two names a naive stat parse misreads: `w) Z x`,
+   and the same followed by a newline and more text, which a first-line
+   read takes for a zombie. Returns once both recorded their pids."
+  (str "n=$(printf '/tmp/w) Z x\\nq'); chmod +x /tmp/named.sh && cp /tmp/named.sh '/tmp/w) Z x' && "
+       "cp /tmp/named.sh \"$n\" && ('/tmp/w) Z x' /tmp/named.pid &) && (\"$n\" /tmp/newline.pid &) && "
+       "until [ -s /tmp/named.pid ] && [ -s /tmp/newline.pid ]; do sleep 0.1; done"))
+
+(def ^{:stratum 0} server-query
+  "Reads the context's API server URL from the kubeconfig file; no cluster call."
+  ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}"])
+
+(def ^{:stratum 0} server-examples
+  "API server URLs, each with whether it puts the cluster on this machine."
+  {"https://127.0.0.1:6443" true
+   "https://[::1]:6443" true
+   "https://localhost:6443" true
+   "https://10.0.0.5:6443" false
+   "https://kind-shared.example.com" false
+   "https://127.0.0.1.example.com:6443" false})
+
+(defn- ^{:stratum 0} loopback-server?
+  "True when an https API server URL names a host on this machine, where
+   kind publishes its API server; a remote cluster under a `kind-*` name
+   does not. The host must match exactly, so `127.0.0.1.example.com` is not."
+  [server]
+  (contains? #{"127.0.0.1" "localhost" "[::1]"}
+             (second (re-find #"\Ahttps://(\[[^\]]*\]|[^:/]+)" (str server)))))
+
+(defn- ^{:stratum 0} on-context
+  "The shipped defaults pointed at context `ctx` in `config-file`."
   [ctx config-file]
-  (boolean (and ctx (str/starts-with? ctx "kind-") (not (str/blank? config-file)))))
+  (-> (kubernetes/default-settings)
+      (assoc :kubernetes/context ctx)
+      (assoc :kubernetes/kubeconfig config-file)))
 
 (defn- ^{:stratum 0} forced-target
   "A target outside the lifecycle, for a provision forced past preflight."
@@ -91,6 +133,23 @@
   {:target/namespace (str "mf-env-kind-" (subs (str (random-uuid)) 0 8)) :target/uid nil :target/generation 1})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} live-command
+  "Print `alive` while the pid recorded in `file` names a running process,
+   `stopped` once it is gone or a zombie, and exit 0 either way, so a probe
+   that failed prints neither. A killed orphan stays a zombie under the
+   keep-alive, which does not reap, so `kill -0` alone would count it alive."
+  [file]
+  (str "s=$(cat /proc/$(cat " file ")/stat 2>/dev/null) || { echo " stopped-marker "; exit 0; }; "
+       "set -- ${s##*) }; if [ \"$1\" = Z ]; then echo " stopped-marker "; else echo " alive-marker "; fi"))
+
+(defn- ^{:stratum 1} local-kind?
+  "A `kind-*` context in a dedicated kubeconfig file whose API server for it
+   is on this machine, read from that file alone: a name and a file do not
+   show the cluster is local, and the default kubeconfig is never read."
+  [ctx config-file]
+  (boolean (and ctx (str/starts-with? ctx "kind-") (not (str/blank? config-file))
+                (loopback-server? (:kubectl/out (kubernetes/kubectl-run (on-context ctx config-file) server-query nil))))))
 
 (defn- ^{:stratum 1} refusing-pods
   "Real kubectl, except that creating a Pod is refused, as admission would."
@@ -126,25 +185,37 @@
   "Shipped defaults on context `ctx` in `config-file`, with a dedicated
    kernel mapped to a RuntimeClass kind does not install."
   [ctx config-file]
-  (-> (kubernetes/default-settings)
-      (assoc :kubernetes/context ctx)
-      (assoc :kubernetes/kubeconfig config-file)
-      (assoc-in [:kubernetes/runtimes :isolation/dedicated-kernel]
-                {:runtime/class absent-runtime-class :runtime/node-selector {}})))
+  (assoc-in (on-context ctx config-file)
+            [:kubernetes/runtimes :isolation/dedicated-kernel]
+            {:runtime/class absent-runtime-class :runtime/node-selector {}}))
 
 (defn- ^{:stratum 1} await-observed
   "Poll `observe` until the target is ready or out of attempts."
   [provider target]
   (polled ready-attempts ready-interval-ms :observed/ready? #(protocol/observe provider target)))
 
+(defn- ^{:stratum 1} process-state
+  "What `probe-command` printed, `alive` or `stopped`, or nil when the probe
+   itself failed, so a kubectl error never reads as stopped."
+  [provider leased probe-command]
+  (let [probe (protocol/exec! provider leased {:exec/argv ["sh" "-c" probe-command]
+                                               :exec/timeout-ms probe-timeout-ms})]
+    (when (= 0 (:exec/exit probe)) (str/trim (str (:exec/stdout probe))))))
+
+(deftest ^{:stratum 1} test-only-a-loopback-api-server-counts-as-local
+  (testing "given an API server URL → local only when its host is on loopback"
+    (doseq [[server local?] server-examples]
+      (is (= local? (loopback-server? server)) server))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-kind-context-is-configured
-  (is (configured? context kubeconfig)
-      (str "set " context-env " to a kind-* context and " kubeconfig-env " to the kubeconfig file holding it")))
+  (is (local-kind? context kubeconfig)
+      (str "set " context-env " to a kind-* context and " kubeconfig-env
+           " to the kubeconfig file holding it, with its API server on loopback")))
 
 (deftest ^{:stratum 2} test-provider-passes-the-contract-suite-on-kind
-  (when (configured? context kubeconfig)
+  (when (local-kind? context kubeconfig)
     (let [results (env/run-conformance {:make-provider #(kubernetes/create-provider (settings context kubeconfig))
                                         :make-partial-provider #(kubernetes/create-provider (settings context kubeconfig) refusing-pods)
                                         :await-ready await-ready})]
@@ -153,7 +224,7 @@
         (is (= :check/passed outcome) (str id " " detail))))))
 
 (deftest ^{:stratum 2} test-dedicated-kernel-never-falls-back-to-the-node-default
-  (when (configured? context kubeconfig)
+  (when (local-kind? context kubeconfig)
     (let [provider (kubernetes/create-provider (settings context kubeconfig))
           request (dedicated-request)
           target (forced-target)]
@@ -166,7 +237,7 @@
           (is (= [:outcome/applied] (mapv :step/outcome (:deprovision/steps cleanup)))))))))
 
 (deftest ^{:stratum 2} test-a-recreated-namespace-is-never-deleted-as-the-old-one
-  (when (configured? context kubeconfig)
+  (when (local-kind? context kubeconfig)
     (let [provider (kubernetes/create-provider (settings context kubeconfig))
           target (forced-target)
           first-uid (:provision/uid (protocol/provision! provider target (dedicated-request)))
@@ -175,30 +246,27 @@
           stale (protocol/deprovision! provider (assoc target :target/uid first-uid))
           still-there (protocol/observe provider target)]
       (testing "given the name recreated → a release under the old UID leaves the newcomer"
+        (is (every? some? [first-uid second-uid]) "both provisions created a namespace")
         (is (not= first-uid second-uid))
         (is (= [:outcome/applied] (mapv :step/outcome (:deprovision/steps stale))))
         (is (= second-uid (:observed/uid still-there))))
       (protocol/deprovision! provider (assoc target :target/uid second-uid)))))
 
 (deftest ^{:stratum 2} test-cancel-stops-orphans-and-oddly-named-processes
-  (when (configured? context kubeconfig)
+  (when (local-kind? context kubeconfig)
     (let [provider (kubernetes/create-provider (settings context kubeconfig))
           target (forced-target)
           uid (:provision/uid (protocol/provision! provider target (shared-request)))
           leased (assoc target :target/uid uid)
-          run! #(protocol/exec! provider leased {:exec/argv ["sh" "-c" %] :exec/timeout-ms 30000})
-          spawn! #(protocol/exec! provider leased {:exec/argv ["sh" "-c" %] :exec/timeout-ms spawn-timeout-ms})
-          gone? #(not= 0 (:exec/exit (run! (live-command %))))]
+          spawn! #(protocol/exec! provider leased {:exec/argv ["sh" "-c" %] :exec/timeout-ms spawn-timeout-ms})]
       (try
         (await-observed provider leased)
         (spawn! "sleep 300 & echo $! > /tmp/orphan.pid")
-        (protocol/write-file! provider leased "/tmp/w) Z x" "#!/bin/sh\necho $$ > /tmp/named.pid\nwhile :; do sleep 1; done\n")
-        (spawn! "chmod +x '/tmp/w) Z x' && ('/tmp/w) Z x' &) && until [ -s /tmp/named.pid ]; do sleep 0.1; done")
-        (testing "given both started → both running before the cancel"
-          (is (not (gone? "/tmp/orphan.pid")))
-          (is (not (gone? "/tmp/named.pid"))))
-        (testing "given an orphan reparented to PID 1 and a process named `w) Z x` → both stopped, cancel applied"
+        (protocol/write-file! provider leased "/tmp/named.sh" named-script)
+        (spawn! odd-names-command)
+        (testing "given all three started → each running before the cancel"
+          (doseq [f pid-files] (is (= alive-marker (process-state provider leased (live-command f))) f)))
+        (testing "given an orphan reparented to PID 1 and processes named `w) Z x`, one with a newline after it → all stopped, cancel applied"
           (is (= [:outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! provider leased)))))
-          (is (gone? "/tmp/orphan.pid"))
-          (is (gone? "/tmp/named.pid")))
+          (doseq [f pid-files] (is (= stopped-marker (process-state provider leased (live-command f))) f)))
         (finally (protocol/deprovision! provider leased))))))
