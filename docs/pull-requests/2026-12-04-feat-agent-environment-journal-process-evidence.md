@@ -37,9 +37,11 @@ process or a process that dies mid-write.
       their changes before either starts the rest. The chain holds exactly the acknowledged
       changes, revisions run from 1 with no gap, the count matches, and the writers
       interleave.
-   2. A writer killed (SIGKILL) after at least 20 records, at an arbitrary point in its loop.
-      A fresh store reads the whole chain with contiguous revisions, and the next write appends,
-      which shows the killed process's lock was released.
+   2. A writer killed (SIGKILL) at an arbitrary point in its loop, once it has 20 records and
+      has published one more after the test last counted them, so it is still writing. It is
+      alive until the kill and exits with status 137. A fresh store reads the whole chain with
+      contiguous revisions, and the next write appends, which shows the killed process's lock
+      was released.
 3. `file_ledger_processes` takes the writer namespace as an argument, and its process steps are
    public, so both ledgers' process tests share one way to start, step, time out and kill a
    writer.
@@ -73,6 +75,11 @@ Its second review found two more, both fixed:
    `ledger-unavailable` would shrink both totals and still pass. Each tally lists the failures
    other than lost races, and the test requires none from either writer.
 
+Its third review summary asked for a closer look at whether the kill test could pass without
+killing a writer still at work. It could: a child that stopped writing at record 20 and was still
+shutting down passed. The test now waits for one record past the count it last read before it
+kills, and checks the child is alive and exits by SIGKILL.
+
 ## Not in This PR
 
 1. Power loss. A killed process leaves its written pages to the operating system, so this does
@@ -83,9 +90,10 @@ Its second review found two more, both fixed:
 
 1. Both tests pass in repeated runs, about 13 seconds for both, most of it JVM start-up. The
    file ledger's process test passes over the shared helpers.
-2. With the child's store refusing about one write in 37 as ledger-unavailable, the race test
+2. With the child's writer stopping on its own at record 20, the kill test fails 3 assertions.
+3. With the child's store refusing about one write in 37 as ledger-unavailable, the race test
    fails on the child's reported failures.
-3. With the per-key lock and the create-only link both removed from the record publish, so the
+4. With the per-key lock and the create-only link both removed from the record publish, so the
    child process replaces files under a race, the race test fails 3 assertions. The mutated
    source was loaded by the child only, since the test's own JVM had already loaded it.
 

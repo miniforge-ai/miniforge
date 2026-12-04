@@ -40,6 +40,20 @@
   "Records the writer must have published before it is killed."
   20)
 
+(def ^{:stratum 0} advance-timeout-ms
+  "How long a writer still running may take to publish one more record."
+  10000)
+
+(defn- ^{:stratum 0} published
+  "How many records the chain under `dir` holds on disk."
+  [dir]
+  (count (filter (fn [^File f] (.endsWith (.getName f) ".edn"))
+                 (.listFiles (.getParentFile (chain-files/chain-file dir processes/k 1))))))
+
+(def ^{:stratum 0} killed-exit
+  "The exit status of a process ended by SIGKILL: 128 plus signal 9."
+  137)
+
 (def ^{:stratum 0} poll-ms
   "How often the test looks for the killed writer's records."
   5)
@@ -98,8 +112,11 @@
       (is (= {:ready true} (processes/next-value (processes/reader-of p))))
       (processes/release! p)
       (is (appeared? (chain-files/chain-file dir processes/k records-before-kill) processes/step-timeout-ms))
+      (is (appeared? (chain-files/chain-file dir processes/k (inc (published dir))) advance-timeout-ms)
+          "the writer is still publishing records just before it is killed")
+      (is (.isAlive p))
       (processes/destroy! p)
-      (processes/exit-code p)
+      (is (= killed-exit (processes/exit-code p)))
       (let [records (env/ledger-history dir processes/k)
             n (count records)]
         (is (<= records-before-kill n))
