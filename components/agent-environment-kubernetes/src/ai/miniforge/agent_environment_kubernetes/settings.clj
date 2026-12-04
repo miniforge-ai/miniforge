@@ -75,6 +75,7 @@
     [:kubernetes/max-limits Limits]
     [:kubernetes/command-timeout-ms pos-int?]
     [:kubernetes/max-output-bytes pos-int?]
+    [:kubernetes/stop-grace-ms pos-int?]
     [:kubernetes/delete-timeout-seconds pos-int?]]
    [:fn dedicated-kernel-names-a-class?]])
 

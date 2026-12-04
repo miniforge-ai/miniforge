@@ -17,8 +17,8 @@ API surface class 1: in-process EDN.
 
 ## Layer
 
-Foundations and the kubectl boundary. Base branch: `feat/subprocess-stop-tree`, which is PR #2588;
-this PR retargets to `main` once that merges.
+Foundations and the kubectl boundary. Base branch: `main` (PR #2588, which it was stacked on, is
+merged).
 
 ## Motivation
 
@@ -65,6 +65,14 @@ Copilot's third review:
    node-role labels are. Values may now be empty; keys stay non-blank.
 3. A kubectl wrapper that exits while a background child keeps running: not changed, see the known
    limit under Design Notes.
+
+Copilot's fourth review:
+
+1. The SIGTERM grace for a stopped kubectl was a constant in code. It is now
+   `:kubernetes/stop-grace-ms` in the settings schema and the shipped EDN (2 s), per rule 007.
+2. An overflowing kubectl that ignores SIGTERM could be reported as a timeout: the stop the overflow
+   starts takes the grace period, and the deadline could pass first. An overflow already seen is now
+   reported as `output-limit-exceeded` whatever ends the wait, except an interrupt.
 
 ## Changes in Detail
 
@@ -115,18 +123,19 @@ as `:kubernetes/kubectl`.
    empty key refused, a dedicated kernel without a RuntimeClass) and the manifests (labels, RuntimeClass and
    node selector, no token, emptyDir only, non-root, every mount a declared volume, the node-default
    runtime omitting the RuntimeClass).
-2. `kubectl_boundary_test` in the agent-environments project, 8 tests and 17 assertions, runs the
+2. `kubectl_boundary_test` in the agent-environments project, 9 tests and 18 assertions, runs the
    boundary against real processes standing in for kubectl: the argument vector with and without a
    kubeconfig, stdin, a binary that cannot start, a call past its deadline (its process gone after),
    a stand-in that ignores SIGTERM (killed at its deadline), an endless writer past a 4 KiB limit
    (`output-limit-exceeded`), an interrupted caller (process stopped, interrupt kept), and 4 MiB of
-   stdin to a stand-in that ignores SIGTERM and never reads (timed out and killed, no hang). No
-   stand-in process is left running.
+   stdin to a stand-in that ignores SIGTERM and never reads (timed out and killed, no hang), and an
+   overflow from a stand-in ignoring SIGTERM whose stop outlasts the deadline (still
+   `output-limit-exceeded`). No stand-in process is left running.
 3. Mutation checks, each failing the tests named: the image pattern ending in `$` (newline case); the
    old image pattern (registry case); no tag allowed (tag case); non-blank selector values (selector
-   test); overflow not stopping the call (limit test); the interrupt not
-   set again (interrupt test). Drains awaited without a deadline fail nothing on JDK 21, for the
-   reason in Motivation item 4.
+   test); overflow not stopping the call (limit test); the interrupt not set again (interrupt test);
+   the overflow not kept past the deadline (overflow-and-deadline test). Drains awaited without a
+   deadline fail nothing on JDK 21, for the reason in Motivation item 4.
 4. `poly check`, clj-kondo and stratum-lint are clean; pre-commit passed on every commit.
 
 No CI job runs a cluster, and nothing here is a real EKS or sandboxed-runtime observation.
@@ -147,4 +156,5 @@ series supersedes.
 - [x] Copilot round 1: five findings fixed
 - [x] Copilot round 2: the stdin hang fixed in PR #2588; the output-limit test portable to GNU `yes`
 - [x] Copilot round 3: tagged digests and empty selector values allowed; reparented children noted
+- [x] Copilot round 4: the stop grace configurable; an observed overflow kept past the deadline
 - [ ] CI green, Copilot threads resolved, squash-merged

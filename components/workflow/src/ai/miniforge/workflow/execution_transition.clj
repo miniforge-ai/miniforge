@@ -42,6 +42,15 @@
   (or (phase/already-done? phase-result)
       (phase/already-done? (:result phase-result))))
 
+(defn ^{:stratum 0} stopped-with-failed-result?
+  "True when the run is stopped and the phase's own result is an error:
+   the cancel cut the phase short. Gates can only add failures to a phase
+   result, never turn one into a pass, so running them then is work after
+   the cancel was applied (some gates call an LLM)."
+  [ctx phase-result]
+  (and (stop-signal/stopped? (get-in ctx [:execution/opts :control-state]))
+       (response/error? (:result phase-result))))
+
 (defn ^{:stratum 0} gate-warnings
   "A check-gates result's warnings as [{:gate kw :warnings [..]}], one entry
    per gate that warned, in gate order; nil when no gate warned."
@@ -163,7 +172,9 @@
    truth artifact for the gated transition, Ariadne 1d) — plus
    :phase/status :failed and :phase/gate-errors (a projection of the
    envelope's reasons, no longer an independent shape) when the decision is
-   :deny. Skips gate checks when phase indicates work is already done. When
+   :deny. Skips gate checks when phase indicates work is already done, and
+   when the run is stopped and the phase's result is an error
+   (`stopped-with-failed-result?`). When
    gates are configured they run even if the canonical artifact
    ([:result :output]) is nil — a nil artifact fails the gate (fail-closed),
    never bypasses it; the envelope carries :reason/missing-artifact.
@@ -174,7 +185,8 @@
    :phase/decision-unacknowledged (the anomaly); `execution-step` refuses the
    phase boundary on it."
   [interceptor phase-result ctx]
-  (if (already-done? phase-result)
+  (if (or (already-done? phase-result)
+          (stopped-with-failed-result? ctx phase-result))
     phase-result
     (let [gate-keywords (get-in interceptor [:config :gates] [])
           ;; Canonical: gates validate the phase's :output ([:result :output]) —
