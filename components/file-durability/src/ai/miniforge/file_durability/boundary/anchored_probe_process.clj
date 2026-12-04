@@ -3,10 +3,9 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.boundary.anchored-probe-process
   "Launch only the packaged proof entrypoint, after native fstat and fchdir."
-  (:require [ai.miniforge.file-durability.boundary.descriptor-process :as descriptor]
-            [ai.miniforge.file-durability.boundary.probe-deadline :as deadline]
+  (:require [ai.miniforge.file-durability.boundary.probe-deadline :as deadline]
             [ai.miniforge.file-durability.boundary.probe-runtime :as runtime]
-            [clojure.java.io :as io])
+            [ai.miniforge.file-durability.boundary.retained-runtime :as retained])
   (:import [java.lang ProcessBuilder$Redirect]
            [java.util.concurrent TimeUnit]))
 
@@ -16,9 +15,9 @@
   "Only this acknowledgement permits exec after the native identity receipt."
   (int \1))
 
-(def ^{:stratum 0} ^:private program-resource
-  "A fixed launcher from the trusted installation, never the candidate directory."
-  "config/file-durability/native/anchored-probes.pl")
+(def ^{:stratum 0} ^:private peer-main
+  "Only this fixed storage-proof entrypoint is selected from the native allowlist."
+  "ai.miniforge.file-durability.boundary.anchored-probe-peer")
 
 (defn ^{:stratum 0} exited-successfully? [until ^Process child]
   (and (.waitFor child (deadline/remaining-ms until) TimeUnit/MILLISECONDS)
@@ -33,19 +32,16 @@
     (.flush output)))
 
 (defn- ^{:stratum 1} arguments [path expected request]
-  (let [{:runtime/keys [kind executable classpath]} (runtime/configuration)
-        program (slurp (io/resource program-resource))
-        device (str (:storage/device-number expected))
-        inode (str (:storage/inode expected))]
-    [descriptor/executable "-f" "-e" program "--"
-     (str path) device inode (name kind) executable classpath request]))
+  (let [{:runtime/keys [kind executable classpath]} (runtime/configuration)]
+    (retained/arguments path expected kind executable classpath peer-main [request])))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} start! [path expected request]
   (let [builder (ProcessBuilder. ^java.util.List (arguments path expected request))]
     (.clear (.environment builder))
+    (.putAll (.environment builder) (retained/environment))
     (.redirectError builder ProcessBuilder$Redirect/DISCARD)
     (.start builder)))
 
-(comment (io/resource program-resource))
+(comment peer-main)

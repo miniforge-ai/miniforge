@@ -7,11 +7,10 @@
             [ai.miniforge.file-durability.boundary.root-identity :as identity]
             [ai.miniforge.file-durability.boundary.local-store :as store]
             [ai.miniforge.file-durability.boundary.descriptor-process :as descriptor]
-            [ai.miniforge.file-durability.boundary.probe-runtime :as probe-runtime]
+            [ai.miniforge.file-durability.native-runtime-fixtures :as native]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.file-durability.runtime-peer-fixtures :as runtime]
-            [babashka.fs :as fs])
-  (:import [java.lang ProcessBuilder$Redirect]))
+            [babashka.fs :as fs]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,24 +38,9 @@
   "Outlive the receipt budget; the cleanup assertion must confirm native death."
   "sleep 60")
 
-(def ^{:stratum 0} ^:private cwd-launcher
-  "Test-only bootstrap retains a cwd before executing the installed runtime."
-  "use Fcntl qw(O_RDONLY O_NOFOLLOW); sysopen(my $root, shift @ARGV, O_RDONLY | O_NOFOLLOW) or exit 64; chdir($root) or exit 64; exec @ARGV; exit 64;")
-
 (def ^{:stratum 0} ^:private relative-entry
   "The hot-start barrier lives only on the project test classpath."
   "ai.miniforge.file-durability.relative-publication-fixtures")
-
-(def ^{:stratum 0} ^:private entrypoints
-  "Mirror the installed runtime argv without accepting arbitrary shell syntax."
-  {:jvm ["clojure.main" "-m"]
-   :babashka ["-m"]})
-
-(defn- ^{:stratum 0} start! [arguments]
-  (let [builder (ProcessBuilder. ^java.util.List arguments)]
-    (.clear (.environment builder))
-    (.redirectError builder ProcessBuilder$Redirect/INHERIT)
-    (.start builder)))
 
 (defn ^{:stratum 0} substitute! [root retained]
   (fs/move root retained)
@@ -92,7 +76,7 @@
   (permit! child))
 
 (defn ^{:stratum 1} idle-child! [held & _]
-  (let [child (start! [descriptor/executable "-f" "-e" idle-program])]
+  (let [child (native/start! [descriptor/executable "-f" "-e" idle-program])]
     (reset! held child)
     child))
 
@@ -107,11 +91,7 @@
      :probe/peer peer}))
 
 (defn ^{:stratum 1} relative-process! [root]
-  (let [{:runtime/keys [kind executable classpath]} (probe-runtime/configuration)
-        prefix [descriptor/executable "-f" "-e" cwd-launcher "--" (str root)
-                executable "-Dsun.nio.fs.chdirAllowed=false" "-cp" classpath]
-        arguments (into prefix (concat (entrypoints kind) [relative-entry]))]
-    (start! arguments)))
+  (native/launch! root relative-entry []))
 
 ;------------------------------------------------------------------------------ Layer 2
 

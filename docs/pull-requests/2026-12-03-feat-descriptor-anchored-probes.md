@@ -78,7 +78,18 @@ The supported-XFS fixture and reader checks passed 10 tests/41 assertions in eac
 Omitting relative mount resolution produced two intended failures and zero errors in each context.
 Those checks include actual UTF-8 file reads on this Mac, not certification of a live Linux mount.
 The real `/proc` read additionally runs in Linux CI.
-The complete assembled runner still requires fresh proof and current-head CI after prerequisite composition.
+The assembled shared-launcher runner passed 84 native tests/352 assertions in each context.
+Both JVM products passed 48 component/reader tests with 291 assertions.
+The common Babashka suites passed 14 tests/67 assertions in both contexts.
+All 33 exact namespace examples executed in every context (132 namespace records).
+Each context also passed the mandatory real retained-directory qualified-host positive.
+All eight earlier fault controls retained their expected failure counts, with zero errors.
+Two additional controls detected omitted relative mount resolution (two failures) and omitted
+UTF-8 environment policy (four failures), each with zero errors in every context.
+
+Production and fixture consumers now use the shared retained-runtime launcher/environment.
+The unused original native launcher was removed after tracing all consumers.
+Current-head CI remains required after the prerequisite's actual squash is composed.
 
 ## Deployment plan
 
