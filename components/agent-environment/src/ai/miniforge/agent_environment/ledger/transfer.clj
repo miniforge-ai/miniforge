@@ -30,7 +30,10 @@
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.java.io :as io]
-   [malli.core :as m]))
+   [clojure.walk :as walk]
+   [malli.core :as m])
+  (:import
+   [java.util Date]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -61,6 +64,16 @@
    store lists them in."
   [record]
   (printing/plain-content-hash (mapv str (:ledger/key record))))
+
+(defn- ^{:stratum 0} plain-date
+  "A `Date` subclass as the equal `java.util.Date` of the same millisecond,
+   since `java.sql.Date` and `java.sql.Time` refuse the `toInstant` the
+   digest needs. A `java.sql.Timestamp` is kept: a plain Date would drop its
+   nanoseconds, and the lossless write check refuses it instead."
+  [x]
+  (if (and (instance? Date x) (not= Date (class x)) (not (instance? java.sql.Timestamp x)))
+    (Date. (.getTime ^Date x))
+    x))
 
 (defn- ^{:stratum 0} digest-of
   "The content hash of `records`, or nil when they have no canonical form:
@@ -133,7 +146,7 @@
   "The export of the records a store listed, or a ledger anomaly when they
    have no canonical form to digest."
   [listed]
-  (let [records (->> listed (filter :ledger/entry) (map exported) (sort-by key-order) vec)
+  (let [records (->> listed (filter :ledger/entry) (map exported) (map (partial walk/postwalk plain-date)) (sort-by key-order) vec)
         digest (digest-of records)
         doc {:ledger-export/format export-format
              :ledger-export/records records

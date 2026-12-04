@@ -46,9 +46,11 @@ cleanup.
 3. `ledger.transfer`, new:
    1. `export!`: lists the store and writes the export. Entries are sorted by a hash of their
       key's ids as strings, so one ledger always exports the same bytes. Keys without an entry are
-      left out. Store revisions are not exported; the target assigns its own. An entry with no
-      canonical form to digest is refused as `ledger-unavailable` with the detail
-      `no-canonical-form`, and no file is written.
+      left out. Store revisions are not exported; the target assigns its own. A `Date` subclass
+      other than `java.sql.Timestamp`, such as a `java.sql.Date` request expiry, is exported as
+      the equal `java.util.Date` of the same millisecond. An entry with no canonical form to digest is
+      refused as `ledger-unavailable` with the detail `no-canonical-form`, and no file is
+      written.
    2. `restore!`: reads and checks the export, reads every key in the target, and only then
       writes. It refuses an export it cannot trust as `ledger-export-invalid`, with one of these
       details:
@@ -97,6 +99,12 @@ the first version.
    restore threw instead of returning an anomaly. Fixed: the digest's refusal is caught at one
    place and returned as data, and keys sort by their ids as strings, which cannot throw.
 
+Copilot's second review raised one more: a request may expire at a `java.sql.Date`, which the
+request schema accepts and the ledger keeps, and whose `toInstant` throws, so exporting such a
+ledger threw. Reproduced, then fixed: export writes any `Date` subclass but `Timestamp` as the
+equal `java.util.Date`, so the ledger exports and restores. The conversion names no
+`java.sql.Time`, a class Babashka lacks, so the component still loads there.
+
 ## Design Notes
 
 The easy option was to copy a file ledger's directory. It is rejected for three reasons:
@@ -143,15 +151,18 @@ as one of its records.
       duplicated record, a later format with an extra key, a dropped digest, a missing file, and
       trailing content.
    5. An entry that would not read back as written, such as a `java.sql.Timestamp`, is not
-      exported, and neither is one with no canonical form. No file is left either time.
-   6. A restore whose writes land but go unacknowledged reports the store's refusal each time;
+      exported, and neither is one with no canonical form. No file is left either time. A
+      `java.sql.Time` and a `Date` subclass whose `toInstant` throws export as plain dates.
+   6. A ledger whose request expires at a `java.sql.Date` exports and restores, and a fresh
+      controller over the restored store returns the same environment for the request.
+   7. A restore whose writes land but go unacknowledged reports the store's refusal each time;
       once the store acknowledges again, the entry is written once more and reported.
-   7. A key with no entry is not exported.
-   8. A restore the store interrupts after one write names that key, and a second restore writes
+   8. A key with no entry is not exported.
+   9. A restore the store interrupts after one write names that key, and a second restore writes
       the rest.
-2. Mutation check: with each of the 15 checks in `transfer` and 3 in `disk` (record trailing
+2. Mutation check: with each of the 17 checks in `transfer` and 3 in `disk` (record trailing
    content, one document value, lossless write) removed in turn, at least one test fails.
-3. The agent-environment suite passes: 122 tests with 469 assertions. clj-kondo, stratum-lint
+3. The agent-environment suite passes: 124 tests with 474 assertions. clj-kondo, stratum-lint
    and `bb lint:malli-types:check` are clean.
 
 Fake-provider evidence only. Receipts stay `:profile/unqualified`.

@@ -70,6 +70,11 @@
    into place whose directory sync then failed, before one is acknowledged."
   2)
 
+(def ^{:stratum 0} instantless-date
+  "A `Date` subclass outside the JDK whose `toInstant` throws, as
+   `java.sql.Date`'s does."
+  (proxy [Date] [0] (toInstant [] (throw (UnsupportedOperationException.)))))
+
 (def ^{:stratum 0} one-moment-twice
   "A Date and an Instant for one moment. They are unequal, so one set holds
    both, but they share one canonical form, so the content hash refuses it."
@@ -90,6 +95,12 @@
   "The export with `marks` added to its first record's entry."
   [marks doc]
   (assoc-in doc [:ledger-export/records 0 :ledger/entry :entry/marks] marks))
+
+(defn- ^{:stratum 0} sql-date-expiry
+  "`request` expiring at the same moment as a `java.sql.Date`, an `inst?`
+   whose `toInstant` throws."
+  [request]
+  (update request :environment/expires-at #(java.sql.Date. (inst-ms %))))
 
 (defn- ^{:stratum 0} state-changed
   [doc]
@@ -177,6 +188,17 @@
       (is (= #{(:environment/namespace adopted)} (fake/live-namespaces (:fake w))))
       (is (= :state/provisioned (:entry/state (ledger/entry target (lease/request-key req))))))))
 
+(deftest ^{:stratum 2} test-a-sql-date-expiry-exports-and-restores
+  (let [w (fx/world (env/fake-provider) :isolation/shared-kernel)
+        req (sql-date-expiry (fx/request w (:a w)))
+        acquired (fx/acquire w (:a w) req)
+        file (export-path)
+        target (env/memory-ledger)]
+    (is (= 1 (:ledger-export/count (env/export-ledger! (ledger-of w) file))))
+    (env/restore-ledger! target file)
+    (is (= (by-key (ledger-of w)) (by-key target)))
+    (is (= acquired (faults/reacquire w (faults/controller-over w target) req)))))
+
 (deftest ^{:stratum 2} test-a-restore-never-overwrites-what-the-store-holds
   (let [w (file-world)
         reqs [(fx/request w (:a w)) (fx/request w (:a w))]
@@ -215,6 +237,12 @@
       (is (= [:anomalies.agent-environment/ledger-unavailable :ledger/no-canonical-form]
              [(reason result) (get-in result [:anomaly/data :ledger/detail])])))
     (is (not (.exists (io/file file))))))
+
+(deftest ^{:stratum 2} test-a-date-that-refuses-an-instant-exports-as-a-plain-date
+  (doseq [at [(java.sql.Time. 0) instantless-date]]
+    (let [s (env/memory-ledger)]
+      (store/write-entry! s bare-key nil {:entry/requested-at at})
+      (is (= 1 (:ledger-export/count (env/export-ledger! s (export-path))))))))
 
 (deftest ^{:stratum 2} test-a-restore-reports-only-what-the-store-acknowledged
   (let [w (file-world)
