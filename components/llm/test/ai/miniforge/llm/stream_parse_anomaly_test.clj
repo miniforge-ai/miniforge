@@ -19,6 +19,7 @@
   "A CLI stream line the parser cannot parse is an anomaly the streaming
    call counts and reports, not a line dropped without a trace."
   (:require
+   [clojure.edn :as edn]
    [clojure.string :as str]
    [clojure.test :refer [deftest testing is]]
    [cheshire.core :as json]
@@ -27,7 +28,8 @@
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-output :as cli-output]
    [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
-   [ai.miniforge.llm.protocols.records.llm-client :as records]))
+   [ai.miniforge.llm.protocols.records.llm-client :as records]
+   [ai.miniforge.logging.interface :as log]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -95,7 +97,10 @@
                       (range (+ sample-limit extra)))
         report (reduce cli-output/record-parse-anomaly {} samples)]
     (is (= (count samples) (:count report)))
-    (is (= (take sample-limit samples) (:samples report)))))
+    (is (= (map #(dissoc % :anomaly/at) (take sample-limit samples))
+           (:samples report)))
+    (testing "the report reads back as EDN, as the log reader needs"
+      (is (= report (edn/read-string (pr-str report)))))))
 
 (deftest ^{:stratum 1} stream-with-parser-skips-anomalies-test
   (let [content (atom "")
@@ -107,6 +112,25 @@
     (handler not-json-line)
     (is (= "" @content))
     (is (empty? @chunks) "an anomaly is no chunk")))
+
+(deftest ^{:stratum 1} parse-anomalies-are-logged-before-the-fallback-test
+  (testing "a stream of only unparseable lines falls back to a second call;
+            the warning is logged before it, so a failing fallback keeps it"
+    (let [[logger entries] (log/collecting-logger)
+          client (records/create-client
+                  {:backend :codex
+                   :logger logger
+                   :stream-exec-fn (fn [_cmd on-line _opts]
+                                     (on-line not-json-line)
+                                     {:out "" :err "" :exit 0})
+                   :exec-fn (fn [& _]
+                              (throw (IllegalStateException. "fallback call failed")))})]
+      (is (thrown? IllegalStateException
+                   (llm/complete-stream client {:prompt "Answer."} (fn [_] nil))))
+      (let [warnings (filter #(= :agent/stream-parse-anomalies (:log/event %)) @entries)]
+        (is (= 1 (count warnings)))
+        (is (= 1 (get-in (first warnings) [:data :count])))
+        (is (= :codex (get-in (first warnings) [:data :backend])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

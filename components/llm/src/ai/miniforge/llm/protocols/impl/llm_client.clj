@@ -404,7 +404,8 @@
           num-turns @accumulated-turns
           tool-call-count (count tools)
           final-message-preview (cli-output/message-preview diagnostic-content)
-          parse-anomaly-report @parse-anomalies
+          parse-anomaly-report (cli-output/log-parse-anomalies! logger backend
+                                                                @parse-anomalies)
           usage @accumulated-usage
           ;; A caller that journals every provider call sets
           ;; `:empty-stream-fallback? false`, so an empty stream is
@@ -415,9 +416,6 @@
                                                                             tool-call-count
                                                                             usage))
                               (complete-impl client request))]
-      (when (and logger (seq parse-anomaly-report))
-        (log/warn logger :system :agent/stream-parse-anomalies
-                  {:data (assoc parse-anomaly-report :backend backend)}))
       (if fallback-response
         (do
           (when (:success fallback-response)

@@ -183,13 +183,25 @@
   "Fold one stream-parse anomaly into `{:count n :samples [...]}`. Every
    anomaly counts; only the first `[:stream :parse-anomaly-samples]` are
    kept, so a CLI that writes nothing but unparseable lines cannot grow
-   the run's memory."
+   the run's memory. A sample drops `:anomaly/at`: a `java.time.Instant`
+   prints as `#object[...]`, which the EDN log reader cannot read back,
+   and the report goes to the log and onto the response."
   [state parse-anomaly]
   (let [{:keys [samples] :as counted} (update state :count (fnil inc 0))
         sample-limit (settings/client-default [:stream :parse-anomaly-samples])]
     (if (< (count samples) sample-limit)
-      (update counted :samples (fnil conj []) parse-anomaly)
+      (update counted :samples (fnil conj []) (dissoc parse-anomaly :anomaly/at))
       counted)))
+
+(defn ^{:stratum 0} log-parse-anomalies!
+  "Log one warning for a stream's parse-anomaly `report` when it holds any,
+   and return the report. Called as soon as the stream ends, before any
+   empty-stream fallback call, so a failing fallback cannot lose it."
+  [logger backend report]
+  (when (and logger (seq report))
+    (log/warn logger :system :agent/stream-parse-anomalies
+              {:data (assoc report :backend backend)}))
+  report)
 
 ;------------------------------------------------------------------------------ Layer 1
 

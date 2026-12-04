@@ -31,8 +31,12 @@ the run loses its usage and cost, and nothing records why.
    `ex-info`; a JVM check confirmed this.
 3. `cli-output/record-parse-anomaly` counts every anomaly and keeps the first
    few. The cap stops a CLI that writes only bad lines from growing memory.
+   A kept sample drops `:anomaly/at`. A `java.time.Instant` prints as
+   `#object[...]`, and the CLI's EDN log reader drops a line it cannot read.
 4. `handle-streaming` collects the anomalies through its observed parser.
-   After the stream ends it logs `:agent/stream-parse-anomalies` once. The
+   `cli-output/log-parse-anomalies!` logs `:agent/stream-parse-anomalies`
+   once, as soon as the stream ends. That is before the empty-stream
+   fallback call, so a fallback that throws cannot lose the warning. The
    success and error responses carry `:stream-parse-anomalies`
    (`{:count n :samples [...]}`) when any line failed. A clean stream adds
    no key.
@@ -42,8 +46,8 @@ the run loses its usage and cost, and nothing records why.
 Liveness is unchanged. The stream reader resets its idle clock on every
 line, parsed or not. The progress monitor still sees only parsed events.
 
-The non-streaming fallback response does not carry the report. The warning
-log still records the anomalies in that case.
+The non-streaming fallback response does not carry the report. The warning,
+logged before the fallback runs, still records the anomalies in that case.
 
 ## Testing Plan
 
@@ -57,11 +61,15 @@ New `stream_parse_anomaly_test.clj`:
 5. A Codex stream with a bad line between valid ones succeeds. Its content
    and token count are intact, and it reports one anomaly. A clean stream
    carries no report.
+6. The report reads back from `pr-str` as EDN.
+7. A stream of only bad lines falls back to a second call. When that call
+   throws, the warning has already been logged.
 
-Mutation check: with the Codex catch reverted to `nil`, ten assertions
-fail. Run locally under the shared JVM lock:
+Mutation checks: with the Codex catch reverted to `nil`, ten assertions
+fail. Keeping `:anomaly/at` fails the EDN read-back. Dropping the early
+log fails the fallback test. Run locally under the shared JVM lock:
 `stream-parse-anomaly-test`, `codex-native-events-test`, `interface-test`,
-`unknown-cost-test`: 84 tests, 483 assertions, 0 failures.
+`unknown-cost-test`: 85 tests, 488 assertions, 0 failures.
 
 ## Deployment Plan
 
