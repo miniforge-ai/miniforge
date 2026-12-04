@@ -13,15 +13,26 @@
         paths (runtime/absolute-classpath (:peer/classpath peer))]
     (assoc peer :peer/executable executable :peer/classpath paths)))
 
+(defn- ^{:stratum 0} encoded [request]
+  (binding [*print-length* nil *print-level* nil *print-dup* false
+            *print-readably* true *print-meta* false *print-namespace-maps* false]
+    (pr-str request)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} text [expected peer limits]
-  (let [native-peer (wire-peer peer)
-        request {:probe/identity expected
-                 :probe/peer native-peer
-                 :probe/lock-limits limits}]
-    (binding [*print-length* nil *print-level* nil *print-dup* false
-              *print-readably* true *print-meta* false *print-namespace-maps* false]
-      (pr-str request))))
+(defn- ^{:stratum 1} request [expected peer limits]
+  {:probe/identity expected
+   :probe/peer (wire-peer peer)
+   :probe/lock-limits limits})
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} text [expected peer limits]
+  (encoded (request expected peer limits)))
+
+(defn ^{:stratum 2} qualification-text [profile expected peer limits]
+  (-> (request expected peer limits)
+      (assoc :probe/storage-profile profile)
+      encoded))
 
 (comment (runtime/absolute-classpath "."))

@@ -19,10 +19,18 @@
     (is (false? (fixture/check! context fixture/budget)))))
 
 (defn- ^{:stratum 0} verify-host-printer-isolation! [parent]
-  (let [context (fixture/context! parent)]
+  (let [context (fixture/context! parent)
+        supported (fixture/profile-supported? context)]
     (binding [*print-length* 0 *print-level* 0 *print-dup* true
               *print-readably* false *print-meta* true *print-namespace-maps* true]
-      (is (true? (fixture/check! context fixture/budget))))))
+      (is (true? (fixture/check! context fixture/budget)))
+      (is (= supported (fixture/qualify! context fixture/budget))))))
+
+(defn- ^{:stratum 0} verify-profile! [parent]
+  (let [{:probe/keys [root] :as context} (fixture/context! parent)]
+    (is (= (fixture/profile-supported? context) (fixture/qualify! context fixture/budget)))
+    (is (false? (fixture/qualify-profile! :unsupported context fixture/budget)))
+    (is (empty? (fs/list-dir root)))))
 
 (defn- ^{:stratum 0} verify-retained-cwd! [parent]
   (let [{:probe/keys [root retained] :as context} (fixture/context! parent)
@@ -46,6 +54,9 @@
 
 (deftest ^{:stratum 1} ^:integration test-descriptor-bound-process-verifies-publication-and-both-lock-directions
   (support/with-root verify-native-proofs!))
+
+(deftest ^{:stratum 1} ^:integration test-qualification-check-requires-the-explicit-native-backing-profile
+  (support/with-root verify-profile!))
 
 (deftest ^{:stratum 1} ^:integration test-replaced-root-is-refused-before-running-probes
   (support/with-root verify-substitution-refusal!))

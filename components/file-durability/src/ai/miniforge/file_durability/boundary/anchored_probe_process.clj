@@ -4,10 +4,11 @@
 (ns ai.miniforge.file-durability.boundary.anchored-probe-process
   "Launch only the packaged proof entrypoint, after native fstat and fchdir."
   (:require [ai.miniforge.file-durability.boundary.descriptor-process :as descriptor]
-            [ai.miniforge.file-durability.boundary.anchored-probe-packet :as packet]
+            [ai.miniforge.file-durability.boundary.probe-deadline :as deadline]
             [ai.miniforge.file-durability.boundary.probe-runtime :as runtime]
             [clojure.java.io :as io])
-  (:import [java.lang ProcessBuilder$Redirect]))
+  (:import [java.lang ProcessBuilder$Redirect]
+           [java.util.concurrent TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -19,6 +20,11 @@
   "A fixed launcher from the trusted installation, never the candidate directory."
   "config/file-durability/native/anchored-probes.pl")
 
+(defn ^{:stratum 0} exited-successfully? [until ^Process child]
+  (and (.waitFor child (deadline/remaining-ms until) TimeUnit/MILLISECONDS)
+       (zero? (.exitValue child))
+       (deadline/live? until)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} permit! [^Process child]
@@ -26,10 +32,9 @@
     (.write output proceed-byte)
     (.flush output)))
 
-(defn- ^{:stratum 1} arguments [path expected peer limits]
+(defn- ^{:stratum 1} arguments [path expected request]
   (let [{:runtime/keys [kind executable classpath]} (runtime/configuration)
         program (slurp (io/resource program-resource))
-        request (packet/text expected peer limits)
         device (str (:storage/device-number expected))
         inode (str (:storage/inode expected))]
     [descriptor/executable "-f" "-e" program "--"
@@ -37,8 +42,8 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} start! [path expected peer limits]
-  (let [builder (ProcessBuilder. ^java.util.List (arguments path expected peer limits))]
+(defn ^{:stratum 2} start! [path expected request]
+  (let [builder (ProcessBuilder. ^java.util.List (arguments path expected request))]
     (.clear (.environment builder))
     (.redirectError builder ProcessBuilder$Redirect/DISCARD)
     (.start builder)))

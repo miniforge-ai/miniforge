@@ -34,6 +34,7 @@
 (def ^{:stratum 2} Request
   [:map {:closed true}
    [:probe/identity Identity]
+   [:probe/storage-profile {:optional true} :keyword]
    [:probe/peer WirePeer]
    [:probe/lock-limits lock/Limits]])
 

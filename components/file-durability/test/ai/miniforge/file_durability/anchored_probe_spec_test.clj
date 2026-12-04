@@ -10,9 +10,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (deftest ^{:stratum 0} test-native-request-is-closed-and-peer-paths-are-transport-strings
-  (let [request (fixture/request)]
+  (let [request (fixture/request)
+        qualifying (fixture/qualification-request)]
     (is (m/validate spec/Request request))
+    (is (m/validate spec/Request qualifying))
+    (is (= fixture/profile (:probe/storage-profile qualifying)))
     (doseq [invalid [nil {} (assoc request :probe/command [])
+                     (assoc qualifying :probe/storage-profile nil)
                      (assoc-in request [:probe/peer :peer/executable] (java.io.File. "."))
                      (assoc-in request [:probe/peer :peer/executable] ".")
                      (assoc-in request [:probe/peer :peer/classpath] ".")

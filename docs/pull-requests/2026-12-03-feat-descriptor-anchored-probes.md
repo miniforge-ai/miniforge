@@ -30,6 +30,11 @@ Probes use relative scratch paths; sibling runtime exclusion remains mandatory.
 Keep the existing read-only directory-pin helper unchanged.
 Bound execution and cleanup; refuse uncertain outcomes or unconfirmed termination.
 
+The generic checker proves only disposable publication and lock primitives.
+The separate qualifying checker always includes the explicitly selected native backing profile.
+It verifies that profile inside the retained-directory child before publication and locks.
+Unsupported profiles refuse; generic primitive success is not storage qualification.
+
 ## Testing plan
 
 Reproduce the after-admission A-to-B-to-A race on #2555 before integrating this runner.
@@ -37,7 +42,7 @@ Verify descriptor-bound relative I/O under directory replacement on JVM and Baba
 Test mismatch refusal, disposable publication, cross-runtime locks, cleanup, and timeouts.
 Check both JVM compositions, stock Babashka, and a fresh packaged CLI serially.
 
-Validation passed: the native packet ran 76 tests/330 assertions in each of those
+Baseline before adding the qualifying checker: the native packet ran 76 tests/330 assertions in each of those
 four contexts. Both JVM products passed all 43 component tests/275 assertions;
 the new pure request tests passed 2/14 in each Babashka context. Seventeen exact
 namespace examples passed in every context, including a hot-runtime path swap.
@@ -60,6 +65,6 @@ Foundation for #2555 finding4793860321; downstream authority-file protection and
 
 ## Checklist
 
-- [x] Cross-runtime proofs and fault controls.
+- [ ] Final composed cross-runtime proofs and fault controls.
 - [ ] Actual post-hook standards and adversarial owner review.
 - [ ] Bounded signed commits, current-head CI and settled automatic/full reviews.

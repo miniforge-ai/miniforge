@@ -5,6 +5,7 @@
   (:require [ai.miniforge.file-durability.boundary.anchored-probe :as anchor]
             [ai.miniforge.file-durability.anchored-probe-test-fixtures :as data]
             [ai.miniforge.file-durability.boundary.root-identity :as identity]
+            [ai.miniforge.file-durability.boundary.local-store :as store]
             [ai.miniforge.file-durability.boundary.descriptor-process :as descriptor]
             [ai.miniforge.file-durability.boundary.probe-runtime :as probe-runtime]
             [ai.miniforge.file-durability.interface :as durability]
@@ -58,7 +59,18 @@
 (defn ^{:stratum 0} check! [{:probe/keys [root expected peer]} limits]
   (anchor/check! root expected peer runtime/limits limits))
 
+(defn ^{:stratum 0} qualify-profile! [profile {:probe/keys [root expected peer]} limits]
+  (anchor/qualify! profile root expected peer runtime/limits limits))
+
+(defn ^{:stratum 0} profile-supported? [{:probe/keys [root]}]
+  (boolean
+   (when-let [observe (get store/observers [data/profile (System/getProperty "os.name")])]
+     (observe root))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} qualify! [context limits]
+  (qualify-profile! data/profile context limits))
 
 (def ^{:stratum 1} budget
   "Cold process compilation and the full bidirectional handshake share one deadline."

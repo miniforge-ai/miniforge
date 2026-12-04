@@ -10,6 +10,13 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} profile
+  "Select test evidence only on the owning OS; unsupported hosts cannot qualify."
+  (case (System/getProperty "os.name")
+    "Mac OS X" :macos-apfs-internal
+    "Linux" :linux-block-posix
+    :unsupported))
+
 (def ^{:stratum 0} ^:private peer-name
   "An absolute typed transport value, never an executable launched by unit tests."
   "peer-not-launched")
@@ -32,5 +39,10 @@
   (let [expected (identity/value 0 1)
         selected (peer)]
     (edn/read-string (packet/text expected selected runtime/limits))))
+
+(defn ^{:stratum 2} qualification-request []
+  (let [expected (identity/value 0 1)
+        selected (peer)]
+    (edn/read-string (packet/qualification-text profile expected selected runtime/limits))))
 
 (comment (budget 1 1))

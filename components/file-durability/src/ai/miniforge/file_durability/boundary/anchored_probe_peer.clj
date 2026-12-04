@@ -7,6 +7,7 @@
             [ai.miniforge.file-durability.ancestry :as ancestry]
             [ai.miniforge.file-durability.boundary.lock-probe :as locks]
             [ai.miniforge.file-durability.boundary.publication-probe :as publication]
+            [ai.miniforge.file-durability.boundary.retained-profile :as profile]
             [ai.miniforge.file-durability.boundary.root-identity :as identity]
             [babashka.fs :as fs]
             [clojure.edn :as edn]
@@ -19,10 +20,12 @@
 (defn- ^{:stratum 0} decode [arguments]
   (when (= 1 (count arguments)) (edn/read-string (first arguments))))
 
-(defn- ^{:stratum 0} verified? [{:probe/keys [peer lock-limits] expected :probe/identity}]
+(defn- ^{:stratum 0} verified? [{:probe/keys [peer lock-limits] expected :probe/identity :as request}]
   (let [root (fs/path ".")
         native-peer (update peer :peer/executable io/file)]
     (and (= expected (identity/read-identity root))
+         (or (not (contains? request :probe/storage-profile))
+             (profile/verified? (:probe/storage-profile request) root))
          (= :publication-verified (publication/check! root ancestry/relative-publication!))
          (true? (locks/check! root native-peer lock-limits))
          (= expected (identity/read-identity root)))))
