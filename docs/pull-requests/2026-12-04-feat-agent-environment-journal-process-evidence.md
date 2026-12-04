@@ -83,7 +83,9 @@ child is alive and exits by SIGKILL.
 Its fourth review found two gaps in that: counting records from a listing taken during a write
 could land on a revision already published, and recovery was checked only against revision 20.
 The test now finds the next missing revision by name, waits for it, and requires the recovered
-chain to reach it.
+chain to reach it. Its fifth review asked for that search to have a deadline too, so a writer that
+kept ahead of it could not keep the test from reaching its cleanup; it gives up after 10 seconds
+and the rest of the scenario is skipped, with the test failed.
 
 ## Not in This PR
 
