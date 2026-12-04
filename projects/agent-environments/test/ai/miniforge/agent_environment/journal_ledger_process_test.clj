@@ -1,0 +1,100 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment.journal-ledger-process-test
+  "The journal ledger shared by processes: a second JVM writes the same
+   journal as the test, or is killed while writing it."
+  (:require
+   [ai.miniforge.agent-environment.file-ledger-processes :as processes]
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-environment.interface.ledger :as store]
+   [ai.miniforge.agent-environment.journal-ledger-writer :as writer]
+   [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.io File]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} writer-ns "ai.miniforge.agent-environment.journal-ledger-writer")
+
+(def ^{:stratum 0} changes
+  "Changes each process makes to the one key in the race."
+  200)
+
+(def ^{:stratum 0} records-before-kill
+  "Records the writer must have published before it is killed."
+  20)
+
+(def ^{:stratum 0} poll-ms
+  "How often the test looks for the killed writer's records."
+  5)
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} appeared?
+  "True once `file` exists, false after `timeout-ms`."
+  [^File file timeout-ms]
+  (let [deadline (+ (System/currentTimeMillis) timeout-ms)]
+    (loop []
+      (cond
+        (.exists file) true
+        (< deadline (System/currentTimeMillis)) false
+        :else (do (Thread/sleep ^long poll-ms) (recur))))))
+
+(deftest ^{:stratum 1} test-two-processes-writing-one-journal-lose-no-write
+  (let [dir (processes/temp-dir)
+        p (processes/start-writer writer-ns "bump" dir (str changes))
+        r (processes/reader-of p)
+        s (env/journal-ledger dir)
+        half (quot changes 2)]
+    (try
+      (is (= {:ready true} (processes/next-value r)))
+      (processes/release! p)
+      (let [ours-first (writer/landed s processes/k :test half)
+            theirs-first (:landed (processes/next-value r))
+            _ (processes/release! p)
+            ours-second (writer/landed s processes/k :test (- changes half))
+            theirs-second (:landed (processes/next-value r))
+            exit (processes/exit-code p)
+            landed (+ ours-first ours-second (or theirs-first 0) (or theirs-second 0))
+            records (env/ledger-history dir processes/k)]
+        (is (= [0 true true] [exit (some? theirs-first) (some? theirs-second)]))
+        (is (= landed (get-in (peek records) [:ledger/entry :count])))
+        (is (= (range 1 (inc landed)) (map :ledger/revision records)))
+        (testing "given each process finished half its changes before either went on → their writes interleave"
+          (is (< 2 (count (partition-by (comp :last-writer :ledger/entry) records))))))
+      (finally (processes/destroy! p)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-writer-killed-mid-run-leaves-a-chain-that-reads-and-extends
+  (let [dir (processes/temp-dir)
+        p (processes/start-writer writer-ns "loop" dir)]
+    (try
+      (is (= {:ready true} (processes/next-value (processes/reader-of p))))
+      (processes/release! p)
+      (is (appeared? (chain-files/chain-file dir processes/k records-before-kill) processes/step-timeout-ms))
+      (processes/destroy! p)
+      (processes/exit-code p)
+      (let [records (env/ledger-history dir processes/k)
+            n (count records)]
+        (is (<= records-before-kill n))
+        (is (= (range 1 (inc n)) (map :ledger/revision records)))
+        (testing "given the killed writer's lock → released, and the next write appends"
+          (is (= {:ledger/revision (inc n)} (store/write-entry! (env/journal-ledger dir) processes/k n {:count -1})))))
+      (finally (processes/destroy! p)))))
