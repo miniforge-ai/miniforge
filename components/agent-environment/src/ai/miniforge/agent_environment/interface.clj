@@ -181,12 +181,11 @@
   (or (v/check v/LocalPath dir) (file-ledger/create dir)))
 
 (defn ^{:stratum 0} journal-ledger
-  "A durable ledger store under `dir` that keeps every revision. Each
-   key's entries are a hash-chained series of record files, appended and
-   never replaced, so every earlier decision stays on disk. Controllers in
-   any process sharing `dir` share its leases, as with `file-ledger`. A
-   read verifies each record it has not yet read: a record rewritten,
-   missing or out of place makes that key's ledger unavailable."
+  "A durable ledger store under `dir` that keeps every revision as a
+   hash-chained series of record files per key, appended and never
+   replaced. Controllers sharing `dir` share its leases, as with
+   `file-ledger`; a record changed, missing or out of place makes that
+   key's ledger unavailable."
   [dir]
   (or (v/check v/LocalPath dir) (journal-ledger/create dir)))
 

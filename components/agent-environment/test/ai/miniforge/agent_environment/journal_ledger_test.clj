@@ -53,13 +53,11 @@
   3)
 
 (def ^{:stratum 0} same-moment-entry
-  "An entry whose set holds a Date and an Instant for one moment, which
-   the content hash cannot canonicalize."
+  "An entry the content hash cannot canonicalize: a Date and an Instant for one moment."
   {:entry/at #{(Date. 0) (Instant/ofEpochMilli 0)}})
 
 (def ^{:stratum 0} latch-timeout-ms
-  "How long a paused reader or the test waits on the other: bounded, so a
-   broken pause fails rather than hangs."
+  "How long either side of a paused read waits, so a broken pause fails rather than hangs."
   5000)
 
 (def ^{:stratum 0} bumps
@@ -96,13 +94,11 @@
     result))
 
 (def ^{:stratum 1} uncanonical-entries
-  "Entries the content hash cannot canonicalize, or collapses into one
-   another, the collapsible set first so a record follows it."
+  "Entries the content hash mishandles, the collapsible set first so a record follows it."
   [{:entry/set #{1 1.0}} same-moment-entry {:entry/at Instant/MAX}])
 
 (def ^{:stratum 1} tip-tampering
-  "Changes to a chain's last record, which no successor's digest covers:
-   a fresh store still refuses each, by the record's shape or position."
+  "Changes to a chain's last record that a fresh store still refuses, by shape or position."
   [[:ledger/entry [:not-a-map]]
    [:ledger/revision 5]
    [:ledger/key sibling]
@@ -117,14 +113,12 @@
     (Files/write (.toPath file) ^bytes (codec/encode (f (disk/read-document file))) (into-array OpenOption []))))
 
 (defn- ^{:stratum 1} bumped!
-  "`bumps` changes of `k` through `s`: each the change, or the conflict
-   `ledger/change!` reports once a key changes under every attempt."
+  "`bumps` changes of `k` through `s`, each the change or `ledger/change!`'s conflict."
   [s]
   (vec (repeatedly bumps #(ledger/change! s k bump))))
 
 (defn- ^{:stratum 1} written-chain
-  "A fresh journal directory with `k` written once per entry, by default
-   to `revisions` revisions."
+  "A fresh journal directory with `k` written once per entry, by default `revisions` times."
   ([] (written-chain (mapv entry-at (range 1 (inc revisions)))))
   ([entries]
    (let [dir (temp-dir)
