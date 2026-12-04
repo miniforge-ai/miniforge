@@ -31,6 +31,7 @@
    aliases in Layer 0 keep the moved definitions' names here for callers."
   (:require
    [clojure.string :as str]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.llm.cost-estimate :as cost-estimate]
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.model-registry :as model-registry]
@@ -355,6 +356,9 @@
         accumulated-stop-reason (atom nil)
         accumulated-turns (atom nil)
         cli-text (atom nil)
+        ;; Lines the parser could not parse: counted, logged and reported
+        ;; on the response instead of dropped without a trace.
+        parse-anomalies (atom {})
         ;; The text of the last text message when the CLI wrote it itself
         ;; (its rate-limit notice), kept apart from the accumulated answer,
         ;; so a notice after earlier answer text is still read as one. A
@@ -362,9 +366,12 @@
         ;; run's last word.
         observed-parser (fn [line]
                           (let [parsed (stream-parser line)]
-                            (when-not (str/blank? (:delta parsed))
-                              (reset! cli-text (:cli-text parsed)))
-                            parsed))]
+                            (if (anomaly/anomaly? parsed)
+                              (do (swap! parse-anomalies cli-output/record-parse-anomaly parsed)
+                                  nil)
+                              (do (when-not (str/blank? (:delta parsed))
+                                    (reset! cli-text (:cli-text parsed)))
+                                  parsed))))]
     (when logger
       (log/info logger :system :agent/streaming-prompt-sent
                 {:data (assoc (prompt-size-telemetry (:system request) prompt)
@@ -397,6 +404,7 @@
           num-turns @accumulated-turns
           tool-call-count (count tools)
           final-message-preview (cli-output/message-preview diagnostic-content)
+          parse-anomaly-report @parse-anomalies
           usage @accumulated-usage
           ;; A caller that journals every provider call sets
           ;; `:empty-stream-fallback? false`, so an empty stream is
@@ -407,6 +415,9 @@
                                                                             tool-call-count
                                                                             usage))
                               (complete-impl client request))]
+      (when (and logger (seq parse-anomaly-report))
+        (log/warn logger :system :agent/stream-parse-anomalies
+                  {:data (assoc parse-anomaly-report :backend backend)}))
       (if fallback-response
         (do
           (when (:success fallback-response)
@@ -450,7 +461,9 @@
                                                   tool-call-count final-message-preview
                                                   (:err result) @cli-text)
                 (seq tools) (assoc :tools-called tools)
-                session-id  (assoc :session-id session-id))
+                session-id  (assoc :session-id session-id)
+                (seq parse-anomaly-report)
+                (assoc :stream-parse-anomalies parse-anomaly-report))
               ;; A run that was cut (timeout) or died still consumed
               ;; tokens and made tool calls; carry them so the role's
               ;; bookkeeping (`implementer/llm-called`) reports what
@@ -470,7 +483,9 @@
                 ;; us estimate it — same as the success branch.
                 (some? resolved-cost)
                 (assoc :cost-usd resolved-cost)
-                session-id    (assoc :session-id session-id)))))))))
+                session-id    (assoc :session-id session-id)
+                (seq parse-anomaly-report)
+                (assoc :stream-parse-anomalies parse-anomaly-report)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

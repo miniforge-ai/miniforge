@@ -23,11 +23,14 @@
   (:require
    [clojure.string :as str]
    [cheshire.core :as json]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.progress-monitor :as pm]
    [ai.miniforge.llm.protocols.impl.llm-client.prompts :as prompts]
    [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
-   [ai.miniforge.logging.interface :as log]))
+   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
+   [ai.miniforge.logging.interface :as log]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -159,6 +162,35 @@
     (responses/llm-error :anomalies.agent/llm-error "cli_error" (str/trim error-message)
                {:exit-code exit-code :stderr stderr :stdout output})))
 
+(defn ^{:stratum 0} stream-parse-anomaly
+  "The anomaly a stream parser returns for a line it could not parse,
+   instead of nil: the backend, the error, and the line's length and
+   first `[:stream :parse-anomaly-preview-chars]` characters. The caller
+   counts and logs it; a dropped `result` line would otherwise lose the
+   run's usage with no trace."
+  [backend line ex]
+  (let [preview-chars (settings/client-default [:stream :parse-anomaly-preview-chars])]
+    (anomaly/anomaly :fault
+                     (msg/t :cli-output.system/unparseable-stream-line
+                            {:backend (name backend)
+                             :error (or (ex-message ex) (str (type ex)))})
+                     {:backend backend
+                      :line-length (when (string? line) (count line))
+                      :line-preview (when (string? line)
+                                      (subs line 0 (min (count line) preview-chars)))})))
+
+(defn ^{:stratum 0} record-parse-anomaly
+  "Fold one stream-parse anomaly into `{:count n :samples [...]}`. Every
+   anomaly counts; only the first `[:stream :parse-anomaly-samples]` are
+   kept, so a CLI that writes nothing but unparseable lines cannot grow
+   the run's memory."
+  [state parse-anomaly]
+  (let [{:keys [samples] :as counted} (update state :count (fnil inc 0))
+        sample-limit (settings/client-default [:stream :parse-anomaly-samples])]
+    (if (< (count samples) sample-limit)
+      (update counted :samples (fnil conj []) parse-anomaly)
+      counted)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} parse-codex-stream-line
@@ -196,9 +228,11 @@
    Arguments:
      line - String line from stream
 
-   Returns: {:delta string :done? boolean :usage map} or nil"
+   Returns: {:delta string :done? boolean :usage map}; nil for a blank
+            line or an ignored event; a `stream-parse-anomaly` for a line
+            that does not parse"
   [line]
-  (try
+  (try+
     (when-not (str/blank? line)
       (let [data (json/parse-string line true)]
         (case (:type data)
@@ -320,8 +354,12 @@
 
           ;; turn.started, item.started, item.updated — ignore
           nil)))
-    (catch Exception _e
-      nil)))
+    ;; JVM Errors stay fatal; anything else, ex-info included (`Object`),
+    ;; is a line this parser could not handle.
+    (catch Error fatal
+      (throw fatal))
+    (catch Object _
+      (stream-parse-anomaly :codex line (:throwable &throw-context)))))
 
 (defn ^{:stratum 1} terminated-by
   "Return the `:llm/terminated-by` marker for an adaptive-timeout envelope,
@@ -350,10 +388,10 @@
    Arguments:
      line - String line from stream
 
-   Returns: {:delta string :done? boolean ...} or nil
-            (nil for blank lines or parse failures only)"
+   Returns: {:delta string :done? boolean ...}; nil for a blank line; a
+            `stream-parse-anomaly` for a line that does not parse"
   [line]
-  (try
+  (try+
     (when-not (str/blank? line)
       (let [data (json/parse-string line true)]
         (case (:type data)
@@ -492,8 +530,12 @@
           ;; Any other unrecognised event type — emit a heartbeat so the
           ;; stream stays alive during tool-heavy phases
           {:delta "" :done? false :heartbeat true})))
-    (catch Exception _e
-      nil)))
+    ;; JVM Errors stay fatal; anything else, ex-info included (`Object`),
+    ;; is a line this parser could not handle.
+    (catch Error fatal
+      (throw fatal))
+    (catch Object _
+      (stream-parse-anomaly :claude line (:throwable &throw-context)))))
 
 (defn ^{:stratum 1} stream-with-parser
   [stream-parser on-chunk progress-monitor accumulated-content accumulated-usage accumulated-cost accumulated-tools accumulated-session-id accumulated-stop-reason accumulated-turns]
