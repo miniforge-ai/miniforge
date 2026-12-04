@@ -51,8 +51,12 @@
 (deftest ^{:stratum 1} test-namespace-identity-is-absent-only-when-the-api-says-so
   (testing "given an existing namespace → its UID and labelled generation"
     (is (= {:namespace/uid fx/uid :namespace/generation fx/generation} (identity-given (fx/namespace-read fx/uid)))))
-  (testing "given NotFound → absent"
-    (is (= cluster/absent (identity-given fx/not-found))))
+  (testing "given a read that found nothing → absent, and the read asks kubectl to ignore not-found"
+    (let [calls (atom [])]
+      (is (= cluster/absent (cluster/namespace-identity (fx/scripted calls [[["get" "namespace"] fx/absent-read]]) fx/namespace-name)))
+      (is (some #{"--ignore-not-found=true"} (:args (first @calls))))))
+  (testing "given a failed read whose error text says NotFound, as a credential helper's might → unreadable, never absent"
+    (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (identity-given fx/not-found)))))
   (testing "given an unreachable API server → an anomaly, never absence"
     (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (identity-given fx/unreachable))))
     (is (= lost (identity-given lost)))))
