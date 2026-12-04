@@ -72,6 +72,10 @@
 
 (def ^{:stratum 1} not-found (failed-with "Error from server (NotFound): namespaces \"x\" not found"))
 
+(def ^{:stratum 1} absent-read
+  "What `get namespace --ignore-not-found` answers for a namespace that does not exist."
+  (result 0 ""))
+
 (def ^{:stratum 1} unreachable
   "What kubectl prints when it cannot reach the API server at all."
   (failed-with "Unable to connect to the server: dial tcp 127.0.0.1:6443: connect: connection refused"))

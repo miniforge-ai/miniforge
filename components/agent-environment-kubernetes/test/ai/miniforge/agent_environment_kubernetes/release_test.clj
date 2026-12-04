@@ -37,7 +37,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-the-delete-names-the-uid-as-a-precondition
-  (let [{:keys [calls]} (deleted [[["get" "namespace"] fx/not-found]])
+  (let [{:keys [calls]} (deleted [[["get" "namespace"] fx/absent-read]])
         delete (first calls)]
     (is (= ["delete" "--raw" (release/namespace-path fx/namespace-name) "-f" "-"] (:args delete)))
     (is (= {:preconditions {:uid fx/uid}} (select-keys (json/parse-string (:stdin delete) true) [:preconditions])))
@@ -45,7 +45,7 @@
 
 (deftest ^{:stratum 1} test-applied-only-once-the-uid-is-confirmed-gone
   (testing "given the namespace then absent → applied"
-    (is (= :outcome/applied (:outcome (deleted [[["get" "namespace"] fx/not-found]])))))
+    (is (= :outcome/applied (:outcome (deleted [[["get" "namespace"] fx/absent-read]])))))
   (testing "given the name recreated under another UID → ours is gone, applied"
     (is (= :outcome/applied (:outcome (deleted [[["get" "namespace"] (fx/namespace-read fx/other-uid)]]))))))
 
@@ -61,6 +61,11 @@
                                           [["get" "namespace"] (fx/namespace-read fx/uid)]])]
     (is (= :outcome/failed outcome))
     (is (= ["delete" "get"] (verbs calls)))))
+
+(deftest ^{:stratum 1} test-a-refusal-is-failed-only-while-the-uid-is-seen
+  (testing "given a refused delete and an unreadable namespace afterwards → uncertain, not failed"
+    (is (= :outcome/uncertain (:outcome (deleted [[["delete"] (fx/refusal "Forbidden")]
+                                                  [["get" "namespace"] fx/unreachable]]))))))
 
 (deftest ^{:stratum 1} test-a-precondition-conflict-means-the-name-was-reused
   (let [{:keys [outcome calls]} (deleted [[["delete"] (fx/refusal "Conflict")]

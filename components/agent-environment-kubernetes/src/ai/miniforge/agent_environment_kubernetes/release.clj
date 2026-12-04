@@ -56,15 +56,16 @@
 
 (defn ^{:stratum 2} delete-namespace!
   "Delete `namespace` while it still has `uid`, then wait up to
-   `timeout-seconds`: `:outcome/applied` once the name no longer carries
-   `uid`, `:outcome/failed` when the API refused the delete and the UID is
-   still there, else `:outcome/uncertain` (accepted but not confirmed, or
-   unanswered). `run` must allow the wait its full timeout."
+   `timeout-seconds`: `:outcome/applied` once a read shows the name no
+   longer carries `uid`, `:outcome/failed` when the API refused the delete
+   and a read shows `uid` still there, else `:outcome/uncertain` (accepted
+   but not confirmed, unanswered, or unreadable afterwards). `run` must
+   allow the wait its full timeout."
   [run namespace uid timeout-seconds]
   (let [deleted (deleted! run namespace uid)
         _ (when (cluster/ok? deleted) (awaited! run namespace timeout-seconds))
         after (cluster/namespace-identity run namespace)]
     (cond
       (gone? uid after) :outcome/applied
-      (cluster/refused? deleted) :outcome/failed
+      (and (cluster/refused? deleted) (= uid (:namespace/uid after))) :outcome/failed
       :else :outcome/uncertain)))

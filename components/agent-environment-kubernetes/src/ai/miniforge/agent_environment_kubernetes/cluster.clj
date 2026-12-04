@@ -37,10 +37,6 @@
    so nothing was created or deleted."
   ["(AlreadyExists)" "(Forbidden)" "(Invalid)" "(BadRequest)"])
 
-(def ^{:stratum 0} not-found-reason
-  "The kubectl error reason by which the API server says an object does not exist."
-  "(NotFound)")
-
 (def ^{:stratum 0} absent
   "The identity of a namespace the API server says does not exist."
   {:namespace/uid nil :namespace/generation nil})
@@ -81,8 +77,6 @@
   [result]
   (boolean (some #(answered-with? % result) refusal-reasons)))
 
-(defn ^{:stratum 1} not-found? [result] (answered-with? not-found-reason result))
-
 (defn ^{:stratum 1} parsed [result]
   (when (ok? result) (json/parse-string (:kubectl/out result) true)))
 
@@ -96,14 +90,15 @@
 (defn ^{:stratum 2} namespace-identity
   "`{:namespace/uid s :namespace/generation n-or-nil}`: the UID of
    `namespace` and the lease generation labelled on it at provision. Both
-   are nil only when the API server says it does not exist; a read it did
-   not answer is an anomaly, not absence."
+   are nil only when a read that succeeded found nothing
+   (`--ignore-not-found` prints nothing for an absent object); a read that
+   failed is an anomaly, never absence, whatever its error text says."
   [run namespace]
-  (let [result (run ["get" "namespace" namespace "-o" "json"] nil)]
+  (let [result (run ["get" "namespace" namespace "-o" "json" "--ignore-not-found=true"] nil)]
     (cond
-      (ok? result) (identity-of (:metadata (parsed result)))
-      (not-found? result) absent
-      :else (unreadable result))))
+      (not (ok? result)) (unreadable result)
+      (str/blank? (:kubectl/out result)) absent
+      :else (identity-of (:metadata (parsed result))))))
 
 (defn ^{:stratum 2} pod-state
   "`{:pod/ready? bool :pod/runtime-class s-or-nil :pod/isolation s-or-nil}`
