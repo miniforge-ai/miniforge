@@ -142,9 +142,9 @@
 (defn- ^{:stratum 1} cancel-outcome
   "Applied only when nothing but the keep-alive is left. Uncertain when
    something still runs after the signal, or when the call was sent but its
-   answer lost (a timeout or interrupt), since the signal may have gone out.
-   Failed when the call was refused before dispatch or kubectl reported an
-   error."
+   answer lost (a timeout or interrupt) or its exit unreported, since the
+   signal may have gone out. Failed when the call was refused before
+   dispatch or the script itself exited with another status."
   [stopped]
   (let [result (:dispatched stopped)]
     (cond
