@@ -54,6 +54,12 @@
       (is (zero? (:tokens totals)))
       (is (true? (:tokens-unavailable? totals)))
       (is (true? (:cost-unavailable? totals)))))
+  (testing "unreported usage with a reported cost: the cost stays exact"
+    (let [totals (usage-ledger/record usage-ledger/empty-totals
+                                      {:success true :cost-usd 0.42 :usage-unavailable? true})]
+      (is (true? (:tokens-unavailable? totals)))
+      (is (not (contains? totals :cost-unavailable?)))
+      (is (= 0.42 (:cost-usd totals)))))
   (testing "a call that spent nothing marks nothing"
     (is (= {:calls 1 :tokens 0 :cost-usd 0.0}
            (usage-ledger/record usage-ledger/empty-totals {:tokens 0}))))
