@@ -18,9 +18,9 @@
 (ns ai.miniforge.agent-environment.journal-ledger-writer
   "The child process for the journal ledger's cross-process tests. Both
    modes print `{:ready true}` and wait for a line on stdin. `bump` then
-   makes half its `n` changes to the key and prints how many landed, waits
-   for another line, makes the rest and prints how many of those landed.
-   `loop` changes the key until the process is killed."
+   makes half its `n` changes to the key and prints their `tally`, waits
+   for another line, makes the rest and prints theirs. `loop` changes the
+   key until the process is killed."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.ledger :as ledger]
@@ -34,6 +34,13 @@
   [writer entry]
   (-> entry (update :count (fnil inc 0)) (assoc :last-writer writer)))
 
+(defn- ^{:stratum 0} failure-reason
+  "The reason `result` failed, unless it succeeded or lost a race."
+  [result]
+  (let [reason (anomaly/subtype result)]
+    (when (and (anomaly/anomaly? result) (not= :anomalies.agent-environment/ledger-conflict reason))
+      reason)))
+
 (defn- ^{:stratum 0} emit!
   [value]
   (println (pr-str value))
@@ -41,11 +48,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} landed
-  "How many of `n` changes of `k` by `writer` through store `s` the ledger
-   acknowledged."
+(defn ^{:stratum 1} tally
+  "`n` changes of `k` by `writer` through store `s`: `{:landed n :failures
+   [reason ...]}`, how many the ledger acknowledged and the reason for each
+   failure other than the lost race `ledger/change!` reports once a key
+   changes under every attempt."
   [s k writer n]
-  (count (remove anomaly/anomaly? (repeatedly n #(ledger/change! s k (partial bump-by writer))))))
+  (let [results (doall (repeatedly n #(ledger/change! s k (partial bump-by writer))))]
+    {:landed (count (remove anomaly/anomaly? results))
+     :failures (into [] (keep failure-reason) results)}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -58,8 +69,8 @@
     (case mode
       "bump" (let [total (parse-long n)
                    half (quot total 2)]
-               (emit! {:landed (landed s k :writer half)})
+               (emit! (tally s k :writer half))
                (read-line)
-               (emit! {:landed (landed s k :writer (- total half))}))
+               (emit! (tally s k :writer (- total half))))
       "loop" (while true (ledger/change! s k (partial bump-by :writer))))
     (shutdown-agents)))

@@ -29,8 +29,9 @@ process or a process that dies mid-write.
 ## Changes in Detail
 
 1. `journal_ledger_writer`, the child process, driven over stdin and stdout like the file
-   ledger's writer. `bump` makes half its changes, reports how many landed, waits for a line,
-   then makes the rest. `loop` changes the key until it is killed. Each change names its writer.
+   ledger's writer. `bump` makes half its changes, reports their tally, waits for a line, then
+   makes the rest. `loop` changes the key until it is killed. Each change names its writer, and a
+   tally reports how many changes landed and the reason for every failure other than a lost race.
 2. `journal_ledger_process_test`:
    1. Two processes, 200 changes each to one key through separate stores. Both finish half
       their changes before either starts the rest. The chain holds exactly the acknowledged
@@ -46,8 +47,9 @@ process or a process that dies mid-write.
 ## Design Notes
 
 Every read from the child is bounded by the helpers' step timeout, and a writer still running
-when its exit is awaited is killed and reported as timed out, so a stuck child fails the test
-instead of hanging it.
+when its exit is awaited is killed and reported as timed out. The test's own writes run under the
+same timeout, so a child that stalls holding the key's lock fails the test, and killing it in the
+test's cleanup releases the lock.
 
 The half-way barrier is what makes interleaving certain rather than likely: every first-half
 change of both writers precedes every second-half change, and each half holds changes by both,
@@ -63,6 +65,14 @@ Copilot's first review found three issues, all fixed:
    go through the shared helpers, which time out.
 3. A single go signal did not guarantee the writers overlap. The half-way barrier does.
 
+Its second review found two more, both fixed:
+
+1. The test's own writes had no deadline, so a child stalled while holding the lock would hang
+   the suite. They run under the step timeout now.
+2. Counting only acknowledged changes dropped every failure, so an unexpected
+   `ledger-unavailable` would shrink both totals and still pass. Each tally lists the failures
+   other than lost races, and the test requires none from either writer.
+
 ## Not in This PR
 
 1. Power loss. A killed process leaves its written pages to the operating system, so this does
@@ -71,9 +81,11 @@ Copilot's first review found three issues, all fixed:
 
 ## Testing Plan
 
-1. Both tests pass, 3 runs of 3 in a row, about 13 seconds for both, most of it JVM start-up.
-   The file ledger's process test passes over the shared helpers.
-2. With the per-key lock and the create-only link both removed from the record publish, so the
+1. Both tests pass in repeated runs, about 13 seconds for both, most of it JVM start-up. The
+   file ledger's process test passes over the shared helpers.
+2. With the child's store refusing about one write in 37 as ledger-unavailable, the race test
+   fails on the child's reported failures.
+3. With the per-key lock and the create-only link both removed from the record publish, so the
    child process replaces files under a race, the race test fails 3 assertions. The mutated
    source was loaded by the child only, since the test's own JVM had already loaded it.
 

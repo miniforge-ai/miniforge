@@ -44,6 +44,13 @@
   "How often the test looks for the killed writer's records."
   5)
 
+(defn- ^{:stratum 0} bounded
+  "`(f)` within the writer step timeout, or `:test/timed-out`: a write that
+   blocks on a lock the child holds fails the test, and the test's
+   `finally` kills the child, releasing the lock."
+  [f]
+  (deref (future (f)) processes/step-timeout-ms :test/timed-out))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} appeared?
@@ -65,15 +72,17 @@
     (try
       (is (= {:ready true} (processes/next-value r)))
       (processes/release! p)
-      (let [ours-first (writer/landed s processes/k :test half)
-            theirs-first (:landed (processes/next-value r))
+      (let [ours-first (bounded #(writer/tally s processes/k :test half))
+            theirs-first (processes/next-value r)
             _ (processes/release! p)
-            ours-second (writer/landed s processes/k :test (- changes half))
-            theirs-second (:landed (processes/next-value r))
+            ours-second (bounded #(writer/tally s processes/k :test (- changes half)))
+            theirs-second (processes/next-value r)
             exit (processes/exit-code p)
-            landed (+ ours-first ours-second (or theirs-first 0) (or theirs-second 0))
+            tallies [ours-first theirs-first ours-second theirs-second]
+            landed (reduce + (keep :landed tallies))
             records (env/ledger-history dir processes/k)]
-        (is (= [0 true true] [exit (some? theirs-first) (some? theirs-second)]))
+        (is (= 0 exit))
+        (is (= [[] [] [] []] (mapv :failures tallies)) (pr-str tallies))
         (is (= landed (get-in (peek records) [:ledger/entry :count])))
         (is (= (range 1 (inc landed)) (map :ledger/revision records)))
         (testing "given each process finished half its changes before either went on → their writes interleave"
@@ -96,5 +105,5 @@
         (is (<= records-before-kill n))
         (is (= (range 1 (inc n)) (map :ledger/revision records)))
         (testing "given the killed writer's lock → released, and the next write appends"
-          (is (= {:ledger/revision (inc n)} (store/write-entry! (env/journal-ledger dir) processes/k n {:count -1})))))
+          (is (= {:ledger/revision (inc n)} (bounded #(store/write-entry! (env/journal-ledger dir) processes/k n {:count -1}))))))
       (finally (processes/destroy! p)))))
