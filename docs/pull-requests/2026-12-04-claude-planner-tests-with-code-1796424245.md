@@ -61,12 +61,15 @@ run of the full suite (about 15 minutes in that run) before the task can pass.
 
 - The planner prompt contains no instruction to create a `:test` task for
   each `:implement` task.
-- In the worked example plan, each `:implement` task lists a `_test.clj`
-  file. The test also asserts the example has `:implement` tasks, so a
-  changed heading cannot pass it vacuously.
+- In the worked example plan, each `:implement` task's
+  `:task/exclusive-files` includes a `_test.clj` file. Only that vector is
+  read: the acceptance criteria name the test files too, and would pass the
+  check after the files left the vector. The test also asserts the example
+  has `:implement` tasks, so a changed heading cannot pass it vacuously.
 
 On `main`'s prompt the test fails three assertions: the instruction, and
-both example `:implement` tasks without a test file. `prompts-test` and
+both example `:implement` tasks without a test file. With the test paths
+removed from both vectors and kept in the criteria, it fails two. `prompts-test` and
 `planner-test` pass on this branch (27 tests).
 
 ## Deployment Plan

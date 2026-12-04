@@ -46,6 +46,11 @@
    that follows it."
   #"(?s)### Example: Multi-Component Decomposition.*?\nNote: ")
 
+(def ^{:stratum 0} exclusive-files-vector
+  "A task's `:task/exclusive-files` vector in the example plan text; group 1
+   holds its entries."
+  #"(?s):task/exclusive-files \[(.*?)\]")
+
 (defn- ^{:stratum 0} fault-anomaly
   [f]
   (try+
@@ -104,9 +109,10 @@
         example (re-find example-plan-section system)]
     (testing "given the planner prompt → it never asks for a :test task per :implement task"
       (is (nil? (re-find per-task-test-split system))))
-    (testing "given the example plan → each :implement task lists its own test file"
+    (testing "given the example plan → each :implement task's exclusive files include its test file"
       (let [implement-tasks (filter #(str/includes? % ":task/type :implement")
                                     (rest (str/split (str example) #"\{:task/id")))]
         (is (seq implement-tasks) "the example plan has :implement tasks")
         (doseq [task implement-tasks]
-          (is (re-find #"_test\.clj" task) task))))))
+          (is (re-find #"_test\.clj" (str (second (re-find exclusive-files-vector task))))
+              task))))))
