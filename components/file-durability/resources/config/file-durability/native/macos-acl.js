@@ -8,6 +8,7 @@ const signatures = {
     filesec_init: ["void *", []],
     filesec_free: ["void", ["void *"]],
     lstatx_np: ["int", ["char *", "void *", "void *"]],
+    fstatx_np: ["int", ["int", "void *", "void *"]],
     filesec_query_property: ["int", ["void *", "int", "int *"]],
     filesec_get_property: ["int", ["void *", "int", "void **"]],
     acl_valid: ["int", ["void *"]],
@@ -26,6 +27,19 @@ const maxAclEntries = 128;
 const invalidArgument = 22;
 // Scratch capacity exceeds sizeof(struct stat) on supported 64-bit macOS.
 const statCapacity = 512;
+const maximumDescriptor = 2147483647;
+const unverifiedAcl = "Unverified ACL";
+
+function descriptorMetadata(subject, scratch, security) {
+    const descriptor = Number(subject);
+    if (!/^(0|[1-9][0-9]*)$/.test(subject) || descriptor > maximumDescriptor) return -1;
+    return $.fstatx_np(descriptor, scratch, security);
+}
+
+const metadataReaders = {
+    "--paths": (path, scratch, security) => $.lstatx_np(path, scratch, security),
+    "--descriptors": descriptorMetadata
+};
 
 function onlyDenials(acl) {
     if ($.acl_valid(acl) !== 0) return false;
@@ -43,12 +57,12 @@ function onlyDenials(acl) {
     return false;
 }
 
-function protectedAccessControl(path) {
+function protectedAccessControl(subject, metadata) {
     const scratch = $.NSMutableData.dataWithLength(statCapacity);
     const security = $.filesec_init();
     try {
         const present = Ref();
-        if ($.lstatx_np(path, scratch.mutableBytes, security) !== 0 ||
+        if (metadata(subject, scratch.mutableBytes, security) !== 0 ||
             $.filesec_query_property(security, aclProperty, present) !== 0) return false;
         if (present[0] === 0) return true;
         const acl = Ref();
@@ -63,7 +77,10 @@ function protectedAccessControl(path) {
     }
 }
 
-function run(paths) {
-    if (paths.length === 0 || !paths.every(protectedAccessControl)) throw Error("Unverified ACL");
+function run(arguments) {
+    const metadata = metadataReaders[arguments[0]];
+    const subjects = arguments.slice(1);
+    if (!metadata || subjects.length === 0 ||
+        !subjects.every(subject => protectedAccessControl(subject, metadata))) throw Error(unverifiedAcl);
     return "verified";
 }
