@@ -16,7 +16,7 @@ throws when the move fails.
 
 `File/renameTo` returns false on failure and does not throw. A failed
 move was counted as archived. The workflow was then removed from the
-index while its event file stayed where it was, so the TUI no longer
+index while its event file stayed where it was. The TUI no longer
 listed a run whose events were still on disk.
 
 ## Changes in detail
