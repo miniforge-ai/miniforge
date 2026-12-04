@@ -15,4 +15,8 @@
                           :limits/memory-mib 8192
                           :limits/ephemeral-storage-mib 20480}
   :kubernetes/command-timeout-ms 120000
+  ;; Most bytes kept from one kubectl output stream (16 MiB). A file read,
+  ;; exec output or artifact larger than this fails rather than filling the
+  ;; controller's heap; raise it for larger artifacts.
+  :kubernetes/max-output-bytes 16777216
   :kubernetes/delete-timeout-seconds 120}}

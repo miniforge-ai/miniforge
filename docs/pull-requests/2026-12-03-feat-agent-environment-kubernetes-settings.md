@@ -17,7 +17,8 @@ API surface class 1: in-process EDN.
 
 ## Layer
 
-Foundations and the kubectl boundary. Base branch: `main`. Depends on nothing open.
+Foundations and the kubectl boundary. Base branch: `feat/subprocess-stop-tree`, which is PR #2588;
+this PR retargets to `main` once that merges.
 
 ## Motivation
 
@@ -27,6 +28,25 @@ These three PRs rebuild it on `main`, one stratum each. Re-reviewing the moved c
 in this part: the pinned-image pattern was anchored with `^` and `$`, and Java's `$` also matches
 before a trailing newline, so an image reference ending in a newline passed. It is now anchored with
 `\A` and `\z`, as the agent-environment contract's patterns are.
+
+Copilot's first review found five more problems, fixed here:
+
+1. Output was captured whole in memory, so a workload printing without end through `kubectl exec`
+   could fill the controller's heap before the deadline. Each stream now keeps at most
+   `:kubernetes/max-output-bytes` (16 MiB by default) through the `subprocess` component's bounded
+   drain; a call past it is stopped and returns `output-limit-exceeded`.
+2. An interrupted caller got an unavailable anomaly while kubectl kept running, and the interrupt was
+   cleared. The process tree is now stopped and the interrupt set again.
+3. A timed-out kubectl got SIGTERM only, with no wait and no SIGKILL, so a wrapper or credential
+   plugin ignoring SIGTERM outlived the call. Timeouts, overflows and interrupts now go through
+   `subprocess/stop-tree!` (PR #2588): SIGTERM, a grace period, then SIGKILL for every survivor.
+4. The deadline bounded only the process's exit, not reading its output afterwards. It now bounds
+   both. On JDK 21 under macOS this path does not hang in practice: the JVM closes a process's pipes
+   when it exits, even with a child still holding them (EOF 2 ms after exit, against 5 s under bb's
+   native image), so the bound guards platforms that do not.
+5. The image pattern accepted `library/busybox@sha256:...`, which names no registry and leaves the
+   choice to the node's runtime. The first component must now be a host with a dot or a port, or
+   `localhost`.
 
 ## Changes in Detail
 
@@ -39,11 +59,16 @@ before a trailing newline, so an image reference ending in a newline passed. It 
    once and mounted from that list), has a read-only root filesystem, and names the RuntimeClass and
    node selector its isolation level maps to.
 3. `boundary/kubectl`: the one place kubectl runs, always with `--context`, `--kubeconfig` when set,
-   stdin when given and a deadline. A process that cannot start, or outlives its deadline and is
-   killed with its children, becomes an anomaly.
-4. `interface`: the settings schema, the shipped defaults and `settings-failure`.
-5. Wiring: the agent-environments project, `workspace.edn`, the dev aliases, and the opt-in profile
-   test, which keeps the brick out of every default project.
+   and stdin when given. A call that cannot start, outlives its deadline, passes the output limit or
+   is interrupted becomes an anomaly (`kubectl-timeout`, `output-limit-exceeded` as `:exhausted`,
+   `kubectl-interrupted`), each looked up in one table.
+4. `boundary/process`: awaits one started command under one deadline: stdin fed on a daemon thread,
+   both streams drained to the byte limit, and on any ending but exit the process tree stopped and
+   the drains cancelled. The outcome is data the kubectl namespace translates.
+5. `interface`: the settings schema, the shipped defaults and `settings-failure`.
+6. Wiring: the agent-environments project (now with `subprocess` and its `config` dependency),
+   `workspace.edn`, the dev aliases, and the opt-in profile test, which keeps the brick out of every
+   default project.
 
 ## Design Notes
 
@@ -59,14 +84,21 @@ That meets the rule's intent, the right cluster for every call, without the shar
 
 ## Testing Plan
 
-1. Brick tests: settings validation (no context, an unpinned image, a pinned image followed by a
-   newline, a dedicated kernel without a RuntimeClass) and the manifests (labels, RuntimeClass and
+1. Brick tests, 7 tests and 24 assertions: settings validation (no context, an unpinned image, a
+   pinned image followed by a newline, an image naming no registry, registries with a dot, a port or
+   `localhost`, a dedicated kernel without a RuntimeClass) and the manifests (labels, RuntimeClass and
    node selector, no token, emptyDir only, non-root, every mount a declared volume, the node-default
    runtime omitting the RuntimeClass).
-2. `kubectl_boundary_test` in the agent-environments project runs the boundary against real processes
-   standing in for kubectl: the argument vector with and without a kubeconfig, stdin, a binary that
-   cannot start, and a call past its deadline. No stand-in process is left running after the timeout.
-3. A mutation check: with the image pattern ending in `$`, the newline case fails.
+2. `kubectl_boundary_test` in the agent-environments project, 7 tests and 15 assertions, runs the
+   boundary against real processes standing in for kubectl: the argument vector with and without a
+   kubeconfig, stdin, a binary that cannot start, a call past its deadline (its process gone after),
+   a stand-in that ignores SIGTERM (killed at its deadline), `yes` past a 4 KiB limit
+   (`output-limit-exceeded`), and an interrupted caller (process stopped, interrupt kept). No
+   stand-in process is left running.
+3. Mutation checks, each failing the tests named: the image pattern ending in `$` (newline case); the
+   old image pattern (registry case); overflow not stopping the call (limit test); the interrupt not
+   set again (interrupt test). Drains awaited without a deadline fail nothing on JDK 21, for the
+   reason in Motivation item 4.
 4. `poly check`, clj-kondo and stratum-lint are clean; pre-commit passed on every commit.
 
 No CI job runs a cluster, and nothing here is a real EKS or sandboxed-runtime observation.
@@ -77,10 +109,12 @@ Nothing deploys. The component is opt-in; no default project depends on it.
 
 ## Related Issues/PRs
 
-Issue #2507; parent tracker issue #2439. Rebuilds part of PR #2457, which this series supersedes.
+Issue #2507; parent tracker issue #2439. Depends on PR #2588. Rebuilds part of PR #2457, which this
+series supersedes.
 
 ## Checklist
 
 - [x] Settings, manifests and the kubectl boundary, with tests
 - [x] Gate 1 and gate 2 reviews before the first push
+- [x] Copilot round 1: five findings fixed
 - [ ] CI green, Copilot threads resolved, squash-merged
