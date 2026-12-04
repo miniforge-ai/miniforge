@@ -43,10 +43,13 @@ promised crash-safe report files once the command-line entry point existed.
    root `deps.edn` include the component.
 4. `qualification/writer`: both bodies are written to synced, hidden temp
    files in the gate directory, then hard-linked into place, JSON first and
-   then EDN. A link replaces nothing. When the EDN cannot be linked, the JSON
-   this call linked is removed; temp files are always removed. A crash can
-   leave a temp file or a JSON without its EDN, never a partial report or an
-   EDN without its JSON. A file system without hard links fails the write.
+   then EDN, with the directory and its ancestors synced after each link
+   (`file-durability/sync-ancestry!`), so a power loss cannot keep the EDN's
+   name and lose the JSON's. A link replaces nothing. On any failure,
+   including a sync's anomaly (returned as the write failure), the files this
+   call linked are removed; temp files always are. A crash can leave a temp
+   file or a JSON without its EDN, never a partial report or an EDN without
+   its JSON. A file system without hard links fails the write.
 
 ## Testing Plan
 
@@ -57,11 +60,12 @@ promised crash-safe report files once the command-line entry point existed.
    right type; an unknown gate exits 2 without launching.
 2. Writer tests: a temp write that fails leaves no file; publishing onto an
    existing file throws and keeps it; an existing JSON or EDN fails the run,
-   keeps the existing file, and leaves nothing else; a successful write
-   leaves exactly the two report files.
+   keeps the existing file, and leaves nothing else; a directory sync that
+   fails after either link returns its anomaly and leaves no report file; a
+   successful write leaves exactly the two report files.
 3. Mutation checks: removing the environment stripping, the one-argument
-   check, the JSON rollback, the temp-file deletion or the failed-write
-   cleanup each fails a test.
+   check, the JSON rollback, the temp-file deletion, the failed-write
+   cleanup or the directory sync each fails a test.
 4. By hand: `bb qualify` with no argument, an unknown gate and two arguments
    prints the usage or unknown-gate message and exits 2; a probe registry
    entry launches a JVM, and its exit code 1 comes back.

@@ -20,6 +20,7 @@
    round-trips a report as EDN and JSON."
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.qualification.build :as build]
             [ai.miniforge.qualification.writer :as writer]
             [cheshire.core :as json]
@@ -150,8 +151,16 @@
       (is (thrown? Exception (#'writer/write-temp! dir nil)))
       (is (empty? (.list (io/file dir))))
       (spit target "old")
-      (is (thrown? Exception (#'writer/publish! (#'writer/write-temp! dir "new") target)))
+      (is (thrown? Exception (#'writer/link! (#'writer/write-temp! dir "new") target dir (volatile! []))))
       (is (= "old" (slurp target))))))
+
+(deftest ^{:stratum 1} test-failed-directory-sync-leaves-no-report
+  (testing "given a directory sync failing after the JSON link or after the EDN link → its anomaly, no report file left"
+    (doseq [failing-call [1 2]]
+      (let [dir (temp-dir) calls (atom 0)]
+        (with-redefs [durability/sync-ancestry! (fn [d] (if (= failing-call (swap! calls inc)) (anomaly/anomaly :fault "sync failed" {}) d))]
+          (is (= "sync failed" (:anomaly/message (writer/write-report! dir report)))))
+        (is (empty? (.list (.getParentFile (io/file (:edn (writer/report-paths dir report)))))))))))
 
 (deftest ^{:stratum 1} test-written-report-round-trips
   (testing "given a report → the EDN reads back equal, the JSON keeps namespaced names, no temp file stays"

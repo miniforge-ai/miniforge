@@ -18,10 +18,11 @@
 (ns ai.miniforge.qualification.writer
   "Write a report as EDN and JSON under an output directory, one directory
    per gate and one file pair per run. Each file is written in full to a
-   temp file beside it, then hard-linked into place, so a crash never
-   leaves a partial report under a report's name."
+   synced temp file beside it, then hard-linked into place and the directory
+   synced, so a crash never leaves a partial report under a report's name."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.qualification.messages :as msg]
    [ai.miniforge.qualification.vocabulary :as vocab]
    [cheshire.core :as json]
@@ -105,12 +106,16 @@
          p
          (finally (when-not @wrote? (Files/deleteIfExists p))))))
 
-(defn- ^{:stratum 0} publish!
-  "Hard-link `tmp` at `target`. java.nio throws, replacing nothing, when
-   anything (a symlink too) is at `target`, or when the file system has no
-   hard links."
-  [tmp target]
-  (Files/createLink (.toPath (io/file target)) tmp))
+(defn- ^{:stratum 0} link!
+  "Hard-link `tmp` at `target`, record `target` in `linked`, then sync `dir`
+   and its ancestors; returns nil, or the anomaly the sync returned.
+   java.nio throws, replacing nothing, when anything (a symlink too) is at
+   `target`, or when the file system has no hard links."
+  [tmp target dir linked]
+  (Files/createLink (.toPath (io/file target)) tmp)
+  (vswap! linked conj target)
+  (let [synced (durability/sync-ancestry! (io/file dir))]
+    (when (anomaly/anomaly? synced) synced)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -127,20 +132,20 @@
 
 (defn- ^{:stratum 1} publish-pair!
   "Write both bodies to temp files in `dir`, then link the JSON and then the
-   EDN into place. A crash can leave temp files, or a JSON without its EDN,
-   but never a partial report or an EDN without its JSON. When the EDN
-   cannot be linked, the JSON this call linked is removed. Temp files are
-   always removed."
+   EDN into place, syncing `dir` after each link. Returns nil, or the anomaly
+   a sync returned. On any failure the files this call linked are removed;
+   temp files always are. A crash can leave a temp file or a JSON without
+   its EDN, never a partial report or an EDN without its JSON."
   [dir [json json-body] [edn edn-body]]
   (let [json-tmp (write-temp! dir json-body)]
     (try
       (let [edn-tmp (write-temp! dir edn-body)
-            done?   (volatile! false)]
-        (try (publish! json-tmp json)
-             (try (publish! edn-tmp edn)
-                  (vreset! done? true)
-                  (finally (when-not @done? (Files/deleteIfExists (.toPath (io/file json))))))
-             (finally (Files/deleteIfExists edn-tmp))))
+            linked  (volatile! [])
+            result  (volatile! ::failed)]
+        (try (vreset! result (or (link! json-tmp json dir linked) (link! edn-tmp edn dir linked)))
+             (finally
+               (when (some? @result) (run! #(Files/deleteIfExists (.toPath (io/file %))) @linked))
+               (Files/deleteIfExists edn-tmp))))
       (finally (Files/deleteIfExists json-tmp)))))
 
 (defn ^{:stratum 1} report-paths
@@ -158,9 +163,9 @@
    an `:invalid-input` anomaly, writing nothing, when a path leaves `out-dir`
    (as written or through a symlink), when JSON would merge two keys or the
    report holds a Java collection the key check cannot see into, or when
-   the EDN would not read back as `report`. java.nio's own exceptions (a file
-   exists, a write fails, no hard links) reach the caller, leaving no new
-   report file."
+   the EDN would not read back as `report`; returns the anomaly a directory
+   sync returned. java.nio's own exceptions (a file exists, a write fails, no
+   hard links) reach the caller. Either way no new report file is left."
   [out-dir report]
   (let [{:keys [edn json] :as paths} (report-paths out-dir report)
         edn-body  (edn-text report)
@@ -173,7 +178,7 @@
         (do (io/make-parents edn)
             (if-not (and (real-inside? out-dir edn) (real-inside? out-dir json))
               (refusal :write/directory-resolves-outside out-dir paths)
-              (do (publish-pair! (.getParent (io/file edn)) [json json-body] [edn edn-body])
+              (or (publish-pair! (.getParent (io/file edn)) [json json-body] [edn edn-body])
                   paths))))))
 
 (comment
