@@ -11,4 +11,7 @@
 (deftest ^{:stratum 0 :integration true} test-hot-sibling-publication-and-lock-handoff-stay-on-retained-cwd
   (support/with-root fixture/verify!))
 
+(deftest ^{:stratum 0 :integration true} test-prelaunch-replacement-is-refused-before-proof-execution
+  (support/with-root fixture/verify-prelaunch!))
+
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.retained-peer-integration-test))
