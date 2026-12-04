@@ -51,6 +51,24 @@ The updated native packet passed 78 tests/338 assertions in all four contexts.
 Removing only the expected-identity comparison produced two intended failures and zero errors in each.
 All three changed namespace examples also executed in all four contexts.
 
+After composing main, CI exposed an unrelated OCI output-test assumption.
+The JVM may close inherited pipes when their parent exits, while Babashka may retain them.
+Move that slow filesystem/process case to project integration coverage.
+Require bounded native return and the exact completed result or a timeout that discards output.
+A separate deterministic stalled-capture case always requires timeout and discarded output.
+Both JVM products pass the remaining 72 OCI unit tests/247 assertions.
+All three new integration tests pass in all four runtime contexts.
+Omitting the capture wait produces six intended failures and zero errors in each context.
+Both changed integration namespace examples also execute in each context.
+No production OCI or storage behavior changes in this gate repair.
+
+The next automatic review identified dropped trailing empty classpath entries.
+Preserve each empty entry as the original cwd before the native process changes directories.
+Peer fixtures now use that same normalization instead of duplicating it.
+The combined native packet passes 85 tests/374 assertions in every runtime context.
+Dropping trailing entries again causes three intended failures and zero errors in each context.
+Both JVM products also load an actual cwd-only resource after relocating the subprocess cwd.
+
 ## Deployment plan
 
 Only local disposable proof processes and scratch files change.

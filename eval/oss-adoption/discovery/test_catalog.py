@@ -12,6 +12,8 @@ from unittest.mock import patch
 import catalog as app
 from registry import merge_catalog
 from portal import render
+from portal import implementation_history
+from portal import _needs_review
 
 
 def sample() -> dict:
@@ -25,6 +27,18 @@ def sample() -> dict:
 
 
 class CatalogTest(unittest.TestCase):
+    def test_projection_before_first_discovery_publishes_an_honest_empty_catalog(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            with patch.object(app, "Model") as model, patch.object(app, "shortlist") as intake:
+                app.refresh(state, "fixture/model", "project", "", "", "")
+                model.assert_not_called()
+                intake.assert_not_called()
+            self.assertEqual({}, app.read(state / "site/receipt.json", None))
+            self.assertEqual([], app.read(state / "site/catalog.json", {})["cards"])
+            for name in ("index.html", "SUMMARY.md"):
+                self.assertIn("No completed discovery run yet", (state / "site" / name).read_text())
+
     def test_invalid_registry_state_is_rejected_before_crawling_or_model_calls(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
@@ -91,7 +105,7 @@ class CatalogTest(unittest.TestCase):
                             "next-intake.json": {"round": 8, "visits": {}}, "intake.json": {"query": "example"}}
                 for name, value in fixtures.items():
                     app.write_json(batch / name, value)
-            def assess(cache, output, cards, client):
+            def assess(cache, output, cards, client, implementations=None):
                 return {"commit": "b" * 40, "assessments": [{"id": cards[0]["id"], "source_commit": "b" * 40,
                         "disposition": "defer", "priority": 0}]}
             def fail_render(output, *args):
@@ -114,6 +128,62 @@ class CatalogTest(unittest.TestCase):
                 app.refresh(state, "fixture/model", "decide", key, "reopen", "test complete")
                 self.assertEqual({}, app.read(site / "products/miniforge/decisions.json", {}))
                 model.assert_not_called()
+
+    def test_outcome_projection_uses_no_model_and_keeps_generic_facts_unchanged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory)
+            catalog = merge_catalog({}, {"cards": [sample()]}, "first")
+            key = catalog["cards"][0]["key"]
+            packet = {"commit": "a" * 40, "assessments": []}
+            receipt = {"completed_at": "before", "run_url": "https://github.com/miniforge-ai/miniforge/actions"}
+            (state / "site/products/miniforge").mkdir(parents=True)
+            (state / "products/miniforge").mkdir(parents=True)
+            history = {"schema_version": 1, "attempts": [{"id": "attempt", "card_key": key,
+                       "status": "adopted", "experiment_passed": True,
+                       "pr_url": "https://github.com/miniforge-ai/miniforge/pull/42", "runtime_handle": "private"}]}
+            app.write_json(state / "site/catalog.json", catalog)
+            app.write_json(state / "site/receipt.json", receipt)
+            app.write_json(state / "site/products/miniforge/assessment.json", packet)
+            app.write_json(state / "products/miniforge/implementations.json", history)
+            with patch.object(app, "Model") as model:
+                app.refresh(state, "fixture/model", "project", "", "", "")
+                model.assert_not_called()
+            self.assertEqual(catalog, app.read(state / "site/catalog.json", {}))
+            published = app.read(state / "site/products/miniforge/implementations.json", {})
+            self.assertNotIn("runtime_handle", published["attempts"][0])
+            self.assertIn("Frozen regression comparison passed", (state / "site/index.html").read_text())
+            self.assertIn("/pull/42", (state / "site/index.html").read_text())
+            self.assertEqual(history, app.read(state / "products/miniforge/implementations.json", {}))
+
+    def test_completed_implementations_leave_the_attention_queue_until_source_changes(self):
+        card = dict(sample(), key="idea")
+        for status in ("running", "pr_open", "adopted", "tabled", "failed"):
+            attempts = {"idea": {"status": status, "source_commit": card["commit"]}}
+            self.assertFalse(_needs_review(card, attempts))
+        self.assertTrue(_needs_review(card, {}))
+        self.assertTrue(_needs_review(card, {"idea": {"status": "tabled", "source_commit": "b" * 40}}))
+        self.assertFalse(_needs_review(card, {"idea": {"status": "adopted", "source_commit": "b" * 40}}))
+
+    def test_new_source_revision_returns_to_the_visible_review_filter(self):
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = merge_catalog({}, {"cards": [sample()]}, "first")
+            card = catalog["cards"][0]
+            packet = {"assessments": [{"id": card["id"], "priority": 1, "disposition": "review",
+                      "category": "gap", "mode": "adapt_idea", "effort": "small", "benefit": "useful",
+                      "rationale": "changed source", "experiment": "compare", "uncertainties": "", "evidence": []}]}
+            history = {"schema_version": 1, "attempts": [{"card_key": card["key"], "status": "tabled",
+                       "source_commit": "b" * 40}]}
+            render(Path(directory), catalog, packet, {"completed_at": "now", "run_url": ""}, {}, history)
+            html = (Path(directory) / "index.html").read_text()
+            self.assertIn('<article data-status="review"', html)
+            self.assertIn("up to 1 direct-review candidates", html)
+
+    def test_implementation_text_is_escaped_and_links_are_restricted(self):
+        history = {"schema_version": 1, "attempts": [{"card_key": "idea", "status": "tabled",
+                   "reason": "<script>attack</script>", "run_url": "javascript:attack()"}]}
+        rendered = implementation_history(history, "idea")
+        self.assertIn("&lt;script&gt;", rendered)
+        self.assertNotIn("javascript:", rendered)
 
     def test_promotion_rolls_back_and_recovers_an_interrupted_directory_swap(self):
         with tempfile.TemporaryDirectory() as directory:

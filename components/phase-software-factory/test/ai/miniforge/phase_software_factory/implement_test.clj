@@ -26,6 +26,7 @@
    [ai.miniforge.phase-software-factory.implement :as implement]
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase-software-factory.implement-result :as implement-result]
+   [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.agent.interface :as agent]
@@ -37,6 +38,11 @@
 
 (def ^{:stratum 0} phase-test-config-resource
   "config/phase/test-support-namespaces.edn")
+
+(def ^{:stratum 0} submit-mention
+  "The word `submit` in any case, as text naming the removed submit tool
+   spells it; `submission` does not match."
+  #"(?i)\bsubmit\b")
 
 ;------------------------------------------------------------------------------ Test Fixtures
 (def ^{:stratum 0} mock-plan-result
@@ -275,6 +281,11 @@
    :execution/metrics {:tokens 0 :duration-ms 0}
    :execution/phase-results {:plan {:result {:status :success
                                             :output mock-plan-result}}}})
+
+(deftest ^{:stratum 1} retry-instruction-names-no-submit-tool-test
+  (testing "given a retry → the instruction asks for files, not a submit call"
+    (is (nil? (re-find submit-mention
+                       (messages/t :implement/retry-instruction))))))
 
 (deftest ^{:stratum 1} rate-limit-classifier-detects-classic-keywords-test
   (testing "classic patterns from the narrow regex still match"
