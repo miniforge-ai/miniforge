@@ -27,9 +27,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} enqueue! [request-path candidate record]
+(defn ^{:stratum 0} enqueue! [request-path output-path candidate record]
   (state/atomic-json! request-path {:schema_version 1 :candidate candidate :record record})
-  (when-let [path (System/getenv "GITHUB_OUTPUT")] (spit path "worker_required=true\n" :append true))
+  (when output-path (spit output-path "worker_required=true\n" :append true))
   record)
 
 (defn ^{:stratum 0} export! [record output directory prepared]

@@ -43,6 +43,18 @@
   {:success? true :artifacts [{:artifact/content {:pr-number 42 :pr-url "https://github.com/miniforge-ai/miniforge/pull/42"
                                                 :branch (:branch prepared) :commit-sha (:commit-sha prepared)}}]})
 
+(deftest ^{:stratum 0} queued-request-and-workflow-output-have-the-real-transport-shapes
+  (let [root (str (fs/create-temp-dir {:prefix "catalog-handoff-"}))
+        request (str (fs/path root "request.json"))
+        output (str (fs/path root "output"))
+        record (f/record :status "running")
+        candidate {:card (f/card) :assessment (f/assessment)}]
+    (try
+      (is (= record (worker/enqueue! request output candidate record)))
+      (is (= {:schema_version 1 :record record :candidate candidate} (state/json-file request nil)))
+      (is (= "worker_required=true\n" (slurp output)))
+      (finally (fs/delete-tree root)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} bundle-fixture! []
@@ -61,17 +73,21 @@
     (let [prepared (assoc prepared :branch (:branch record) :base-branch "main"
                            :commit-sha (state/execute! root "git" "rev-parse" "HEAD")
                            :code-artifacts [{:code/files [{:path "components/example/src/example/core.clj"}]}])
-          result (assoc (worker/export! record output root prepared) :schema_version 1 :id (:id record))]
-      {:root root :receiving receiving :output output :record record :result result})))
+          result (assoc (worker/export! record output root prepared) :schema_version 1 :id (:id record))
+          path (fs/path output "result.json")
+          _ (state/atomic-json! path result)
+          wire (state/json-file path nil)]
+      {:root root :receiving receiving :output output :record record :result wire :wire-equal? (= result wire)})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} privileged-publisher-imports-only-a-bound-commit-and-never-runs-candidate-code
-  (let [{:keys [root receiving output record result]} (bundle-fixture!)
+  (let [{:keys [root receiving output record result wire-equal?]} (bundle-fixture!)
         seen (atom nil)
         poisoned (update result :prepared assoc :executor {:host true} :worktree-path "/wrong"
                          :github-token "fixture-not-a-token" :context {:untrusted true})]
     (try
+      (is wire-equal?)
       (with-redefs [state/verify-source! (fn [& _] nil)
                     publication/restore-publication-worktree! restore!
                     publication/commit-reviewed-tree! refuse-execution!

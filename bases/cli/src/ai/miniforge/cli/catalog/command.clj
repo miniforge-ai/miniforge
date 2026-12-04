@@ -76,7 +76,7 @@
     {:now runtime/now
      :plan (partial plan! source run-url)
      :checkpoint (partial checkpoint! root config)
-     :execute (partial worker/enqueue! request-path)
+     :execute (partial worker/enqueue! request-path (System/getenv "GITHUB_OUTPUT"))
      :published (partial published! root source config)
      :find-pr (partial find-pr! source config)
      :recover (partial runtime/recover! root source config)
