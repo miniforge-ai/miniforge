@@ -233,6 +233,11 @@
         (spit config-file "[1,2]")
         (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
         (is (= "{not json" (slurp backup-file))))
+      (testing "content trailing a complete JSON object is not silently dropped"
+        (.delete backup-file)
+        (spit config-file "{} {\"important\":\"keep\"}")
+        (cli-config/write-cursor-mcp-config! (str tmp) server-cmd)
+        (is (= "{} {\"important\":\"keep\"}" (slurp backup-file))))
       (testing "a blank mcp.json holds nothing to keep and is not backed up"
         (.delete backup-file)
         (spit config-file " \n")

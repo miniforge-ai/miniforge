@@ -81,11 +81,16 @@
    or another JSON type)."
   [^java.io.File config-file]
   (let [text   (slurp config-file)
-        parsed (try (json/parse-string text)
-                    (catch Exception _ nil))]
+        ;; `parse-string` stops after the first value and ignores what follows,
+        ;; so a file like `{} {"keep": 1}` would read as `{}`. `parsed-seq`
+        ;; yields every top-level value; exactly one object is the only
+        ;; content safe to merge into.
+        values (try+
+                (doall (json/parsed-seq (java.io.StringReader. text)))
+                (catch Exception _ nil))]
     (cond
-      (str/blank? text) {}
-      (map? parsed)     parsed)))
+      (str/blank? text)                         {}
+      (and (= 1 (count values)) (map? (first values))) (first values))))
 
 (defn- ^{:stratum 0} mcp-tool->cursor-permission
   "Translate one agent-agnostic `mcp-tools` entry into a Cursor permission
