@@ -85,9 +85,18 @@
         baseline (receipt record "baseline" 1)
         candidate (receipt record "candidate" 0)]
     (is (evidence/improved? record baseline candidate))
+    (is (= "experiment_incomparable" (evidence/failure-reason record nil candidate)))
+    (is (= "baseline_already_satisfied" (evidence/failure-reason record (assoc-in baseline [:counts :fail] 0) candidate)))
     (doseq [[before after] [[(assoc-in baseline [:counts :error] 1) candidate]
                            [(assoc-in baseline [:counts :fail] 0) candidate]
                            [baseline (assoc candidate :head_commit f/merged-sha)]
                            [baseline (assoc candidate :test_digest (apply str (repeat 64 "b")))]
                            [baseline (assoc-in candidate [:counts :test] 0)]]]
       (is (not (evidence/improved? record before after))))))
+
+(deftest ^{:stratum 1} test-already-satisfied-is-a-table-outcome-without-an-adoption-claim
+  (let [context {:execution/status :completed
+                 :execution/phase-results {:release {:result {:status :success :output {:skipped true}}}}}
+        outcome (factory/outcome (f/record) context nil (now))]
+    (is (= "tabled" (:status outcome)))
+    (is (= "factory_reported_already_satisfied" (:reason outcome)))))

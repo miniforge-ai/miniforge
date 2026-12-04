@@ -59,7 +59,7 @@
       (if passed
         (runtime/advance! root source ledger config verified (github/read-pr source config verified))
         (runtime/terminal! root source config ledger verified (github/read-pr source config verified)
-                           "experiment_not_demonstrated")))))
+                           (evidence/failure-reason record baseline candidate))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

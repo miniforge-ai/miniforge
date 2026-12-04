@@ -28,14 +28,26 @@
        (= (:observed_commit receipt) (if (= variant "baseline") (:baseline_commit record) (:head_commit record)))
        (string? (:test_digest receipt)) (re-matches #"[a-f0-9]{64}" (:test_digest receipt))
        (pos-int? (get-in receipt [:counts :test]))
+       (nat-int? (get-in receipt [:counts :fail]))
        (zero? (get-in receipt [:counts :error] -1))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} improved? [record baseline candidate]
+(defn ^{:stratum 1} comparable? [record baseline candidate]
   (and (bound-receipt? record baseline "baseline") (bound-receipt? record candidate "candidate")
        (= (:test_digest baseline) (:test_digest candidate))
-       (= (get-in baseline [:counts :test]) (get-in candidate [:counts :test]))
+       (= (get-in baseline [:counts :test]) (get-in candidate [:counts :test]))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} failure-reason [record baseline candidate]
+  (cond
+    (not (comparable? record baseline candidate)) "experiment_incomparable"
+    (zero? (get-in baseline [:counts :fail])) "baseline_already_satisfied"
+    :else "experiment_failed"))
+
+(defn ^{:stratum 2} improved? [record baseline candidate]
+  (and (comparable? record baseline candidate)
        (= 1 (:exit baseline))
        (pos-int? (get-in baseline [:counts :fail]))
        (zero? (get-in candidate [:counts :fail] -1))

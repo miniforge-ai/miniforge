@@ -43,6 +43,10 @@
       (assoc record :status "pr_open" :pr_number (:pr-number pr) :pr_url (:pr-url pr)
              :branch (:branch pr) :head_commit (:commit-sha pr) :factory_review_passed true :updated_at now)
 
+      (and (phase/succeeded-or-done? context)
+           (get-in context [:execution/phase-results :release :result :output :skipped]))
+      (assoc record :status "tabled" :reason "factory_reported_already_satisfied" :updated_at now)
+
       :else (assoc record :status "failed" :reason "factory_failed" :updated_at now))))
 
 (defn ^{:stratum 0} allowed-path? [config path]
