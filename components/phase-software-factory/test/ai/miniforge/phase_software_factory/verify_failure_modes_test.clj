@@ -127,6 +127,14 @@
        "FAIL in (cut-off-test) (cut_test.clj:7)\n"
        "expected: 1\n  actual: 2\n"))
 
+(def ^{:stratum 0} ^:private cut-after-many-blocks
+  "A run stopped after one more FAIL block than verify keeps, then an ERROR
+   block, before that namespace's summary line."
+  (str "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors.\n\n"
+       (str/join (repeat (inc output-config/max-failure-blocks)
+                         "FAIL in (many-test) (many_test.clj:3)\nexpected: 1\n  actual: 2\n\n"))
+       "ERROR in (boom-test) (many_test.clj:9)\njava.lang.Exception: boom\n"))
+
 (def ^{:stratum 0} ^:private sigkill
   "SIGKILL's signal number, the one the kernel's out-of-memory killer sends."
   9)
@@ -397,7 +405,12 @@
       (is (not (:uncounted-error? r)))
       (is (= 1 (:fail-count r)))
       (is (= 0 (:error-count r)))
-      (is (= ["cut-off-test"] (map :test (:failures r)))))))
+      (is (= ["cut-off-test"] (map :test (:failures r))))))
+  (testing "given more failure blocks than verify keeps → every header counts"
+    (let [r (verify/parse-test-output cut-after-many-blocks oom-killed-exit)]
+      (is (= (inc output-config/max-failure-blocks) (:fail-count r)))
+      (is (= 1 (:error-count r)))
+      (is (= output-config/max-failure-blocks (count (:failures r)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

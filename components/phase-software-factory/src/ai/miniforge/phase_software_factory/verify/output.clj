@@ -23,13 +23,15 @@
   [fail-count error-count exit-code]
   (and (zero? fail-count) (zero? error-count) (not (zero? exit-code))))
 
-(defn- ^{:stratum 0} block-counts
-  "[failures errors] counted from failure blocks. A run stopped after a
-   namespace's FAIL or ERROR block, before its summary line, leaves the
-   summed counts clean; its blocks still name the tests that failed."
-  [blocks]
-  (let [kinds (frequencies (map :kind blocks))]
-    [(get kinds :fail 0) (get kinds :error 0)]))
+(defn- ^{:stratum 0} header-counts
+  "[failures errors] counted from every FAIL / ERROR header in `output`,
+   past the cap on kept blocks. A run stopped after a namespace's failure
+   block, before its summary line, leaves the summed counts clean; its
+   headers still show the tests that failed."
+  [output]
+  (let [tags (frequencies (keep #(second (re-find config/failure-header-pattern %))
+                                (str/split-lines (str output))))]
+    [(get tags "FAIL" 0) (get tags "ERROR" 0)]))
 
 (defn- ^{:stratum 0} uncounted-exit-result
   "`parsed` with one error that stands for the non-zero exit, so a failed run
@@ -107,7 +109,7 @@
         clean? (and (zero? summed-failures) (zero? summed-errors))
         passed? (and clean? (zero? exit-code))
         blocks (if passed? [] (failure-blocks output))
-        [failures errors] (if clean? (block-counts blocks) [summed-failures summed-errors])
+        [failures errors] (if clean? (header-counts output) [summed-failures summed-errors])
         tests (sum-groups config/ran-tests-pattern 1 output)
         assertions (sum-groups config/ran-tests-pattern 2 output)]
     (cond-> (assoc (result/summary passed? tests assertions failures errors output) :failures blocks)
