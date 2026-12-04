@@ -38,8 +38,10 @@
   3)
 
 (def ^{:stratum 0} write-script
-  "Write stdin to $1, creating its parent directory."
-  "mkdir -p \"$(dirname \"$1\")\" && cat > \"$1\"")
+  "Write stdin to $1, creating its parent directory. The parent is cut from
+   $1 by parameter expansion: command substitution would drop a trailing
+   newline from its name and create a different directory."
+  "d=${1%/*}; mkdir -p \"${d:-/}\" && cat > \"$1\"")
 
 (defn- ^{:stratum 0} step [name outcome] {:step/name name :step/outcome outcome})
 
