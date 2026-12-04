@@ -51,6 +51,9 @@
 (deftest ^{:stratum 0} test-protected-paths-cannot-be-published
   (let [config (state/configuration)]
     (is (factory/allowed-path? config "components/example/src/ai/miniforge/example/core.clj"))
+    (is (= :missing-committed-pr-document (factory/publication-refusal config [["M" "components/example/core.clj"]])))
+    (is (= :missing-committed-pr-document (factory/publication-refusal config [["D" "docs/pull-requests/old.md"]])))
+    (is (nil? (factory/publication-refusal config [["A" "docs/pull-requests/change.md"]])))
     (doseq [path [".github/workflows/ci.yml" "deps.edn" "standards/miniforge/agents.md"
                   "components/example/deps.edn" "bases/cli/src/ai/miniforge/cli/catalog/state.clj"
                   "components/example/.credentials.edn" "components/llm/resources/llm/client-defaults.edn"

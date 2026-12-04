@@ -25,7 +25,7 @@
 
 (defn ^{:stratum 0} fixture! [mutate?]
   (let [root (str (fs/create-temp-dir {:prefix "catalog-hook-fixture-"}))
-        hook (str (fs/path root ".git/hooks/pre-commit"))]
+        hook (str (fs/path root ".githooks/pre-commit"))]
     (state/execute! root "git" "init" "-b" "main")
     (doseq [[key value] {"user.name" "Fixture" "user.email" "fixture@miniforge.ai" "commit.gpgsign" "false"}]
       (state/execute! root "git" "config" key value))
@@ -36,6 +36,8 @@
       (spit (str (fs/path root "feature.txt")) "candidate")
       (state/execute! root "git" "add" ".")
       (state/execute! root "git" "commit" "-m" "Checkpoint")
+      (fs/create-dirs (fs/parent hook))
+      (state/execute! root "git" "config" "core.hooksPath" "/dev/null")
       (spit hook (str "#!/usr/bin/env bb\n(spit \"hook-ran\" \"yes\")\n"
                       (when mutate? "(spit \"feature.txt\" \"unreviewed\") (require '[babashka.process :as p]) (p/shell \"git\" \"add\" \"feature.txt\")\n")))
       (.setExecutable (java.io.File. hook) true)

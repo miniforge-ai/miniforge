@@ -300,7 +300,7 @@
       event-stream (assoc :event-stream event-stream)
       control-state (assoc :control-state control-state)
       skip-lifecycle-events (assoc :skip-lifecycle-events true)
-      execution-opts (assoc :execution/opts execution-opts)
+      execution-opts (merge execution-opts)
       source-root (assoc :source-root source-root)
       git-info (merge git-info)
       ;; Resolved once, here, at the run boundary. `create-context`

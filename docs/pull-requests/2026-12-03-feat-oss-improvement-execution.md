@@ -20,12 +20,15 @@ Depends on #2579. Checkpoint an attempt before calling the factory, preserve its
 produced pull request. Reuse OpenCode with OpenRouter, existing review repair, and governed merge machinery. Pin
 execution to the claimed baseline. Publish one normally hooked commit whose tree matches the reviewed tree, without a
 post-push amend. Preserve a head-bound adoption receipt before merging and retry review requests within a bounded
-policy.
+policy. Forward prepare-only options to the actual pipeline and disable child workflows for this bounded lane. Pin the
+publication hook path so task-local Git configuration cannot disable repository checks. Require a surviving PR document
+in the actual committed diff.
 
 ## Testing Plan
 
 Verify cold state, checkpoint ordering, resumed PR ownership, review and CI gates, and failure retention. Run a real
-hosted implementation and experiment.
+hosted implementation and experiment. Fifty-four targeted tests with 187 assertions pass, including real Git hooks,
+hook configuration override, pipeline option forwarding, immutable publication, and adoption receipts.
 
 ## Deployment Plan
 

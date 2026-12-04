@@ -69,7 +69,7 @@
 (defn ^{:stratum 0} commit-reviewed-tree! [directory baseline prepared]
   (let [tree (state/execute! directory "git" "rev-parse" (str (:commit-sha prepared) "^{tree}"))]
     (state/execute! directory "git" "reset" "--soft" baseline)
-    (state/execute! directory "git" "commit" "-m" (get-in prepared [:release-meta :release/commit-message]))
+    (state/execute! directory "git" "-c" "core.hooksPath=.githooks" "commit" "-m" (get-in prepared [:release-meta :release/commit-message]))
     (when (= tree (state/execute! directory "git" "rev-parse" "HEAD^{tree}"))
       (assoc prepared :commit-sha (state/execute! directory "git" "rev-parse" "HEAD")))))
 
@@ -79,22 +79,13 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} publish! [config record context source]
-  (when-let [prepared (get-in context [:execution/phase-results :release :result :output :release/prepared])]
-    (when (reviewed? context)
-      (let [directory (str (fs/create-temp-dir {:prefix "catalog-release-"}))
-            publish-context {:worktree-path directory :create-pr? true :base-branch (:base_branch record)
-                             :provenance {:workflow (:id record) :origin (:id record)}}]
-        (try
-          (restore-publication-worktree! source prepared directory)
-          (let [paths (str/split-lines (state/execute! directory "git" "diff" "--no-renames" "--name-only"
-                                                       (:baseline_commit record) (:commit-sha prepared)))]
-            (if (and (seq paths) (every? (partial allowed-path? config) paths))
-              (if-let [committed (commit-reviewed-tree! directory (:baseline_commit record) prepared)]
-                (release/publish-committed-release committed publish-context)
-                {:success? false :errors [{:type :reviewed-tree-changed}]})
-              {:success? false :errors [{:type :protected-publication-path}]}))
-          (finally (cleanup-publication! source directory)))))))
+(defn ^{:stratum 1} publication-refusal [config changes]
+  (let [paths (map second changes)
+        document? (some #(and (not= "D" (first %)) (str/starts-with? (second %) "docs/pull-requests/")
+                              (str/ends-with? (second %) ".md")) changes)]
+    (cond
+      (not (every? (partial allowed-path? config) paths)) :protected-publication-path
+      (not document?) :missing-committed-pr-document)))
 
 (defn ^{:stratum 1} planned-attempt [config candidate baseline run-url now]
   (let [id (str (UUID/randomUUID))
@@ -109,5 +100,26 @@
         spec (assoc (spec-parser/normalize-spec raw) :spec/source-dir source-root :spec/path spec-path)
         id (UUID/fromString (:id record))]
     (runner/run-workflow-from-spec! spec {:backend :opencode :session-id id :quiet false
-                                        :execution-opts {:create-pr? false}
+                                        :execution-opts {:create-pr? false :disable-dag-execution true
+                                                         :release/base-branch (:base_branch record)}
                                         :execution-mode :local})))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} publish! [config record context source]
+  (when-let [prepared (get-in context [:execution/phase-results :release :result :output :release/prepared])]
+    (when (reviewed? context)
+      (let [directory (str (fs/create-temp-dir {:prefix "catalog-release-"}))
+            publish-context {:worktree-path directory :create-pr? true :base-branch (:base_branch record)
+                             :provenance {:workflow (:id record) :origin (:id record)}}]
+        (try
+          (restore-publication-worktree! source prepared directory)
+          (let [diff (state/execute! directory "git" "diff" "--no-renames" "--name-status"
+                                      (:baseline_commit record) (:commit-sha prepared))
+                changes (map #(str/split % #"\t" 2) (str/split-lines diff))]
+            (if-let [reason (publication-refusal config changes)]
+              {:success? false :errors [{:type reason}]}
+              (if-let [committed (commit-reviewed-tree! directory (:baseline_commit record) prepared)]
+                (release/publish-committed-release committed publish-context)
+                {:success? false :errors [{:type :reviewed-tree-changed}]})))
+          (finally (cleanup-publication! source directory)))))))

@@ -16,27 +16,18 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.release-executor.publication
-  "Publish a frozen, already documented release without a post-push amend."
-  (:require [clojure.string :as str]
-            [ai.miniforge.release-executor.core :as core]))
+  "Publish a frozen prepared commit without a post-push amend."
+  (:require [ai.miniforge.release-executor.core :as core]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} documented? [prepared]
-  (some #(str/starts-with? % "docs/pull-requests/")
-        (keep :path (mapcat :code/files (:code-artifacts prepared)))))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} publish-committed-release [prepared context]
-  (if-not (documented? prepared)
-    {:success? false :errors [{:type :missing-committed-pr-document}]}
-    (-> (merge (core/release-state {} context {}) prepared)
-        core/step-validate-inputs
-        core/step-verify-prepared
-        core/step-push
-        core/step-create-pr
-        core/step-update-pr-body
-        core/step-build-artifact
-        core/step-save-artifact
-        core/pipeline->result)))
+(defn ^{:stratum 0} publish-committed-release [prepared context]
+  (-> (merge (core/release-state {} context {}) prepared)
+      core/step-validate-inputs
+      core/step-verify-prepared
+      core/step-push
+      core/step-create-pr
+      core/step-update-pr-body
+      core/step-build-artifact
+      core/step-save-artifact
+      core/pipeline->result))

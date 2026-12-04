@@ -36,7 +36,7 @@
   metadata/release-branch-name)
 
 (def ^{:stratum 0} publish-committed-release
-  "Publish a prepared release with a committed PR document; no post-push amend."
+  "Publish a prepared commit without a post-push amend. The product owns document policy."
   publication/publish-committed-release)
 
 ;; Main execution function

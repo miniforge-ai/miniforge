@@ -23,10 +23,10 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} missing-committed-document-refuses-publication
+(deftest ^{:stratum 0} invalid-publication-context-refuses-publication
   (is (false? (:success? (sut/publish-committed-release {:code-artifacts []} {})))))
 
-(deftest ^{:stratum 0} publishing-a-documented-commit-neither-amends-nor-bypasses-hooks
+(deftest ^{:stratum 0} publishing-a-prepared-commit-neither-amends-nor-bypasses-hooks
   (let [responses {"rev-parse --abbrev-ref" {:exit-code 0 :stdout "feature/test-change" :stderr ""}
                    "git rev-parse HEAD" {:exit-code 0 :stdout "abc123" :stderr ""}
                    "gh pr create" {:exit-code 0 :stdout "https://github.com/o/r/pull/7" :stderr ""}}
