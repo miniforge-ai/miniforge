@@ -58,6 +58,15 @@ Copilot's first review found six more, fixed here:
 6. A cancel whose exec was sent but whose answer was lost (a timeout or interrupt) was `failed`. It is
    now `uncertain`; only a refusal before dispatch or a kubectl error is `failed`.
 
+Copilot's next review found two more, fixed here:
+
+1. Cancel read only the first line of `/proc/PID/stat`, and a process name may hold a newline. A
+   process named `w) Z x`, a newline, then more text read as a zombie and survived the cancel. The
+   status is now read whole. In the pinned busybox image the old script exited 0 with that process
+   still running; the new one stopped it. The kind regression lands with the kind runner PR.
+2. A merge left most of the namespace-identity test outside its `deftest`, so those assertions ran
+   at load time and were not counted. They are back inside it.
+
 ## Changes in Detail
 
 1. `provider`: `KubernetesProvider` implements `EnvironmentProvider`:
