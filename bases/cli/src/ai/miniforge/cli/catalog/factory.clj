@@ -27,6 +27,7 @@
             [ai.miniforge.cli.workflow-runner :as runner]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.release-executor.interface :as release]
+            [ai.miniforge.redaction.interface :as redaction]
             [ai.miniforge.spec-parser.interface :as spec-parser])
   (:import [java.util UUID]))
 
@@ -73,7 +74,8 @@
 (defn ^{:stratum 0} commit-reviewed-tree! [directory baseline prepared]
   (let [tree (state/execute! directory "git" "rev-parse" (str (:commit-sha prepared) "^{tree}"))]
     (state/execute! directory "git" "reset" "--soft" baseline)
-    (state/execute! directory "git" "-c" "core.hooksPath=.githooks" "commit" "-m" (get-in prepared [:release-meta :release/commit-message]))
+    (state/execute! directory "git" "-c" "core.hooksPath=.githooks" "commit" "-m"
+                    (redaction/redact (get-in prepared [:release-meta :release/commit-message])))
     (when (= tree (state/execute! directory "git" "rev-parse" "HEAD^{tree}"))
       (assoc prepared :commit-sha (state/execute! directory "git" "rev-parse" "HEAD")))))
 
@@ -115,6 +117,8 @@
 (defn ^{:stratum 2} publish! [config record context source]
   (when-let [prepared (get-in context [:execution/phase-results :release :result :output :release/prepared])]
     (when (reviewed? context)
+      (if-not (and (= (:branch record) (:branch prepared)) (= (:base_branch record) (:base-branch prepared)))
+        {:success? false :errors [{:type :publication-ownership-mismatch}]}
       (let [directory (str (fs/create-temp-dir {:prefix "catalog-release-"}))
             publish-context {:worktree-path directory :create-pr? true :base-branch (:base_branch record)
                              :provenance {:workflow (:id record) :origin (:id record)}}]
@@ -128,4 +132,4 @@
               (if-let [committed (commit-reviewed-tree! directory (:baseline_commit record) prepared)]
                 (release/publish-committed-release committed publish-context)
                 {:success? false :errors [{:type :reviewed-tree-changed}]})))
-          (finally (cleanup-publication! source directory)))))))
+          (finally (cleanup-publication! source directory))))))))

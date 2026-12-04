@@ -18,6 +18,8 @@
 (ns ai.miniforge.cli.catalog.publication-test
   (:require [babashka.fs :as fs]
             [clojure.test :refer [deftest is]]
+            [clojure.string :as str]
+            [ai.miniforge.redaction.interface :as redaction]
             [ai.miniforge.cli.catalog.factory :as factory]
             [ai.miniforge.cli.catalog.state :as state]))
 
@@ -50,8 +52,11 @@
   (doseq [mutate? [false true]]
     (let [{:keys [root baseline prepared]} (fixture! mutate?)]
       (try
-        (let [committed (factory/commit-reviewed-tree! root baseline prepared)]
+        (let [prepared (assoc-in prepared [:release-meta :release/commit-message] "Publish catalog-fixture-secret")
+              committed (with-redefs [redaction/redact #(str/replace % "catalog-fixture-secret" "[REDACTED]")]
+                          (factory/commit-reviewed-tree! root baseline prepared))]
           (is (fs/exists? (fs/path root "hook-ran")))
           (is (= mutate? (nil? committed)))
+          (is (= "Publish [REDACTED]" (state/execute! root "git" "log" "-1" "--format=%s")))
           (is (= baseline (state/execute! root "git" "rev-parse" "HEAD^"))))
         (finally (fs/delete-tree root))))))

@@ -29,6 +29,7 @@
        (string? (:test_digest receipt)) (re-matches #"[a-f0-9]{64}" (:test_digest receipt))
        (pos-int? (get-in receipt [:counts :test]))
        (nat-int? (get-in receipt [:counts :fail]))
+       (nat-int? (get-in receipt [:counts :pass]))
        (= 0 (get-in receipt [:counts :error]))
        (integer? (:exit receipt))))
 
@@ -37,6 +38,8 @@
 (defn ^{:stratum 1} comparable? [record baseline candidate]
   (and (bound-receipt? record baseline "baseline") (bound-receipt? record candidate "candidate")
        (= (:test_digest baseline) (:test_digest candidate))
+       (= (+ (get-in baseline [:counts :pass]) (get-in baseline [:counts :fail]))
+          (+ (get-in candidate [:counts :pass]) (get-in candidate [:counts :fail])))
        (= (get-in baseline [:counts :test]) (get-in candidate [:counts :test]))))
 
 ;------------------------------------------------------------------------------ Layer 2

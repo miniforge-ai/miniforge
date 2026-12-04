@@ -108,6 +108,15 @@
       (is (false? (get-in opts [:execution-opts :create-pr?])))
       (is (true? (get-in opts [:execution-opts :disable-dag-execution]))))))
 
+(deftest ^{:stratum 0} test-publication-rejects-another-branch-before-any-git-effect
+  (let [record (f/record)
+        context {:execution/status :completed
+                 :execution/phase-results {:review {:result {:status :success}}
+                                          :release {:result {:output {:release/prepared {:branch "main" :base-branch "main"}}}}}}]
+    (with-redefs [factory/restore-publication-worktree! (fn [& _] (throw (AssertionError. "Must not mutate Git")))]
+      (is (= :publication-ownership-mismatch
+             (get-in (factory/publish! (state/configuration) record context "/tmp") [:errors 0 :type]))))))
+
 (deftest ^{:stratum 0} test-definite-failure-is-recorded-but-uncertain-publication-stays-active
   (doseq [pr [nil (f/pull-request)]]
     (with-redefs [factory/execute! (fn [& _] (throw (ex-info "Fixture failure" {})))
@@ -156,7 +165,7 @@
         candidate (receipt record "candidate" 0)]
     (is (evidence/improved? record baseline candidate))
     (is (= "experiment_incomparable" (evidence/failure-reason record nil candidate)))
-    (is (= "baseline_already_satisfied" (evidence/failure-reason record (assoc-in baseline [:counts :fail] 0) candidate)))
+    (is (= "baseline_already_satisfied" (evidence/failure-reason record (receipt record "baseline" 0) candidate)))
     (doseq [[before after] [[(assoc-in baseline [:counts :error] 1) candidate]
                            [(assoc-in baseline [:counts :fail] 0) candidate]
                            [baseline (assoc candidate :head_commit f/merged-sha)]
@@ -164,6 +173,9 @@
                            [(assoc-in baseline [:counts :error] nil) candidate]
                            [baseline (assoc candidate :exit nil)]
                            [baseline (assoc candidate :exit "0")]
+                           [baseline (assoc-in candidate [:counts :pass] 0)]
+                           [baseline (assoc-in candidate [:counts :pass] nil)]
+                           [baseline (assoc-in candidate [:counts :pass] 2)]
                            [baseline (assoc-in candidate [:counts :test] 0)]]]
       (is (not (evidence/improved? record before after))))))
 

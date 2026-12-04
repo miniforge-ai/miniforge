@@ -27,7 +27,7 @@ in the actual committed diff.
 ## Testing Plan
 
 Verify cold state, checkpoint ordering, resumed PR ownership, review and CI gates, and failure retention. Run a real
-hosted implementation and experiment. Sixty-four targeted tests with 218 assertions pass, including real Git hooks,
+hosted implementation and experiment. Sixty-five targeted tests with 224 assertions pass, including real Git hooks,
 hook configuration override, pipeline option forwarding, immutable publication, and adoption receipts. Catalog provenance
 survives spec normalization. Ambiguous PR creation remains active for branch reconciliation, and head-read errors retain
 their original classification. Reject a mismatched source origin before claiming work, and verify the actual acquired
@@ -35,6 +35,8 @@ worktree head before agent execution. Definite failures checkpoint immediately; 
 reconciliation, and interruptions propagate. Malformed receipts fail comparison without throwing.
 The latest current-head Copilot overview must recommend approval; summary-only findings block adoption even when no
 inline review thread was created.
+Recommitted messages use the existing secret redactor. Reject an unexpected prepared branch before Git mutations and
+require both variants to execute the same positive number of assertions.
 
 ## Deployment Plan
 
