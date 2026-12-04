@@ -19,15 +19,21 @@
   "Tests for the local file heuristic store."
   (:require
    [clojure.test :refer [deftest is testing]]
+   [clojure.edn :as edn]
    [clojure.java.io :as io]
    [ai.miniforge.heuristic.store :as store])
   (:import
-   (java.nio.file Files)
-   (java.nio.file.attribute FileAttribute)))
+   (java.nio.file Files LinkOption)
+   (java.nio.file.attribute FileAttribute PosixFilePermissions)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private heuristic-key "prompt/a/1.0.0")
+
+(def ^{:stratum 0} ^:private shared-mode
+  "POSIX mode that differs from a freshly created temp file (owner-only), so
+   an overwrite that drops the entry's mode is detectable."
+  "rw-r-----")
 
 (def ^{:stratum 0} ^:private partial-write-chars
   "Characters an injected failing write emits before it throws."
@@ -75,3 +81,29 @@
         (testing "the previous value is intact and the temp file is removed"
           (is (= {:v 1} (store/get-value s heuristic-key)))
           (is (= 1 (file-count dir))))))))
+
+(deftest ^{:stratum 1} overwrite-preserves-permissions-test
+  (with-temp-store
+    (fn [s dir]
+      (store/put-value s heuristic-key {:v 1})
+      (let [path (.toPath (io/file dir (str (store/key->filename heuristic-key) ".edn")))]
+        (Files/setPosixFilePermissions path (PosixFilePermissions/fromString shared-mode))
+        (store/put-value s heuristic-key {:v 2})
+        (testing "an entry keeps its mode after overwrite"
+          (is (= shared-mode
+                 (PosixFilePermissions/toString
+                  (Files/getPosixFilePermissions path (make-array LinkOption 0))))))))))
+
+(deftest ^{:stratum 1} overwrite-follows-a-symlinked-entry-test
+  (with-temp-store
+    (fn [s dir]
+      (with-temp-store
+        (fn [_ real-dir]
+          (let [real (io/file real-dir "real.edn")
+                link (.toPath (io/file dir (str (store/key->filename heuristic-key) ".edn")))]
+            (spit real (pr-str {:v 0}))
+            (Files/createSymbolicLink link (.toPath real) (make-array FileAttribute 0))
+            (store/put-value s heuristic-key {:v 3})
+            (testing "the link survives and the file it points at is updated"
+              (is (Files/isSymbolicLink link))
+              (is (= {:v 3} (edn/read-string (slurp real)))))))))))
