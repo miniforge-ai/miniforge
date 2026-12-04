@@ -393,14 +393,20 @@
                       (settings/network-monitor-enabled?) (assoc :backend-key backend))
           stream-opts (merge base-opts
                              (prompts/exec-opts-for-prompt-via prompt-via prompt))
-          result (stream-fn
-                  full-cmd
-                  (stream-with-parser observed-parser on-chunk progress-monitor
-                                      accumulated-content accumulated-usage
-                                      accumulated-cost accumulated-tools
-                                      accumulated-session-id
-                                      accumulated-stop-reason accumulated-turns)
-                  stream-opts)
+          ;; A stream that throws (an interrupt on cancel, a read failure)
+          ;; still logs the lines it could not parse before rethrowing.
+          result (try+
+                   (stream-fn
+                     full-cmd
+                     (stream-with-parser observed-parser on-chunk progress-monitor
+                                         accumulated-content accumulated-usage
+                                         accumulated-cost accumulated-tools
+                                         accumulated-session-id
+                                         accumulated-stop-reason accumulated-turns)
+                     stream-opts)
+                   (catch Object _
+                     (cli-output/log-parse-anomalies! logger backend @parse-anomalies)
+                     (throw+)))
           exit-code (:exit result)
           timeout-info (:timeout result)
           final-content @accumulated-content

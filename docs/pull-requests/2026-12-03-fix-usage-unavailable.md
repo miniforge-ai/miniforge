@@ -70,6 +70,11 @@ the summary.
    `at least N (some usage was not reported)` when some was, and the
    measured count otherwise.
 
+Also, from the post-merge review of #2580: when the stream call itself
+throws, such as an interrupt on cancel or a read failure, `handle-streaming`
+first logs the lines it could not parse, then rethrows. Before, a throw
+skipped that warning.
+
 ## Testing Plan
 
 1. `usage_unavailable_test.clj` (llm): a cut Codex turn carries the mark
@@ -81,7 +86,8 @@ the summary.
    A complete Claude result frame carries no mark, and a reported cost
    with no usage stays exact.
    `interface_test.clj`'s hard-limit cut test now expects the mark and no
-   estimated cost.
+   estimated cost. `stream_parse_anomaly_test.clj`: a stream that throws
+   after a bad line logs the warning, and the exception propagates.
 2. `result_boundary_test.clj` (agent): the mark passes through
    normalization.
 3. `tokens_unavailable_metrics_test.clj` (workflow): phase merges, a later
