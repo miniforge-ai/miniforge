@@ -102,7 +102,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: catalog-experiment-${{ matrix.variant }}
-          path: receipts/*.json
+          path: receipts/${{ matrix.variant }}.json
           if-no-files-found: error
           retention-days: 30
 
@@ -146,9 +146,13 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.experiment.result == 'success'
         with:
-          pattern: catalog-experiment-*
+          name: catalog-experiment-baseline
           path: receipts
-          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        if: needs.experiment.result == 'success'
+        with:
+          name: catalog-experiment-candidate
+          path: receipts
       - name: Record the independently observed experiment
         if: needs.experiment.result == 'success' || needs.experiment.result == 'failure'
         working-directory: source
