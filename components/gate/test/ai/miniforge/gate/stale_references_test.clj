@@ -48,6 +48,20 @@
     (shell/sh "git" "-C" dir "commit" "-q" "-m" "base")
     dir))
 
+(defn ^{:stratum 0} head-sha
+  "The commit `dir`'s HEAD names."
+  [dir]
+  (str/trim (:out (shell/sh "git" "-C" dir "rev-parse" "HEAD"))))
+
+(defn ^{:stratum 0} persist-attempt!
+  "Write `files` ({path content}) into `dir` and commit them, as the
+   implement phase's boundary persistence commits an attempt's work."
+  [dir files]
+  (doseq [[path content] files]
+    (spit (str dir "/" path) content))
+  (shell/sh "git" "-C" dir "add" "-A")
+  (shell/sh "git" "-C" dir "commit" "-q" "-m" "implement phase completed"))
+
 (def ^{:stratum 0} prose-keyword-src
   "A producer whose comment names two keywords as `:completed/:failed`,
    as workflow_runner.clj's does: prose, not keyword literals."
@@ -305,4 +319,42 @@
       (spit (str dir "/ lead.clj") "(ns lead)\n")
       (spit (str dir "/README.md") "y\n")
       (is (= #{"README.md" "café.clj" " lead.clj"}
-             (set (#'stale/worktree-changed-paths dir)))))))
+             (set (#'stale/worktree-changed-paths dir "HEAD")))))))
+
+(deftest ^{:stratum 1} check-measures-a-retry-from-the-task-base
+  ;; Dogfood 2026-12-04: an earlier attempt added `:anomaly/message` to a
+  ;; file and persistence committed it. The retry dropped it again, and the
+  ;; gate, reading HEAD as the pre-change state, denied every user of that
+  ;; key in the repo.
+  (testing "given a key an earlier, committed attempt added and the retry
+            dropped → nothing was removed from the base"
+    (let [producer "src/producer.clj"
+          dir (temp-git-repo {producer "(ns producer)\n(defn f [] {})"
+                              "tasks/report.clj" "(ns report)\n(get {} :demo/message)"})
+          base (head-sha dir)
+          _ (persist-attempt! dir {producer "(ns producer)\n(defn f [] {:demo/message \"m\"})"})
+          retry "(ns producer)\n(defn f [] {:demo/other 1})"
+          _ (spit (str dir "/" producer) retry)
+          artifact {:code/files [{:path producer :content retry :action :modify}]}]
+      (is (true? (:passed? (stale/check-stale-references
+                            artifact
+                            {:execution/worktree-path dir
+                             :execution/environment-metadata {:base-sha base}}))))
+      (is (false? (:passed? (stale/check-stale-references
+                             artifact
+                             {:execution/worktree-path dir})))
+          "without a base the gate falls back to HEAD, the committed attempt")))
+  (testing "given a rename an earlier attempt committed → a later, empty
+            retry is still denied"
+    (let [producer "src/producer.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
+                "tasks/report.clj" "(ns report (:require [producer]))\n(get {} :skipped)"})
+          base (head-sha dir)
+          _ (persist-attempt! dir {producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"})
+          result (stale/check-stale-references
+                  {:code/files []}
+                  {:execution/worktree-path dir
+                   :execution/environment-metadata {:base-sha base}})]
+      (is (false? (:passed? result)))
+      (is (= [":skipped"] (mapv :token (:errors result)))))))
