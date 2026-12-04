@@ -73,6 +73,23 @@
     (let [resp (streamed-codex-response [] 1)]
       (is (not (contains? resp :usage-unavailable?))))))
 
+(deftest ^{:stratum 1} the-empty-stream-fallback-keeps-the-mark-test
+  (testing "output with no content or usage falls back to a buffered call;
+            its count is a lower bound of the call's consumption"
+    (let [started [(json/generate-string (first cut-turn-events))]
+          client (records/create-client
+                  {:backend :codex
+                   :stream-exec-fn (fn [_cmd on-line _opts]
+                                     (run! on-line started)
+                                     {:out (str/join "\n" started) :err "" :exit 0})
+                   :exec-fn (fn
+                              ([_cmd] {:out "fallback answer" :err "" :exit 0})
+                              ([_cmd _opts] {:out "fallback answer" :err "" :exit 0}))})
+          resp (llm/complete-stream client {:prompt "Run it."} (fn [_] nil))]
+      (is (:success resp))
+      (is (= "fallback answer" (:content resp)))
+      (is (true? (:usage-unavailable? resp))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} a-completed-turn-carries-no-mark-test

@@ -174,7 +174,8 @@
    common response metadata for post-mortem."
   ([normalized default-message]
    (error-response normalized default-message {}))
-  ([{:keys [llm-error stop-reason num-turns tokens cost-usd]} default-message extra]
+  ([{:keys [llm-error stop-reason num-turns tokens cost-usd usage-unavailable?]}
+    default-message extra]
    (let [error-msg (or (:message llm-error) default-message)
          data (cond-> (merge (or llm-error {}) (:data extra))
                 stop-reason (assoc :stop-reason stop-reason)
@@ -183,6 +184,7 @@
                      (cond-> extra
                        tokens   (assoc :tokens tokens)
                        cost-usd (update :metrics #(assoc (or % {}) :cost-usd cost-usd))
+                       usage-unavailable? (update :metrics #(assoc (or % {}) :usage-unavailable? true))
                        (seq data) (assoc :data data))))))
 
 (defn ^{:stratum 0} usable-content?

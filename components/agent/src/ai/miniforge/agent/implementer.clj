@@ -128,11 +128,16 @@
           ;; them out on the sentinel-only shape the call site unwraps.
           ;; A torn recovery answer log (:unreadable) is itself an
           ;; observation about the channel and rides out the same way.
+          ;; Its unreported usage rides out the same way, so the turn's
+          ;; total stays a lower bound.
           (when (or (some? recovery-answers)
-                    (= :unreadable recovery-answer-log))
+                    (= :unreadable recovery-answer-log)
+                    (:usage-unavailable? recovery-response))
             {::no-recovered-artifact? true
              ::recovery-codex-answers recovery-answers
-             ::recovery-codex-answer-log recovery-answer-log}))))))
+             ::recovery-codex-answer-log recovery-answer-log
+             :recovery-normalized {:usage-unavailable?
+                                   (true? (:usage-unavailable? recovery-response))}}))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

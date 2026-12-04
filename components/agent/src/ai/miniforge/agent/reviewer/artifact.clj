@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.reviewer.artifact
   "Reviewer artifact assembly, validation, repair, lifecycle telemetry,
    and public-API accessors.
@@ -47,9 +46,9 @@
             [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Artifact extraction + ID
 
-(defn extract-artifact-and-id
+;; Artifact extraction + ID
+(defn ^{:stratum 0} extract-artifact-and-id
   "Extract `[artifact artifact-id]` from review input.
 
    Resolves `:task/artifact` → `:artifact` → the raw input itself for the
@@ -70,10 +69,8 @@
         artifact-id (if (uuid? resolved) resolved (random-uuid))]
     [artifact artifact-id]))
 
-;------------------------------------------------------------------------------ Layer 1
 ;; Validation + repair
-
-(defn validate-review-artifact
+(defn ^{:stratum 0} validate-review-artifact
   [artifact]
   (let [schema-valid? (m/validate issues/ReviewArtifact artifact)]
     (if-not schema-valid?
@@ -88,7 +85,7 @@
            :errors {:gates "Gate counts don't add up"}}
           {:valid? true :errors nil})))))
 
-(defn repair-review-artifact
+(defn ^{:stratum 0} repair-review-artifact
   "Attempt to repair a review artifact."
   [artifact _errors _context]
   (let [repaired (atom artifact)]
@@ -123,10 +120,8 @@
     {:status :success
      :output @repaired}))
 
-;------------------------------------------------------------------------------ Layer 2
 ;; Artifact + result assembly
-
-(defn build-review-artifact
+(defn ^{:stratum 0} build-review-artifact
   "Build the review artifact from gate results, LLM feedback, and decision."
   [gate-feedbacks decision blocking-issues warnings artifact-id counts
    & {:keys [issues strengths summary out-of-scope-observations]}]
@@ -147,7 +142,7 @@
     (seq out-of-scope-observations)
     (assoc :review/out-of-scope-observations out-of-scope-observations)))
 
-(defn build-review-result
+(defn ^{:stratum 0} build-review-result
   "Build the final result map with metrics."
   [review counts duration tokens & {:keys [cost-usd]}]
   {:status :success
@@ -161,10 +156,8 @@
                      :tokens tokens}
               cost-usd (assoc :cost-usd cost-usd))})
 
-;------------------------------------------------------------------------------ Layer 3
 ;; Phase-lifecycle telemetry
-
-(defn enter-review
+(defn ^{:stratum 0} enter-review
   "Emit a phase-started telemetry event when entering the review phase.
 
    Called at the very beginning of a review invocation to mark phase entry.
@@ -173,7 +166,7 @@
   [logger data]
   (log/info logger :reviewer :reviewer/phase-started {:data data}))
 
-(defn leave-review
+(defn ^{:stratum 0} leave-review
   "Emit a phase-completed telemetry event when leaving the review phase.
 
    Called just before returning from a review invocation to mark phase exit.
@@ -182,7 +175,81 @@
   [logger data]
   (log/info logger :reviewer :reviewer/phase-completed {:data data}))
 
-(defn timeout-only-error-result
+;; Public-API accessors
+;;
+;; Surfaced through `agent.interface.specialized` for phase-software-factory
+;; and other downstream consumers. Kept as a tight, intentional surface so
+;; renames here don't ripple silently through the SDLC pipeline.
+(defn ^{:stratum 0} review-summary
+  [artifact]
+  {:id (:review/id artifact)
+   :decision (:review/decision artifact)
+   :gates-passed (:review/gates-passed artifact)
+   :gates-failed (:review/gates-failed artifact)
+   :gates-total (:review/gates-total artifact)
+   :blocking-issues-count (count (:review/blocking-issues artifact))
+   :warnings-count (count (:review/warnings artifact))
+   :llm-issues-count (count (:review/issues artifact))})
+
+(defn ^{:stratum 0} approved?
+  [artifact]
+  (= :approved (:review/decision artifact)))
+
+(defn ^{:stratum 0} rejected?
+  [artifact]
+  (= :rejected (:review/decision artifact)))
+
+(defn ^{:stratum 0} conditionally-approved?
+  [artifact]
+  (= :conditionally-approved (:review/decision artifact)))
+
+(defn ^{:stratum 0} changes-requested?
+  [artifact]
+  (= :changes-requested (:review/decision artifact)))
+
+(defn ^{:stratum 0} get-blocking-issues
+  [artifact]
+  (:review/blocking-issues artifact []))
+
+(defn ^{:stratum 0} get-warnings
+  [artifact]
+  (:review/warnings artifact []))
+
+(defn ^{:stratum 0} get-recommendations
+  [artifact]
+  (:review/recommendations artifact []))
+
+(defn ^{:stratum 0} get-issues
+  [artifact]
+  (:review/issues artifact []))
+
+(defn ^{:stratum 0} get-strengths
+  [artifact]
+  (:review/strengths artifact []))
+
+(defn ^{:stratum 0} rejection-warnings-only?
+  "True when the review is a rejection driven exclusively by warnings (no
+   real blocking defects).
+
+   Returns true iff all three conditions hold:
+   1. `:review/decision` is a rejection-class decision (`issues/rejection-decisions`).
+   2. `:review/blocking-issues` is empty (no hard blockers).
+   3. `:review/warnings` is non-empty (there are advisory warnings).
+
+   This is the cause-classification primitive that `leave-review` (and
+   downstream phase logic) needs to distinguish a genuine-defect rejection
+   from nit-churn: a rejection where every complaint is advisory-only
+   warrants a different response (e.g. skip-redirect) versus one where at
+   least one true blocker exists."
+  [artifact]
+  (boolean
+   (and (contains? issues/rejection-decisions (:review/decision artifact))
+        (empty? (get artifact :review/blocking-issues []))
+        (seq (get artifact :review/warnings [])))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} timeout-only-error-result
   "Normalize the reviewer exit path when the LLM only reports its own timeout.
 
    This preserves backend timeout metadata, emits the standard phase-completed
@@ -223,9 +290,10 @@
               :gates-total (:total counts)
               :duration-ms duration
               :tokens tokens}
-       cost-usd (assoc :cost-usd cost-usd)))))
+       cost-usd (assoc :cost-usd cost-usd)
+       (:usage-unavailable? normalized) (assoc :usage-unavailable? true)))))
 
-(defn context-overflow-error-result
+(defn ^{:stratum 1} context-overflow-error-result
   "Reviewer exit when the assembled prompt exceeds the model's context window
    after every faithful reduction has been tried: artifact bodies shed to a
    manifest and compiled policy/knowledge addenda split across multiple LLM
@@ -259,77 +327,3 @@
     :gates-total (:total counts)
     :duration-ms duration
     :tokens 0}))
-
-;------------------------------------------------------------------------------ Layer 4
-;; Public-API accessors
-;;
-;; Surfaced through `agent.interface.specialized` for phase-software-factory
-;; and other downstream consumers. Kept as a tight, intentional surface so
-;; renames here don't ripple silently through the SDLC pipeline.
-
-(defn review-summary
-  [artifact]
-  {:id (:review/id artifact)
-   :decision (:review/decision artifact)
-   :gates-passed (:review/gates-passed artifact)
-   :gates-failed (:review/gates-failed artifact)
-   :gates-total (:review/gates-total artifact)
-   :blocking-issues-count (count (:review/blocking-issues artifact))
-   :warnings-count (count (:review/warnings artifact))
-   :llm-issues-count (count (:review/issues artifact))})
-
-(defn approved?
-  [artifact]
-  (= :approved (:review/decision artifact)))
-
-(defn rejected?
-  [artifact]
-  (= :rejected (:review/decision artifact)))
-
-(defn conditionally-approved?
-  [artifact]
-  (= :conditionally-approved (:review/decision artifact)))
-
-(defn changes-requested?
-  [artifact]
-  (= :changes-requested (:review/decision artifact)))
-
-(defn get-blocking-issues
-  [artifact]
-  (:review/blocking-issues artifact []))
-
-(defn get-warnings
-  [artifact]
-  (:review/warnings artifact []))
-
-(defn get-recommendations
-  [artifact]
-  (:review/recommendations artifact []))
-
-(defn get-issues
-  [artifact]
-  (:review/issues artifact []))
-
-(defn get-strengths
-  [artifact]
-  (:review/strengths artifact []))
-
-(defn rejection-warnings-only?
-  "True when the review is a rejection driven exclusively by warnings (no
-   real blocking defects).
-
-   Returns true iff all three conditions hold:
-   1. `:review/decision` is a rejection-class decision (`issues/rejection-decisions`).
-   2. `:review/blocking-issues` is empty (no hard blockers).
-   3. `:review/warnings` is non-empty (there are advisory warnings).
-
-   This is the cause-classification primitive that `leave-review` (and
-   downstream phase logic) needs to distinguish a genuine-defect rejection
-   from nit-churn: a rejection where every complaint is advisory-only
-   warrants a different response (e.g. skip-redirect) versus one where at
-   least one true blocker exists."
-  [artifact]
-  (boolean
-   (and (contains? issues/rejection-decisions (:review/decision artifact))
-        (empty? (get artifact :review/blocking-issues []))
-        (seq (get artifact :review/warnings [])))))

@@ -141,13 +141,14 @@
       (:output result)))
 
 (defn ^{:stratum 0} with-implementer-spend
-  "Put the implementer turn's `:tokens` and `:cost-usd` back on `result`'s
-   metrics. The curator spends no implementer tokens, but its response
-   builder fills `:tokens 0`; wherever its result or metrics stand in for
-   the implementer's, the turn's measured spend must survive, on success
-   and on failure alike."
+  "Put the implementer turn's `:tokens` and `:cost-usd`, and its
+   `:usage-unavailable?` mark, back on `result`'s metrics. The curator
+   spends no implementer tokens, but its response builder fills `:tokens 0`;
+   wherever its result or metrics stand in for the implementer's, the turn's
+   measured spend, and whether part of it is unknown, must survive, on
+   success and on failure alike."
   [result impl-result]
-  (let [spend (select-keys (:metrics impl-result) [:tokens :cost-usd])]
+  (let [spend (select-keys (:metrics impl-result) [:tokens :cost-usd :usage-unavailable?])]
     (cond-> result
       (seq spend) (update :metrics merge spend))))
 

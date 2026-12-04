@@ -31,7 +31,17 @@ the summary.
    tokens. Error responses already omit `:tokens` when usage is unknown.
 2. Agent: `result-boundary/normalize-llm-result` passes the mark through.
    The implementer puts `:usage-unavailable? true` in its result's
-   `:metrics` when the primary or recovery turn carries it.
+   `:metrics` when the primary or recovery turn carries it. Each path that
+   rebuilds the metrics keeps the mark:
+   - `result-boundary/error-response`, the shared failure helper for the
+     planner, tester and implementer.
+   - The reviewer's timeout result, which builds its own metrics.
+   - A recovery turn that produced no artifact; its sentinel carries the
+     mark.
+   - `implement-result/with-implementer-spend`, where the curator's
+     no-files result stands in for the implementer's.
+   - The LLM client's empty-stream fallback: when the first invocation
+     wrote output but no usage, the fallback's response is marked too.
 3. Workflow: `context/merge-metrics` turns a phase's `:usage-unavailable?`
    (or a rolled-up run's `:tokens-unavailable?`) into `:tokens-unavailable?`
    and `:cost-unavailable?` on the run's metrics. The DAG roll-ups
@@ -53,10 +63,15 @@ the summary.
    run all keep the mark.
 4. `display_cost_test.clj` (CLI): `Tokens: unavailable`,
    `Tokens: at least 3000`, and a measured count.
-5. Mutation check: removing the mark at the LLM client, the result
+5. `usage_unavailable_marker_test.clj` (agent) and
+   `implement_result_usage_test.clj` (phase): the error helper, the reviewer
+   timeout, the no-artifact recovery sentinel and the curator stand-in keep
+   the mark. `usage_unavailable_test.clj` also covers the empty-stream
+   fallback. Reverting each of these five fixes fails its test.
+6. Mutation check: removing the mark at the LLM client, the result
    boundary, the merge or the display fails 9 assertions across the four
    namespaces.
-6. These four namespaces, plus `cost-unavailable-metrics-test`,
+7. These four namespaces, plus `cost-unavailable-metrics-test`,
    `codex-native-events-test` and `unknown-cost-test`, under the shared
    JVM lock: 30 tests, 186 assertions, 0 failures.
 
@@ -67,8 +82,8 @@ None. Metrics gain optional keys; the metrics schema is an open map.
 ## Related Issues/PRs
 
 1. Refs #2378 (defect 1 of the 2026-12-04 rerun).
-2. #2580 also edits the response tails in `handle-streaming`; whichever
-   merges second resolves the adjacent lines.
+2. #2580 (merged) also edits the response tails in `handle-streaming`;
+   main is merged in and both additions are kept.
 
 ## Checklist
 

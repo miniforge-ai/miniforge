@@ -1,0 +1,78 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent.usage-unavailable-marker-test
+  "Every agent result path keeps the `:usage-unavailable?` mark of an LLM
+   call that ran but reported no usage, so its tokens stay a lower bound
+   rather than a measured count (#2378)."
+  (:require
+   [clojure.test :refer [deftest testing is]]
+   [ai.miniforge.agent.file-artifacts :as file-artifacts]
+   [ai.miniforge.agent.implementer :as implementer]
+   [ai.miniforge.agent.result-boundary :as result-boundary]
+   [ai.miniforge.agent.reviewer.artifact :as reviewer-artifact]
+   [ai.miniforge.agent.submission-recovery :as submission-recovery]
+   [ai.miniforge.logging.interface :as log]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} unreported-failure
+  "A normalized LLM result whose call ran, failed, and reported no usage."
+  {:llm-error {:message "cancelled"} :tokens 0 :usage-unavailable? true})
+
+(deftest ^{:stratum 0} a-recovery-turn-with-no-artifact-keeps-the-mark-test
+  (testing "the no-artifact recovery sentinel carries the recovery turn's mark"
+    (with-redefs [submission-recovery/run-recovery-session
+                  (fn [& _] {:llm-result {:success false :content ""
+                                          :error {:message "cancelled"}
+                                          :usage-unavailable? true}
+                             :artifact nil
+                             :worktree-artifacts {}
+                             :session-mode :host
+                             :pre-session-snapshot {:untracked #{} :modified #{}
+                                                    :deleted #{} :added #{}}})
+                  file-artifacts/collect-written-files (fn [_ _] nil)
+                  file-artifacts/collect-worktree-files (fn [_ _] nil)]
+      (let [[logger _] (log/collecting-logger {:min-level :trace})
+            sentinel (@#'implementer/recover-implementer-submission
+                      {:llm-client nil :config {} :context {}
+                       :on-chunk nil :working-dir nil
+                       :effective-system-prompt "s"
+                       :input {} :normalized {:response {:success true}
+                                              :content "prose"}
+                       :logger logger})]
+        (is (true? (get sentinel :ai.miniforge.agent.implementer/no-recovered-artifact?)))
+        (is (true? (get-in sentinel [:recovery-normalized :usage-unavailable?])))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} error-response-keeps-the-mark-test
+  (testing "the shared error helper (planner, tester, implementer) carries it into :metrics"
+    (is (true? (get-in (result-boundary/error-response unreported-failure "failed")
+                       [:metrics :usage-unavailable?]))))
+  (testing "a measured failure carries no mark"
+    (is (not (contains? (:metrics (result-boundary/error-response
+                                   {:llm-error {:message "x"} :tokens 40} "failed"))
+                        :usage-unavailable?)))))
+
+(deftest ^{:stratum 1} reviewer-timeout-keeps-the-mark-test
+  (testing "the reviewer's timeout path rebuilds :metrics and keeps the mark"
+    (let [[logger _] (log/collecting-logger)
+          result (reviewer-artifact/timeout-only-error-result
+                  logger unreported-failure nil {:decision :rejected}
+                  {:passed 0 :failed 0 :total 0} 5 0 nil "review timed out")]
+      (is (true? (get-in result [:metrics :usage-unavailable?]))))))

@@ -431,7 +431,10 @@
                       {:data {:backend backend
                               :reason :empty-stream-success
                               :stderr (:err result)}}))
-          fallback-response)
+          ;; The first invocation wrote output but no usage: the fallback's
+          ;; count is a lower bound of the call's consumption.
+          (cond-> fallback-response
+            usage-unavailable? (assoc :usage-unavailable? true)))
         (do
           (on-chunk {:delta ""
                      :done? true
