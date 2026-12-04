@@ -41,13 +41,18 @@ jobs:
           path: state
           persist-credentials: false
       - uses: ./source/.github/actions/setup-catalog-runtime
-      - uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         id: app
         with:
-          app-id: ${{ secrets.HOMEBREW_APP_ID }}
-          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.OSS_IMPROVEMENT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OSS_IMPROVEMENT_APP_PRIVATE_KEY || secrets.CI_BOT_WRITE_PEM }}
           owner: miniforge-ai
           repositories: miniforge
+          permission-actions: read
+          permission-checks: read
+          permission-contents: write
+          permission-pull-requests: write
+          permission-statuses: read
       - name: Configure authenticated catalog checkpoints
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -136,13 +141,18 @@ jobs:
           path: state
           persist-credentials: false
       - uses: ./source/.github/actions/setup-catalog-runtime
-      - uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         id: app
         with:
-          app-id: ${{ secrets.HOMEBREW_APP_ID }}
-          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.OSS_IMPROVEMENT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OSS_IMPROVEMENT_APP_PRIVATE_KEY || secrets.CI_BOT_WRITE_PEM }}
           owner: miniforge-ai
           repositories: miniforge
+          permission-actions: read
+          permission-checks: read
+          permission-contents: write
+          permission-pull-requests: write
+          permission-statuses: read
       - name: Configure trusted publication
         working-directory: source
         env:
@@ -235,13 +245,18 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         id: app
         with:
-          app-id: ${{ secrets.HOMEBREW_APP_ID }}
-          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          client-id: ${{ vars.OSS_IMPROVEMENT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OSS_IMPROVEMENT_APP_PRIVATE_KEY || secrets.CI_BOT_WRITE_PEM }}
           owner: miniforge-ai
           repositories: miniforge
+          permission-actions: read
+          permission-checks: read
+          permission-contents: write
+          permission-pull-requests: write
+          permission-statuses: read
       - name: Configure catalog checkpoints
         working-directory: source
         env:

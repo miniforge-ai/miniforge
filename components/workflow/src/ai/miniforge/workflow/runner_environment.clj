@@ -164,11 +164,13 @@
    The commit message names in trailers every phase whose work the commit
    holds: PHASE, and any earlier phase whose own persist committed nothing
    (`track-unpersisted`), so release can tell implement's work from what a
-   checking phase left behind."
+   checking phase left behind. `:base-sha` is the commit the environment
+   was cut from, which a local persist bundles from."
   [context phase env-id]
   (let [metadata    (get context :execution/environment-metadata)
         branch      (get context :execution/task-branch)
         base-branch (:base-branch metadata)
+        base-sha    (:base-sha metadata)
         phases      (sort-by name (conj (set (get context :execution/unpersisted-phases)) phase))
         message     (boundary-commit/with-phase-trailers
                       (messages/t :env/persist-message {:phase (name phase)})
@@ -178,7 +180,8 @@
              :workflow-id (get context :execution/id)
              :task-id     env-id}
       branch      (assoc :branch branch)
-      base-branch (assoc :base-branch base-branch))))
+      base-branch (assoc :base-branch base-branch)
+      base-sha    (assoc :base-sha base-sha))))
 
 (defn- ^{:stratum 0} gate-denial
   "How the gates judged phase RAN in PHASE-CTX: :secrets-detected when

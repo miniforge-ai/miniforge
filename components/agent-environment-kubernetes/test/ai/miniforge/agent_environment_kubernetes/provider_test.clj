@@ -41,6 +41,29 @@
    [["get" "namespace"] (fx/namespace-read fx/uid)]
    [["create"] (fx/namespace-read fx/uid)]])
 
+(def ^{:stratum 0} unseen-failures
+  "What the kubectl boundary returns when a call it started ends without
+   kubectl seeing the command finish."
+  [(anomaly/sub-anomaly :timeout :anomalies.agent-environment-kubernetes/kubectl-timeout "deadline" {})
+   (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-interrupted "interrupted" {})
+   (anomaly/sub-anomaly :exhausted :anomalies.agent-environment-kubernetes/output-limit-exceeded "overflow" {})])
+
+(def ^{:stratum 0} dropped-stream
+  "kubectl ending nonzero without the command's exit line: its stream to the
+   pod dropped mid-command."
+  {:kubectl/exit 1 :kubectl/out "" :kubectl/err "started\nerror: lost connection to pod\n"})
+
+(def ^{:stratum 0} spoofed-exit-line
+  "A command that printed kubectl's closing line itself before its stream
+   dropped: the line is not last, so it reports nothing."
+  {:kubectl/exit 1 :kubectl/out "" :kubectl/err "command terminated with exit code 1\nerror: unexpected EOF\n"})
+
+(def ^{:stratum 0} never-started
+  "What the boundary returns when kubectl could not be started at all."
+  (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-unavailable "no kubectl" {}))
+
+(defn- ^{:stratum 0} marked? [result] (true? (get-in result [:anomaly/data :call/may-still-run?])))
+
 (defn- ^{:stratum 0} provider
   [calls answers]
   (kubernetes/create-provider (fx/settings) (fx/provider-runner calls answers)))
@@ -60,6 +83,13 @@
          (anomaly/subtype (kubernetes/create-provider (kubernetes/default-settings))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} file-calls
+  "Exec, write and read through `p` on the fixture target."
+  [p]
+  [(protocol/exec! p fx/target probe-command)
+   (protocol/write-file! p fx/target "/work/out.txt" "text")
+   (protocol/read-file p fx/target "/work/out.txt")])
 
 (defn- ^{:stratum 1} pod-create-answered
   "A provider over `answers` whose pod create answers `answer` instead."
@@ -88,7 +118,7 @@
            (:capabilities/isolation (protocol/capabilities (provider (atom []) healthy)))))))
 
 (deftest ^{:stratum 1} test-a-failed-file-command-keeps-its-path-and-output
-  (let [failing (provider (atom []) (into [[["exec"] (assoc (fx/result 1 "") :kubectl/err read-only)]] healthy))
+  (let [failing (provider (atom []) (into [[["exec"] (fx/remote-exit 1 read-only)]] healthy))
         written (protocol/write-file! failing fx/target "/work/report.txt" "text")
         read (protocol/read-file failing fx/target "/work/missing.txt")]
     (is (= :anomalies.agent-environment-kubernetes/file-write-failed (anomaly/subtype written)))
@@ -108,10 +138,12 @@
 
 (deftest ^{:stratum 1} test-cancel-is-applied-only-when-nothing-is-left-running
   (let [cancel-with #(protocol/cancel! (provider (atom []) (into [[["exec"] %]] healthy)) fx/target)]
-    (testing "given nothing left, something left, or a kubectl error"
+    (testing "given nothing left, something left, or the script failing"
       (is (= [:outcome/applied] (outcomes (:cancel/steps (cancel-with (fx/result 0 ""))))))
-      (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with (fx/result 3 ""))))))
-      (is (= [:outcome/failed] (outcomes (:cancel/steps (cancel-with (fx/result 1 "")))))))
+      (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with (fx/remote-exit 3 ""))))))
+      (is (= [:outcome/failed] (outcomes (:cancel/steps (cancel-with (fx/remote-exit 1 "")))))))
+    (testing "given kubectl ending without reporting the script's exit → uncertain, the signal may have gone out"
+      (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with dropped-stream))))))
     (testing "given the call sent but its answer lost → uncertain, the signal may have gone out"
       (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with lost))))))
     (testing "given a refusal before dispatch → failed, nothing was sent"
@@ -197,3 +229,35 @@
 (deftest ^{:stratum 2} test-a-lost-pod-create-is-uncertain-not-failed
   (let [result (protocol/provision! (pod-create-answered healthy lost) fx/target fx/request)]
     (is (= [:outcome/applied :outcome/uncertain] (outcomes (:provision/steps result))))))
+
+(deftest ^{:stratum 2} test-a-call-whose-end-kubectl-did-not-see-may-still-run
+  (testing "given the dispatched call timing out, interrupted or overflowing → each failure marked"
+    (doseq [failure unseen-failures
+            result (file-calls (provider (atom []) (into [[["exec"] failure]] healthy)))]
+      (is (marked? result) (anomaly/subtype failure))))
+  (testing "given kubectl never starting for the call → not marked"
+    (doseq [result (file-calls (provider (atom []) (into [[["exec"] never-started]] healthy)))]
+      (is (anomaly/anomaly? result))
+      (is (not (marked? result))))))
+
+(deftest ^{:stratum 2} test-a-failure-before-dispatch-is-never-marked
+  (testing "given the namespace check timing out before the call → not marked, and nothing sent into the pod"
+    (let [calls (atom [])]
+      (doseq [result (file-calls (provider calls (into [[["get" "namespace"] (first unseen-failures)]] healthy)))]
+        (is (anomaly/anomaly? result))
+        (is (not (marked? result))))
+      (is (not (contains? (verbs calls) "exec")))))
+  (testing "given a refused path or a command that exited nonzero → not marked"
+    (is (not (marked? (protocol/read-file (provider (atom []) healthy) fx/target "/etc/passwd"))))
+    (is (not (marked? (protocol/read-file (provider (atom []) (into [[["exec"] (fx/remote-exit 1 "")]] healthy))
+                                          fx/target "/work/out.txt"))))))
+
+(deftest ^{:stratum 2} test-an-exit-kubectl-did-not-report-may-still-run
+  (testing "given the stream dropping, or the closing line spoofed before a drop → each call marked, status unknown"
+    (doseq [answer [dropped-stream spoofed-exit-line]
+            result (file-calls (provider (atom []) (into [[["exec"] answer]] healthy)))]
+      (is (marked? result))
+      (is (= :anomalies.agent-environment-kubernetes/exec-status-unknown (anomaly/subtype result)))))
+  (testing "given the command's own nonzero exit → its exit and stderr, kubectl's line removed, not marked"
+    (is (= {:exec/exit 2 :exec/stdout "" :exec/stderr "err"}
+           (protocol/exec! (provider (atom []) (into [[["exec"] (fx/remote-exit 2 "err")]] healthy)) fx/target probe-command)))))

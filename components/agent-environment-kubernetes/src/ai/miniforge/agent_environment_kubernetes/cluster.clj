@@ -47,11 +47,30 @@
 (defn ^{:stratum 0} ready? [pod]
   (boolean (some #(and (= "Ready" (:type %)) (= "True" (:status %))) (get-in pod [:status :conditions]))))
 
-(defn ^{:stratum 0} exec
-  "Run `argv` in `pod`'s workload container with `stdin`: kubectl's own
-   result, whose exit is the command's exit."
-  [run namespace pod argv stdin]
-  (run (into ["exec" "-i" "-n" namespace pod "-c" manifests/container-name "--"] argv) stdin))
+(def ^{:stratum 0} remote-exit-line
+  "What kubectl exec appends to stderr when the remote command exited
+   nonzero: the only report that the exit is the command's own. It follows
+   the command's stderr directly, with no newline needed before it
+   (observed with kubectl v1.35.0)."
+  #"command terminated with exit code ([0-9]+)\n?\z")
+
+(defn- ^{:stratum 0} status-unknown
+  "A dispatched exec that kubectl ended nonzero without reporting the
+   command's exit: the stream dropped, or the call failed before the
+   command started, and kubectl's output cannot tell which."
+  [result]
+  (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/exec-status-unknown
+                       (msg/t :anomalies.agent-environment-kubernetes/exec-status-unknown)
+                       {:kubectl/exit (:kubectl/exit result) :kubectl/err (:kubectl/err result)}))
+
+(def ^{:stratum 0} unseen-endings
+  "Boundary failures after kubectl started whose end it did not see: the
+   deadline passed, the caller was interrupted, or the output limit stopped
+   it. The command it sent into the pod may still run."
+  #{:anomalies.agent-environment-kubernetes/kubectl-timeout
+    :anomalies.agent-environment-kubernetes/kubectl-interrupted
+    :anomalies.agent-environment-kubernetes/output-limit-exceeded
+    :anomalies.agent-environment-kubernetes/exec-status-unknown})
 
 (defn ^{:stratum 0} create!
   "Create one manifest; kubectl's result, whose output is the created object."
@@ -83,6 +102,25 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} remote-exit
+  "`result` with kubectl's closing line removed when that line reports the
+   command's own nonzero exit, else nil."
+  [result]
+  (let [err (str (:kubectl/err result))
+        [line code] (re-find remote-exit-line err)]
+    (when (= (str (:kubectl/exit result)) code)
+      (assoc result :kubectl/err (subs err 0 (- (count err) (count line)))))))
+
+(defn ^{:stratum 1} marked-if-unseen
+  "A dispatched call's runner `result`, with `:call/may-still-run? true` in
+   its anomaly data when kubectl started but did not see the call end, so
+   the controller keeps the call in flight. Pass only a call sent into the
+   pod: a read made before dispatch can end the same way with nothing run."
+  [result]
+  (if (contains? unseen-endings (anomaly/subtype result))
+    (assoc-in result [:anomaly/data :call/may-still-run?] true)
+    result))
+
 (defn ^{:stratum 1} refused?
   "The API server answered and refused. A timeout, a lost answer or an
    unconfirmed wait is not a refusal."
@@ -101,6 +139,18 @@
     (and (ok? result) (not (str/blank? (:kubectl/out result))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} exec
+  "Run `argv` in `pod`'s workload container with `stdin`: the command's own
+   exit and output, kubectl's closing line removed; the runner's anomaly;
+   or `exec-status-unknown` when kubectl exited nonzero without reporting
+   the command's exit."
+  [run namespace pod argv stdin]
+  (let [result (run (into ["exec" "-i" "-n" namespace pod "-c" manifests/container-name "--"] argv) stdin)]
+    (cond
+      (anomaly/anomaly? result) result
+      (zero? (:kubectl/exit result)) result
+      :else (or (remote-exit result) (status-unknown result)))))
 
 (defn ^{:stratum 2} namespace-identity
   "`{:namespace/uid s :namespace/generation n-or-nil :namespace/isolation
