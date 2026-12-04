@@ -48,6 +48,18 @@
     (shell/sh "git" "-C" dir "commit" "-q" "-m" "base")
     dir))
 
+(def ^{:stratum 0} prose-keyword-src
+  "A producer whose comment names two keywords as `:completed/:failed`,
+   as workflow_runner.clj's does: prose, not keyword literals."
+  (str "(ns a.b)\n"
+       ";; happy path below marks :completed/:failed after drain;\n"
+       "(defn f [] {:status :running})"))
+
+(def ^{:stratum 0} repeated-occurrences
+  "How many times a fixture repeats one prose line: enough that a scan
+   per occurrence, rather than per distinct candidate, shows in the count."
+  50)
+
 (deftest ^{:stratum 0} content-tokens-extracts-keywords-and-def-names
   (let [tokens (stale/content-tokens
                 "(defn read-ledger [x]\n  {:entries [] :skipped 0 :a 1})\n(def ^{:stratum 0} ledger-filename \"f\")")]
@@ -58,7 +70,36 @@
     (is (contains? tokens ":a")
         "extraction keeps short tokens; removed-tokens filters length")))
 
-(deftest ^{:stratum 0} removed-tokens-semantics
+(deftest ^{:stratum 0} content-tokens-are-whole-tokens
+  (testing "a keyword-shaped match after a token constituent is not extracted"
+    (let [tokens (stale/content-tokens ";; marks :completed/:failed, x.:dotted, foo-:dashed")]
+      (is (not (contains? tokens ":completed/")))
+      (is (not (contains? tokens ":completed")))
+      (is (not (contains? tokens ":failed")))
+      (is (not (contains? tokens ":dotted")))
+      (is (not (contains? tokens ":dashed")))))
+  (testing "a namespaced keyword whose name is `/` keeps its trailing slash"
+    (is (contains? (stale/content-tokens "(get ops :math//)") ":math//")))
+  (testing "the same keyword elsewhere as a whole token is still extracted"
+    (is (contains? (stale/content-tokens ";; :completed/:failed\n(= s :failed)")
+                   ":failed")))
+  (testing "every extracted token is present as a whole token in its content"
+    (doseq [content ["(defn read-ledger [x] {:entries [] :skipped 0})"
+                     ";; marks :completed/:failed after drain"
+                     "{:a/b 1 :c.d 2 :e-f? 3} ; see x/:g and :h."]
+            token (stale/content-tokens content)]
+      (is (stale/token-present? content token)
+          (str token " is extracted from but not present in " (pr-str content))))))
+
+(deftest ^{:stratum 0} token-present?-boundaries
+  (is (true? (stale/token-present? "(get r :skipped 0)" ":skipped")))
+  (is (false? (stale/token-present? "(get r :skipped 0)" ":skip")))
+  (is (false? (stale/token-present? "read-ledger-fast" "read-ledger")))
+  (is (true? (stale/token-present? "(read-ledger x)" "read-ledger"))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} removed-tokens-semantics
   (testing "a token absent from every after-content is removed"
     (is (= [":skipped"]
            (stale/removed-tokens ["{:entries [] :skipped 0}"]
@@ -74,15 +115,30 @@
                                  ["{:skipped 0}"]))))
   (testing "short tokens are filtered"
     (is (= []
-           (stale/removed-tokens ["{:a 1}"] ["{}"])))))
+           (stale/removed-tokens ["{:a 1}"] ["{}"]))))
+  (testing "unchanged content removes nothing, even where a keyword-shaped
+            match is not a whole token"
+    (is (= [] (stale/removed-tokens [prose-keyword-src] [prose-keyword-src]))))
+  (testing "a removed keyword whose name is `/` is reported"
+    (is (= [":math//"]
+           (stale/removed-tokens ["{:math// 1 :keep 2}"] ["{:keep 2}"]))))
+  (testing "rewording that comment removes no keyword: `:completed/` is
+            not a keyword"
+    (is (= [] (stale/removed-tokens [prose-keyword-src]
+                                    [(str/replace prose-keyword-src
+                                                  ":completed/:failed"
+                                                  "the terminal status")])))))
 
-(deftest ^{:stratum 0} token-present?-boundaries
-  (is (true? (stale/token-present? "(get r :skipped 0)" ":skipped")))
-  (is (false? (stale/token-present? "(get r :skipped 0)" ":skip")))
-  (is (false? (stale/token-present? "read-ledger-fast" "read-ledger")))
-  (is (true? (stale/token-present? "(read-ledger x)" "read-ledger"))))
-
-;------------------------------------------------------------------------------ Layer 1
+(deftest ^{:stratum 1} content-tokens-scans-each-distinct-candidate-once
+  (let [scanned (atom [])
+        present? stale/token-present?
+        content (str/join "\n" (repeat repeated-occurrences prose-keyword-src))]
+    (with-redefs [stale/token-present? (fn [blob token]
+                                         (swap! scanned conj token)
+                                         (present? blob token))]
+      (stale/content-tokens content))
+    (is (seq @scanned))
+    (is (= (count (distinct @scanned)) (count @scanned)))))
 
 (deftest ^{:stratum 1} check-guards
   (testing "no changed files -> pass, no warnings"

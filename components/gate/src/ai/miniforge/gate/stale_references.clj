@@ -91,8 +91,11 @@
   8)
 
 (def ^{:stratum 0} keyword-pattern
-  "Clojure keyword literals, namespaced or bare."
-  #"(?<![\w:]):[A-Za-z][A-Za-z0-9*+!?_<>=./-]*")
+  "Clojure keyword literals, namespaced or bare. A keyword's name is never
+   empty, so a match ends in `/` only when the name is `/` itself
+   (`:math//`); the `/` in prose such as `:completed/:failed` is not part
+   of the match."
+  #"(?<![\w:]):[A-Za-z](?:[A-Za-z0-9*+!?_<>=./-]*(?:[A-Za-z0-9*+!?_<>=.-]|//))?")
 
 (def ^{:stratum 0} def-name-pattern
   "Names bound by def/defn/defn-/defmacro/defmulti at any nesting."
@@ -166,12 +169,18 @@
   (second (re-find ns-pattern (str content))))
 
 (defn ^{:stratum 1} content-tokens
-  "The keyword literals and def'd names in `content`. Public for tests."
+  "The keyword literals and def'd names in `content` that
+   `token-present?` finds there as whole tokens -- the test removed-tokens
+   applies to the after-content, so unchanged content removes none.
+   Public for tests."
   [content]
   ;; keyword-pattern has no capture group, so re-seq yields the match
   ;; strings directly; def-name-pattern captures the bound name.
-  (into (set (re-seq keyword-pattern (str content)))
-        (map second (re-seq def-name-pattern (str content)))))
+  (let [s (str content)]
+    (into #{}
+          (comp (distinct) (filter #(token-present? s %)))
+          (concat (re-seq keyword-pattern s)
+                  (map second (re-seq def-name-pattern s))))))
 
 (defn- ^{:stratum 1} before-content
   "The pre-change content of `path`, or nil when the file is new."
