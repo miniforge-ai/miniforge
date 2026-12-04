@@ -48,6 +48,15 @@ Copilot's first review found five more problems, fixed here:
    choice to the node's runtime. The first component must now be a host with a dot or a port, or
    `localhost`.
 
+Copilot's second review found two more:
+
+1. A timed-out call with more stdin than a pipe holds, to a kubectl that ignores SIGTERM and never
+   reads it, never got SIGKILL: `Process.destroy` closes stdin after signalling and blocked on the
+   stuck feeder. Fixed in `subprocess/stop-tree!` (PR #2588), which now signals the process through
+   its handle; merged in here.
+2. The output-limit test ran GNU `yes` as kubectl on the Ubuntu runner, which rejects the prepended
+   `--context` and exits, so CI failed. The test now uses a stand-in that ignores its arguments.
+
 ## Changes in Detail
 
 1. `settings`: an explicit cluster context (never kubectl's current one), a digest-pinned image, a
@@ -89,11 +98,12 @@ That meets the rule's intent, the right cluster for every call, without the shar
    `localhost`, a dedicated kernel without a RuntimeClass) and the manifests (labels, RuntimeClass and
    node selector, no token, emptyDir only, non-root, every mount a declared volume, the node-default
    runtime omitting the RuntimeClass).
-2. `kubectl_boundary_test` in the agent-environments project, 7 tests and 15 assertions, runs the
+2. `kubectl_boundary_test` in the agent-environments project, 8 tests and 17 assertions, runs the
    boundary against real processes standing in for kubectl: the argument vector with and without a
    kubeconfig, stdin, a binary that cannot start, a call past its deadline (its process gone after),
-   a stand-in that ignores SIGTERM (killed at its deadline), `yes` past a 4 KiB limit
-   (`output-limit-exceeded`), and an interrupted caller (process stopped, interrupt kept). No
+   a stand-in that ignores SIGTERM (killed at its deadline), an endless writer past a 4 KiB limit
+   (`output-limit-exceeded`), an interrupted caller (process stopped, interrupt kept), and 4 MiB of
+   stdin to a stand-in that ignores SIGTERM and never reads (timed out and killed, no hang). No
    stand-in process is left running.
 3. Mutation checks, each failing the tests named: the image pattern ending in `$` (newline case); the
    old image pattern (registry case); overflow not stopping the call (limit test); the interrupt not
@@ -117,4 +127,5 @@ series supersedes.
 - [x] Settings, manifests and the kubectl boundary, with tests
 - [x] Gate 1 and gate 2 reviews before the first push
 - [x] Copilot round 1: five findings fixed
+- [x] Copilot round 2: the stdin hang fixed in PR #2588; the output-limit test portable to GNU `yes`
 - [ ] CI green, Copilot threads resolved, squash-merged
