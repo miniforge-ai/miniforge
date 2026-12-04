@@ -50,8 +50,7 @@
       (is (= :anomalies.agent-environment-kubernetes/path-outside-scratch (anomaly/subtype (files/scope-refusal path))) path))))
 
 (deftest ^{:stratum 1} test-a-symlink-escape-in-the-container-is-refused
-  (let [escaped (fx/failed-with "")
-        escape (assoc escaped :kubectl/exit files/path-escape-exit)]
+  (let [escape (fx/remote-exit files/path-escape-exit "")]
     (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch
            (anomaly/subtype (files/read-back fx/target "/work/link" (run-answering escape)))))
     (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch

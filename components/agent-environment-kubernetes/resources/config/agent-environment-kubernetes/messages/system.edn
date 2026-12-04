@@ -7,6 +7,7 @@
   :anomalies.agent-environment-kubernetes/kubectl-timeout "kubectl did not finish before its deadline"
   :anomalies.agent-environment-kubernetes/kubectl-unavailable "kubectl could not be started"
   :anomalies.agent-environment-kubernetes/kubectl-interrupted "The calling thread was interrupted; kubectl was stopped"
+  :anomalies.agent-environment-kubernetes/exec-status-unknown "kubectl exec ended without reporting the command's exit; the command may still run"
   :anomalies.agent-environment-kubernetes/output-limit-exceeded "kubectl's output passed the configured limit; kubectl was stopped"
   :anomalies.agent-environment-kubernetes/target-missing "The namespace no longer carries the environment's UID"
   :anomalies.agent-environment-kubernetes/file-write-failed "The file could not be written in the environment"

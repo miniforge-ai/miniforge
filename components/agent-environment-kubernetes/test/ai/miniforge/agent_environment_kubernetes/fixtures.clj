@@ -48,6 +48,12 @@
 
 (defn ^{:stratum 0} result [exit out] {:kubectl/exit exit :kubectl/out out :kubectl/err ""})
 
+(defn ^{:stratum 0} remote-exit
+  "What kubectl exec returns when the command itself exited with nonzero
+   `exit`, its stderr `err`: kubectl appends its own closing line."
+  [exit err]
+  {:kubectl/exit exit :kubectl/out "" :kubectl/err (str err "command terminated with exit code " exit "\n")})
+
 (defn ^{:stratum 0} failed-with
   "A kubectl call that exited nonzero with `err`."
   [err]
