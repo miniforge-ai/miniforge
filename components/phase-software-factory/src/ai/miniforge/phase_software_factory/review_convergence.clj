@@ -27,6 +27,7 @@
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.phase-software-factory.messages :as messages]
+   [ai.miniforge.response.interface :as response]
    [clojure.string :as str]
    [malli.core :as m]))
 
@@ -68,7 +69,14 @@
   "Phase 2b verdict tag set, flowing via [:phase :result :output
    :phase/verdict] to the FSM (read by :verdict/terminal?)."
   #{:approved :accept-with-warnings :repair-requested :stagnated :needs-decomposition
-    :exhausted :review/backend-timeout})
+    :exhausted :review/backend-timeout :review/reviewer-failed})
+
+(defn ^{:stratum 0} reviewer-failed?
+  "True when the reviewer returned an error and no review decision: it never
+   reviewed the change (the CLI could not start, the prompt overflowed the
+   context window, the call failed), so implement has nothing to repair."
+  [result review-decision]
+  (and (response/error? result) (nil? review-decision)))
 
 (defn ^{:stratum 0} classify-rejection-cause
   "Classify a blocked review: :warning-churn (warnings only, no blocking)
@@ -124,20 +132,24 @@
            (>= no-progress-streak max-no-progress-attempts))))
 
 (defn ^{:stratum 0} compute-phase-status
-  [reviewer-blocked? gate-failed?]
+  "The phase fails when the reviewer blocked the change, the reviewer failed
+   (`reviewer-failed?`), or a gate failed."
+  [reviewer-blocked? failed-review? gate-failed?]
   (cond
     reviewer-blocked? :failed
+    failed-review?    :failed
     gate-failed?      :failed
     :else             :completed))
 
 (defn ^{:stratum 0} compute-verdict
-  "Pick the verdict. Priority: backend-timeout → stagnated →
-   needs-decomposition → warning-churn (policy-resolved) → repair-requested
-   → exhausted → approved."
-  [{:keys [backend-timeout? reviewer-blocked? stagnated? needs-decomposition?
+  "Pick the verdict. Priority: backend-timeout → reviewer-failed →
+   stagnated → needs-decomposition → warning-churn (policy-resolved) →
+   repair-requested → exhausted → approved."
+  [{:keys [backend-timeout? failed-review? reviewer-blocked? stagnated? needs-decomposition?
            warning-churn? warning-churn-policy within-budget? actionable-feedback?]}]
   (cond
     backend-timeout?     :review/backend-timeout
+    failed-review?       :review/reviewer-failed
     stagnated?           :stagnated
     needs-decomposition? :needs-decomposition
 
@@ -235,10 +247,11 @@
            max-no-progress-attempts absolute-max-attempts
            max-warning-only-cycles warning-churn-policy]}]
   (let [backend-timeout?       (= :reviewer/backend-timeout (get-in result [:error :data :code]))
+        failed-review?         (reviewer-failed? result review-decision)
         reviewer-blocked?      (contains? blocking-decisions review-decision)
         current-fp             (agent/review-fingerprint review-artifact)
         stagnated?             (compute-stagnated? reviewer-blocked? prior-fingerprints current-fp)
-        phase-status           (compute-phase-status reviewer-blocked? gate-failed?)
+        phase-status           (compute-phase-status reviewer-blocked? failed-review? gate-failed?)
         feedback               (review-feedback result)
         review-cycle-count     (inc (count prior-fingerprints))
         current-blocking-count (count-blocking-issues review-artifact)
@@ -255,6 +268,7 @@
                                                                   warning-only-count
                                                                   max-warning-only-cycles)))
         verdict                (compute-verdict {:backend-timeout?     backend-timeout?
+                                                 :failed-review?       failed-review?
                                                  :reviewer-blocked?    reviewer-blocked?
                                                  :stagnated?           stagnated?
                                                  :needs-decomposition? needs-decomposition?

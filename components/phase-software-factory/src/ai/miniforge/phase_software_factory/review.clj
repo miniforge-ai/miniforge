@@ -129,21 +129,18 @@
                ;; hit the absolute ceiling.
                :review/blocking-counts (get-in ctx [:execution :review-blocking-counts] [])})))
 
-(defn- ^{:stratum 0} attach-backend-timeout-anomaly
-  "PR-B of phase-timeout stack: attach the backend-timeout anomaly to the
-   phase result so the workflow runner / evidence bundle can surface that
-   the reviewer LLM hit its adaptive timeout — the same pattern
-   `attach-stagnated-anomaly` and `attach-needs-decomposition-anomaly`
-   use for their terminal verdicts. Pulls the timeout message verbatim
-   from the agent's error result so operators see the actual
-   `stream-idle` / `stagnation` / etc. detail in post-mortem."
-  [ctx]
-  (let [agent-error-message (get-in ctx [:phase :result :error :message])
-        msg (or agent-error-message
-                (messages/t :review/backend-timeout))]
+(defn- ^{:stratum 0} attach-reviewer-error-anomaly
+  "Attach the anomaly for a review that produced no verdict, as
+   `attach-stagnated-anomaly` does for its verdict, so the workflow runner
+   and evidence bundle report what happened. The message is the reviewer's
+   own error (the `stream-idle` or `stagnation` detail of a timeout, or why
+   the reviewer never ran), else the catalog text under `fallback-key`."
+  [ctx category fallback-key]
+  (let [msg (or (get-in ctx [:phase :result :error :message])
+                (messages/t fallback-key))]
     (assoc-in ctx [:phase :error]
               {:message msg
-               :anomaly/category :anomalies.review/backend-timeout
+               :anomaly/category category
                :anomaly/message  msg})))
 
 (defn- ^{:stratum 0} attach-repair-handoff
@@ -274,7 +271,12 @@
     updated-ctx
 
     :review/backend-timeout
-    (attach-backend-timeout-anomaly updated-ctx)
+    (attach-reviewer-error-anomaly updated-ctx :anomalies.review/backend-timeout
+                                   :review/backend-timeout)
+
+    :review/reviewer-failed
+    (attach-reviewer-error-anomaly updated-ctx :anomalies.review/reviewer-failed
+                                   :review/reviewer-failed)
 
     :accept-with-warnings
     (if gate-failed?
