@@ -40,6 +40,20 @@
   (is (str/includes? (lines/status-line :failed)
                      (messages/t :workflow-runner/summary-failure))))
 
+(deftest ^{:stratum 0} a-phase-a-cancel-left-unfinished-is-not-shown-complete
+  ;; A cancel applied between implement attempts leaves the phase result
+  ;; at :retrying (seen on a Codex run: "✗ Phase :implement failure",
+  ;; then "✓ implement" in the summary).
+  (let [result {:execution/phase-results
+                {:implement {:status :retrying :metrics {:duration-ms 14589}}
+                 :verify    {:status :success  :metrics {:duration-ms 10}}
+                 :review    {:status :failed   :metrics {:duration-ms 10}}}}
+        line-for (fn [phase]
+                   (some #(when (str/includes? % phase) %) (lines/phase-lines result)))]
+    (is (str/starts-with? (line-for "implement") "…"))
+    (is (str/starts-with? (line-for "verify") "✓"))
+    (is (str/starts-with? (line-for "review") "✗"))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-cancelled-event-the-stream-refuses-publishes-a-failure-instead
