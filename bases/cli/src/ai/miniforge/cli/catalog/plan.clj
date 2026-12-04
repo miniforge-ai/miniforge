@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.catalog.plan
   "Pure catalog selection and experiment specification."
-  (:require [ai.miniforge.cli.catalog.attempt :as attempt]))
+  (:require [clojure.string :as str]
+            [ai.miniforge.cli.catalog.attempt :as attempt]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -29,6 +30,10 @@
 
 (defn- ^{:stratum 0} current-assessment? [card row]
   (and (not (:stale row)) (= (:commit card) (:source_commit row))))
+
+(defn- ^{:stratum 0} evidenced-experiment? [row]
+  (and (not (str/blank? (:experiment row)))
+       (some #(and (= "implementation" (:kind %)) (not (str/blank? (:path %)))) (:evidence row))))
 
 (defn ^{:stratum 0} work-spec [template candidate record evidence]
   (let [{:keys [card assessment]} candidate
@@ -44,7 +49,7 @@
      :spec/llm-backend :opencode
      :spec/constraints (:constraints template)
      :spec/acceptance-criteria criteria
-     :spec/metadata {:session-id (:id record) :catalog/card-key (:key card)}
+     :spec/metadata {:session-id (:id record) :catalog/card-key (:key card) :catalog/attempt record}
      :spec/priority (:priority template)
      :normative-refs (:normative-refs template)}))
 
@@ -55,6 +60,7 @@
 
 (defn- ^{:stratum 1} eligible? [policy decisions ledger active card row]
   (and row
+       (evidenced-experiment? row)
        (not (tabled? decisions card))
        (not (attempt/attempted? ledger card))
        (not (attempt/adopted? ledger card))

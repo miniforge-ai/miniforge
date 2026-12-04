@@ -34,6 +34,7 @@
                   :constraints ["Preserve verification and review gates."]}
         spec (sut/work-spec template candidate created "untrusted evidence")]
     (is (= (:id created) (get-in spec [:spec/metadata :session-id])))
+    (is (= created (get-in spec [:spec/metadata :catalog/attempt])))
     (is (= f/target-sha (:baseline_commit created)))
     (is (= f/source-sha (:source_commit created)))
     (is (= "example/source" (:source_repo created)))
@@ -71,8 +72,18 @@
   (is (= f/merged-sha (:merge_commit (attempt/reconcile (f/record) (f/pull-request) "now"))))
   (doseq [pr [(f/pull-request :state "OPEN") (f/pull-request :number 10)
               (f/pull-request :headRefOid f/source-sha) (f/pull-request :headRefName "unrelated")
-              (f/pull-request :headRepository {:nameWithOwner "other/fork"})]]
+              (f/pull-request :headRepository {:nameWithOwner "other/fork"})
+              (f/pull-request :repository {:nameWithOwner "other/target"})]]
     (is (not= "adopted" (:status (attempt/reconcile (f/record) pr "now"))))))
+
+(deftest ^{:stratum 0} test-closed-owned-pr-releases-lane-after-head-changes
+  (is (= "tabled" (:status (attempt/reconcile (f/record)
+                                             (f/pull-request :state "CLOSED" :headRefOid f/source-sha) "now")))))
+
+(deftest ^{:stratum 0} test-explicit-intent-still-requires-an-evidenced-experiment
+  (doseq [row [(f/assessment :experiment " ") (f/assessment :evidence [])
+              (f/assessment :evidence [{:path "README.md" :kind "documentation"}])]]
+    (is (nil? (f/select-candidate [(f/card)] [row] {:idea {:decision "adopt"}} {})))))
 
 (deftest ^{:stratum 0} test-attempt-records-preserve-history-without-duplicate-rows
   (let [initial {:attempts [(f/record :status "running")]}

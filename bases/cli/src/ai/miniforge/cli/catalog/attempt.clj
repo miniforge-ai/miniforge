@@ -31,12 +31,12 @@
   (let [others (remove #(= (:id record) (:id %)) (:attempts ledger))]
     {:schema_version 1 :attempts (conj (vec others) record)}))
 
-(defn ^{:stratum 0} matching-pr? [record pr]
+(defn ^{:stratum 0} owned-pr? [record pr]
   (and (= (:pr_number record) (:number pr))
+       (= (:target_repo record) (get-in pr [:repository :nameWithOwner]))
        (= (:target_repo record) (get-in pr [:headRepository :nameWithOwner]))
        (= (:branch record) (:headRefName pr))
-       (= (:base_branch record) (:baseRefName pr))
-       (= (:head_commit record) (:headRefOid pr))))
+       (= (:base_branch record) (:baseRefName pr))))
 
 (defn ^{:stratum 0} attempted? [ledger card]
   (some #(and (= (:key card) (:card_key %))
@@ -59,15 +59,20 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} matching-pr? [record pr]
+  (and (owned-pr? record pr) (= (:head_commit record) (:headRefOid pr))))
+
 (defn ^{:stratum 1} active-attempt [ledger]
   (first (filter #(contains? active-statuses (:status %)) (:attempts ledger))))
 
-(defn ^{:stratum 1} reconcile [record pr now]
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} reconcile [record pr now]
   (cond
     (and (matching-pr? record pr) (= "MERGED" (:state pr)) (seq (get-in pr [:mergeCommit :oid])))
     (assoc record :status "adopted" :merge_commit (get-in pr [:mergeCommit :oid]) :updated_at now)
 
-    (and (matching-pr? record pr) (= "CLOSED" (:state pr)))
+    (and (owned-pr? record pr) (contains? #{"CLOSED" "MERGED"} (:state pr)))
     (assoc record :status "tabled" :updated_at now)
 
     :else record))

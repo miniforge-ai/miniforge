@@ -37,14 +37,15 @@
   (merge {:id "idea" :priority 1 :disposition "review" :mode "adapt_idea" :effort "medium"
           :stale false :source_commit source-sha :target_commit target-sha
           :experiment "Demonstrate a baseline gap and its correction."
-          :evidence [{:path "components/example/core.clj"}]} overrides))
+          :evidence [{:path "components/example/core.clj" :kind "implementation"}]} overrides))
 
 (defn ^{:stratum 1} snapshot [cards rows]
   [{:schema_version 1 :cards cards}
    {:commit target-sha :review_ids (mapv :id rows) :assessments rows}])
 
 (defn ^{:stratum 1} pull-request [& {:as overrides}]
-  (merge {:number 9 :headRepository {:nameWithOwner "miniforge-ai/miniforge"}
+  (merge {:number 9 :repository {:nameWithOwner "miniforge-ai/miniforge"}
+          :headRepository {:nameWithOwner "miniforge-ai/miniforge"}
           :state "MERGED" :headRefName "mf/idea" :baseRefName "main"
           :headRefOid target-sha :mergeCommit {:oid merged-sha}} overrides))
 
