@@ -95,6 +95,27 @@
     entry
     (update-in entry (lease/artifacts-path entry) (fnil into []) references)))
 
+(defn ^{:stratum 0} admission-recorded
+  "`entry` with `admission` recorded as in flight, or unchanged when
+   `refusal-of` gives a reason the entry no longer admits it."
+  [refusal-of admission entry]
+  (if (refusal-of entry) entry (assoc-in entry [:entry/admissions (:admission/id admission)] admission)))
+
+(defn ^{:stratum 0} admission-cleared
+  "`entry` without the admission `id`."
+  [id entry]
+  (let [left (dissoc (:entry/admissions entry) id)]
+    (if (seq left) (assoc entry :entry/admissions left) (dissoc entry :entry/admissions))))
+
+(defn ^{:stratum 0} uncleared
+  "`result` once the ledger cleared its admission, `cleared` being the
+   change; else the ledger's anomaly in place of its value, with its steps:
+   the entry still shows the call in flight, its outcome unknown."
+  [cleared result]
+  (if (and (anomaly/anomaly? cleared) (not (anomaly/anomaly? result)))
+    (assoc result :call/value cleared :call/reason (anomaly/subtype cleared))
+    result))
+
 (defn ^{:stratum 0} recorded-call
   "`value` for provider `steps` the ledger recorded, else its anomaly and reason."
   [recorded value steps]
@@ -166,6 +187,15 @@
                        _ (lost-lease changed lease :environment/persist-artifacts at)]
         changed))))
 
+(defn ^{:stratum 1} cleared!
+  "Clear `admission` from `lease`'s entry once the provider answered, and
+   return `result`, or `uncleared`'s when the ledger did not clear it. A
+   call with no admission returns `result`."
+  [c lease admission result]
+  (if admission
+    (uncleared (controller/settle! c lease (partial admission-cleared (:admission/id admission))) result)
+    result))
+
 (defn ^{:stratum 1} persist-one
   [c lease target path]
   (anomaly/let-ok [text (protocol/read-file (provider c) target path)]
@@ -181,3 +211,21 @@
   (let [entry (controller/entry c (lease/lease-key lease))]
     {:entry entry
      :refusal (if (anomaly/anomaly? entry) entry (call-refusal c operation acting lease entry))}))
+
+(defn ^{:stratum 2} admitted!
+  "`entry-check` for a call that reaches the provider: a new admission is
+   recorded on `lease`'s entry by compare-and-set, with the lease, state and
+   principal checked inside it, so a cancel or release that lands first
+   refuses the call and one that lands after sees it in flight. Returns
+   `{:entry :refusal :admission}`; the call reaches no provider unless the
+   refusal is nil."
+  [c operation acting lease]
+  (let [admission {:admission/id (random-uuid)
+                   :admission/operation operation
+                   :admission/controller-id (:controller/id c)
+                   :admission/at (now c)}
+        refusal-of (partial call-refusal c operation acting lease)
+        changed (controller/settle! c lease (partial admission-recorded refusal-of admission))]
+    (if (anomaly/anomaly? changed)
+      {:entry nil :admission nil :refusal changed}
+      {:entry (:ledger/after changed) :admission admission :refusal (refusal-of (:ledger/after changed))})))

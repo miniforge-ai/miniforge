@@ -100,21 +100,26 @@
 (defn ^{:stratum 0} exec!
   "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`.
    Refused, with no provider call, unless `acting` is the principal that
-   acquired it and the grant that authorized the acquire still does now."
+   acquired it and the grant that authorized the acquire still does now.
+   The call is recorded on the lease's ledger entry before it reaches the
+   provider and cleared after: when the ledger cannot record it, nothing is
+   sent; when it cannot clear it, the entry keeps the call in flight, its
+   outcome unknown, and a value the call returned is replaced by the
+   ledger's anomaly."
   [c acting lease command]
   (or (v/check v/Acting acting schema/Lease lease schema/Command command)
       (lifecycle/exec! c acting lease command)))
 
 (defn ^{:stratum 0} write-file!
   "Write UTF-8 `text` at absolute `path` inside the leased environment,
-   under the same principal and live-grant checks as `exec!`."
+   under the same checks and ledger record as `exec!`."
   [c acting lease path text]
   (or (v/check v/Acting acting schema/Lease lease schema/AbsolutePath path :string text)
       (lifecycle/write-file! c acting lease path text)))
 
 (defn ^{:stratum 0} read-file
   "The UTF-8 text at `path` inside the leased environment, or an anomaly;
-   under the same principal and live-grant checks as `exec!`."
+   under the same checks and ledger record as `exec!`."
   [c acting lease path]
   (or (v/check v/Acting acting schema/Lease lease schema/AbsolutePath path)
       (lifecycle/read-file c acting lease path)))
@@ -124,7 +129,7 @@
    and record every reference the store accepted on the lease's ledger
    entry. Returns the references in path order, or the first anomaly; when
    the ledger did not record the accepted ones, its anomaly. Under the same
-   principal and live-grant checks as `exec!`."
+   checks and ledger record as `exec!`."
   [c acting lease paths]
   (or (v/check v/Acting acting schema/Lease lease [:vector schema/AbsolutePath] paths)
       (lifecycle/persist-artifacts! c acting lease paths)))

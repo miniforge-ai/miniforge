@@ -117,7 +117,7 @@
 
 (defn- ^{:stratum 0} admission-check
   "The entry check, then for exec, copy and export the live grant, then the
-   entry check again on a fresh read: the grant lookup can block, and a
+   call's admission recorded in the ledger: the grant lookup can block, and a
    cancel or release that lands meanwhile must refuse the call."
   [c operation acting lease]
   (let [checked (support/entry-check c operation acting lease)
@@ -125,7 +125,7 @@
     (cond
       (:refusal checked) checked
       authority (assoc checked :refusal authority)
-      (contains? admission/operation-effects operation) (support/entry-check c operation acting lease)
+      (contains? admission/operation-effects operation) (support/admitted! c operation acting lease)
       :else checked)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -148,16 +148,18 @@
    from the ledger, never from what the caller holds: the acting tenant,
    the lease and the entry's state, the principal that acquired it, and
    for exec, copy and export the grant that authorized it, as it stands
-   now. A refusal reaches no provider."
+   now, and the call's admission, cleared once the provider answers. A
+   refusal reaches no provider."
   [c operation acting lease call]
   (let [subject (receipt/lease-subject acting lease)
         forged (admission/tenant-refusal acting (:lease/tenant-id lease))
-        {:keys [entry refusal]} (when-not forged (admission-check c operation acting lease))]
+        {:keys [entry refusal admission]} (when-not forged (admission-check c operation acting lease))]
     (cond
       forged (controller/refuse! c subject operation forged [])
       (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject operation refusal)
       refusal (controller/refuse! c subject operation refusal [])
-      :else (controller/finish! c subject operation (call (controller/target entry))))))
+      :else (controller/finish! c subject operation
+                                (support/cleared! c lease admission (call (controller/target entry)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

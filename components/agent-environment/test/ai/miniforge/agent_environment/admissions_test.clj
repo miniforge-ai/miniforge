@@ -1,0 +1,95 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment.admissions-test
+  (:require
+   [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-environment.interface.ledger :as store]
+   [ai.miniforge.agent-environment.lease :as lease]
+   [ai.miniforge.agent-environment.ledger-faults :as faults :refer [outage-world]]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [clojure.test :refer [deftest is]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} file-path
+  "A file the tests write into an environment and copy out."
+  "/work/out.txt")
+
+(def ^{:stratum 0} ledger-down :anomalies.agent-environment/ledger-unavailable)
+
+(defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
+
+(defn- ^{:stratum 0} acquired
+  [w]
+  (:environment/lease (fx/acquire w (:a w) (fx/request w (:a w)))))
+
+(defn- ^{:stratum 0} stored
+  "`lease`'s entry as `w`'s ledger holds it."
+  [w lease]
+  (:ledger/entry (store/read-entry (:inner w) (lease/lease-key lease))))
+
+(defn- ^{:stratum 0} provider-calls [w] (select-keys @(:calls w) [:exec! :write-file! :read-file]))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} in-flight
+  "The operations of the calls `lease`'s entry shows in flight."
+  [w lease]
+  (mapv :admission/operation (vals (:entry/admissions (stored w lease)))))
+
+(deftest ^{:stratum 1} test-a-call-the-ledger-cannot-record-reaches-no-provider
+  (let [w (outage-world)
+        lease (acquired w)]
+    (swap! (:faults w) assoc :writes 0)
+    (is (= ledger-down (reason (env/exec! (:c w) (:a w) lease fx/probe-command))))
+    (is (= ledger-down (reason (env/write-file! (:c w) (:a w) lease file-path "contents"))))
+    (is (= ledger-down (reason (env/read-file (:c w) (:a w) lease file-path))))
+    (is (= ledger-down (reason (env/persist-artifacts! (:c w) (:a w) lease [file-path]))))
+    (is (= {} (provider-calls w)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-cancel-that-lands-first-refuses-the-call
+  (let [w (outage-world)
+        lease (acquired w)
+        rival (faults/controller-over w (:inner w))]
+    (swap! (:faults w) assoc :before-write #(env/cancel! rival (:a w) lease))
+    (is (= :anomalies.agent-environment/environment-cancelled (reason (env/exec! (:c w) (:a w) lease fx/probe-command))))
+    (is (= {} (provider-calls w)))
+    (is (= [] (in-flight w lease)))))
+
+(deftest ^{:stratum 2} test-a-call-the-ledger-cannot-clear-stays-in-flight
+  (let [w (outage-world)
+        lease (acquired w)]
+    (swap! (:faults w) assoc :writes 1)
+    (is (= ledger-down (reason (env/exec! (:c w) (:a w) lease fx/probe-command))))
+    (swap! (:faults w) assoc :writes nil)
+    (is (= {:exec! 1} (provider-calls w)))
+    (is (= [[:outcome/applied ledger-down]]
+           (mapv (juxt :receipt/outcome :receipt/reason) (faults/receipts-of w :environment/exec))))
+    (is (= [:environment/exec] (in-flight w lease)))))
+
+(deftest ^{:stratum 2} test-a-failed-call-keeps-its-failure-when-the-ledger-cannot-clear-it
+  (let [w (outage-world)
+        lease (acquired w)
+        failed (anomaly/anomaly :fault "exec failed" {})]
+    (swap! (:hooks w) assoc :exec! (constantly failed))
+    (swap! (:faults w) assoc :writes 1)
+    (is (= failed (env/exec! (:c w) (:a w) lease fx/probe-command)))
+    (is (= [:environment/exec] (in-flight w lease)))))
