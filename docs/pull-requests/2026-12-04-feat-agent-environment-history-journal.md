@@ -116,6 +116,10 @@ links revisions 4 and 5 may show 5 without 4, and a reader then reported a missi
 healthy journal. Revisions past the store's verified head are now read by name up to the highest
 listed; the listing decides gaps only below that head, where every file predates it.
 
+Its fifth review found that those reads were eager: a stray file named for a revision far past
+the chain made the store read every revision up to it before verification could stop. They are
+now lazy, and verification stops at the first gap.
+
 ## Not in This PR
 
 1. Exporting and restoring a key's history, and replay checks across an export. The ledger export
@@ -146,7 +150,7 @@ listed; the listing decides gaps only below that head, where every file predates
       not move the store's head back: a later truncation is still refused.
    8. `publish-new!` refuses to replace an existing record file.
    9. A listing that misses a record linked during it does not read as a gap: the record is read
-      by name.
+      by name. A stray name far past the chain is refused at the first gap, within a time bound.
    10. A read returns the entry as stored: mutating a Date written or returned earlier changes
        nothing.
    11. An entry that would not read back, or is not a map, is refused with nothing written.
@@ -155,9 +159,9 @@ listed; the listing decides gaps only below that head, where every file predates
    12. A controller over the journal acquires, runs one exec, and releases. The history runs
        from `provisioning` to `released` with contiguous revisions and holds the exec's
        admission; a fresh controller over the same directory reads the lease as released.
-2. Mutation check: with each of the 28 new checks removed or inverted in turn, at least one test
+2. Mutation check: with each of the 29 new checks removed or inverted in turn, at least one test
    fails.
-3. The agent-environment suite passes: 172 tests with 651 assertions. clj-kondo and stratum-lint
+3. The agent-environment suite passes: 172 tests with 652 assertions. clj-kondo and stratum-lint
    are clean.
 
 Fake-provider evidence only.
