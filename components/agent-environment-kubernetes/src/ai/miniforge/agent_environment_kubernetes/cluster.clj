@@ -51,6 +51,17 @@
 (defn ^{:stratum 0} ready? [pod]
   (boolean (some #(and (= "Ready" (:type %)) (= "True" (:status %))) (get-in pod [:status :conditions]))))
 
+(defn ^{:stratum 0} exec
+  "Run `argv` in the workload container with `stdin`: kubectl's own result,
+   whose exit is the command's exit."
+  [run namespace argv stdin]
+  (run (into ["exec" "-i" "-n" namespace manifests/pod-name "-c" manifests/container-name "--"] argv) stdin))
+
+(defn ^{:stratum 0} create!
+  "Create one manifest; kubectl's result, whose output is the created object."
+  [run manifest]
+  (run ["create" "-f" "-" "-o" "json"] (json/generate-string manifest)))
+
 (defn- ^{:stratum 0} answered-with?
   "True when the API server answered with an error naming `reason`."
   [reason result]
@@ -85,6 +96,9 @@
 
 (defn ^{:stratum 1} parsed [result]
   (when (ok? result) (json/parse-string (:kubectl/out result) true)))
+
+(defn ^{:stratum 1} runtime-class? [run class-name]
+  (ok? (run ["get" "runtimeclass" class-name "-o" "name"] nil)))
 
 (defn ^{:stratum 1} eligible-nodes? [run selector]
   (let [args (cond-> ["get" "nodes" "-o" "name"] (seq selector) (into ["-l" (selector-arg selector)]))
