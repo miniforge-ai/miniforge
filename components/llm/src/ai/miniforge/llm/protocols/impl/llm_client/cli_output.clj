@@ -616,11 +616,13 @@
    - The last reported `:stop-reason` and the turn count (absolute
      `:num-turns`, else one per `:increment-turns`) are kept, so a
      truncated turn still reads as truncated.
-   - Native tool items are `:tools-called`."
+   - Native tool items are `:tools-called`.
+   - Lines the parser could not parse are reported, bounded, as
+     `:stream-parse-anomalies`, as on the streaming path."
   [stream-parser output exit-code stderr]
-  (let [parsed (->> (str/split-lines (or output ""))
-                    (keep stream-parser)
-                    (remove anomaly/anomaly?))
+  (let [signals (keep stream-parser (str/split-lines (or output "")))
+        parse-anomalies (reduce record-parse-anomaly {} (filter anomaly/anomaly? signals))
+        parsed (remove anomaly/anomaly? signals)
         delta-text (fn [events] (->> events (keep :delta) (apply str) str/trim))
         text (delta-text (remove #(or (:tool-use %) (:tool-result %) (:heartbeat %) (:error? %))
                                  parsed))
@@ -661,6 +663,7 @@
       stop-reason (assoc :stop-reason stop-reason)
       num-turns (assoc :num-turns num-turns)
       (seq tools) (assoc :tools-called tools)
+      (seq parse-anomalies) (assoc :stream-parse-anomalies parse-anomalies)
       (seq stderr) (assoc :stderr stderr))))
 
 (defn ^{:stratum 1} success-response

@@ -52,6 +52,9 @@ Codex they received the event stream instead of the model's answer.
      exit 0 too.
    - No answer is the empty-output error, keeping the raw output.
    - An error keeps the usage its events reported.
+   - Lines the parser cannot read are reported, bounded, as
+     `:stream-parse-anomalies`, and `complete-impl` logs them once, as
+     the streaming path does.
 3. `completion/complete-impl` uses it for a backend with
    `:buffered-output :jsonl` and keeps `parse-cli-output` for the rest.
 
@@ -66,6 +69,7 @@ Codex they received the event stream instead of the model's answer.
    - An error notification stays out of the answer; an error with no
      answer is an error.
    - A `nil` count does not throw, and partial or missing usage is marked.
+   - An unreadable line is counted on the response and logged.
 2. Mutation checks: routing Codex back to `parse-cli-output` fails 7
    assertions. Folding error text into the answer, keeping non-numeric
    counts, or dropping the stop reason each fails its test.

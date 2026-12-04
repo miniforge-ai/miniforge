@@ -196,6 +196,8 @@
             response (if (= :jsonl (:buffered-output backend-config))
                        (cli-output/parse-jsonl-output (:stream-parser backend-config)
                                                       (:out result) (:exit result) (:err result))
-                       (cli-output/parse-cli-output (:out result) (:exit result) (:err result)))]
+                       (cli-output/parse-cli-output (:out result) (:exit result) (:err result)))
+            _ (cli-output/log-parse-anomalies! logger backend
+                                               (:stream-parse-anomalies response))]
         (log-response logger response)
         response))))

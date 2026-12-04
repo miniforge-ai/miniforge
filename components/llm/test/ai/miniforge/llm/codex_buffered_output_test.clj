@@ -24,7 +24,8 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest testing is]]
    [cheshire.core :as json]
-   [ai.miniforge.llm.interface :as llm]))
+   [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.logging.interface :as log]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -49,6 +50,24 @@
   "JSONL output for `events`."
   [events]
   (str/join "\n" (map json/generate-string events)))
+
+(deftest ^{:stratum 0} unparseable-buffered-lines-are-reported-test
+  (testing "a line the parser cannot read is counted and logged, not dropped"
+    (let [[logger entries] (log/collecting-logger)
+          out (str/join "\n" [(json/generate-string
+                                {:type "item.completed"
+                                 :item {:id "item_0" :type "agent_message" :text "OK"}})
+                               "warning: not json {"
+                               (json/generate-string
+                                {:type "turn.completed"
+                                 :usage {:input_tokens 10 :output_tokens 2}})])
+          resp (llm/complete (llm/create-client {:backend :codex
+                                                 :logger logger
+                                                 :exec-fn (fn [& _] {:out out :err "" :exit 0})})
+                             {:prompt "Reply with exactly OK"})]
+      (is (= "OK" (:content resp)))
+      (is (= 1 (get-in resp [:stream-parse-anomalies :count])))
+      (is (= 1 (count (filter #(= :agent/stream-parse-anomalies (:log/event %)) @entries)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
