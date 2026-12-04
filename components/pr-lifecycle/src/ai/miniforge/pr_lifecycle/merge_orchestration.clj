@@ -62,7 +62,10 @@
   "Merge the head read before readiness ran. `--match-head-commit` makes
    GitHub refuse the merge request if the head moved after that read."
   [operations worktree-path pr-number policy context readiness head-result]
-  (dag/when-let-ok
+  (if (and (:expected-head-sha context)
+           (not= (:expected-head-sha context) (get-in head-result [:data :pr/head-sha])))
+    (dag/err :head-changed (messages/t :merge/head-changed))
+    (dag/when-let-ok
    [head head-result
     repository-result ((:read-repository operations) worktree-path)
     transaction-result (governed/transact!
@@ -72,7 +75,7 @@
                          :pr/head-sha (:pr/head-sha (:data head))}
                         readiness policy context (Instant/now))]
     (outcome/settlement-result operations worktree-path pr-number policy context
-                               (:data transaction-result))))
+                               (:data transaction-result)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
