@@ -117,7 +117,8 @@
      - environment-id: ID from acquire-environment!
      - opts: {:branch string         ; task branch name
               :message string         ; commit message
-              :workdir string}        ; workspace directory
+              :workdir string         ; workspace directory
+              :base-sha string}       ; commit the workspace was cut from
 
      Returns result with {:persisted? bool :commit-sha string}")
 
