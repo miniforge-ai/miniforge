@@ -33,18 +33,17 @@
 
 (defn ^{:stratum 0} now [c] ((:controller/clock c)))
 
-(defn ^{:stratum 0} failure-step [reason] {:step/name reason :step/outcome :outcome/failed})
+(defn ^{:stratum 0} failure-step [reason] (receipt/step reason :outcome/failed))
 
-(defn ^{:stratum 0} applied-step [step-name] {:step/name step-name :step/outcome :outcome/applied})
+(defn ^{:stratum 0} applied-step [step-name] (receipt/step step-name :outcome/applied))
 
 (def ^{:stratum 0} unreported-step
   "What a provider response without steps confirms: nothing."
-  {:step/name :step/unreported :step/outcome :outcome/uncertain})
+  (receipt/step :step/unreported :outcome/uncertain))
 
 (defn ^{:stratum 0} artifact-step
   [stored]
-  {:step/name :artifact/persisted
-   :step/outcome (if (anomaly/anomaly? stored) :outcome/failed :outcome/applied)})
+  (receipt/step :artifact/persisted (if (anomaly/anomaly? stored) :outcome/failed :outcome/applied)))
 
 (defn ^{:stratum 0} as-call
   [result]
@@ -102,7 +101,6 @@
   (if (refusal-of entry) entry (assoc-in entry [:entry/admissions (:admission/id admission)] admission)))
 
 (defn ^{:stratum 0} admission-cleared
-  "`entry` without the admission `id`."
   [id entry]
   (let [left (dissoc (:entry/admissions entry) id)]
     (if (seq left) (assoc entry :entry/admissions left) (dissoc entry :entry/admissions))))
@@ -127,8 +125,9 @@
    entry confirms nothing."
   [c lease ids]
   (let [entry (controller/entry c (lease/lease-key lease))
-        open? (or (anomaly/anomaly? entry) (some (get entry :entry/admissions {}) ids))]
-    {:step/name :step/admitted-calls-ended :step/outcome (if open? :outcome/uncertain :outcome/applied)}))
+        open? (or (anomaly/anomaly? entry) (some (get entry :entry/admissions {}) ids))
+        outcome (if open? :outcome/uncertain :outcome/applied)]
+    (receipt/step :step/admitted-calls-ended outcome)))
 
 (defn ^{:stratum 0} recorded-call
   "`value` for provider `steps` the ledger recorded, else its anomaly and reason."
@@ -245,7 +244,8 @@
                    :admission/controller-id (:controller/id c)
                    :admission/at (now c)}
         refusal-of (partial call-refusal c operation acting lease)
-        changed (controller/settle! c lease (partial admission-recorded refusal-of admission))]
+        changed (controller/settle! c lease (partial admission-recorded refusal-of admission))
+        after (:ledger/after changed)]
     (if (anomaly/anomaly? changed)
       {:entry nil :admission nil :refusal changed}
-      {:entry (:ledger/after changed) :admission admission :refusal (refusal-of (:ledger/after changed))})))
+      {:entry after :admission admission :refusal (refusal-of after)})))

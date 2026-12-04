@@ -115,7 +115,7 @@
 (deftest ^{:stratum 2} test-a-persist-that-stored-nothing-writes-nothing
   (let [w (outage-world)
         lease (acquired-lease w (fx/request w (:a w)))]
-    (testing "given the ledger takes only the call's admission and its clearing"
+    (testing "given the ledger takes only the call's admission and its clearing → the persist's own failure"
       (swap! (:faults w) assoc :writes 2)
       (is (= :not-found (:anomaly/type (env/persist-artifacts! (:c w) (:a w) lease [missing-path])))))))
 

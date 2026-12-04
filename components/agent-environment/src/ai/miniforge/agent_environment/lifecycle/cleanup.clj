@@ -132,7 +132,7 @@
         steps (support/reported-steps (protocol/deprovision! (support/provider c) at) :deprovision/steps)
         verified? (gone? c at uid)
         verify-outcome (if verified? :outcome/applied :outcome/uncertain)]
-    {:steps (conj steps {:step/name :step/verified :step/outcome verify-outcome})
+    {:steps (conj steps (receipt/step :step/verified verify-outcome))
      :applied? (= :outcome/applied (receipt/steps-outcome steps))
      :verified? verified?}))
 

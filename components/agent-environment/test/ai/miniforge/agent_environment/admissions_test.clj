@@ -33,6 +33,10 @@
 
 (def ^{:stratum 0} ledger-down :anomalies.agent-environment/ledger-unavailable)
 
+(def ^{:stratum 0} failed-exec
+  "What a provider answers for an exec that failed in the environment."
+  (anomaly/anomaly :fault "exec failed" {}))
+
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
 
 (defn- ^{:stratum 0} acquired
@@ -51,14 +55,34 @@
         {:ledger/keys [entry revision]} (store/read-entry (:inner w) k)]
     (store/write-entry! (:inner w) k revision (dissoc entry :entry/admissions))))
 
-(defn- ^{:stratum 0} during!
-  "Run `f` inside the provider's next `op` call, before it answers."
+(defn- ^{:stratum 0} once-then
+  "Clear the `op` hook, then run `f`; nil, so the provider still answers."
   [w op f]
-  (swap! (:hooks w) assoc op (fn [] (swap! (:hooks w) dissoc op) (f) nil)))
+  (swap! (:hooks w) dissoc op)
+  (f)
+  nil)
+
+(defn- ^{:stratum 0} cancelled-into!
+  "Cancel `lease`, keep the result in `cancelled`, and leave `w`'s ledger readable."
+  [w lease cancelled]
+  (reset! cancelled (env/cancel! (:c w) (:a w) lease))
+  (swap! (:faults w) assoc :reads? true))
 
 (defn- ^{:stratum 0} provider-calls [w] (select-keys @(:calls w) [:exec! :write-file! :read-file]))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} during!
+  "Run `f` inside the provider's next `op` call, before it answers."
+  [w op f]
+  (swap! (:hooks w) assoc op (partial once-then w op f)))
+
+(defn- ^{:stratum 1} stopped-ending-calls!
+  "As a provider stop that ends every running call would, then leave `w`'s
+   ledger readable or not."
+  [w lease reads?]
+  (ended-under! w lease)
+  (swap! (:faults w) assoc :reads? reads?))
 
 (defn- ^{:stratum 1} in-flight
   "The operations of the calls `lease`'s entry shows in flight."
@@ -75,28 +99,28 @@
     (is (= ledger-down (reason (env/persist-artifacts! (:c w) (:a w) lease [file-path]))))
     (is (= {} (provider-calls w)))))
 
-(deftest ^{:stratum 1} test-a-cancel-confirms-only-what-it-reads
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-cancel-confirms-only-what-it-reads
   (doseq [[reads? outcome] [[true :outcome/applied] [false :outcome/uncertain]]]
-    (testing (str "given the provider's stop ended a running exec, the entry readable: " reads?)
+    (testing (str "given the provider's stop ended a running exec, the entry readable: " reads? " → " outcome)
       (let [w (outage-world)
             lease (acquired w)
             cancelled (atom nil)]
-        (during! w :cancel! #(do (ended-under! w lease) (swap! (:faults w) assoc :reads? reads?)))
-        (during! w :exec! #(do (reset! cancelled (env/cancel! (:c w) (:a w) lease)) (swap! (:faults w) assoc :reads? true)))
+        (during! w :cancel! (partial stopped-ending-calls! w lease reads?))
+        (during! w :exec! (partial cancelled-into! w lease cancelled))
         (env/exec! (:c w) (:a w) lease fx/probe-command)
         (is (= outcome (:call/outcome @cancelled)))))))
 
-(deftest ^{:stratum 1} test-a-cancel-does-not-wait-on-calls-it-still-admits
+(deftest ^{:stratum 2} test-a-cancel-does-not-wait-on-calls-it-still-admits
   (let [w (outage-world)
         lease (acquired w)
         cancelled (atom nil)]
     (env/write-file! (:c w) (:a w) lease file-path "contents")
-    (during! w :read-file #(reset! cancelled (env/cancel! (:c w) (:a w) lease)))
+    (during! w :read-file (partial cancelled-into! w lease cancelled))
     (is (vector? (env/persist-artifacts! (:c w) (:a w) lease [file-path])))
     (is (= :outcome/applied (:call/outcome @cancelled)))
     (is (not (contains? (stored w lease) :entry/admissions)))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-cancel-that-lands-first-refuses-the-call
   (let [w (outage-world)
@@ -125,18 +149,17 @@
 
 (deftest ^{:stratum 2} test-a-failed-call-keeps-its-failure-when-the-ledger-cannot-clear-it
   (let [w (outage-world)
-        lease (acquired w)
-        failed (anomaly/anomaly :fault "exec failed" {})]
-    (swap! (:hooks w) assoc :exec! (constantly failed))
+        lease (acquired w)]
+    (swap! (:hooks w) assoc :exec! (constantly failed-exec))
     (swap! (:faults w) assoc :writes 1)
-    (is (= failed (env/exec! (:c w) (:a w) lease fx/probe-command)))
+    (is (= failed-exec (env/exec! (:c w) (:a w) lease fx/probe-command)))
     (is (= [:environment/exec] (in-flight w lease)))))
 
 (deftest ^{:stratum 2} test-a-cancel-while-a-call-runs-is-uncertain-until-it-ends
   (let [w (outage-world)
         lease (acquired w)
         cancelled (atom nil)]
-    (during! w :exec! #(reset! cancelled (env/cancel! (:c w) (:a w) lease)))
+    (during! w :exec! (partial cancelled-into! w lease cancelled))
     (env/exec! (:c w) (:a w) lease fx/probe-command)
     (is (= :outcome/uncertain (:call/outcome @cancelled)))
     (is (= [:step/admitted-calls-ended :outcome/uncertain]

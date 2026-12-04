@@ -54,6 +54,8 @@ this window in a comment.
    runs in it.
 5. The interface docstrings for `exec!`, `write-file!`, `read-file`, `persist-artifacts!` and
    `cancel!` state this.
+6. `receipt/step` builds a receipt step from its name and outcome. The step maps that `support`,
+   `cleanup` and `reconcile` built by hand now use it, as does the new step.
 
 ## Design Notes
 
