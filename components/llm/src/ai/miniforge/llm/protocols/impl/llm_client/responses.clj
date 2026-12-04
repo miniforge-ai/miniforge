@@ -37,19 +37,22 @@
 (defn ^{:stratum 0} llm-success
   "Build a successful LLM response.
 
-   Without a usage map, or with an empty one (an HTTP provider that sent
-   neither count), the backend reported no usage: `:tokens` is 0 so
-   arithmetic downstream holds, and `:usage-unavailable? true` says the 0
-   is not a measurement. A reported usage of zero carries no mark."
+   Unless the usage map reports both an input and an output count, the
+   total is not a measurement: no map, an empty one (an HTTP provider that
+   sent neither count) or a map missing one count gives
+   `:usage-unavailable? true`, with `:tokens` summing what was reported so
+   arithmetic downstream holds. Reported zeros are a measurement."
   ([content]
    (llm-success content nil))
   ([content {:keys [usage exit-code]}]
-   (let [unreported? (empty? usage)
+   (let [unreported? (not (and (number? (:input-tokens usage))
+                               (number? (:output-tokens usage))))
          usage (or usage {:input-tokens 0 :output-tokens 0})]
      (cond-> {:success true
               :content content
               :usage usage
-              :tokens (+ (get usage :input-tokens 0) (get usage :output-tokens 0))}
+              ;; `or`, not a get default: a count can be present as nil.
+              :tokens (+ (or (:input-tokens usage) 0) (or (:output-tokens usage) 0))}
        unreported? (assoc :usage-unavailable? true)
        (some? exit-code) (assoc :exit-code exit-code)))))
 
