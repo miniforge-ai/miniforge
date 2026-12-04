@@ -109,24 +109,6 @@
     (is (= 13689 (:tokens (llm/usage-totals ledger))))
     (is (= 1 (:calls (llm/usage-totals ledger))))))
 
-(deftest ^{:stratum 0} an-empty-stream-retry-counts-both-invocations-test
-  (testing "the empty streamed call and its buffered retry are two calls"
-    (let [ledger (llm/create-usage-ledger)
-          started (json/generate-string {:type "thread.started" :thread_id "t"})
-          client (llm/create-client
-                  {:backend :codex
-                   :usage-ledger ledger
-                   :stream-exec-fn (fn [_cmd on-line _opts]
-                                     (on-line started)
-                                     {:out started :err "" :exit 0})
-                   :exec-fn (fn
-                              ([_cmd] {:out "retried answer" :err "" :exit 0})
-                              ([_cmd _opts] {:out "retried answer" :err "" :exit 0}))})
-          resp (llm/complete-stream client {:prompt "one"} (fn [_] nil))]
-      (is (:success resp))
-      (is (= 2 (:calls (llm/usage-totals ledger))))
-      (is (true? (:tokens-unavailable? (llm/usage-totals ledger)))))))
-
 (defn ^{:stratum 0} blank-stream-client
   "A Codex client on `ledger` whose streamed call exits 0 with blank
    stdout, so it is retried without streaming."
@@ -157,6 +139,24 @@
         (is (not (contains? totals :cost-unavailable?)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} an-empty-stream-retry-counts-both-invocations-test
+  (testing "the empty streamed call and its buffered retry are two calls"
+    (let [ledger (llm/create-usage-ledger)
+          started (json/generate-string {:type "thread.started" :thread_id "t"})
+          client (llm/create-client
+                  {:backend :codex
+                   :usage-ledger ledger
+                   :stream-exec-fn (fn [_cmd on-line _opts]
+                                     (on-line started)
+                                     {:out started :err "" :exit 0})
+                   :exec-fn (fn
+                              ([_cmd] {:out buffered-answer :err "" :exit 0})
+                              ([_cmd _opts] {:out buffered-answer :err "" :exit 0}))})
+          resp (llm/complete-stream client {:prompt "one"} (fn [_] nil))]
+      (is (:success resp))
+      (is (= 2 (:calls (llm/usage-totals ledger))))
+      (is (true? (:tokens-unavailable? (llm/usage-totals ledger)))))))
 
 (defn ^{:stratum 1} ledger-client
   "A Codex client on `ledger`: streaming calls emit `lines`; buffered
