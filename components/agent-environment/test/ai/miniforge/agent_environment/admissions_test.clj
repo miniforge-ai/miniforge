@@ -23,13 +23,19 @@
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger-faults :as faults :refer [outage-world]]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} file-path
   "A file the tests write into an environment and copy out."
   "/work/out.txt")
+
+(def ^{:stratum 0} missing-path
+  "A path no test writes, so copying it out fails."
+  "/work/missing.txt")
 
 (def ^{:stratum 0} ledger-down :anomalies.agent-environment/ledger-unavailable)
 
@@ -153,7 +159,20 @@
     (swap! (:hooks w) assoc :exec! (constantly failed-exec))
     (swap! (:faults w) assoc :writes 1)
     (is (= failed-exec (env/exec! (:c w) (:a w) lease fx/probe-command)))
-    (is (= [:environment/exec] (in-flight w lease)))))
+    (testing "given a persist of a path the environment lacks → its own failure, not the ledger's"
+      (swap! (:faults w) assoc :writes 1)
+      (is (= :not-found (:anomaly/type (env/persist-artifacts! (:c w) (:a w) lease [missing-path])))))
+    (is (= #{:environment/exec :environment/persist-artifacts} (set (in-flight w lease))))))
+
+(deftest ^{:stratum 2} test-a-call-admitted-just-before-expiry-runs-and-clears
+  (let [w (outage-world)
+        lease (acquired w)
+        clock (atom (Instant/now))
+        c (faults/restarted w #(deref clock))]
+    (swap! (:faults w) assoc :before-write #(reset! clock (.plusSeconds ^Instant (:expires-at w) 1)))
+    (env/exec! c (:a w) lease fx/probe-command)
+    (is (= {:exec! 1} (provider-calls w)))
+    (is (= [] (in-flight w lease)))))
 
 (deftest ^{:stratum 2} test-a-cancel-while-a-call-runs-is-uncertain-until-it-ends
   (let [w (outage-world)

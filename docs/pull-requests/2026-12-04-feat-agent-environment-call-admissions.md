@@ -41,10 +41,13 @@ this window in a comment.
    1. When the ledger fails, the call is refused with its anomaly and reaches no provider.
    2. When the entry no longer admits the call, it is refused with that reason and the entry is
       left unchanged.
+   3. The recorded admission is the decision. A check that fails only after it, as when the
+      request expires during the write, does not refuse a call already admitted.
 2. `support/cleared!`: once the provider answers, the admission is removed by compare-and-set.
    When the ledger cannot remove it, the entry keeps it: the call's id and operation, outcome
    unknown. A value the call returned is then replaced by the ledger's anomaly; the receipt keeps
-   the provider steps and names the ledger's reason. A provider failure is returned unchanged.
+   the provider steps and names the ledger's reason. A failed call keeps its failure, whether the
+   provider returned it bare (exec, copy) or as the call's value (persist).
 3. `cancel!`: calls admitted before the cancel that a cancelled entry refuses must have ended once
    the provider stopped. That covers exec and copy; persist is still admitted after a cancel. A
    read after the stop checks, and the cancel adds the step `:step/admitted-calls-ended`. The step
@@ -56,6 +59,19 @@ this window in a comment.
    `cancel!` state this.
 6. `receipt/step` builds a receipt step from its name and outcome. The step maps that `support`,
    `cleanup` and `reconcile` built by hand now use it, as does the new step.
+
+## Review Findings
+
+Copilot's first review raised two findings. Both reproduced: the new tests fail against the first
+version.
+
+1. A failed persist carries its failure as the call's value, not as a bare anomaly, so when the
+   ledger could not clear its admission the caller got `ledger-unavailable` instead of the
+   persist's `not-found`. Fixed: the clear checks the value too, as it did for exec and copy.
+2. `admitted!` checked the entry a second time after the write. When the request expired during
+   the write, that check refused a call whose admission was already recorded, so the call never
+   ran or cleared, and every later cancel was uncertain. Fixed: a recorded admission admits the
+   call.
 
 ## Design Notes
 
@@ -88,16 +104,18 @@ Cancel and release record none either; admissions are ordered against them.
       with that reason, and the entry shows the exec in flight. Then a cancel is uncertain, and a
       verified release removes the admission.
    4. A failed provider call whose admission the ledger cannot clear returns the provider's
-      anomaly unchanged.
-   5. A cancel while an exec runs is uncertain, with `:step/admitted-calls-ended` uncertain. Once
+      anomaly unchanged; a persist of a missing path returns its `not-found`.
+   5. An exec whose request expires while its admission is written runs once and leaves no
+      admission.
+   6. A cancel while an exec runs is uncertain, with `:step/admitted-calls-ended` uncertain. Once
       the exec returns, nothing is in flight and a retried cancel is applied.
-   6. A cancel whose provider stop ends the running exec is applied, and uncertain when the entry
+   7. A cancel whose provider stop ends the running exec is applied, and uncertain when the entry
       cannot be read after the stop.
-   7. A cancel while a persist runs is applied, and the finished persist leaves no admission.
+   8. A cancel while a persist runs is applied, and the finished persist leaves no admission.
 2. `artifacts_test`: two tests that refused every ledger write now let the admission through, and
    its clear where needed, so they test what they did before.
-3. Mutation check: with each of the 13 new checks removed in turn, at least one test fails.
-4. The agent-environment suite passes: 144 tests with 556 assertions. clj-kondo and stratum-lint
+3. Mutation check: with each of the 15 new checks removed in turn, at least one test fails.
+4. The agent-environment suite passes: 145 tests with 559 assertions. clj-kondo and stratum-lint
    are clean.
 
 Fake-provider evidence only. Receipts stay `:profile/unqualified`.

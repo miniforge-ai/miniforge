@@ -107,12 +107,14 @@
 
 (defn ^{:stratum 0} uncleared
   "`result` once the ledger cleared its admission, `cleared` being the
-   change; else the ledger's anomaly in place of its value, with its steps:
-   the entry still shows the call in flight, its outcome unknown."
+   change, or when the call failed, bare or as its value. Else the ledger's
+   anomaly in place of the value, with its steps: the entry still shows the
+   call in flight, its outcome unknown."
   [cleared result]
-  (if (and (anomaly/anomaly? cleared) (not (anomaly/anomaly? result)))
-    (assoc result :call/value cleared :call/reason (anomaly/subtype cleared))
-    result))
+  (let [value (get result :call/value result)]
+    (if (and (anomaly/anomaly? cleared) (not (anomaly/anomaly? value)))
+      (assoc result :call/value cleared :call/reason (anomaly/subtype cleared))
+      result)))
 
 (defn ^{:stratum 0} survives-cancel?
   "True for an admission whose operation a cancelled entry still admits."
@@ -235,7 +237,9 @@
   "`entry-check` for a call that reaches the provider: a new admission is
    recorded on `lease`'s entry by compare-and-set, with the lease, state and
    principal checked inside it, so a cancel or release that lands first
-   refuses the call and one that lands after sees it in flight. Returns
+   refuses the call and one that lands after sees it in flight. The
+   recorded admission is the decision: a check that fails only after it, as
+   when expiry passes during the write, does not undo it. Returns
    `{:entry :refusal :admission}`; the call reaches no provider unless the
    refusal is nil."
   [c operation acting lease]
@@ -245,7 +249,9 @@
                    :admission/at (now c)}
         refusal-of (partial call-refusal c operation acting lease)
         changed (controller/settle! c lease (partial admission-recorded refusal-of admission))
-        after (:ledger/after changed)]
-    (if (anomaly/anomaly? changed)
-      {:entry nil :admission nil :refusal changed}
-      {:entry after :admission admission :refusal (refusal-of after)})))
+        after (:ledger/after changed)
+        recorded? (contains? (:entry/admissions after) (:admission/id admission))]
+    (cond
+      (anomaly/anomaly? changed) {:entry nil :admission nil :refusal changed}
+      recorded? {:entry after :admission admission :refusal nil}
+      :else {:entry after :admission nil :refusal (refusal-of after)})))
