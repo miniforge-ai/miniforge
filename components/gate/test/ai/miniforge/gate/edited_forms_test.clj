@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.edited-forms-test
-  "A change edits whole top-level forms in Clojure files and exact lines
-   elsewhere; forms are found in any source a namespace can hold."
+  "A change edits whole top-level forms in Clojure files, whole map entries
+   in EDN and exact lines elsewhere; forms are found in any source a
+   namespace can hold."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.edited-forms :as edited-forms]
             [clojure.string :as str]
@@ -41,29 +42,43 @@
        "#?(:cljs (def only-cljs 1))\n"
        "(def g 2)\n"))
 
+(def ^{:stratum 0} ^:private data-path
+  "An EDN data path, so its maps are split into their entries."
+  "resources/demo/messages.edn")
+
+(def ^{:stratum 0} ^:private catalog
+  "A message catalog: one top-level map whose nested map holds entries
+   :a, :b and :c on lines 2, 3 and 4."
+  "{:demo/messages\n {:a \"x\"\n  :b \"y\"\n  :c \"z\"}}\n")
+
+(defn- ^{:stratum 0} edn-unit-lines
+  "[first last] line of each unit of CONTENT read as EDN data."
+  [content]
+  (map (juxt :start :end) (edited-forms/form-spans content true)))
+
 (def ^{:stratum 0} ^:private two-forms
   "Form a on line 2, form b on lines 3-5."
   "(ns demo.core)\n(def a 1)\n(defn b\n  []\n  2)\n")
 
 (deftest ^{:stratum 0} form-spans-of-unreadable-content-is-an-anomaly-test
-  (is (anomaly/anomaly? (edited-forms/form-spans "(defn f\n  [x]\n")))
-  (is (anomaly/anomaly? (edited-forms/form-spans "(def m {:a 1 :a 2})\n"))
+  (is (anomaly/anomaly? (edited-forms/form-spans "(defn f\n  [x]\n" false)))
+  (is (anomaly/anomaly? (edited-forms/form-spans "(def m {:a 1 :a 2})\n" false))
       "a duplicate map key")
-  (is (anomaly/anomaly? (edited-forms/form-spans "(def s #{1 1})\n"))
+  (is (anomaly/anomaly? (edited-forms/form-spans "(def s #{1 1})\n" false))
       "a duplicate set element")
-  (is (anomaly/anomaly? (edited-forms/form-spans "(def t #inst \"not-a-date\")\n"))
+  (is (anomaly/anomaly? (edited-forms/form-spans "(def t #inst \"not-a-date\")\n" false))
       "an invalid #inst")
-  (is (anomaly/anomaly? (edited-forms/form-spans "(def u #uuid \"x\")\n"))
+  (is (anomaly/anomaly? (edited-forms/form-spans "(def u #uuid \"x\")\n" false))
       "an invalid #uuid"))
 
 (deftest ^{:stratum 0} form-spans-keeps-distinct-literals-distinct-test
-  (is (= 2 (count (edited-forms/form-spans "(ns demo.core)\n(def m {:user/k 1 ::k 2})\n")))
+  (is (= 2 (count (edited-forms/form-spans "(ns demo.core)\n(def m {:user/k 1 ::k 2})\n" false)))
       "::k is not :user/k")
-  (is (= 1 (count (edited-forms/form-spans "(def m {:u/k 1 ::u/k 2})\n")))
+  (is (= 1 (count (edited-forms/form-spans "(def m {:u/k 1 ::u/k 2})\n" false)))
       "::u/k is not :u/k")
-  (is (= 1 (count (edited-forms/form-spans "(def s #{#inst \"2026-01-01\" \"2026-01-01\"})\n")))
+  (is (= 1 (count (edited-forms/form-spans "(def s #{#inst \"2026-01-01\" \"2026-01-01\"})\n" false)))
       "a tagged literal is not its string")
-  (is (= 1 (count (edited-forms/form-spans "(def s #{#demo/tag \"x\" \"x\"})\n")))
+  (is (= 1 (count (edited-forms/form-spans "(def s #{#demo/tag \"x\" \"x\"})\n" false)))
       "an unknown tag is not its value"))
 
 (deftest ^{:stratum 0} other-files-are-edited-on-their-added-lines-test
@@ -71,12 +86,12 @@
 
 (deftest ^{:stratum 0} form-spans-carries-each-form's-own-text-test
   (is (= ["(def x 1)" "(def y 2)"]
-         (map :text (edited-forms/form-spans "(def x 1) (def y 2)\n")))))
+         (map :text (edited-forms/form-spans "(def x 1) (def y 2)\n" false)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} form-spans-reads-past-unresolvable-syntax-test
-  (is (= [[1 1] [3 5] [7 7] [8 8]] (map (juxt :start :end) (edited-forms/form-spans source)))))
+  (is (= [[1 1] [3 5] [7 7] [8 8]] (map (juxt :start :end) (edited-forms/form-spans source false)))))
 
 (deftest ^{:stratum 1} a-changed-form-is-edited-whole-test
   (is (= #{2} (edited-forms/edited-lines path (str/replace two-forms "(def a 1)" "(def a 2)") two-forms #{2}))
@@ -126,3 +141,35 @@
 
 (deftest ^{:stratum 1} an-unreadable-base-is-an-anomaly-test
   (is (anomaly/anomaly? (edited-forms/edited-lines path two-forms "(defn b\n" #{}))))
+
+(deftest ^{:stratum 1} an-edited-catalog-entry-leaves-its-siblings-unedited-test
+  (is (= #{3} (edited-forms/edited-lines data-path (str/replace catalog "\"y\"" "\"w\"") catalog #{3}))
+      "a changed value")
+  (is (= #{4} (edited-forms/edited-lines data-path (str/replace catalog "  :c" "  :d \"v\"\n  :c")
+                                         catalog #{4}))
+      "an added key")
+  (is (= #{} (edited-forms/edited-lines data-path (str/replace catalog "  :b \"y\"\n" "") catalog #{}))
+      "a removed key"))
+
+(deftest ^{:stratum 1} an-edn-entry-is-edited-whole-test
+  (is (= #{1 2} (edited-forms/edited-lines data-path "{:a [1\n     4]\n :b 3}\n"
+                                           "{:a [1\n     2]\n :b 3}\n" #{2}))
+      "a changed line of a multi-line value")
+  (is (= #{1 2} (edited-forms/edited-lines data-path "{:a [1\n     3]\n :b 4}\n"
+                                           "{:a [1\n     2\n     3]\n :b 4}\n" #{}))
+      "a removed line of a multi-line value"))
+
+(deftest ^{:stratum 1} edn-units-hold-tagged-values-and-other-top-level-forms-test
+  (is (= [[1 1] [2 2] [3 3]]
+         (edn-unit-lines "{:a #inst \"2026-01-01\"\n :b #demo/tag {:c 1\n              :d 2}}\n"))
+      "a tagged value is its entry's value; a tagged map gives its own entries")
+  (is (= [[1 2]] (edn-unit-lines "#:demo{:a 1\n :b 2}\n"))
+      "a namespaced map, whose keys carry no location, stays one unit")
+  (is (= [[1 1] [2 3]] (edn-unit-lines "{:a 1\n :x ^:m {:y 1\n         :z 2}}\n"))
+      "a metadata-prefixed map stays one unit, its entry's value")
+  (is (= #{1 2} (edited-forms/edited-lines data-path "[1\n 3]\n" "[1\n 2]\n" #{2}))
+      "a top-level vector is one unit"))
+
+(deftest ^{:stratum 1} a-map-in-clojure-source-is-one-form-test
+  (is (= #{1 2 3} (edited-forms/edited-lines path "(def m\n  {:a 1\n   :b 3})\n"
+                                             "(def m\n  {:a 1\n   :b 2})\n" #{3}))))
