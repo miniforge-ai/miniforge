@@ -249,14 +249,14 @@
 
 (defn ^{:stratum 2} publish-new!
   "Write `value` alone as `file`, which must not exist yet, forced to
-   stable storage with its directory entry before `value` is returned. An
-   existing `file` is never replaced: the write is refused instead, as is
-   a value that does not read back as written."
+   stable storage with its directory entry before the SHA-256 of the bytes
+   written is returned. An existing `file` is never replaced: the write is
+   refused instead, as is a value that does not read back as written."
   [^File file value]
   (let [target (.getAbsoluteFile file)]
     (with-io-failure :write target
       #(if-let [bytes (lossless-bytes value)]
-         (written-via-temp! (.getParentFile target) target bytes value link-into-place!)
+         (written-via-temp! (.getParentFile target) target bytes (bytes-digest bytes) link-into-place!)
          (unavailable :encode target :ledger/round-trip-mismatch)))))
 
 (defn ^{:stratum 2} subdirectories

@@ -26,7 +26,6 @@
    [ai.miniforge.agent-environment.interface.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger.chain :as chain]
    [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
-   [ai.miniforge.agent-environment.ledger.codec :as codec]
    [ai.miniforge.agent-environment.ledger.disk :as disk]
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -69,8 +68,8 @@
     (if (not= revision (:chain/revision current))
       (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k})
       (anomaly/let-ok [record (chain/next-record k current entry)
-                       _ (disk/publish-new! (chain-files/chain-file dir k (:ledger/revision record)) record)]
-        (swap! seen update k chain/later (chain/head-of record (disk/bytes-digest (codec/encode record))))
+                       digest (disk/publish-new! (chain-files/chain-file dir k (:ledger/revision record)) record)]
+        (swap! seen update k chain/later (chain/head-of record digest))
         {:ledger/revision (:ledger/revision record)}))))
 
 (defn- ^{:stratum 1} stored
@@ -80,8 +79,9 @@
 
 (defn- ^{:stratum 1} listed
   [seen dir]
-  (anomaly/let-ok [ks (chain-files/chain-keys dir)]
-    (let [heads (mapv (partial head seen dir) ks)]
+  (anomaly/let-ok [listed-keys (chain-files/chain-keys dir)]
+    (let [ks (vec (distinct (concat listed-keys (keys @seen))))
+          heads (mapv (partial head seen dir) ks)]
       (or (first (filter anomaly/anomaly? heads))
           (mapv row ks heads)))))
 

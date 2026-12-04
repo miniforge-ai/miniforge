@@ -248,12 +248,29 @@
       (store/read-entry s k)
       (spit (chain-files/chain-file dir k revisions) "1 2")
       (is (= :ledger/not-one-value (:ledger/detail (:anomaly/data (store/read-entry s k)))))))
+  (testing "given a key's whole chain deleted after a store read it → listing the ledger is refused, not short"
+    (let [dir (written-chain)
+          s (env/journal-ledger dir)]
+      (store/read-entry s k)
+      (run! io/delete-file (reverse (file-seq (chain-dir dir k))))
+      (is (= :history/missing-record (:ledger/detail (:anomaly/data (store/entries s)))))))
   (testing "given an earlier record deleted after a store read the chain → the gap is named"
     (let [dir (written-chain)
           s (env/journal-ledger dir)]
       (store/read-entry s k)
       (io/delete-file (chain-files/chain-file dir k 2))
       (is (= {:ledger/detail :history/missing-record :ledger/revision 2} (refusal-detail (store/read-entry s k)))))))
+
+(deftest ^{:stratum 2} test-an-entry-mutated-while-it-is-written-never-breaks-the-chain
+  (let [dir (written-chain)
+        s (env/journal-ledger dir)
+        at (Date. 0)
+        encode codec/encode
+        encoded (atom 0)]
+    (with-redefs [codec/encode #(do (when (= 2 (swap! encoded inc)) (.setTime at 1000)) (encode %))]
+      (store/write-entry! s k revisions {:entry/at at}))
+    (store/write-entry! s k (:ledger/revision (store/read-entry s k)) (entry-at 9))
+    (is (= (entry-at 9) (:ledger/entry (store/read-entry (env/journal-ledger dir) k))))))
 
 (deftest ^{:stratum 2} test-a-reader-paused-across-a-write-never-rolls-the-store-back
   (let [dir (written-chain)
