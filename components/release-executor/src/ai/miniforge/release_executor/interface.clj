@@ -24,9 +24,15 @@
   (:require
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
+   [ai.miniforge.release-executor.metadata :as metadata]
    [ai.miniforge.release-executor.shell :as shell]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} release-branch-name
+  "Return the stable release branch for [run-id task-id description].
+   Root workflows use nil task-id. Retries resolve the same branch."
+  metadata/release-branch-name)
 
 ;; Main execution function
 (def ^{:stratum 0} execute-release-phase

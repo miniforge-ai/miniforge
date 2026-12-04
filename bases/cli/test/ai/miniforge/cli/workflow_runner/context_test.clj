@@ -120,6 +120,15 @@
     (with-redefs [config/load-config (constantly {:llm {:backend 'opencode}})]
       (is (= :opencode (llm/client-backend (sut/create-llm-client nil nil true)))))))
 
+(deftest ^{:stratum 0} explicit-session-identity-survives-runtime-decoration-test
+  (let [id (random-uuid)]
+    (with-redefs [worktree/worktree-root (constantly "/tmp/repo-root")
+                  context-git/get-git-info (constantly nil)]
+      (is (= id (get-in (sut/decorate-spec-with-runtime-context {} {:session-id id})
+                         [:spec/metadata :session-id])))
+      (is (uuid? (get-in (sut/decorate-spec-with-runtime-context {} {:session-id nil})
+                         [:spec/metadata :session-id]))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} decorate-spec-reads-git-info-from-the-spec-source-dir-test
