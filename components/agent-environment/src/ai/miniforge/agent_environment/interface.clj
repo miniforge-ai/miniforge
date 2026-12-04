@@ -28,6 +28,7 @@
    [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
    [ai.miniforge.agent-environment.ledger.transfer :as transfer]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
+   [ai.miniforge.agent-environment.lifecycle.sweep :as sweep]
    [ai.miniforge.agent-environment.schema :as schema]
    [ai.miniforge.agent-environment.validation :as v]))
 
@@ -174,6 +175,21 @@
    leases. Instants in entries read back as Instants."
   [dir]
   (or (v/check v/LocalPath dir) (file-ledger/create dir)))
+
+(defn ^{:stratum 0} sweep-orphans!
+  "Delete every environment the provider holds at one of `acting`'s
+   tenant's ledger keys that no generation of the key's entry owns: an
+   older generation's, or the entry's own once it is released, as a
+   controller that paused after its dispatch check and submitted late
+   leaves behind. Each delete is by the observed UID, verified gone, and
+   receipted as `:environment/sweep`. Returns `{:sweep/orphans [{:orphan/namespace
+   :orphan/uid :orphan/generation :orphan/outcome}] :sweep/unobserved
+   [namespace]}`, the second listing namespaces the provider could not be
+   asked about, or the ledger's anomaly. Any principal of the tenant may
+   sweep; a newer generation and an environment this contract did not make
+   are never deleted."
+  [c acting]
+  (or (v/check v/Acting acting) (sweep/sweep-orphans! c acting)))
 
 (defn ^{:stratum 0} export-ledger!
   "Write every entry in ledger store `store` to `file`, one EDN document

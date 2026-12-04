@@ -78,6 +78,19 @@
   [entry]
   (get-in entry [:entry/environment :environment/lease]))
 
+(defn ^{:stratum 0} orphan?
+  "True when `observed`, what the provider holds at `entry`'s namespace, is
+   an environment no generation of the entry owns: one recorded under an
+   older generation, or under the entry's own once it is released. A newer
+   generation is a reservation made after `entry` was read, and an
+   environment with no UID or no generation was not made by this contract."
+  [entry observed]
+  (let [uid (:observed/uid observed)
+        seen (:observed/generation observed)
+        generation (:entry/generation entry)
+        released? (= :state/released (:entry/state entry))]
+    (boolean (and uid seen (or (< seen generation) (and released? (= seen generation)))))))
+
 (defn ^{:stratum 0} artifacts-path
   "Where `entry` keeps the artifact references its acquiring principal
    stored: one list per principal, so another principal that later takes
