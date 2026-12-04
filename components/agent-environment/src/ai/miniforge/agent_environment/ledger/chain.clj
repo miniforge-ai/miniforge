@@ -1,0 +1,118 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment.ledger.chain
+  "A key's history as a chain of records, one per revision. Each record
+   holds the entry its revision wrote and names the hash of the record
+   before it, and its own hash covers both, so a record rewritten, dropped
+   or moved to another position no longer links. Pure: reading and
+   writing the records is the journal store's."
+  (:require
+   [ai.miniforge.agent-environment.ledger.printing :as printing]
+   [ai.miniforge.agent-environment.refusal :as refusal]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [malli.core :as m])
+  (:import
+   [java.util Locale]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ChainRecord
+  "What a chain record must hold to link; anything else breaks the chain."
+  [:map {:closed true}
+   [:ledger/key vector?]
+   [:ledger/revision pos-int?]
+   [:ledger/entry [:maybe map?]]
+   [:history/previous [:maybe string?]]
+   [:history/hash string?]])
+
+(def ^{:stratum 0} record-name-format
+  "A record's file name: its revision zero-padded to twelve digits, so a
+   listing sorts in revision order. `record-name-pattern` reads it back."
+  "%012d.edn")
+
+(def ^{:stratum 0} record-name-pattern
+  "The names `record-name-format` writes, capturing the revision."
+  #"([0-9]{12})\.edn")
+
+(defn- ^{:stratum 0} sealed
+  "`record` with its hash, computed over everything else in it."
+  [record]
+  (assoc record :history/hash (printing/plain-content-hash record)))
+
+(defn ^{:stratum 0} head-of
+  "The chain head `record` makes: its revision, hash and entry."
+  [record]
+  {:chain/revision (:ledger/revision record)
+   :chain/hash (:history/hash record)
+   :chain/entry (:ledger/entry record)})
+
+(defn- ^{:stratum 0} broken
+  "The refusal for `k`'s chain at `revision`: the key's ledger is
+   unavailable, for the reason `detail` names."
+  [k detail revision]
+  (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
+                          {:ledger/key k :ledger/detail detail :ledger/revision revision}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} record-name
+  "The file name of the record at `revision`."
+  [revision]
+  (String/format Locale/ROOT record-name-format (to-array [revision])))
+
+(defn ^{:stratum 1} revision-of
+  "The revision a record file's name carries, or nil for any other name."
+  [file-name]
+  (some->> (re-matches record-name-pattern file-name) second parse-long))
+
+(defn- ^{:stratum 1} links?
+  "True when `record` is `k`'s record at `revision`, follows the record
+   hashed `previous`, and its hash matches its content."
+  [k previous revision record]
+  (and (m/validate ChainRecord record)
+       (= [k revision previous] ((juxt :ledger/key :ledger/revision :history/previous) record))
+       (= (:history/hash record) (printing/plain-content-hash (dissoc record :history/hash)))))
+
+(defn ^{:stratum 1} next-record
+  "The record that appends `entry` to `k`'s chain after `head`, nil for a
+   chain with no records yet."
+  [k head entry]
+  (sealed {:ledger/key k
+           :ledger/revision (inc (get head :chain/revision 0))
+           :ledger/entry entry
+           :history/previous (:chain/hash head)}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} extended
+  "`head` extended over `listing`, the records on disk after it: the new
+   head, nil while the chain has no records, or the refusal for the first
+   record that cannot be read, is missing, or does not link. A chain whose
+   last record on disk is older than `head` has lost records it had."
+  [k head {last-revision :chain/last-revision records :chain/records}]
+  (if (< last-revision (get head :chain/revision 0))
+    (broken k :history/missing-record (inc last-revision))
+    (loop [head head
+           [[revision record] & more :as remaining] records]
+      (let [expected (inc (get head :chain/revision 0))]
+        (cond
+          (empty? remaining) head
+          (anomaly/anomaly? record) record
+          (not= expected revision) (broken k :history/missing-record expected)
+          (links? k (:chain/hash head) revision record) (recur (head-of record) more)
+          :else (broken k :history/broken-chain revision))))))
