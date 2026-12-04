@@ -257,9 +257,9 @@
              git-info (merge git-info))
 
            :spec/metadata
-           (cond-> {:submitted-at (java.util.Date.)
+           (cond-> (merge (:spec/metadata spec) {:submitted-at (java.util.Date.)
                     :session-id (if (some? session-id) session-id (random-uuid))
-                    :iteration iteration}
+                    :iteration iteration})
              parent-task-id (assoc :parent-task-id parent-task-id)))))
 
 ;------------------------------------------------------------------------------ Layer 2

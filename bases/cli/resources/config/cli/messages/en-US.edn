@@ -977,6 +977,4 @@
   :catalog/path-escape "Catalog data path escapes the state directory."
   :catalog/wrong-state-branch "Catalog checkpoints require the dedicated state branch."
   :catalog/checkpoint-message "Checkpoint catalog implementation attempt"
-  :catalog/status "Catalog implementation: {status}"
-  :catalog/failed "The implementation attempt failed; inspect its linked workflow run."
 }}

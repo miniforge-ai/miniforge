@@ -21,8 +21,7 @@
             [ai.miniforge.cli.catalog.attempt :as attempt]
             [ai.miniforge.cli.catalog.factory :as factory]
             [ai.miniforge.cli.catalog.github :as github]
-            [ai.miniforge.cli.catalog.state :as state]
-  )
+            [ai.miniforge.cli.catalog.state :as state])
   (:import [java.time Instant Duration]))
 
 ;------------------------------------------------------------------------------ Layer 0

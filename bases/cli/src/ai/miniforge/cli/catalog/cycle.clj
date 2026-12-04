@@ -36,6 +36,7 @@
     (let [outcome ((:execute effects) candidate record)
           finished (attempt/record-attempt ledger outcome)]
       ((:checkpoint effects) finished outcome nil)
+      (when (= "pr_open" (:status outcome)) ((:published effects) outcome))
       outcome)))
 
 (defn ^{:stratum 0} observe! [effects config ledger record]

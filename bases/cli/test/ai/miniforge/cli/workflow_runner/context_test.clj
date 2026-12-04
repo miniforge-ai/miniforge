@@ -127,7 +127,10 @@
       (is (= id (get-in (sut/decorate-spec-with-runtime-context {} {:session-id id})
                          [:spec/metadata :session-id])))
       (is (uuid? (get-in (sut/decorate-spec-with-runtime-context {} {:session-id nil})
-                         [:spec/metadata :session-id]))))))
+                         [:spec/metadata :session-id])))
+      (is (= {:id "attempt"} (get-in (sut/decorate-spec-with-runtime-context
+                                      {:spec/metadata {:catalog/attempt {:id "attempt"}}} {:session-id id})
+                                     [:spec/metadata :catalog/attempt]))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -70,6 +70,7 @@
      :plan (partial plan! baseline run-url)
      :checkpoint (partial checkpoint! root config)
      :execute (partial runtime/execute! config source)
+     :published (partial github/request-review! source config)
      :find-pr (partial find-pr! source config)
      :recover (partial runtime/recover! root source config)
      :advance-pr (partial runtime/advance! root source)
