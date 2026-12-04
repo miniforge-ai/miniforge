@@ -55,6 +55,18 @@
   "Past both grace periods with room to spare: a stop still running then has hung."
   10000)
 
+(def ^{:stratum 0} blocked-write-frame
+  "The JDK 21 frame a thread writing to a full process pipe is parked in."
+  "writeBytes")
+
+(def ^{:stratum 0} settle-ms
+  "Longest the test waits for another thread to reach the state it needs."
+  5000)
+
+(defn- ^{:stratum 0} started-thread!
+  ^Thread [f]
+  (doto (Thread. ^Runnable f) (.setDaemon true) (.start)))
+
 (defn- ^{:stratum 0} started!
   "Start `argv` and block until it prints its first line."
   ^Process [argv]
@@ -70,17 +82,22 @@
 (defn- ^{:stratum 0} kill! [handles]
   (doseq [^ProcessHandle handle handles] (.destroyForcibly handle)))
 
-;------------------------------------------------------------------------------ Layer 1
+(defn- ^{:stratum 0} until-true
+  "Spin until `ready?` holds, giving up after `ms`; true when it held."
+  [ms ready?]
+  (let [until (+ (System/currentTimeMillis) ms)]
+    (loop []
+      (cond
+        (ready?) true
+        (> (System/currentTimeMillis) until) false
+        :else (do (Thread/onSpinWait) (recur))))))
 
-(defn- ^{:stratum 1} blocked-writer!
-  "Write `unread-stdin-bytes` to the process on another thread; the write
-   blocks until the process dies, since it never reads."
-  [^Process process]
-  (future
-    (try
-      (with-open [out (.getOutputStream process)]
-        (.write out (byte-array unread-stdin-bytes)))
-      (catch java.io.IOException _ nil))))
+(defn- ^{:stratum 0} in-frame?
+  "True while `thread`'s stack holds a frame of method `frame`."
+  [frame ^Thread thread]
+  (boolean (some #(= frame (.getMethodName ^StackTraceElement %)) (.getStackTrace thread))))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-tree-ignoring-sigterm-is-killed
   (let [process (started! ["sh" "-c" stubborn-tree])
@@ -126,6 +143,38 @@
           (is (true? still-interrupted?))))
       (finally (kill! tree)))))
 
+(defn- ^{:stratum 1} blocked-writer!
+  "A thread writing `unread-stdin-bytes` to the process, returned once it is
+   parked in the write while holding the stdin stream: the process never
+   reads, so the write blocks until it dies."
+  ^Thread [^Process process]
+  (let [writer (started-thread! (fn []
+                                  (try
+                                    (with-open [out (.getOutputStream process)]
+                                      (.write out (byte-array unread-stdin-bytes)))
+                                    (catch java.io.IOException _ nil))))]
+    (until-true settle-ms #(in-frame? blocked-write-frame writer))
+    writer))
+
+(deftest ^{:stratum 1} test-an-interrupt-during-a-wait-never-shortens-it
+  (let [process (started! ["sh" "-c" non-reader])
+        tree (tree-of process)
+        outcome (promise)
+        started (System/nanoTime)
+        stopper (started-thread! #(deliver outcome {:stopped? (subprocess/stop-tree! process grace-ms)
+                                                    :interrupted? (Thread/interrupted)}))]
+    (try
+      (until-true settle-ms #(= Thread$State/TIMED_WAITING (.getState stopper)))
+      (.interrupt stopper)
+      (let [{:keys [stopped? interrupted?]} (deref outcome hang-ms {})
+            elapsed-ms (quot (- (System/nanoTime) started) 1000000)]
+        (testing "given a lone process ignoring SIGTERM, its stopper interrupted mid-wait → the full grace still runs, then SIGKILL"
+          (is (true? stopped?))
+          (is (empty? (alive tree)))
+          (is (<= grace-ms elapsed-ms))
+          (is (true? interrupted?))))
+      (finally (kill! tree)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-blocked-stdin-writer-never-holds-up-the-kill
@@ -133,7 +182,8 @@
         tree (tree-of process)
         writer (blocked-writer! process)]
     (try
-      (testing "given a writer stuck on a child that ignores SIGTERM and never reads → SIGKILL still sent"
+      (testing "given a writer parked on a child that ignores SIGTERM and never reads → SIGKILL still sent"
+        (is (in-frame? blocked-write-frame writer))
         (is (true? (deref (future (subprocess/stop-tree! process grace-ms)) hang-ms ::hung)))
         (is (empty? (alive tree))))
-      (finally (kill! tree) (future-cancel writer)))))
+      (finally (kill! tree)))))
