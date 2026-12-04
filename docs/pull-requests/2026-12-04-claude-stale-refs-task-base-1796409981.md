@@ -21,8 +21,19 @@ back to HEAD when none resolves.
 
 ## Motivation
 
-In the Linux dogfood loop's run of `phase-transition-graph-validator`, an
-earlier implement attempt added `:anomaly/message` to
+In the Linux dogfood loop's run of `phase-transition-graph-validator`, this
+caused both of the gate's denials.
+
+The first attempt created `components/phase/src/ai/miniforge/phase/transition_graph.clj`,
+which the base does not have, using `:err` and `:execution-error`. The
+second attempt rewrote it without them. Measured from HEAD, the gate read
+both keys as removed and listed users in
+`components/phase-deployment/src/ai/miniforge/phase_deployment/shell/exec.clj`
+and `eval/policy-fidelity/run.clj`. The third attempt changed only those
+two files, which the spec does not cover, and policy-verify then blocked
+verify on findings in them.
+
+Later, an implement attempt added `:anomaly/message` to
 `components/phase/src/ai/miniforge/phase/interface.clj`, and persistence
 committed it. The fifth attempt dropped it again. The gate compared that
 attempt with HEAD, read the key as removed, and searched for it repo-wide
