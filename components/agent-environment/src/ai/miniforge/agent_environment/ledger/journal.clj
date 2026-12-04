@@ -35,9 +35,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} head
-  "`k`'s verified chain head, nil for a key with no records, or the
-   refusal. Extends the head `seen` holds for `k` over the records written
-   since, and keeps the result."
+  "`k`'s verified chain head, nil for no records, or the refusal; extends
+   and keeps the head `seen` holds for `k`."
   [seen dir k]
   (let [known (get @seen k)]
     (anomaly/let-ok [on-disk (chain-files/listing dir k (get known :chain/revision 0))
@@ -46,8 +45,7 @@
       extended)))
 
 (defn- ^{:stratum 0} row
-  "`k`'s entry and revision at chain head `current`, as the store protocol
-   lists them."
+  "`k`'s entry and revision at chain head `current`, as the store lists them."
   [k current]
   (if current
     {:ledger/key k :ledger/entry (:chain/entry current) :ledger/revision (:chain/revision current)}
@@ -55,8 +53,7 @@
 
 (defn ^{:stratum 0} history
   "Every record of `k`'s chain under `dir`, oldest first, the whole chain
-   verified again from its first record; or the refusal for the first
-   record that cannot be read, is missing, or does not link."
+   verified again; or the refusal for the first record that does not hold."
   [dir k]
   (anomaly/let-ok [on-disk (chain-files/listing dir k 0)
                    _ (chain/extended k nil on-disk)]
@@ -66,8 +63,7 @@
 
 (defn- ^{:stratum 1} written
   "Append `entry` as `k`'s next record while `revision` is still the
-   chain's last; else the conflict a lost race returns, or the refusal.
-   Runs under the key's lock."
+   chain's last; else a lost race's conflict, or the refusal. Holds the lock."
   [seen dir k revision entry]
   (anomaly/let-ok [current (head seen dir k)]
     (if (not= revision (:chain/revision current))

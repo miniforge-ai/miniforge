@@ -191,10 +191,9 @@
 
 (defn ^{:stratum 0} ledger-history
   "Every revision of key `k` in the journal ledger under `dir`, oldest
-   first, as `{:ledger/key :ledger/revision :ledger/entry :history/previous
-   :history/hash}` records, with the whole chain verified; `[]` for a key
-   with no records, or the refusal naming the first record that cannot be
-   read, is missing, or does not link."
+   first, as records with `:history/previous` and `:history/hash`, the
+   whole chain verified; or the refusal naming the first record that does
+   not hold."
   [dir k]
   (or (v/check v/LocalPath dir) (journal-ledger/history dir k)))
 

@@ -300,6 +300,11 @@
       (io/delete-file (chain-files/chain-file dir k 2))
       (is (= {:ledger/detail :history/missing-record :ledger/revision 2}
              (refusal-detail (store/read-entry (env/journal-ledger dir) k))))))
+  (testing "given a record name far past the chain → the first gap, without reading up to the name"
+    (let [dir (written-chain)]
+      (spit (io/file (chain-dir dir k) (chain/record-name 999999999999)) "{}")
+      (is (= {:ledger/detail :history/missing-record :ledger/revision (inc revisions)}
+             (refusal-detail (deref (future (store/read-entry (env/journal-ledger dir) k)) latch-timeout-ms nil))))))
   (testing "given the last record deleted after a store read it → the store sees the chain shrink"
     (let [dir (written-chain)
           s (env/journal-ledger dir)]
