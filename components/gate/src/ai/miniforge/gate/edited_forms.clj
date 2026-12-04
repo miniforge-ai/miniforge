@@ -24,7 +24,9 @@
    start) and its entries, key to value, and a nested map gives its own head
    and entries: one edited key of a message catalog leaves the catalog's
    other keys unedited. A unit's context is the source of the heads that
-   enclose it, so a renamed key or a removed tag edits every unit inside.
+   enclose it, after its top-level form's position in EDN, so a renamed
+   key, a removed tag or two top-level maps merged into one edit every unit
+   inside (and removing a whole form edits the units of the forms below).
    A unit is edited whole when it holds a line the change added, or when
    the file at the task base cannot vouch for it. A base unit vouches for
    the units with its context and source text that hold no added line,
@@ -88,24 +90,26 @@
                                 rows))))
 
 (defn- ^{:stratum 0} unit-bounds
-  "[heads from to] for each unit of LOCATED, a top-level form read with
-   `{:obj :loc}` at every level: the unit's edamame start and end locations
-   and the [from to] locations of the map heads enclosing it (HEADS). Its
-   unit starts at FROM (its own start, or its key's in a map entry). The
-   form is one unit, except in EDN data (DATA? true), where a non-empty map
-   whose keys all carry a location gives its head, from FROM to its first
-   key's start, and its entries' units instead: an entry is a unit from its
-   key to its value's end, and a nested map gives its own head and entries.
-   A namespaced or metadata-prefixed map is read wrapped once more, so its
-   keys carry no location, and it stays one unit."
-  ([data? located] (unit-bounds data? [] (:loc located) located))
-  ([data? heads from {:keys [obj loc]}]
+  "[position heads from to] for each unit of LOCATED, a top-level form read
+   with `{:obj :loc}` at every level: POSITION as given (the form's index in
+   EDN data, nil elsewhere), the [from to] locations of the map heads
+   enclosing the unit (HEADS), and the unit's edamame start and end
+   locations. Its unit starts at FROM (its own start, or its key's in a map
+   entry). The form is one unit, except in EDN data (DATA? true), where a
+   non-empty map whose keys all carry a location gives its head, from FROM
+   to its first key's start, and its entries' units instead: an entry is a
+   unit from its key to its value's end, and a nested map gives its own
+   head and entries. A namespaced or metadata-prefixed map is read wrapped
+   once more, so its keys carry no location, and it stays one unit."
+  ([data? position located] (unit-bounds data? position [] (:loc located) located))
+  ([data? position heads from {:keys [obj loc]}]
    (if (and data? (map? obj) (seq obj) (every? (comp map? :loc) (keys obj)))
      (let [first-key (first (sort-by (juxt :row :col) (map :loc (keys obj))))
            head      [from {:end-row (:row first-key) :end-col (:col first-key)}]
            inner     (conj heads head)]
-       (cons (into [heads] head) (mapcat (fn [[k v]] (unit-bounds data? inner (:loc k) v)) obj)))
-     [[heads from loc]])))
+       (cons (into [position heads] head)
+             (mapcat (fn [[k v]] (unit-bounds data? position inner (:loc k) v)) obj)))
+     [[position heads from loc]])))
 
 (defn- ^{:stratum 0} span-lines
   "Every line number of FORM, from its :start to its :end."
@@ -146,30 +150,34 @@
 
 (defn ^{:stratum 1} form-spans
   "{:start :end :text :context} for each unit of CONTENT, in order of its
-   first line: its first and last line, its source text and the source texts
-   of the map heads enclosing it. A unit is a top-level form, or in EDN data
-   (DATA? true) a map's head or entry (see `unit-bounds`). An
-   :invalid-input anomaly when edamame cannot read CONTENT. Every syntax is
-   enabled, aliases stay unresolved but distinct, and reader conditionals
-   are kept whole. CONTENT is read once with its values and tagged literals
-   kept whole, so an invalid literal (a duplicate map key, an `#inst` that
-   is no date) is refused, then again with every value read with its
-   location: locations alone would hide duplicates. In that read a tag's
-   reader unwraps its value, so a tagged literal is wrapped once."
+   first line: its first and last line, its source text, and its context:
+   its top-level form's position (in EDN data, nil elsewhere) followed by
+   the source texts of the map heads enclosing it. A unit is a top-level
+   form, or in EDN data (DATA? true) a map's head or entry (see
+   `unit-bounds`). An :invalid-input anomaly when edamame cannot read
+   CONTENT. Every syntax is enabled, aliases stay unresolved but distinct,
+   and reader conditionals are kept whole. CONTENT is read once with its
+   values and tagged literals kept whole, so an invalid literal (a duplicate
+   map key, an `#inst` that is no date) is refused, then again with every
+   value read with its location: locations alone would hide duplicates. In
+   that read a tag's reader unwraps its value, so a tagged literal is
+   wrapped once."
   [content data?]
   (try+
-    (let [opts  {:all          true
-                 :read-cond    :preserve
-                 :auto-resolve alias-namespace}
-          lines (vec (str/split-lines content))
-          text  (partial span-text lines)
-          span  (fn [[heads from to]]
-                  {:start (:row from) :end (:end-row to) :text (text [from to]) :context (mapv text heads)})]
+    (let [opts      {:all          true
+                     :read-cond    :preserve
+                     :auto-resolve alias-namespace}
+          lines     (vec (str/split-lines content))
+          text      (partial span-text lines)
+          positions (if data? (range) (repeat nil))
+          span      (fn [[position heads from to]]
+                      {:start (:row from) :end (:end-row to) :text (text [from to])
+                       :context (into [position] (map text heads))})]
       (edamame/parse-string-all content (assoc opts :readers tagged-reader))
       (->> (edamame/parse-string-all content (assoc opts
                                                     :readers     (constantly :obj)
                                                     :postprocess identity))
-           (mapcat #(unit-bounds data? %))
+           (mapcat (partial unit-bounds data?) positions)
            (map span)
            (sort-by :start)
            vec))

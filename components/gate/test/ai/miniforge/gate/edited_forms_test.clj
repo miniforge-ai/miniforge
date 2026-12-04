@@ -184,6 +184,12 @@
   (is (= #{1 2} (edited-forms/edited-lines data-path (str/replace catalog "\"x\"" "\"q\"") catalog #{2}))
       "an entry on its map head's last line edits the head with it"))
 
+(deftest ^{:stratum 1} an-entry-moved-to-another-top-level-map-is-edited-test
+  (is (= #{3} (edited-forms/edited-lines data-path "{\n :a 1\n :b 2}\n" "{\n :a 1\n}\n{\n :b 2}\n" #{}))
+      "two top-level maps merged by deleting the lines between them")
+  (is (= #{1} (edited-forms/edited-lines data-path "{:b 2}\n" "{:a 1}\n{:b 2}\n" #{}))
+      "removing a top-level map moves the next one's entries up a position"))
+
 (deftest ^{:stratum 1} a-map-in-clojure-source-is-one-form-test
   (is (= #{1 2 3} (edited-forms/edited-lines path "(def m\n  {:a 1\n   :b 3})\n"
                                              "(def m\n  {:a 1\n   :b 2})\n" #{3}))))
