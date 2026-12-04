@@ -40,7 +40,7 @@
 
 (defn ^{:stratum 1} absolute-classpath [text]
   (let [separator (re-pattern (Pattern/quote File/pathSeparator))]
-    (->> (str/split text separator)
+    (->> (str/split text separator -1)
          (map absolute-entry)
          (str/join File/pathSeparator))))
 

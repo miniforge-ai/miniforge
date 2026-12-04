@@ -62,6 +62,13 @@ Omitting the capture wait produces six intended failures and zero errors in each
 Both changed integration namespace examples also execute in each context.
 No production OCI or storage behavior changes in this gate repair.
 
+The next automatic review identified dropped trailing empty classpath entries.
+Preserve each empty entry as the original cwd before the native process changes directories.
+Peer fixtures now use that same normalization instead of duplicating it.
+The combined native packet passes 85 tests/374 assertions in every runtime context.
+Dropping trailing entries again causes three intended failures and zero errors in each context.
+Both JVM products also load an actual cwd-only resource after relocating the subprocess cwd.
+
 ## Deployment plan
 
 Only local disposable proof processes and scratch files change.
