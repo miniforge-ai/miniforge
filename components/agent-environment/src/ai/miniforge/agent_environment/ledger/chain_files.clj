@@ -42,13 +42,12 @@
   ^File [dir k]
   (io/file dir (disk/key-name k)))
 
-(defn- ^{:stratum 0} newer?
-  [after [revision _]]
-  (< after revision))
-
-(defn- ^{:stratum 0} read-pair
-  [[revision file]]
-  [revision (disk/read-digested file)])
+(defn- ^{:stratum 0} read-at
+  "`[revision read]`: `k`'s record at `revision` read by name with its
+   digest, the read's refusal, or nil when no such file exists."
+  [dir k revision]
+  (let [file (io/file dir (disk/key-name k) (chain/record-name revision))]
+    [revision (when (.exists file) (disk/read-digested file))]))
 
 ;; Plain try: this component has no slingshot dependency (rule 211, exemption 1).
 (defn- ^{:stratum 0} name-of
@@ -101,17 +100,18 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} listing
-  "`k`'s chain as a store verified to revision `after` reads it: every
-   revision present in order, the record at `after` again (nil at 0), and
-   each later record, as `{:chain/revisions :chain/tip :chain/records}`,
-   each record read by `disk/read-digested`. The refusal when the chain's
+  "`k`'s chain as a store verified to revision `after` reads it: the
+   revisions listed up to `after`, the record at `after` again (nil at 0),
+   and each revision after it up to the highest listed, read by name, since
+   a listing may omit a file linked while it runs. The refusal when the
    directory cannot be listed or holds a file that is not a record."
   [dir k after]
   (anomaly/let-ok [files (disk/record-files (key-dir dir k))
                    pairs (numbered k files)]
-    {:chain/revisions (mapv first pairs)
-     :chain/tip (when (pos? after) (disk/read-digested (chain-file dir k after)))
-     :chain/records (into [] (comp (filter (partial newer? after)) (map read-pair)) pairs)}))
+    (let [revisions (mapv first pairs)]
+      {:chain/revisions (filterv (partial >= after) revisions)
+       :chain/tip (when (pos? after) (disk/read-digested (chain-file dir k after)))
+       :chain/records (mapv (partial read-at dir k) (range (inc after) (inc (or (peek revisions) 0))))})))
 
 (defn ^{:stratum 2} chain-keys
   "The key of every chain under `dir`, or the refusal when `dir` cannot

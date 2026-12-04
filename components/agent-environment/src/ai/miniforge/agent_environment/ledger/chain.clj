@@ -133,6 +133,7 @@
                    [[revision {record :ledger/document digest :ledger/digest :as read}] & more :as remaining] records]
               (cond
                 (empty? remaining) head
+                (nil? read) (broken k :history/missing-record revision)
                 (anomaly/anomaly? read) read
                 (links? k (:chain/hash head) revision record) (recur (head-of record digest) more)
                 :else (broken k :history/broken-chain revision))))))

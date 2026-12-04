@@ -21,6 +21,7 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.ledger :as store]
    [ai.miniforge.agent-environment.ledger :as ledger]
+   [ai.miniforge.agent-environment.ledger.chain :as chain]
    [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
    [ai.miniforge.agent-environment.ledger.codec :as codec]
    [ai.miniforge.agent-environment.ledger.disk :as disk]
@@ -29,6 +30,7 @@
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
   (:import
+   [java.io File]
    [java.nio.file Files OpenOption]
    [java.nio.file.attribute FileAttribute]
    [java.time Instant]
@@ -77,6 +79,8 @@
   (select-keys (:anomaly/data result) [:ledger/detail :ledger/revision]))
 
 (defn- ^{:stratum 0} bump [existing] (update existing :count (fnil inc 0)))
+
+(defn- ^{:stratum 0} without-name [file-name files] (remove #(= file-name (.getName ^File %)) files))
 
 (defn- ^{:stratum 0} chain-dir [dir key] (.getParentFile (chain-files/chain-file dir key 1)))
 
@@ -266,6 +270,12 @@
         @reader))
     (io/delete-file (chain-files/chain-file dir k (inc revisions)))
     (is (= {:ledger/detail :history/missing-record :ledger/revision (inc revisions)} (refusal-detail (store/read-entry s k))))))
+
+(deftest ^{:stratum 2} test-a-record-a-listing-misses-is-read-by-name
+  (let [dir (written-chain)
+        listed disk/record-files]
+    (with-redefs [disk/record-files (comp (partial without-name (chain/record-name 2)) listed)]
+      (is (= {:ledger/entry (entry-at revisions) :ledger/revision revisions} (store/read-entry (env/journal-ledger dir) k))))))
 
 (deftest ^{:stratum 2} test-a-chain-copied-under-another-key-is-refused
   (let [dir (written-chain)
