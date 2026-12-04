@@ -46,24 +46,33 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} publish! [config source record result bundle]
-  (try
-    (state/verify-source! source config)
-    (when result
-      (state/checked [:map [:schema_version [:= 1]] [:id [:= (:id record)]]
-                      [:status [:enum "prepared" "failed" "tabled"]]] result))
-    (if (= "prepared" (:status result))
-      (let [_ (state/checked [:= true] (:factory_review_passed result))
-            prepared (select-keys (:prepared result) [:branch :base-branch :commit-sha :release-meta
-                                                     :code-artifacts :write-metrics :workflow-data
-                                                     :codex-answers :codex-answer-log])
-            _ (import! source record prepared bundle)
-            context {:execution/status :completed
-                     :execution/phase-results {:review {:result {:status :success}}}}
-            published (publication/with-checkout! config record prepared source
-                                                  (partial remote-publication! config record))]
-        (factory/outcome record context published (runtime/now)))
-      (assoc record :status (if (= "tabled" (:status result)) "tabled" "failed")
-             :reason (if (= "factory_reported_already_satisfied" (:reason result))
-                       "factory_reported_already_satisfied" "implementation_job_failed")
-             :updated_at (runtime/now)))
-    (catch Exception error (runtime/execution-failed! config source record error))))
+  (let [uncertain? (volatile! (= "publication_pending_reconciliation" (:reason record)))]
+    (try
+      (state/verify-source! source config)
+      (when result
+        (state/checked [:map [:schema_version [:= 1]] [:id [:= (:id record)]]
+                        [:status [:enum "prepared" "failed" "tabled"]]] result))
+      (let [outcome
+            (if (= "prepared" (:status result))
+              (let [_ (state/checked [:= true] (:factory_review_passed result))
+                    prepared (select-keys (:prepared result) [:branch :base-branch :commit-sha :release-meta
+                                                             :code-artifacts :write-metrics :workflow-data
+                                                             :codex-answers :codex-answer-log])
+                    _ (import! source record prepared bundle)
+                    context {:execution/status :completed
+                             :execution/phase-results {:review {:result {:status :success}}}}
+                    published (publication/with-checkout! config record prepared source
+                                (fn [directory prepared]
+                                  (vreset! uncertain? true)
+                                  (remote-publication! config record directory prepared)))]
+                (factory/outcome record context published (runtime/now)))
+              (assoc record :status (if (= "tabled" (:status result)) "tabled" "failed")
+                     :reason (if (= "factory_reported_already_satisfied" (:reason result))
+                               "factory_reported_already_satisfied" "implementation_job_failed")
+                     :updated_at (runtime/now)))]
+        (if (= "pr_open" (:status outcome)) outcome
+            (runtime/publication-failed! config source
+              (cond-> outcome @uncertain? (assoc :status "running" :publication_error (:reason outcome)
+                                                :reason "publication_pending_reconciliation")))))
+      (catch Exception error
+        (runtime/execution-failed! config source record error (if @uncertain? "running" "failed"))))))

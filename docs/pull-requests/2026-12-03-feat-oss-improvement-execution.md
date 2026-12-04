@@ -28,7 +28,8 @@ committed-release publisher without a post-push amend.
 
 Compare independent baseline and candidate receipts with identical tests and positive assertion totals. Require normal
 CI, the latest current-head Copilot approval recommendation, and resolved threads. Preserve a head-bound adoption receipt
-before a governed merge. Unknown publication remains recoverable; closed and failed attempts release the lane.
+before a governed merge. After publication starts, errors retain the lane even when an immediate branch lookup is empty.
+Unknown publication remains recoverable; definite failures before publication can release the lane.
 
 Verify every fetch and push destination. Pin GitHub routing and remove inherited Git repository overrides. This protects
 publication from caller defaults and hook environments. Generic OSS facts remain separate from these product outcomes.

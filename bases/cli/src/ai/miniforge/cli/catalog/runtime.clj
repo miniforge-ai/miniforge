@@ -49,14 +49,12 @@
 (defn ^{:stratum 1} expired? [config record]
   (elapsed? (:started_at record) (:max-pr-age-hours config)))
 
-(defn ^{:stratum 1} execution-failed! [config source record error]
-  (when-let [fatal (cleanup/fatal-cause error)] (cleanup/propagate! fatal))
-  (binding [*out* *err*] (println (redaction/redact (ex-message error))))
+(defn ^{:stratum 1} publication-failed! [config source record]
   (try
     (if-let [pr (github/find-pr source config (:branch record))]
       (assoc record :status "running" :reason "publication_pending_reconciliation"
              :pr_number (:number pr) :pr_url (:url pr) :updated_at (now))
-      (assoc record :status "failed" :reason "execution_exception" :updated_at (now)))
+      record)
     (catch Exception lookup-error
       (when-let [fatal (cleanup/fatal-cause lookup-error)] (cleanup/propagate! fatal))
       (assoc record :status "running" :reason "publication_pending_reconciliation" :updated_at (now)))))
@@ -88,6 +86,14 @@
       (save! root config (attempt/record-attempt ledger observed) observed))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} execution-failed! [config source record error absent-status]
+  (when-let [fatal (cleanup/fatal-cause error)] (cleanup/propagate! fatal))
+  (binding [*out* *err*] (println (redaction/redact (ex-message error))))
+  (publication-failed! config source
+                       (assoc record :status absent-status :updated_at (now)
+                              :reason (if (= "running" absent-status)
+                                        "publication_pending_reconciliation" "execution_exception"))))
 
 (defn ^{:stratum 2} recover! [root source config ledger record pr]
   (if (or (expired? config record) (previous-run-completed? source config record))

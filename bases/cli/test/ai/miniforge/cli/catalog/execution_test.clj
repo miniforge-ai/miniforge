@@ -123,12 +123,12 @@
 (deftest ^{:stratum 0} test-definite-failure-is-recorded-but-uncertain-publication-stays-active
   (doseq [pr [nil (f/pull-request)]]
     (with-redefs [github/find-pr (constantly pr)]
-      (let [result (runtime/execution-failed! (state/configuration) "/tmp" (f/record) (ex-info "Fixture failure" {}))]
+      (let [result (runtime/execution-failed! (state/configuration) "/tmp" (f/record) (ex-info "Fixture failure" {}) "failed")]
         (is (= (if pr "running" "failed") (:status result)))))))
 
 (deftest ^{:stratum 0} failed-publication-lookup-keeps-the-claimed-lane-for-reconciliation
   (with-redefs [github/find-pr (fn [& _] (throw (ex-info "Lookup unavailable" {})))]
-    (let [result (runtime/execution-failed! (state/configuration) "/tmp" (f/record) (ex-info "Publication uncertain" {}))]
+    (let [result (runtime/execution-failed! (state/configuration) "/tmp" (f/record) (ex-info "Publication uncertain" {}) "failed")]
       (is (= "running" (:status result)))
       (is (= "publication_pending_reconciliation" (:reason result))))))
 

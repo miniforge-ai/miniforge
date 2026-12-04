@@ -63,6 +63,26 @@
       (is (= record (:record (state/json-file path nil))))
       (finally (fs/delete-if-exists path) (fs/delete-if-exists (str path ".pending"))))))
 
+(deftest ^{:stratum 0} structured-publication-errors-are-reconciled-before-releasing-the-lane
+  (let [record (f/record :status "running")
+        result {:schema_version 1 :id (:id record) :status "prepared" :prepared {} :factory_review_passed true}]
+    (doseq [error [:pr-lookup-failed :pr-create-failed :pr-unresolved :push-unresolved :pr-update-failed :exception]
+            lookup [:exists :absent :unavailable]]
+      (with-redefs [state/verify-source! (fn [& _] nil)
+                    publisher/import! (fn [& _] nil)
+                    publication/with-checkout! (fn [_config _record prepared _source operation] (operation "/tmp/worktree" prepared))
+                    publisher/remote-publication! (fn [& _] (if (= :exception error)
+                                                             (throw (ex-info "Publication response lost" {}))
+                                                             {:success? false :errors [{:type error}]}))
+                    github/find-pr (fn [& _] (case lookup
+                                              :exists (f/pull-request :state "OPEN")
+                                              :absent nil
+                                              :unavailable (throw (ex-info "Lookup unavailable" {}))))]
+        (let [outcome (publisher/publish! (state/configuration) "/tmp/source" record result "/tmp/bundle")]
+          (is (= "running" (:status outcome)))
+          (is (= "publication_pending_reconciliation" (:reason outcome)))
+          (when (= :exists lookup) (is (= 9 (:pr_number outcome)))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} bundle-fixture! []
