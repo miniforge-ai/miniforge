@@ -34,8 +34,9 @@
    - Every response counts as a call.
    - `:tokens` and `:cost-usd` add when they are numbers.
    - A response marked `:usage-unavailable?` (the call ran but reported
-     no usage) makes the totals' tokens and cost lower bounds:
-     `:tokens-unavailable?` and `:cost-unavailable?`.
+     no complete usage) makes the totals' tokens a lower bound
+     (`:tokens-unavailable?`), and its cost too (`:cost-unavailable?`)
+     unless the backend reported the call's cost.
    - Tokens with no cost (an unpriced model) make the cost a lower bound:
      `:cost-unavailable?`."
   [totals response]
@@ -45,8 +46,9 @@
     (cond-> (update totals :calls inc)
       (number? tokens) (update :tokens + tokens)
       (number? cost) (update :cost-usd + cost)
-      (true? (:usage-unavailable? response)) (assoc :tokens-unavailable? true
-                                                    :cost-unavailable? true)
+      (true? (:usage-unavailable? response)) (assoc :tokens-unavailable? true)
+      (and (true? (:usage-unavailable? response)) (not (number? cost)))
+      (assoc :cost-unavailable? true)
       (and spent? (not (number? cost))) (assoc :cost-unavailable? true))))
 
 ;------------------------------------------------------------------------------ Layer 1
