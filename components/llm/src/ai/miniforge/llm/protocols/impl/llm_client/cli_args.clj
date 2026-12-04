@@ -259,6 +259,10 @@
    invoking this fn; for :stdin they additionally pipe the prompt
    string into the process via the exec layer's `:stdin` option.
 
+   The system prompt goes as `--system-prompt-file` when the request
+   carries `:system-prompt-file` (`system-prompt/call-with-system-prompt`
+   writes it), else as `--system-prompt`.
+
    A call runs isolated (`claude-isolation-args`) when the request sets
    `:isolated?` or carries no hook settings (no `:settings-path` under
    `:supervision`). Only an artifact session writes those settings, so a
@@ -267,9 +271,9 @@
    whatever tools the operator's own settings would allow it. A call
    with hook settings and no `:isolated?` gets `claude-session-args`
    instead."
-  [{:keys [prompt system max-tokens streaming? mcp-config mcp-allowed-tools
-           disallowed-tools supervision budget-usd max-turns model resume
-           prompt-via isolated?]
+  [{:keys [prompt system system-prompt-file max-tokens streaming? mcp-config
+           mcp-allowed-tools disallowed-tools supervision budget-usd max-turns
+           model resume prompt-via isolated?]
     :or   {prompt-via :argv}}]
   (let [budget (or budget-usd
                    (when max-tokens (default-claude-cli-budget-usd)))
@@ -304,7 +308,8 @@
       (into ["--allowedTools" (claude-mcp-allowlist-string mcp-allowed-tools)])
       (seq disallowed-tools)       (into ["--disallowedTools" (str/join "," disallowed-tools)])
       (:settings-path supervision) (into ["--settings" (:settings-path supervision)])
-      system                       (into ["--system-prompt" system])
+      system-prompt-file           (into ["--system-prompt-file" system-prompt-file])
+      (and system (not system-prompt-file)) (into ["--system-prompt" system])
       budget                       (into ["--max-budget-usd" (str budget)])
       max-turns                    (into ["--max-turns" (str max-turns)])
       model                        (into ["--model" model])

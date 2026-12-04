@@ -48,6 +48,7 @@
    [ai.miniforge.llm.protocols.impl.llm-client.stream-exec :as stream-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.stream-reader :as stream-reader]
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
+   [ai.miniforge.llm.protocols.impl.llm-client.system-prompt :as system-prompt]
    [ai.miniforge.logging.interface :as log]
    [slingshot.slingshot :refer [throw+ try+]]))
 
@@ -258,6 +259,13 @@
   subprocess/wait-for-stream-process)
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} call-with-system-prompt
+  "Call `(f request)` with the request's system prompt delivered the way
+   the client's backend declares (`system-prompt/call-with-system-prompt`)."
+  [client request f]
+  (system-prompt/call-with-system-prompt
+   (get backends (get-in client [:config :backend])) request f))
 
 ;; Stays here, calling wait-for-stream-process and
 ;; post-kill-join-timeout-ms through the aliases above, so a test
