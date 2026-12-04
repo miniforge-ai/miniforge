@@ -21,11 +21,14 @@
    rather than a measured count (#2378)."
   (:require
    [clojure.test :refer [deftest testing is]]
+   [ai.miniforge.agent.artifact-session :as artifact-session]
+   [ai.miniforge.agent.budget :as budget]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.implementer :as implementer]
    [ai.miniforge.agent.result-boundary :as result-boundary]
    [ai.miniforge.agent.reviewer.artifact :as reviewer-artifact]
    [ai.miniforge.agent.submission-recovery :as submission-recovery]
+   [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.logging.interface :as log]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -58,6 +61,30 @@
         (is (true? (get sentinel :ai.miniforge.agent.implementer/no-recovered-artifact?)))
         (is (true? (get-in sentinel [:recovery-normalized :usage-unavailable?])))))))
 
+(defn- ^{:stratum 0} invoke-with-turns
+  "Run the implementer's LLM turn on `primary`, with an empty worktree and
+   a submission-recovery turn answering `recovery` and no artifact."
+  [primary recovery]
+  (let [[logger _] (log/collecting-logger {:min-level :trace})
+        session {:dir "/tmp/miniforge-artifact-test"
+                 :mcp-config-path "/tmp/miniforge-artifact-test/mcp-config.json"
+                 :artifact-path "/tmp/miniforge-artifact-test/artifact.edn"
+                 :pre-session-snapshot {:untracked #{} :modified #{} :deleted #{} :added #{}}}]
+    (with-redefs [artifact-session/create-session! (fn [& _] session)
+                  artifact-session/write-mcp-config! identity
+                  artifact-session/read-artifact (constantly nil)
+                  artifact-session/read-context-misses (constantly nil)
+                  artifact-session/cleanup-session! (constantly nil)
+                  budget/resolve-cost-budget-usd (fn [& _] 1.0)
+                  llm/chat (fn [& _] primary)
+                  submission-recovery/run-recovery-session
+                  (fn [& _] {:llm-result recovery :artifact nil :worktree-artifacts {}
+                             :session-mode :host
+                             :pre-session-snapshot (:pre-session-snapshot session)})
+                  file-artifacts/collect-written-files (fn [_ _] nil)
+                  file-artifacts/collect-worktree-files (fn [_ _] nil)]
+      (@#'implementer/invoke-with-llm nil "prompt" "system" {} {} nil logger [] {}))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} error-response-keeps-the-mark-test
@@ -76,3 +103,20 @@
                   logger unreported-failure nil {:decision :rejected}
                   {:passed 0 :failed 0 :total 0} 5 0 nil "review timed out")]
       (is (true? (get-in result [:metrics :usage-unavailable?]))))))
+
+(deftest ^{:stratum 1} a-priced-turn-with-an-unreported-turn-leaves-the-cost-incomplete-test
+  (testing "priced primary, unreported recovery with no artifact: cost is a lower bound"
+    (let [result (invoke-with-turns
+                  {:success true :content "I would change core.clj like so." :tokens 900
+                   :cost-usd 0.5}
+                  {:success false :content "" :error {:message "cancelled"}
+                   :usage-unavailable? true})]
+      (is (true? (get-in result [:metrics :usage-unavailable?])))
+      (is (true? (get-in result [:metrics :cost-unavailable?])))))
+  (testing "both turns reported their usage and cost: no mark"
+    (let [result (invoke-with-turns
+                  {:success true :content "I would change core.clj like so." :tokens 900
+                   :cost-usd 0.5}
+                  {:success false :content "" :error {:message "no files"} :tokens 40
+                   :cost-usd 0.01})]
+      (is (not (contains? (:metrics result) :cost-unavailable?))))))

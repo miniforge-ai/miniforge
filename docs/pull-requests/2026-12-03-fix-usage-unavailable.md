@@ -49,7 +49,12 @@ the summary.
    - A recovery turn that produced no artifact; its sentinel carries the
      mark.
    - `implement-result/with-implementer-spend`, where the curator's
-     no-files result stands in for the implementer's.
+     no-files result stands in for the implementer's. It keeps
+     `:cost-unavailable?` too.
+   - A turn with unknown usage and no reported cost puts
+     `:cost-unavailable? true` in the implementer's metrics, even when the
+     other turn (primary or recovery) reported a cost. The no-artifact
+     recovery sentinel carries the recovery turn's cost for this check.
    - The LLM client's empty-stream fallback: when the first invocation
      wrote output but no usage, the fallback's response is marked too.
 
@@ -106,6 +111,20 @@ skipped that warning.
 7. These four namespaces, plus `cost-unavailable-metrics-test`,
    `codex-native-events-test` and `unknown-cost-test`, under the shared
    JVM lock: 30 tests, 186 assertions, 0 failures.
+
+## PR size
+
+This PR exceeds the 600-line budget (about 770 reportable lines). It grew
+over six Copilot rounds, each finding another path that dropped the mark.
+The fixes span the llm, agent, phase, workflow and CLI layers, and each
+fix ships with the test that fails without it. Splitting now would
+separate each fix from its test, or leave main with a mark that some
+layers carry and others drop.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: one feature (unknown LLM usage marked end to
+end) grown by six review rounds of edge-case fixes, each with its own
+regression test; still far below the size at which Copilot stops
+reviewing.
 
 ## Deployment Plan
 

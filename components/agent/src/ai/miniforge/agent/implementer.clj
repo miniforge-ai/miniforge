@@ -137,7 +137,8 @@
              ::recovery-codex-answers recovery-answers
              ::recovery-codex-answer-log recovery-answer-log
              :recovery-normalized {:usage-unavailable?
-                                   (true? (:usage-unavailable? recovery-response))}}))))))
+                                   (true? (:usage-unavailable? recovery-response))
+                                   :cost-usd (:cost-usd recovery-response)}}))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -343,6 +344,11 @@
         ;; bound, not a measurement.
         (some :usage-unavailable? [normalized final (:recovery-normalized recovered)])
         (assoc-in [:metrics :usage-unavailable?] true)
+        ;; A turn with unknown usage and no reported cost leaves the phase
+        ;; cost a lower bound, even when the other turn reported its cost.
+        (some #(and (:usage-unavailable? %) (not (number? (:cost-usd %))))
+              [normalized final (:recovery-normalized recovered)])
+        (assoc-in [:metrics :cost-unavailable?] true)
         (some? context-reads) (assoc :context-reads context-reads)
         ;; §7.7.2 explicit answers: same some?-not-seq reasoning as reads.
         ;; Recovery-turn answers append AFTER the primary log so

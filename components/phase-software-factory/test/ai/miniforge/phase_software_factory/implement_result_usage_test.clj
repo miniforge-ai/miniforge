@@ -30,6 +30,12 @@
           impl {:status :error :metrics {:tokens 0 :duration-ms 9 :usage-unavailable? true}}]
       (is (= {:tokens 0 :duration-ms 3 :usage-unavailable? true}
              (:metrics (implement-result/with-implementer-spend curator impl))))))
+  (testing "the curator stand-in keeps an incomplete cost too"
+    (is (true? (get-in (implement-result/with-implementer-spend
+                        {:metrics {:tokens 0 :duration-ms 3}}
+                        {:metrics {:tokens 900 :cost-usd 0.5 :usage-unavailable? true
+                                   :cost-unavailable? true}})
+                       [:metrics :cost-unavailable?]))))
   (testing "measured spend carries over without a mark"
     (is (= {:tokens 120 :duration-ms 3 :cost-usd 0.01}
            (:metrics (implement-result/with-implementer-spend
