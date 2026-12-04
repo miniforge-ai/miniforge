@@ -78,6 +78,13 @@
   [entry]
   (get-in entry [:entry/environment :environment/lease]))
 
+(defn ^{:stratum 0} artifacts-path
+  "Where `entry` keeps the artifact references its acquiring principal
+   stored: one list per principal, so another principal that later takes
+   the released key never reads them."
+  [entry]
+  [:entry/artifacts (get-in entry [:entry/request :environment/principal-id])])
+
 (defn ^{:stratum 0} ->instant
   "Any `inst?` value as an Instant. Instants and Timestamps keep their
    sub-millisecond precision; other dates (some, like java.sql.Date, refuse
@@ -158,7 +165,8 @@
    generation past whatever the key held before, keeping the request, its
    digest, and the id of the grant that authorized it, which every later
    call on the environment is rechecked against. Artifact references the
-   key accepted under earlier generations are kept."
+   key accepted under earlier generations are kept, each under the
+   principal that stored it."
   [entry request claim grant-id]
   (let [generation (inc (get entry :entry/generation 0))
         digest (request-digest request)

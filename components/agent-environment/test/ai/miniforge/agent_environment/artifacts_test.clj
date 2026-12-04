@@ -51,23 +51,35 @@
   []
   (str (io/file (str (Files/createTempDirectory "artifacts-test" (into-array FileAttribute []))) "ledger-export.edn")))
 
-(defn- ^{:stratum 0} released-under!
-  "Release `k`'s entry in `w`'s ledger as a rival controller would, so the
-   owner's next record finds it gone."
-  [w k]
+(defn- ^{:stratum 0} moved-under!
+  "Move `k`'s entry in `w`'s ledger to `state` as a rival controller would,
+   so the owner's next record finds it there."
+  [w k state]
   (let [{:ledger/keys [entry revision]} (store/read-entry (:inner w) k)]
-    (store/write-entry! (:inner w) k revision (assoc entry :entry/state :state/released))))
+    (store/write-entry! (:inner w) k revision (assoc entry :entry/state state))))
+
+(defn- ^{:stratum 0} colleague
+  "Another principal of `acting`'s tenant."
+  [acting]
+  (assoc acting :acting/principal-id (random-uuid)))
+
+(defn- ^{:stratum 0} same-key
+  "`req`'s tenant, run and task, requested by `acting`."
+  [w acting req]
+  (fx/request w acting (:environment/task-id req) (:environment/template-hash req)))
 
 (defn- ^{:stratum 0} past-expiry [w] (constantly (.plusSeconds ^java.time.Instant (:expires-at w) 1)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} acquired-lease
-  "Acquire `req` in `w` and write both artifact files into it."
-  [w req]
-  (let [lease (:environment/lease (fx/acquire w (:a w) req))]
-    (run! #(env/write-file! (:c w) (:a w) lease % "contents") [log-path report-path])
-    lease))
+  "Acquire `req` for `acting` through `c`, tenant a through `w`'s own
+   controller by default, and write both artifact files into it."
+  ([w req] (acquired-lease w (:c w) (:a w) req))
+  ([w c acting req]
+   (let [lease (:environment/lease (env/acquire! c acting (fx/provision-grant w acting) req))]
+     (run! #(env/write-file! c acting lease % "contents") [log-path report-path])
+     lease)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -106,14 +118,51 @@
            (mapv (juxt :receipt/outcome :receipt/reason) (faults/receipts-of w :environment/persist-artifacts))))
     (is (= [] (env/artifacts (:c w) (:a w) lease)))))
 
-(deftest ^{:stratum 2} test-a-persist-whose-entry-was-released-records-nothing
+(deftest ^{:stratum 2} test-a-persist-whose-entry-a-rival-moved-records-nothing
+  (doseq [[state refused] [[:state/released :anomalies.agent-environment/environment-released]
+                           [:state/releasing :anomalies.agent-environment/environment-releasing]
+                           [:state/cleanup-uncertain :anomalies.agent-environment/cleanup-uncertain]]]
+    (testing (str "given a rival moved the entry to " state " before the record → refused, nothing recorded")
+      (let [w (outage-world)
+            req (fx/request w (:a w))
+            k (lease/request-key req)
+            lease (acquired-lease w req)]
+        (swap! (:faults w) assoc :before-write #(moved-under! w k state))
+        (is (= refused (reason (env/persist-artifacts! (:c w) (:a w) lease [log-path]))))
+        (is (nil? (get-in (store/read-entry (:inner w) k) [:ledger/entry :entry/artifacts])))))))
+
+(deftest ^{:stratum 2} test-a-read-whose-key-changed-hands-is-refused
   (let [w (outage-world)
         req (fx/request w (:a w))
-        k (lease/request-key req)
-        lease (acquired-lease w req)]
-    (swap! (:faults w) assoc :before-write #(released-under! w k))
-    (is (= :anomalies.agent-environment/environment-released (reason (env/persist-artifacts! (:c w) (:a w) lease [log-path]))))
-    (is (nil? (get-in (store/read-entry (:inner w) k) [:ledger/entry :entry/artifacts])))))
+        lease (acquired-lease w req)
+        rival (faults/controller-over w (:inner w))
+        other (colleague (:a w))
+        take-over! (fn []
+                     (env/release! rival (:a w) lease)
+                     (env/persist-artifacts! rival other (acquired-lease w rival other (same-key w other req)) [log-path]))]
+    (env/persist-artifacts! (:c w) (:a w) lease [report-path])
+    (testing "given the key released and taken by another principal between the call's checks and its read"
+      (swap! (:faults w) assoc :before-read #(swap! (:faults w) assoc :before-read take-over!))
+      (is (= :anomalies.agent-environment/stale-lease (reason (env/artifacts (:c w) (:a w) lease)))))
+    (testing "given the ledger down for the read after the call's checks → its anomaly"
+      (let [lease (acquired-lease w (fx/request w (:a w)))
+            ledger-down! #(swap! (:faults w) assoc :reads? false)]
+        (swap! (:faults w) assoc :before-read #(swap! (:faults w) assoc :before-read ledger-down!))
+        (is (= :anomalies.agent-environment/ledger-unavailable (reason (env/artifacts (:c w) (:a w) lease))))))))
+
+(deftest ^{:stratum 2} test-another-principal-that-takes-the-key-reads-only-its-own
+  (let [w (outage-world)
+        req (fx/request w (:a w))
+        other (colleague (:a w))
+        first-lease (acquired-lease w req)
+        mine (env/persist-artifacts! (:c w) (:a w) first-lease [log-path])]
+    (env/release! (:c w) (:a w) first-lease)
+    (let [their-lease (acquired-lease w (:c w) other (same-key w other req))
+          theirs (env/persist-artifacts! (:c w) other their-lease [report-path])]
+      (is (= theirs (env/artifacts (:c w) other their-lease)))
+      (testing "given the first principal takes the key back → it reads its own again"
+        (env/release! (:c w) other their-lease)
+        (is (= mine (env/artifacts (:c w) (:a w) (acquired-lease w req))))))))
 
 (deftest ^{:stratum 2} test-references-outlive-their-generation-and-their-service
   (let [w (outage-world)

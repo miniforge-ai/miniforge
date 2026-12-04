@@ -130,10 +130,11 @@
       (lifecycle/persist-artifacts! c acting lease paths)))
 
 (defn ^{:stratum 0} artifacts
-  "Every artifact reference the ledger accepted for the lease's tenant, run
-   and task, in the order stored, earlier generations included; they travel
-   with the ledger through export and restore. Only the principal that
-   acquired the environment may read them; no live grant is needed."
+  "Every artifact reference the ledger accepted from the acting principal
+   for the lease's tenant, run and task, in the order stored, including
+   earlier generations it held; they travel with the ledger through export
+   and restore. Only the principal that acquired the environment may read
+   them, and never another principal's; no live grant is needed."
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/artifacts c acting lease)))
 

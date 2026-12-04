@@ -87,10 +87,13 @@
     (refusal/reason-anomaly reason {})))
 
 (defn ^{:stratum 0} artifacts-accepted
-  "`entry` with `references` appended to the artifacts it has accepted, in
-   the order they were stored."
-  [references entry]
-  (update entry :entry/artifacts (fnil into []) references))
+  "`entry` with `references` appended to those its acquiring principal
+   stored, in the order stored; unchanged when it no longer admits a persist
+   under `lease`, so a refused record leaves a rival's release as it was."
+  [lease now references entry]
+  (if (lease/lease-refusal entry :environment/persist-artifacts lease now)
+    entry
+    (update-in entry (lease/artifacts-path entry) (fnil into []) references)))
 
 (defn ^{:stratum 0} recorded-call
   "`value` for provider `steps` the ledger recorded, else its anomaly and reason."
@@ -159,7 +162,7 @@
   [c lease references]
   (let [at (now c)]
     (when (seq references)
-      (anomaly/let-ok [changed (controller/settle! c lease (partial artifacts-accepted references))
+      (anomaly/let-ok [changed (controller/settle! c lease (partial artifacts-accepted lease at references))
                        _ (lost-lease changed lease :environment/persist-artifacts at)]
         changed))))
 

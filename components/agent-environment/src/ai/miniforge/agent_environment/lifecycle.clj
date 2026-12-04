@@ -62,10 +62,15 @@
     (support/recorded-call (support/accepted! c lease accepted) value steps)))
 
 (defn- ^{:stratum 0} recorded-artifacts
-  "The references the entry has accepted, read again after the call's checks."
-  [c lease _target]
-  (anomaly/let-ok [entry (controller/entry c (lease/lease-key lease))]
-    (support/as-call (get entry :entry/artifacts []))))
+  "The references `acting` stored, from a fresh read checked again: after
+   `leased`'s checks a rival may release the entry and another principal
+   take its key."
+  [c acting lease _target]
+  (let [{:keys [entry refusal]} (support/entry-check c :environment/artifacts acting lease)]
+    (cond
+      (anomaly/anomaly? refusal) refusal
+      refusal (refusal/reason-anomaly refusal {})
+      :else (support/as-call (get-in entry (lease/artifacts-path entry) [])))))
 
 (defn- ^{:stratum 0} stopped
   "Cancel in the ledger first, so no call is admitted while the provider
@@ -196,7 +201,7 @@
 
 (defn ^{:stratum 2} artifacts
   [c acting lease]
-  (leased c :environment/artifacts acting lease (partial recorded-artifacts c lease)))
+  (leased c :environment/artifacts acting lease (partial recorded-artifacts c acting lease)))
 
 (defn ^{:stratum 2} cancel!
   [c acting lease]
