@@ -22,6 +22,7 @@
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+   [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
    [ai.miniforge.llm.protocols.impl.llm-client.system-prompt :as system-prompt]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -47,11 +48,28 @@
       :stream-exec-fn (fn [cmd _on-line _opts] (record! cmd))
       :exec-fn (fn ([cmd] (record! cmd)) ([cmd _opts] (record! cmd)))})))
 
+(defn- ^{:stratum 0} recording-capsule-exec-fn
+  "A `capsule-exec-fn` whose executor records each command it is given."
+  [calls]
+  (llm/capsule-exec-fn (fn [_executor _env-id cmd _opts]
+                         (swap! calls conj cmd)
+                         {:data {:stdout "ok" :exit-code 0}})
+                       :executor "env-1" "/workspace"))
+
 (deftest ^{:stratum 0} claude-backend-declares-system-prompt-via-file-test
   (testing "given the claude backend → it takes the system prompt from a file"
     (is (= :file (:system-prompt-via (get impl/backends :claude))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} capsule-exec?-test
+  (testing "given a capsule exec-fn, also through create-client's wrapper → capsule"
+    (let [exec (recording-capsule-exec-fn (atom []))]
+      (is (true? (completion/capsule-exec? exec)))
+      (is (true? (completion/capsule-exec? (completion/normalize-exec-fn exec))))))
+  (testing "given the host exec-fn → not a capsule"
+    (is (false? (completion/capsule-exec? impl/default-exec-fn)))
+    (is (false? (completion/capsule-exec? (completion/normalize-exec-fn impl/default-exec-fn))))))
 
 (deftest ^{:stratum 1} file-delivery?-test
   (testing "given a file backend and a system prompt → file delivery"
@@ -95,3 +113,13 @@
         (is (= long-system-prompt text))
         (is (not-any? #{"--system-prompt" long-system-prompt} cmd))
         (is (not (some-> path java.io.File. .exists)))))))
+
+(deftest ^{:stratum 1} capsule-client-keeps-the-system-prompt-in-argv-test
+  (testing "given a client whose exec-fn runs the CLI in a task capsule → the prompt stays in argv, since the capsule need not see a file this process writes"
+    (let [calls (atom [])
+          _ (llm/complete (llm/create-client {:backend :claude
+                                              :exec-fn (recording-capsule-exec-fn calls)})
+                          {:prompt "p" :system "You are terse."})
+          cmd (first @calls)]
+      (is (= "You are terse." (second (drop-while #(not= "--system-prompt" %) cmd))))
+      (is (not-any? #{"--system-prompt-file"} cmd)))))

@@ -74,7 +74,8 @@
    permissions) gets an error result instead of running without them.
 
    Returns a fn equivalent to `f` for callers that already accept
-   both arities."
+   both arities. It keeps `f`'s metadata, so `capsule-exec?` still reads a
+   capsule exec-fn through it."
   [f]
   (let [arity (atom :unknown)
         one   (fn [cmd opts]
@@ -84,19 +85,21 @@
                              (vec (sort (keys (:env opts)))))
                    :exit 1}
                   (f cmd)))]
-    (fn
-      ([cmd] (f cmd))
-      ([cmd opts]
-       (case @arity
-         :one (one cmd opts)
-         :two (f cmd opts)
-         (try
-           (let [r (f cmd opts)]
-             (reset! arity :two)
-             r)
-           (catch clojure.lang.ArityException _
-             (reset! arity :one)
-             (one cmd opts))))))))
+    (with-meta
+     (fn
+       ([cmd] (f cmd))
+       ([cmd opts]
+        (case @arity
+          :one (one cmd opts)
+          :two (f cmd opts)
+          (try
+            (let [r (f cmd opts)]
+              (reset! arity :two)
+              r)
+            (catch clojure.lang.ArityException _
+              (reset! arity :one)
+              (one cmd opts))))))
+     (meta f))))
 
 (defn ^{:stratum 0} log-prompt-sent [logger backend prompt]
   (when logger
@@ -131,24 +134,37 @@
    pass them (an `env K=V` prefix would show them in `docker exec` and
    `kubectl exec` arguments, and the Kubernetes executor ignores an :env
    option), and running without them would drop the call's permissions.
-   The executor has no stdin."
+   The executor has no stdin.
+
+   The returned fn carries metadata that `capsule-exec?` reads: a file
+   this process writes need not exist in the capsule's filesystem (an OCI
+   container has its own /tmp), so a caller must not hand the CLI a path
+   to one."
   [execute-fn executor env-id workdir]
-  (fn capsule-exec
-    ([cmd] (capsule-exec cmd {}))
-    ([cmd {:keys [env]}]
-     (if (seq env)
-       {:out ""
-        :err (str "Capsule exec error: cannot carry this call's environment entries "
-                  (vec (sort (keys env))) " into the capsule")
-        :exit 1}
-       (let [result (execute-fn executor env-id cmd {:workdir workdir})]
-         (if (and (map? result) (:data result))
-           {:out (get-in result [:data :stdout] "")
-            :err (get-in result [:data :stderr] "")
-            :exit (get-in result [:data :exit-code] 0)}
-           {:out ""
-            :err (str "Capsule exec error: " result)
-            :exit 1}))))))
+  (with-meta
+   (fn capsule-exec
+     ([cmd] (capsule-exec cmd {}))
+     ([cmd {:keys [env]}]
+      (if (seq env)
+        {:out ""
+         :err (str "Capsule exec error: cannot carry this call's environment entries "
+                   (vec (sort (keys env))) " into the capsule")
+         :exit 1}
+        (let [result (execute-fn executor env-id cmd {:workdir workdir})]
+          (if (and (map? result) (:data result))
+            {:out (get-in result [:data :stdout] "")
+             :err (get-in result [:data :stderr] "")
+             :exit (get-in result [:data :exit-code] 0)}
+            {:out ""
+             :err (str "Capsule exec error: " result)
+             :exit 1})))))
+   {::capsule-exec? true}))
+
+(defn ^{:stratum 0} capsule-exec?
+  "True when `exec-fn` runs the CLI in a task capsule: a `capsule-exec-fn`,
+   or `normalize-exec-fn`'s wrapper of one."
+  [exec-fn]
+  (true? (::capsule-exec? (meta exec-fn))))
 
 (defn ^{:stratum 0} mock-exec-fn [output & {:keys [exit] :or {exit 0}}]
   (fn

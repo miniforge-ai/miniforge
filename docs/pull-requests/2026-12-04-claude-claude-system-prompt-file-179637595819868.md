@@ -57,6 +57,12 @@ same way on Linux.
    `call-with-system-prompt` (via the `llm-client` facade), so a buffered
    call, a streaming call and the streaming path's buffered fallback all
    read the same file, which lives until the outer call returns.
+5. A client whose exec-fn is a `capsule-exec-fn` keeps the prompt in
+   argv. That exec-fn runs the CLI in a task capsule, which need not see
+   this process's files (an OCI container has its own `/tmp`), so a host
+   path would name nothing there. `capsule-exec-fn` now marks its fn with
+   metadata, `normalize-exec-fn` keeps a wrapped fn's metadata, and the
+   facade checks `completion/capsule-exec?` before file delivery.
 
 Other backends are unchanged: none declares `:system-prompt-via`.
 
@@ -72,14 +78,19 @@ Other backends are unchanged: none declares `:system-prompt-via`.
    4. `llm/complete` and `llm/complete-stream` on a Claude client with a
       140,000-character system prompt: at exec time the command names a
       file holding the whole prompt, carries neither `--system-prompt` nor
-      the prompt text, and the file is gone after the call.
+      the prompt text, and the file is gone after the call;
+   5. `capsule-exec?` holds for a `capsule-exec-fn`, also through
+      `normalize-exec-fn`, and not for the host exec-fn;
+   6. `llm/complete` on a Claude client built with a `capsule-exec-fn`
+      sends `--system-prompt <text>` and no `--system-prompt-file`. It
+      fails on `e2fe0a4`, whose command names a host `/tmp` file.
 2. `args-fn-test/claude-args-system-prompt-file-test`: with
    `:system-prompt-file`, the args name the file and omit `--system-prompt`
    and the text.
 3. The new tests fail on main: 7 failures and 2 errors across the backend
    declaration, both call paths and the args test.
-4. All 26 llm test namespaces on the workspace dev classpath: 294 tests,
-   1680 assertions. One run reported a failure in
+4. All 26 llm test namespaces on the workspace dev classpath: 296 tests,
+   1686 assertions. An earlier run reported a failure in
    `capture-process-cleanup-test/timeout-kills-capture-process-tree-test`
    while a dogfood run was loading the machine; that namespace passed twice
    when rerun alone. It starts and times out a fake CLI and calls nothing
@@ -89,7 +100,8 @@ Other backends are unchanged: none declares `:system-prompt-via`.
    threw "Exec failed, error: 7 (Argument list too long)".
 6. Under babashka (the dogfood runtime), `call-with-system-prompt` wrote,
    read and deleted the file, and `Files/createTempFile` made it
-   `rw-------`.
+   `rw-------`. A client built with a `capsule-exec-fn` sent
+   `--system-prompt`, and a host client `--system-prompt-file`.
 
 ## Deployment Plan
 
@@ -110,6 +122,13 @@ settings directory.
 1. The review gate's handling of a reviewer that never ran (a launch
    failure read as a rejection and redirected to implement) is left for
    its own change.
+2. A capsule client's system prompt past 128 KiB still fails on a Linux
+   host, as before this change: the runtime CLI gets it in argv. No
+   caller builds an LLM client with `capsule-exec-fn` today; the workflow
+   runner sets `:execution/exec-fn` to one in governed mode, and nothing
+   reads it. Staging the prompt into the capsule through the executor's
+   `copy-to!` belongs with the change that first routes a client through
+   a capsule.
 
 ## Checklist
 

@@ -262,10 +262,15 @@
 
 (defn ^{:stratum 1} call-with-system-prompt
   "Call `(f request)` with the request's system prompt delivered the way
-   the client's backend declares (`system-prompt/call-with-system-prompt`)."
+   the client's backend declares (`system-prompt/call-with-system-prompt`).
+   A client whose exec-fn runs the CLI in a task capsule
+   (`completion/capsule-exec?`) keeps the prompt in argv: a file this
+   process writes need not exist in the capsule's filesystem."
   [client request f]
-  (system-prompt/call-with-system-prompt
-   (get backends (get-in client [:config :backend])) request f))
+  (if (completion/capsule-exec? (:exec-fn client))
+    (f request)
+    (system-prompt/call-with-system-prompt
+     (get backends (get-in client [:config :backend])) request f)))
 
 ;; Stays here, calling wait-for-stream-process and
 ;; post-kill-join-timeout-ms through the aliases above, so a test
