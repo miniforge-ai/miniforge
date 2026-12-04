@@ -38,16 +38,20 @@ never counted.
 3. `execution/execute-with-events` puts the ledger's totals on the result
    as `:execution/llm-usage`: `:calls`, `:tokens`, `:cost-usd`, and the
    `-unavailable?` marks.
-4. `display-summary-lines/run-metrics`: when the result has
+4. The backend preflight is a real model call (about 13k tokens on Codex)
+   made by running the backend CLI directly. Each probe attempt records
+   its usage into the run client's ledger.
+   - `preflight-support/preflight-usage` reads it with the backend's own
+     stream parser: Codex's `turn.completed` line, or Claude's JSON
+     `result` with its cost.
+   - Output with no usage is marked unknown.
+   - `llm/client-usage-ledger` returns the client's ledger.
+5. `display-summary-lines/run-metrics`: when the result has
    `:execution/llm-usage`, the tokens, cost and their marks come from it,
    and the duration still comes from `:execution/metrics`. Both summary
    printers use it.
 
 Phase metrics are unchanged: they still hold each agent's own calls.
-
-Not counted yet: the backend preflight, about 13k tokens a run on Codex.
-It runs the backend CLI directly, not through the client, so its usage
-has to be parsed from its output. That follows separately.
 
 ## Testing Plan
 
@@ -56,14 +60,21 @@ has to be parsed from its output. That follows separately.
 2. `display_cost_test.clj`: a result with `:execution/llm-usage` reports
    the ledger's tokens and cost, with the run's duration. Without it the
    run's metrics are reported as they are.
-3. Mutation check: dropping the totals from the result, or ignoring them
-   in the summary, fails 2 assertions.
-4. Under the shared JVM lock, 0 failures for:
+3. `preflight_usage_test.clj`: Codex and Claude preflight output, output
+   with no usage, and no output. A Codex probe records 1 call and its
+   tokens into the client's ledger.
+4. Mutation check: dropping the totals from the result, or ignoring them
+   in the summary, fails 2 assertions. Dropping the probe's recording
+   fails the ledger test.
+5. Under the shared JVM lock, 0 failures for:
    - `execution-test`, `display-cost-test`, `display-test` and
      `cancelled-result-test`: 40 tests, 84 assertions.
    - `runner-control-wiring-test`, `run-identity-test`,
      `run-error-message-test` and `codex-network-access-test`: 14 tests,
      47 assertions. These stub `create-llm-client`.
+   - `preflight-usage-test`, `preflight-test` and `usage-ledger-test`:
+     28 tests, 103 assertions. `preflight-test` now passes the client to
+     the Claude probe.
 
 ## Deployment Plan
 
@@ -78,4 +89,4 @@ Merge after #2590.
 
 - [x] One ledger per spec run, on both clients
 - [x] Totals on the result and in the summary
-- [ ] Backend preflight usage (follow-up)
+- [x] Backend preflight usage counted

@@ -51,6 +51,11 @@
    (record-usage! ledger response)"
   usage-ledger/record!)
 
+(defn ^{:stratum 0} client-usage-ledger
+  "The usage ledger `client` was created with, or nil."
+  [client]
+  (:usage-ledger client))
+
 (defn ^{:stratum 0} usage-totals
   "The totals in a usage ledger: `:calls`, `:tokens`, `:cost-usd`, plus
    `:tokens-unavailable?` / `:cost-unavailable?` when part of either is
