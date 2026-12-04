@@ -58,6 +58,16 @@
   (testing "output with no usage: the probe ran, its usage is unknown"
     (is (= {:usage-unavailable? true}
            (support/preflight-usage (get llm/backends :codex) "{\"ok\":true}" false))))
+  (testing "a turn.completed with nil counts does not throw; its usage is unknown"
+    (is (= {:usage-unavailable? true}
+           (support/preflight-usage (get llm/backends :codex)
+                                    (str/join "\n" (codex-lines {:input_tokens nil :output_tokens nil}))
+                                    false))))
+  (testing "one count missing: the other is a lower bound"
+    (is (= {:tokens 89 :usage-unavailable? true}
+           (support/preflight-usage (get llm/backends :codex)
+                                    (str/join "\n" (codex-lines {:output_tokens 89}))
+                                    false))))
   (testing "a timed-out probe: unknown even with blank output"
     (is (= {:usage-unavailable? true}
            (support/preflight-usage (get llm/backends :codex) "" true))))
