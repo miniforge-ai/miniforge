@@ -84,8 +84,16 @@
 
 (def ^{:stratum 0} cancel!
   "Set the control-state atom's :stopped flag true. Returns the new
-   state map."
+   state map. The 2-arity also records the cancel's
+   {:cancel/requested-by :cancel/source :action/id?}; the first record is
+   kept."
   control-state/cancel!)
+
+(def ^{:stratum 0} cancellation
+  "Return the first recorded cancel's
+   {:cancel/requested-by :cancel/source :action/id?} map, or nil when no
+   cancel recorded one."
+  control-state/cancellation)
 
 (def ^{:stratum 0} paused?
   "Return the boolean :paused flag from a control-state atom."
@@ -469,6 +477,24 @@
    :failure/class. Current drafts require the class and may carry
    :workflow/failure-phase in opts."
   events/workflow-failed)
+
+(def ^{:stratum 0} valid-cancellation?
+  "True for a cancel record :workflow/cancelled accepts: a non-blank
+   requester, a source N3 names, and an action id for a :control-action
+   source."
+  events/valid-cancellation?)
+
+(def ^{:stratum 0} workflow-cancelled
+  "Build and return a :workflow/cancelled event envelope map (N3): a run
+   an operator stopped, reported apart from :workflow/completed and
+   :workflow/failed. Takes the cancel's
+   {:cancel/requested-by :cancel/source :action/id?} and the run's
+   duration in ms. Returns an :invalid-input anomaly when the requester is
+   not a non-blank string, the source is not one N3 names (:cli :api :tui
+   :supervisor :control-action), a :control-action
+   source has no :action/id uuid, or the duration is not a non-negative
+   integer."
+  events/workflow-cancelled)
 
 (def ^{:stratum 0} llm-request
   "Build and return an :llm/request event envelope map for an LLM call
@@ -1105,6 +1131,11 @@
   "`(workflow-events-dir base-dir workflow-id)`: the first existing of the
    archived → live → legacy directories of a workflow, or nil."
   reader/workflow-events-dir)
+
+(def ^{:stratum 0} workflow-id-segment
+  "`(workflow-id-segment workflow-id)`: the id as one filesystem-safe path
+   segment; ids with separators or `..` map to a stable hashed name."
+  naming/workflow-id-segment)
 
 (def ^{:stratum 0} event-order-key
   "`(event-order-key event)`: [timestamp-ms sequence-number], the order to

@@ -62,8 +62,9 @@
    hand: a hand list silently left new integration tests unrun.
    projects/miniforge/e2e is left out on purpose — it needs a real claude
    CLI or Docker (see its README)."
-  {"miniforge"      ["test" "integration"]
-   "miniforge-core" ["test"]})
+  {"miniforge"          ["test" "integration"]
+   "miniforge-core"     ["test"]
+   "agent-environments" ["test"]})
 
 (def ^{:stratum 0} ^:private development-test-root
   "Task and tooling tests (tests for tasks/*.clj, build.clj, the dev
@@ -104,6 +105,12 @@
        (re-matches
         #"[a-zA-Z][a-zA-Z0-9_-]*[?!]?(\.[a-zA-Z][a-zA-Z0-9_-]*[?!]?)*"
         s)))
+
+(defn- ^{:stratum 0} resolved-classpath! [command env]
+  (-> (p/sh {:out :string :env env} command "-A:dev" "-Spath")
+      p/check
+      :out
+      str/trim))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -193,12 +200,8 @@
 (defn ^{:stratum 1} graalvm []
   (println "🧪 Testing GraalVM/Babashka compatibility...")
   (let [clojure-cmd (proc/clojure-command)
-        ;; Use :dev alias to get full component classpath
         env (bb-test-runner/sanitize-git-worktree-env (into {} (System/getenv)))
-        cp (-> (p/sh {:out :string :env env} clojure-cmd "-A:dev" "-Spath")
-               :out
-               str/trim)
-        ;; Add tests directory to classpath
+        cp (resolved-classpath! clojure-cmd env)
         full-cp (str cp java.io.File/pathSeparator "tests")
         expr "(require 'graalvm-compatibility-test) (graalvm-compatibility-test/-main)"
         exit (run-stream! "bb" "-cp" full-cp "-e" expr)]
@@ -276,3 +279,5 @@
       (println "❌ Pre-commit smoke tests failed with exit code:" exit)
       (System/exit exit))
     (println (format "✓ Pre-commit smoke (%d namespaces) passed" (count nses)))))
+
+(comment (project-test-alias-flag {:aliases {:test {}}}))

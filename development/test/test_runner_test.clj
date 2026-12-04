@@ -31,6 +31,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0 :private true} integration-classpath-roots
+  "Keep project scenarios and their shared storage/executor fixtures out of production builds."
+  ["test" "integration"
+   "../../components/file-durability/test"
+   "../../components/dag-executor/test"])
+
 (def ^{:stratum 0} previously-unrun
   "Project tests the hand-written list never named."
   ["ai.miniforge.current-event-publication-integration-test"
@@ -137,6 +143,13 @@
                       {:dir (str dir) :args (vec args) :exit exit :err err})))
     result))
 
+(defn- ^{:stratum 0} record-process! [started result opts & args]
+  (let [env (:env opts)
+        arguments (vec args)]
+    (swap! started conj {:env env
+                         :args arguments}))
+  result)
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} discovers-every-miniforge-project-test-test
@@ -163,15 +176,15 @@
     (testing "support namespaces are not run as tests"
       (is (not (contains? discovered "ai.miniforge.test-harness"))))))
 
-(deftest ^{:stratum 1} project-test-code-is-not-on-paths-test
+(deftest ^{:stratum 1} test-project-tests-stay-off-build-classpaths
   (let [{:keys [paths aliases]} (project-deps "miniforge")]
     (testing "no test directory is a classpath root of the project's builds"
       (is (empty? (filter #{"test" "integration" "e2e"} paths))))
     (testing "integration tests stay out of :test, which Polylith runs under poly test :all"
       (is (empty? (filter #{"test" "integration" "e2e"}
                           (get-in aliases [:test :extra-paths])))))
-    (testing "the :integration alias carries the test directories"
-      (is (= ["test" "integration"]
+    (testing "the :integration alias carries project tests and shared storage/executor fixtures"
+      (is (= integration-classpath-roots
              (get-in aliases [:integration :extra-paths]))))
     (testing "the :e2e alias carries test/, whose support namespaces e2e requires"
       (is (= ["test" "e2e"]
@@ -191,16 +204,14 @@
             "GIT_CONFIG"     (config-file repo)})))
 
 (defn- ^{:stratum 1} started-processes
-  "Each process `launcher` starts, in order, as `{:env .. :args ..}`. The
-   sanitizer returns `sanitized-env` and both process entry points only
-   record, so nothing runs and a zero exit keeps the launcher off
-   `System/exit`."
+  "Capture launcher ports with a completed native BB process; no test runner starts."
   [launcher]
   (let [started (atom [])
-        record  (fn [opts args] (swap! started conj {:env (get opts :env) :args (vec args)}))]
+        result (p/sh "bb" "-e" "nil")
+        record (partial record-process! started result)]
     (with-redefs [bb-test-runner/sanitize-git-worktree-env (constantly sanitized-env)
-                  p/process (fn [opts & args] (record opts args) (delay {:exit 0}))
-                  p/sh      (fn [opts & args] (record opts args) {:exit 0 :out ""})]
+                  p/process record
+                  p/sh record]
       (with-out-str (launcher)))
     @started))
 

@@ -4,6 +4,7 @@
 
  :aliases
  {:dev  {:extra-paths ["development/src"
+                       "development/resources"
                        "components/schema/src"
                        "components/schema/resources"
                        "components/config/src"
@@ -58,6 +59,8 @@
                        "components/agent-environment/resources"
                        "components/agent-worker/src"
                        "components/agent-worker/resources"
+                       "components/qualification/src"
+                       "components/qualification/resources"
                        "components/deliberation-workspace/src"
                        "components/deliberation-workspace/resources"
                        "components/deliberation-harness/src"
@@ -504,6 +507,7 @@
                        "components/context-pack/test"
                        "components/agent-environment/test"
                        "components/agent-worker/test"
+                       "components/qualification/test"
                        "components/deliberation-workspace/test"
                        "components/deliberation-harness/test"
                        "bases/deliberation-lab/test"
