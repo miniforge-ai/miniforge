@@ -177,7 +177,9 @@
    report holds a Java collection the key check cannot see into, or when
    the EDN would not read back as `report`; returns the anomaly a directory
    sync returned. java.nio's own exceptions (a file exists, a write fails, no
-   hard links) reach the caller. Either way no new report file is left."
+   hard links) reach the caller. A failed write leaves no new report file,
+   except that a JSON can stay without its EDN when a directory sync also
+   fails during rollback: a failure does not prove nothing was published."
   [out-dir report]
   (let [{:keys [edn json] :as paths} (report-paths out-dir report)
         edn-body  (edn-text report)

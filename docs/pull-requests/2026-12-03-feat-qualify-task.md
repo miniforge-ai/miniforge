@@ -48,9 +48,10 @@ promised crash-safe report files once the command-line entry point existed.
    name and lose the JSON's. A link replaces nothing. On any failure,
    including a sync's anomaly (returned as the write failure), the files this
    call linked are removed newest first, with a directory sync after each
-   removal, stopping if a sync fails; temp files are always removed. A crash can leave a temp
-   file or a JSON without its EDN, never a partial report or an EDN without
-   its JSON. A file system without hard links fails the write.
+   removal, stopping if a sync fails; temp files are always removed. A crash,
+   or a failed write whose rollback sync also fails, can leave a temp file or
+   a JSON without its EDN, never a partial report or an EDN without its JSON;
+   the EDN is the record. A file system without hard links fails the write.
 
 ## Testing Plan
 
