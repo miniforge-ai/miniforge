@@ -67,6 +67,12 @@
   [w operation]
   (filterv #(= operation (:receipt/operation %)) @(:receipts w)))
 
+(defn ^{:stratum 0} grant-id
+  "The id of a provision grant `w`'s authority holds for tenant a, for a
+   test that claims a reservation directly."
+  [w]
+  (:grant/id (fx/provision-grant w (:a w))))
+
 (defn ^{:stratum 0} reacquire [w c req] (env/acquire! c (:a w) (fx/provision-grant w (:a w)) req))
 
 (defn ^{:stratum 0} abandon!
@@ -94,7 +100,8 @@
                                  :clock #(Instant/now)
                                  :emit! #(swap! (:receipts w) conj %)
                                  :persist! fx/memory-persister
-                                 :ledger ledger-store}
+                                 :ledger ledger-store
+                                 :current-grant (get-in w [:c :controller/current-grant])}
                                 options)))
 
 ;------------------------------------------------------------------------------ Layer 1

@@ -154,9 +154,10 @@
 
 (defn ^{:stratum 2} reserve
   "The entry a `:new` decision writes: provisioning under `claim`, one
-   generation past whatever the key held before, keeping the request and
-   its digest."
-  [entry request claim]
+   generation past whatever the key held before, keeping the request, its
+   digest, and the id of the grant that authorized it, which every later
+   call on the environment is rechecked against."
+  [entry request claim grant-id]
   (let [generation (inc (get entry :entry/generation 0))
         digest (request-digest request)]
     {:entry/state :state/provisioning
@@ -164,6 +165,7 @@
      :entry/request request
      :entry/request-digest digest
      :entry/claim claim
+     :entry/grant-id grant-id
      :entry/environment nil}))
 
 (defn ^{:stratum 2} acquire-decision

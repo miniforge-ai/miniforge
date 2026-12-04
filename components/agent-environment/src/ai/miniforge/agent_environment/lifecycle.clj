@@ -42,18 +42,6 @@
     (controller/record! c (support/subject-of acting request env) :environment/acquire :outcome/duplicate [] nil)
     env))
 
-(defn- ^{:stratum 0} leased
-  [c operation acting lease call]
-  (let [subject (receipt/lease-subject acting lease)
-        forged (admission/tenant-refusal acting (:lease/tenant-id lease))
-        entry (when-not forged (controller/entry c (lease/lease-key lease)))
-        refusal (when-not (anomaly/anomaly? entry) (lease/lease-refusal entry operation lease (support/now c)))]
-    (cond
-      forged (controller/refuse! c subject operation forged [])
-      (anomaly/anomaly? entry) (controller/refuse-anomaly! c subject operation entry)
-      refusal (controller/refuse! c subject operation refusal [])
-      :else (controller/finish! c subject operation (call (controller/target entry))))))
-
 (defn- ^{:stratum 0} observed
   [c lease target]
   (let [seen (protocol/observe (support/provider c) target)]
@@ -112,49 +100,49 @@
     (controller/record! c subject :environment/preflight outcome (mapv support/failure-step failures) reason)
     {:preflight/failures failures}))
 
+(defn- ^{:stratum 0} admission-check
+  "The entry check, then for exec, copy and export the live grant, then the
+   entry check again on a fresh read: the grant lookup can block, and a
+   cancel or release that lands meanwhile must refuse the call."
+  [c operation acting lease]
+  (let [checked (support/entry-check c operation acting lease)
+        authority (when-not (:refusal checked) (support/authority-refusal c operation acting (:entry checked)))]
+    (cond
+      (:refusal checked) checked
+      authority (assoc checked :refusal authority)
+      (contains? admission/operation-effects operation) (support/entry-check c operation acting lease)
+      :else checked)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} acquisition
   "Act on a claim decision: provision the new generation, return the
    duplicate, or refuse. A `:reconcile` decision settles the stale
    reservation first and acts on the fresh decision."
-  [c acting subject request decision]
+  [c acting subject request grant-id decision]
   (cond
     (anomaly/anomaly? decision) (controller/refuse-anomaly! c subject :environment/acquire decision)
     (= :new (:decision/kind decision)) (provisioned c acting subject request (:decision/generation decision))
     (= :duplicate (:decision/kind decision)) (duplicate c acting request decision)
-    (= :reconcile (:decision/kind decision)) (acquisition c acting subject request
-                                                          (once (reconcile/reconcile! c acting request decision)))
+    (= :reconcile (:decision/kind decision)) (acquisition c acting subject request grant-id
+                                                          (once (reconcile/reconcile! c acting request grant-id decision)))
     :else (controller/refuse! c subject :environment/acquire (:decision/reason decision) [])))
 
-(defn ^{:stratum 1} readiness
-  [c acting lease]
-  (leased c :environment/readiness acting lease #(observed c lease %)))
-
-(defn ^{:stratum 1} exec!
-  [c acting lease command]
-  (leased c :environment/exec acting lease #(support/as-call (protocol/exec! (support/provider c) % command))))
-
-(defn ^{:stratum 1} write-file!
-  [c acting lease path text]
-  (leased c :environment/copy acting lease
-          #(support/as-call (protocol/write-file! (support/provider c) % path text))))
-
-(defn ^{:stratum 1} read-file
-  [c acting lease path]
-  (leased c :environment/copy acting lease #(support/as-call (protocol/read-file (support/provider c) % path))))
-
-(defn ^{:stratum 1} persist-artifacts!
-  [c acting lease paths]
-  (leased c :environment/persist-artifacts acting lease #(persisted c lease % paths)))
-
-(defn ^{:stratum 1} cancel!
-  [c acting lease]
-  (leased c :environment/cancel acting lease #(stopped c lease %)))
-
-(defn ^{:stratum 1} release!
-  [c acting lease]
-  (leased c :environment/release acting lease #(cleanup/released! c lease %)))
+(defn- ^{:stratum 1} leased
+  "Run `call` on the leased environment only after every check, each read
+   from the ledger, never from what the caller holds: the acting tenant,
+   the lease and the entry's state, the principal that acquired it, and
+   for exec, copy and export the grant that authorized it, as it stands
+   now. A refusal reaches no provider."
+  [c operation acting lease call]
+  (let [subject (receipt/lease-subject acting lease)
+        forged (admission/tenant-refusal acting (:lease/tenant-id lease))
+        {:keys [entry refusal]} (when-not forged (admission-check c operation acting lease))]
+    (cond
+      forged (controller/refuse! c subject operation forged [])
+      (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject operation refusal)
+      refusal (controller/refuse! c subject operation refusal [])
+      :else (controller/finish! c subject operation (call (controller/target entry))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -164,12 +152,42 @@
         at (support/now c)
         refused (or (admission/identity-refusal acting request)
                     (admission/expiry-refusal request at)
-                    (admission/grant-refusal grant acting request at))
+                    (admission/grant-refusal admission/provision-effect grant acting request at))
         failures (when-not refused (support/preflight-failures c request))
-        decision (when-not (or refused (seq failures)) (controller/claim! c request))]
+        grant-id (:grant/id grant)
+        decision (when-not (or refused (seq failures)) (controller/claim! c request grant-id))]
     (cond
       refused (controller/refuse! c subject :environment/acquire refused [])
       (seq failures) (controller/refuse! c subject :environment/acquire
                                          :anomalies.agent-environment/preflight-failed
                                          (mapv support/failure-step failures))
-      :else (acquisition c acting subject request decision))))
+      :else (acquisition c acting subject request grant-id decision))))
+
+(defn ^{:stratum 2} readiness
+  [c acting lease]
+  (leased c :environment/readiness acting lease #(observed c lease %)))
+
+(defn ^{:stratum 2} exec!
+  [c acting lease command]
+  (leased c :environment/exec acting lease #(support/as-call (protocol/exec! (support/provider c) % command))))
+
+(defn ^{:stratum 2} write-file!
+  [c acting lease path text]
+  (leased c :environment/copy acting lease
+          #(support/as-call (protocol/write-file! (support/provider c) % path text))))
+
+(defn ^{:stratum 2} read-file
+  [c acting lease path]
+  (leased c :environment/copy acting lease #(support/as-call (protocol/read-file (support/provider c) % path))))
+
+(defn ^{:stratum 2} persist-artifacts!
+  [c acting lease paths]
+  (leased c :environment/persist-artifacts acting lease #(persisted c lease % paths)))
+
+(defn ^{:stratum 2} cancel!
+  [c acting lease]
+  (leased c :environment/cancel acting lease #(stopped c lease %)))
+
+(defn ^{:stratum 2} release!
+  [c acting lease]
+  (leased c :environment/release acting lease #(cleanup/released! c lease %)))
