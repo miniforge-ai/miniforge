@@ -6,7 +6,8 @@
             [ai.miniforge.file-durability.boundary.anchored-probe-process :as process]
             [ai.miniforge.file-durability.publication-support :as support]
             [babashka.fs :as fs]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is]]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,7 +45,7 @@
 (defn- ^{:stratum 0} verify-bounded-cleanup! [parent]
   (let [context (fixture/context! parent)
         held (atom nil)]
-    (try
+    (try+
       (with-redefs [process/start! (partial fixture/idle-child! held)]
         (is (false? (fixture/check! context fixture/short-budget))))
       (is (false? (.isAlive ^Process @held)))

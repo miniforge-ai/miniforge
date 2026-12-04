@@ -52,6 +52,12 @@
   {:jvm ["clojure.main" "-m"]
    :babashka ["-m"]})
 
+(defn- ^{:stratum 0} start! [arguments]
+  (let [builder (ProcessBuilder. ^java.util.List arguments)]
+    (.clear (.environment builder))
+    (.redirectError builder ProcessBuilder$Redirect/INHERIT)
+    (.start builder)))
+
 (defn ^{:stratum 0} substitute! [root retained]
   (fs/move root retained)
   (durability/prepare-protected-directory! (fs/file root)))
@@ -86,7 +92,7 @@
   (permit! child))
 
 (defn ^{:stratum 1} idle-child! [held & _]
-  (let [child (.start (ProcessBuilder. ["/usr/bin/perl" "-e" idle-program]))]
+  (let [child (start! [descriptor/executable "-f" "-e" idle-program])]
     (reset! held child)
     child))
 
@@ -104,11 +110,8 @@
   (let [{:runtime/keys [kind executable classpath]} (probe-runtime/configuration)
         prefix [descriptor/executable "-f" "-e" cwd-launcher "--" (str root)
                 executable "-Dsun.nio.fs.chdirAllowed=false" "-cp" classpath]
-        arguments (into prefix (concat (entrypoints kind) [relative-entry]))
-        builder (ProcessBuilder. ^java.util.List arguments)]
-    (.clear (.environment builder))
-    (.redirectError builder ProcessBuilder$Redirect/INHERIT)
-    (.start builder)))
+        arguments (into prefix (concat (entrypoints kind) [relative-entry]))]
+    (start! arguments)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
