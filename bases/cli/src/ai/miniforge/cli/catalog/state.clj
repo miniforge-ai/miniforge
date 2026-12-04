@@ -26,7 +26,8 @@
             [malli.core :as m]
             [ai.miniforge.cli.messages :as messages]
             [ai.miniforge.response.interface :as response]
-            [ai.miniforge.redaction.interface :as redaction]))
+            [ai.miniforge.redaction.interface :as redaction]
+            [ai.miniforge.release-executor.interface :as release]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -64,13 +65,7 @@
 (defn ^{:stratum 0} json-file [path fallback]
   (if (fs/exists? path) (json/parse-string (slurp (str path)) true) fallback))
 
-(defn ^{:stratum 0} execute! [directory & args]
-  (let [result (apply process/sh {:dir (str directory)} args)]
-    (when-not (zero? (:exit result))
-      (binding [*out* *err*] (println (redaction/redact (:err result))))
-      (response/throw-anomaly! :anomalies/fault (messages/t :catalog/command-failed)
-                               {:command (first args) :exit (:exit result)}))
-    (str/trim (:out result))))
+(def ^{:stratum 0} ^:dynamic *command-environment* nil)
 
 (defn ^{:stratum 0} atomic-json! [path value]
   (let [pending (str path ".pending")]
@@ -85,21 +80,23 @@
       (response/throw-anomaly! :anomalies/forbidden (messages/t :catalog/path-escape) {}))
     path))
 
+(defn ^{:stratum 0} repository-id [url]
+  (some-> (second (re-matches #"(?i)(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([^/\s]+/[^/\s]+?)(?:\.git)?" url))
+          str/lower-case))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} execute! [directory & args]
+  (let [result (apply process/sh {:dir (str directory) :env (or *command-environment* (release/local-git-env))
+                                  :extra-env (release/without-repository-env (:extra-env process/*defaults*))} args)]
+    (when-not (zero? (:exit result))
+      (binding [*out* *err*] (println (redaction/redact (:err result))))
+      (response/throw-anomaly! :anomalies/fault (messages/t :catalog/command-failed)
+                               {:command (first args) :exit (:exit result)}))
+    (str/trim (:out result))))
 
 (defn ^{:stratum 1} configuration []
   (checked Config (edn/read-string (slurp (io/resource config-resource)))))
-
-(defn ^{:stratum 1} persist! [root config ledger]
-  (let [path (state-path root config :ledger)
-        branch (execute! root "git" "branch" "--show-current")]
-    (when-not (= branch (:state-branch config))
-      (response/throw-anomaly! :anomalies/incorrect (messages/t :catalog/wrong-state-branch) {}))
-    (atomic-json! path ledger)
-    (execute! root "git" "add" "--" (get-in config [:paths :ledger]))
-    (when (seq (execute! root "git" "diff" "--cached" "--name-only"))
-      (execute! root "git" "commit" "-m" (messages/t :catalog/checkpoint-message)))
-    (execute! root "git" "push" "origin" (str "HEAD:" (:state-branch config)))))
 
 (defn ^{:stratum 1} snapshot [root config]
   (let [catalog (json-file (state-path root config :catalog) nil)
@@ -111,3 +108,22 @@
                    (vector? (:cards catalog)) (vector? (:assessments packet)))
       (response/throw-anomaly! :anomalies/incorrect (messages/t :catalog/invalid-input) {}))
     {:catalog catalog :packet packet :decisions decisions :ledger ledger}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} verify-source! [source config]
+  (doseq [options [["--all"] ["--push" "--all"]]]
+    (let [urls (apply execute! source "git" "remote" "get-url" (conj options "origin"))]
+      (checked [:vector {:min 1} [:= (str/lower-case (:target-repo config))]]
+               (mapv repository-id (str/split-lines urls))))))
+
+(defn ^{:stratum 2} persist! [root config ledger]
+  (let [path (state-path root config :ledger)
+        branch (execute! root "git" "branch" "--show-current")]
+    (when-not (= branch (:state-branch config))
+      (response/throw-anomaly! :anomalies/incorrect (messages/t :catalog/wrong-state-branch) {}))
+    (atomic-json! path ledger)
+    (execute! root "git" "add" "--" (get-in config [:paths :ledger]))
+    (when (seq (execute! root "git" "diff" "--cached" "--name-only"))
+      (execute! root "git" "commit" "-m" (messages/t :catalog/checkpoint-message)))
+    (execute! root "git" "push" "origin" (str "HEAD:" (:state-branch config)))))
