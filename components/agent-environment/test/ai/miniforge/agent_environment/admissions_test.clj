@@ -23,7 +23,7 @@
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger-faults :as faults :refer [outage-world]]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [clojure.test :refer [deftest is]]))
+   [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,6 +44,18 @@
   [w lease]
   (:ledger/entry (store/read-entry (:inner w) (lease/lease-key lease))))
 
+(defn- ^{:stratum 0} ended-under!
+  "End every call `lease`'s entry shows in flight, as each call returning would."
+  [w lease]
+  (let [k (lease/lease-key lease)
+        {:ledger/keys [entry revision]} (store/read-entry (:inner w) k)]
+    (store/write-entry! (:inner w) k revision (dissoc entry :entry/admissions))))
+
+(defn- ^{:stratum 0} during!
+  "Run `f` inside the provider's next `op` call, before it answers."
+  [w op f]
+  (swap! (:hooks w) assoc op (fn [] (swap! (:hooks w) dissoc op) (f) nil)))
+
 (defn- ^{:stratum 0} provider-calls [w] (select-keys @(:calls w) [:exec! :write-file! :read-file]))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -62,6 +74,27 @@
     (is (= ledger-down (reason (env/read-file (:c w) (:a w) lease file-path))))
     (is (= ledger-down (reason (env/persist-artifacts! (:c w) (:a w) lease [file-path]))))
     (is (= {} (provider-calls w)))))
+
+(deftest ^{:stratum 1} test-a-cancel-confirms-only-what-it-reads
+  (doseq [[reads? outcome] [[true :outcome/applied] [false :outcome/uncertain]]]
+    (testing (str "given the provider's stop ended a running exec, the entry readable: " reads?)
+      (let [w (outage-world)
+            lease (acquired w)
+            cancelled (atom nil)]
+        (during! w :cancel! #(do (ended-under! w lease) (swap! (:faults w) assoc :reads? reads?)))
+        (during! w :exec! #(do (reset! cancelled (env/cancel! (:c w) (:a w) lease)) (swap! (:faults w) assoc :reads? true)))
+        (env/exec! (:c w) (:a w) lease fx/probe-command)
+        (is (= outcome (:call/outcome @cancelled)))))))
+
+(deftest ^{:stratum 1} test-a-cancel-does-not-wait-on-calls-it-still-admits
+  (let [w (outage-world)
+        lease (acquired w)
+        cancelled (atom nil)]
+    (env/write-file! (:c w) (:a w) lease file-path "contents")
+    (during! w :read-file #(reset! cancelled (env/cancel! (:c w) (:a w) lease)))
+    (is (vector? (env/persist-artifacts! (:c w) (:a w) lease [file-path])))
+    (is (= :outcome/applied (:call/outcome @cancelled)))
+    (is (not (contains? (stored w lease) :entry/admissions)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -83,7 +116,12 @@
     (is (= {:exec! 1} (provider-calls w)))
     (is (= [[:outcome/applied ledger-down]]
            (mapv (juxt :receipt/outcome :receipt/reason) (faults/receipts-of w :environment/exec))))
-    (is (= [:environment/exec] (in-flight w lease)))))
+    (is (= [:environment/exec] (in-flight w lease)))
+    (testing "given a cancel → uncertain, since that call may still run"
+      (is (= :outcome/uncertain (:call/outcome (env/cancel! (:c w) (:a w) lease)))))
+    (testing "given a verified release → the call ended with the environment"
+      (is (= :outcome/applied (:call/outcome (env/release! (:c w) (:a w) lease))))
+      (is (= [] (in-flight w lease))))))
 
 (deftest ^{:stratum 2} test-a-failed-call-keeps-its-failure-when-the-ledger-cannot-clear-it
   (let [w (outage-world)
@@ -93,3 +131,16 @@
     (swap! (:faults w) assoc :writes 1)
     (is (= failed (env/exec! (:c w) (:a w) lease fx/probe-command)))
     (is (= [:environment/exec] (in-flight w lease)))))
+
+(deftest ^{:stratum 2} test-a-cancel-while-a-call-runs-is-uncertain-until-it-ends
+  (let [w (outage-world)
+        lease (acquired w)
+        cancelled (atom nil)]
+    (during! w :exec! #(reset! cancelled (env/cancel! (:c w) (:a w) lease)))
+    (env/exec! (:c w) (:a w) lease fx/probe-command)
+    (is (= :outcome/uncertain (:call/outcome @cancelled)))
+    (is (= [:step/admitted-calls-ended :outcome/uncertain]
+           ((juxt :step/name :step/outcome) (peek (:receipt/steps (first (faults/receipts-of w :environment/cancel)))))))
+    (testing "given the call ended → a retried cancel confirms the stop"
+      (is (= [] (in-flight w lease)))
+      (is (= :outcome/applied (:call/outcome (env/cancel! (:c w) (:a w) lease)))))))

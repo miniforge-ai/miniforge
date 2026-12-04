@@ -145,9 +145,11 @@
 
 (defn ^{:stratum 0} cancel!
   "Stop admitting new work and ask the provider to stop running work.
-   Returns `{:call/outcome o}`: what the provider confirmed. Only the
-   principal that acquired the environment may cancel; no live grant is
-   needed, so work can be stopped after its grant is revoked."
+   Returns `{:call/outcome o}`: what the provider confirmed, and uncertain
+   while an exec or copy admitted before the cancel has not ended; a retry
+   stops it again. Only the principal that acquired the environment may
+   cancel; no live grant is needed, so work can be stopped after its grant
+   is revoked."
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/cancel! c acting lease)))
 

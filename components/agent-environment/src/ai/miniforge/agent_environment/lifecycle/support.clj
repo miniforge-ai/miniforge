@@ -116,6 +116,20 @@
     (assoc result :call/value cleared :call/reason (anomaly/subtype cleared))
     result))
 
+(defn ^{:stratum 0} survives-cancel?
+  "True for an admission whose operation a cancelled entry still admits."
+  [admission]
+  (contains? (get lease/admitted-states (:admission/operation admission)) :state/cancelled))
+
+(defn ^{:stratum 0} drained-step
+  "Whether the calls `ids` ended, read after the provider's stop: applied
+   when the entry admits none of them still, else uncertain; an unreadable
+   entry confirms nothing."
+  [c lease ids]
+  (let [entry (controller/entry c (lease/lease-key lease))
+        open? (or (anomaly/anomaly? entry) (some (get entry :entry/admissions {}) ids))]
+    {:step/name :step/admitted-calls-ended :step/outcome (if open? :outcome/uncertain :outcome/applied)}))
+
 (defn ^{:stratum 0} recorded-call
   "`value` for provider `steps` the ledger recorded, else its anomaly and reason."
   [recorded value steps]
@@ -195,6 +209,12 @@
   (if admission
     (uncleared (controller/settle! c lease (partial admission-cleared (:admission/id admission))) result)
     result))
+
+(defn ^{:stratum 1} cancel-stops
+  "Ids of the calls admitted on `entry` that a cancel refuses: the work a
+   cancel must see end before it confirms the environment stopped."
+  [entry]
+  (into #{} (comp (remove survives-cancel?) (map :admission/id)) (vals (:entry/admissions entry))))
 
 (defn ^{:stratum 1} persist-one
   [c lease target path]

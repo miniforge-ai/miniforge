@@ -1,0 +1,115 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat: Record each environment call in the ledger before it reaches the provider
+
+## Overview
+
+For issue #2506. Exec, copy and persist calls on a leased environment now record an admission on
+the lease's ledger entry before they reach the provider, and clear it once the provider answers.
+A cancel that finds such a call still in flight after the provider's stop reports `uncertain`,
+not `applied`. A verified release ends every admitted call.
+
+API surface class 1: in-process EDN.
+
+## Layer
+
+Application (the lifecycle's leased calls and cancel), with the pure entry changes they apply.
+
+Base branch: `main`, once PR #2607 merges; until then this branch also carries #2607's commits.
+
+## Motivation
+
+Issue #2506's agency rows ask that admission be persisted before provider dispatch, that a ledger
+failure before dispatch leave the provider's call count at zero, and that a failure after
+dispatch keep an unknown outcome with the call's identity. Until now `leased` read the entry,
+checked it, and called the provider with nothing durable in between. A cancel that landed after
+the check could report success while the admitted call still started or ran. The issue records
+this window in a comment.
+
+## Changes in Detail
+
+1. `support/admitted!`: for exec, copy and persist, the operations that need a live grant, a
+   new admission is written to `:entry/admissions` by compare-and-set after the grant check. It
+   holds `:admission/id`, `:admission/operation`, `:admission/controller-id` and `:admission/at`.
+   The lease, state and principal are checked inside the compare-and-set. It replaces the second
+   entry read that PR #2602 added after the grant lookup; the compare-and-set is now the point a
+   racing cancel or release is ordered against.
+   1. When the ledger fails, the call is refused with its anomaly and reaches no provider.
+   2. When the entry no longer admits the call, it is refused with that reason and the entry is
+      left unchanged.
+2. `support/cleared!`: once the provider answers, the admission is removed by compare-and-set.
+   When the ledger cannot remove it, the entry keeps it: the call's id and operation, outcome
+   unknown. A value the call returned is then replaced by the ledger's anomaly; the receipt keeps
+   the provider steps and names the ledger's reason. A provider failure is returned unchanged.
+3. `cancel!`: calls admitted before the cancel that a cancelled entry refuses must have ended once
+   the provider stopped. That covers exec and copy; persist is still admitted after a cancel. A
+   read after the stop checks, and the cancel adds the step `:step/admitted-calls-ended`. The step
+   is applied when none of those calls is still admitted, and uncertain when one is or the entry
+   cannot be read. A retried cancel stops and checks again.
+4. A verified release removes every admission from the entry: the environment is gone, so no call
+   runs in it.
+5. The interface docstrings for `exec!`, `write-file!`, `read-file`, `persist-artifacts!` and
+   `cancel!` state this.
+
+## Design Notes
+
+The rejected option was a cancel that waits for in-flight calls to end. That needs a sleep loop
+and a timeout in the controller, and it would block on a call whose controller died. Reporting
+`uncertain` and letting the caller retry keeps the answer true without a wait. An admission left
+by a dead controller stays until a verified release, and until then a cancel is uncertain, which
+is the actual state.
+
+Readiness and the artifacts read record no admission: they change nothing in the environment.
+Cancel and release record none either; admissions are ordered against them.
+
+## Not in This PR
+
+1. Append-only history of admissions and decisions, the issue's protected-history row. An
+   admission lives on the mutable entry and is removed when its call ends; the receipt is the
+   record of the call.
+2. Reconciling an admission left by a dead controller, other than by a verified release.
+3. Real-provider evidence. A takeover racing a queued old-generation call is refused by the
+   compare-and-set as a stale lease, in fake-provider tests only.
+
+## Testing Plan
+
+1. `admissions_test`:
+   1. With the ledger refusing writes, exec, write, read and persist are refused as
+      `ledger-unavailable`, and the provider receives none of them.
+   2. A cancel that lands just before the admission is written refuses the exec as
+      `environment-cancelled`, with no provider exec call and no admission left.
+   3. With the ledger refusing the clear, exec returns `ledger-unavailable`, its receipt is applied
+      with that reason, and the entry shows the exec in flight. Then a cancel is uncertain, and a
+      verified release removes the admission.
+   4. A failed provider call whose admission the ledger cannot clear returns the provider's
+      anomaly unchanged.
+   5. A cancel while an exec runs is uncertain, with `:step/admitted-calls-ended` uncertain. Once
+      the exec returns, nothing is in flight and a retried cancel is applied.
+   6. A cancel whose provider stop ends the running exec is applied, and uncertain when the entry
+      cannot be read after the stop.
+   7. A cancel while a persist runs is applied, and the finished persist leaves no admission.
+2. `artifacts_test`: two tests that refused every ledger write now let the admission through, and
+   its clear where needed, so they test what they did before.
+3. Mutation check: with each of the 13 new checks removed in turn, at least one test fails.
+4. The agent-environment suite passes: 144 tests with 556 assertions. clj-kondo and stratum-lint
+   are clean.
+
+Fake-provider evidence only. Receipts stay `:profile/unqualified`.
+
+## Deployment Plan
+
+Nothing deploys. The component is opt-in.
+
+## Related Issues/PRs
+
+Issue #2506; parent tracker issue #2439. Stacked on PR #2607.
+
+## Checklist
+
+- [x] Admissions recorded before dispatch and cleared after, cancel checks them, with tests and a
+      mutation check
+- [ ] CI green, Copilot threads resolved, squash-merged

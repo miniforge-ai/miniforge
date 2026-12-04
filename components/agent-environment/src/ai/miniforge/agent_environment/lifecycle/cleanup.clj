@@ -64,13 +64,15 @@
 
 (defn- ^{:stratum 0} outcome-recorded
   "The entry once `cleanup`'s deletes ran: released when they applied and
-   the UID is verified gone, else cleanup-uncertain to retry. Unchanged when
-   it no longer holds `cleanup`, as when a later release replaced it."
+   the UID is verified gone, which ends every call admitted in it, else
+   cleanup-uncertain to retry. Unchanged when it no longer holds `cleanup`,
+   as when a later release replaced it."
   [cleanup applied? verified? entry]
   (let [state (if (and applied? verified?) :state/released :state/cleanup-uncertain)
         recorded (assoc cleanup :cleanup/applied? applied? :cleanup/verified? verified?)]
     (if (= cleanup (:entry/cleanup entry))
-      (assoc entry :entry/state state :entry/cleanup recorded)
+      (cond-> (assoc entry :entry/state state :entry/cleanup recorded)
+        (= :state/released state) (dissoc :entry/admissions))
       entry)))
 
 (defn- ^{:stratum 0} superseded

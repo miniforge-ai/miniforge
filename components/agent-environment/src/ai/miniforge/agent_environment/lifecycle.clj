@@ -75,12 +75,15 @@
 (defn- ^{:stratum 0} stopped
   "Cancel in the ledger first, so no call is admitted while the provider
    stops running work. A cancel the ledger did not record for this lease
-   never reaches the provider."
+   never reaches the provider. Calls it refuses that were admitted before it
+   must have ended once the provider stopped, or the cancel is uncertain."
   [c lease target]
   (let [now (support/now c)]
     (anomaly/let-ok [changed (controller/settle! c lease (partial support/cancelled lease now))
                      _ (support/lost-lease changed lease :environment/cancel now)]
-      (let [steps (support/reported-steps (protocol/cancel! (support/provider c) target) :cancel/steps)]
+      (let [stopping (support/cancel-stops (:ledger/after changed))
+            reported (support/reported-steps (protocol/cancel! (support/provider c) target) :cancel/steps)
+            steps (cond-> reported (seq stopping) (conj (support/drained-step c lease stopping)))]
         {:call/value {:call/outcome (receipt/steps-outcome steps)} :call/steps steps}))))
 
 (defn- ^{:stratum 0} provisioned
