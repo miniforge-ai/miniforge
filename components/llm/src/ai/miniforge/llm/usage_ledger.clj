@@ -43,11 +43,13 @@
      without a `:usage` that has both counts: an error, a timeout or a
      cut call can spend tokens it never reports.
    - Tokens with no cost (an unpriced model) make the cost a lower bound:
-     `:cost-unavailable?`."
+     `:cost-unavailable?`. Cache counts are spending too: a Claude call
+     that only read its cache reports 0 input and output tokens."
   [totals response]
   (let [tokens (:tokens response)
         cost (:cost-usd response)
-        spent? (and (number? tokens) (pos? tokens))
+        spent? (or (and (number? tokens) (pos? tokens))
+                   (some #(and (number? %) (pos? %)) (vals (:usage response))))
         {:keys [input-tokens output-tokens]} (:usage response)
         unknown? (or (true? (:usage-unavailable? response))
                      (and (false? (:success response))
@@ -81,10 +83,16 @@
    to `ledger`; return the response. A call that throws (an interrupt from
    the stall watchdog or a run stop, a stream read failure) is added as a
    call whose usage is unknown, then rethrown: its CLI may have run for
-   minutes, and the throw leaves no usage report."
+   minutes, and the throw leaves no usage report. A response marked
+   `:usage-ledger/recorded?` was added by the call itself (an empty stream
+   retried without streaming adds both invocations); it is returned
+   without the mark and not added again."
   [ledger call]
   (try+
-    (record! ledger (call))
+    (let [response (call)]
+      (if (:usage-ledger/recorded? response)
+        (dissoc response :usage-ledger/recorded?)
+        (record! ledger response)))
     (catch Object _
       (record! ledger {:usage-unavailable? true})
       (throw+))))

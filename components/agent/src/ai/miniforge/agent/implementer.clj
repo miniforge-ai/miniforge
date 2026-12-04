@@ -36,9 +36,27 @@
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.repo-index.interface :as messages]
    [ai.miniforge.response.interface :as response]
-   [ai.miniforge.workspace.interface :as workspace]))
+   [ai.miniforge.workspace.interface :as workspace]
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} cost-known?
+  "True when `turn`'s cost is known: reported or priced, or the turn
+   measurably spent nothing."
+  [{:keys [tokens cost-usd usage-unavailable?]}]
+  (or (number? cost-usd)
+      (and (not usage-unavailable?)
+           (not (and (number? tokens) (pos? tokens))))))
+
+(defn- ^{:stratum 0} with-other-turn-spend
+  "Add `turn`'s tokens and cost to `result`'s metrics. A result is built
+   from one turn's response; when a submission recovery ran, the other
+   turn spent tokens too."
+  [result {:keys [tokens cost-usd]}]
+  (cond-> result
+    (number? tokens) (update-in [:metrics :tokens] (fnil + 0) tokens)
+    (number? cost-usd) (update-in [:metrics :cost-usd] (fnil + 0) cost-usd)))
 
 (defn- ^{:stratum 0} normalized-artifact-source
   "Return a keyword artifact source for telemetry, defaulting malformed values to :none."
@@ -49,8 +67,9 @@
 (defn- ^{:stratum 0} recover-implementer-submission
   "When the main turn produced usable analysis but NO artifact, run one short
    submission-only retry that asks the implementer to write the files now, then
-   re-normalize. Returns the recovered normalized map, or nil when recovery
-   produced no artifact either.
+   re-normalize. Returns the recovered normalized map, or, when recovery
+   produced no artifact either, a `::no-recovered-artifact?` sentinel with
+   the recovery turn's answers and spend.
 
    When the recovery turn itself is cut by max_turns (exit-0 with
    stop_reason=max_turns), returns a sentinel
@@ -114,6 +133,8 @@
          :recovery-normalized {:stop-reason (:stop-reason recovery-response)
                                :num-turns   (:num-turns recovery-response)
                                :tokens      (:tokens recovery-response)
+                               :usage-unavailable? (true? (:usage-unavailable? recovery-response))
+                               :cost-unavailable? (true? (:cost-unavailable? recovery-response))
                                :cost-usd    (:cost-usd recovery-response)}})
       (let [recovered (impl-collect/normalize-implementer-result raw context working-dir)]
         (if (or (:structured-artifact recovered)
@@ -122,16 +143,20 @@
           (assoc recovered
                  ::recovery-codex-answers recovery-answers
                  ::recovery-codex-answer-log recovery-answer-log)
-          ;; No promotable artifact: the recovery turn still RAN, and any
-          ;; answers it recorded are observations (SPEC $7.7.2) -- carry
-          ;; them out on the sentinel-only shape the call site unwraps.
-          ;; A torn recovery answer log (:unreadable) is itself an
-          ;; observation about the channel and rides out the same way.
-          (when (or (some? recovery-answers)
-                    (= :unreadable recovery-answer-log))
-            {::no-recovered-artifact? true
-             ::recovery-codex-answers recovery-answers
-             ::recovery-codex-answer-log recovery-answer-log}))))))
+          ;; No promotable artifact: the recovery turn still RAN. Any
+          ;; answers it recorded are observations (SPEC $7.7.2), and a torn
+          ;; answer log (:unreadable) is an observation about the channel.
+          ;; Its spend counts toward the turn's total. All of it rides out
+          ;; on the sentinel the call site unwraps.
+          {::no-recovered-artifact? true
+           ::recovery-codex-answers recovery-answers
+           ::recovery-codex-answer-log recovery-answer-log
+           :recovery-normalized {:tokens (:tokens recovery-response)
+                                 :usage-unavailable?
+                                 (true? (:usage-unavailable? recovery-response))
+                                 :cost-unavailable?
+                                 (true? (:cost-unavailable? recovery-response))
+                                 :cost-usd (:cost-usd recovery-response)}})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -254,11 +279,25 @@
                                (not cut-by-max-turns?)
                                (submission-recovery/submission-retry?
                                 response submitted parsed (:content normalized)))
-                      (recover-implementer-submission
-                       {:llm-client llm-client :config config :context context
-                        :on-chunk on-chunk :working-dir working-dir
-                        :effective-system-prompt effective-system-prompt
-                        :input input :normalized normalized :logger logger}))
+                      (try+
+                        (recover-implementer-submission
+                         {:llm-client llm-client :config config :context context
+                          :on-chunk on-chunk :working-dir working-dir
+                          :effective-system-prompt effective-system-prompt
+                          :input input :normalized normalized :logger logger})
+                        (catch Error _
+                          (throw+))
+                        ;; The recovery turn threw (an interrupt from the stall
+                        ;; watchdog or a run stop, a read failure). The turn
+                        ;; fails as it would have at the agent boundary, but
+                        ;; the primary turn's measured spend is kept and the
+                        ;; recovery's usage is unknown. `Object` also matches
+                        ;; ex-info.
+                        (catch Object _
+                          (log/warn logger :implementer :implementer/submission-retry-failed
+                                    {:data {:error (ex-message (:throwable &throw-context))}})
+                          {::recovery-threw (:throwable &throw-context)
+                           :recovery-normalized {:usage-unavailable? true}})))
           ;; recover-implementer-submission returns a sentinel map when the
           ;; recovery turn itself hits the max-turns budget, and an
           ;; answers-only sentinel when it produced no promotable artifact
@@ -267,10 +306,20 @@
           recovery-codex-answers (::recovery-codex-answers recovered)
           recovery-answer-log (::recovery-codex-answer-log recovered)
           recovery-cut-by-max-turns? (::recovery-cut-by-max-turns? recovered)
-          final     (if (or recovery-cut-by-max-turns?
-                            (::no-recovered-artifact? recovered))
-                      normalized
-                      (or recovered normalized))
+          recovery-threw (::recovery-threw recovered)
+          ;; A sentinel stands for the recovery turn; the primary stays final.
+          sentinel? (or recovery-cut-by-max-turns?
+                        (::no-recovered-artifact? recovered)
+                        (some? recovery-threw))
+          final     (if sentinel? normalized (or recovered normalized))
+          ;; The recovery turn's own metadata, when a recovery ran.
+          recovery-turn (if sentinel? (:recovery-normalized recovered) recovered)
+          turns (keep identity [normalized recovery-turn])
+          ;; The turn the result below is NOT built from: the recovery
+          ;; turn when it produced no artifact or threw, else the primary.
+          other-turn (cond
+                       (or (::no-recovered-artifact? recovered) recovery-threw) recovery-turn
+                       recovered normalized)
           ;; Container-promotion precedence: if the agent wrote files into
           ;; the worktree (file-artifact via collect-written-files) or
           ;; submitted via the MCP artifact path, honor that even when the
@@ -279,6 +328,14 @@
           ;; successful stream of edits; the old path discarded a real
           ;; artifact because the LLM response was classified as failure.
           result    (cond
+                      recovery-threw
+                      ;; The error the agent boundary built from the throw
+                      ;; before, now carrying the primary turn's spend.
+                      (response/error recovery-threw
+                                      {:data (assoc (ex-data recovery-threw) :role :implementer)
+                                       :tokens (:tokens normalized)
+                                       :metrics {:cost-usd (:cost-usd normalized)}})
+
                       cut-by-ceiling?
                       ;; Ceiling cut: always a failed result, whatever is on
                       ;; disk. `:data` keeps the llm-error (with its
@@ -333,6 +390,19 @@
       ;; which is a different fact from "no log surfaced" (capsule mode) —
       ;; dropping it would turn a real unread into unknown downstream.
       (cond-> result
+        ;; Both turns of a submission recovery spent tokens.
+        other-turn (with-other-turn-spend other-turn)
+        ;; Some of this turn's usage is unknown: its :tokens is a lower
+        ;; bound, not a measurement.
+        (some :usage-unavailable? turns)
+        (assoc-in [:metrics :usage-unavailable?] true)
+        ;; A turn with unknown usage and no reported cost leaves the phase
+        ;; cost a lower bound, even when the other turn reported its cost;
+        ;; so does an unpriced turn in a two-turn total.
+        (or (some :cost-unavailable? turns)
+            (some #(and (:usage-unavailable? %) (not (number? (:cost-usd %)))) turns)
+            (and other-turn (not-every? cost-known? turns)))
+        (assoc-in [:metrics :cost-unavailable?] true)
         (some? context-reads) (assoc :context-reads context-reads)
         ;; §7.7.2 explicit answers: same some?-not-seq reasoning as reads.
         ;; Recovery-turn answers append AFTER the primary log so

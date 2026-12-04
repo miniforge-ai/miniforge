@@ -31,13 +31,20 @@
 (defrecord ^{:stratum 0} CLIClient [config logger exec-fn stream-exec-fn usage-ledger]
   p/LLMClient
   ;; Every call is added to the client's usage ledger, if any; one that
-  ;; throws is added as a call whose usage is unknown.
+  ;; throws is added as a call whose usage is unknown. The ledger wraps
+  ;; the backend call, not the system-prompt file: a failed file write
+  ;; starts no CLI and spends nothing.
   (complete* [this request]
-    (usage-ledger/record-call! usage-ledger #(impl/complete-impl this request)))
+    (impl/call-with-system-prompt
+     this request
+     (fn [req] (usage-ledger/record-call! usage-ledger #(impl/complete-impl this req)))))
 
   (complete-stream* [this request on-chunk]
-    (usage-ledger/record-call! usage-ledger
-                               #(impl/complete-stream-impl this request on-chunk)))
+    (impl/call-with-system-prompt
+     this request
+     (fn [req]
+       (usage-ledger/record-call! usage-ledger
+                                  #(impl/complete-stream-impl this req on-chunk)))))
 
   (get-config [this]
     (impl/get-config-impl this)))

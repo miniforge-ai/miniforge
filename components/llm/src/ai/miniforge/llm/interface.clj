@@ -459,7 +459,10 @@
 
 ;; Capsule integration
 (def ^{:stratum 0} capsule-exec-fn
-  "Build a capsule-aware exec function for LLM clients running inside executors."
+  "Build a capsule-aware exec function for LLM clients running inside executors.
+   A client built with it keeps the system prompt in argv, not in a temp
+   file the capsule need not see. Its metadata marks it as a capsule exec
+   function, so a caller that wraps it must keep that metadata."
   impl/capsule-exec-fn)
 
 ;; Cost estimation — single source of truth for token → USD pricing.

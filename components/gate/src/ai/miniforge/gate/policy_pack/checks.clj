@@ -19,6 +19,7 @@
   "Runs compiled rule checks and records per-rule evidence of the outcome."
   (:require
    [ai.miniforge.event-stream.interface :as event-stream]
+   [ai.miniforge.gate.event-context :as event-context]
    [ai.miniforge.gate.policy-pack.rules :as rules]
    [ai.miniforge.policy-pack.interface :as policy-pack]))
 
@@ -49,7 +50,7 @@
   [ctx phase classified envelope-id]
   (when-let [stream (:event-stream ctx)]
     (try
-      (let [wid (:workflow/id ctx)]
+      (let [wid (event-context/workflow-id ctx)]
         (doseq [{:keys [rule-id status severity enforcement violation]} classified]
           (event-stream/publish!
            stream

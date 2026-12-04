@@ -240,6 +240,8 @@
   :workflow-runner/cost "${cost}"
   :workflow-runner/cost-partial "at least ${cost} (some usage has no price)"
   :workflow-runner/cost-unavailable "unavailable"
+  :workflow-runner/tokens-partial "at least {tokens} (some usage was not reported)"
+  :workflow-runner/tokens-unavailable "unavailable"
   :workflow-runner/errors "Errors:"
   :workflow-runner/full-result "Full result:"
   :workflow-runner/compact-phase-line     "{symbol} {phase}  {duration}"

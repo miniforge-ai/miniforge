@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.result-boundary
   "Shared result-boundary helpers for agent roles that can receive structured
    outcomes through multiple channels."
@@ -24,7 +23,9 @@
    [ai.miniforge.response.interface :as response]
    [clojure.string :as str]))
 
-(defn normalize-llm-result
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} normalize-llm-result
   "Fan in known result channels for an agent turn into one normalized map."
   [{:keys [role response worktree-artifacts artifact fallback-artifact
            parse-response derive-artifact content-fn]}]
@@ -60,7 +61,13 @@
      :parsed-content parsed-content
      :derived-artifact derived-artifact
      :tokens (get response :tokens 0)
+     ;; The LLM call ran but reported no usage, so :tokens 0 is not a
+     ;; measured zero.
+     :usage-unavailable? (true? (:usage-unavailable? response))
      :cost-usd (get response :cost-usd)
+     ;; The cost covers only part of the call (an empty-stream retry whose
+     ;; first or second invocation reported none).
+     :cost-unavailable? (true? (:cost-unavailable? response))
      :stop-reason (:stop-reason response)
      :num-turns (:num-turns response)
      :tools-called (get response :tools-called [])
@@ -70,7 +77,7 @@
                    derived-artifact
                    (llm/success? response)))}))
 
-(defn authoritative-payload
+(defn ^{:stratum 0} authoritative-payload
   "Return the canonical payload chosen by the normalized boundary."
   [{:keys [structured-artifact parsed-content derived-artifact]}]
   (or structured-artifact parsed-content derived-artifact))
@@ -91,8 +98,7 @@
 ;; `:rejected`. These helpers detect the same condition at the BOUNDARY
 ;; level (the normalized result), so callers can branch on infra timeouts
 ;; even when the parser produced nothing.
-
-(defn llm-timeout-type
+(defn ^{:stratum 0} llm-timeout-type
   "Return the timeout-type keyword from a normalized boundary, or nil if
    the response carries no timeout envelope.
 
@@ -108,47 +114,12 @@
   [normalized]
   (get-in normalized [:llm-error :timeout :type]))
 
-(defn stream-idle-error?
-  "True when the normalized boundary carries an LLM-client adaptive
-   timeout of `:type :stream-idle` — i.e. the provider connected but
-   stopped producing stream output for the configured idle threshold.
-
-   Distinct from `network-drop-error?` (TCP/TLS reachability lost) and
-   from a real LLM rejection (parsed content with `:rejected` verdict).
-   Callers should treat this as an INFRA failure — retry from the
-   last persisted checkpoint, do not promote into the artifact's
-   blocking-issues / repair-request channel."
-  [normalized]
-  (= :stream-idle (llm-timeout-type normalized)))
-
-(defn network-drop-error?
-  "True when the normalized boundary carries an LLM-client adaptive
-   timeout of `:type :network-drop` — the connectivity-lost verdict
-   emitted by PR-B's network-monitor after `failure-threshold`
-   consecutive probe failures.
-
-   Distinct from `stream-idle-error?` (provider connected, no tokens)
-   and from a real LLM rejection. Callers should retry from the last
-   persisted checkpoint once connectivity is restored."
-  [normalized]
-  (= :network-drop (llm-timeout-type normalized)))
-
-(def ^:private adaptive-timeout-types
+(def ^{:stratum 0} ^:private adaptive-timeout-types
   "The adaptive-timeout `:type`s that mean the LLM call ended WITHOUT producing
    a usable verdict — the provider was reachable but the turn never completed.
    `:network-drop` is excluded: it is connectivity-loss with dedicated
    retry/resume handling (PR-C auto-resumer), not a no-verdict timeout."
   #{:stream-idle :stagnation :hard-limit})
-
-(defn backend-timeout-error?
-  "True when the normalized boundary carries ANY adaptive LLM timeout
-   (`:stream-idle` / `:stagnation` / `:hard-limit`) — the call timed out before
-   the model produced a verdict. Callers (e.g. the reviewer) must treat this as
-   an INFRA failure (a backend-timeout verdict to retry / terminate), NOT as a
-   parse failure that synthesizes a content `:rejected`. Broader than
-   `stream-idle-error?`, which catches only one of the three types."
-  [normalized]
-  (boolean (adaptive-timeout-types (llm-timeout-type normalized))))
 
 ;------------------------------------------------------------------------------ Phase-result-level timeout classification
 ;;
@@ -165,8 +136,7 @@
 ;; so it never fired on the most common stream-idle path. The same shape drift
 ;; is prevented here by reading the phase result's structured error paths, not
 ;; any parsed payload.
-
-(defn- result-timeout-type
+(defn- ^{:stratum 0} result-timeout-type
   "Extract the canonical timeout-type keyword from a phase result map using
    a three-path cascade (most-to-least specific):
 
@@ -201,7 +171,78 @@
         (str->kw (get-in result [:error :type]))
         (str->kw (get-in result [:type])))))
 
-(defn stream-idle-in-result?
+;------------------------------------------------------------------------------ Error / usability helpers
+(defn ^{:stratum 0} error-response
+  "Build a failure response that preserves the backend error shape plus
+   common response metadata for post-mortem."
+  ([normalized default-message]
+   (error-response normalized default-message {}))
+  ([{:keys [llm-error stop-reason num-turns tokens cost-usd usage-unavailable?
+            cost-unavailable?]}
+    default-message extra]
+   (let [error-msg (or (:message llm-error) default-message)
+         data (cond-> (merge (or llm-error {}) (:data extra))
+                stop-reason (assoc :stop-reason stop-reason)
+                num-turns   (assoc :num-turns num-turns))]
+     (response/error error-msg
+                     (cond-> extra
+                       tokens   (assoc :tokens tokens)
+                       cost-usd (update :metrics #(assoc (or % {}) :cost-usd cost-usd))
+                       usage-unavailable? (update :metrics #(assoc (or % {}) :usage-unavailable? true))
+                       cost-unavailable? (update :metrics #(assoc (or % {}) :cost-unavailable? true))
+                       (seq data) (assoc :data data))))))
+
+(defn ^{:stratum 0} usable-content?
+  "True when the boundary has any structured or parseable outcome."
+  [normalized]
+  (boolean (:usable? normalized)))
+
+(defn ^{:stratum 0} parse-failed?
+  "True when non-blank content produced no structured or parseable payload."
+  [{:keys [content structured-artifact parsed-content derived-artifact]}]
+  (and (not (str/blank? content))
+       (nil? structured-artifact)
+       (nil? parsed-content)
+       (nil? derived-artifact)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} stream-idle-error?
+  "True when the normalized boundary carries an LLM-client adaptive
+   timeout of `:type :stream-idle` — i.e. the provider connected but
+   stopped producing stream output for the configured idle threshold.
+
+   Distinct from `network-drop-error?` (TCP/TLS reachability lost) and
+   from a real LLM rejection (parsed content with `:rejected` verdict).
+   Callers should treat this as an INFRA failure — retry from the
+   last persisted checkpoint, do not promote into the artifact's
+   blocking-issues / repair-request channel."
+  [normalized]
+  (= :stream-idle (llm-timeout-type normalized)))
+
+(defn ^{:stratum 1} network-drop-error?
+  "True when the normalized boundary carries an LLM-client adaptive
+   timeout of `:type :network-drop` — the connectivity-lost verdict
+   emitted by PR-B's network-monitor after `failure-threshold`
+   consecutive probe failures.
+
+   Distinct from `stream-idle-error?` (provider connected, no tokens)
+   and from a real LLM rejection. Callers should retry from the last
+   persisted checkpoint once connectivity is restored."
+  [normalized]
+  (= :network-drop (llm-timeout-type normalized)))
+
+(defn ^{:stratum 1} backend-timeout-error?
+  "True when the normalized boundary carries ANY adaptive LLM timeout
+   (`:stream-idle` / `:stagnation` / `:hard-limit`) — the call timed out before
+   the model produced a verdict. Callers (e.g. the reviewer) must treat this as
+   an INFRA failure (a backend-timeout verdict to retry / terminate), NOT as a
+   parse failure that synthesizes a content `:rejected`. Broader than
+   `stream-idle-error?`, which catches only one of the three types."
+  [normalized]
+  (boolean (adaptive-timeout-types (llm-timeout-type normalized))))
+
+(defn ^{:stratum 1} stream-idle-in-result?
   "True when a phase result map (output of a role's invoke-fn, NOT a normalized
    boundary) carries a stream-idle indicator.
 
@@ -221,7 +262,7 @@
   [result]
   (= :stream-idle (result-timeout-type result)))
 
-(defn network-drop-in-result?
+(defn ^{:stratum 1} network-drop-in-result?
   "True when a phase result map carries a network-drop indicator.
 
    Symmetric twin of `stream-idle-in-result?` — same three-path cascade,
@@ -229,34 +270,3 @@
    (PR-C) rather than the backend-timeout retry path."
   [result]
   (= :network-drop (result-timeout-type result)))
-
-;------------------------------------------------------------------------------ Error / usability helpers
-
-(defn error-response
-  "Build a failure response that preserves the backend error shape plus
-   common response metadata for post-mortem."
-  ([normalized default-message]
-   (error-response normalized default-message {}))
-  ([{:keys [llm-error stop-reason num-turns tokens cost-usd]} default-message extra]
-   (let [error-msg (or (:message llm-error) default-message)
-         data (cond-> (merge (or llm-error {}) (:data extra))
-                stop-reason (assoc :stop-reason stop-reason)
-                num-turns   (assoc :num-turns num-turns))]
-     (response/error error-msg
-                     (cond-> extra
-                       tokens   (assoc :tokens tokens)
-                       cost-usd (update :metrics #(assoc (or % {}) :cost-usd cost-usd))
-                       (seq data) (assoc :data data))))))
-
-(defn usable-content?
-  "True when the boundary has any structured or parseable outcome."
-  [normalized]
-  (boolean (:usable? normalized)))
-
-(defn parse-failed?
-  "True when non-blank content produced no structured or parseable payload."
-  [{:keys [content structured-artifact parsed-content derived-artifact]}]
-  (and (not (str/blank? content))
-       (nil? structured-artifact)
-       (nil? parsed-content)
-       (nil? derived-artifact)))

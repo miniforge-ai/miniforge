@@ -67,6 +67,28 @@
       (is (str/includes? line "Tokens: 985438"))
       (is (str/includes? line "Cost: unavailable"))
       (is (str/includes? line "7.2m") "duration still comes from the run's metrics")))
+  (testing "a ledger with a call whose usage is unknown: tokens are a lower bound"
+    (let [result {:execution/metrics {:tokens 3000 :cost-usd 0.01 :duration-ms 1000}
+                  :execution/llm-usage {:calls 2 :tokens 5000 :cost-usd 0.02
+                                        :tokens-unavailable? true}}
+          line (metrics-line (lines/run-metrics result))]
+      (is (str/includes? line "Tokens: at least 5000"))
+      (is (str/includes? line "Cost: $0.0200"))))
   (testing "without a ledger the run's metrics are reported as they are"
     (let [metrics {:tokens 3000 :cost-usd 0.0123 :duration-ms 1000}]
       (is (= metrics (lines/run-metrics {:execution/metrics metrics}))))))
+
+(deftest ^{:stratum 1} unreported-usage-shows-tokens-unavailable-test
+  (testing "no usage reported at all: not a measured 0"
+    (let [line (metrics-line {:tokens 0 :cost-usd 0.0 :duration-ms 15000
+                              :tokens-unavailable? true :cost-unavailable? true})]
+      (is (str/includes? line "Tokens: unavailable"))
+      (is (str/includes? line "Cost: unavailable"))
+      (is (not (str/includes? line "Tokens: 0")))))
+  (testing "part of the usage reported: a lower bound"
+    (is (str/includes? (metrics-line {:tokens 3000 :cost-usd 0.0 :duration-ms 1000
+                                      :tokens-unavailable? true :cost-unavailable? true})
+                       "Tokens: at least 3000")))
+  (testing "fully reported usage keeps the measured count"
+    (is (str/includes? (metrics-line {:tokens 3000 :cost-usd 0.0123 :duration-ms 1000})
+                       "Tokens: 3000"))))

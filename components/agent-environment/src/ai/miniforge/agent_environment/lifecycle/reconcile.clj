@@ -103,11 +103,11 @@
 
 (defn ^{:stratum 2} reconcile!
   "Settle the stale entry a `:reconcile` decision carries, then claim
-   `request` again: the fresh decision, or the provider's or the ledger's
-   anomaly when either could not answer."
-  [c acting request decision]
+   `request` again under `grant-id`: the fresh decision, or the provider's
+   or the ledger's anomaly when either could not answer."
+  [c acting request grant-id decision]
   (let [stale (:decision/entry decision)
         target (controller/target stale)
         seen (protocol/observe (support/provider c) target)]
     (anomaly/let-ok [_ (settled! c acting request stale target seen)]
-      (controller/claim! c request))))
+      (controller/claim! c request grant-id))))

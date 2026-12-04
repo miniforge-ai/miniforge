@@ -26,6 +26,7 @@
    [ai.miniforge.phase-software-factory.implement :as implement]
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase-software-factory.implement-result :as implement-result]
+   [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.agent.interface :as agent]
@@ -37,6 +38,11 @@
 
 (def ^{:stratum 0} phase-test-config-resource
   "config/phase/test-support-namespaces.edn")
+
+(def ^{:stratum 0} submit-mention
+  "The word `submit` in any case, as text naming the removed submit tool
+   spells it; `submission` does not match."
+  #"(?i)\bsubmit\b")
 
 ;------------------------------------------------------------------------------ Test Fixtures
 (def ^{:stratum 0} mock-plan-result
@@ -275,6 +281,11 @@
    :execution/metrics {:tokens 0 :duration-ms 0}
    :execution/phase-results {:plan {:result {:status :success
                                             :output mock-plan-result}}}})
+
+(deftest ^{:stratum 1} retry-instruction-names-no-submit-tool-test
+  (testing "given a retry → the instruction asks for files, not a submit call"
+    (is (nil? (re-find submit-mention
+                       (messages/t :implement/retry-instruction))))))
 
 (deftest ^{:stratum 1} rate-limit-classifier-detects-classic-keywords-test
   (testing "classic patterns from the narrow regex still match"
@@ -829,6 +840,23 @@
         (is (= "Implementation failed"
                (get-in result [:phase :result :error :message]))
             "Error message should be preserved")))))
+
+(deftest ^{:stratum 2} leave-implement-marks-a-thrown-turn-usage-unknown-test
+  (testing "an implementer turn that threw records unknown usage, not a measured 0 (#2378)"
+    (with-redefs [agent/create-implementer
+                  (fn [_] (agent/create-base-agent
+                           {:role :implementer
+                            :system-prompt "test"
+                            :invoke-fn (fn [_ _] (throw (InterruptedException. "watchdog")))
+                            :validate-fn (fn [_] {:valid? true})
+                            :repair-fn (fn [output _ _] output)}))
+                  agent/curate-implement-output mock-curator-error]
+      (let [interceptor (phase/get-phase-interceptor {:phase :implement})
+            entered ((:enter interceptor) (assoc (create-base-context)
+                                                 :phase-config {:phase :implement}))
+            left ((:leave interceptor) entered)]
+        (is (= 0 (get-in left [:phase :metrics :tokens])))
+        (is (true? (get-in left [:phase :metrics :usage-unavailable?])))))))
 
 ;; Interceptor Leave Tests
 (deftest ^{:stratum 2} leave-implement-records-metrics-test

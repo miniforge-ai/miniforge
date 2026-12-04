@@ -48,10 +48,11 @@
    a quote, as a ns :require, a bb.edn :requires, or a quoted require
    write it (spelled out in `import-needles`; not repeated here, since
    this docstring would otherwise import every family it names) -- with
-   namespaced keywords searched repo-wide; any hit is a stale reference
-   and fails the gate with the token, its files, and each file's first
-   matching line. Three kinds of file are never importers: prose that
-   merely mentions the namespace, test files, and the producer's own
+   namespaced keywords searched repo-wide; a line that references the
+   token whole (`token-referenced?`) is a stale reference and fails the
+   gate with the token, its files, and each file's first such line.
+   Three kinds of file are never importers: prose that merely mentions
+   the namespace, test files, and the producer's own
    component -- the last two are exercised by verify's tests, and this
    gate exists for the consumer no test covers. Trap-bench series 4:
    the denial listed the gate's own docstring, a test fixture and a
@@ -91,12 +92,26 @@
   8)
 
 (def ^{:stratum 0} keyword-pattern
-  "Clojure keyword literals, namespaced or bare."
-  #"(?<![\w:]):[A-Za-z][A-Za-z0-9*+!?_<>=./-]*")
+  "Clojure keyword literals, namespaced or bare. A keyword's name is never
+   empty, so a match ends in `/` only when the name is `/` itself
+   (`:math//`); the `/` in prose such as `:completed/:failed` is not part
+   of the match."
+  #"(?<![\w:]):[A-Za-z](?:[A-Za-z0-9*+!?_<>=./-]*(?:[A-Za-z0-9*+!?_<>=.-]|//))?")
 
 (def ^{:stratum 0} def-name-pattern
   "Names bound by def/defn/defn-/defmacro/defmulti at any nesting."
   #"\(def(?:n-?|macro|multi)?\s+(?:\^\S+\s+|\^\{[^}]*\}\s+)*([A-Za-z][A-Za-z0-9*+!?_<>=<-]*[A-Za-z0-9*+!?_<>=-])")
+
+(def ^{:stratum 0} alias-qualifier
+  "The `p/` of a qualified symbol such as `(p/read-ledger)` or
+   `(p'/read-ledger)`: the characters the reader keeps in a symbol (all but
+   whitespace, comma, `/` and a terminating macro character), not starting
+   with a digit, `:`, `'` or `#`. It follows a reader boundary (line start,
+   whitespace, comma, delimiter, terminating macro or comment), optionally
+   through a quote or var quote (`'p/`, `#'p/`), which group 1 keeps. The
+   reader reads `'` and `#` as macros only there, so a keyword such as
+   `:ledger'v2/read-ledger` has no qualifier."
+  #"((?:^|[\s,()\[\]{}\"`@^~;])(?:#?')?)[^\s,()\[\]{}\"'`#@^~;\\/:\d][^\s,()\[\]{}\"`@^~;\\/]*/(?=[^\s/)\]}])")
 
 (def ^{:stratum 0} ns-pattern
   "The name bound by a file's (ns ...) form."
@@ -157,6 +172,14 @@
                              "(?![\\w*+!?<>=./-])"))
             (str blob))))
 
+(defn- ^{:stratum 0} grep-hit
+  [path line]
+  ;; git grep -n -z prints path NUL lineno NUL text.
+  (let [[_ lineno text] (str/split line #"\u0000" 3)]
+    {:file path
+     :line (some-> lineno str/trim parse-long)
+     :text (str/trim (str text))}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ns-name-of
@@ -166,12 +189,18 @@
   (second (re-find ns-pattern (str content))))
 
 (defn ^{:stratum 1} content-tokens
-  "The keyword literals and def'd names in `content`. Public for tests."
+  "The keyword literals and def'd names in `content` that
+   `token-present?` finds there as whole tokens -- the test removed-tokens
+   applies to the after-content, so unchanged content removes none.
+   Public for tests."
   [content]
   ;; keyword-pattern has no capture group, so re-seq yields the match
   ;; strings directly; def-name-pattern captures the bound name.
-  (into (set (re-seq keyword-pattern (str content)))
-        (map second (re-seq def-name-pattern (str content)))))
+  (let [s (str content)]
+    (into #{}
+          (comp (distinct) (filter #(token-present? s %)))
+          (concat (re-seq keyword-pattern s)
+                  (map second (re-seq def-name-pattern s))))))
 
 (defn- ^{:stratum 1} before-content
   "The pre-change content of `path`, or nil when the file is new."
@@ -197,36 +226,43 @@
          vec)))
 
 (defn- ^{:stratum 1} referencing-files
-  "Repo files outside `changed-paths` mentioning `needle`. Always a
+  "Repo files outside `changed-paths` mentioning `needle`, named as on
+   disk (NUL-delimited, as `worktree-changed-paths` lists them). Always a
    whole-repo `git grep` -- cheap, and the argv stays constant-size;
    scoping to importers is a set intersection in the caller, never a
    pathspec list that could outgrow the OS argument limit."
   [worktree changed-paths needle]
   ;; -e makes the needle an explicit pattern — it can never be parsed
   ;; as an option or pathspec regardless of its first character.
-  (when-let [out (git worktree "grep" "-I" "-l" "-F" "-e" needle "--")]
-    (->> (str/split-lines out)
-         (remove str/blank?)
+  (when-let [out (git worktree "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
+    (->> (str/split out #"\u0000")
+         (remove empty?)
          (remove (set changed-paths))
          vec)))
 
-(defn- ^{:stratum 1} first-hit
-  "`{:file :line :text}` for the first line of `path` mentioning `token`
-   -- the evidence an implementer can act on without re-running the
-   search. Nil when git reports nothing."
-  [worktree token path]
-  (when-let [out (git worktree "grep" "-n" "-I" "-F" "-e" token "--" path)]
-    (when-let [line (first (remove str/blank? (str/split-lines out)))]
-      ;; git grep -n prints path:lineno:text; the path may itself
-      ;; contain ":" only on exotic filesystems, so split from the
-      ;; known prefix rather than on the first two colons.
-      (let [rest (subs line (min (count line) (inc (count path))))
-            [lineno text] (str/split rest #":" 2)]
-        {:file path
-         :line (some-> lineno str/trim parse-long)
-         :text (str/trim (str text))}))))
+(defn ^{:stratum 1} token-referenced?
+  "Whether `line` refers to `token`, read as `token-present?` reads it.
+   A def'd name also counts after an `alias-qualifier` (`p/read-ledger`),
+   not as a keyword's name or a qualifier itself. Public for tests."
+  [line token]
+  (token-present? (cond-> (str line)
+                    (not (str/starts-with? token ":")) (str/replace alias-qualifier "$1"))
+                  token))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn- ^{:stratum 2} first-hit
+  "`{:file :line :text}` for the first line of `path` that references
+   `token` (`token-referenced?`) -- the evidence an implementer can act
+   on without re-running the search. Nil when no line does."
+  [worktree token path]
+  (when-let [out (git worktree "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
+                     "-e" token "--" path)]
+    (->> (str/split-lines out)
+         (remove str/blank?)
+         (map #(grep-hit path %))
+         (filter #(token-referenced? (:text %) token))
+         first)))
 
 (defn ^{:stratum 2} removed-tokens
   "Tokens present in some before-content and absent (as whole tokens)
@@ -327,11 +363,11 @@
                           :let [in-scope? (if (namespaced-keyword? token)
                                             (constantly true)
                                             @consumers)
-                                files (->> (referencing-files worktree paths token)
-                                           (filter in-scope?)
-                                           (take max-files-per-token)
-                                           vec)
-                                hits (into [] (keep #(first-hit worktree token %)) files)
+                                hits (into [] (comp (filter in-scope?)
+                                                    (keep #(first-hit worktree token %))
+                                                    (take max-files-per-token))
+                                           (referencing-files worktree paths token))
+                                files (mapv :file hits)
                                 survives-in (->> after-of
                                                  (keep (fn [[path a]]
                                                          (when (and (not (test-path? path))

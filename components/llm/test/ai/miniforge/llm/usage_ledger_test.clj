@@ -24,7 +24,9 @@
    [clojure.test :refer [deftest testing is]]
    [cheshire.core :as json]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
    [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
+   [ai.miniforge.llm.protocols.impl.llm-client.system-prompt :as system-prompt]
    [ai.miniforge.llm.usage-ledger :as usage-ledger]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -76,6 +78,12 @@
            (usage-ledger/record usage-ledger/empty-totals
                                 {:success false :usage {:input-tokens 70 :output-tokens 20}
                                  :tokens 90 :cost-usd 0.04}))))
+  (testing "a cache-only call with no cost is not free"
+    (is (true? (:cost-unavailable?
+                (usage-ledger/record usage-ledger/empty-totals
+                                     {:success true :tokens 0
+                                      :usage {:input-tokens 0 :output-tokens 0
+                                              :cache-read-input-tokens 5000}})))))
   (testing "a call that spent nothing marks nothing"
     (is (= {:calls 1 :tokens 0 :cost-usd 0.0}
            (usage-ledger/record usage-ledger/empty-totals {:tokens 0}))))
@@ -102,7 +110,84 @@
     (is (= 13689 (:tokens (llm/usage-totals ledger))))
     (is (= 1 (:calls (llm/usage-totals ledger))))))
 
+(defn ^{:stratum 0} blank-stream-client
+  "A Codex client on `ledger` whose streamed call exits 0 with blank
+   stdout, so it is retried without streaming."
+  [ledger]
+  (llm/create-client {:backend :codex
+                      :usage-ledger ledger
+                      :stream-exec-fn (fn [_cmd _on-line _opts] {:out "" :err "" :exit 0})}))
+
+(deftest ^{:stratum 0} a-first-invocation-keeps-its-reported-cost-test
+  (testing "an empty Claude result that reported its cost keeps it in the ledger"
+    (let [ledger (llm/create-usage-ledger)
+          result-line (json/generate-string {:type "result" :subtype "success"
+                                             :result "" :total_cost_usd 0.02})
+          client (llm/create-client
+                  {:backend :claude
+                   :usage-ledger ledger
+                   :stream-exec-fn (fn [_cmd on-line _opts]
+                                     (on-line result-line)
+                                     {:out result-line :err "" :exit 0})})
+          resp (with-redefs [llm-client/complete-impl
+                             (fn [_ _] {:success true :content "retried" :tokens 10
+                                        :cost-usd 0.01
+                                        :usage {:input-tokens 7 :output-tokens 3}})]
+                 (llm/complete-stream client {:prompt "one"} (fn [_] nil)))
+          totals (llm/usage-totals ledger)]
+      (is (= 2 (:calls totals)))
+      (testing "the first invocation's cost is counted once"
+        (is (< (Math/abs (- 0.03 (:cost-usd totals))) 1e-9))
+        (is (= 10 (:tokens totals))))
+      (is (true? (:tokens-unavailable? totals)))
+      (is (not (contains? totals :cost-unavailable?)))
+      (testing "the response carries both costs and no ledger mark"
+        (is (< (Math/abs (- 0.03 (:cost-usd resp))) 1e-9))
+        (is (not (contains? resp :usage-ledger/recorded?)))))))
+
+(deftest ^{:stratum 0} the-ledger-counts-the-cli-call-not-the-prompt-file-test
+  (let [result-line (json/generate-string {:type "result" :result "done" :total_cost_usd 0.42
+                                           :usage {:input_tokens 1000 :output_tokens 40}})
+        claude-client (fn [ledger]
+                        (llm/create-client
+                         {:backend :claude
+                          :model "claude-sonnet-4-6"
+                          :usage-ledger ledger
+                          :stream-exec-fn (fn [_cmd on-line _opts]
+                                            (on-line result-line)
+                                            {:out result-line :err "" :exit 0})}))
+        request {:prompt "one" :system "You are terse."}]
+    (testing "a call whose system prompt goes by file is counted once"
+      (let [ledger (llm/create-usage-ledger)]
+        (llm/complete-stream (claude-client ledger) request (fn [_] nil))
+        (is (= {:calls 1 :tokens 1040 :cost-usd 0.42} (llm/usage-totals ledger)))))
+    (testing "a failed prompt-file write starts no CLI: nothing is counted"
+      (let [ledger (llm/create-usage-ledger)]
+        (with-redefs-fn {#'system-prompt/write-system-prompt-file!
+                         (fn [_] (throw (java.io.IOException. "disk full")))}
+          #(is (thrown? java.io.IOException
+                        (llm/complete-stream (claude-client ledger) request (fn [_] nil)))))
+        (is (zero? (:calls (llm/usage-totals ledger))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} an-empty-stream-retry-counts-both-invocations-test
+  (testing "the empty streamed call and its buffered retry are two calls"
+    (let [ledger (llm/create-usage-ledger)
+          started (json/generate-string {:type "thread.started" :thread_id "t"})
+          client (llm/create-client
+                  {:backend :codex
+                   :usage-ledger ledger
+                   :stream-exec-fn (fn [_cmd on-line _opts]
+                                     (on-line started)
+                                     {:out started :err "" :exit 0})
+                   :exec-fn (fn
+                              ([_cmd] {:out buffered-answer :err "" :exit 0})
+                              ([_cmd _opts] {:out buffered-answer :err "" :exit 0}))})
+          resp (llm/complete-stream client {:prompt "one"} (fn [_] nil))]
+      (is (:success resp))
+      (is (= 2 (:calls (llm/usage-totals ledger))))
+      (is (true? (:tokens-unavailable? (llm/usage-totals ledger)))))))
 
 (defn ^{:stratum 1} ledger-client
   "A Codex client on `ledger`: streaming calls emit `lines`; buffered
@@ -123,6 +208,28 @@
   (mapv json/generate-string
         [{:type "item.completed" :item {:id "item_0" :type "agent_message" :text "Done."}}
          {:type "turn.completed" :usage turn-usage}]))
+
+(deftest ^{:stratum 1} a-blank-first-invocation-is-unknown-usage-test
+  (testing "blank stdout is unreported usage, not a measured 0, though the retry reports its own"
+    (let [ledger (llm/create-usage-ledger)]
+      (with-redefs [llm-client/complete-impl
+                    (fn [_ _] {:success true :content "retried" :tokens 10 :cost-usd 0.01
+                               :usage {:input-tokens 7 :output-tokens 3}})]
+        (llm/complete-stream (blank-stream-client ledger) {:prompt "one"} (fn [_] nil)))
+      (is (= 2 (:calls (llm/usage-totals ledger))))
+      (is (= 10 (:tokens (llm/usage-totals ledger))))
+      (is (true? (:tokens-unavailable? (llm/usage-totals ledger)))))))
+
+(deftest ^{:stratum 1} a-throwing-retry-still-counts-both-invocations-test
+  (testing "the first invocation is recorded before a retry that throws"
+    (let [ledger (llm/create-usage-ledger)]
+      (with-redefs [llm-client/complete-impl
+                    (fn [_ _] (throw (InterruptedException. "watchdog")))]
+        (is (thrown? InterruptedException
+                     (llm/complete-stream (blank-stream-client ledger) {:prompt "one"}
+                                          (fn [_] nil)))))
+      (is (= 2 (:calls (llm/usage-totals ledger))))
+      (is (true? (:tokens-unavailable? (llm/usage-totals ledger)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
