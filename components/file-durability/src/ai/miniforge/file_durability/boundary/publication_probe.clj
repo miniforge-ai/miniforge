@@ -4,6 +4,7 @@
 (ns ai.miniforge.file-durability.boundary.publication-probe
   "Check publication primitives on disposable files, not the authority records."
   (:require [ai.miniforge.file-durability.boundary :as boundary]
+            [ai.miniforge.file-durability.ancestry :as ancestry]
             [ai.miniforge.file-durability.boundary.atomic-publication :as atomic]
             [ai.miniforge.file-durability.io :as file-io]
             [ai.miniforge.file-durability.boundary.directory-policy :as directory-policy]
@@ -46,42 +47,45 @@
   (Files/delete (.toPath candidate))
   (file-io/write-new-text! candidate replacement))
 
-(defn- ^{:stratum 0} replace-candidate! [^File candidate destination ^String replacement]
+(defn- ^{:stratum 0} replace-candidate! [confirm-ancestry! ^File candidate destination ^String replacement]
   (file-io/publish-bytes! candidate (.getBytes replacement StandardCharsets/UTF_8)
-                          (partial atomic/replace! candidate destination))
+                          (partial atomic/replace! candidate destination) confirm-ancestry!)
   (Files/notExists (.toPath candidate) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} create-and-replace! [candidate destination]
+(defn- ^{:stratum 1} create-and-replace! [confirm-ancestry! candidate destination]
   (let [initial (probe-value)
         replacement (probe-value)]
     (file-io/write-new-text! candidate initial)
     (atomic/link! candidate destination)
-    (file-io/confirm! destination)
+    (file-io/confirm! destination confirm-ancestry!)
     (create-distinct-candidate! candidate replacement)
     (and (refuses-relink? candidate destination)
          (bytes-match? destination initial)
-         (replace-candidate! candidate destination replacement)
+         (replace-candidate! confirm-ancestry! candidate destination replacement)
          (bytes-match? destination replacement))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} check! [^Path directory]
+(defn ^{:stratum 2} check!
+  ([directory] (check! directory ancestry/absolute-publication!))
+  ([^Path directory confirm-ancestry!]
   (when-not (= :posix (directory-policy/filesystem-profile directory))
     (boundary/refuse-directory! directory))
   (macos-acl/check! directory)
-  (let [work (fs/create-temp-dir {:dir directory :prefix probe-prefix
-                                  :posix-file-permissions directory-policy/private-permissions})
+  (let [work (fs/create-temp-dir {:dir directory
+                                :prefix probe-prefix
+                                :posix-file-permissions directory-policy/private-permissions})
         candidate (.toFile (fs/path work candidate-name))
         destination (.toFile (fs/path work destination-name))]
     (try+
-      (if (create-and-replace! candidate destination)
+      (if (create-and-replace! confirm-ancestry! candidate destination)
         :publication-verified
         (boundary/unverified-publication directory))
       (finally
         (Files/deleteIfExists (.toPath candidate))
         (Files/deleteIfExists (.toPath destination))
-        (Files/delete work)))))
+        (Files/delete work))))))
 
 (comment (probe-value))

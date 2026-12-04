@@ -3,7 +3,7 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.publication-probe-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
-            [ai.miniforge.file-durability.io :as file-io]
+            [ai.miniforge.file-durability.ancestry :as ancestry]
             [ai.miniforge.file-durability.boundary.atomic-publication :as atomic]
             [ai.miniforge.file-durability.boundary.directory-policy :as policy]
             [ai.miniforge.file-durability.interface :as durability]
@@ -51,7 +51,7 @@
       (is (anomaly/anomaly? result)))))
 
 (defn- ^{:stratum 1} verify-failed-sync! [root]
-  (with-redefs [file-io/sync-ancestry! fail-sync!]
+  (with-redefs [ancestry/absolute-publication! fail-sync!]
     (is (anomaly/anomaly? (probe-and-check-cleanup! root)))))
 
 (defn- ^{:stratum 1} verify-retained-candidate! [root]
