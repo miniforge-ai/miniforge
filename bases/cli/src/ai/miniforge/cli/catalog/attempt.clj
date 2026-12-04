@@ -69,10 +69,13 @@
 
 (defn ^{:stratum 2} reconcile [record pr now]
   (cond
-    (and (matching-pr? record pr) (= "MERGED" (:state pr)) (seq (get-in pr [:mergeCommit :oid])))
+    (and (matching-pr? record pr) (= "MERGED" (:state pr)) (seq (get-in pr [:mergeCommit :oid]))
+         (= (:head_commit record) (:adoption_head record))
+         (true? (:experiment_passed record)) (true? (:factory_review_passed record)))
     (assoc record :status "adopted" :merge_commit (get-in pr [:mergeCommit :oid]) :updated_at now)
 
     (and (owned-pr? record pr) (contains? #{"CLOSED" "MERGED"} (:state pr)))
-    (assoc record :status "tabled" :updated_at now)
+    (assoc record :status "tabled" :updated_at now :merge_commit (get-in pr [:mergeCommit :oid])
+           :reason (if (= "MERGED" (:state pr)) "merged_without_adoption_receipt" "closed"))
 
     :else record))

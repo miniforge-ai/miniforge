@@ -158,7 +158,7 @@
    :on-phase-start :on-phase-complete
    :executor :environment-id :sandbox-workdir
    :on-chunk :event-stream :worktree-path
-   :source-root
+   :source-root :disable-dag-execution
    ;; An embedder's policy packs. The pack gates read ctx :policy-packs, and
    ;; :policy-verify / :policy-review fall back to the shipped standards
    ;; pack only when it is absent, so it must reach the context.

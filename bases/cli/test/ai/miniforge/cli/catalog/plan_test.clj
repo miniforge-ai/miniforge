@@ -98,3 +98,8 @@
                                {:attempts [(f/record :status "adopted")]})))
     (is (some? (f/select-candidate [new-card] [new-row] {}
                                 {:attempts [(f/record :status "failed")]})))))
+
+(deftest ^{:stratum 0} test-external-merge-cannot-create-an-adoption-receipt
+  (doseq [record [(dissoc (f/record) :adoption_head)
+                  (f/record :experiment_passed false) (f/record :factory_review_passed false)]]
+    (is (= "tabled" (:status (attempt/reconcile record (f/pull-request) "now"))))))
