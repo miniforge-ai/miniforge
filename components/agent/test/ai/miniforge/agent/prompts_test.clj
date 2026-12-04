@@ -15,22 +15,36 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.prompts-test
   (:require
+   [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
    [ai.miniforge.agent.prompts :as prompts]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]
    [slingshot.slingshot :refer [try+]]))
 
-(defn- fault-anomaly
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} submit-mention
+  "The word `submit` in any case, as text naming the removed submit tool
+   spells it; `submission` does not match."
+  #"(?i)\bsubmit\b")
+
+(def ^{:stratum 0} mcp-tool-name
+  "Claude's name for an MCP tool, `mcp__<server>__<tool>`, as the tool
+   policy lists it."
+  #"mcp__\w+__\w+")
+
+(defn- ^{:stratum 0} fault-anomaly
   [f]
   (try+
     (f)
     (catch [:anomaly/category :anomalies/fault] m
       m)))
 
-(deftest missing-prompt-resource-carries-invalid-config-marker
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} missing-prompt-resource-carries-invalid-config-marker
   (testing "load-prompt reports a missing classpath prompt as invalid config"
     (with-redefs [io/resource (constantly nil)]
       (let [anomaly (fault-anomaly #(prompts/load-prompt :missing-agent))]
@@ -39,7 +53,7 @@
         (is (= :missing-agent (:agent-type anomaly)))
         (is (= "prompts/missing-agent.edn" (:resource-path anomaly)))))))
 
-(deftest missing-prompt-data-resource-carries-invalid-config-marker
+(deftest ^{:stratum 1} missing-prompt-data-resource-carries-invalid-config-marker
   (testing "load-prompt-data reports a missing classpath prompt as invalid config"
     (with-redefs [io/resource (constantly nil)]
       (let [anomaly (fault-anomaly #(prompts/load-prompt-data :missing-agent))]
@@ -48,7 +62,7 @@
         (is (= :missing-agent (:agent-type anomaly)))
         (is (= "prompts/missing-agent.edn" (:resource-path anomaly)))))))
 
-(deftest non-map-prompt-data-carries-invalid-config-marker
+(deftest ^{:stratum 1} non-map-prompt-data-carries-invalid-config-marker
   (testing "load-prompt reports malformed prompt EDN without bypassing anomaly data"
     (let [prompt-file (java.io.File/createTempFile "miniforge-prompt" ".edn")]
       (.deleteOnExit prompt-file)
@@ -62,3 +76,14 @@
           (is (= "class clojure.lang.PersistentVector"
                  (:prompt-data/type anomaly)))
           (is (nil? (:keys anomaly))))))))
+
+(deftest ^{:stratum 1} implementer-prompt-names-only-tools-the-role-may-call
+  (let [texts   (filter string? (vals (prompts/load-prompt-data :implementer)))
+        allowed (cli-config/role-allowed-tools :implementer)]
+    (testing "given the implementer prompt → no text names a submit tool"
+      (doseq [text texts]
+        (is (nil? (re-find submit-mention text)))))
+    (testing "given an MCP tool the prompt names → the role's tool policy allows it"
+      (doseq [tool (distinct (mapcat #(re-seq mcp-tool-name %) texts))]
+        (is (contains? allowed tool)
+            (str tool " is not in the implementer's tool policy"))))))
