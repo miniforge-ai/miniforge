@@ -12,7 +12,7 @@
   :implement/warn-no-output        "WARNING: implement phase result has no :output — artifact may be nil"
   :implement/no-worktree           "No :execution/worktree-path in context — workflow runner must acquire an execution environment before the implement phase"
   :implement/prior-error-default   "No artifact produced — agent exhausted turn budget exploring files instead of writing code"
-  :implement/retry-instruction     "This is a RETRY. Do NOT explore or read files. The plan and existing files are already in this prompt. Write the implementation code IMMEDIATELY and call submit."
+  :implement/retry-instruction     "This is a RETRY. Do NOT explore or read files. The plan and existing files are already in this prompt. Write the implementation code to the working directory IMMEDIATELY."
   :implement/summary-default       "Implementation complete"
   :implement/unverified-already-implemented
   "Implement returned :already-implemented after prior review or verify failures without producing a repair artifact"
