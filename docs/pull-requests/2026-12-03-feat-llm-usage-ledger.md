@@ -1,0 +1,78 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(llm): count every call a client completes in a usage ledger
+
+## Overview
+
+A run's summary reports only the tokens its agent roles report. Helper
+calls on the same client, such as the implement curator's report and the
+rules judge, spend tokens that reach no metric. This PR adds a usage
+ledger to the LLM client. A client created with `:usage-ledger` adds every
+call it completes: its tokens, its cost, and whether either is unknown.
+The CLI will create one ledger per run and report its totals; that is the
+next PR.
+
+## Motivation
+
+Found in the issue 2378 qualification rerun on the Codex backend. Codex's
+own session logs show these calls in two runs, uncounted in miniforge:
+
+| Run | Curator report | Rules judge | Backend preflight | Summary |
+| --- | --- | --- | --- | --- |
+| A | 225,301 | 349,016 | 13,689 | 397,432 |
+| B | 171,552 | 324,545 | 12,642 | 300,724 |
+
+The curator and the judge both use the run's `:llm-backend` client, the
+same object the implementer uses. Counting at the client covers them, and
+any future helper call, without threading usage through each caller.
+
+## Changes in Detail
+
+1. `ai.miniforge.llm.usage-ledger` (new):
+   - `record` folds a response into the totals. Each response is a call;
+     numeric `:tokens` and `:cost-usd` add.
+   - A response marked `:usage-unavailable?` sets `:tokens-unavailable?`
+     and `:cost-unavailable?`.
+   - Tokens with no cost set `:cost-unavailable?`.
+   - `create-ledger` and `record!` complete the namespace.
+2. `CLIClient` gains a `usage-ledger` field. `complete*` and
+   `complete-stream*` record their response when it is set. `chat` goes
+   through `complete`, so it is covered. A client without a ledger behaves
+   as before.
+3. `create-client` takes `:usage-ledger`. The interface adds
+   `create-usage-ledger`, `record-usage!` (for a call made outside a
+   client, such as the CLI's backend preflight) and `usage-totals`.
+
+## Testing Plan
+
+1. `usage_ledger_test.clj`:
+   - `record`: sums, an unpriced call, unreported usage, a call that
+     spent nothing, and no ledger.
+   - A client with a ledger counts two streamed calls and one buffered
+     `chat`.
+   - `record-usage!` adds an outside call.
+   - A client without a ledger is unchanged.
+2. Mutation check: without recording in `complete*`, the client test
+   fails.
+3. `usage-ledger-test`, `interface-test` and `codex-native-events-test`
+   under the shared JVM lock: 82 tests, 448 assertions, 0 failures.
+
+## Deployment Plan
+
+None. Nothing creates a ledger until the CLI change lands.
+
+## Related Issues/PRs
+
+1. Refs #2378 (defect 2 of the 2026-12-04 rerun).
+2. Next: the CLI creates one ledger per run, records the backend preflight
+   and reports the totals.
+
+## Checklist
+
+- [x] Ledger counts calls, tokens, cost and unknowns
+- [x] Every completed call on a client with a ledger is recorded
+- [x] No behavior change without a ledger

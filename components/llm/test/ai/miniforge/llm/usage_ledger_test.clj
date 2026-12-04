@@ -1,0 +1,101 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.llm.usage-ledger-test
+  "A client created with a usage ledger counts every call it completes,
+   streaming or not, so a run can report its whole LLM consumption, not
+   only the agent's own calls (#2378)."
+  (:require
+   [clojure.string :as str]
+   [clojure.test :refer [deftest testing is]]
+   [cheshire.core :as json]
+   [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.llm.usage-ledger :as usage-ledger]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} turn-usage
+  "The usage each streamed Codex turn reports; arbitrary but distinct."
+  {:input_tokens 100 :output_tokens 20})
+
+(defn ^{:stratum 0} ledger-client
+  "A Codex client on `ledger`: streaming calls emit `lines`; buffered
+   calls return plain text with no usage."
+  [ledger lines]
+  (llm/create-client
+   {:backend :codex
+    :usage-ledger ledger
+    :stream-exec-fn (fn [_cmd on-line _opts]
+                      (run! on-line lines)
+                      {:out (str/join "\n" lines) :err "" :exit 0})
+    :exec-fn (fn
+               ([_cmd] {:out "buffered answer" :err "" :exit 0})
+               ([_cmd _opts] {:out "buffered answer" :err "" :exit 0}))}))
+
+(deftest ^{:stratum 0} record-folds-calls-tokens-and-cost-test
+  (testing "tokens and cost add; every response is a call"
+    (is (= {:calls 2 :tokens 150 :cost-usd 0.25}
+           (reduce usage-ledger/record usage-ledger/empty-totals
+                   [{:tokens 100 :cost-usd 0.2} {:tokens 50 :cost-usd 0.05}]))))
+  (testing "tokens with no cost leave the cost a lower bound"
+    (is (true? (:cost-unavailable?
+                (usage-ledger/record usage-ledger/empty-totals {:tokens 10})))))
+  (testing "unreported usage leaves tokens and cost lower bounds"
+    (let [totals (usage-ledger/record usage-ledger/empty-totals
+                                      {:success false :usage-unavailable? true})]
+      (is (= 1 (:calls totals)))
+      (is (zero? (:tokens totals)))
+      (is (true? (:tokens-unavailable? totals)))
+      (is (true? (:cost-unavailable? totals)))))
+  (testing "a call that spent nothing marks nothing"
+    (is (= {:calls 1 :tokens 0 :cost-usd 0.0}
+           (usage-ledger/record usage-ledger/empty-totals {:tokens 0}))))
+  (testing "no ledger: the response passes through untouched"
+    (is (= {:tokens 5} (usage-ledger/record! nil {:tokens 5})))))
+
+(deftest ^{:stratum 0} record-usage-adds-a-call-made-outside-a-client-test
+  (let [ledger (llm/create-usage-ledger)]
+    (llm/record-usage! ledger {:tokens 13689})
+    (is (= 13689 (:tokens (llm/usage-totals ledger))))
+    (is (= 1 (:calls (llm/usage-totals ledger))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} streamed-turn
+  "One completed `codex exec` turn, as JSONL lines."
+  (mapv json/generate-string
+        [{:type "item.completed" :item {:id "item_0" :type "agent_message" :text "Done."}}
+         {:type "turn.completed" :usage turn-usage}]))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-client-with-a-ledger-counts-every-call-test
+  (testing "streaming and buffered calls through one client are all counted"
+    (let [ledger (llm/create-usage-ledger)
+          client (ledger-client ledger streamed-turn)]
+      (llm/complete-stream client {:prompt "one"} (fn [_] nil))
+      (llm/complete-stream client {:prompt "two"} (fn [_] nil))
+      (llm/chat client "three")
+      (let [totals (llm/usage-totals ledger)
+            per-turn (+ (:input_tokens turn-usage) (:output_tokens turn-usage))]
+        (is (= 3 (:calls totals)))
+        (is (= (* 2 per-turn) (:tokens totals)))))))
+
+(deftest ^{:stratum 2} a-client-without-a-ledger-is-unchanged-test
+  (let [resp (llm/complete-stream (ledger-client nil streamed-turn) {:prompt "one"} (fn [_] nil))]
+    (is (:success resp))
+    (is (= (+ (:input_tokens turn-usage) (:output_tokens turn-usage)) (:tokens resp)))))

@@ -1,0 +1,64 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.llm.usage-ledger
+  "A run's LLM usage, counted at the client. A client created with a
+   ledger adds every call it completes: its tokens, its cost, and whether
+   either is unknown. The agent roles report only their own calls; a run
+   also spends tokens on helper calls (the implement curator's report,
+   the rules judge), and the ledger is the one place that sees them all.")
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} empty-totals
+  "A ledger before any call."
+  {:calls 0 :tokens 0 :cost-usd 0.0})
+
+(defn ^{:stratum 0} record
+  "Fold one LLM `response` into the ledger `totals`.
+
+   - Every response counts as a call.
+   - `:tokens` and `:cost-usd` add when they are numbers.
+   - A response marked `:usage-unavailable?` (the call ran but reported
+     no usage) makes the totals' tokens and cost lower bounds:
+     `:tokens-unavailable?` and `:cost-unavailable?`.
+   - Tokens with no cost (an unpriced model) make the cost a lower bound:
+     `:cost-unavailable?`."
+  [totals response]
+  (let [tokens (:tokens response)
+        cost (:cost-usd response)
+        spent? (and (number? tokens) (pos? tokens))]
+    (cond-> (update totals :calls inc)
+      (number? tokens) (update :tokens + tokens)
+      (number? cost) (update :cost-usd + cost)
+      (true? (:usage-unavailable? response)) (assoc :tokens-unavailable? true
+                                                    :cost-unavailable? true)
+      (and spent? (not (number? cost))) (assoc :cost-unavailable? true))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} create-ledger
+  "A new, empty ledger: an atom of `empty-totals`."
+  []
+  (atom empty-totals))
+
+(defn ^{:stratum 1} record!
+  "Add `response` to `ledger` when there is one; return `response`."
+  [ledger response]
+  (when ledger
+    (swap! ledger record response))
+  response)

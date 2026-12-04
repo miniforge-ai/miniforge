@@ -27,7 +27,8 @@
    [ai.miniforge.llm.protocols.records.llm-client :as records]
    [ai.miniforge.llm.progress-monitor :as pm]
    [ai.miniforge.llm.model-registry :as registry]
-   [ai.miniforge.llm.model-selector :as selector]))
+   [ai.miniforge.llm.model-selector :as selector]
+   [ai.miniforge.llm.usage-ledger :as usage-ledger]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,6 +36,27 @@
 (def ^{:stratum 0} backends
   "Available CLI backends."
   impl/backends)
+
+(def ^{:stratum 0} create-usage-ledger
+  "A new usage ledger for `create-client`'s `:usage-ledger` option. Every
+   call a client with the ledger completes adds its tokens and cost; read
+   the totals with `usage-totals`.
+   (create-usage-ledger)"
+  usage-ledger/create-ledger)
+
+(def ^{:stratum 0} record-usage!
+  "Add a call made outside a client (for example a backend preflight run
+   by the CLI) to a usage ledger. `response` is an LLM response map:
+   `:tokens`, `:cost-usd`, `:usage-unavailable?`. Returns `response`.
+   (record-usage! ledger response)"
+  usage-ledger/record!)
+
+(defn ^{:stratum 0} usage-totals
+  "The totals in a usage ledger: `:calls`, `:tokens`, `:cost-usd`, plus
+   `:tokens-unavailable?` / `:cost-unavailable?` when part of either is
+   unknown."
+  [ledger]
+  @ledger)
 
 (def ^{:stratum 0} call-with-cancel-signal
   "Call f with `cancelled?` (a zero-argument function) as the cancel check
