@@ -4,6 +4,7 @@
 (ns ai.miniforge.file-durability.local-store-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.file-durability.boundary.local-store :as store]
+            [ai.miniforge.file-durability.boundary.protected-directory :as directory]
             [ai.miniforge.file-durability.boundary.root-identity :as identity]
             [ai.miniforge.file-durability.local-store-fixtures :as fixture]
             [ai.miniforge.file-durability.publication-support :as support]
@@ -11,6 +12,12 @@
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} replace-after-protection! [retained existing! root]
+  (let [protected (existing! root)]
+    (fixture/replace! retained protected)
+    (fs/set-posix-file-permissions root fixture/unsafe-permissions)
+    protected))
 
 (defn- ^{:stratum 0} verify-profile-refusal! [parent]
   (let [root (fixture/prepared! parent)
@@ -43,16 +50,28 @@
 
 (defn- ^{:stratum 0} verify-native! [parent]
   (let [root (fixture/prepared! parent)
+        native (when (= :macos-apfs-internal fixture/profile) (fixture/native-macos-observation root))
         observed (fixture/observe! :macos-apfs-internal root)]
-    (if (= :macos-apfs-internal fixture/profile)
+    (if native
       (do
         (is (= :macos-apfs-internal (:storage/backend observed)))
         (is (= (identity/read-identity root)
                (select-keys observed [:storage/device-number :storage/inode])))
         (is (= (fs/path root) (:storage/root observed))))
-      (is (= :unavailable (:anomaly/type observed))))))
+      (do
+        (is (= :unavailable (:anomaly/type observed)))
+        (is (empty? (fs/list-dir root)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} verify-protection-order! [parent]
+  (let [root (fixture/prepared! parent)
+        retained (fs/path parent fixture/retained-name)
+        existing! (partial replace-after-protection! retained directory/existing!)]
+    (with-redefs [directory/existing! existing!
+                  store/observers (fixture/observers fixture/evidence)]
+      (is (anomaly/anomaly? (fixture/observe! fixture/profile root))))
+    (is (fs/exists? retained))))
 
 (deftest ^{:stratum 1 :integration true} test-unsupported-and-foreign-os-profiles-refuse-before-observation
   (support/with-root verify-profile-refusal!))
@@ -66,7 +85,12 @@
 (deftest ^{:stratum 1 :integration true} test-symbolic-root-alias-refuses-before-native-observation
   (support/with-root verify-alias!))
 
-(deftest ^{:stratum 1 :integration true} test-actual-macos-observation-retains-root-device-and-inode
+(deftest ^{:stratum 1 :integration true} test-native-macos-observation-agrees-with-backend-detection-or-refusal
   (support/with-root verify-native!))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2 :integration true} test-replacement-after-protection-cannot-inherit-the-original-inode-admission
+  (support/with-root verify-protection-order!))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.local-store-integration-test))

@@ -4,6 +4,7 @@
 (ns ai.miniforge.file-durability.local-store-fixtures
   (:require [ai.miniforge.file-durability.boundary :as boundary]
             [ai.miniforge.file-durability.boundary.local-store :as store]
+            [ai.miniforge.file-durability.boundary.mac-store :as mac]
             [ai.miniforge.file-durability.interface :as durability]
             [babashka.fs :as fs]))
 
@@ -21,11 +22,17 @@
   "A symbolic alias cannot nominate the canonical root."
   "root-alias")
 
+(def ^{:stratum 0} unsafe-permissions
+  "The substituted fixture must not inherit admission from the previously protected inode."
+  "rwxrwxrwx")
+
 (def ^{:stratum 0} profile
   "The observer registry admits a profile only on its native operating system."
   (if (= "Mac OS X" (System/getProperty "os.name")) :macos-apfs-internal :linux-block-posix))
 
 (defn ^{:stratum 0} refuse-io! [& _] (throw (AssertionError.)))
+
+(defn ^{:stratum 0} native-macos-observation [root] (mac/observe (fs/path root)))
 
 (defn ^{:stratum 0} observe! [selected root]
   (boundary/call-with-exception-handling :observe-local-store root

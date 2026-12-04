@@ -19,8 +19,8 @@ This decomposition keeps the qualification race fix and regression within its PR
 
 ## Changes in detail
 
-Observe only canonical protected POSIX directories. Compare native identity
-before and after backend observation. Unknown profiles and the wrong OS refuse
+Observe only canonical protected POSIX directories. Capture identity before protection checks;
+confirm it before and after backend observation. Unknown profiles and the wrong OS refuse
 without invoking a native observer. No new component interface is exposed.
 
 ## Testing plan
@@ -29,9 +29,13 @@ Exercise profile refusal, canonical-path admission, identity replacement during
 observation, and actual macOS APFS observation in the four-runtime native packet.
 Check strict lint, inferred strata, Poly and exact namespace examples serially.
 
-Validation: the native packet passed 75 tests/327 assertions in both JVM products,
-source Babashka, and a fresh isolated package. The new suite passed 5 tests/10 assertions in each context.
-Omitting identity confirmation caused one assertion failure and zero errors per context.
+Validation: the native packet passed 76 tests/329 assertions in both JVM products,
+source Babashka, and a fresh isolated package. The new suite passed 6 tests/12 assertions in each context.
+Late identity capture, unconditional refusal, and omitted identity confirmation caused one, three, and one assertion
+failures respectively.
+Every control had zero errors in each runtime.
+The local harness requires a positive qualified-APFS observation in every runtime.
+Generic hosted tests instead require agreement with the native detector, including correct refusal on unsupported storage.
 Four exact namespace examples passed in each context. Strict lint reported zero errors/warnings; inferred strata and
 Poly passed.
 
