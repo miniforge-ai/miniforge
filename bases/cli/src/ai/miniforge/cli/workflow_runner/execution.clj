@@ -79,7 +79,9 @@
   (let [completed? (atom false)]
     (try+
       (if-let [sandbox-error (:sandbox-error context)]
-        (let [result (sandbox-failure-result sandbox-error)]
+        ;; Workflow selection may already have called the LLM.
+        (let [result (cond-> (sandbox-failure-result sandbox-error)
+                       usage-ledger (assoc :execution/llm-usage (llm/usage-totals usage-ledger)))]
           (lifecycle/publish-completion-event event-stream workflow-id result)
           (reset! completed? true)
           (display/print-result result opts)

@@ -100,8 +100,10 @@
    backend's stream parser reads usage from (Codex's `turn.completed`,
    Claude's JSON `result`). Output with no usage is
    `:usage-unavailable? true`: the probe ran, its consumption is unknown.
-   No output at all reports nothing."
-  [backend-config out]
+   So is a probe that `timed-out?`, whose output may be blank although
+   the model was working. A probe that finished with no output at all
+   reports nothing."
+  [backend-config out timed-out?]
   (let [parse (:stream-parser backend-config)
         parsed (when parse (keep parse (str/split-lines (or out ""))))
         usage (last (keep :usage parsed))
@@ -109,7 +111,8 @@
     (cond-> {}
       usage (assoc :tokens (+ (get usage :input-tokens 0) (get usage :output-tokens 0)))
       (number? cost) (assoc :cost-usd cost)
-      (and (nil? usage) (not (str/blank? out))) (assoc :usage-unavailable? true))))
+      (and (nil? usage) (or timed-out? (not (str/blank? out))))
+      (assoc :usage-unavailable? true))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

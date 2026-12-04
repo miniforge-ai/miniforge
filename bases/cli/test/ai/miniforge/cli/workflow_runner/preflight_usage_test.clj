@@ -46,19 +46,23 @@
   (testing "Codex: the turn.completed usage"
     (is (= {:tokens 13689}
            (support/preflight-usage (get llm/backends :codex)
-                                    (str/join "\n" (codex-lines probe-usage))))))
+                                    (str/join "\n" (codex-lines probe-usage)) false))))
   (testing "Claude: the JSON result's usage and cost"
     (is (= {:tokens 120 :cost-usd 0.004}
            (support/preflight-usage
             (get llm/backends :claude)
             (json/generate-string {:type "result" :result "{\"ok\":true}"
                                    :usage {:input_tokens 100 :output_tokens 20}
-                                   :total_cost_usd 0.004})))))
+                                   :total_cost_usd 0.004})
+            false))))
   (testing "output with no usage: the probe ran, its usage is unknown"
     (is (= {:usage-unavailable? true}
-           (support/preflight-usage (get llm/backends :codex) "{\"ok\":true}"))))
-  (testing "no output: nothing to count"
-    (is (= {} (support/preflight-usage (get llm/backends :codex) "")))))
+           (support/preflight-usage (get llm/backends :codex) "{\"ok\":true}" false))))
+  (testing "a timed-out probe: unknown even with blank output"
+    (is (= {:usage-unavailable? true}
+           (support/preflight-usage (get llm/backends :codex) "" true))))
+  (testing "a probe that finished with no output: nothing to count"
+    (is (= {} (support/preflight-usage (get llm/backends :codex) "" false)))))
 
 (deftest ^{:stratum 1} the-generic-preflight-records-into-the-run-ledger-test
   (let [ledger (llm/create-usage-ledger)

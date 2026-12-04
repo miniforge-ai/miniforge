@@ -103,7 +103,7 @@
         content (support/decoded-preflight-content backend-config out)
         ;; The probe is a real model call; the run's ledger counts it.
         _ (llm/record-usage! (llm/client-usage-ledger llm-client)
-                             (support/preflight-usage backend-config out))]
+                             (support/preflight-usage backend-config out (some? timeout-ms)))]
     (cond
       timeout-ms
       (support/failure-response :anomalies/unavailable
@@ -148,7 +148,8 @@
                                                                    :env (llm/agent-env))
         ;; The probe is a real model call; the run's ledger counts it.
         _ (llm/record-usage! (llm/client-usage-ledger llm-client)
-                             (support/preflight-usage (get llm/backends :claude) out))
+                             (support/preflight-usage (get llm/backends :claude) out
+                                                      (some? timeout-ms)))
         trimmed (some-> out str/trim)
         content (support/normalized-preflight-content trimmed)]
     (cond

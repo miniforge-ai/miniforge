@@ -37,14 +37,16 @@ never counted.
    Other callers are unchanged.
 3. `execution/execute-with-events` puts the ledger's totals on the result
    as `:execution/llm-usage`: `:calls`, `:tokens`, `:cost-usd`, and the
-   `-unavailable?` marks.
+   `-unavailable?` marks. A sandbox-setup failure gets them too, because
+   workflow selection may already have called the LLM.
 4. The backend preflight is a real model call (about 13k tokens on Codex)
    made by running the backend CLI directly. Each probe attempt records
    its usage into the run client's ledger.
    - `preflight-support/preflight-usage` reads it with the backend's own
      stream parser: Codex's `turn.completed` line, or Claude's JSON
      `result` with its cost.
-   - Output with no usage is marked unknown.
+   - Output with no usage is marked unknown. So is a timed-out attempt,
+     whose output may be blank although the model was working.
    - `llm/client-usage-ledger` returns the client's ledger.
 5. `display-summary-lines/run-metrics`: when the result has
    `:execution/llm-usage`, the tokens, cost and their marks come from it,
@@ -61,11 +63,13 @@ Phase metrics are unchanged: they still hold each agent's own calls.
    the ledger's tokens and cost, with the run's duration. Without it the
    run's metrics are reported as they are.
 3. `preflight_usage_test.clj`: Codex and Claude preflight output, output
-   with no usage, and no output. A Codex probe records 1 call and its
-   tokens into the client's ledger.
+   with no usage, a timed-out probe, and a finished probe with no output.
+   A Codex probe records 1 call and its tokens into the client's ledger.
+   `execution_test.clj` also covers the sandbox-failure result.
 4. Mutation check: dropping the totals from the result, or ignoring them
    in the summary, fails 2 assertions. Dropping the probe's recording
-   fails the ledger test.
+   fails the ledger test. Dropping the sandbox-failure totals or the
+   timeout mark fails its test.
 5. Under the shared JVM lock, 0 failures for:
    - `execution-test`, `display-cost-test`, `display-test` and
      `cancelled-result-test`: 40 tests, 84 assertions.

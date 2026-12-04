@@ -131,6 +131,14 @@
           {:keys [result]} (execute-recording-closes {:usage-ledger ledger})]
       (is (= {:calls 2 :tokens 622733 :cost-usd 0.0 :cost-unavailable? true}
              (:execution/llm-usage result)))))
+  (testing "a sandbox failure still reports what workflow selection spent"
+    (let [ledger (llm/create-usage-ledger)
+          _ (llm/record-usage! ledger {:tokens 900})
+          {:keys [result]} (execute-recording-closes
+                            {:usage-ledger ledger
+                             :context {:sandbox-error {:error {:message "no runtime"}}}})]
+      (is (= :failed (:execution/status result)))
+      (is (= 900 (get-in result [:execution/llm-usage :tokens])))))
   (testing "without a ledger the result has no :execution/llm-usage"
     (is (not (contains? (:result (execute-recording-closes {})) :execution/llm-usage)))))
 
