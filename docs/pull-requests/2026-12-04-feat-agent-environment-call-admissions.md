@@ -19,7 +19,7 @@ API surface class 1: in-process EDN.
 
 Application (the lifecycle's leased calls and cancel), with the pure entry changes they apply.
 
-Base branch: `main`, once PR #2607 merges; until then this branch also carries #2607's commits.
+Base branch: `main`. Depends on nothing open; PR #2607, which it builds on, is merged.
 
 ## Motivation
 
@@ -126,7 +126,7 @@ Nothing deploys. The component is opt-in.
 
 ## Related Issues/PRs
 
-Issue #2506; parent tracker issue #2439. Stacked on PR #2607.
+Issue #2506; parent tracker issue #2439. Builds on PR #2607 (merged).
 
 ## Checklist
 
