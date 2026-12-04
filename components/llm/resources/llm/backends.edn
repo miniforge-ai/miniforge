@@ -75,6 +75,10 @@
          ;; Prompt delivery: stdin. Codex supports `-` as the prompt
          ;; placeholder; this keeps large synthesis prompts off argv.
          :prompt-via :stdin
+         ;; `codex exec --json` writes JSONL events on the buffered path
+         ;; too, so a buffered call's output is read with the stream
+         ;; parser, not as plain text (cli-output/parse-jsonl-output).
+         :buffered-output :jsonl
          :probe-endpoint "https://api.openai.com/"
          :probe-endpoint-routes [{:base-url-env "OPENAI_BASE_URL"}]}
 
