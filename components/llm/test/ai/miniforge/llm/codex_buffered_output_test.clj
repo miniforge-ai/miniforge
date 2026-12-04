@@ -45,6 +45,11 @@
                                     :exec-fn (fn [& _] {:out out :err "" :exit exit})})
                 {:prompt "Reply with exactly OK"}))
 
+(defn ^{:stratum 0} event-lines
+  "JSONL output for `events`."
+  [events]
+  (str/join "\n" (map json/generate-string events)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} buffered-output-is-read-as-events-test
@@ -81,3 +86,50 @@
     (let [resp (buffered-codex-response "{\"type\":\"turn.started\"}" 0)]
       (is (false? (:success resp)))
       (is (= "{\"type\":\"turn.started\"}" (get-in resp [:error :stdout]))))))
+
+(deftest ^{:stratum 1} buffered-turn-metadata-is-kept-test
+  (testing "the stop reason and turn count survive, so a truncated turn reads as truncated"
+    (let [resp (buffered-codex-response
+                (event-lines [{:type "item.completed"
+                               :item {:id "item_0" :type "agent_message" :text "Partial."}}
+                              {:type "turn.completed" :finish_reason "length"
+                               :usage {:input_tokens 10 :output_tokens 2}}])
+                0)]
+      (is (= "max_tokens" (:stop-reason resp)))
+      (is (= 1 (:num-turns resp)))
+      (is (not (contains? resp :usage-unavailable?)) "both counts reported"))))
+
+(deftest ^{:stratum 1} an-error-notification-stays-out-of-the-answer-test
+  (testing "a top-level error followed by an answer leaves the answer intact"
+    (let [resp (buffered-codex-response
+                (event-lines [{:type "error" :message "stream disconnected; retrying"}
+                              {:type "item.completed"
+                               :item {:id "item_0" :type "agent_message" :text "{:ok true}"}}
+                              {:type "turn.completed"
+                               :usage {:input_tokens 10 :output_tokens 2}}])
+                0)]
+      (is (:success resp))
+      (is (= "{:ok true}" (:content resp)))))
+  (testing "an error with no answer is an error, even on exit 0"
+    (let [resp (buffered-codex-response
+                (event-lines [{:type "turn.failed" :error {:message "quota exceeded"}}]) 0)]
+      (is (false? (:success resp)))
+      (is (str/includes? (get-in resp [:error :message]) "quota exceeded")))))
+
+(deftest ^{:stratum 1} missing-usage-counts-do-not-throw-test
+  (testing "a nil count is dropped; usage without both counts is marked incomplete"
+    (let [resp (buffered-codex-response
+                (event-lines [{:type "item.completed"
+                               :item {:id "item_0" :type "agent_message" :text "OK"}}
+                              {:type "turn.completed"
+                               :usage {:input_tokens nil :output_tokens 5}}])
+                0)]
+      (is (:success resp))
+      (is (= 5 (:tokens resp)))
+      (is (true? (:usage-unavailable? resp)))))
+  (testing "no turn.completed at all: the usage is unknown"
+    (let [resp (buffered-codex-response
+                (event-lines [{:type "item.completed"
+                               :item {:id "item_0" :type "agent_message" :text "OK"}}])
+                0)]
+      (is (true? (:usage-unavailable? resp))))))

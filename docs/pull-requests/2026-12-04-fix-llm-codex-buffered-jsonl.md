@@ -37,11 +37,19 @@ Codex they received the event stream instead of the model's answer.
    This is data on the backend, so the code does not branch on the
    backend's name.
 2. `cli-output/parse-jsonl-output` handles each outcome:
-   - The answer is the text of the content deltas, excluding tool,
-     tool-result and heartbeat events.
-   - The usage is what the events report; `:tools-called` lists the
-     native tool items.
-   - A non-zero exit is an error carrying its text.
+   - The answer is the text of the agent's content deltas, excluding tool,
+     tool-result, heartbeat and error events. The Codex parser now marks
+     `turn.failed` and top-level `error` events `:error? true`. An error
+     notification followed by an answer leaves the answer intact.
+   - The usage keeps only numeric counts, so a `nil` count cannot throw.
+     Usage without both input and output counts, or none at all, is
+     marked `:usage-unavailable? true`.
+   - The last `:stop-reason` and the turn count are kept, so a truncated
+     turn still reads as truncated to the implementer.
+   - `:tools-called` lists the native tool items.
+   - A non-zero exit is an error carrying the error text, else the answer
+     text, else the raw output. Error text with no answer is an error on
+     exit 0 too.
    - No answer is the empty-output error, keeping the raw output.
    - An error keeps the usage its events reported.
 3. `completion/complete-impl` uses it for a backend with
@@ -54,8 +62,13 @@ Codex they received the event stream instead of the model's answer.
    - A tool item becomes a tool call, not answer text.
    - A failed turn is an error with its message.
    - Output with no answer is the empty-output error.
-2. Mutation check: routing Codex back to `parse-cli-output` fails 7
-   assertions.
+   - The stop reason and turn count are kept.
+   - An error notification stays out of the answer; an error with no
+     answer is an error.
+   - A `nil` count does not throw, and partial or missing usage is marked.
+2. Mutation checks: routing Codex back to `parse-cli-output` fails 7
+   assertions. Folding error text into the answer, keeping non-numeric
+   counts, or dropping the stop reason each fails its test.
 3. All llm test namespaces under the shared JVM lock: 0 failures.
    `llm/mock-client` uses the Claude backend, so other components' mocks
    are unaffected.

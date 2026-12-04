@@ -218,7 +218,8 @@
      command_execution, file_change, mcp_tool_call, collab_tool_call and
      web_search
    - turn.completed: carries usage data (and finish_reason, when present)
-   - turn.failed / error: failure events
+   - turn.failed / error: failure events, marked `:error? true` so a
+     buffered reader can keep their text apart from the answer
 
    A native tool item parses to one tool-use signal on its item.completed
    event only. The exec event processor emits item.completed once per
@@ -348,13 +349,14 @@
           ;; carry :invocation-ended?.
           "turn.failed"
           {:delta (codex-error-delta (get-in data [:error :message])) :done? true
+           :error? true
            :invocation-ended? true}
 
           ;; A top-level error notification. The exec processor keeps
           ;; running after it (it can still reconcile items and emit
           ;; turn.failed), so it does not end the invocation.
           "error"
-          {:delta (codex-error-delta (:message data)) :done? true}
+          {:delta (codex-error-delta (:message data)) :done? true :error? true}
 
           ;; Each `codex exec` starts a thread and numbers its items
           ;; item_0, item_1, ... afresh, so an item id is unique only
@@ -602,25 +604,45 @@
   "Read the buffered output of a backend that writes JSONL events even
    when not streaming (`:buffered-output :jsonl`, Codex's `exec --json`).
    Each line goes through the backend's `stream-parser`, as on the
-   streaming path: the answer is the text of its content deltas, the
-   usage what the events report, and the tools its native tool items.
-   Read as plain text instead, the answer was the raw event stream and
-   the reported usage was lost."
+   streaming path. Read as plain text instead, the answer was the raw
+   event stream and the reported usage was lost.
+
+   - The answer is the text of the agent's content deltas. Error events
+     (`:error? true`) are kept apart: a top-level error notification
+     followed by an answer does not corrupt the answer, and the error
+     text is the message when there is no answer or the call failed.
+   - The usage keeps only numeric counts. Usage without both input and
+     output counts, or none at all, is `:usage-unavailable? true`.
+   - The last reported `:stop-reason` and the turn count (absolute
+     `:num-turns`, else one per `:increment-turns`) are kept, so a
+     truncated turn still reads as truncated.
+   - Native tool items are `:tools-called`."
   [stream-parser output exit-code stderr]
   (let [parsed (->> (str/split-lines (or output ""))
                     (keep stream-parser)
                     (remove anomaly/anomaly?))
-        text (->> parsed
-                  (remove #(or (:tool-use %) (:tool-result %) (:heartbeat %)))
-                  (keep :delta)
-                  (apply str)
-                  str/trim)
-        usage (reduce merge nil (keep :usage parsed))
+        delta-text (fn [events] (->> events (keep :delta) (apply str) str/trim))
+        text (delta-text (remove #(or (:tool-use %) (:tool-result %) (:heartbeat %) (:error? %))
+                                 parsed))
+        error-text (delta-text (filter :error? parsed))
+        usage (some->> (keep :usage parsed)
+                       seq
+                       (reduce merge)
+                       (into {} (filter (comp number? val)))
+                       not-empty)
+        complete-usage? (and (number? (:input-tokens usage)) (number? (:output-tokens usage)))
         cost (last (keep :cost-usd parsed))
+        stop-reason (last (keep :stop-reason parsed))
+        turn-count (count (filter :increment-turns parsed))
+        num-turns (or (last (keep :num-turns parsed)) (when (pos? turn-count) turn-count))
         tools (vec (keep :tool-name parsed))
         response (cond
                    (not (zero? exit-code))
-                   (error-response (if (str/blank? text) output text) exit-code stderr)
+                   (error-response (first (remove str/blank? [error-text text output]))
+                                   exit-code stderr)
+
+                   (and (str/blank? text) (not (str/blank? error-text)))
+                   (error-response error-text exit-code stderr)
 
                    (str/blank? text)
                    (responses/llm-error :anomalies.agent/llm-error "empty_success_output"
@@ -633,7 +655,11 @@
       (and usage (not (:success response)))
       (assoc :usage usage
              :tokens (+ (get usage :input-tokens 0) (get usage :output-tokens 0)))
+      (and (not complete-usage?) (not (str/blank? output)))
+      (assoc :usage-unavailable? true)
       (number? cost) (assoc :cost-usd cost)
+      stop-reason (assoc :stop-reason stop-reason)
+      num-turns (assoc :num-turns num-turns)
       (seq tools) (assoc :tools-called tools)
       (seq stderr) (assoc :stderr stderr))))
 
