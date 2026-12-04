@@ -34,10 +34,14 @@ keeps a copy instead.
 ## Testing plan
 
 `write-cursor-mcp-config-preserves-unparseable-test` covers four cases:
-an unparseable file is backed up, a second bad file does not replace
-the first backup, a blank file gets no backup, and a valid file is
-merged with no backup. The test errors against the previous code. The
-namespace runs 35 tests and 185 assertions with no failures.
+
+1. An unparseable file is backed up.
+2. A second bad file does not replace the first backup.
+3. A blank file gets no backup.
+4. A valid file is merged with no backup.
+
+The test errors against the previous code. The namespace runs 35 tests
+and 185 assertions with no failures.
 
 ## Deployment plan
 
