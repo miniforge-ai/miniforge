@@ -43,6 +43,19 @@
     [(messages/t :workflow-runner/compact-failed-tasks
                  {:task-ids (str/join ", " task-ids)})]))
 
+(defn ^{:stratum 0} run-metrics
+  "The metrics the summary reports for `result`. A run that counted every
+   LLM call in a usage ledger (`:execution/llm-usage`) reports its tokens
+   and cost from the ledger, helper calls included; the phase metrics
+   hold only the agent roles' own calls."
+  [result]
+  (let [metrics (:execution/metrics result)
+        usage (:execution/llm-usage result)
+        usage-keys [:tokens :cost-usd :tokens-unavailable? :cost-unavailable?]]
+    (if usage
+      (merge (apply dissoc metrics usage-keys) (select-keys usage usage-keys))
+      metrics)))
+
 (defn ^{:stratum 0} metrics-lines
   "The metrics line. When some spend had no known price
    (`:cost-unavailable?`), the cost reads as unavailable, or as a lower

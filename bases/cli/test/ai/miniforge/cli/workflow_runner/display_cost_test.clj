@@ -55,3 +55,18 @@
   (testing "a fully priced run keeps the measured cost"
     (is (str/includes? (metrics-line {:tokens 3000 :cost-usd 0.0123 :duration-ms 1000})
                        "Cost: $0.0123"))))
+
+(deftest ^{:stratum 1} the-run-usage-ledger-supplies-tokens-and-cost-test
+  (testing "every LLM call of the run, helper calls included, not only the agents'"
+    (let [result {:execution/status :failed
+                  :execution/metrics {:tokens 397432 :cost-usd 0.0 :duration-ms 432000
+                                      :cost-unavailable? true}
+                  :execution/llm-usage {:calls 13 :tokens 985438 :cost-usd 0.0
+                                        :cost-unavailable? true}}
+          line (metrics-line (lines/run-metrics result))]
+      (is (str/includes? line "Tokens: 985438"))
+      (is (str/includes? line "Cost: unavailable"))
+      (is (str/includes? line "7.2m") "duration still comes from the run's metrics")))
+  (testing "without a ledger the run's metrics are reported as they are"
+    (let [metrics {:tokens 3000 :cost-usd 0.0123 :duration-ms 1000}]
+      (is (= metrics (lines/run-metrics {:execution/metrics metrics}))))))
