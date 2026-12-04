@@ -37,28 +37,28 @@ restore lost track of what had been accepted.
    anomaly, and the receipt names it as its reason. That follows the controller's rule that a
    call never returns a result the ledger does not show.
 2. `support/accepted!`: appends under the lease by compare-and-set. The check that the entry
-   still admits a persist under that lease runs inside the compare-and-set, so a rival's
-   release, releasing or cleanup-uncertain state, or a new generation leaves the entry unchanged
-   and refuses the persist with that state's reason. With nothing accepted, it writes nothing.
+   still admits a persist under that lease runs inside the compare-and-set.
+   A rival's release, releasing or cleanup-uncertain state, or a new generation leaves the entry unchanged.
+   It refuses the persist with that state's reason. With nothing accepted, it writes nothing.
 3. References are kept per principal, under the principal-id of the request that acquired the
    entry (`lease/artifacts-path`). `lease/reserve` keeps them across generations, so a principal
-   that re-acquires the task still lists its own, and another principal of the same tenant that
-   takes the released key lists none of them.
+   that re-acquires the task still lists its own.
+   Another principal of the same tenant that takes the released key lists none of them.
 4. `:environment/artifacts`, a new operation:
    1. Admitted where persist is (provisioned, cancelled), and after expiry, as an audit call.
    2. Principal-checked like every leased call. No live grant is needed: it is a read, like
       readiness.
    3. The entry it returns references from is read after `leased`'s checks, so it is checked
-      again against the lease, state and principal. A key released and taken by another
-      principal between the two reads refuses the call as `stale-lease`.
+      again against the lease, state and principal.
+      A key released and taken by another principal between the two reads refuses the call as `stale-lease`.
    4. Receipted under the new operation name in the receipt schema.
 5. `interface/artifacts`, and `persist-artifacts!`'s docstring states the recording.
 
 ## Design Notes
 
-The easy option was to keep references only in the receipts. It is rejected because receipts go
-to a sink the controller does not read back, and export and restore carry the ledger, not the
-receipt log.
+The easy option was to keep references only in the receipts.
+It is rejected because receipts go to a sink the controller does not read back.
+Export and restore carry the ledger, not the receipt log.
 
 References are a list per principal in the order stored, not a map by path. A path persisted
 twice is two accepted artifacts.
@@ -68,16 +68,16 @@ twice is two accepted artifacts.
 Copilot's first review raised two findings. Both reproduced: the new tests fail against the first
 version.
 
-1. `artifacts` returned references from a second ledger read that nothing checked. A rival could
-   release the key and another principal take it between the call's checks and that read, so
-   the old lease read the new holder's references. Fixed: the second read is checked again.
+1. `artifacts` returned references from a second ledger read that nothing checked.
+   A rival could release the key and another principal take it between the call's checks and that read.
+   The old lease then read the new holder's references. Fixed: the second read is checked again.
 2. The compare-and-set that records references skips a stale lease and a released entry, but it
-   wrote to a releasing or cleanup-uncertain entry and only then refused the persist. Fixed: the
-   admission check runs inside the compare-and-set.
+   wrote to a releasing or cleanup-uncertain entry. It only then refused the persist.
+   Fixed: the admission check runs inside the compare-and-set.
 
-Checking the first finding showed a third, also fixed: references were one list per key, so
-another principal of the same tenant that took a released key read the earlier principal's
-references. They are now kept per principal.
+Checking the first finding showed a third, also fixed: references were one list per key.
+Another principal of the same tenant that took a released key read the earlier principal's references.
+They are now kept per principal.
 
 ## Not in This PR
 
@@ -98,13 +98,12 @@ references. They are now kept per principal.
       the applied step with that reason, and no reference is recorded.
    5. A persist whose entry a rival moved before the record to released, releasing or
       cleanup-uncertain returns that state's refusal and records nothing.
-   6. An `artifacts` read whose key a rival released and another principal took between the
-      call's checks and its read returns `stale-lease`; with the ledger down for that read, it
-      returns `ledger-unavailable`.
+   6. A rival releases an `artifacts` read's key, then another principal takes it between the call's checks and its read.
+      The read returns `stale-lease`. With the ledger down for that read, it returns `ledger-unavailable`.
    7. Another principal that takes a released key reads only its own references; the first
       principal, taking the key back, reads its own again.
-   8. References persisted under generation 1 are returned under generation 2 after a release and
-      re-acquire, and again by a fresh controller over a store restored from an export.
+   8. References persisted under generation 1 are returned under generation 2 after a release and re-acquire.
+      A fresh controller over a store restored from an export returns them again.
 2. Mutation check: with each of the 13 new checks removed in turn, at least one test fails.
 3. The agent-environment suite passes: 137 tests with 530 assertions. clj-kondo, stratum-lint,
    `bb lint:malli-types:check` and `bb test:graalvm` are clean.

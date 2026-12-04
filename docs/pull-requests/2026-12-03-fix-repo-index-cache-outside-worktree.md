@@ -86,7 +86,7 @@ the main miniforge checkout holds 117 files (36 MB) there.
 
 ## Related Issues/PRs
 
-1. Refs #2378 (defect 3 of the 2026-12-04 rerun).
+Refs #2378 (defect 3 of the 2026-12-04 rerun).
 
 ## Checklist
 

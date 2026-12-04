@@ -79,9 +79,8 @@ claude-sonnet-4 at 200,000.
 ## Testing Plan
 
 1. `bb scripts/refresh-cost-table-test.bb`: 17 tests, 33 assertions,
-   0 failures. New tests cover curated keys kept, float noise, sub-cent
-   prices, a write that reads back to the same data, tier caps, and a
-   change summary that matches the written entry.
+   0 failures. New tests cover curated keys kept, float noise, sub-cent prices, and writes that read back to the same data.
+   They also cover tier caps and a change summary that matches the written entry.
 2. Mutation checks: writing the fresh prices without merging fails the
    curated-keys test. Removing the rounding fails the float-noise test.
    Dropping the tier cap fails the tier test. Reporting only the fresh
@@ -105,7 +104,7 @@ token step only runs when the table changed.
 
 ## Related Issues/PRs
 
-1. Refs #2352.
+Refs #2352.
 
 ## Checklist
 

@@ -19,8 +19,8 @@ its tests, and every write under the repository go with it.
 The post-merge review of #2586 found that a shared-cache hit reuses
 working-tree line counts. `scanner/count-lines` reads each file from the
 checkout, and the index stores the counts in `:files` and `:total-lines`.
-A worktree with uncommitted edits at the same HEAD filled the cache for a
-clean sibling, which then showed the wrong counts in its repo map.
+A worktree with uncommitted edits at the same HEAD filled the cache for a clean sibling.
+The sibling then showed the wrong counts in its repo map.
 
 On a hit, #2586 already rebound `:repo-root`. Rebinding the line counts
 as well would leave nothing from the cache that the fresh scan lacks. So
@@ -50,7 +50,7 @@ None. Caches already written are no longer read and can be deleted:
 
 ## Related Issues/PRs
 
-1. Follows #2586 (post-merge review). Refs #2378.
+Follows #2586 (post-merge review). Refs #2378.
 
 ## Checklist
 
