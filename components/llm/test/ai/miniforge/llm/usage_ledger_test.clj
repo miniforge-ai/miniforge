@@ -70,6 +70,12 @@
   (testing "no usage map, or an empty one, is unreported"
     (is (true? (:usage-unavailable? (responses/llm-success "ok"))))
     (is (true? (:usage-unavailable? (responses/llm-success "ok" {:usage {}})))))
+  (testing "a usage map missing a count is a lower bound, nil counts included"
+    (let [resp (responses/llm-success "ok" {:usage {:output-tokens 5}})]
+      (is (true? (:usage-unavailable? resp)))
+      (is (= 5 (:tokens resp))))
+    (is (true? (:usage-unavailable? (responses/llm-success "ok" {:usage {:input-tokens nil
+                                                                         :output-tokens 5}})))))
   (testing "a reported zero is a measurement"
     (is (not (contains? (responses/llm-success "ok" {:usage {:input-tokens 0 :output-tokens 0}})
                         :usage-unavailable?)))))
