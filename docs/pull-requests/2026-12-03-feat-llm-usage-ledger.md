@@ -43,8 +43,9 @@ any future helper call, without threading usage through each caller.
    `complete-stream*` record their response when it is set. `chat` goes
    through `complete`, so it is covered. A client without a ledger behaves
    as before.
-3. `responses/llm-success` marks a success built without a usage map
-   `:usage-unavailable? true`. Its `:tokens` stays 0 so arithmetic holds,
+3. `responses/llm-success` marks a success built without a usage map, or
+   with an empty one, `:usage-unavailable? true`. An HTTP provider that
+   sends neither count produces the empty map. Its `:tokens` stays 0 so arithmetic holds,
    but the ledger no longer counts that 0 as measured. A reported usage
    of zero carries no mark. This covers the non-streaming CLI path, a
    streamed success with no usage, and HTTP providers that omit usage.
@@ -64,8 +65,8 @@ any future helper call, without threading usage through each caller.
    - A client without a ledger is unchanged.
 2. Mutation check: without recording in `complete*`, the client test
    fails.
-3. All 24 llm test namespaces under the shared JVM lock: 274 tests,
-   1580 assertions, 0 failures.
+3. All 24 llm test namespaces under the shared JVM lock: 275 tests,
+   1583 assertions, 0 failures.
 
 ## Deployment Plan
 
