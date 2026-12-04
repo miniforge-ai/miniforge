@@ -5,7 +5,7 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.file-durability.channel :as channel]
-            [ai.miniforge.file-durability.io :as file-io]
+            [ai.miniforge.file-durability.ancestry :as ancestry]
             [ai.miniforge.file-durability.publication-support :as support]
             [clojure.test :refer [deftest is]])
   (:import [java.io IOException]))
@@ -73,7 +73,7 @@
   (let [{:keys [temporary target]} (support/files root)
         observed (atom nil)
         open! (partial observe-open! channel/open! observed)]
-    (with-redefs [file-io/sync-ancestry! fail-io!
+    (with-redefs [ancestry/absolute-publication! fail-io!
                   channel/open! open!]
       (is (anomaly/anomaly? (durability/publish-bytes! temporary support/candidate-bytes
                                (partial support/move! temporary target)))))

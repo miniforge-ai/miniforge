@@ -1080,7 +1080,7 @@
       (is (seq @output)))))
 
 (deftest ^{:stratum 0} stop-capture-process-waits-after-destroy-test
-  (testing "capture timeout waits again after forcible destroy before returning"
+  (testing "capture timeout waits again after forcible destroy, then reports the timeout, not the killed process's exit"
     (let [destroyed? (atom false)
           wait-calls (atom [])
           process (proxy [Process] []
@@ -1111,9 +1111,10 @@
                         5)]
             (is @destroyed?)
             (is (= [5 7] @wait-calls))
-            (is (= 0 (:exit result)))
+            (is (= -1 (:exit result))
+                "a shell whose child was killed first can exit 0 before its own kill lands")
             (is (= "" (:out result)))
-            (is (= "" (:err result)))))))))
+            (is (= "Process timed out" (:err result)))))))))
 
 (deftest ^{:stratum 0} complete-impl-passes-workdir-to-exec-fn-test
   (testing "non-streaming CLI completion runs in the requested workdir"
@@ -1583,7 +1584,7 @@
                    :stats {:chunks 2 :unique-chunks 2 :files-written 0 :stagnant-cycles 0}}
           client (ai.miniforge.llm.protocols.records.llm-client/create-client
                   {:backend :claude
-                   ;; A priced model, so the cut run's cost can be estimated.
+                   ;; A priced model: even so, partial usage gets no cost estimate.
                    :model "claude-sonnet-4-6"
                    :logger logger
                    :stream-exec-fn (fn [_cmd on-line _opts]
@@ -1599,7 +1600,10 @@
              (:tools-called resp)))
       (is (= 2 (:tool-call-count resp)))
       (is (pos? (:tokens resp)) "tokens consumed before the cut are reported")
-      (is (contains? resp :cost-usd) "cost of the cut run is reported")
+      (is (true? (:usage-unavailable? resp))
+          "no result frame: the per-message tokens are a lower bound")
+      (is (not (contains? resp :cost-usd))
+          "no cost is estimated from partial usage; it would read as the call's cost")
       (let [entry (some #(when (= :agent/streaming-timeout (:log/event %)) %) @entries)]
         (is (= :warn (:log/level entry)))
         (is (= 2 (get-in entry [:data :tool-call-count])))

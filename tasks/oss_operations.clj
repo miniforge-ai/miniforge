@@ -1,0 +1,81 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns oss-operations
+  "Host setup and publication tasks for the scheduled improvement loop."
+  (:require [babashka.cli :as cli]
+            [babashka.fs :as fs]
+            [babashka.process :as process]
+            [cheshire.core :as json]
+            [clojure.string :as str]
+            [malli.core :as m]
+            [ai.miniforge.bb-config.interface :as config]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ToolVersions [:map [:markdownlint-cli :string] [:opencode :string]])
+
+(def ^{:stratum 0} PublicationConfig [:map [:state-branch [:string {:min 1}]]])
+
+(defn ^{:stratum 0} checked [schema value]
+  (if (m/validate schema value) value
+      (throw (ex-info (str :catalog/invalid-input) {:contract schema}))))
+
+(defn ^{:stratum 0} command! [directory & argv]
+  (apply process/shell {:dir directory :out :inherit :err :inherit} argv))
+
+(defn ^{:stratum 0} current-branch [directory]
+  (str/trim (:out (process/shell {:dir directory :out :string} "git" "branch" "--show-current"))))
+
+(defn ^{:stratum 0} staged? [directory]
+  (seq (str/trim (:out (process/shell {:dir directory :out :string} "git" "diff" "--cached" "--name-only")))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} configure-repository! [directory name email]
+  (command! directory "git" "config" "user.name" name)
+  (command! directory "git" "config" "user.email" email)
+  (command! directory "git" "config" "commit.gpgsign" "false"))
+
+(defn ^{:stratum 1} setup-factory! []
+  (let [versions (checked ToolVersions (json/parse-string (slurp ".github/tool-versions.json") true))]
+    (command! "." "npm" "install" "--global" (str "markdownlint-cli@" (:markdownlint-cli versions))
+               (str "opencode-ai@" (:opencode versions)))
+    (process/shell {:out :string :err :inherit
+                    :extra-env {"OPENCODE_PURE" "1" "OPENCODE_DISABLE_PROJECT_CONFIG" "1"}}
+                   "opencode" "models" "--refresh")
+    (command! "." "bb" "setup:hooks")))
+
+(defn ^{:stratum 1} publish! [args]
+  (let [opts (cli/parse-opts args)
+        root (str (fs/absolutize (:state opts)))
+        policy (checked PublicationConfig (config/load "bases/cli/resources/config/cli/catalog.edn"))
+        branch (:state-branch policy)]
+    (checked [:= branch] (current-branch root))
+    (command! "." "python3" "eval/oss-adoption/discovery/catalog.py" root "--action" "project")
+    (command! root "git" "add" "--" "site")
+    (when (staged? root)
+      (command! root "git" "commit" "-m" "Publish implementation outcomes")
+      (command! root "git" "push" "origin" (str "HEAD:" branch)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} configure! [args]
+  (let [opts (cli/parse-opts args)]
+    (configure-repository! (:source opts) "Miniforge improvement factory" "factory@miniforge.ai")
+    (when (:state opts) (configure-repository! (:state opts) "Miniforge catalog" "catalog@miniforge.ai"))
+    (when (:authenticate opts) (command! (:source opts) "gh" "auth" "setup-git"))))

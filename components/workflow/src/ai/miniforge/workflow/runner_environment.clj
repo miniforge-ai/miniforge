@@ -303,6 +303,17 @@
           mismatch)
       environment)))
 
+(defn ^{:stratum 1} require-start! [expected branch environment]
+  (when expected
+    (let [actual (when environment (worktree-head environment))]
+      (when (not= expected actual)
+        (boundary/release! (:executor environment) (:environment-id environment))
+        (response/throw-anomaly! :anomalies.executor/acquisition-failed
+                                 (messages/t :env/pinned-start-mismatch
+                                             {:branch branch :expected expected :actual actual})
+                                 {:workspace/commit-sha expected :workspace/start-sha actual}))))
+  environment)
+
 (defn- ^{:stratum 1} restore-local-workspace-checkpoint!
   "Restore a persisted local workspace branch before acquiring a worktree.
 

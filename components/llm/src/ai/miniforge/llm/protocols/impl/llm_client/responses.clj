@@ -43,7 +43,8 @@
      (cond-> {:success true
               :content content
               :usage usage
-              :tokens (+ (get usage :input-tokens 0) (get usage :output-tokens 0))}
+              ;; `or`, not a get default: Codex keeps a missing count as nil.
+              :tokens (+ (or (:input-tokens usage) 0) (or (:output-tokens usage) 0))}
        (some? exit-code) (assoc :exit-code exit-code)))))
 
 (def ^{:stratum 0} ^:private category->type
