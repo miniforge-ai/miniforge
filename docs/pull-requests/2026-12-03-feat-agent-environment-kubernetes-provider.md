@@ -84,6 +84,17 @@ a live thread and one with no task directory both count as still running, a full
 and the keep-alive alone do not. Sparing every zombie, as before, fails two of its assertions. The
 same cases pass in the pinned busybox image.
 
+Its next review asked for a closer look at two more, both fixed here:
+
+1. A process or thread still listed whose status could not be read was skipped as if gone, so a
+   zombie leader whose live thread's status was unreadable could be spared. Only an entry that is
+   no longer listed is now treated as gone; one still listed counts as running. Two cases in
+   `cancel_script_test` pin it and fail without the change.
+2. A namespace deleted and recreated under its name between the namespace create and the pod
+   create would receive the pod, where nothing removes it. The pod now carries an owner reference
+   to the namespace UID it was made for. On kind, a pod owned by a replaced namespace's old UID
+   was garbage-collected within three seconds, and one owned by the current UID stayed.
+
 ## Changes in Detail
 
 1. `provider`: `KubernetesProvider` implements `EnvironmentProvider`:

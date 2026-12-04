@@ -71,6 +71,14 @@
     (:runtime/class runtime) (assoc :runtimeClassName (:runtime/class runtime))
     (seq (:runtime/node-selector runtime)) (assoc :nodeSelector (:runtime/node-selector runtime))))
 
+(defn ^{:stratum 0} namespace-owner
+  "An owner reference from the pod to the namespace it was made for. If
+   that namespace is gone, or was recreated under its name before the pod
+   was created, no owner has this UID and garbage collection removes the
+   pod, so a late create never leaves a pod in a newcomer's namespace."
+  [namespace-name namespace-uid]
+  {:apiVersion "v1" :kind "Namespace" :name namespace-name :uid namespace-uid})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} scratch-volumes
@@ -120,6 +128,7 @@
   (let [workload (container settings request (mapv mount scratch-volumes))
         volumes (mapv volume scratch-volumes)
         owner (labels target request)
+        owned-by (namespace-owner (:target/namespace target) (:target/uid target))
         base {:restartPolicy "Never"
               :automountServiceAccountToken false
               :enableServiceLinks false
@@ -129,5 +138,8 @@
         spec (merge base (placement runtime))]
     {:apiVersion "v1"
      :kind "Pod"
-     :metadata {:name (pod-name (:target/uid target)) :namespace (:target/namespace target) :labels owner}
+     :metadata {:name (pod-name (:target/uid target))
+                :namespace (:target/namespace target)
+                :labels owner
+                :ownerReferences [owned-by]}
      :spec spec}))
