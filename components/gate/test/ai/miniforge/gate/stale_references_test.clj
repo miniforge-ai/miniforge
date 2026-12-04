@@ -107,6 +107,10 @@
   (testing "given a qualified def name after a comma or a closing delimiter → it is referenced"
     (is (true? (stale/token-referenced? "[identity,p/read-ledger]" "read-ledger")))
     (is (true? (stale/token-referenced? "[(identity)p/read-ledger]" "read-ledger"))))
+  (testing "given an alias with symbol characters past letters → it is referenced"
+    (is (true? (stale/token-referenced? "(p$/read-ledger)" "read-ledger")))
+    (is (true? (stale/token-referenced? "(p'/read-ledger)" "read-ledger")))
+    (is (true? (stale/token-referenced? "(ledger.v2&x/read-ledger)" "read-ledger"))))
   (testing "given a keyword named like the def → it is not"
     (is (false? (stale/token-referenced? "(get r :ledger/read-ledger)" "read-ledger"))))
   (testing "given the def name as a qualifier → it is not"

@@ -103,10 +103,13 @@
   #"\(def(?:n-?|macro|multi)?\s+(?:\^\S+\s+|\^\{[^}]*\}\s+)*([A-Za-z][A-Za-z0-9*+!?_<>=<-]*[A-Za-z0-9*+!?_<>=-])")
 
 (def ^{:stratum 0} alias-qualifier
-  "The `p/` of a qualified symbol such as `(p/read-ledger)`: a qualifier
-   after a reader boundary (whitespace, comma, delimiter, quote, reader
-   macro or comment), so never a keyword's namespace."
-  #"(?:^|(?<=[\s,()\[\]{}\"'`#@^~;]))[A-Za-z*+!?<>=_.-][\w*+!?<>=.-]*/(?=[^\s/)\]}])")
+  "The `p/` of a qualified symbol such as `(p/read-ledger)` or
+   `(p'/read-ledger)`: the characters the reader keeps in a symbol (all but
+   whitespace, comma, `/` and a terminating macro character), not starting
+   with a digit, `:`, `'` or `#`, after a reader boundary (whitespace, comma,
+   delimiter, quote, reader macro or comment), so never a keyword's
+   namespace."
+  #"(?:^|(?<=[\s,()\[\]{}\"'`#@^~;]))[^\s,()\[\]{}\"'`#@^~;\\/:\d][^\s,()\[\]{}\"`@^~;\\/]*/(?=[^\s/)\]}])")
 
 (def ^{:stratum 0} ns-pattern
   "The name bound by a file's (ns ...) form."
