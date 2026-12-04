@@ -249,7 +249,14 @@
           lease (acquired w)]
       (swap! (:hooks w) assoc :read-file (nth-call-answers 2 unseen-read))
       (is (= :not-found (:anomaly/type (env/persist-artifacts! (:c w) (:a w) lease [missing-path file-path]))))
-      (is (= [:environment/persist-artifacts] (in-flight w lease))))))
+      (is (= [:environment/persist-artifacts] (in-flight w lease)))))
+  (testing "given only that persist in flight and a confirmed stop → the cancel applied, the persist ended"
+    (let [w (outage-world)
+          lease (acquired w)]
+      (swap! (:hooks w) assoc :read-file (constantly unseen-read))
+      (env/persist-artifacts! (:c w) (:a w) lease [file-path])
+      (is (= :outcome/applied (:call/outcome (env/cancel! (:c w) (:a w) lease))))
+      (is (= [] (in-flight w lease))))))
 
 (deftest ^{:stratum 2} test-a-call-marked-only-after-the-stop-keeps-the-cancel-uncertain
   (let [w (outage-world)

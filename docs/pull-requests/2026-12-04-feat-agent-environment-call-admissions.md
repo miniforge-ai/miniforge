@@ -57,8 +57,9 @@ this window in a comment.
    read after the stop checks, and the cancel adds the step `:step/admitted-calls-ended`. The step
    is applied when none of those calls is still admitted, and uncertain when one is or the entry
    cannot be read. A retried cancel stops and checks again. A stop whose steps all applied ends
-   the calls already marked end-unseen when the cancel was recorded, so those leave the entry
-   before the check. A call marked only after that may have started after the stop and stays;
+   the calls already marked end-unseen when the cancel was recorded, whatever their operation and
+   even when no exec or copy is in flight, so those leave the entry before the check. A call marked only after that may
+   have started after the stop and stays;
    an unconfirmed stop leaves every one, and the cancel stays uncertain.
 4. A verified release removes every admission from the entry: the environment is gone, so no call
    runs in it.
@@ -96,6 +97,12 @@ A third review raised two more, both reproduced:
    admitted earlier that dispatched and timed out after the stop returned, so the cancel could
    report `applied` while that command ran. Fixed: the cancel snapshots the marked calls when it
    is recorded and clears only those.
+
+A fourth review raised one more, reproduced: a marked persist survives a cancel, so when it was
+the only call in flight the cancel had nothing to drain and skipped clearing marks, leaving that
+admission after a confirmed stop. Fixed: a confirmed stop retires the snapshotted marked calls
+whether or not any call needs the drain check; the drain step is still added only for calls the
+cancel refuses.
 
 ## Design Notes
 
@@ -140,15 +147,15 @@ Cancel and release record none either; admissions are ordered against them.
    7. An exec the provider marks `:call/may-still-run?` returns that failure and stays in flight;
       a cancel whose stop the provider cannot confirm is uncertain and leaves it; a confirmed stop
       is applied and ends it. A persist whose only read is marked, and one whose marked read sits
-      behind an ordinary failure, stay in flight. A call marked only after the stop keeps the
-      cancel uncertain.
+      behind an ordinary failure, stay in flight; with only that persist in flight, a confirmed
+      stop is applied and ends it. A call marked only after the stop keeps the cancel uncertain.
    8. A cancel whose provider stop ends the running exec is applied, and uncertain when the entry
       cannot be read after the stop.
    9. A cancel while a persist runs is applied, and the finished persist leaves no admission.
 2. `artifacts_test`: two tests that refused every ledger write now let the admission through, and
    its clear where needed, so they test what they did before.
-3. Mutation check: with each of the 22 new checks removed in turn, at least one test fails.
-4. The agent-environment suite passes: 148 tests with 570 assertions. clj-kondo and stratum-lint
+3. Mutation check: with each of the 23 new checks removed in turn, at least one test fails.
+4. The agent-environment suite passes: 148 tests with 572 assertions. clj-kondo and stratum-lint
    are clean.
 
 Fake-provider evidence only. Receipts stay `:profile/unqualified`.
