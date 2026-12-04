@@ -43,7 +43,7 @@
   (let [known (get @seen k)]
     (anomaly/let-ok [on-disk (chain-files/listing dir k (get known :chain/revision 0))
                      extended (chain/extended k known on-disk)]
-      (when extended (swap! seen assoc k extended))
+      (when extended (swap! seen update k chain/later extended))
       extended)))
 
 (defn- ^{:stratum 0} row
@@ -73,10 +73,10 @@
   (anomaly/let-ok [current (head seen dir k)]
     (if (not= revision (:chain/revision current))
       (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k})
-      (let [record (chain/next-record k current entry)]
-        (anomaly/let-ok [_ (disk/publish-new! (chain-files/chain-file dir k (:ledger/revision record)) record)]
-          (swap! seen assoc k (chain/head-of record))
-          {:ledger/revision (:ledger/revision record)})))))
+      (anomaly/let-ok [record (chain/next-record k current entry)
+                       _ (disk/publish-new! (chain-files/chain-file dir k (:ledger/revision record)) record)]
+        (swap! seen update k chain/later (chain/head-of record))
+        {:ledger/revision (:ledger/revision record)}))))
 
 (defn- ^{:stratum 1} stored
   [seen dir k]

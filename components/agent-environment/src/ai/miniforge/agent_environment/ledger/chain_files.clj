@@ -81,21 +81,25 @@
                      first-record (when (seq files) (disk/read-document first-file))]
       (let [k (:ledger/key first-record)]
         (cond
-          (nil? first-record) nil
-          (and (vector? k) (= (.getName dir) (disk/key-name k))) k
+          (empty? files) nil
+          (not (vector? k)) (unreadable k :history/broken-chain first-file)
+          (= (.getName dir) (disk/key-name k)) k
           :else (unreadable k :history/misplaced-chain first-file))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} listing
-  "`k`'s chain on disk after revision `after`: `{:chain/last-revision n
-   :chain/records [[revision record] ...]}`, each record read whole or its
-   read's refusal, n 0 for a key with no records. The refusal when the
+  "`k`'s chain on disk as a store that verified it to revision `after`
+   reads it: `{:chain/revisions [n ...] :chain/tip record :chain/records
+   [[revision record] ...]}`. Every revision present, in order; the record
+   at `after` read again, nil when `after` is 0; and each record after it.
+   A record is read whole or is its read's refusal. The refusal when the
    chain's directory cannot be listed or holds a file that is not a record."
   [dir k after]
   (anomaly/let-ok [files (disk/record-files (key-dir dir k))
                    pairs (numbered k files)]
-    {:chain/last-revision (or (first (last pairs)) 0)
+    {:chain/revisions (mapv first pairs)
+     :chain/tip (when (pos? after) (disk/read-document (chain-file dir k after)))
      :chain/records (into [] (comp (filter (partial newer? after)) (map read-pair)) pairs)}))
 
 (defn ^{:stratum 2} chain-keys

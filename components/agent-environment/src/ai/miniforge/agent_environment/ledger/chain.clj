@@ -49,10 +49,14 @@
   "The names `record-name-format` writes, capturing the revision."
   #"([0-9]{12})\.edn")
 
-(defn- ^{:stratum 0} sealed
-  "`record` with its hash, computed over everything else in it."
-  [record]
-  (assoc record :history/hash (printing/plain-content-hash record)))
+;; Plain try: this component has no slingshot dependency (rule 211, exemption 1).
+(defn- ^{:stratum 0} hash-of
+  "The content hash of `x`, or nil where the hash throws for a set or map
+   holding a Date and an Instant for one moment: the catch site for it."
+  [x]
+  (try
+    (printing/plain-content-hash x)
+    (catch IllegalArgumentException _ nil)))
 
 (defn ^{:stratum 0} head-of
   "The chain head `record` makes: its revision, hash and entry."
@@ -60,6 +64,18 @@
   {:chain/revision (:ledger/revision record)
    :chain/hash (:history/hash record)
    :chain/entry (:ledger/entry record)})
+
+(defn ^{:stratum 0} later
+  "Whichever of two verified heads of one chain is further along, so a
+   reader that verified an older head never replaces a newer one."
+  [cached fresh]
+  (if (< (get cached :chain/revision 0) (get fresh :chain/revision 0)) fresh cached))
+
+(defn- ^{:stratum 0} first-gap
+  "The first revision missing from `revisions`, which run 1, 2, 3 and on
+   in an intact chain; nil when none is missing."
+  [revisions]
+  (ffirst (remove (partial apply =) (map vector (iterate inc 1) revisions))))
 
 (defn- ^{:stratum 0} broken
   "The refusal for `k`'s chain at `revision`: the key's ledger is
@@ -80,39 +96,61 @@
   [file-name]
   (some->> (re-matches record-name-pattern file-name) second parse-long))
 
+(defn- ^{:stratum 1} sealed
+  "`record` with its hash, computed over everything else in it."
+  [record]
+  (assoc record :history/hash (hash-of record)))
+
 (defn- ^{:stratum 1} links?
   "True when `record` is `k`'s record at `revision`, follows the record
    hashed `previous`, and its hash matches its content."
   [k previous revision record]
   (and (m/validate ChainRecord record)
        (= [k revision previous] ((juxt :ledger/key :ledger/revision :history/previous) record))
-       (= (:history/hash record) (printing/plain-content-hash (dissoc record :history/hash)))))
+       (= (:history/hash record) (hash-of (dissoc record :history/hash)))))
 
-(defn ^{:stratum 1} next-record
-  "The record that appends `entry` to `k`'s chain after `head`, nil for a
-   chain with no records yet."
-  [k head entry]
-  (sealed {:ledger/key k
-           :ledger/revision (inc (get head :chain/revision 0))
-           :ledger/entry entry
-           :history/previous (:chain/hash head)}))
+(defn- ^{:stratum 1} tip-intact?
+  "True when `tip`, the record at `head`'s revision read again, is still
+   the one `head` was verified from: the same hash, still matching its
+   content."
+  [head tip]
+  (and (map? tip)
+       (= (:chain/hash head) (:history/hash tip))
+       (= (:history/hash tip) (hash-of (dissoc tip :history/hash)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} next-record
+  "The record that appends `entry` to `k`'s chain after `head`, nil for a
+   chain with no records yet; or the refusal when no reader would accept
+   it, as for an entry that is not a map or that the hash cannot
+   canonicalize."
+  [k head entry]
+  (let [revision (inc (get head :chain/revision 0))
+        previous (:chain/hash head)
+        record (sealed {:ledger/key k :ledger/revision revision :ledger/entry entry :history/previous previous})]
+    (if (links? k previous revision record)
+      record
+      (broken k :history/invalid-record revision))))
+
 (defn ^{:stratum 2} extended
-  "`head` extended over `listing`, the records on disk after it: the new
-   head, nil while the chain has no records, or the refusal for the first
-   record that cannot be read, is missing, or does not link. A chain whose
-   last record on disk is older than `head` has lost records it had."
-  [k head {last-revision :chain/last-revision records :chain/records}]
-  (if (< last-revision (get head :chain/revision 0))
-    (broken k :history/missing-record (inc last-revision))
-    (loop [head head
-           [[revision record] & more :as remaining] records]
-      (let [expected (inc (get head :chain/revision 0))]
-        (cond
-          (empty? remaining) head
-          (anomaly/anomaly? record) record
-          (not= expected revision) (broken k :history/missing-record expected)
-          (links? k (:chain/hash head) revision record) (recur (head-of record) more)
-          :else (broken k :history/broken-chain revision))))))
+  "`head` extended over `listing`, the chain as found on disk: the new
+   head, nil while the chain has no records, or the refusal. Every
+   revision from 1 to the last must be present, the last must not be older
+   than `head`, the record at `head`'s revision must still be the one it
+   was verified from, and each record after it must link."
+  [k head {revisions :chain/revisions tip :chain/tip records :chain/records}]
+  (let [gap (first-gap revisions)
+        last-revision (or (peek revisions) 0)]
+    (cond
+      gap (broken k :history/missing-record gap)
+      (< last-revision (get head :chain/revision 0)) (broken k :history/missing-record (inc last-revision))
+      (anomaly/anomaly? tip) tip
+      (and head (not (tip-intact? head tip))) (broken k :history/broken-chain (:chain/revision head))
+      :else (loop [head head
+                   [[revision record] & more :as remaining] records]
+              (cond
+                (empty? remaining) head
+                (anomaly/anomaly? record) record
+                (links? k (:chain/hash head) revision record) (recur (head-of record) more)
+                :else (broken k :history/broken-chain revision))))))
