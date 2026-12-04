@@ -51,10 +51,10 @@
    :a, :b and :c on lines 2, 3 and 4."
   "{:demo/messages\n {:a \"x\"\n  :b \"y\"\n  :c \"z\"}}\n")
 
-(defn- ^{:stratum 0} edn-unit-lines
-  "[first last] line of each unit of CONTENT read as EDN data."
+(defn- ^{:stratum 0} edn-units
+  "[first-line last-line text] of each unit of CONTENT read as EDN data."
   [content]
-  (map (juxt :start :end) (edited-forms/form-spans content true)))
+  (map (juxt :start :end :text) (edited-forms/form-spans content true)))
 
 (def ^{:stratum 0} ^:private two-forms
   "Form a on line 2, form b on lines 3-5."
@@ -160,15 +160,29 @@
       "a removed line of a multi-line value"))
 
 (deftest ^{:stratum 1} edn-units-hold-tagged-values-and-other-top-level-forms-test
-  (is (= [[1 1] [2 2] [3 3]]
-         (edn-unit-lines "{:a #inst \"2026-01-01\"\n :b #demo/tag {:c 1\n              :d 2}}\n"))
-      "a tagged value is its entry's value; a tagged map gives its own entries")
-  (is (= [[1 2]] (edn-unit-lines "#:demo{:a 1\n :b 2}\n"))
+  (is (= [[1 1 "{"] [1 1 ":a #inst \"2026-01-01\""] [2 2 ":b #demo/tag {"] [2 2 ":c 1"] [3 3 ":d 2"]]
+         (edn-units "{:a #inst \"2026-01-01\"\n :b #demo/tag {:c 1\n              :d 2}}\n"))
+      "a tagged value is its entry's value; a tagged map gives its own head and entries")
+  (is (= [[1 2 "#:demo{:a 1\n :b 2}"]] (edn-units "#:demo{:a 1\n :b 2}\n"))
       "a namespaced map, whose keys carry no location, stays one unit")
-  (is (= [[1 1] [2 3]] (edn-unit-lines "{:a 1\n :x ^:m {:y 1\n         :z 2}}\n"))
+  (is (= [[1 1 "{"] [1 1 ":a 1"] [2 3 ":x ^:m {:y 1\n         :z 2}"]]
+         (edn-units "{:a 1\n :x ^:m {:y 1\n         :z 2}}\n"))
       "a metadata-prefixed map stays one unit, its entry's value")
   (is (= #{1 2} (edited-forms/edited-lines data-path "[1\n 3]\n" "[1\n 2]\n" #{2}))
       "a top-level vector is one unit"))
+
+(deftest ^{:stratum 1} an-edited-map-head-edits-every-unit-inside-test
+  (is (= #{1 2 3 4} (edited-forms/edited-lines data-path (str/replace catalog ":demo/messages" ":demo/other")
+                                               catalog #{1}))
+      "a renamed parent key")
+  (is (= #{1 2} (edited-forms/edited-lines data-path "{:a \"x\"\n :b \"y\"}\n"
+                                           "#demo/tag\n{:a \"x\"\n :b \"y\"}\n" #{}))
+      "a deleted tag-only line")
+  (is (= #{1 2 3} (edited-forms/edited-lines data-path "{[:k\n  ]\n {:a \"x\"}}\n"
+                                             "{[:k\n  :j\n  ]\n {:a \"x\"}}\n" #{}))
+      "a deleted line of a multi-line parent key")
+  (is (= #{1 2} (edited-forms/edited-lines data-path (str/replace catalog "\"x\"" "\"q\"") catalog #{2}))
+      "an entry on its map head's last line edits the head with it"))
 
 (deftest ^{:stratum 1} a-map-in-clojure-source-is-one-form-test
   (is (= #{1 2 3} (edited-forms/edited-lines path "(def m\n  {:a 1\n   :b 3})\n"

@@ -20,11 +20,14 @@
    Clojure source and to whole map entries in EDN.
 
    The units are top-level forms, except in EDN, where a map's units are its
-   entries, key to value, and a nested map gives its own entries: one edited
-   key of a message catalog leaves the catalog's other keys unedited.
+   head (its source before its first entry, from its key or its form's
+   start) and its entries, key to value, and a nested map gives its own head
+   and entries: one edited key of a message catalog leaves the catalog's
+   other keys unedited. A unit's context is the source of the heads that
+   enclose it, so a renamed key or a removed tag edits every unit inside.
    A unit is edited whole when it holds a line the change added, or when
    the file at the task base cannot vouch for it. A base unit vouches for
-   the units with its source text that hold no added line,
+   the units with its context and source text that hold no added line,
    and only when they do not outnumber the base copies of that text.
    Matching text covers the changes that add no line in the unit: a removed
    `^:private` or `#_` prefix, an unwrapped `(comment ...)`, a deleted body
@@ -75,7 +78,7 @@
 (defn- ^{:stratum 0} span-text
   "The source text LINES hold from edamame location FROM's start to TO's
    end (1-based columns, the end column exclusive)."
-  [lines {:keys [row col]} {:keys [end-row end-col]}]
+  [lines [{:keys [row col]} {:keys [end-row end-col]}]]
   (let [rows (subvec lines (dec row) (min end-row (count lines)))
         final (dec (count rows))]
     (str/join "\n" (map-indexed (fn [i line]
@@ -85,19 +88,24 @@
                                 rows))))
 
 (defn- ^{:stratum 0} unit-bounds
-  "[from to] edamame locations of the units of LOCATED, a top-level form
-   read with `{:obj :loc}` at every level, its unit starting at FROM (its
-   own start, or its key's in a map entry). The form is one unit, except in
-   EDN data (DATA? true), where a non-empty map whose keys all carry a
-   location gives its entries' units instead: an entry is a unit from its
-   key to its value's end, and a nested map gives its own entries. A
-   namespaced or metadata-prefixed map is read wrapped once more, so its
+  "[heads from to] for each unit of LOCATED, a top-level form read with
+   `{:obj :loc}` at every level: the unit's edamame start and end locations
+   and the [from to] locations of the map heads enclosing it (HEADS). Its
+   unit starts at FROM (its own start, or its key's in a map entry). The
+   form is one unit, except in EDN data (DATA? true), where a non-empty map
+   whose keys all carry a location gives its head, from FROM to its first
+   key's start, and its entries' units instead: an entry is a unit from its
+   key to its value's end, and a nested map gives its own head and entries.
+   A namespaced or metadata-prefixed map is read wrapped once more, so its
    keys carry no location, and it stays one unit."
-  ([data? located] (unit-bounds data? (:loc located) located))
-  ([data? from {:keys [obj loc]}]
+  ([data? located] (unit-bounds data? [] (:loc located) located))
+  ([data? heads from {:keys [obj loc]}]
    (if (and data? (map? obj) (seq obj) (every? (comp map? :loc) (keys obj)))
-     (mapcat (fn [[k v]] (unit-bounds data? (:loc k) v)) obj)
-     [[from loc]])))
+     (let [first-key (first (sort-by (juxt :row :col) (map :loc (keys obj))))
+           head      [from {:end-row (:row first-key) :end-col (:col first-key)}]
+           inner     (conj heads head)]
+       (cons (into [heads] head) (mapcat (fn [[k v]] (unit-bounds data? inner (:loc k) v)) obj)))
+     [[heads from loc]])))
 
 (defn- ^{:stratum 0} span-lines
   "Every line number of FORM, from its :start to its :end."
@@ -115,13 +123,14 @@
   (boolean (some #(<= start % end) added)))
 
 (defn- ^{:stratum 0} unmatched-forms
-  "FORMS the base cannot vouch for: every form whose :text more FORMS share
-   than BASE-FORMS hold. Which of such copies is the new one cannot be told
-   apart, so none is vouched for."
+  "FORMS the base cannot vouch for: every form whose :context and :text more
+   FORMS share than BASE-FORMS hold. Which of such copies is the new one
+   cannot be told apart, so none is vouched for."
   [forms base-forms]
-  (let [base  (frequencies (map :text base-forms))
-        found (frequencies (map :text forms))]
-    (filterv #(> (get found (:text %) 0) (get base (:text %) 0)) forms)))
+  (let [source (juxt :context :text)
+        base   (frequencies (map source base-forms))
+        found  (frequencies (map source forms))]
+    (filterv #(> (get found (source %) 0) (get base (source %) 0)) forms)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -136,9 +145,10 @@
   (= data-extension (file-extension path)))
 
 (defn ^{:stratum 1} form-spans
-  "{:start :end :text} for each unit of CONTENT, in order of its first
-   line: its first and last line and its source text. A unit is a top-level
-   form, or in EDN data (DATA? true) a map entry (see `unit-bounds`). An
+  "{:start :end :text :context} for each unit of CONTENT, in order of its
+   first line: its first and last line, its source text and the source texts
+   of the map heads enclosing it. A unit is a top-level form, or in EDN data
+   (DATA? true) a map's head or entry (see `unit-bounds`). An
    :invalid-input anomaly when edamame cannot read CONTENT. Every syntax is
    enabled, aliases stay unresolved but distinct, and reader conditionals
    are kept whole. CONTENT is read once with its values and tagged literals
@@ -152,7 +162,9 @@
                  :read-cond    :preserve
                  :auto-resolve alias-namespace}
           lines (vec (str/split-lines content))
-          span  (fn [[from to]] {:start (:row from) :end (:end-row to) :text (span-text lines from to)})]
+          text  (partial span-text lines)
+          span  (fn [[heads from to]]
+                  {:start (:row from) :end (:end-row to) :text (text [from to]) :context (mapv text heads)})]
       (edamame/parse-string-all content (assoc opts :readers tagged-reader))
       (->> (edamame/parse-string-all content (assoc opts
                                                     :readers     (constantly :obj)
