@@ -25,8 +25,10 @@
 
 (defn- ^{:stratum 0} unfinished-namespace
   "The output after its last namespace summary line: what a stopped run's
-   unfinished namespace printed. A failure header before a clean summary
-   belongs to a namespace that reported no failure, so a test printed it."
+   unfinished namespace printed. Assumes namespaces print one after
+   another, as clojure.test and poly test print them: a failure header
+   before a clean summary then belongs to a namespace that reported no
+   failure, so a test printed it."
   [output]
   (->> (str/split-lines (str output))
        reverse
