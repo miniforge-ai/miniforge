@@ -42,7 +42,7 @@ Verify descriptor-bound relative I/O under directory replacement on JVM and Baba
 Test mismatch refusal, disposable publication, cross-runtime locks, cleanup, and timeouts.
 Check both JVM compositions, stock Babashka, and a fresh packaged CLI serially.
 
-The complete composed native packet passed 83 tests/347 assertions in each context.
+Before the current review fixes, the composed native packet passed 83 tests/347 assertions in each context.
 Both JVM products passed all 44 component tests/282 assertions.
 Request tests passed 2/17 and runtime-selection tests passed 1/4 in both Babashka contexts.
 Nineteen exact namespace examples passed in each context, including a hot-runtime path swap.
@@ -65,6 +65,20 @@ Eight deliberate faults produced these assertion failures in every context, alwa
 The timeout fixture still reaps its worker after the deliberate cleanup fault.
 Strict lint reported zero errors/warnings; inferred strata and Poly check passed.
 Only the supported installed runtime dialect executes; other native images refuse without being treated as JVMs.
+
+## Review integration
+
+The real sibling directory-binding fix is separated into prerequisite #2606.
+This runner must consume its shared launcher and restricted UTF-8 environment before its next push.
+
+Linux mount-profile metadata now resolves relative roots through the kernel cwd link.
+Publication and lock I/O remain relative to the held directory.
+A dedicated NIO reader avoids `FileInputStream.available` on the process mount table.
+The supported-XFS fixture and reader checks passed 10 tests/41 assertions in each local runtime context.
+Omitting relative mount resolution produced two intended failures and zero errors in each context.
+Those checks include actual UTF-8 file reads on this Mac, not certification of a live Linux mount.
+The real `/proc` read additionally runs in Linux CI.
+The complete assembled runner still requires fresh proof and current-head CI after prerequisite composition.
 
 ## Deployment plan
 
