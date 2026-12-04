@@ -32,11 +32,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} stop-grace-ms
-  "How long a stopped kubectl gets to exit on SIGTERM before SIGKILL, and
-   again after it: kubectl and its credential plugins exit at once on SIGTERM."
-  2000)
-
 (def ^{:stratum 0} outcome-failures
   "The anomaly type and reason for each way a call can end without exiting."
   {:timed-out [:timeout :anomalies.agent-environment-kubernetes/kubectl-timeout]
@@ -82,5 +77,5 @@
   (let [proc (started (argv settings args) args)
         limits {:deadline-ms (:kubernetes/command-timeout-ms settings)
                 :max-bytes (:kubernetes/max-output-bytes settings)
-                :grace-ms stop-grace-ms}]
+                :grace-ms (:kubernetes/stop-grace-ms settings)}]
     (if (anomaly/anomaly? proc) proc (translated (process/awaited proc stdin limits) args))))

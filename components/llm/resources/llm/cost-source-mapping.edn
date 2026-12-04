@@ -22,31 +22,18 @@
 ;; Source: https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json
 
 {:mapping/by-model-id
- {;; Anthropic Claude. Upstream uses date-stamped ids for the
-  ;; latest revision; our table uses the friendly tier-name ids.
-  "claude-opus-4-7"           "claude-opus-4-1-20250805"
-  "claude-opus-4-6"           "claude-opus-4-20250514"
-  "claude-opus-4"             "claude-opus-4-20250514"
-  "claude-sonnet-4-6"         "claude-sonnet-4-5"
-  "claude-sonnet-4-5-20250929" "claude-sonnet-4-5"
-  "claude-sonnet-4"           "claude-sonnet-4-20250514"
-  "claude-haiku-4-5-20251001" "claude-haiku-4-5"
+ {;; Anthropic Claude. Upstream carries most of our ids verbatim
+  ;; (claude-opus-4-7, claude-sonnet-4-6, claude-haiku-4-5-20251001, ...),
+  ;; so they need no entry. Upstream dropped the Anthropic-API keys for
+  ;; the retired Claude 4.0 models; Bedrock's base-region entries keep
+  ;; them at the same list price. `claude-haiku` is our tier alias for
+  ;; the current Haiku.
+  "claude-opus-4"             "anthropic.claude-opus-4-20250514-v1:0"
+  "claude-sonnet-4"           "anthropic.claude-sonnet-4-20250514-v1:0"
   "claude-haiku"              "claude-haiku-4-5"
 
-  ;; OpenAI GPT-5 family. Codex-suffixed ids in our table map to
-  ;; the base gpt-5 pricing upstream (codex is a finetune, same
-  ;; price tier). When upstream introduces a separately-priced
-  ;; codex-mini etc., update the mapping.
-  "gpt-5.4-pro"               "gpt-5-pro"
-  "gpt-5.4"                   "gpt-5"
-  "gpt-5.3-codex"             "gpt-5"
-  "gpt-5.2-codex"             "gpt-5-mini"
-  "gpt-5.1-codex-max"         "gpt-5-mini"
-  "gpt-5.2"                   "gpt-5-mini"
-
-  ;; Google Gemini — friendly ids match upstream directly, so no
-  ;; mapping is required. Listed here for documentation:
-  ;;   "gemini-2.5-pro"        => "gemini-2.5-pro"
-  ;;   "gemini-2.5-flash"      => "gemini-2.5-flash"
-  ;;   "gemini-2.5-flash-lite" => "gemini-2.5-flash-lite"
+  ;; OpenAI GPT-5 family and Google Gemini: upstream prices each of our
+  ;; ids under the same key (gpt-5.4, gpt-5.2-codex, gemini-2.5-pro, ...),
+  ;; so none needs an entry. Do not map a model to a sibling's key: a
+  ;; codex or point release can be priced differently from its base.
   }}

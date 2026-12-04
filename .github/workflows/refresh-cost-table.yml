@@ -47,6 +47,11 @@ jobs:
         with:
           bb: latest
 
+      # No other job runs these tests, so a broken refresh script would
+      # otherwise reach the ETL step untested.
+      - name: Test the refresh script
+        run: bb scripts/refresh-cost-table-test.bb
+
       - name: Run cost-table ETL
         id: etl
         # Exit codes from the script:
