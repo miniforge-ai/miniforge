@@ -57,6 +57,12 @@ the summary.
      recovery sentinel carries the recovery turn's cost for this check.
    - The LLM client's empty-stream fallback: when the first invocation
      wrote output but no usage, the fallback's response is marked too.
+   - A role whose invoke function threw, such as the stall watchdog's or
+     a run stop's interrupt during the LLM stream. The agent wrapper
+     (`invoke-impl`) turns the throw into an error result, which used to
+     carry a plain `:tokens 0`. Its metrics now carry the mark: the call
+     may have run for minutes, and a throw leaves no usage report. The
+     catch is now `try+` (rule 211), and an `Error` still propagates.
 
    The planner, tester and reviewer build their own success metrics in
    `planner.clj`, `tester.clj` and `reviewer.clj`. All three are over the
@@ -105,24 +111,27 @@ skipped that warning.
    timeout, the no-artifact recovery sentinel and the curator stand-in keep
    the mark. `usage_unavailable_test.clj` also covers the empty-stream
    fallback. Reverting each of these five fixes fails its test.
-6. Mutation check: removing the mark at the LLM client, the result
+6. `invoke_error_shape_test.clj` (agent) and `implement_test.clj` (phase):
+   a role that throws carries the mark, through the implement phase's
+   metrics. An `Error` propagates. Removing the mark fails both.
+7. Mutation check: removing the mark at the LLM client, the result
    boundary, the merge or the display fails 9 assertions across the four
    namespaces.
-7. These four namespaces, plus `cost-unavailable-metrics-test`,
+8. These four namespaces, plus `cost-unavailable-metrics-test`,
    `codex-native-events-test` and `unknown-cost-test`, under the shared
    JVM lock: 30 tests, 186 assertions, 0 failures.
 
 ## PR size
 
-This PR exceeds the 600-line budget (about 770 reportable lines). It grew
-over six Copilot rounds, each finding another path that dropped the mark.
+This PR exceeds the 600-line budget (about 800 reportable lines). It grew
+over seven Copilot rounds, each finding another path that dropped the mark.
 The fixes span the llm, agent, phase, workflow and CLI layers, and each
 fix ships with the test that fails without it. Splitting now would
 separate each fix from its test, or leave main with a mark that some
 layers carry and others drop.
 
 MINIFORGE_PR_BUDGET_OVERRIDE: one feature (unknown LLM usage marked end to
-end) grown by six review rounds of edge-case fixes, each with its own
+end) grown by seven review rounds of edge-case fixes, each with its own
 regression test; still far below the size at which Copilot stops
 reviewing.
 
