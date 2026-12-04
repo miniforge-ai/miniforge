@@ -784,6 +784,26 @@
   ;; CLI Development
   ;; ──────────────────────────────────────────────────────────────────────────
 
+  catalog:setup-factory
+  {:doc "Install pinned factory tools and normal commit hooks"
+   :requires ([oss-operations])
+   :task (oss-operations/setup-factory!)}
+
+  catalog:configure
+  {:doc "Configure isolated factory and catalog checkouts"
+   :requires ([oss-operations])
+   :task (oss-operations/configure! *command-line-args*)}
+
+  catalog:publish
+  {:doc "Publish product implementation outcomes without model calls"
+   :requires ([oss-operations])
+   :task (oss-operations/publish! *command-line-args*)}
+
+  catalog:experiment
+  {:doc "Compare frozen candidate regression tests against a pinned baseline or candidate checkout"
+   :requires ([oss-experiment])
+   :task (oss-experiment/run-experiment! *command-line-args*)}
+
   miniforge
   {:doc     "Run miniforge CLI in development mode"
    :extra-paths ["bases/cli/src"

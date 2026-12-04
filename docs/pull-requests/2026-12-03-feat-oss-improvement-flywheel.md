@@ -22,7 +22,7 @@ execution adapter and scheduled publication follow as dependent changes.
 
 ## Testing Plan
 
-Eight targeted tests cover selection, duplicate prevention, source freshness, explicit choices, work-spec provenance,
+Targeted tests cover selection, duplicate prevention, source freshness, explicit choices, work-spec provenance,
 and rejection of unrelated or changed PR heads. The execution adapter adds hosted lifecycle validation.
 
 ## Deployment Plan

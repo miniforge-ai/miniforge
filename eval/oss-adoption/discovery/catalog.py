@@ -15,6 +15,7 @@ from assessment import assess
 from collect import write_json
 from intake import shortlist
 from portal import render
+from portal import project_implementations
 from registry import decide
 from registry import merge_assessments
 from registry import merge_catalog
@@ -92,6 +93,7 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
         raise ValueError("Catalog state needs registry schema_version 1; unversioned source captures are incoming data, not persisted state")
     decisions = read(published / "products/miniforge/decisions.json", {})
     receipt = read(published / "receipt.json", {})
+    implementations = project_implementations(read(state / "products/miniforge/implementations.json", {"schema_version": 1, "attempts": []}))
     prior_packet = read(published / "products/miniforge/assessment.json", {
         "target": "miniforge-ai/miniforge", "commit": None, "assessments": [], "inspected_files": [],
         "scope": "No candidates; product snapshot has not been assessed"})
@@ -100,8 +102,9 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
     (site / "products/miniforge").mkdir(parents=True)
     artifacts = {name: read(published / name, default) for name, default in (
         ("sources.json", {"sources": []}), ("intake.json", {}), ("rejections.json", {"rejections": []}))}
-    if action == "decide":
-        decisions = decide(catalog["cards"], decisions, key, decision, reason, now)
+    if action in {"decide", "project"}:
+        if action == "decide":
+            decisions = decide(catalog["cards"], decisions, key, decision, reason, now)
         packet = prior_packet
     else:
         client = Model(cache, model)
@@ -113,7 +116,7 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
         # Reassess a bounded recent projection. Old cards remain browsable and retrievable.
         candidates = sorted((card for card in catalog["cards"] if card["key"] not in decisions),
                             key=lambda card: card["last_seen"], reverse=True)[:16]
-        latest = assess(cache, site, candidates, client) if candidates else {**prior_packet, "assessments": []}
+        latest = assess(cache, site, candidates, client, implementations) if candidates else {**prior_packet, "assessments": []}
         packet = merge_assessments(prior_packet, latest, catalog["cards"], now)
         sources = {(row["repo"], row["commit"]): row for row in artifacts["sources.json"]["sources"]}
         sources.update({(row["repo"], row["commit"]): row for row in read(batch / "sources.json", {})["sources"]})
@@ -133,7 +136,7 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
                       "products/miniforge/assessment.json": packet})
     for name, value in artifacts.items():
         write_json(site / name, value)
-    render(site, catalog, packet, receipt, decisions)
+    render(site, catalog, packet, receipt, decisions, implementations)
     if action == "refresh":
         archive = batch / "archive"
         shutil.rmtree(archive, ignore_errors=True)
@@ -151,7 +154,7 @@ def refresh(state: Path, model: str, action: str, key: str, decision: str, reaso
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("state", type=Path)
-    parser.add_argument("--action", choices=["refresh", "decide"], default="refresh")
+    parser.add_argument("--action", choices=["refresh", "decide", "project"], default="refresh")
     args = parser.parse_args()
     args.state.mkdir(parents=True, exist_ok=True)
     os.environ.setdefault("OSS_DISCOVERY_RUN", os.urandom(8).hex())
