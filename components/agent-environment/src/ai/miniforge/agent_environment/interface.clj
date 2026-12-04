@@ -25,6 +25,7 @@
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.ledger.file :as file-ledger]
+   [ai.miniforge.agent-environment.ledger.journal :as journal-ledger]
    [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
    [ai.miniforge.agent-environment.ledger.transfer :as transfer]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
@@ -174,9 +175,27 @@
   "A durable ledger store keeping one record file per key under `dir`,
    created on first write. A write returns only once its record is on
    stable storage, and controllers in any process sharing `dir` share its
-   leases. Instants in entries read back as Instants."
+   leases. Instants in entries read back as Instants. Each write replaces
+   the key's record; `journal-ledger` keeps every revision."
   [dir]
   (or (v/check v/LocalPath dir) (file-ledger/create dir)))
+
+(defn ^{:stratum 0} journal-ledger
+  "A durable ledger store under `dir` that keeps every revision as a
+   hash-chained series of record files per key, appended and never
+   replaced. Controllers sharing `dir` share its leases, as with
+   `file-ledger`; a record changed, missing or out of place makes that
+   key's ledger unavailable."
+  [dir]
+  (or (v/check v/LocalPath dir) (journal-ledger/create dir)))
+
+(defn ^{:stratum 0} ledger-history
+  "Every revision of key `k` in the journal ledger under `dir`, oldest
+   first, as records with `:history/previous` and `:history/hash`, the
+   whole chain verified; or the refusal naming the first record that does
+   not hold."
+  [dir k]
+  (or (v/check v/LocalPath dir) (journal-ledger/history dir k)))
 
 (defn ^{:stratum 0} sweep-orphans!
   "Delete every environment the provider holds at one of `acting`'s
