@@ -28,8 +28,7 @@ Base branch: `main`. Depends on nothing open.
 
 Issue #2506 asks that the ledger can be exported and restored into a fresh service process,
 preserving effect identities and tenant access. Until now the ledger lived in one store with no
-way out, so a service could not be rebuilt or moved without losing every lease and every pending
-cleanup.
+way out. A service could not be rebuilt or moved without losing every lease and every pending cleanup.
 
 ## Changes in Detail
 
@@ -45,13 +44,13 @@ cleanup.
       text, or trailing content.
 3. `ledger.transfer`, new:
    1. `export!`: lists the store and writes the export. Entries are sorted by a hash of their
-      key's ids as strings, ties broken by the printed key, which keeps types (a UUID and its
-      string tie on the first), so one ledger always exports the same bytes. Keys without an entry are
+      key's ids as strings. Ties break on the printed key, which keeps types (a UUID and its string tie on the first).
+      One ledger always exports the same bytes. Keys without an entry are
       left out. Store revisions are not exported; the target assigns its own. A `Date` subclass
       other than `java.sql.Timestamp`, such as a `java.sql.Date` request expiry, is exported as
       the equal `java.util.Date` of the same millisecond. An entry that restore would refuse as
-      misplaced, or with no canonical form to digest, is refused as `ledger-unavailable` with
-      the detail `misplaced-entry` or `no-canonical-form`, and no file is written.
+      misplaced, or with no canonical form to digest, is refused as `ledger-unavailable`.
+      The detail is `misplaced-entry` or `no-canonical-form`, and no file is written.
    2. `restore!`: reads and checks the export, reads every key in the target, and only then
       writes. It refuses an export it cannot trust as `ledger-export-invalid`, with one of these
       details:
@@ -67,8 +66,8 @@ cleanup.
       7. `duplicate-key`.
    3. A key the target holds with another entry refuses the whole restore as
       `ledger-restore-conflict`, before any write. A key already holding the same entry is written
-      again: a write that failed after its record became visible may not be durable, so restore
-      reports a key only once the store acknowledged it in that restore.
+      again. A write that failed after its record became visible may not be durable.
+      Restore reports a key only once the store acknowledged it in that restore.
    4. Each write is a compare-and-set against the revision read during planning. A write the
       store refuses stops the restore with the store's anomaly, carrying the keys written and
       rewritten so far. Restoring the same export again finishes the job.
@@ -96,13 +95,13 @@ the first version.
    retried restore then found the entry equal and reported it restored without the store ever
    acknowledging it. Fixed: an equal entry is written again, and the restore reports it only
    once that write is acknowledged.
-2. A Date and an Instant for one moment in one set make the content hash throw, so export and
-   restore threw instead of returning an anomaly. Fixed: the digest's refusal is caught at one
+2. A Date and an Instant for one moment in one set make the content hash throw.
+   Export and restore therefore threw instead of returning an anomaly. Fixed: the digest's refusal is caught at one
    place and returned as data, and keys sort by their ids as strings, which cannot throw.
 
-Copilot's second review raised one more: a request may expire at a `java.sql.Date`, which the
-request schema accepts and the ledger keeps, and whose `toInstant` throws, so exporting such a
-ledger threw. Reproduced, then fixed: export writes any `Date` subclass but `Timestamp` as the
+Copilot's second review raised one more: a request may expire at a `java.sql.Date`.
+The request schema accepts it and the ledger keeps it, but its `toInstant` throws. Exporting such a ledger therefore threw.
+Reproduced, then fixed: export writes any `Date` subclass but `Timestamp` as the
 equal `java.util.Date`, so the ledger exports and restores. The conversion names no
 `java.sql.Time`, a class Babashka lacks, so the component still loads there.
 
@@ -135,7 +134,7 @@ as one of its records.
 ## Not in This PR
 
 1. Artifact references. `persist-artifacts!` returns the artifact store's references to the
-   caller; the ledger does not record them, so an export cannot carry them. The issue's row asks
+   caller. The ledger does not record them, so an export cannot carry them. The issue's row asks
    for accepted artifact and checkpoint references too, so it stays open until the ledger records
    them.
 2. A cross-process test. Here the restored store is read by a new controller in the same JVM. The
@@ -146,32 +145,31 @@ as one of its records.
 
 1. `ledger_transfer_test`:
    1. A ledger exported from a file store and restored into a fresh one holds equal entries. A
-      fresh controller over it runs the lease for its tenant, refuses tenant B, and returns the
-      same environment for a replayed acquire with no second `provision!` call. A second export
+      fresh controller over it runs the lease for its tenant and refuses tenant B.
+      A replayed acquire returns the same environment without a second `provision!` call. A second export
       has the same digest.
    2. A provision the ledger missed before export is adopted by the restored service after its
       claim expires, with one `provision!` call in all.
    3. One export restored twice reports every key unchanged the second time. A store holding
       another entry for one key refuses the restore and keeps only its own entry.
-   4. Each untrusted export writes nothing: an edited record, a record with no canonical form, an
-      entry moved to tenant B's key
-      (once with its lease still naming tenant A, once with its request still naming tenant A), a
-      duplicated record, a later format with an extra key, a dropped digest, a missing file, and
-      trailing content.
-   5. Export refuses, writing no file, an entry restore would refuse as misplaced, one with no
-      canonical form, and one that would not read back as written, such as a
-      `java.sql.Timestamp`. A `java.sql.Time` and a `Date` subclass whose `toInstant` throws
+   4. Each untrusted export writes nothing. Cases include edited records, records with no canonical form, and entries
+     moved to tenant B's key.
+      The moved-entry cases keep either the lease or request naming tenant A.
+      Other cases cover duplicated records, later formats with extra keys, dropped digests, missing files and trailing content.
+   5. Export refuses entries that restore would reject as misplaced or that have no canonical form. It writes no file.
+      It also refuses values that would not read back as written, such as a `java.sql.Timestamp`.
+      A `java.sql.Time` and a `Date` subclass whose `toInstant` throws
       export as plain dates. Two stores holding a UUID key and its string key, written in
       opposite orders, export the same digest.
-   6. A ledger whose request expires at a `java.sql.Date` exports and restores, and a fresh
-      controller over the restored store returns the same environment for the request.
-   7. A restore whose writes land but go unacknowledged reports the store's refusal each time;
-      once the store acknowledges again, the entry is written once more and reported.
+   6. A ledger whose request expires at a `java.sql.Date` exports and restores.
+      A fresh controller over the restored store returns the same environment for the request.
+   7. A restore whose writes land but go unacknowledged reports the store's refusal each time.
+      Once the store acknowledges again, the entry is written once more and reported.
    8. A key with no entry is not exported.
    9. A restore the store interrupts after one write names that key, and a second restore writes
       the rest.
-2. Mutation check: with each of the 19 checks in `transfer` and 3 in `disk` (record trailing
-   content, one document value, lossless write) removed in turn, at least one test fails.
+2. Mutation check: remove each of the 19 `transfer` checks and 3 `disk` checks in turn. At least one test fails for each.
+   The `disk` checks cover record trailing content, one document value, and lossless write.
 3. The agent-environment suite passes: 124 tests with 477 assertions. clj-kondo, stratum-lint
    and `bb lint:malli-types:check` are clean.
 

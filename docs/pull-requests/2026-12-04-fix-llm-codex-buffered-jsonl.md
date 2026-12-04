@@ -86,7 +86,7 @@ None.
 
 ## Related Issues/PRs
 
-1. Refs #2378 (non-streaming path).
+Refs #2378 (non-streaming path).
 
 ## Checklist
 
