@@ -74,7 +74,31 @@
                                  ["{:skipped 0}"]))))
   (testing "short tokens are filtered"
     (is (= []
-           (stale/removed-tokens ["{:a 1}"] ["{}"])))))
+           (stale/removed-tokens ["{:a 1}"] ["{}"]))))
+  (testing "unchanged content removes nothing, even where a keyword-shaped
+            match is not a whole token (the comment that blocked a
+            dogfood run's implement gate)"
+    (let [src (str "(ns a.b)\n"
+                   ";; happy path below marks :completed/:failed after drain;\n"
+                   "(defn f [] {:status :running})")]
+      (is (= [] (stale/removed-tokens [src] [src]))))))
+
+(deftest ^{:stratum 0} content-tokens-are-whole-tokens
+  (testing "a keyword-shaped match after a token constituent is not extracted"
+    (let [tokens (stale/content-tokens ";; marks :completed/:failed, x.:dotted, foo-:dashed")]
+      (is (not (contains? tokens ":failed")))
+      (is (not (contains? tokens ":dotted")))
+      (is (not (contains? tokens ":dashed")))))
+  (testing "the same keyword elsewhere as a whole token is still extracted"
+    (is (contains? (stale/content-tokens ";; :completed/:failed\n(= s :failed)")
+                   ":failed")))
+  (testing "every extracted token is present as a whole token in its content"
+    (doseq [content ["(defn read-ledger [x] {:entries [] :skipped 0})"
+                     ";; marks :completed/:failed after drain"
+                     "{:a/b 1 :c.d 2 :e-f? 3} ; see x/:g and :h."]
+            token (stale/content-tokens content)]
+      (is (stale/token-present? content token)
+          (str token " is extracted from but not present in " (pr-str content))))))
 
 (deftest ^{:stratum 0} token-present?-boundaries
   (is (true? (stale/token-present? "(get r :skipped 0)" ":skipped")))
