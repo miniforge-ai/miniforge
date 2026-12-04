@@ -48,14 +48,20 @@ this window in a comment.
    unknown. A value the call returned is then replaced by the ledger's anomaly; the receipt keeps
    the provider steps and names the ledger's reason. A failed call keeps its failure, whether the
    provider returned it bare (exec, copy) or as the call's value (persist).
+   1. A failure the provider marks `:call/may-still-run? true`, such as its client timing out
+      after the command may have started, keeps the admission, marked `:admission/end-unseen?`,
+      and returns the provider's failure: the remote work may still run.
 3. `cancel!`: calls admitted before the cancel that a cancelled entry refuses must have ended once
    the provider stopped. That covers exec and copy; persist is still admitted after a cancel. A
    read after the stop checks, and the cancel adds the step `:step/admitted-calls-ended`. The step
    is applied when none of those calls is still admitted, and uncertain when one is or the entry
-   cannot be read. A retried cancel stops and checks again.
+   cannot be read. A retried cancel stops and checks again. A stop whose steps all applied ends
+   every call whose end was unseen, so those leave the entry before the check; an unconfirmed stop
+   leaves them, and the cancel stays uncertain.
 4. A verified release removes every admission from the entry: the environment is gone, so no call
    runs in it.
-5. The interface docstrings for `exec!`, `write-file!`, `read-file`, `persist-artifacts!` and
+5. The provider protocol's `exec!`, `write-file!` and `read-file` docstrings define the
+   `:call/may-still-run?` mark. The interface docstrings for `exec!`, `write-file!`, `read-file`, `persist-artifacts!` and
    `cancel!` state this.
 6. `receipt/step` builds a receipt step from its name and outcome. The step maps that `support`,
    `cleanup` and `reconcile` built by hand now use it, as does the new step.
@@ -72,6 +78,12 @@ version.
    the write, that check refused a call whose admission was already recorded, so the call never
    ran or cleared, and every later cancel was uncertain. Fixed: a recorded admission admits the
    call.
+
+A second review raised one more, reproduced the same way. When the Kubernetes provider's exec
+times out or is interrupted, only the local `kubectl` process is known to have stopped; the
+remote command may still run, yet its admission was cleared. Fixed: the provider contract now
+marks such a failure `:call/may-still-run?`, the controller keeps that admission until a
+confirmed stop or a verified release ends it, and the caller gets the provider's failure.
 
 ## Design Notes
 
@@ -90,7 +102,11 @@ Cancel and release record none either; admissions are ordered against them.
    admission lives on the mutable entry and is removed when its call ends; the receipt is the
    record of the call.
 2. Reconciling an admission left by a dead controller, other than by a verified release.
-3. Real-provider evidence. A takeover racing a queued old-generation call is refused by the
+3. The Kubernetes provider setting `:call/may-still-run?` on its exec, write and read
+   timeouts, interruptions and output-limit stops. That provider lives in
+   `components/agent-environment-kubernetes`; until it sets the mark, such a failure clears its
+   admission as before.
+4. Real-provider evidence. A takeover racing a queued old-generation call is refused by the
    compare-and-set as a stale lease, in fake-provider tests only.
 
 ## Testing Plan
@@ -109,13 +125,16 @@ Cancel and release record none either; admissions are ordered against them.
       admission.
    6. A cancel while an exec runs is uncertain, with `:step/admitted-calls-ended` uncertain. Once
       the exec returns, nothing is in flight and a retried cancel is applied.
-   7. A cancel whose provider stop ends the running exec is applied, and uncertain when the entry
+   7. An exec the provider marks `:call/may-still-run?` returns that failure and stays in flight;
+      a cancel whose stop the provider cannot confirm is uncertain and leaves it; a confirmed stop
+      is applied and ends it.
+   8. A cancel whose provider stop ends the running exec is applied, and uncertain when the entry
       cannot be read after the stop.
-   8. A cancel while a persist runs is applied, and the finished persist leaves no admission.
+   9. A cancel while a persist runs is applied, and the finished persist leaves no admission.
 2. `artifacts_test`: two tests that refused every ledger write now let the admission through, and
    its clear where needed, so they test what they did before.
-3. Mutation check: with each of the 15 new checks removed in turn, at least one test fails.
-4. The agent-environment suite passes: 145 tests with 559 assertions. clj-kondo and stratum-lint
+3. Mutation check: with each of the 20 new checks removed in turn, at least one test fails.
+4. The agent-environment suite passes: 146 tests with 565 assertions. clj-kondo and stratum-lint
    are clean.
 
 Fake-provider evidence only. Receipts stay `:profile/unqualified`.

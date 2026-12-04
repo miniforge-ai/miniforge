@@ -83,7 +83,7 @@
                      _ (support/lost-lease changed lease :environment/cancel now)]
       (let [stopping (support/cancel-stops (:ledger/after changed))
             reported (support/reported-steps (protocol/cancel! (support/provider c) target) :cancel/steps)
-            steps (cond-> reported (seq stopping) (conj (support/drained-step c lease stopping)))]
+            steps (cond-> reported (seq stopping) (conj (support/drained! c lease stopping reported)))]
         {:call/value {:call/outcome (receipt/steps-outcome steps)} :call/steps steps}))))
 
 (defn- ^{:stratum 0} provisioned

@@ -22,6 +22,7 @@
    [ai.miniforge.agent-environment.interface.ledger :as store]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger-faults :as faults :refer [outage-world]]
+   [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -38,6 +39,14 @@
   "/work/missing.txt")
 
 (def ^{:stratum 0} ledger-down :anomalies.agent-environment/ledger-unavailable)
+
+(def ^{:stratum 0} unseen-exec
+  "A provider's answer when its client gave up on an exec that may have started."
+  (anomaly/anomaly :timeout "exec deadline passed" {:call/may-still-run? true}))
+
+(def ^{:stratum 0} unconfirmed-stop
+  "A provider's answer to a stop it could not confirm."
+  {:cancel/steps [(receipt/step :step/workload-stopped :outcome/uncertain)]})
 
 (def ^{:stratum 0} failed-exec
   "What a provider answers for an exec that failed in the environment."
@@ -186,3 +195,18 @@
     (testing "given the call ended → a retried cancel confirms the stop"
       (is (= [] (in-flight w lease)))
       (is (= :outcome/applied (:call/outcome (env/cancel! (:c w) (:a w) lease)))))))
+
+(deftest ^{:stratum 2} test-a-call-whose-end-was-unseen-stays-in-flight-until-a-confirmed-stop
+  (let [w (outage-world)
+        lease (acquired w)]
+    (swap! (:hooks w) assoc :exec! (constantly unseen-exec))
+    (is (= unseen-exec (env/exec! (:c w) (:a w) lease fx/probe-command)))
+    (is (= [:environment/exec] (in-flight w lease)))
+    (testing "given a stop the provider cannot confirm → uncertain, the call still in flight"
+      (swap! (:hooks w) assoc :cancel! (constantly unconfirmed-stop))
+      (is (= :outcome/uncertain (:call/outcome (env/cancel! (:c w) (:a w) lease))))
+      (is (= [:environment/exec] (in-flight w lease))))
+    (testing "given a confirmed stop → applied, and the call ended with it"
+      (swap! (:hooks w) dissoc :cancel!)
+      (is (= :outcome/applied (:call/outcome (env/cancel! (:c w) (:a w) lease))))
+      (is (= [] (in-flight w lease))))))

@@ -105,7 +105,8 @@
    provider and cleared after: when the ledger cannot record it, nothing is
    sent; when it cannot clear it, the entry keeps the call in flight, its
    outcome unknown, and a value the call returned is replaced by the
-   ledger's anomaly."
+   ledger's anomaly. A failure the provider marks `:call/may-still-run?`
+   also stays in flight, until a confirmed stop or a verified release."
   [c acting lease command]
   (or (v/check v/Acting acting schema/Lease lease schema/Command command)
       (lifecycle/exec! c acting lease command)))
@@ -147,7 +148,8 @@
   "Stop admitting new work and ask the provider to stop running work.
    Returns `{:call/outcome o}`: what the provider confirmed, and uncertain
    while an exec or copy admitted before the cancel has not ended; a retry
-   stops it again. Only the principal that acquired the environment may
+   stops it again. A stop the provider confirms ends the calls whose end
+   was unseen. Only the principal that acquired the environment may
    cancel; no live grant is needed, so work can be stopped after its grant
    is revoked."
   [c acting lease]
