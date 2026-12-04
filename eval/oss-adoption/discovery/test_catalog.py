@@ -152,6 +152,20 @@ class CatalogTest(unittest.TestCase):
         self.assertTrue(_needs_review(card, {"idea": {"status": "tabled", "source_commit": "b" * 40}}))
         self.assertFalse(_needs_review(card, {"idea": {"status": "adopted", "source_commit": "b" * 40}}))
 
+    def test_new_source_revision_returns_to_the_visible_review_filter(self):
+        with tempfile.TemporaryDirectory() as directory:
+            catalog = merge_catalog({}, {"cards": [sample()]}, "first")
+            card = catalog["cards"][0]
+            packet = {"assessments": [{"id": card["id"], "priority": 1, "disposition": "review",
+                      "category": "gap", "mode": "adapt_idea", "effort": "small", "benefit": "useful",
+                      "rationale": "changed source", "experiment": "compare", "uncertainties": "", "evidence": []}]}
+            history = {"schema_version": 1, "attempts": [{"card_key": card["key"], "status": "tabled",
+                       "source_commit": "b" * 40}]}
+            render(Path(directory), catalog, packet, {"completed_at": "now", "run_url": ""}, {}, history)
+            html = (Path(directory) / "index.html").read_text()
+            self.assertIn('<article data-status="review"', html)
+            self.assertIn("up to 1 direct-review candidates", html)
+
     def test_implementation_text_is_escaped_and_links_are_restricted(self):
         history = {"schema_version": 1, "attempts": [{"card_key": "idea", "status": "tabled",
                    "reason": "<script>attack</script>", "run_url": "javascript:attack()"}]}

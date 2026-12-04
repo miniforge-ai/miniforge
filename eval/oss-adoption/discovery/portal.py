@@ -75,7 +75,8 @@ def render(output: Path, catalog: dict, packet: dict, receipt: dict, decisions: 
         key = card["key"]
         decision = decisions.get(key)
         attempt = attempts.get(key)
-        status = attempt["status"] if attempt else decision["decision"] if decision else row["disposition"] if row else "catalog"
+        status = (attempt["status"] if attempt and not _needs_review(card, attempts)
+                  else decision["decision"] if decision else row["disposition"] if row else "catalog")
         implementation = implementation_history(implementations, key)
         links = " · ".join(f'<a href="{ESC(e["url"], quote=True)}">Source {i+1}</a>'
                            for i, e in enumerate(card["evidence"]))

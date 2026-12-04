@@ -30,9 +30,12 @@ include bounded outcome history in subsequent product assessments. Generic OSS f
 
 ## Testing Plan
 
-Forty-one catalog contract tests pass. The regression harness ran the same two tests against two real Git revisions. The
+Forty-two catalog contract tests pass. The regression harness ran the same two tests against two real Git revisions. The
 baseline had one assertion failure and no errors. The candidate passed both assertions with a matching test digest.
-Required repository checks and current-head review must pass before deployment.
+Shared test helpers and fixtures are frozen and hashed with their candidate test roots. A helper-only counterexample
+passes on both revisions and correctly demonstrates no product improvement. Native OpenCode model metadata refresh
+works without a provider key before claiming paid work. Required repository checks and current-head review must pass
+before deployment.
 
 ## Deployment Plan
 

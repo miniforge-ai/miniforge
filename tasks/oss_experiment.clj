@@ -23,8 +23,7 @@
             [babashka.process :as process]
             [clojure.edn :as edn]
             [clojure.string :as str]
-            [ai.miniforge.bb-test-runner.interface :as test-runner]
-  )
+            [ai.miniforge.bb-test-runner.interface :as test-runner])
   (:import [java.security MessageDigest]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -46,19 +45,23 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} frozen-tests! [checkout baseline head]
-  (let [changed (execute! checkout "git" "diff" "--no-renames" "--diff-filter=ACMR" "--name-only" baseline head "--" "components/" "bases/")
-        paths (filter #(re-matches #"(components|bases)/[^/]+/test/.+_test\.cljc?" %) (str/split-lines changed))]
-    (into (sorted-map) (map #(vector % (execute! checkout "git" "show" (str head ":" %)))) paths)))
+  (let [diff (execute! checkout "git" "diff" "--no-renames" "--name-status" baseline head "--" "components/" "bases/")
+        changes (map #(str/split % #"\t" 2) (str/split-lines diff))
+        inputs (filter #(re-matches #"(components|bases)/[^/]+/test/.+" (second %)) changes)
+        tests (mapv second (filter #(and (not= "D" (first %)) (re-matches #".+_test\.cljc?" (second %))) inputs))
+        roots (vec (sort (set (map #(str (first (str/split (second %) #"/test/" 2)) "/test") inputs))))
+        tree (if (seq roots) (apply execute! checkout "git" "ls-tree" "-r" head "--" roots) "")
+        linked? (boolean (re-find #"(?m)^(120000|160000)\s" tree))]
+    (when (and (seq roots) (not linked?))
+      (apply execute! checkout "git" "restore" "--source" head "--staged" "--worktree" "--" roots))
+    {:tests tests :roots roots :tree tree :linked? linked?}))
 
 (defn ^{:stratum 1} run-tests! [source checkout cases]
   (let [manifest (str (fs/create-temp-file {:prefix "catalog-cases-" :suffix ".edn"}))
         counts-path (str (fs/create-temp-file {:prefix "catalog-counts-" :suffix ".edn"}))
         runner (str (fs/path source "tasks/catalog_test_runner.clj"))
-        namespaces (mapv namespace-for (keys cases))]
-    (doseq [[path content] cases]
-      (fs/create-dirs (fs/parent (fs/path checkout path)))
-      (spit (str (fs/path checkout path)) content))
-    (spit manifest (pr-str {:namespaces namespaces :paths (mapv #(str (fs/path checkout %)) (keys cases))}))
+        namespaces (mapv namespace-for (:tests cases))]
+    (spit manifest (pr-str {:namespaces namespaces :paths (mapv #(str (fs/path checkout %)) (:tests cases))}))
     (let [result (process/sh {:dir checkout} "clojure" "-M:test:dev" "-i" runner "-e"
                              "(apply catalog-test-runner/-main *command-line-args*)" "--" manifest counts-path)
           counts (when (seq (slurp counts-path)) (edn/read-string (slurp counts-path)))]
@@ -69,14 +72,15 @@
 (defn ^{:stratum 1} receipt [opts cases result]
   (let [identity (select-keys opts [:variant :baseline_commit :head_commit :attempt_id])
         test-digest (digest (pr-str cases))]
-    (merge identity result {:schema_version 1 :test_digest test-digest :test_paths (vec (keys cases))})))
+    (merge identity result {:schema_version 1 :test_digest test-digest :test_paths (:tests cases) :input_roots (:roots cases)})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} run-experiment! [args]
   (let [opts (cli/parse-opts args)
         cases (frozen-tests! (:checkout opts) (:baseline_commit opts) (:head_commit opts))
-        result (run-tests! (:source opts) (:checkout opts) cases)
+        result (if (:linked? cases) {:exit 1 :counts {:test 0 :error 1 :fail 0}}
+                   (run-tests! (:source opts) (:checkout opts) cases))
         observed (execute! (:checkout opts) "git" "rev-parse" "HEAD")
         proof (assoc (receipt opts cases result) :observed_commit observed)]
     (write-json! (:output opts) proof)))

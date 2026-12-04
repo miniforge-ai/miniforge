@@ -55,6 +55,9 @@
   (let [versions (checked ToolVersions (json/parse-string (slurp ".github/tool-versions.json") true))]
     (command! "." "npm" "install" "--global" (str "markdownlint-cli@" (:markdownlint-cli versions))
                (str "opencode-ai@" (:opencode versions)))
+    (process/shell {:out :string :err :inherit
+                    :extra-env {"OPENCODE_PURE" "1" "OPENCODE_DISABLE_PROJECT_CONFIG" "1"}}
+                   "opencode" "models" "--refresh")
     (command! "." "bb" "setup:hooks")))
 
 (defn ^{:stratum 1} publish! [args]
