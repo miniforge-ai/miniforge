@@ -31,6 +31,10 @@
 
 (def ^{:stratum 0} uid "uid-1")
 
+(def ^{:stratum 0} grant-id
+  "The grant a claim records; these tests never run a call that reads it."
+  #uuid "00000000-0000-0000-0000-0000000000f1")
+
 (def ^{:stratum 0} other-generation
   "A generation the ledger never issued for this key."
   7)
@@ -60,13 +64,14 @@
         c (controller/create {:provider nil
                               :clock (constantly now)
                               :emit! (partial collect! receipts)
-                              :ledger (memory-ledger/create)})]
+                              :ledger (memory-ledger/create)
+                              :current-grant (constantly nil)})]
     {:c c :receipts receipts}))
 
 (defn- ^{:stratum 1} provisioned!
   "Claim `request` and settle it provisioned; returns its lease."
   [c]
-  (let [generation (:decision/generation (controller/claim! c request))
+  (let [generation (:decision/generation (controller/claim! c request grant-id))
         current (lease/lease-for request uid generation)
         env {:environment/request request :environment/uid uid :environment/lease current}]
     (controller/settle-provision! c request generation :state/provisioned env)
@@ -76,9 +81,9 @@
 
 (deftest ^{:stratum 2} test-claim-reserves-once
   (let [{:keys [c]} (fresh)]
-    (is (= {:decision/kind :new :decision/generation 1} (controller/claim! c request)))
+    (is (= {:decision/kind :new :decision/generation 1} (controller/claim! c request grant-id)))
     (testing "given a claim already in flight → refused, the reservation kept"
-      (is (= :anomalies.agent-environment/acquire-in-flight (:decision/reason (controller/claim! c request))))
+      (is (= :anomalies.agent-environment/acquire-in-flight (:decision/reason (controller/claim! c request grant-id))))
       (is (= :state/provisioning (:entry/state (controller/entry c (lease/request-key request))))))))
 
 (deftest ^{:stratum 2} test-settle-moves-only-the-current-lease
@@ -114,4 +119,4 @@
 (deftest ^{:stratum 2} test-duplicate-claim-carries-the-environment-it-saw
   (let [{:keys [c]} (fresh)
         current (provisioned! c)]
-    (is (= current (get-in (controller/claim! c request) [:decision/environment :environment/lease])))))
+    (is (= current (get-in (controller/claim! c request grant-id) [:decision/environment :environment/lease])))))
