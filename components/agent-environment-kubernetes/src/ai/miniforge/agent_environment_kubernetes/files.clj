@@ -64,19 +64,22 @@
 (def ^{:stratum 1} scripts
   "The shell scripts file calls run, with the path as $1. Both resolve
    symlinks with `readlink -f` and exit `path-escape-exit` when the result
-   leaves the scratch roots or cannot be resolved. A write first checks the
-   nearest ancestor that exists (a symlink counts), so no directory is ever
-   created through a symlink out; then creates the parent, checks it again,
-   checks the path itself when it is a symlink, and writes stdin."
+   leaves the scratch roots or cannot be resolved. A resolved name is kept
+   exactly, trailing newlines included, since a link may name a target
+   whose name ends in one. A write first checks the nearest ancestor that
+   exists (a symlink counts), so no directory is ever created through a
+   symlink out; then creates the parent, checks it again, checks the path
+   itself when it is a symlink, and writes stdin."
   (let [inside (str/join "|" (map #(str % "/*") scratch-roots))
         escape (str ") ;; *) exit " path-escape-exit " ;; esac")
-        resolved (str " || exit " path-escape-exit)]
-    {:read (str "t=$(readlink -f \"$1\") || exit 1; case \"$t\" in " inside ") exec cat \"$t\" ;; *) exit "
+        resolved (str " || exit " path-escape-exit)
+        resolver "res() { r=$(readlink -f \"$1\" && echo .) || return 1; r=${r%.}; r=${r%?}; }; "]
+    {:read (str resolver "res \"$1\" || exit 1; case \"$r\" in " inside ") exec cat \"$r\" ;; *) exit "
                 path-escape-exit " ;; esac")
-     :write (str "d=$(dirname \"$1\"); a=$d; while [ ! -e \"$a\" ] && [ ! -L \"$a\" ]; do a=$(dirname \"$a\"); done; "
-                 "r=$(readlink -f \"$a\")" resolved "; case \"$r/\" in " inside escape
-                 " && mkdir -p \"$d\" && r=$(readlink -f \"$d\") && case \"$r/\" in " inside escape
-                 " && if [ -L \"$1\" ]; then t=$(readlink -f \"$1\")" resolved "; case \"$t\" in " inside escape "; fi"
+     :write (str resolver "d=$(dirname \"$1\"); a=$d; while [ ! -e \"$a\" ] && [ ! -L \"$a\" ]; do a=$(dirname \"$a\"); done; "
+                 "res \"$a\"" resolved "; case \"$r/\" in " inside escape
+                 " && mkdir -p \"$d\" && res \"$d\" && case \"$r/\" in " inside escape
+                 " && if [ -L \"$1\" ]; then res \"$1\"" resolved "; case \"$r\" in " inside escape "; fi"
                  " && cat > \"$1\"")}))
 
 (defn ^{:stratum 1} scope-refusal
