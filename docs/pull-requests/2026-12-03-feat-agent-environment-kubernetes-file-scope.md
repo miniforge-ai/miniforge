@@ -44,6 +44,13 @@ read returned that other file. Each name is now resolved with a trailing marker,
 "$1" && echo .`, and only the marker and readlink's own newline are stripped. Parents are cut by
 parameter expansion, `${1%/*}`, rather than `dirname` in a command substitution.
 
+The review after that found one more: a read whose link could not be resolved (a link into a
+missing directory outside, or a loop) exited 1 and was reported as a failed read rather than
+refused. A read that does not resolve now checks its nearest existing ancestor, as the write
+already did: one that cannot be resolved or resolves outside is the escape exit; one inside means
+the file is missing. Refusing every resolution failure outright would have reported a plain missing
+directory such as `/work/nodir/file` as an escape.
+
 ## Changes in Detail
 
 1. `files` (new):
@@ -82,14 +89,17 @@ RuntimeClass.
    `/work/link`, writing `/work/etcdir/planted`, writing `/work/link` and writing
    `/work/etcdir/new/planted` are all refused in the container, and `/etc/new` does not exist
    afterwards. A plainly named link to `/work/report` plus a newline, beside a decoy at
-   `/work/report`, reads the link's real target. No namespaces were left.
+   `/work/report`, reads the link's real target. Reading `/work/badlink` (into a missing directory
+   under `/etc`) and `/work/loop` is refused; reading `/work/nodir/file` is a not-found read
+   failure. No namespaces were left.
 3. Mutation checks on kind: with the read script reduced to `cat "$1"`, the symlink read test fails;
    with `mkdir -p` before the ancestor check, the nested write returns `file-write-failed` instead
    of the refusal, and the test fails; with names resolved through a bare `$(readlink -f ...)`, the
    newline-link read returns the decoy and the test fails.
 4. The same scripts in the pinned busybox image: the old read returned the decoy, the new one the
-   link's target; escapes through `/work/link` and `/work/etcdir` are still refused; plain nested
-   writes and reads work.
+   link's target; escapes through `/work/link` and `/work/etcdir` are still refused; a dangling
+   link out, a path under it and a loop are refused; a missing file, a missing directory inside and
+   a missing path under an inside link are not found; plain nested writes and reads work.
 5. clj-kondo and stratum-lint are clean; pre-commit passed on every commit.
 
 Local kind evidence only; nothing here is a real EKS observation.
@@ -108,5 +118,6 @@ Issue #2507; parent tracker issue #2439. Depends on PR #2600 and the PRs under i
 - [x] Gate 1 and gate 2 reviews before the first push
 - [x] Copilot round 1: ancestors checked before mkdir; control characters refused
 - [x] Copilot round 2: resolved names kept exactly
+- [x] Copilot round 3: unresolvable reads refused, missing paths inside still not found
 - [ ] Stack below merged; this PR retargeted to `main`
 - [ ] CI green, Copilot threads resolved, squash-merged

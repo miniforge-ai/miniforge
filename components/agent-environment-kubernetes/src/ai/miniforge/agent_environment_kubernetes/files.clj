@@ -67,17 +67,22 @@
    leaves the scratch roots or cannot be resolved. A resolved name is kept
    exactly, trailing newlines included, since a link may name a target
    whose name ends in one; parents are cut by parameter expansion for the
-   same reason. A write first checks the nearest ancestor that
-   exists (a symlink counts), so no directory is ever created through a
-   symlink out; then creates the parent, checks it again, checks the path
+   same reason. A read whose path does not resolve checks the nearest
+   ancestor that exists (a symlink counts): one that cannot be resolved,
+   such as a dangling link or a loop, or that resolves outside, is the
+   escape exit; one inside means the file is missing (exit 1). A write
+   first checks that same ancestor, so no directory is ever created through
+   a symlink out; then creates the parent, checks it again, checks the path
    itself when it is a symlink, and writes stdin."
   (let [inside (str/join "|" (map #(str % "/*") scratch-roots))
         escape (str ") ;; *) exit " path-escape-exit " ;; esac")
         resolved (str " || exit " path-escape-exit)
-        resolver "res() { r=$(readlink -f \"$1\" && echo .) || return 1; r=${r%.}; r=${r%?}; }; "]
-    {:read (str resolver "res \"$1\" || exit 1; case \"$r\" in " inside ") exec cat \"$r\" ;; *) exit "
+        resolver (str "res() { r=$(readlink -f \"$1\" && echo .) || return 1; r=${r%.}; r=${r%?}; }; "
+                      "near() { a=$1; while [ ! -e \"$a\" ] && [ ! -L \"$a\" ]; do a=${a%/*}; a=${a:-/}; done; }; ")]
+    {:read (str resolver "res \"$1\" || { near \"$1\"; res \"$a\"" resolved "; case \"$r/\" in " inside
+                ") exit 1 ;; *) exit " path-escape-exit " ;; esac; }; case \"$r\" in " inside ") exec cat \"$r\" ;; *) exit "
                 path-escape-exit " ;; esac")
-     :write (str resolver "d=${1%/*}; d=${d:-/}; a=$d; while [ ! -e \"$a\" ] && [ ! -L \"$a\" ]; do a=${a%/*}; a=${a:-/}; done; "
+     :write (str resolver "d=${1%/*}; d=${d:-/}; near \"$d\"; "
                  "res \"$a\"" resolved "; case \"$r/\" in " inside escape
                  " && mkdir -p \"$d\" && res \"$d\" && case \"$r/\" in " inside escape
                  " && if [ -L \"$1\" ]; then res \"$1\"" resolved "; case \"$r\" in " inside escape "; fi"

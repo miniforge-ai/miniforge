@@ -150,9 +150,11 @@
 
 (def ^{:stratum 1} plant-command
   "Plant links a workload could leave in /work: two that leave the scratch
-   volumes, and a plainly named one whose target's name ends in a newline,
-   beside a decoy holding the same name without it."
+   volumes, two that cannot be resolved (into a missing directory outside,
+   and a loop), and a plainly named one whose target's name ends in a
+   newline, beside a decoy holding the same name without it."
   (str "ln -s /etc/hostname /work/link && ln -s /etc /work/etcdir && "
+       "ln -s /etc/missing-directory/file /work/badlink && ln -s /work/loop /work/loop && "
        "n=$(printf '/work/report\\nx'); n=${n%x}; printf " link-target-text " > \"$n\" && "
        "printf " decoy-text " > /work/report && ln -s \"$n\" /work/nl-link"))
 
@@ -317,6 +319,13 @@
           (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch
                  (anomaly/subtype (protocol/write-file! provider leased "/work/etcdir/new/planted" "x"))))
           (is (= 0 (:exec/exit (protocol/exec! provider leased {:exec/argv ["sh" "-c" "[ ! -e /etc/new ]"] :exec/timeout-ms probe-timeout-ms})))))
+        (testing "given a link that cannot be resolved → the read is refused, while a missing path inside is not found"
+          (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch
+                 (anomaly/subtype (protocol/read-file provider leased "/work/badlink"))))
+          (is (= :anomalies.agent-environment-kubernetes/path-escapes-scratch
+                 (anomaly/subtype (protocol/read-file provider leased "/work/loop"))))
+          (is (= :anomalies.agent-environment-kubernetes/file-read-failed
+                 (anomaly/subtype (protocol/read-file provider leased "/work/nodir/file")))))
         (testing "given a plainly named link to a target whose name ends in a newline → the read returns that target"
           (is (= link-target-text (protocol/read-file provider leased "/work/nl-link"))))
         (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
