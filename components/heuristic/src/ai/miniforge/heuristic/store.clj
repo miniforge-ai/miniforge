@@ -154,7 +154,7 @@
   (let [target (resolve-target file)
         tmp    (create-temp-like! target)]
     (try
-      (spit tmp content :encoding "UTF-8")
+      (spit tmp content)
       (move-into-place! tmp target)
       (finally
         (Files/deleteIfExists (.toPath tmp))))))

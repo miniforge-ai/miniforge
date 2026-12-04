@@ -49,6 +49,12 @@
         (doseq [file (reverse (file-seq (io/file dir)))]
           (.delete ^java.io.File file))))))
 
+(defn- ^{:stratum 0} posix-dir?
+  "True when dir is on a filesystem with POSIX permissions and symlinks; the
+   permission and symlink tests are skipped elsewhere (for example NTFS)."
+  [dir]
+  (.supportsFileAttributeView (Files/getFileStore (.toPath (io/file dir))) "posix"))
+
 (defn- ^{:stratum 0} file-count [dir]
   (count (.listFiles (io/file dir))))
 
@@ -85,25 +91,27 @@
 (deftest ^{:stratum 1} overwrite-preserves-permissions-test
   (with-temp-store
     (fn [s dir]
-      (store/put-value s heuristic-key {:v 1})
-      (let [path (.toPath (io/file dir (str (store/key->filename heuristic-key) ".edn")))]
-        (Files/setPosixFilePermissions path (PosixFilePermissions/fromString shared-mode))
-        (store/put-value s heuristic-key {:v 2})
-        (testing "an entry keeps its mode after overwrite"
-          (is (= shared-mode
-                 (PosixFilePermissions/toString
-                  (Files/getPosixFilePermissions path (make-array LinkOption 0))))))))))
+      (when (posix-dir? dir)
+        (store/put-value s heuristic-key {:v 1})
+        (let [path (.toPath (io/file dir (str (store/key->filename heuristic-key) ".edn")))]
+          (Files/setPosixFilePermissions path (PosixFilePermissions/fromString shared-mode))
+          (store/put-value s heuristic-key {:v 2})
+          (testing "an entry keeps its mode after overwrite"
+            (is (= shared-mode
+                   (PosixFilePermissions/toString
+                    (Files/getPosixFilePermissions path (make-array LinkOption 0)))))))))))
 
 (deftest ^{:stratum 1} overwrite-follows-a-symlinked-entry-test
   (with-temp-store
     (fn [s dir]
       (with-temp-store
         (fn [_ real-dir]
-          (let [real (io/file real-dir "real.edn")
-                link (.toPath (io/file dir (str (store/key->filename heuristic-key) ".edn")))]
-            (spit real (pr-str {:v 0}))
-            (Files/createSymbolicLink link (.toPath real) (make-array FileAttribute 0))
-            (store/put-value s heuristic-key {:v 3})
-            (testing "the link survives and the file it points at is updated"
-              (is (Files/isSymbolicLink link))
-              (is (= {:v 3} (edn/read-string (slurp real)))))))))))
+          (when (posix-dir? dir)
+            (let [real (io/file real-dir "real.edn")
+                  link (.toPath (io/file dir (str (store/key->filename heuristic-key) ".edn")))]
+              (spit real (pr-str {:v 0}))
+              (Files/createSymbolicLink link (.toPath real) (make-array FileAttribute 0))
+              (store/put-value s heuristic-key {:v 3})
+              (testing "the link survives and the file it points at is updated"
+                (is (Files/isSymbolicLink link))
+                (is (= {:v 3} (edn/read-string (slurp real))))))))))))
