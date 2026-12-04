@@ -18,8 +18,7 @@ API surface class 1: in-process EDN.
 
 Application: a sweep over the ledger that reuses the reconcile path.
 
-Base branch: `main`, once PR #2617 merges; until then this branch also carries the commits of
-PR #2617 and PR #2615.
+Base branch: `main`. Depends on nothing open; PR #2617, which it builds on, is merged.
 
 ## Motivation
 
@@ -82,8 +81,8 @@ still the one read.
 2. The existing reconcile and takeover tests pass unchanged over the `settled!` refactor.
 3. Mutation check: with each of the 7 new checks removed or inverted in turn, at least one test
    fails.
-4. The agent-environment suite passes: 162 tests with 616 assertions, counting the stacked PRs'
-   tests. clj-kondo and stratum-lint are clean.
+4. The agent-environment suite passes: 162 tests with 616 assertions. clj-kondo and stratum-lint
+   are clean.
 
 Fake-provider evidence only. Receipts stay `:profile/unqualified`.
 
@@ -93,7 +92,7 @@ Nothing deploys. The component is opt-in.
 
 ## Related Issues/PRs
 
-Issue #2506 (expired-claim sweep); parent tracker issue #2439. Stacked on PR #2617.
+Issue #2506 (expired-claim sweep); parent tracker issue #2439. Builds on PR #2617 (merged).
 
 ## Checklist
 
