@@ -119,6 +119,14 @@
    killed after its last finished namespace."
   "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors.\n")
 
+(def ^{:stratum 0} ^:private cut-after-failure
+  "A run stopped after a namespace's FAIL block, before that namespace's
+   summary line: every summed count is clean, but a test failed."
+  (str "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors.\n\n"
+       "Testing demo.cut-test\n\n"
+       "FAIL in (cut-off-test) (cut_test.clj:7)\n"
+       "expected: 1\n  actual: 2\n"))
+
 (def ^{:stratum 0} ^:private sigkill
   "SIGKILL's signal number, the one the kernel's out-of-memory killer sends."
   9)
@@ -383,7 +391,13 @@
   (testing "given output that cannot be parsed → uncounted"
     (is (true? (:uncounted-error? (verify/parse-test-output "Syntax error compiling" 1)))))
   (testing "given counted failures → not uncounted"
-    (is (not (:uncounted-error? (verify/parse-test-output multi-namespace-run 1))))))
+    (is (not (:uncounted-error? (verify/parse-test-output multi-namespace-run 1)))))
+  (testing "given a run stopped after a FAIL block, before its summary → the block counts"
+    (let [r (verify/parse-test-output cut-after-failure oom-killed-exit)]
+      (is (not (:uncounted-error? r)))
+      (is (= 1 (:fail-count r)))
+      (is (= 0 (:error-count r)))
+      (is (= ["cut-off-test"] (map :test (:failures r)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -438,7 +452,11 @@
       (is (= 0 (get-in result [:metrics :fail-count])))))
   (testing "given a counted failure → it still counts"
     (let [result (entered-result (verify/parse-test-output multi-namespace-run 1))]
-      (is (= 1 (get-in result [:metrics :fail-count]))))))
+      (is (= 1 (get-in result [:metrics :fail-count])))))
+  (testing "given a run stopped after a FAIL block → that test counts as failed"
+    (let [result (entered-result (verify/parse-test-output cut-after-failure oom-killed-exit))]
+      (is (= 1 (get-in result [:metrics :fail-count])))
+      (is (= ["cut-off-test"] (map :test (get-in result [:metrics :failures])))))))
 
 (use-fixtures :each
   (fn [f]

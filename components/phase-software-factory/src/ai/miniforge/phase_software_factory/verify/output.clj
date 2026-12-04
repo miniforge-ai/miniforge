@@ -17,11 +17,19 @@
   (reduce + 0 (map #(parse-long (nth % group)) (re-seq pattern output))))
 
 (defn- ^{:stratum 0} uncounted-exit?
-  "True when every parsed count is clean yet the runner exited non-zero: the
-   run failed outside any test (a brick that failed to compile leaves no
+  "True when every count is clean yet the runner exited non-zero: the run
+   failed outside any test (a brick that failed to compile leaves no
    summary line; a killed test process stops before printing one)."
   [fail-count error-count exit-code]
   (and (zero? fail-count) (zero? error-count) (not (zero? exit-code))))
+
+(defn- ^{:stratum 0} block-counts
+  "[failures errors] counted from failure blocks. A run stopped after a
+   namespace's FAIL or ERROR block, before its summary line, leaves the
+   summed counts clean; its blocks still name the tests that failed."
+  [blocks]
+  (let [kinds (frequencies (map :kind blocks))]
+    [(get kinds :fail 0) (get kinds :error 0)]))
 
 (defn- ^{:stratum 0} uncounted-exit-result
   "`parsed` with one error that stands for the non-zero exit, so a failed run
@@ -94,10 +102,12 @@
     (not (zero? exit-code)) (uncounted-exit-result exit-code)))
 
 (defn- ^{:stratum 1} parse-clojure [output exit-code]
-  (let [failures (sum-groups config/namespace-summary-pattern 1 output)
-        errors (sum-groups config/namespace-summary-pattern 2 output)
-        passed? (and (zero? failures) (zero? errors) (zero? exit-code))
+  (let [summed-failures (sum-groups config/namespace-summary-pattern 1 output)
+        summed-errors (sum-groups config/namespace-summary-pattern 2 output)
+        clean? (and (zero? summed-failures) (zero? summed-errors))
+        passed? (and clean? (zero? exit-code))
         blocks (if passed? [] (failure-blocks output))
+        [failures errors] (if clean? (block-counts blocks) [summed-failures summed-errors])
         tests (sum-groups config/ran-tests-pattern 1 output)
         assertions (sum-groups config/ran-tests-pattern 2 output)]
     (cond-> (assoc (result/summary passed? tests assertions failures errors output) :failures blocks)
