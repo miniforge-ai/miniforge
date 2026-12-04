@@ -117,6 +117,17 @@
   (let [synced (durability/sync-ancestry! (io/file dir))]
     (when (anomaly/anomaly? synced) synced)))
 
+(defn- ^{:stratum 0} unlink!
+  "Remove the `linked` report files newest first, syncing `dir` after each
+   removal and stopping when a sync fails, so a crash or failure during
+   rollback can leave the JSON without its EDN but never the EDN without its
+   JSON."
+  [linked dir]
+  (some (fn [target]
+          (Files/deleteIfExists (.toPath (io/file target)))
+          (anomaly/anomaly? (durability/sync-ancestry! (io/file dir))))
+        (rseq linked)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} json-key-collision?
@@ -133,9 +144,10 @@
 (defn- ^{:stratum 1} publish-pair!
   "Write both bodies to temp files in `dir`, then link the JSON and then the
    EDN into place, syncing `dir` after each link. Returns nil, or the anomaly
-   a sync returned. On any failure the files this call linked are removed;
-   temp files always are. A crash can leave a temp file or a JSON without
-   its EDN, never a partial report or an EDN without its JSON."
+   a sync returned. On any failure the files this call linked are removed
+   through `unlink!`; temp files always are. A crash can leave a temp file
+   or a JSON without its EDN, never a partial report or an EDN without its
+   JSON."
   [dir [json json-body] [edn edn-body]]
   (let [json-tmp (write-temp! dir json-body)]
     (try
@@ -144,7 +156,7 @@
             result  (volatile! ::failed)]
         (try (vreset! result (or (link! json-tmp json dir linked) (link! edn-tmp edn dir linked)))
              (finally
-               (when (some? @result) (run! #(Files/deleteIfExists (.toPath (io/file %))) @linked))
+               (when (some? @result) (unlink! @linked dir))
                (Files/deleteIfExists edn-tmp))))
       (finally (Files/deleteIfExists json-tmp)))))
 

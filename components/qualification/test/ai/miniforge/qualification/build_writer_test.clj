@@ -155,12 +155,13 @@
       (is (= "old" (slurp target))))))
 
 (deftest ^{:stratum 1} test-failed-directory-sync-leaves-no-report
-  (testing "given a directory sync failing after the JSON link or after the EDN link → its anomaly, no report file left"
-    (doseq [failing-call [1 2]]
-      (let [dir (temp-dir) calls (atom 0)]
-        (with-redefs [durability/sync-ancestry! (fn [d] (if (= failing-call (swap! calls inc)) (anomaly/anomaly :fault "sync failed" {}) d))]
+  (testing "given a sync failing after the JSON or EDN link → its anomaly, no report file; the rollback's sync failing too → only the JSON stays"
+    (doseq [[failing left] [[#{1} #{}] [#{2} #{}] [#{2 3} #{:json}]]]
+      (let [dir (temp-dir) calls (atom 0) paths (writer/report-paths dir report)]
+        (with-redefs [durability/sync-ancestry! (fn [d] (if (failing (swap! calls inc)) (anomaly/anomaly :fault "sync failed" {}) d))]
           (is (= "sync failed" (:anomaly/message (writer/write-report! dir report)))))
-        (is (empty? (.list (.getParentFile (io/file (:edn (writer/report-paths dir report)))))))))))
+        (is (= (set (map #(.getName (io/file (paths %))) left))
+               (set (.list (.getParentFile (io/file (:edn paths)))))))))))
 
 (deftest ^{:stratum 1} test-written-report-round-trips
   (testing "given a report → the EDN reads back equal, the JSON keeps namespaced names, no temp file stays"

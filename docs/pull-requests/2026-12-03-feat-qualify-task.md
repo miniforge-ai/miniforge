@@ -47,7 +47,8 @@ promised crash-safe report files once the command-line entry point existed.
    (`file-durability/sync-ancestry!`), so a power loss cannot keep the EDN's
    name and lose the JSON's. A link replaces nothing. On any failure,
    including a sync's anomaly (returned as the write failure), the files this
-   call linked are removed; temp files always are. A crash can leave a temp
+   call linked are removed newest first, with a directory sync after each
+   removal, stopping if a sync fails; temp files are always removed. A crash can leave a temp
    file or a JSON without its EDN, never a partial report or an EDN without
    its JSON. A file system without hard links fails the write.
 
@@ -61,11 +62,12 @@ promised crash-safe report files once the command-line entry point existed.
 2. Writer tests: a temp write that fails leaves no file; publishing onto an
    existing file throws and keeps it; an existing JSON or EDN fails the run,
    keeps the existing file, and leaves nothing else; a directory sync that
-   fails after either link returns its anomaly and leaves no report file; a
-   successful write leaves exactly the two report files.
+   fails after either link returns its anomaly and leaves no report file,
+   and when the rollback's own sync fails only the JSON stays; a successful
+   write leaves exactly the two report files.
 3. Mutation checks: removing the environment stripping, the one-argument
    check, the JSON rollback, the temp-file deletion, the failed-write
-   cleanup or the directory sync each fails a test.
+   cleanup, the directory sync, or newest-first rollback each fails a test.
 4. By hand: `bb qualify` with no argument, an unknown gate and two arguments
    prints the usage or unknown-gate message and exits 2; a probe registry
    entry launches a JVM, and its exit code 1 comes back.
