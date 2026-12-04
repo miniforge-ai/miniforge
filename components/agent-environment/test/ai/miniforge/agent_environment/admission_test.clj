@@ -70,17 +70,17 @@
 
 (deftest ^{:stratum 2} test-grant-must-authorize-this-provision
   (testing "given a live provision grant for the run → admitted"
-    (is (nil? (admission/grant-refusal (provision-grant) acting (request) now))))
+    (is (nil? (admission/grant-refusal admission/provision-effect (provision-grant) acting (request) now))))
   (testing "given each way the grant can fail → its own reason"
-    (is (= :anomalies.agent-environment/grant-absent (admission/grant-refusal nil acting (request) now)))
+    (is (= :anomalies.agent-environment/grant-absent (admission/grant-refusal admission/provision-effect nil acting (request) now)))
     (is (= :anomalies.agent-environment/grant-wrong-effect
-           (admission/grant-refusal (provision-grant :effect-class :effect/push) acting (request) now)))
+           (admission/grant-refusal admission/provision-effect (provision-grant :effect-class :effect/push) acting (request) now)))
     (is (= :anomalies.agent-environment/grant-wrong-principal
-           (admission/grant-refusal (provision-grant :principal "someone-else") acting (request) now)))
+           (admission/grant-refusal admission/provision-effect (provision-grant :principal "someone-else") acting (request) now)))
     (is (= :anomalies.agent-environment/grant-scope-mismatch
-           (admission/grant-refusal (provision-grant :scope {:environment/run-id (random-uuid)}) acting (request) now)))
+           (admission/grant-refusal admission/provision-effect (provision-grant :scope {:environment/run-id (random-uuid)}) acting (request) now)))
     (is (= :anomalies.agent-environment/grant-inactive
-           (admission/grant-refusal (provision-grant) acting (request) (.plusSeconds now (inc ttl-seconds)))))))
+           (admission/grant-refusal admission/provision-effect (provision-grant) acting (request) (.plusSeconds now (inc ttl-seconds)))))))
 
 (deftest ^{:stratum 2} test-expired-request-is-refused
   (let [expires-at (.plusSeconds now ttl-seconds)]

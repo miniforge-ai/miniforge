@@ -76,14 +76,16 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(deftest ^{:stratum 2} test-a-reservation-records-its-claim-and-digest
+(deftest ^{:stratum 2} test-a-reservation-records-its-claim-digest-and-grant
   (let [w (outage-world)
         req (fx/request w (:a w))
         c (short-claim-controller w)
-        expected (lease/claim (:controller/id c) (.plusMillis start short-ttl-ms))]
-    (controller/claim! c req)
+        expected (lease/claim (:controller/id c) (.plusMillis start short-ttl-ms))
+        grant-id (faults/grant-id w)]
+    (controller/claim! c req grant-id)
     (is (= expected (:entry/claim (stored w req))))
-    (is (= (lease/request-digest req) (:entry/request-digest (stored w req))))))
+    (is (= (lease/request-digest req) (:entry/request-digest (stored w req))))
+    (is (= grant-id (:entry/grant-id (stored w req))))))
 
 (deftest ^{:stratum 2} test-provisioning-waits-for-a-live-claim
   (let [w (outage-world)

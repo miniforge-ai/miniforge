@@ -12,7 +12,7 @@
 
 (def ^{:stratum 0 :private true} native-command
   "Read an immutable packaged script from stdin and pass paths only as arguments."
-  ["/usr/bin/osascript" "-l" "JavaScript" "-"])
+  ["/usr/bin/osascript" "-l" "JavaScript" "-" "--paths"])
 
 (def ^{:stratum 0 :private true} native-script
   "Vendored read-only Darwin ACL metadata probe, loaded only on macOS."

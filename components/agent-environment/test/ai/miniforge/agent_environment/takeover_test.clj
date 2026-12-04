@@ -90,7 +90,7 @@
 (deftest ^{:stratum 1} test-a-partial-environment-is-deleted-not-adopted
   (let [w (outage-world {:fake/fail-step :step/workload})
         req (fx/request w (:a w))]
-    (controller/claim! (:c w) req)
+    (controller/claim! (:c w) req (faults/grant-id w))
     (protocol/provision! (:fake w) (target-of req first-generation) req)
     (let [uid (live-uid w)]
       (is (= :anomalies.agent-environment/provisioning-failed (reason (faults/reacquire w (faults/late-controller w) req))))
@@ -105,7 +105,7 @@
 (deftest ^{:stratum 1} test-a-cleanup-left-without-a-uid-is-reconciled-once
   (let [w (outage-world)
         req (fx/request w (:a w))]
-    (controller/claim! (:c w) req)
+    (controller/claim! (:c w) req (faults/grant-id w))
     (protocol/provision! (:fake w) (target-of req first-generation) req)
     (controller/settle-provision! (:c w) req first-generation :state/cleanup-uncertain nil)
     (swap! (:faults w) assoc :before-write #(faults/reacquire w (faults/late-controller w) req))
@@ -151,7 +151,7 @@
 (deftest ^{:stratum 1} test-an-interrupted-reconcile-is-resumed-once-its-claim-expires
   (let [w (outage-world)
         req (fx/request w (:a w))]
-    (controller/claim! (:c w) req)
+    (controller/claim! (:c w) req (faults/grant-id w))
     (protocol/provision! (:fake w) (target-of req first-generation) req)
     (controller/settle-provision! (:c w) req first-generation :state/cleanup-uncertain nil)
     (swap! (:faults w) assoc :writes 1)
