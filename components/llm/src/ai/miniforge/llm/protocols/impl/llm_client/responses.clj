@@ -37,13 +37,14 @@
 (defn ^{:stratum 0} llm-success
   "Build a successful LLM response.
 
-   Without a `usage` map the backend reported no usage: `:tokens` is 0 so
+   Without a usage map, or with an empty one (an HTTP provider that sent
+   neither count), the backend reported no usage: `:tokens` is 0 so
    arithmetic downstream holds, and `:usage-unavailable? true` says the 0
    is not a measurement. A reported usage of zero carries no mark."
   ([content]
    (llm-success content nil))
   ([content {:keys [usage exit-code]}]
-   (let [unreported? (nil? usage)
+   (let [unreported? (empty? usage)
          usage (or usage {:input-tokens 0 :output-tokens 0})]
      (cond-> {:success true
               :content content

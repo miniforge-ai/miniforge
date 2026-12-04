@@ -24,6 +24,7 @@
    [clojure.test :refer [deftest testing is]]
    [cheshire.core :as json]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
    [ai.miniforge.llm.usage-ledger :as usage-ledger]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -58,6 +59,14 @@
            (usage-ledger/record usage-ledger/empty-totals {:tokens 0}))))
   (testing "no ledger: the response passes through untouched"
     (is (= {:tokens 5} (usage-ledger/record! nil {:tokens 5})))))
+
+(deftest ^{:stratum 0} llm-success-marks-only-unreported-usage-test
+  (testing "no usage map, or an empty one, is unreported"
+    (is (true? (:usage-unavailable? (responses/llm-success "ok"))))
+    (is (true? (:usage-unavailable? (responses/llm-success "ok" {:usage {}})))))
+  (testing "a reported zero is a measurement"
+    (is (not (contains? (responses/llm-success "ok" {:usage {:input-tokens 0 :output-tokens 0}})
+                        :usage-unavailable?)))))
 
 (deftest ^{:stratum 0} record-usage-adds-a-call-made-outside-a-client-test
   (let [ledger (llm/create-usage-ledger)]
