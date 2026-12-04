@@ -18,6 +18,7 @@
 (ns ai.miniforge.cli.catalog.command
   "Command boundary for the catalog implementation loop."
   (:require [cheshire.core :as json]
+            [clojure.string :as str]
             [ai.miniforge.cli.catalog.cycle :as cycle]
             [ai.miniforge.cli.catalog.attempt :as attempt]
             [ai.miniforge.cli.catalog.evidence :as evidence]
@@ -32,6 +33,9 @@
   (state/persist! root config ledger))
 
 (defn ^{:stratum 0} plan! [source run-url config candidate now]
+  (let [origin (state/execute! source "git" "remote" "get-url" "origin")
+        repository (state/execute! source "gh" "repo" "view" origin "--json" "nameWithOwner" "--jq" ".nameWithOwner")]
+    (state/checked [:= (str/lower-case (:target-repo config))] (str/lower-case repository)))
   (state/execute! source "git" "fetch" "origin" (:source-branch config))
   (let [baseline (state/execute! source "git" "rev-parse" "FETCH_HEAD^{commit}")]
     (factory/planned-attempt config candidate baseline run-url now)))

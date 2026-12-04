@@ -29,7 +29,8 @@
        (string? (:test_digest receipt)) (re-matches #"[a-f0-9]{64}" (:test_digest receipt))
        (pos-int? (get-in receipt [:counts :test]))
        (nat-int? (get-in receipt [:counts :fail]))
-       (zero? (get-in receipt [:counts :error] -1))))
+       (= 0 (get-in receipt [:counts :error]))
+       (integer? (:exit receipt))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

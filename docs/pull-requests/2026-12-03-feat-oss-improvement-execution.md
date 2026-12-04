@@ -27,10 +27,12 @@ in the actual committed diff.
 ## Testing Plan
 
 Verify cold state, checkpoint ordering, resumed PR ownership, review and CI gates, and failure retention. Run a real
-hosted implementation and experiment. Fifty-seven targeted tests with 195 assertions pass, including real Git hooks,
+hosted implementation and experiment. Sixty-four targeted tests with 216 assertions pass, including real Git hooks,
 hook configuration override, pipeline option forwarding, immutable publication, and adoption receipts. Catalog provenance
 survives spec normalization. Ambiguous PR creation remains active for branch reconciliation, and head-read errors retain
-their original classification.
+their original classification. Reject a mismatched source origin before claiming work, and verify the actual acquired
+worktree head before agent execution. Definite failures checkpoint immediately; ambiguous publication remains active for
+reconciliation, and interruptions propagate. Malformed receipts fail comparison without throwing.
 
 ## Deployment Plan
 

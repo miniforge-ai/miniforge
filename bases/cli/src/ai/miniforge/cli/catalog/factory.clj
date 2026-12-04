@@ -56,6 +56,7 @@
 
 (defn ^{:stratum 0} allowed-path? [config path]
   (and (some #(str/starts-with? path %) (:allowed-path-prefixes config))
+       (boolean (re-find #"^(?:(?:components|bases)/[^/]+/(?:src|test|test-resources)/|docs/pull-requests/)" path))
        (not-any? #(str/starts-with? path %) (:blocked-path-prefixes config))
        (not (re-find #"(^|/)(deps|bb)\.edn$" path))
        (not (re-find #"(^|/)\." path))
@@ -105,6 +106,7 @@
         id (UUID/fromString (:id record))]
     (runner/run-workflow-from-spec! spec {:backend :opencode :session-id id :quiet false
                                         :execution-opts {:create-pr? false :disable-dag-execution true
+                                                         :expected-start-commit (:baseline_commit record)
                                                          :release/base-branch (:base_branch record)}
                                         :execution-mode :local})))
 

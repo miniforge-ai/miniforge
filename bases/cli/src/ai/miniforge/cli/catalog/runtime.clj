@@ -21,7 +21,9 @@
             [ai.miniforge.cli.catalog.attempt :as attempt]
             [ai.miniforge.cli.catalog.factory :as factory]
             [ai.miniforge.cli.catalog.github :as github]
-            [ai.miniforge.cli.catalog.state :as state])
+            [ai.miniforge.cli.catalog.state :as state]
+            [ai.miniforge.redaction.interface :as redaction]
+            [ai.miniforge.resource-cleanup.interface :as cleanup])
   (:import [java.time Instant Duration]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -49,12 +51,17 @@
 (defn ^{:stratum 1} expired? [config record]
   (elapsed? (:started_at record) (:max-pr-age-hours config)))
 
-(defn ^{:stratum 1} execute! [config source candidate record]
-  (let [path (str (fs/create-temp-file {:prefix "catalog-spec-" :suffix ".edn"}))
-        _ (spit path (pr-str (factory/specification config candidate record)))
-        context (factory/execute! config candidate record source path)
-        publication (factory/publish! config record context source)]
-    (factory/outcome record context publication (now))))
+(defn ^{:stratum 1} execution-failed! [config source record error]
+  (when-let [fatal (cleanup/fatal-cause error)] (cleanup/propagate! fatal))
+  (binding [*out* *err*] (println (redaction/redact (ex-message error))))
+  (try
+    (if-let [pr (github/find-pr source config (:branch record))]
+      (assoc record :status "running" :reason "publication_pending_reconciliation"
+             :pr_number (:number pr) :pr_url (:url pr) :updated_at (now))
+      (assoc record :status "failed" :reason "execution_exception" :updated_at (now)))
+    (catch Exception lookup-error
+      (when-let [fatal (cleanup/fatal-cause lookup-error)] (cleanup/propagate! fatal))
+      (assoc record :status "running" :reason "publication_pending_reconciliation" :updated_at (now)))))
 
 (defn ^{:stratum 1} terminal! [root source config ledger record pr reason]
   (when (and (attempt/owned-pr? record pr) (= "OPEN" (:state pr)))
@@ -83,6 +90,15 @@
       (save! root config (attempt/record-attempt ledger observed) observed))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} execute! [config source candidate record]
+  (try
+    (let [path (str (fs/create-temp-file {:prefix "catalog-spec-" :suffix ".edn"}))
+        _ (spit path (pr-str (factory/specification config candidate record)))
+        context (factory/execute! config candidate record source path)
+        publication (factory/publish! config record context source)]
+      (factory/outcome record context publication (now)))
+    (catch Exception error (execution-failed! config source record error))))
 
 (defn ^{:stratum 2} recover! [root source config ledger record pr]
   (if (or (expired? config record) (previous-run-completed? source config record))

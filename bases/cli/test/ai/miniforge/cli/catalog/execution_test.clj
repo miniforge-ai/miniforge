@@ -18,6 +18,7 @@
 (ns ai.miniforge.cli.catalog.execution-test
   (:require [clojure.test :refer [deftest is]]
             [ai.miniforge.cli.catalog.cycle :as cycle]
+            [ai.miniforge.cli.catalog.command :as command]
             [ai.miniforge.cli.catalog.evidence :as evidence]
             [ai.miniforge.cli.catalog.factory :as factory]
             [ai.miniforge.cli.catalog.fixtures :as f]
@@ -53,12 +54,13 @@
 (deftest ^{:stratum 0} test-protected-paths-cannot-be-published
   (let [config (state/configuration)]
     (is (factory/allowed-path? config "components/example/src/ai/miniforge/example/core.clj"))
-    (is (= :missing-committed-pr-document (factory/publication-refusal config [["M" "components/example/core.clj"]])))
+    (is (= :missing-committed-pr-document (factory/publication-refusal config [["M" "components/example/src/example/core.clj"]])))
     (is (= :missing-committed-pr-document (factory/publication-refusal config [["D" "docs/pull-requests/old.md"]])))
     (is (nil? (factory/publication-refusal config [["A" "docs/pull-requests/change.md"]])))
     (doseq [path [".github/workflows/ci.yml" "deps.edn" "standards/miniforge/agents.md"
                   "components/example/deps.edn" "bases/cli/src/ai/miniforge/cli/catalog/state.clj"
                   "components/example/.credentials.edn" "components/llm/resources/llm/client-defaults.edn"
+                  "components/workflow-software-factory/resources/workflows/canonical-sdlc-v2.0.0.edn"
                   "components/agent/resources/config/agent/tool-policy.edn"]]
       (is (not (factory/allowed-path? config path))))))
 
@@ -98,10 +100,34 @@
           input (runner-context/spec->workflow-input spec)]
       (is (= record (get-in input [:metadata :catalog/attempt])))
       (is (= f/source-sha (:spec/branch spec)))
+      (is (= f/source-sha (get-in opts [:execution-opts :expected-start-commit])))
       (is (false? (get-in opts [:execution-opts :create-pr?])))
       (is (true? (get-in opts [:execution-opts :disable-dag-execution]))))))
 
+(deftest ^{:stratum 0} test-definite-failure-is-recorded-but-uncertain-publication-stays-active
+  (doseq [pr [nil (f/pull-request)]]
+    (with-redefs [factory/execute! (fn [& _] (throw (ex-info "Fixture failure" {})))
+                  github/find-pr (constantly pr)]
+      (let [result (runtime/execute! (state/configuration) "/tmp" {:card (f/card) :assessment (f/assessment)} (f/record))]
+        (is (= (if pr "running" "failed") (:status result)))))))
+
+(deftest ^{:stratum 0} test-interruption-is-propagated-for-orphan-reconciliation
+  (with-redefs [factory/execute! (fn [& _] (throw (InterruptedException. "Fixture interruption")))]
+    (let [observed (try
+                     (runtime/execute! (state/configuration) "/tmp" {:card (f/card) :assessment (f/assessment)} (f/record))
+                     (catch InterruptedException _ {:caught true :interrupted (.isInterrupted (Thread/currentThread))})
+                     (finally (Thread/interrupted)))]
+      (is (:caught observed))
+      (is (:interrupted observed)))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-mismatched-source-repository-is-rejected-before-fetch-or-paid-work
+  (let [calls (atom [])]
+    (with-redefs [state/execute! (fn [_ & args] (swap! calls conj args)
+                                  (if (= "git" (first args)) "https://github.com/other/repo.git" "other/repo"))]
+      (is (thrown? Exception (command/plan! "/tmp/source" "" (state/configuration) {} (now)))))
+    (is (= 2 (count @calls)))))
 
 (deftest ^{:stratum 1} test-unresolved-publication-retains-the-reconciliation-lane
   (doseq [type [:pr-unresolved :pr-unconfirmed :pr-create-failed]]
@@ -131,6 +157,9 @@
                            [(assoc-in baseline [:counts :fail] 0) candidate]
                            [baseline (assoc candidate :head_commit f/merged-sha)]
                            [baseline (assoc candidate :test_digest (apply str (repeat 64 "b")))]
+                           [(assoc-in baseline [:counts :error] nil) candidate]
+                           [baseline (assoc candidate :exit nil)]
+                           [baseline (assoc candidate :exit "0")]
                            [baseline (assoc-in candidate [:counts :test] 0)]]]
       (is (not (evidence/improved? record before after))))))
 
