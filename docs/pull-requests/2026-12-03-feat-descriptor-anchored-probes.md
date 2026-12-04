@@ -42,17 +42,29 @@ Verify descriptor-bound relative I/O under directory replacement on JVM and Baba
 Test mismatch refusal, disposable publication, cross-runtime locks, cleanup, and timeouts.
 Check both JVM compositions, stock Babashka, and a fresh packaged CLI serially.
 
-Baseline before adding the qualifying checker: the native packet ran 76 tests/330 assertions in each of those
-four contexts. Both JVM products passed all 43 component tests/275 assertions;
-the new pure request tests passed 2/14 in each Babashka context. Seventeen exact
-namespace examples passed in every context, including a hot-runtime path swap.
+The complete composed native packet passed 83 tests/347 assertions in each context.
+Both JVM products passed all 44 component tests/282 assertions.
+Request tests passed 2/17 and runtime-selection tests passed 1/4 in both Babashka contexts.
+Nineteen exact namespace examples passed in each context, including a hot-runtime path swap.
+The local harness separately requires an actual retained-directory qualified-host positive in each context.
+Generic hosted checks also exercise correct refusal on unsupported backing stores.
 
-Six deliberate faults each produced assertion failures with zero errors in all four contexts.
-Omitting native cwd binding produced three failures; leaking host printer bindings produced one.
-Omitting request validation produced seven; omitting budget validation produced five.
-Omitting native cleanup and using absolute directory confirmation each produced one.
+Eight deliberate faults produced these assertion failures in every context, always with zero errors:
+
+| Fault | Failures |
+| --- | --- |
+| Omitted native cwd binding | 4 |
+| Leaked host printer bindings | 2 |
+| Omitted request validation | 8 |
+| Omitted budget validation | 5 |
+| Invoked unknown native image as JVM | 3 |
+| Omitted native cleanup | 1 |
+| Dropped required qualification profile | 1 |
+| Used absolute directory confirmation | 1 |
+
 The timeout fixture still reaps its worker after the deliberate cleanup fault.
 Strict lint reported zero errors/warnings; inferred strata and Poly check passed.
+Only the supported installed runtime dialect executes; other native images refuse without being treated as JVMs.
 
 ## Deployment plan
 
@@ -65,6 +77,6 @@ Foundation for #2555 finding4793860321; downstream authority-file protection and
 
 ## Checklist
 
-- [ ] Final composed cross-runtime proofs and fault controls.
+- [x] Final composed cross-runtime proofs and fault controls.
 - [ ] Actual post-hook standards and adversarial owner review.
 - [ ] Bounded signed commits, current-head CI and settled automatic/full reviews.
