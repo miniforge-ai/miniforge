@@ -32,19 +32,11 @@
   "The usage each streamed Codex turn reports; arbitrary but distinct."
   {:input_tokens 100 :output_tokens 20})
 
-(defn ^{:stratum 0} ledger-client
-  "A Codex client on `ledger`: streaming calls emit `lines`; buffered
-   calls return plain text with no usage."
-  [ledger lines]
-  (llm/create-client
-   {:backend :codex
-    :usage-ledger ledger
-    :stream-exec-fn (fn [_cmd on-line _opts]
-                      (run! on-line lines)
-                      {:out (str/join "\n" lines) :err "" :exit 0})
-    :exec-fn (fn
-               ([_cmd] {:out "buffered answer" :err "" :exit 0})
-               ([_cmd _opts] {:out "buffered answer" :err "" :exit 0}))}))
+(def ^{:stratum 0} buffered-answer
+  "A buffered Codex call's output with an answer but no turn.completed,
+   so no usage is reported."
+  (json/generate-string {:type "item.completed"
+                         :item {:id "item_0" :type "agent_message" :text "buffered answer"}}))
 
 (deftest ^{:stratum 0} record-folds-calls-tokens-and-cost-test
   (testing "tokens and cost add; every response is a call"
@@ -74,6 +66,20 @@
     (is (= 1 (:calls (llm/usage-totals ledger))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} ledger-client
+  "A Codex client on `ledger`: streaming calls emit `lines`; buffered
+   calls answer with `buffered-answer`, reporting no usage."
+  [ledger lines]
+  (llm/create-client
+   {:backend :codex
+    :usage-ledger ledger
+    :stream-exec-fn (fn [_cmd on-line _opts]
+                      (run! on-line lines)
+                      {:out (str/join "\n" lines) :err "" :exit 0})
+    :exec-fn (fn
+               ([_cmd] {:out buffered-answer :err "" :exit 0})
+               ([_cmd _opts] {:out buffered-answer :err "" :exit 0}))}))
 
 (def ^{:stratum 1} streamed-turn
   "One completed `codex exec` turn, as JSONL lines."
