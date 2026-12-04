@@ -55,7 +55,9 @@ any future helper call, without threading usage through each caller.
    set. `chat` goes through `complete`, so it is covered. A client without
    a ledger behaves as before. When an empty stream is retried without
    streaming, `handle-streaming` records the empty first invocation as a
-   call as well; it is unknown usage when it wrote output.
+   call too, before the retry, so a retry that throws still leaves both
+   counted. It exited 0, so the backend ran it, and it reported no usage:
+   it is unknown usage even when its stdout was blank.
 3. `responses/llm-success` marks a success built without a usage map, or
    with an empty one, `:usage-unavailable? true`. An HTTP provider that
    sends neither count produces the empty map. Its `:tokens` stays 0 so arithmetic holds,
@@ -81,7 +83,9 @@ any future helper call, without threading usage through each caller.
    - A failed call with no usage, or one missing a count, is unknown
      usage; one with complete usage and a cost is exact.
    - A cache-only call with no cost leaves the cost incomplete.
-   - An empty stream and its retry count as two calls.
+   - An empty stream and its retry count as two calls, also when the
+     retry throws; a blank first invocation is unknown usage even when the
+     retry reports its own.
 2. Mutation check: without recording in `complete*`, the client test
    fails. Without recording the thrown call, the throw test fails. Treating
    failed calls as exact fails 3 assertions. Dropping the cache check or

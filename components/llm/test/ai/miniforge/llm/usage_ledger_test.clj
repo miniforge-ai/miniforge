@@ -24,6 +24,7 @@
    [clojure.test :refer [deftest testing is]]
    [cheshire.core :as json]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
    [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
    [ai.miniforge.llm.usage-ledger :as usage-ledger]))
 
@@ -126,6 +127,14 @@
       (is (= 2 (:calls (llm/usage-totals ledger))))
       (is (true? (:tokens-unavailable? (llm/usage-totals ledger)))))))
 
+(defn ^{:stratum 0} blank-stream-client
+  "A Codex client on `ledger` whose streamed call exits 0 with blank
+   stdout, so it is retried without streaming."
+  [ledger]
+  (llm/create-client {:backend :codex
+                      :usage-ledger ledger
+                      :stream-exec-fn (fn [_cmd _on-line _opts] {:out "" :err "" :exit 0})}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ledger-client
@@ -147,6 +156,28 @@
   (mapv json/generate-string
         [{:type "item.completed" :item {:id "item_0" :type "agent_message" :text "Done."}}
          {:type "turn.completed" :usage turn-usage}]))
+
+(deftest ^{:stratum 1} a-blank-first-invocation-is-unknown-usage-test
+  (testing "blank stdout is unreported usage, not a measured 0, though the retry reports its own"
+    (let [ledger (llm/create-usage-ledger)]
+      (with-redefs [llm-client/complete-impl
+                    (fn [_ _] {:success true :content "retried" :tokens 10 :cost-usd 0.01
+                               :usage {:input-tokens 7 :output-tokens 3}})]
+        (llm/complete-stream (blank-stream-client ledger) {:prompt "one"} (fn [_] nil)))
+      (is (= 2 (:calls (llm/usage-totals ledger))))
+      (is (= 10 (:tokens (llm/usage-totals ledger))))
+      (is (true? (:tokens-unavailable? (llm/usage-totals ledger)))))))
+
+(deftest ^{:stratum 1} a-throwing-retry-still-counts-both-invocations-test
+  (testing "the first invocation is recorded before a retry that throws"
+    (let [ledger (llm/create-usage-ledger)]
+      (with-redefs [llm-client/complete-impl
+                    (fn [_ _] (throw (InterruptedException. "watchdog")))]
+        (is (thrown? InterruptedException
+                     (llm/complete-stream (blank-stream-client ledger) {:prompt "one"}
+                                          (fn [_] nil)))))
+      (is (= 2 (:calls (llm/usage-totals ledger))))
+      (is (true? (:tokens-unavailable? (llm/usage-totals ledger)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -402,12 +402,16 @@
           ;; A caller that journals every provider call sets
           ;; `:empty-stream-fallback? false`, so an empty stream is
           ;; returned as it is instead of retried unjournaled.
-          fallback-response (when (and (not (false? (:empty-stream-fallback? request)))
-                                       (cli-output/blank-streaming-success? exit-code
-                                                                            final-content
-                                                                            tool-call-count
-                                                                            usage))
-                              (complete-impl client request))]
+          fallback? (and (not (false? (:empty-stream-fallback? request)))
+                         (cli-output/blank-streaming-success? exit-code final-content
+                                                              tool-call-count usage))
+          ;; The empty first invocation exited 0, so the backend ran it, and
+          ;; it reported no usage. It is recorded before the retry, so a
+          ;; retry that throws still leaves both calls counted; the client
+          ;; records the retry's response itself.
+          _ (when fallback?
+              (usage-ledger/record! (:usage-ledger client) {:usage-unavailable? true}))
+          fallback-response (when fallback? (complete-impl client request))]
       (if fallback-response
         (do
           (when (:success fallback-response)
@@ -419,13 +423,6 @@
                       {:data {:backend backend
                               :reason :empty-stream-success
                               :stderr (:err result)}}))
-          ;; The empty first invocation was a backend call too; the client
-          ;; records the fallback's response when it returns. Output with
-          ;; no usage leaves the first call's consumption unknown.
-          (usage-ledger/record! (:usage-ledger client)
-                                (cond-> {}
-                                  (not (str/blank? raw-output))
-                                  (assoc :usage-unavailable? true)))
           fallback-response)
         (do
           (on-chunk {:delta ""
