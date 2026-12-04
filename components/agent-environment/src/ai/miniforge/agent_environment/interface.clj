@@ -193,6 +193,20 @@
   [c acting]
   (or (v/check v/Acting acting) (sweep/sweep-orphans! c acting)))
 
+(defn ^{:stratum 0} reconcile-stale!
+  "Settle every entry of `acting`'s tenant that a replayed acquire would
+   reconcile now, without waiting for one: a reservation or cleanup whose
+   claim expired, or a cleanup left uncertain. Adopts the ready environment
+   a lost response created, deletes what the key left behind under a
+   cleanup intent, or releases the reservation; each settle is receipted as
+   `:environment/reconcile`. Returns `{:sweep/settled [{:stale/key k
+   :stale/state s}]}`, an entry the provider or ledger could not answer for
+   carrying `:stale/anomaly` in place of its state, or the ledger's
+   anomaly. Any principal of the tenant may run it; a claim still held is
+   left to its owner."
+  [c acting]
+  (or (v/check v/Acting acting) (sweep/reconcile-stale! c acting)))
+
 (defn ^{:stratum 0} export-ledger!
   "Write every entry in ledger store `store` to `file`, one EDN document
    forced to stable storage, with a digest of its records, so a fresh

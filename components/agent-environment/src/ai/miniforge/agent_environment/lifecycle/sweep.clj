@@ -16,15 +16,18 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.lifecycle.sweep
-  "Orphan discovery. A key always names one namespace, so for each of a
-   tenant's ledger entries the provider is asked what it holds there, and
-   an environment no generation of the entry owns is deleted by its UID."
+  "Sweeps over a tenant's ledger entries. Orphan discovery: a key always
+   names one namespace, so the provider is asked what it holds there, and
+   an environment no generation of the entry owns is deleted by its UID.
+   Stale entries: an expired claim or uncertain cleanup is settled without
+   waiting for a replayed acquire."
   (:require
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
+   [ai.miniforge.agent-environment.lifecycle.reconcile :as reconcile]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.anomaly.interface :as anomaly]))
@@ -34,6 +37,23 @@
 (defn- ^{:stratum 0} tenant-entry?
   [acting entry]
   (= (:acting/tenant-id acting) (get-in entry [:entry/request :environment/tenant-id])))
+
+(defn- ^{:stratum 0} stale?
+  "True when a replayed acquire of `entry`'s own request would reconcile
+   it at `now`: its claim expired, or its cleanup is uncertain."
+  [now entry]
+  (= :reconcile (:decision/kind (lease/acquire-decision entry (:entry/request entry) now))))
+
+(defn- ^{:stratum 0} settled-stale!
+  "Settle `entry` and report its key with the state the settle left, or
+   the anomaly that stopped it."
+  [c acting entry]
+  (let [request (:entry/request entry)
+        result (reconcile/settled! c acting request entry)
+        k (lease/request-key request)]
+    (if (anomaly/anomaly? result)
+      {:stale/key k :stale/anomaly result}
+      {:stale/key k :stale/state (get-in result [:ledger/after :entry/state])})))
 
 (defn- ^{:stratum 0} deleted-orphan!
   "Delete `observed` at `target` by its UID, verify it gone, receipt the
@@ -62,6 +82,13 @@
       (anomaly/anomaly? observed) {:sweep/unobserved (:target/namespace target)}
       (lease/orphan? entry observed) (deleted-orphan! c acting entry target observed)
       :else nil)))
+
+(defn ^{:stratum 1} reconcile-stale!
+  [c acting]
+  (anomaly/let-ok [entries (ledger/all-entries (:controller/ledger c))]
+    (let [now (support/now c)
+          stale (filter (every-pred (partial tenant-entry? acting) (partial stale? now)) entries)]
+      {:sweep/settled (mapv (partial settled-stale! c acting) stale)})))
 
 ;------------------------------------------------------------------------------ Layer 2
 

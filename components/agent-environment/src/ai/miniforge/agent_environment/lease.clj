@@ -78,20 +78,12 @@
   [entry]
   (get-in entry [:entry/environment :environment/lease]))
 
-(defn ^{:stratum 0} orphan?
-  "True when `observed`, what the provider holds at `entry`'s namespace, is
-   an environment no generation of the entry owns: one recorded under an
-   older generation, or under the entry's own once it is released. A newer
-   generation is a reservation made after `entry` was read, and an
-   environment with no UID, or with no generation or one that is not a
-   positive integer, was not made by this contract, whose generations start
-   at 1."
-  [entry observed]
-  (let [uid (:observed/uid observed)
-        seen (:observed/generation observed)
-        generation (:entry/generation entry)
-        released? (= :state/released (:entry/state entry))]
-    (boolean (and uid (pos-int? seen) (or (< seen generation) (and released? (= seen generation)))))))
+(defn ^{:stratum 0} contract-generation?
+  "True for a generation this contract writes: a positive integer, since a
+   key's first reservation takes 1. Anything else on an environment marks
+   it as not this contract's, and it is never deleted as one."
+  [generation]
+  (pos-int? generation))
 
 (defn ^{:stratum 0} artifacts-path
   "Where `entry` keeps the artifact references its acquiring principal
@@ -138,6 +130,21 @@
     (assoc entry :entry/state :state/released :entry/claim nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} orphan?
+  "True when `observed`, what the provider holds at `entry`'s namespace, is
+   an environment no generation of the entry owns: one recorded under an
+   older generation, or under the entry's own once it is released. A newer
+   generation is a reservation made after `entry` was read, and an
+   environment with no UID, or with no generation or one that is not a
+   positive integer, was not made by this contract, whose generations start
+   at 1."
+  [entry observed]
+  (let [uid (:observed/uid observed)
+        seen (:observed/generation observed)
+        generation (:entry/generation entry)
+        released? (= :state/released (:entry/state entry))]
+    (boolean (and uid (contract-generation? seen) (or (< seen generation) (and released? (= seen generation)))))))
 
 (defn ^{:stratum 1} expired?
   "True once `now` has reached the request's expiry."
