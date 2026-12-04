@@ -22,6 +22,7 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.network-monitor :as nm]
    [ai.miniforge.logging.interface :as log]))
 
@@ -121,7 +122,8 @@
 (defn- ^{:stratum 1} scripted-run
   "Run a monitor through `statuses` (the last one repeats) until it fires
    or has acted on `probe-count` answers, then stop it. Returns its drop
-   diagnostic (nil when it did not fire) and its log entries in order."
+   diagnostic (nil when it did not fire), whether it got that far before
+   the wait ran out (`:completed?`) and its log entries in order."
   [statuses probe-count]
   (let [[logger entries] (log/collecting-logger)
         settled (promise)
@@ -136,9 +138,11 @@
                  :on-drop           on-drop
                  :logger            logger})
         outcome (deref settled probe-wait-ms ::timeout)
-        drop-diagnostic (when (map? outcome) outcome)]
+        drop-diagnostic (when (map? outcome) outcome)
+        completed? (not= ::timeout outcome)]
     (stop!)
     {:drop drop-diagnostic
+     :completed? completed?
      :entries @entries}))
 
 ;------------------------------------------------------------------------------ Healthy path
@@ -418,8 +422,9 @@
 ;------------------------------------------------------------------------------ TLS trust pause
 (deftest ^{:stratum 2} untrusted-probes-pause-detection-test
   (testing "a probe whose trust store refuses the certificate never fires the drop"
-    (let [{:keys [drop entries]} (scripted-run [:probe-untrusted] quiet-probe-count)
+    (let [{:keys [drop completed? entries]} (scripted-run [:probe-untrusted] quiet-probe-count)
           entry (first entries)]
+      (is completed? "the monitor acted on every probe before the wait ran out")
       (is (nil? drop))
       (is (= [:llm/network-probe-untrusted] (mapv :log/event entries))
           "the pause is logged once, not once per probe")
@@ -442,16 +447,37 @@
           "the end of the pause names the status that ended it"))))
 
 (deftest ^{:stratum 2} untrusted-pause-end-is-logged-once-test
-  (testing "a healthy probe ends the pause, logged once"
+  (testing "a healthy probe ends the pause, logged once, and detection resumes"
     (let [script [:probe-untrusted :probe-untrusted :healthy :healthy]
-          {:keys [entries]} (scripted-run script (count script))]
+          {:keys [completed? entries]} (scripted-run script (count script))
+          resumed (msg/t :network-monitor.system/probe-untrusted-cleared
+                         {:probe-url test-probe-url :status :healthy})]
+      (is completed?)
       (is (= [:llm/network-probe-untrusted :llm/network-probe-untrusted-cleared]
-             (mapv :log/event entries)))))
+             (mapv :log/event entries)))
+      (is (= resumed (:log/message (second entries)))))))
 
-  (testing "a 407 pause giving way to a trust pause logs its end first"
+(deftest ^{:stratum 2} pause-replaced-by-another-stays-paused-test
+  (testing "a 407 pause giving way to a trust pause logs its end first, still paused"
     (let [script [:proxy-auth-required :probe-untrusted]
-          {:keys [entries]} (scripted-run script (count script))]
+          {:keys [completed? entries]} (scripted-run script (count script))
+          still-paused (msg/t :network-monitor.system/proxy-auth-replaced
+                              {:probe-url test-probe-url :status :probe-untrusted})]
+      (is completed?)
       (is (= [:llm/network-probe-proxy-auth-required
               :llm/network-probe-proxy-auth-cleared
               :llm/network-probe-untrusted]
-             (mapv :log/event entries))))))
+             (mapv :log/event entries)))
+      (is (= still-paused (:log/message (second entries))))))
+
+  (testing "a trust pause giving way to a 407 pause logs its end first, still paused"
+    (let [script [:probe-untrusted :proxy-auth-required]
+          {:keys [completed? entries]} (scripted-run script (count script))
+          still-paused (msg/t :network-monitor.system/probe-untrusted-replaced
+                              {:probe-url test-probe-url :status :proxy-auth-required})]
+      (is completed?)
+      (is (= [:llm/network-probe-untrusted
+              :llm/network-probe-untrusted-cleared
+              :llm/network-probe-proxy-auth-required]
+             (mapv :log/event entries)))
+      (is (= still-paused (:log/message (second entries)))))))

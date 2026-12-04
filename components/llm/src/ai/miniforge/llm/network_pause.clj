@@ -47,11 +47,13 @@
 (defn- ^{:stratum 0} log-pause-ended!
   "The entry names the status that ended the pause and does not claim the
    probe got through: it may be :unreachable, in the same probe that
-   declares a drop."
-  [logger probe-url status {:keys [ended-event ended-message]}]
+   declares a drop. When `replaced?` (that status begins another pause),
+   it says detection stays paused instead of resumed."
+  [logger probe-url status replaced? {:keys [ended-event resumed-message replaced-message]}]
   (let [data {:probe-url probe-url
               :status status}
-        message (msg/t ended-message data)]
+        message-key (if replaced? replaced-message resumed-message)
+        message (msg/t message-key data)]
     (log/info logger :system ended-event
               {:message message
                :data data})))
@@ -60,17 +62,20 @@
 
 (def ^{:stratum 1} ^:private pauses
   "Each status that pauses detection, with how its start is logged (the
-   context differs per pause) and the event and message that log its end
-   (alike for every pause)."
+   context differs per pause) and the event that logs its end (alike for
+   every pause), with one message for detection resuming and one for
+   another pause taking over."
   {:proxy-auth-required
    {:log-started! log-proxy-auth-required!
     :ended-event :llm/network-probe-proxy-auth-cleared
-    :ended-message :network-monitor.system/proxy-auth-cleared}
+    :resumed-message :network-monitor.system/proxy-auth-cleared
+    :replaced-message :network-monitor.system/proxy-auth-replaced}
 
    :probe-untrusted
    {:log-started! log-probe-untrusted!
     :ended-event :llm/network-probe-untrusted-cleared
-    :ended-message :network-monitor.system/probe-untrusted-cleared}})
+    :resumed-message :network-monitor.system/probe-untrusted-cleared
+    :replaced-message :network-monitor.system/probe-untrusted-replaced}})
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -84,11 +89,11 @@
   "Log the end of the pause in effect (`paused`, nil for none) and the
    start of the one `status` begins, if any. Call only when the two
    differ, so a pause is logged once each way however many probes it
-   lasts. The end is logged first, so entries stay in order when one
-   pause replaces another."
+   lasts. When one pause replaces another, the end of the first is logged
+   first and says detection stays paused."
   [logger probe-url paused status]
   (some->> (get pauses paused)
-           (log-pause-ended! logger probe-url status))
+           (log-pause-ended! logger probe-url status (contains? pauses status)))
   (when-let [log-started! (get-in pauses [status :log-started!])]
     (log-started! logger probe-url)))
 

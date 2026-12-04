@@ -73,8 +73,10 @@ certificate, which says nothing about whether the provider is reachable.
    - `:llm/network-probe-untrusted-cleared` (info) names the status that
      ended the pause.
    - When one pause replaces another, the end of the first is logged
-     before the start of the second.
-   - Both messages are in `config/llm/messages/en-US.edn`.
+     before the start of the second, with a message saying detection
+     stays paused rather than resumed. Each pause in the table carries
+     both end messages.
+   - The new messages are in `config/llm/messages/en-US.edn`.
 5. The new namespaces keep each file within three layers (rule 210):
    `network_health.clj` and `network_monitor.clj` were already at the
    budget.
@@ -96,16 +98,23 @@ The pause table keeps the policy in one place, as data.
      timeout as `:unreachable`.
 2. `network_monitor_test`:
    - Six untrusted probes, twice the threshold, never fire the drop. One
-     warn entry names the probe URL.
+     warn entry names the probe URL. The test fails if the monitor has not
+     acted on every probe before the wait runs out.
    - Untrusted answers between three failures do not clear them.
    - Three failures after an untrusted answer fire the drop. The entry
      that ends the pause names `:unreachable`.
-   - Untrusted then healthy logs the pause's start and end once each. A
-     407 pause giving way to a trust pause logs the 407 end first.
+   - Untrusted then healthy logs the pause's start and end once each, and
+     the end says detection resumed.
+   - A 407 pause giving way to a trust pause, and the reverse, log the
+     first pause's end before the second's start, and that end says
+     detection stays paused.
 3. Mutation checks:
    - Against unfixed source (every failure `:unreachable`, no trust
-     pause), the new tests fail 16 assertions and raise one error.
+     pause), the new tests fail 20 assertions and raise one error.
    - A pause that resets the failure count fails the interleaved test.
+   - An end that always says "resumed" fails both replacement assertions.
+   - A wait that runs out before the probes are done fails the quiet
+     test.
 4. Real handshakes in a container behind a TLS-intercepting proxy, under
    bb 1.13.229 and 1.12.215:
    - A probe of `https://api.anthropic.com/` fails PKIX and reports
@@ -114,7 +123,7 @@ The pause table keeps the policy in one place, as data.
    - Started with `-Djavax.net.ssl.trustStore` naming the store that holds
      the proxy's CA, bb reports the same probe `:healthy`.
    - Connection refused and DNS failure stay `:unreachable`.
-5. All llm test namespaces pass: 288 tests, 0 failures. One hundred runs
+5. All llm test namespaces pass: 289 tests, 0 failures. One hundred runs
    of the two network test namespaces: 0 failures. Each new monitor test
    runs in under 100ms.
 

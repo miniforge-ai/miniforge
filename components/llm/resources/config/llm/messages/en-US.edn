@@ -110,6 +110,13 @@
   :network-monitor.system/probe-untrusted-cleared
   "The network probe for {probe-url} no longer fails TLS certificate verification (probe status: {status}); network-drop detection resumed"
 
+  ;; Network-drop monitor: one pause gave way to another, so detection stays paused.
+  :network-monitor.system/proxy-auth-replaced
+  "The network probe for {probe-url} no longer gets a 407 from the proxy (probe status: {status}); network-drop detection stays paused"
+
+  :network-monitor.system/probe-untrusted-replaced
+  "The network probe for {probe-url} no longer fails TLS certificate verification (probe status: {status}); network-drop detection stays paused"
+
   ;; Model selector (model_selector.clj select-model).
   :model-selection/fallback
   "No model met the constraints for task type {task-type}; using fallback {model}"
