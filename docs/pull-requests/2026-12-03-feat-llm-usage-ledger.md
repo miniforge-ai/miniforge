@@ -53,7 +53,9 @@ any future helper call, without threading usage through each caller.
 2. `CLIClient` gains a `usage-ledger` field. `complete*` and
    `complete-stream*` record each call through `record-call!` when it is
    set. `chat` goes through `complete`, so it is covered. A client without
-   a ledger behaves as before. When an empty stream is retried without
+   a ledger behaves as before. The record wraps the backend call inside
+   main's system-prompt file wrapper (#2616): a failed write of that file
+   starts no CLI and is not counted. When an empty stream is retried without
    streaming, `handle-streaming` records the empty first invocation as a
    call too, before the retry, so a retry that throws still leaves both
    counted. It exited 0, so the backend ran it, and it reported no usage:
@@ -88,12 +90,15 @@ any future helper call, without threading usage through each caller.
    - An empty stream and its retry count as two calls, also when the
      retry throws; a blank first invocation is unknown usage even when the
      retry reports its own, and the first call's reported cost is kept.
+   - A Claude call whose system prompt goes by file counts once; a failed
+     write of that file counts nothing.
 2. Mutation check: without recording in `complete*`, the client test
    fails. Without recording the thrown call, the throw test fails. Treating
    failed calls as exact fails 3 assertions. Dropping the cache check or
-   the first-invocation record fails its test.
-3. All 24 llm test namespaces under the shared JVM lock: 275 tests,
-   1583 assertions, 0 failures.
+   the first-invocation record fails its test. Wrapping the ledger
+   around the system-prompt file instead fails the failed-write case.
+3. All llm test namespaces under the shared JVM lock, after merging main:
+   314 tests, 1754 assertions, 0 failures.
 
 ## Deployment Plan
 

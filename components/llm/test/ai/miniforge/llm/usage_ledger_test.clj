@@ -26,6 +26,7 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
    [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
+   [ai.miniforge.llm.protocols.impl.llm-client.system-prompt :as system-prompt]
    [ai.miniforge.llm.usage-ledger :as usage-ledger]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -137,6 +138,30 @@
         (is (< (Math/abs (- 0.03 (:cost-usd totals))) 1e-9))
         (is (true? (:tokens-unavailable? totals)))
         (is (not (contains? totals :cost-unavailable?)))))))
+
+(deftest ^{:stratum 0} the-ledger-counts-the-cli-call-not-the-prompt-file-test
+  (let [result-line (json/generate-string {:type "result" :result "done" :total_cost_usd 0.42
+                                           :usage {:input_tokens 1000 :output_tokens 40}})
+        claude-client (fn [ledger]
+                        (llm/create-client
+                         {:backend :claude
+                          :model "claude-sonnet-4-6"
+                          :usage-ledger ledger
+                          :stream-exec-fn (fn [_cmd on-line _opts]
+                                            (on-line result-line)
+                                            {:out result-line :err "" :exit 0})}))
+        request {:prompt "one" :system "You are terse."}]
+    (testing "a call whose system prompt goes by file is counted once"
+      (let [ledger (llm/create-usage-ledger)]
+        (llm/complete-stream (claude-client ledger) request (fn [_] nil))
+        (is (= {:calls 1 :tokens 1040 :cost-usd 0.42} (llm/usage-totals ledger)))))
+    (testing "a failed prompt-file write starts no CLI: nothing is counted"
+      (let [ledger (llm/create-usage-ledger)]
+        (with-redefs-fn {#'system-prompt/write-system-prompt-file!
+                         (fn [_] (throw (java.io.IOException. "disk full")))}
+          #(is (thrown? java.io.IOException
+                        (llm/complete-stream (claude-client ledger) request (fn [_] nil)))))
+        (is (zero? (:calls (llm/usage-totals ledger))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
