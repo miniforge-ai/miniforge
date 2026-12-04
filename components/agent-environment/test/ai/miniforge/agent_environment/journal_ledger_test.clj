@@ -22,6 +22,7 @@
    [ai.miniforge.agent-environment.interface.ledger :as store]
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
+   [ai.miniforge.agent-environment.ledger.codec :as codec]
    [ai.miniforge.agent-environment.ledger.disk :as disk]
    [ai.miniforge.agent-environment.ledger.printing :as printing]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
@@ -29,8 +30,11 @@
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
   (:import
-   [java.nio.file Files]
-   [java.nio.file.attribute FileAttribute]))
+   [java.nio.file Files OpenOption]
+   [java.nio.file.attribute FileAttribute]
+   [java.time Instant]
+   [java.util Date]
+   [java.util.concurrent CountDownLatch TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,6 +52,16 @@
 (def ^{:stratum 0} revisions
   "Revisions each test chain is written to."
   3)
+
+(def ^{:stratum 0} same-moment-entry
+  "An entry whose set holds a Date and an Instant for one moment, which
+   the content hash cannot canonicalize."
+  {:entry/at #{(Date. 0) (Instant/ofEpochMilli 0)}})
+
+(def ^{:stratum 0} latch-timeout-ms
+  "How long a paused reader or the test waits on the other: bounded, so a
+   broken pause fails rather than hangs."
+  5000)
 
 (def ^{:stratum 0} bumps
   "Changes each of two racing stores makes to one key."
@@ -73,6 +87,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} paused-listing
+  "`real`, except that the first call once `paused?` is set opens `listed`
+   after listing and waits for `resume`: a reader paused between reading
+   the chain and keeping the head it verified."
+  [real paused? ^CountDownLatch listed ^CountDownLatch resume dir key after]
+  (let [result (real dir key after)]
+    (when (compare-and-set! paused? true false)
+      (.countDown listed)
+      (.await resume latch-timeout-ms TimeUnit/MILLISECONDS))
+    result))
+
+(def ^{:stratum 1} unacceptable-entries
+  "Entries that round-trip as EDN but that no reader would accept in a
+   chain record."
+  [[:not-a-map] same-moment-entry])
+
 (def ^{:stratum 1} resealed-tampering
   "Changes to a chain's last record that its own hash, recomputed, would
    accept: each is still refused, by the record's shape or its position."
@@ -87,7 +117,7 @@
   "Replace `k`'s record at `revision` under `dir` with `f` of it, in place."
   [dir revision f]
   (let [file (chain-files/chain-file dir k revision)]
-    (spit file (printing/plain-pr-str (f (disk/read-document file))))))
+    (Files/write (.toPath file) ^bytes (codec/encode (f (disk/read-document file))) (into-array OpenOption []))))
 
 (defn- ^{:stratum 1} bumped!
   "`bumps` changes of `k` through `s`: each the change, or the conflict
@@ -103,12 +133,6 @@
     (doseq [n (range 1 (inc revisions))]
       (store/write-entry! s k (when (< 1 n) (dec n)) (entry-at n)))
     dir))
-
-(deftest ^{:stratum 1} test-a-write-that-would-not-read-back-writes-nothing
-  (let [dir (temp-dir)]
-    (is (= :anomalies.agent-environment/ledger-unavailable
-           (reason (store/write-entry! (env/journal-ledger dir) k nil {:entry/handle (Object.)}))))
-    (is (= [] (env/ledger-history dir k)))))
 
 (deftest ^{:stratum 1} test-a-controller-over-the-journal-keeps-each-decision
   (let [dir (temp-dir)
@@ -130,6 +154,14 @@
              (reason (env/readiness (faults/controller-over w (env/journal-ledger dir)) (:a w) lease)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-write-no-reader-would-accept-writes-nothing
+  (let [dir (temp-dir)
+        s (env/journal-ledger dir)]
+    (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k nil {:entry/handle (Object.)}))))
+    (doseq [entry unacceptable-entries]
+      (is (= :history/invalid-record (:ledger/detail (:anomaly/data (store/write-entry! s k nil entry)))) (str entry)))
+    (is (= [] (env/ledger-history dir k)))))
 
 (deftest ^{:stratum 2} test-each-write-appends-a-record-and-keeps-the-earlier-ones
   (let [dir (temp-dir)
@@ -187,10 +219,53 @@
         (is (= {:ledger/detail :history/broken-chain :ledger/revision revisions}
                (refusal-detail (store/read-entry (env/journal-ledger dir) k)))
             (str field)))))
+  (testing "given an entry the hash cannot canonicalize → refused, not thrown"
+    (let [dir (written-chain)]
+      (rewrite! dir 2 #(assoc % :ledger/entry same-moment-entry))
+      (is (= {:ledger/detail :history/broken-chain :ledger/revision 2}
+             (refusal-detail (store/read-entry (env/journal-ledger dir) k))))))
   (testing "given a record that is not one EDN value → the read's own refusal"
     (let [dir (written-chain)]
       (spit (chain-files/chain-file dir k 2) "1 2")
       (is (= :ledger/not-one-value (:ledger/detail (:anomaly/data (store/read-entry (env/journal-ledger dir) k))))))))
+
+(deftest ^{:stratum 2} test-a-store-rechecks-the-chain-it-already-read
+  (testing "given the last record rewritten, resealed or not, after a store read it → refused, and nothing appends to it"
+    (doseq [seal [resealed identity]]
+      (let [dir (written-chain)
+            s (env/journal-ledger dir)]
+        (store/read-entry s k)
+        (rewrite! dir revisions (comp seal #(assoc % :ledger/entry (entry-at 9))))
+        (is (= {:ledger/detail :history/broken-chain :ledger/revision revisions} (refusal-detail (store/read-entry s k))))
+        (is (= :anomalies.agent-environment/ledger-unavailable (reason (store/write-entry! s k revisions (entry-at 4))))))))
+  (testing "given the last record made unreadable after a store read it → the read's own refusal"
+    (let [dir (written-chain)
+          s (env/journal-ledger dir)]
+      (store/read-entry s k)
+      (spit (chain-files/chain-file dir k revisions) "1 2")
+      (is (= :ledger/not-one-value (:ledger/detail (:anomaly/data (store/read-entry s k)))))))
+  (testing "given an earlier record deleted after a store read the chain → the gap is named"
+    (let [dir (written-chain)
+          s (env/journal-ledger dir)]
+      (store/read-entry s k)
+      (io/delete-file (chain-files/chain-file dir k 2))
+      (is (= {:ledger/detail :history/missing-record :ledger/revision 2} (refusal-detail (store/read-entry s k)))))))
+
+(deftest ^{:stratum 2} test-a-reader-paused-across-a-write-never-rolls-the-store-back
+  (let [dir (written-chain)
+        s (env/journal-ledger dir)
+        listed (CountDownLatch. 1)
+        resume (CountDownLatch. 1)
+        real-listing chain-files/listing]
+    (store/read-entry s k)
+    (with-redefs [chain-files/listing (partial paused-listing real-listing (atom true) listed resume)]
+      (let [reader (future (store/read-entry s k))]
+        (.await listed latch-timeout-ms TimeUnit/MILLISECONDS)
+        (store/write-entry! s k revisions (entry-at (inc revisions)))
+        (.countDown resume)
+        @reader))
+    (io/delete-file (chain-files/chain-file dir k (inc revisions)))
+    (is (= {:ledger/detail :history/missing-record :ledger/revision (inc revisions)} (refusal-detail (store/read-entry s k))))))
 
 (deftest ^{:stratum 2} test-a-chain-copied-under-another-key-is-refused
   (let [dir (written-chain)
@@ -227,3 +302,8 @@
   (let [dir (written-chain)]
     (spit (io/file (chain-dir dir k) "notes.edn") "{}")
     (is (= :history/stray-file (:ledger/detail (:anomaly/data (store/read-entry (env/journal-ledger dir) k)))))))
+
+(deftest ^{:stratum 2} test-a-first-record-that-is-nil-is-refused-not-skipped
+  (let [dir (written-chain)]
+    (spit (chain-files/chain-file dir k 1) "nil")
+    (is (= :history/broken-chain (:ledger/detail (:anomaly/data (store/entries (env/journal-ledger dir))))))))
