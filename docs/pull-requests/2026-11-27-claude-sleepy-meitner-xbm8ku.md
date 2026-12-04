@@ -14,10 +14,13 @@ segment.
 
 ## Motivation
 
-The id comes from the `/events` query parameter. An id such as
-`../secret` named a file outside the events directory. The dashboard
-read that file and returned its parsed lines. The sibling reader in
-`event-stream` already reduces an id to a safe segment.
+The `/events` handler parses `workflow-id` with `parse-uuid`, so a
+traversal id such as `../secret` becomes nil before it reaches
+`get-events`. No HTTP exploit is demonstrated. `workflow-event-file`
+itself still trusted its argument, so any other caller passing a raw id
+could name a file outside the events directory. The sibling reader in
+`event-stream` already reduces an id to a safe segment. This change is
+resolver-level defense-in-depth.
 
 ## Changes in detail
 
