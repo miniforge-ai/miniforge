@@ -104,8 +104,9 @@
 
 (def ^{:stratum 0} alias-qualifier
   "The `p/` of a qualified symbol such as `(p/read-ledger)`: a qualifier
-   that starts a form, so never a keyword's namespace."
-  #"(?:^|(?<=[\s(\[{'`#@^~]))[A-Za-z*+!?<>=_.-][\w*+!?<>=.-]*/(?=[^\s/)\]}])")
+   after a reader boundary (whitespace, comma, delimiter, quote, reader
+   macro or comment), so never a keyword's namespace."
+  #"(?:^|(?<=[\s,()\[\]{}\"'`#@^~;]))[A-Za-z*+!?<>=_.-][\w*+!?<>=.-]*/(?=[^\s/)\]}])")
 
 (def ^{:stratum 0} ns-pattern
   "The name bound by a file's (ns ...) form."

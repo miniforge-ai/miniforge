@@ -104,6 +104,9 @@
     (is (false? (stale/token-referenced? "(p/read-ledger-fast)" "read-ledger"))))
   (testing "given a var-quoted qualified def name → it is referenced"
     (is (true? (stale/token-referenced? "(with-redefs [#'p/read-ledger f])" "read-ledger"))))
+  (testing "given a qualified def name after a comma or a closing delimiter → it is referenced"
+    (is (true? (stale/token-referenced? "[identity,p/read-ledger]" "read-ledger")))
+    (is (true? (stale/token-referenced? "[(identity)p/read-ledger]" "read-ledger"))))
   (testing "given a keyword named like the def → it is not"
     (is (false? (stale/token-referenced? "(get r :ledger/read-ledger)" "read-ledger"))))
   (testing "given the def name as a qualifier → it is not"

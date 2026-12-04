@@ -33,8 +33,9 @@ a reference to `read-ledger`.
 
 1. `token-referenced?` (new, public for tests): whether a line refers to
    a token. It applies `token-present?`. For a def'd name it first drops
-   each `alias-qualifier`, a `p/` that starts a form, so `(p/read-ledger)`
-   and `#'p/read-ledger` count. A keyword's namespace is not a qualifier,
+   each `alias-qualifier`, a `p/` after a reader boundary (whitespace,
+   comma, delimiter, quote, reader macro or comment), so `(p/read-ledger)`,
+   `#'p/read-ledger` and `[identity,p/read-ledger]` count. A keyword's namespace is not a qualifier,
    so `:ledger/read-ledger` does not count, and neither does the def name
    used as a qualifier, `read-ledger/other`. For a keyword token, `/`
    stays part of the keyword, so `:ledger/skipped` is not a reference to
@@ -73,7 +74,8 @@ by itself list a file, because the file must still reference the token.
 ## Testing Plan
 
 1. `token-referenced?-reads-whole-tokens-and-aliases`: `p/read-ledger`
-   and `#'p/read-ledger` reference `read-ledger`; `p/read-ledger-fast`,
+   `#'p/read-ledger`, `[identity,p/read-ledger]` and
+   `[(identity)p/read-ledger]` reference `read-ledger`; `p/read-ledger-fast`,
    `:ledger/read-ledger` and `read-ledger/other` do not;
    `:ledger/skipped` does not reference `:ledger/skip`; `:ledger/skip`
    does.
@@ -89,7 +91,7 @@ by itself list a file, because the file must still reference the token.
    fails on main, which lists the quoted name with no hit, and on
    `65feee2`, which passes the gate.
 5. Ran all 26 gate test namespaces on the JVM with `LANG=C.UTF-8`: 259
-   tests, 950 assertions, 0 failures.
+   tests, 952 assertions, 0 failures.
 
 ## Deployment Plan
 
