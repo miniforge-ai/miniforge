@@ -46,7 +46,12 @@ never showed this.
    After a save, files beyond `max-cached-indexes` (20) are deleted, oldest
    first. Before, task worktree deletion removed their caches; one shared
    directory would otherwise grow without bound.
-3. `cached-index` only called `load-index`, so it is removed. The interface
+3. `build-index` rebinds `:repo-root` on a cache hit to the checkout it
+   was asked about. Worktrees share the cache, so a hit can be another
+   worktree's index of the same tree. `get-file` and the search index read
+   files through `:repo-root`, and without the rebind they would read the
+   other checkout, or fail once it was deleted.
+4. `cached-index` only called `load-index`, so it is removed. The interface
    calls `load-index` directly. `storage.clj` drops from five layers to
    three.
 
@@ -66,6 +71,9 @@ never showed this.
 6. A real `git init` plus `git worktree add`: the resolved directory equals
    `git rev-parse --path-format=absolute --git-common-dir`.
 7. The cache keeps the 20 newest files and deletes the oldest.
+8. Two real worktrees at one tree: the second `build-index` is a cache
+   hit, and its `:repo-root` names the second worktree. Without the rebind
+   this fails.
 
 `storage-test`, `interface-test` and `search-lex-test` under the shared JVM
 lock: 0 failures.

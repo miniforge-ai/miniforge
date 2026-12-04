@@ -20,6 +20,7 @@
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.repo-index.interface :as repo-index]
             [ai.miniforge.repo-index.storage :as storage]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -138,6 +139,22 @@
         (is (contains? kept "newest.edn"))
         (is (not-any? #(contains? kept (str % ".edn")) (take (inc extra) shas))
             "the oldest files are the ones deleted")))))
+
+(deftest ^{:stratum 2} a-cache-hit-reads-files-from-the-requesting-worktree-test
+  (testing "two worktrees at one tree share a cache entry; each index names its own checkout"
+    (let [main (temp-dir)
+          worktree (io/file (temp-dir) "wt")]
+      (spit (io/file main "a.txt") "hello\n")
+      (git! main "init" "-q")
+      (git! main "add" "a.txt")
+      (git! main "-c" "user.name=t" "-c" "user.email=t@example.invalid"
+            "commit" "-q" "-m" "init")
+      (git! main "worktree" "add" "-q" (str worktree))
+      (let [first-index (repo-index/build-index (str main))
+            second-index (repo-index/build-index (str worktree))]
+        (is (= (:tree-sha first-index) (:tree-sha second-index)) "the same tree, so a cache hit")
+        (is (= (str worktree) (:repo-root second-index)))
+        (is (= (str main) (:repo-root first-index)))))))
 
 (deftest ^{:stratum 2} save-index-failure-leaves-no-temp-file-test
   (testing "a failed move returns nil and removes its temp file"
