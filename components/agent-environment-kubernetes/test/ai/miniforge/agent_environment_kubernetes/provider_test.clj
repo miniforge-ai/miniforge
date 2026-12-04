@@ -108,9 +108,36 @@
 
 (deftest ^{:stratum 1} test-cancel-is-applied-only-when-nothing-is-left-running
   (let [cancel-with #(protocol/cancel! (provider (atom []) (into [[["exec"] %]] healthy)) fx/target)]
-    (is (= [:outcome/applied] (outcomes (:cancel/steps (cancel-with (fx/result 0 ""))))))
-    (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with (fx/result 3 ""))))))
-    (is (= [:outcome/failed] (outcomes (:cancel/steps (cancel-with (fx/result 1 ""))))))))
+    (testing "given nothing left, something left, or a kubectl error"
+      (is (= [:outcome/applied] (outcomes (:cancel/steps (cancel-with (fx/result 0 ""))))))
+      (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with (fx/result 3 ""))))))
+      (is (= [:outcome/failed] (outcomes (:cancel/steps (cancel-with (fx/result 1 "")))))))
+    (testing "given the call sent but its answer lost → uncertain, the signal may have gone out"
+      (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with lost))))))
+    (testing "given a refusal before dispatch → failed, nothing was sent"
+      (is (= [:outcome/failed]
+             (outcomes (:cancel/steps (protocol/cancel! (provider (atom []) (into [[["get" "namespace"] (fx/namespace-read fx/other-uid)]] healthy))
+                                                        fx/target))))))))
+
+(deftest ^{:stratum 1} test-calls-reach-only-the-pod-bound-to-the-target-uid
+  (let [calls (atom [])]
+    (protocol/exec! (provider calls healthy) fx/target probe-command)
+    (is (some #(= ["exec" "-i" "-n" fx/namespace-name fx/pod] (take 5 (:args %))) @calls))))
+
+(deftest ^{:stratum 1} test-ready-only-on-the-namespaces-own-mapped-isolation
+  (let [observed #(:observed/ready? (protocol/observe (provider (atom []) (into [[["get" "namespace"] %1] [["get" "pod"] (fx/result 0 %2)]] healthy))
+                                                      fx/target))
+        dedicated (fx/labelled-read fx/uid "dedicated-kernel")]
+    (testing "given a dedicated-kernel namespace and its pod Ready on the mapped RuntimeClass → ready"
+      (is (true? (observed dedicated (fx/pod-json "dedicated-kernel" fx/kata "True")))))
+    (testing "given a replacement pod labelled for the shared kernel, without the RuntimeClass → not ready"
+      (is (false? (observed dedicated (fx/pod-json "shared-kernel" nil "True")))))
+    (testing "given the right label on the wrong RuntimeClass, or a pod not Ready → not ready"
+      (is (false? (observed dedicated (fx/pod-json "dedicated-kernel" nil "True"))))
+      (is (false? (observed dedicated (fx/pod-json "dedicated-kernel" fx/kata "False")))))
+    (testing "given a namespace with no isolation label, or one the settings do not map → not ready"
+      (is (false? (observed (fx/namespace-read fx/uid) (fx/pod-json "dedicated-kernel" fx/kata "True"))))
+      (is (false? (observed (fx/labelled-read fx/uid "unmapped") (fx/pod-json "unmapped" nil "True")))))))
 
 (deftest ^{:stratum 1} test-observe-reports-the-labelled-generation-and-unreadable-namespaces
   (testing "given the namespace → its UID and labelled generation"
@@ -160,9 +187,10 @@
     (testing "given the pod refused, as admission would → a partial provision"
       (is (= [:outcome/applied :outcome/failed]
              (outcomes (:provision/steps (protocol/provision! (pod-create-answered healthy (fx/refusal "Forbidden")) fx/target fx/request))))))
-    (testing "given a refused or vanished namespace create → failed; a lost answer with it present → uncertain"
-      (is (= [:outcome/failed] (steps [[["create"] (fx/refusal "AlreadyExists")]])))
-      (is (= [:outcome/failed] (steps [[["create"] lost] [["get" "namespace"] fx/absent-read]])))
+    (testing "given a refused namespace create → failed"
+      (is (= [:outcome/failed] (steps [[["create"] (fx/refusal "AlreadyExists")]]))))
+    (testing "given a lost answer → uncertain, even with the name then absent, since the request may still commit"
+      (is (= [:outcome/uncertain] (steps [[["create"] lost] [["get" "namespace"] fx/absent-read]])))
       (is (= [:outcome/uncertain] (steps [[["create"] lost]])))
       (is (= [:outcome/uncertain] (steps [[["create"] lost] [["get" "namespace"] fx/unreachable]]))))))
 

@@ -8,10 +8,10 @@
 
 ## Overview
 
-Third of three PRs for issue #2507. It implements the agent-environment provider protocol on
-Kubernetes over the settings, manifests, kubectl boundary, cluster reads and UID-bound delete from
-the first two PRs, and runs the contract's conformance suite against a real local kind cluster
-through a new `bb test:kind` task.
+Third PR for issue #2507. It implements the agent-environment provider protocol on Kubernetes over
+the settings, manifests, kubectl boundary, cluster reads and UID-bound delete from the first two
+PRs. The `bb test:kind` runner and the kind conformance test that exercise it against a real local
+cluster are the next PR in the stack, split out to keep this one under the 600-line budget.
 
 API surface class 1: in-process EDN.
 
@@ -38,6 +38,26 @@ from PR #2457 with these changes found while re-reviewing that code:
 4. Release always deletes under the target UID through `release/delete-namespace!`, and a target
    with no UID deletes nothing by name.
 
+Copilot's first review found six more, fixed here:
+
+1. A namespace create whose answer was lost, followed by an absent read, was `failed`, but the
+   request may still commit afterwards. It is now `uncertain` unless the API refused it, so the
+   lifecycle keeps the reservation for reconcile instead of releasing it.
+2. Readiness took the isolation level from the pod's own label, so a replacement pod labelled for the
+   shared kernel, without the RuntimeClass, passed in a namespace provisioned for a dedicated kernel.
+   Readiness now takes the level from the namespace's label, set at provision; requires it to be
+   mapped in the settings; and requires the pod's label and RuntimeClass to match that mapping.
+3. Cancel spared any `sleep` whose parent was PID 1, which a workload orphan also is. The shipped
+   keep-alive is now one process with no children (`tail -f /dev/null`), and cancel spares only
+   PID 1, its own shell and that shell's children, and zombies.
+4. Cancel read `/proc/PID/stat` by splitting on whitespace, so a process named `w) Z x` read as a
+   zombie and was spared. The status is now read past the last `)`.
+5. The UID check and the call it guards are separate requests, so a namespace recreated in between
+   would have received the call. The workload pod is now named `workload-<namespace UID>`, and
+   every call names that pod, so a call meant for an old namespace finds no pod in a new one.
+6. A cancel whose exec was sent but whose answer was lost (a timeout or interrupt) was `failed`. It is
+   now `uncertain`; only a refusal before dispatch or a kubectl error is `failed`.
+
 ## Changes in Detail
 
 1. `provider`: `KubernetesProvider` implements `EnvironmentProvider`:
@@ -48,51 +68,63 @@ from PR #2457 with these changes found while re-reviewing that code:
       cleans up.
    4. `observe`: the namespace UID and labelled generation; ready only when the pod is Ready on the
       RuntimeClass its isolation label maps to.
-   5. `exec!`, `write-file!`, `read-file`, `cancel!`: run in the workload container only while the
-      namespace carries the target UID. Cancel signals everything but the keep-alive and is applied
-      only when nothing else is left running.
+   5. `exec!`, `write-file!`, `read-file`, `cancel!`: run in the UID-named workload pod only while
+      the namespace carries the target UID. Cancel signals every process but PID 1 and its own, and
+      is applied only when nothing else is left running.
    6. `deprovision!`: the UID-bound delete, with a runner deadline that covers its wait.
-2. `cluster`: `exec`, `create!` and `runtime-class?`, the calls only the provider makes.
-3. `interface`: `create-provider` (returns the `invalid-settings` anomaly for bad settings) and
+2. `cluster`: `exec`, `create!` and `runtime-class?`, the calls only the provider makes; `exec` and
+   `pod-state` name the pod; the namespace read also returns its isolation label.
+3. `manifests`: `pod-name` derives the pod's name from the namespace UID. The default keep-alive is
+   `tail -f /dev/null`.
+4. `interface`: `create-provider` (returns the `invalid-settings` anomaly for bad settings) and
    `kubectl-run`, the default runner, for callers that wrap it.
-4. `bb test:kind`: runs `projects/agent-environments/kind`, a test root outside the one
-   `bb test:integration` discovers, under a new `:kind` alias. `test_runner_test` pins that CI's
-   integration run discovers none of those tests and that the new launcher sanitizes git's
-   environment like the others.
-5. `kind_conformance_test`, from PR #2465: refuses any context not named `kind-*` and any run
-   without a dedicated kubeconfig file, so it never reaches a shared cluster; unconfigured, it fails.
+
+## Known limits
+
+`tail` at PID 1 does not reap, so a workload process orphaned and then exited stays a zombie until
+the pod ends. A zombie holds a process-table entry, nothing else; cancel spares zombies, since they
+run nothing. A keep-alive that reaps would have to be an init that starts a child, which cancel
+could no longer tell apart from workload processes.
 
 ## Testing Plan
 
-1. Brick tests against a scripted kubectl: settings refused at creation, preflight reasons, offered
-   isolation, provision step outcomes (applied, a refused pod as partial, refused or vanished
-   namespace failed, lost answers uncertain), a lost pod create uncertain, failed file commands
-   keeping path and output, cancel outcomes, `observe` reporting the generation and an unreadable
-   namespace as an anomaly, calls refused on a recreated namespace, an unreadable namespace or a
-   target with no UID (no exec sent), and release outcomes (no delete sent for a target with no UID).
+1. Brick tests against a scripted kubectl, 32 tests and 98 assertions in the component: settings
+   refused at creation, preflight reasons, offered isolation, provision step outcomes (applied, a
+   refused pod as partial, a refused namespace failed, a lost create uncertain even when the name then
+   reads absent), a lost pod create uncertain, failed file commands keeping path and output, cancel
+   outcomes (a lost answer uncertain, a refusal before dispatch failed), `observe` reporting the
+   generation and an unreadable namespace as an anomaly, readiness only on the namespace's own mapped
+   isolation (a replacement pod with a weaker label or no RuntimeClass, an unlabelled or unmapped
+   namespace: not ready), calls sent to the UID-named pod, calls refused on a recreated namespace, an
+   unreadable namespace or a target with no UID (no exec sent), and release outcomes (no delete sent
+   for a target with no UID).
 2. Mutation checks, each failing the tests named: the guard without its UID check, `observe` taking an
-   unreadable namespace as empty, a lost pod create as failed, and release without the UID check.
-3. `bb test:kind` against a local kind cluster (Kubernetes v1.37.0, kubectl v1.35.0, podman provider):
-   4 tests, 17 assertions, in about five minutes, rerun on the final code after each change below
-   it in the stack (the bounded kubectl boundary, then the `--ignore-not-found` read):
+   unreadable namespace as empty, a lost pod create as failed, release without the UID check, and on
+   kind, the old cancel script that spared PPID-1 processes by name and split `stat` on whitespace.
+3. `bb test:kind`, from the next PR in the stack, against a local kind cluster (Kubernetes v1.37.0,
+   kubectl v1.35.0, podman provider):
+   5 tests, 22 assertions, in about six minutes, rerun on the final code after each change in the
+   stack:
    1. the full conformance suite, every check passed, the cleanup and partial-provisioning checks
       included;
    2. a dedicated-kernel request refused at preflight, and the API refusing a pod whose RuntimeClass
       is absent, so nothing runs on the node default;
    3. a namespace recreated under the same name, then released under the old UID: the release reports
-      the old one gone and the newcomer still exists.
+      the old one gone and the newcomer still exists;
+   4. cancel with a workload orphan reparented to PID 1 and a process named `w) Z x`: both running
+      before, both stopped after, cancel applied. A killed orphan stays a zombie under the keep-alive,
+      so the test reads each process's state rather than trusting `kill -0`.
 
    No namespaces were left behind.
-4. `test_runner_test` and `opt_in_profile_test` pass; `poly check`, clj-kondo and stratum-lint are
-   clean; pre-commit passed on every commit.
+4. `opt_in_profile_test` passes; `poly check`, clj-kondo and stratum-lint are clean; pre-commit
+   passed on every commit.
 
 Not verified: a real EKS cluster, Nitro Sandbox or any sandboxed RuntimeClass. Everything here is
 scripted or local kind evidence and stays unqualified for the pilot.
 
 ## Deployment Plan
 
-Nothing deploys. The component is opt-in; no default project depends on it. `bb test:kind` is a
-manual task; no CI job runs a cluster.
+Nothing deploys. The component is opt-in; no default project depends on it.
 
 ## Related Issues/PRs
 
@@ -106,5 +138,6 @@ and grant rechecks before provider dispatch.
 - [x] Provider implementing the environment protocol, with tests
 - [x] Conformance suite passing on kind
 - [x] Gate 1 and gate 2 reviews before the first push
+- [x] Copilot round 1: six findings fixed
 - [ ] PRs #2588, #2582 and #2583 merged; this PR retargeted to `main`
 - [ ] CI green, Copilot threads resolved, squash-merged

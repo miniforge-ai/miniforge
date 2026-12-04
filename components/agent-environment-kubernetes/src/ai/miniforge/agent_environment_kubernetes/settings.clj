@@ -36,8 +36,9 @@
 (def ^{:stratum 0} PinnedImage
   "An image reference pinned to a sha256 digest and naming its registry: a
    host with a dot or a port, or localhost, so the node's runtime never
-   picks one (`library/busybox@sha256:...` names none)."
-  [:re #"\A(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]+)?|[a-z0-9-]+:[0-9]+|localhost)/[a-z0-9._/-]+@sha256:[0-9a-f]{64}\z"])
+   picks one (`library/busybox@sha256:...` names none). A tag may stand
+   before the digest; the digest is what is pulled."
+  [:re #"\A(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]+)?|[a-z0-9-]+:[0-9]+|localhost)/[a-z0-9._/-]+(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\z"])
 
 (def ^{:stratum 0} Isolation [:enum :isolation/shared-kernel :isolation/dedicated-kernel])
 
@@ -59,7 +60,8 @@
 (def ^{:stratum 1} Settings
   "`:kubernetes/runtimes` maps each offered isolation level to its
    RuntimeClass (nil for the node default, never for a dedicated kernel)
-   and node selector; an isolation level absent from it is not offered."
+   and node selector, whose values may be empty as Kubernetes label values
+   may be; an isolation level absent from it is not offered."
   [:and
    [:map {:closed true}
     [:kubernetes/kubectl NonBlank]
@@ -69,10 +71,11 @@
     [:kubernetes/keep-alive [:vector {:min 1} NonBlank]]
     [:kubernetes/runtimes [:map-of Isolation [:map {:closed true}
                                               [:runtime/class [:maybe NonBlank]]
-                                              [:runtime/node-selector [:map-of NonBlank NonBlank]]]]]
+                                              [:runtime/node-selector [:map-of NonBlank :string]]]]]
     [:kubernetes/max-limits Limits]
     [:kubernetes/command-timeout-ms pos-int?]
     [:kubernetes/max-output-bytes pos-int?]
+    [:kubernetes/stop-grace-ms pos-int?]
     [:kubernetes/delete-timeout-seconds pos-int?]]
    [:fn dedicated-kernel-names-a-class?]])
 

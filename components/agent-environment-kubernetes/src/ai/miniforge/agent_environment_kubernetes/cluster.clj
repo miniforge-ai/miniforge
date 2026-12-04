@@ -39,7 +39,7 @@
 
 (def ^{:stratum 0} absent
   "The identity of a namespace the API server says does not exist."
-  {:namespace/uid nil :namespace/generation nil})
+  {:namespace/uid nil :namespace/generation nil :namespace/isolation nil})
 
 (defn ^{:stratum 0} selector-arg [selector]
   (str/join "," (map (fn [[k v]] (str k "=" v)) (sort selector))))
@@ -48,10 +48,10 @@
   (boolean (some #(and (= "Ready" (:type %)) (= "True" (:status %))) (get-in pod [:status :conditions]))))
 
 (defn ^{:stratum 0} exec
-  "Run `argv` in the workload container with `stdin`: kubectl's own result,
-   whose exit is the command's exit."
-  [run namespace argv stdin]
-  (run (into ["exec" "-i" "-n" namespace manifests/pod-name "-c" manifests/container-name "--"] argv) stdin))
+  "Run `argv` in `pod`'s workload container with `stdin`: kubectl's own
+   result, whose exit is the command's exit."
+  [run namespace pod argv stdin]
+  (run (into ["exec" "-i" "-n" namespace pod "-c" manifests/container-name "--"] argv) stdin))
 
 (defn ^{:stratum 0} create!
   "Create one manifest; kubectl's result, whose output is the created object."
@@ -78,7 +78,8 @@
 (defn- ^{:stratum 0} identity-of
   [metadata]
   {:namespace/uid (:uid metadata)
-   :namespace/generation (some-> (get-in metadata [:labels :miniforge.ai/lease-generation]) parse-long)})
+   :namespace/generation (some-> (get-in metadata [:labels :miniforge.ai/lease-generation]) parse-long)
+   :namespace/isolation (get-in metadata [:labels :miniforge.ai/isolation])})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -102,8 +103,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} namespace-identity
-  "`{:namespace/uid s :namespace/generation n-or-nil}`: the UID of
-   `namespace` and the lease generation labelled on it at provision. Both
+  "`{:namespace/uid s :namespace/generation n-or-nil :namespace/isolation
+   s-or-nil}`: the UID of `namespace`, and the lease generation and
+   isolation level labelled on it at provision. All
    are nil only when a read that succeeded found nothing
    (`--ignore-not-found` prints nothing for an absent object); a read that
    failed is an anomaly, never absence, whatever its error text says."
@@ -116,9 +118,9 @@
 
 (defn ^{:stratum 2} pod-state
   "`{:pod/ready? bool :pod/runtime-class s-or-nil :pod/isolation s-or-nil}`
-   for the workload pod; a pod that cannot be read is not ready."
-  [run namespace]
-  (let [pod (parsed (run ["get" "pod" manifests/pod-name "-n" namespace "-o" "json"] nil))]
+   for `pod`; a pod that cannot be read is not ready."
+  [run namespace pod]
+  (let [pod (parsed (run ["get" "pod" pod "-n" namespace "-o" "json"] nil))]
     {:pod/ready? (ready? pod)
      :pod/runtime-class (get-in pod [:spec :runtimeClassName])
      :pod/isolation (get-in pod [:metadata :labels :miniforge.ai/isolation])}))

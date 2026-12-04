@@ -34,8 +34,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} still-running-exit
-  "Exit status of `cancel-script` when something besides the keep-alive is
-   still running after the signal."
+  "Exit status of `cancel-script` when a workload process is still running
+   after the signal."
   3)
 
 (defn- ^{:stratum 0} step [name outcome] {:step/name name :step/outcome outcome})
@@ -60,15 +60,14 @@
   (+ (* 1000 (:kubernetes/delete-timeout-seconds settings)) (:kubernetes/command-timeout-ms settings)))
 
 (defn- ^{:stratum 0} namespace-outcome
-  "A create the API refused, or whose name is then confirmed absent, is
-   failed. One whose answer was lost with the namespace present or
-   unreadable is uncertain, so the lifecycle recovers it by generation and
-   cleans it up."
-  [run namespace created uid]
+  "Applied with the created UID, failed when the API refused the create.
+   A create whose answer was lost is uncertain even when the name then
+   reads absent, since the request may still commit; the lifecycle
+   recovers it by generation and cleans it up."
+  [created uid]
   (cond
     uid :outcome/applied
     (cluster/refused? created) :outcome/failed
-    (= cluster/absent (cluster/namespace-identity run namespace)) :outcome/failed
     :else :outcome/uncertain))
 
 (defn- ^{:stratum 0} created-outcome
@@ -89,36 +88,57 @@
      :capabilities/max-limits (:kubernetes/max-limits settings)}))
 
 (defn- ^{:stratum 0} observed-state
-  "What `observe` reports for a namespace read as `known`: ready only when
-   the pod is Ready on the RuntimeClass its own isolation label maps to."
+  "What `observe` reports for a namespace read as `known`. Ready only when
+   the namespace's own isolation label, set at provision, is mapped in the
+   settings, and its UID-bound pod is Ready, carries that same label and
+   runs on that mapping's RuntimeClass: a replacement pod labelled or
+   placed for weaker isolation is never ready."
   [settings run namespace known]
   (let [uid (:namespace/uid known)
-        pod (when uid (cluster/pod-state run namespace))
-        isolation (some->> (:pod/isolation pod) (keyword "isolation"))
-        expected (get-in settings [:kubernetes/runtimes isolation :runtime/class])
-        ready? (boolean (and (:pod/ready? pod) isolation (= expected (:pod/runtime-class pod))))]
+        label (:namespace/isolation known)
+        runtime (when label (get-in settings [:kubernetes/runtimes (keyword "isolation" label)]))
+        pod (when uid (cluster/pod-state run namespace (manifests/pod-name uid)))
+        ready? (boolean (and runtime
+                             (:pod/ready? pod)
+                             (= label (:pod/isolation pod))
+                             (= (:runtime/class runtime) (:pod/runtime-class pod))))]
     {:observed/uid uid :observed/generation (:namespace/generation known) :observed/ready? ready?}))
+
+(defn- ^{:stratum 0} dispatched
+  "A call's result once it was sent into the pod, told apart from a refusal
+   before dispatch."
+  [result]
+  {:dispatched result})
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} cancel-script
-  "Signal every process in the container except the keep-alive (pid 1), the
-   `sleep` it runs and this shell, wait a second, then exit
-   `still-running-exit` if any is left. Zombies hold no work. A process gone
-   before it is read is spared; one whose status cannot be parsed is not."
-  (str "spared() { [ \"$1\" = 1 ] || [ \"$1\" = $$ ] || { read -r _ c s pp _ 2>/dev/null < /proc/$1/stat || return 0; "
-       "[ \"$s\" = Z ] || { [ \"$c\" = \"(sleep)\" ] && [ \"$pp\" = 1 ]; }; }; }; "
+  "Signal every process in the container but the keep-alive (PID 1), this
+   shell and its own children, wait a second, then exit
+   `still-running-exit` if any is left. Zombies hold no work. Each status is
+   read past the last `)`, so a process name holding spaces or parentheses
+   cannot pose as another state or parent. A process gone before it is read
+   is spared; one whose status cannot be parsed is not. Exact only while
+   the keep-alive starts no children, which the shipped one does not."
+  (str "spared() { [ \"$1\" = 1 ] || [ \"$1\" = $$ ] || { read -r s 2>/dev/null < /proc/$1/stat || return 0; "
+       "set -- ${s##*) }; [ \"$1\" = Z ] || [ \"$2\" = $$ ]; }; }; "
        "for p in /proc/[0-9]*; do spared \"${p#/proc/}\" || kill -TERM \"${p#/proc/}\" 2>/dev/null; done; "
        "sleep 1; for p in /proc/[0-9]*; do spared \"${p#/proc/}\" || exit " still-running-exit "; done"))
 
 (defn- ^{:stratum 1} cancel-outcome
-  "Applied only when nothing but the keep-alive is left; uncertain when
-   something still runs after the signal; failed when the check did not run."
-  [result]
-  (cond
-    (cluster/ok? result) :outcome/applied
-    (and (not (anomaly/anomaly? result)) (= still-running-exit (:kubectl/exit result))) :outcome/uncertain
-    :else :outcome/failed))
+  "Applied only when nothing but the keep-alive is left. Uncertain when
+   something still runs after the signal, or when the call was sent but its
+   answer lost (a timeout or interrupt), since the signal may have gone out.
+   Failed when the call was refused before dispatch or kubectl reported an
+   error."
+  [stopped]
+  (let [result (:dispatched stopped)]
+    (cond
+      (nil? result) :outcome/failed
+      (anomaly/anomaly? result) :outcome/uncertain
+      (cluster/ok? result) :outcome/applied
+      (= still-running-exit (:kubectl/exit result)) :outcome/uncertain
+      :else :outcome/failed)))
 
 (defn- ^{:stratum 1} guarded
   "`(f run)` only while the target namespace still carries the target's
@@ -147,8 +167,8 @@
         runtime (get-in settings [:kubernetes/runtimes (:environment/isolation request)])
         created (cluster/create! run (manifests/namespace-manifest target request))
         uid (get-in (cluster/parsed created) [:metadata :uid])
-        namespace-step (step :step/namespace (namespace-outcome run (:target/namespace target) created uid))
-        pod (when uid (cluster/create! run (manifests/pod-manifest settings runtime target request)))
+        namespace-step (step :step/namespace (namespace-outcome created uid))
+        pod (when uid (cluster/create! run (manifests/pod-manifest settings runtime (assoc target :target/uid uid) request)))
         pod-step (when pod (step :step/workload (created-outcome pod)))
         steps (filterv some? [namespace-step pod-step])]
     {:provision/uid uid
@@ -181,12 +201,14 @@
   (observe [this target] (observe this target))
   (exec! [this target command]
     (guarded this target (:exec/timeout-ms command)
-             #(exec-result (cluster/exec % (:target/namespace target) (:exec/argv command) (:exec/stdin command)))))
+             #(exec-result (cluster/exec % (:target/namespace target) (manifests/pod-name (:target/uid target))
+                                         (:exec/argv command) (:exec/stdin command)))))
   (write-file! [this target path text]
     (or (files/scope-refusal path) (guarded this target nil (partial files/written target path text))))
   (read-file [this target path]
     (or (files/scope-refusal path) (guarded this target nil (partial files/read-back target path))))
   (cancel! [this target]
-    (let [stopped (guarded this target nil #(cluster/exec % (:target/namespace target) ["sh" "-c" cancel-script] nil))]
+    (let [stopped (guarded this target nil #(dispatched (cluster/exec % (:target/namespace target) (manifests/pod-name (:target/uid target))
+                                                                    ["sh" "-c" cancel-script] nil)))]
       {:cancel/steps [(step :step/workload-stopped (cancel-outcome stopped))]}))
   (deprovision! [this target] (deprovision this target)))

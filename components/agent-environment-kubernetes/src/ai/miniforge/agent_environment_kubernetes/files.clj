@@ -83,7 +83,8 @@
 (defn ^{:stratum 2} written
   "Write `text` at `path` in the target's workload container through `run`."
   [target path text run]
-  (let [result (cluster/exec run (:target/namespace target) ["sh" "-c" (:write scripts) "sh" path] text)]
+  (let [result (cluster/exec run (:target/namespace target) (manifests/pod-name (:target/uid target))
+                             ["sh" "-c" (:write scripts) "sh" path] text)]
     (cond
       (cluster/ok? result) {:file/path path}
       (= path-escape-exit (:kubectl/exit result)) (refused :anomalies.agent-environment-kubernetes/path-escapes-scratch path)
@@ -92,7 +93,8 @@
 (defn ^{:stratum 2} read-back
   "The text at `path` in the target's workload container, read through `run`."
   [target path run]
-  (let [result (cluster/exec run (:target/namespace target) ["sh" "-c" (:read scripts) "sh" path] nil)]
+  (let [result (cluster/exec run (:target/namespace target) (manifests/pod-name (:target/uid target))
+                             ["sh" "-c" (:read scripts) "sh" path] nil)]
     (cond
       (cluster/ok? result) (:kubectl/out result)
       (= path-escape-exit (:kubectl/exit result)) (refused :anomalies.agent-environment-kubernetes/path-escapes-scratch path)

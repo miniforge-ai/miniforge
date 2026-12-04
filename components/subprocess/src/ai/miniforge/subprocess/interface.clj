@@ -94,11 +94,11 @@
 (defn ^{:stratum 0} stop-tree!
   "Stop `process` and every process it started. Its descendants are listed
    first, while it lives. Each live one, leaf first, then the process, gets
-   SIGTERM; after up to `grace-ms` for the process to exit, every survivor
-   gets SIGKILL and the process gets up to `grace-ms` more. Returns true
-   when the process and the listed descendants are no longer alive. An
-   interrupt on the calling thread never shortens a wait; it is kept and
-   set again on return."
+   SIGTERM; after up to `grace-ms` for all of them to exit, every survivor
+   gets SIGKILL and all get up to `grace-ms` more. Returns true when the
+   process and the listed descendants are no longer alive. An interrupt on
+   the calling thread never shortens a wait; it is kept and set again on
+   return."
   [process grace-ms]
   (termination/stop-tree! process grace-ms))
 
