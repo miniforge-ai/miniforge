@@ -90,7 +90,8 @@
 (defn ^{:stratum 2} run!
   "Run the gate `args` names, from the registry file at `registry-path`, in
    `root`; returns the exit code: the gate's own, or 2 when it cannot be
-   launched, after printing why to stderr."
+   launched, after printing why to stderr. A missing or unreadable registry
+   file, or no `clojure` on the path, throws to the task."
   [registry-path root args]
   (let [plan (launch-plan (edn/read-string (slurp registry-path)) args (into {} (System/getenv)))]
     (if (anomaly/anomaly? plan)
