@@ -80,6 +80,12 @@ Limits:
 3. Every decision is a file, including two per exec call (admission and clear). Retention is not
    in this PR.
 4. A store verifies each record's links once. `ledger-history` verifies the whole chain again.
+5. Durability is shown in one JVM only. A write forces the record's bytes, links the file, forces
+   it again and syncs its directory before it returns (`file-durability/publish-bytes!`), and
+   writers in other processes serialize on the same file lock the file ledger uses; a writer
+   outside the lock still cannot replace a record, since the link fails. No test crashes a writer
+   mid-publication or runs a second process, and a filesystem without hard links refuses every
+   write as ledger-unavailable.
 
 ## Review Findings
 
