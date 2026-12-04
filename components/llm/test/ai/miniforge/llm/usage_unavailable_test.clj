@@ -88,14 +88,22 @@
   (testing "output with no content or usage falls back to a buffered call;
             its count is a lower bound of the call's consumption"
     (let [started [(json/generate-string (first cut-turn-events))]
+          ;; The buffered retry is JSONL and reports its usage in full, so
+          ;; the mark comes from the empty first invocation.
+          retried (str/join "\n" (map json/generate-string
+                                      [{:type "item.completed"
+                                        :item {:id "item_0" :type "agent_message"
+                                               :text "fallback answer"}}
+                                       {:type "turn.completed"
+                                        :usage {:input_tokens 30 :output_tokens 5}}]))
           client (records/create-client
                   {:backend :codex
                    :stream-exec-fn (fn [_cmd on-line _opts]
                                      (run! on-line started)
                                      {:out (str/join "\n" started) :err "" :exit 0})
                    :exec-fn (fn
-                              ([_cmd] {:out "fallback answer" :err "" :exit 0})
-                              ([_cmd _opts] {:out "fallback answer" :err "" :exit 0}))})
+                              ([_cmd] {:out retried :err "" :exit 0})
+                              ([_cmd _opts] {:out retried :err "" :exit 0}))})
           resp (llm/complete-stream client {:prompt "Run it."} (fn [_] nil))]
       (is (:success resp))
       (is (= "fallback answer" (:content resp)))
