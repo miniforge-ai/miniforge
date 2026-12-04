@@ -24,6 +24,8 @@
             [ai.miniforge.cli.catalog.github :as github]
             [ai.miniforge.cli.catalog.state :as state]
             [ai.miniforge.cli.catalog.runtime :as runtime]
+            [ai.miniforge.cli.workflow-runner :as runner]
+            [ai.miniforge.cli.workflow-runner.context :as runner-context]
             [ai.miniforge.pr-lifecycle.interface :as lifecycle]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -87,7 +89,23 @@
     (is (not (runtime/review-due? config (assoc record :review_requests (:max-review-requests config)) pr)))
     (is (runtime/expired? config (assoc record :started_at "2020-01-01T00:00:00Z")))))
 
+(deftest ^{:stratum 0} test-factory-invocation-retains-provenance-and-disables-all-early-publication
+  (let [seen (atom nil)
+        record (f/record :baseline_commit f/source-sha)]
+    (with-redefs [runner/run-workflow-from-spec! (fn [spec opts] (reset! seen [spec opts]))]
+      (factory/execute! (state/configuration) {:card (f/card) :assessment (f/assessment)} record "/tmp/source" "/tmp/spec.edn"))
+    (let [[spec opts] @seen
+          input (runner-context/spec->workflow-input spec)]
+      (is (= record (get-in input [:metadata :catalog/attempt])))
+      (is (= f/source-sha (:spec/branch spec)))
+      (is (false? (get-in opts [:execution-opts :create-pr?])))
+      (is (true? (get-in opts [:execution-opts :disable-dag-execution]))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-unresolved-publication-retains-the-reconciliation-lane
+  (doseq [type [:pr-unresolved :pr-unconfirmed :pr-create-failed]]
+    (is (= "running" (:status (factory/outcome (f/record) {} {:errors [{:type type}]} (now)))))))
 
 (deftest ^{:stratum 1} test-claim-is-durable-before-paid-work-and-failure-is-retained
   (let [calls (atom [])

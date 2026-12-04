@@ -49,6 +49,9 @@
            (get-in context [:execution/phase-results :release :result :output :skipped]))
       (assoc record :status "tabled" :reason "factory_reported_already_satisfied" :updated_at now)
 
+      (contains? #{:pr-unresolved :pr-unconfirmed :pr-create-failed} (get-in publication [:errors 0 :type]))
+      (assoc record :status "running" :reason "publication_pending_reconciliation" :updated_at now)
+
       :else (assoc record :status "failed" :reason (name (get-in publication [:errors 0 :type] :factory_failed)) :updated_at now))))
 
 (defn ^{:stratum 0} allowed-path? [config path]
@@ -97,7 +100,8 @@
 
 (defn ^{:stratum 1} execute! [config candidate record source-root spec-path]
   (let [raw (specification config candidate record)
-        spec (assoc (spec-parser/normalize-spec raw) :spec/source-dir source-root :spec/path spec-path)
+        spec (assoc (spec-parser/normalize-spec raw) :spec/source-dir source-root :spec/path spec-path
+                    :spec/metadata (:spec/metadata raw))
         id (UUID/fromString (:id record))]
     (runner/run-workflow-from-spec! spec {:backend :opencode :session-id id :quiet false
                                         :execution-opts {:create-pr? false :disable-dag-execution true

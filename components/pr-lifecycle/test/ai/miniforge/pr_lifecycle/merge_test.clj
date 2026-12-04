@@ -185,6 +185,13 @@
       (is (dag/err? result))
       (is (= :head-changed (get-in result [:error :code]))))))
 
+(deftest ^{:stratum 0} attempt-merge-preserves-head-read-errors
+  (with-redefs [readiness/evaluate (constantly {:ready? true :checks {}})
+                merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))]
+    (let [result (merge/attempt-merge "/tmp" 123 merge/default-merge-policy
+                                     {:expected-head-sha "reviewed-head"})]
+      (is (= :head-unavailable (get-in result [:error :code]))))))
+
 ;------------------------------------------------------------------------------ Stage 3d: conflict-resolution dispatch
 (def ^{:stratum 0} ^:private conflicting-readiness
   "Readiness map shaped like evaluate-merge-readiness output where
