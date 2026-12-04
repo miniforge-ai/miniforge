@@ -99,10 +99,9 @@
 (defn ^{:stratum 2} listing
   "`k`'s chain as a store verified to revision `after` reads it: the
    revisions listed up to `after`, the record at `after` again (nil at 0),
-   and each revision after it up to the highest listed, read by name and
-   lazily, since a listing may omit a file linked while it runs and a stray
-   name far past the chain must cost nothing. The refusal when the
-   directory cannot be listed or holds a file that is not a record."
+   and each later revision up to the highest listed, read lazily by name,
+   since a listing may omit a file linked while it runs. The refusal when
+   the directory cannot be listed or holds a file that is not a record."
   [dir k after]
   (anomaly/let-ok [files (disk/record-files (key-dir dir k))
                    pairs (numbered k files)]
