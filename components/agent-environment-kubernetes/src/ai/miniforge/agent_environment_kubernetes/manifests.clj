@@ -23,7 +23,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} pod-name "workload")
+(defn ^{:stratum 0} pod-name
+  "The workload pod's name in the namespace whose UID is `namespace-uid`: a
+   namespace recreated under the same name has another UID, so a call meant
+   for the old one finds no pod rather than the newcomer's."
+  [namespace-uid]
+  (str "workload-" namespace-uid))
 
 (def ^{:stratum 0} container-name "workload")
 
@@ -124,5 +129,5 @@
         spec (merge base (placement runtime))]
     {:apiVersion "v1"
      :kind "Pod"
-     :metadata {:name pod-name :namespace (:target/namespace target) :labels owner}
+     :metadata {:name (pod-name (:target/uid target)) :namespace (:target/namespace target) :labels owner}
      :spec spec}))
