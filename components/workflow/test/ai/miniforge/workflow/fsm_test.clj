@@ -317,6 +317,20 @@
                 after (fsm/transition-execution
                        machine maxed {:type :phase/fail :phase/verdict :review/backend-timeout})]
             (is (= :failed (fsm/execution-status machine after))))))
+      (testing ":review/reviewer-failed (the reviewer errored before producing
+                a review) is a TRANSIENT infra verdict — it retries review on
+                the infra budget and never redirects into on-fail :implement,
+                which cannot fix a reviewer that did not run"
+        (let [evt {:type :phase/fail :phase/verdict :review/reviewer-failed}
+              after (fsm/transition-execution machine at-review evt)]
+          (is (= :review (fsm/current-phase-id machine after)))
+          (is (= 1 (get after :infra-retry-count 0)))
+          (is (= 0 (get after :redirect-count 0))))
+        (let [maxed (engine/update-context
+                     at-review assoc :infra-retry-count (defaults/max-infra-retries))
+              after (fsm/transition-execution
+                     machine maxed {:type :phase/fail :phase/verdict :review/reviewer-failed})]
+          (is (= :failed (fsm/execution-status machine after)))))
       (testing ":phase/verdict :repair-requested follows on-fail to :implement"
         (let [evt {:type :phase/fail :phase/verdict :repair-requested}
               after (fsm/transition-execution machine at-review evt)]

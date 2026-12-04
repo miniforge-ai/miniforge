@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.standard-guards-and-actions
   "Standard FSM guards and actions for workflow phase transitions.
 
@@ -46,8 +45,9 @@
    [ai.miniforge.workflow.runner-defaults :as defaults]
    [statecharts.core :as sc]))
 
-;------------------------------------------------------------------------------ Verdict-driven guards
+;------------------------------------------------------------------------------ Layer 0
 
+;------------------------------------------------------------------------------ Verdict-driven guards
 ;; Verdict taxonomy (Fable review §2.4). Three classes of failure verdict,
 ;; each carrying different machine semantics. PR-A (this change) names the
 ;; classes and keeps `terminal-verdicts` as their UNION — so routing is
@@ -55,8 +55,7 @@
 ;; terminal path to retry-same-phase against an infra budget (transient
 ;; failures a backoff can clear), where ~half the recorded burn incidents
 ;; live.
-
-(def infrastructure-verdicts
+(def ^{:stratum 0} infrastructure-verdicts
   "TRANSIENT infrastructure failures — a timeout, provider rate-limit,
    backend/stream death, or dropped network. A retry after backoff CAN clear
    these; they are not evidence the work is wrong. Today still terminal (kept
@@ -65,16 +64,22 @@
 
    :phase/timeout is included here: it covers FSM-level phase timeouts
    (stream-idle, wall-clock cap) — transient in the same sense as a
-   backend-timeout, so the infra-retry machinery applies."
+   backend-timeout, so the infra-retry machinery applies.
+
+   :review/reviewer-failed is too: the reviewer agent errored before it
+   produced a review. Not evidence the work is wrong, and an implement
+   cycle cannot fix it; a retry of review can clear a transient error,
+   and the infra budget bounds one that is not."
   #{:verify/timeout
     :verify/rate-limited
     :implement/rate-limited
     :implement/network-dropped
     :implement/backend-timeout
     :review/backend-timeout
+    :review/reviewer-failed
     :phase/timeout})
 
-(def no-op-verdicts
+(def ^{:stratum 0} no-op-verdicts
   "EVIDENCE-OF-ABSENCE failures — the work produced nothing actionable, so a
    retry would just reproduce the same empty result. Always fail closed.
      :empty-diff / :zero-files — curator found no files written
@@ -84,14 +89,52 @@
     :release/zero-files
     :implement/already-implemented-invalid})
 
-(def work-terminal-verdicts
+(def ^{:stratum 0} work-terminal-verdicts
   "WORK that ran its course — the review/repair loop exhausted its budget
    without converging. Terminal (the end of the work-redirect path)."
   #{:stagnated
     :needs-decomposition
     :exhausted})
 
-(def terminal-verdicts
+;------------------------------------------------------------------------------ Budget-driven guard
+(defn ^{:stratum 0} budget-redirects-spent?
+  "Guard: true when the FSM-context redirect-count has reached the
+   workflow-wide `max-redirects` ceiling. Reads from FSM context
+   (`(fsm/context state)`) which is the single source of truth for
+   the budget — the runner's parallel check in `apply-phase-transition`
+   becomes redundant once Phase 3 migrates the remaining phases."
+  [state _event]
+  (let [ctx (fsm/context state)
+        max-r (defaults/max-redirects)]
+    (>= (get ctx :redirect-count 0) max-r)))
+
+;------------------------------------------------------------------------------ Actions
+(def ^{:stratum 0} redirect-inc-count
+  "Action: bumps the FSM-context `:redirect-count` by 1. Uses
+   `statecharts.core/assign` directly rather than the local
+   `ai.miniforge.fsm.interface/assign` wrapper — the latter returns a
+   plain fn that clj-statecharts doesn't recognize as an assign action,
+   so context mutations get silently dropped (verified by a probe with
+   a 1-state machine returning `{:counter 0}` after `:go` despite the
+   action running). `sc/assign` produces the engine-tagged variant
+   that actually propagates context updates.
+
+   Single accounting site — the runner's `redirect-event?` namespace
+   sniff goes away in Phase 4."
+  (sc/assign (fn [ctx _event]
+               (update ctx :redirect-count (fnil inc 0)))))
+
+(def ^{:stratum 0} infra-inc-count
+  "Action: bumps the FSM-context `:infra-retry-count` by 1 on each infra
+   retry. Separate counter from `:redirect-count` so transient
+   infrastructure retries never consume the work/redirect budget. Uses
+   `sc/assign` directly for the same reason as `redirect-inc-count`."
+  (sc/assign (fn [ctx _event]
+               (update ctx :infra-retry-count (fnil inc 0)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} terminal-verdicts
   "The set of `:phase/verdict` values that route a phase failure straight to
    the workflow terminal `:failed` state, bypassing any on-fail redirect.
 
@@ -101,7 +144,7 @@
    transient failures retry rather than terminate."
   (set/union infrastructure-verdicts no-op-verdicts work-terminal-verdicts))
 
-(defn verdict-class
+(defn ^{:stratum 1} verdict-class
   "Classify a phase `:phase/verdict` into the taxonomy (Fable §2.4):
      :infrastructure — transient; retry-worthy (PR-B)
      :no-op          — evidence of absence; fail closed
@@ -116,27 +159,7 @@
     (contains? work-terminal-verdicts verdict)  :work-terminal
     :else                                       :work))
 
-(defn verdict-terminal?
-  "Guard: true when the failing-phase event carries a terminal verdict.
-   Reads `(:phase/verdict event)` — the phase code attaches this on its
-   result; `determine-phase-event` plumbs it into the FSM event map."
-  [_state event]
-  (contains? terminal-verdicts (:phase/verdict event)))
-
-;------------------------------------------------------------------------------ Budget-driven guard
-
-(defn budget-redirects-spent?
-  "Guard: true when the FSM-context redirect-count has reached the
-   workflow-wide `max-redirects` ceiling. Reads from FSM context
-   (`(fsm/context state)`) which is the single source of truth for
-   the budget — the runner's parallel check in `apply-phase-transition`
-   becomes redundant once Phase 3 migrates the remaining phases."
-  [state _event]
-  (let [ctx (fsm/context state)
-        max-r (defaults/max-redirects)]
-    (>= (get ctx :redirect-count 0) max-r)))
-
-(defn verdict-infra-retriable?
+(defn ^{:stratum 1} verdict-infra-retriable?
   "Guard: true when the failing-phase verdict is a TRANSIENT infrastructure
    verdict (timeout / rate-limit / backend-died / network-dropped) AND the
    infra-retry budget is not yet spent. When true the guarded `:phase/fail`
@@ -153,38 +176,25 @@
        (< (get (fsm/context state) :infra-retry-count 0)
           (defaults/max-infra-retries))))
 
-;------------------------------------------------------------------------------ Actions
+;------------------------------------------------------------------------------ Layer 2
 
-(def redirect-inc-count
-  "Action: bumps the FSM-context `:redirect-count` by 1. Uses
-   `statecharts.core/assign` directly rather than the local
-   `ai.miniforge.fsm.interface/assign` wrapper — the latter returns a
-   plain fn that clj-statecharts doesn't recognize as an assign action,
-   so context mutations get silently dropped (verified by a probe with
-   a 1-state machine returning `{:counter 0}` after `:go` despite the
-   action running). `sc/assign` produces the engine-tagged variant
-   that actually propagates context updates.
-
-   Single accounting site — the runner's `redirect-event?` namespace
-   sniff goes away in Phase 4."
-  (sc/assign (fn [ctx _event]
-               (update ctx :redirect-count (fnil inc 0)))))
-
-(def infra-inc-count
-  "Action: bumps the FSM-context `:infra-retry-count` by 1 on each infra
-   retry. Separate counter from `:redirect-count` so transient
-   infrastructure retries never consume the work/redirect budget. Uses
-   `sc/assign` directly for the same reason as `redirect-inc-count`."
-  (sc/assign (fn [ctx _event]
-               (update ctx :infra-retry-count (fnil inc 0)))))
+(defn ^{:stratum 2} verdict-terminal?
+  "Guard: true when the failing-phase event carries a terminal verdict.
+   Reads `(:phase/verdict event)` — the phase code attaches this on its
+   result; `determine-phase-event` plumbs it into the FSM event map."
+  [_state event]
+  (contains? terminal-verdicts (:phase/verdict event)))
 
 ;------------------------------------------------------------------------------ Registration
-
 ;; Eager registration at namespace load — `(require '...standard-guards-and-actions)`
 ;; is enough to populate both registries. `compile-execution-machine` then
 ;; resolves the keyword refs.
 (guards/register-guard! :verdict/terminal?         verdict-terminal?)
+
 (guards/register-guard! :verdict/infra-retriable?  verdict-infra-retriable?)
+
 (guards/register-guard! :budget/redirects-spent?   budget-redirects-spent?)
+
 (actions/register-action! :redirect/inc-count      redirect-inc-count)
+
 (actions/register-action! :infra/inc-count         infra-inc-count)
