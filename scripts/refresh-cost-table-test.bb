@@ -194,6 +194,19 @@
              (get refreshed "gpt-5.4")))
       (is (= ["gpt-5.4"] (map :model changed))))))
 
+(deftest transform-reports-the-entry-as-written-test
+  (testing "A price change on an entry with a curated cap and no
+            upstream tier reports the kept cap in :after, as the table
+            is written."
+    (let [current {:pricing/by-model-id
+                   {"gemini-2.5-flash" {:input-per-1m 9.0 :output-per-1m 9.0
+                                        :max-input-tokens 200000}}}
+          {:keys [changed]} (transform current {} synthetic-upstream)]
+      (is (= [{:model "gemini-2.5-flash"
+               :before {:input-per-1m 9.0 :output-per-1m 9.0 :max-input-tokens 200000}
+               :after {:input-per-1m 0.3 :output-per-1m 2.5 :max-input-tokens 200000}}]
+             changed)))))
+
 ;; ----------------------------------------------------------------- extract-preamble
 
 (deftest extract-preamble-pulls-text-before-first-brace-test

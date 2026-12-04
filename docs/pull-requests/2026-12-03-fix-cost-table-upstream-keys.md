@@ -43,7 +43,8 @@ per-token prices made unchanged prices show up as changes.
    `claude-haiku-4-5`.
 2. `refresh-cost-table.bb`:
    - A matched entry takes upstream's two prices and keeps every other key.
-     Only a price difference counts as a change.
+     Only a price difference counts as a change. The change summary
+     reports the entry as written, curated keys included.
    - Per-1M prices are rounded to six places, which removes float noise.
    - Upstream marks a long-context price as
      `input_cost_per_token_above_<N>k_tokens`. The refresh sets
@@ -77,12 +78,14 @@ claude-sonnet-4 at 200,000.
 
 ## Testing Plan
 
-1. `bb scripts/refresh-cost-table-test.bb`: 16 tests, 32 assertions,
+1. `bb scripts/refresh-cost-table-test.bb`: 17 tests, 33 assertions,
    0 failures. New tests cover curated keys kept, float noise, sub-cent
-   prices, a write that reads back to the same data, and tier caps.
+   prices, a write that reads back to the same data, tier caps, and a
+   change summary that matches the written entry.
 2. Mutation checks: writing the fresh prices without merging fails the
    curated-keys test. Removing the rounding fails the float-noise test.
-   Dropping the tier cap fails the tier test.
+   Dropping the tier cap fails the tier test. Reporting only the fresh
+   prices as `:after` fails the summary test.
 3. `bb scripts/refresh-cost-table.bb` against live upstream: 7 prices
    updated, 3 caps added, 0 unmatched. A second run reports 0 updated.
 4. `cost-test`, `cost-estimate-test`, `unknown-cost-test` under the shared

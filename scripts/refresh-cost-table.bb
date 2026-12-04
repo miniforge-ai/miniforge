@@ -235,11 +235,14 @@
     (reduce
       (fn [acc [model-id current-price]]
         (if-let [fresh (upstream-pricing upstream mapping model-id)]
-          (cond-> (update acc :refreshed assoc model-id (merge current-price fresh))
-            (not= fresh (select-keys current-price (keys fresh)))
-            (update :changed conj {:model model-id
-                                   :before current-price
-                                   :after  fresh}))
+          (let [refreshed (merge current-price fresh)]
+            (cond-> (update acc :refreshed assoc model-id refreshed)
+              (not= fresh (select-keys current-price (keys fresh)))
+              ;; :after is the entry as written, curated keys included,
+              ;; so the summary matches the table.
+              (update :changed conj {:model model-id
+                                     :before current-price
+                                     :after  refreshed})))
           (-> acc
               (update :refreshed assoc model-id current-price)
               (update :unmatched conj model-id))))
