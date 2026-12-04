@@ -260,16 +260,25 @@
    `:cost-unavailable?` itself (a rolled-up DAG run), marks the total
    `:cost-unavailable? true`. The summed `:cost-usd` then covers only the
    priced part of the run, and summaries must not show it as the run's
-   measured cost."
+   measured cost.
+
+   A phase whose LLM usage is partly unknown (`:usage-unavailable?`, or
+   `:tokens-unavailable?` from a rolled-up DAG run) marks the total
+   `:tokens-unavailable? true` and `:cost-unavailable? true`: the summed
+   `:tokens` is then a lower bound, and so is any cost."
   [exec-metrics phase-metrics]
   (let [tokens (:tokens phase-metrics)
+        usage-unknown? (or (true? (:usage-unavailable? phase-metrics))
+                           (true? (:tokens-unavailable? phase-metrics)))
         unpriced? (or (true? (:cost-unavailable? phase-metrics))
+                      usage-unknown?
                       (and (number? tokens) (pos? tokens)
                            (nil? (:cost-usd phase-metrics))))]
     (cond-> (merge-with (fn [a b] (+ (or a 0) (or b 0)))
                         exec-metrics
                         (select-keys phase-metrics [:tokens :cost-usd :duration-ms]))
-      unpriced? (assoc :cost-unavailable? true))))
+      unpriced? (assoc :cost-unavailable? true)
+      usage-unknown? (assoc :tokens-unavailable? true))))
 
 (defn- ^{:stratum 0} ->epoch-millis
   "Coerce a :execution/started-at / :execution/ended-at value to a
