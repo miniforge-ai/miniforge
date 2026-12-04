@@ -20,13 +20,6 @@ runs:
         cli: ${{ steps.tools.outputs.clojure-cli }}
         bb: ${{ steps.tools.outputs.babashka }}
         clj-kondo: ${{ steps.tools.outputs.clj-kondo }}
-    - uses: actions/cache@v4
-      with:
-        path: |
-          ~/.m2/repository
-          ~/.gitlibs
-        key: catalog-clojure-${{ runner.os }}-${{ hashFiles('source/deps.edn', 'source/**/deps.edn') }}
-        restore-keys: clojure-${{ runner.os }}-
     - if: inputs.factory == 'true'
       shell: bash
       working-directory: source

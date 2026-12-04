@@ -24,6 +24,8 @@ UTC day. Discovery and implementation share a concurrency group and the durable 
 Run frozen candidate regression tests in separate baseline and candidate jobs with no model or repository write
 credential. Bind receipts to the attempt, actual checkout commits and test-content digest. Record a table outcome when
 benefit is not demonstrated. Merge only after all implementation gates pass.
+Do not share dependency caches between jobs; candidate test execution cannot populate a cache later loaded with App
+or provider credentials.
 
 Keep implementation history under the product boundary, project it into the static catalog without model calls, and
 include bounded outcome history in subsequent product assessments. Generic OSS facts stay unchanged.
