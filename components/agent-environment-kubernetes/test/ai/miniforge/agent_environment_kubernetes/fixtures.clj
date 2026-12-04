@@ -94,3 +94,11 @@
       (assoc :kubernetes/context "kind-test")
       (assoc-in [:kubernetes/runtimes :isolation/dedicated-kernel]
                 {:runtime/class kata :runtime/node-selector kata-nodes})))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} provider-runner
+  "A provider's `(runner settings args stdin)` over `scripted`."
+  [calls answers]
+  (let [run (scripted calls answers)]
+    (fn [_settings args stdin] (run args stdin))))

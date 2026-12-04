@@ -16,12 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.interface
-  "API surface class 1: settings for the Kubernetes provider of the
-   agent-environment contract. The cluster context is always named in
-   settings, never taken from kubectl's current context; each offered
-   isolation level maps to a RuntimeClass, and a dedicated kernel never
-   maps to the node default runtime."
+  "API surface class 1: a Kubernetes provider for the agent-environment
+   contract. The cluster context is always named in settings, never taken
+   from kubectl's current context; each offered isolation level maps to a
+   RuntimeClass, and a level with none installed fails preflight rather
+   than running on the node default."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.provider :as provider]
    [ai.miniforge.agent-environment-kubernetes.settings :as settings]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -42,3 +44,20 @@
    data explains the failure."
   [settings]
   (settings/failure settings))
+
+(defn ^{:stratum 0} kubectl-run
+  "The kubectl runner `create-provider` uses by default, for callers that
+   wrap it: `(kubectl-run settings args stdin)` returns `{:kubectl/exit
+   :kubectl/out :kubectl/err}`, or a timeout or unavailable anomaly."
+  [settings args stdin]
+  (kubectl/run settings args stdin))
+
+(defn ^{:stratum 0} create-provider
+  "An `EnvironmentProvider` over `settings`, or the `invalid-settings`
+   anomaly. One namespace and one pod per environment; every call on an
+   existing environment checks the namespace still has the target's UID,
+   and a release deletes only under that UID. `runner` (default: kubectl)
+   is `(runner settings args stdin)`, shaped like `kubectl-run`."
+  ([settings] (create-provider settings kubectl/run))
+  ([settings runner]
+   (or (settings/failure settings) (provider/->KubernetesProvider settings runner))))
