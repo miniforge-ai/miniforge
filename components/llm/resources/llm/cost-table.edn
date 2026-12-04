@@ -13,10 +13,11 @@
 ;; Codex CLI does not surface total_cost_usd, so for the GPT-5 family
 ;; this table's estimate is the cost users see.
 ;;
-;; Keys other than the two prices are hand-curated and kept by the
-;; refresh. `:max-input-tokens` caps the prompt size the price holds
-;; for: gemini-2.5-pro bills prompts over 200k tokens higher, so past
-;; the cap there is no estimate (llm.cost-estimate).
+;; `:max-input-tokens` caps the prompt size the prices hold for. The
+;; refresh sets it from upstream's smallest long-context input tier
+;; (gpt-5.4 bills prompts over 272k tokens higher, gemini-2.5-pro over
+;; 200k); past the cap there is no estimate (llm.cost-estimate). Any
+;; other key is hand-curated and kept by the refresh.
 ;;
 ;; Models absent from this map estimate as $0.00 (cleaner default
 ;; for free / local / unpriced backends than throwing). The fallback
@@ -33,7 +34,7 @@
   "claude-opus-4"              {:input-per-1m  15.00 :output-per-1m  75.00}
   "claude-opus-4-6"            {:input-per-1m   5.00 :output-per-1m  25.00}
   "claude-opus-4-7"            {:input-per-1m   5.00 :output-per-1m  25.00}
-  "claude-sonnet-4"            {:input-per-1m   3.00 :output-per-1m  15.00}
+  "claude-sonnet-4"            {:input-per-1m   3.00 :output-per-1m  15.00 :max-input-tokens 200000}
   "claude-sonnet-4-5-20250929" {:input-per-1m   3.00 :output-per-1m  15.00}
   "claude-sonnet-4-6"          {:input-per-1m   3.00 :output-per-1m  15.00}
   "gemini-2.5-flash"           {:input-per-1m   0.30 :output-per-1m   2.50}
@@ -43,5 +44,5 @@
   "gpt-5.2"                    {:input-per-1m   1.75 :output-per-1m  14.00}
   "gpt-5.2-codex"              {:input-per-1m   1.75 :output-per-1m  14.00}
   "gpt-5.3-codex"              {:input-per-1m   1.75 :output-per-1m  14.00}
-  "gpt-5.4"                    {:input-per-1m   2.50 :output-per-1m  15.00}
-  "gpt-5.4-pro"                {:input-per-1m  30.00 :output-per-1m 180.00}}}
+  "gpt-5.4"                    {:input-per-1m   2.50 :output-per-1m  15.00 :max-input-tokens 272000}
+  "gpt-5.4-pro"                {:input-per-1m  30.00 :output-per-1m 180.00 :max-input-tokens 272000}}}

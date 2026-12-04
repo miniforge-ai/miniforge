@@ -1,3 +1,9 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
 # fix(llm): price each model from its own upstream entry; keep curated keys
 
 ## Overview
@@ -39,6 +45,12 @@ per-token prices made unchanged prices show up as changes.
    - A matched entry takes upstream's two prices and keeps every other key.
      Only a price difference counts as a change.
    - Per-1M prices are rounded to six places, which removes float noise.
+   - Upstream marks a long-context price as
+     `input_cost_per_token_above_<N>k_tokens`. The refresh sets
+     `:max-input-tokens` to the smallest such N thousand. Past that cap the
+     estimate is unknown instead of a base-rate figure. This caps gpt-5.4
+     and gpt-5.4-pro at 272,000, and claude-sonnet-4 at 200,000. It matches
+     gemini-2.5-pro's existing 200,000.
    - The writer emits an entry's other keys after the prices. It prints
      whole-cent prices with two decimals and finer prices in full, instead
      of rounding them to cents. The output does not depend on the locale.
@@ -60,15 +72,19 @@ Price changes (per 1M tokens, input / output):
 | gpt-5.1-codex-max | 3.00 / 15.00 | 1.25 / 10.00 |
 | claude-haiku | 0.25 / 1.25 | 1.00 / 5.00 |
 
+New `:max-input-tokens` caps: gpt-5.4 and gpt-5.4-pro at 272,000, and
+claude-sonnet-4 at 200,000.
+
 ## Testing Plan
 
-1. `bb scripts/refresh-cost-table-test.bb`: 14 tests, 27 assertions,
+1. `bb scripts/refresh-cost-table-test.bb`: 16 tests, 32 assertions,
    0 failures. New tests cover curated keys kept, float noise, sub-cent
-   prices, and a write that reads back to the same data.
+   prices, a write that reads back to the same data, and tier caps.
 2. Mutation checks: writing the fresh prices without merging fails the
    curated-keys test. Removing the rounding fails the float-noise test.
-3. `bb scripts/refresh-cost-table.bb` against live upstream: 7 updated,
-   0 unmatched. A second run reports 0 updated.
+   Dropping the tier cap fails the tier test.
+3. `bb scripts/refresh-cost-table.bb` against live upstream: 7 prices
+   updated, 3 caps added, 0 unmatched. A second run reports 0 updated.
 4. `cost-test`, `cost-estimate-test`, `unknown-cost-test` under the shared
    JVM lock: 12 tests, 44 assertions, 0 failures.
 

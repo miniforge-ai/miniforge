@@ -168,6 +168,32 @@
         (finally
           (fs/delete-if-exists path))))))
 
+(deftest base-rate-input-cap-test
+  (testing "The smallest long-context input tier upstream lists, in
+            tokens; batch and flex variants of a tier do not count as
+            tiers of their own."
+    (is (= 272000 (base-rate-input-cap
+                   {:input_cost_per_token_above_272k_tokens 5e-6
+                    :input_cost_per_token_above_272k_tokens_batches 2.5e-6})))
+    (is (= 128000 (base-rate-input-cap
+                   {:input_cost_per_token_above_200k_tokens 1e-6
+                    :input_cost_per_token_above_128k_tokens 1e-6})))
+    (is (nil? (base-rate-input-cap {:input_cost_per_token 1e-6})))))
+
+(deftest transform-caps-an-entry-at-its-long-context-tier-test
+  (testing "Past upstream's tier the base rates do not hold, so the
+            refreshed entry carries :max-input-tokens and that counts as
+            a change even when the prices are the same."
+    (let [upstream {:gpt-5.4 {:input_cost_per_token 0.0000025
+                              :output_cost_per_token 0.000015
+                              :input_cost_per_token_above_272k_tokens 0.000005}}
+          current {:pricing/by-model-id
+                   {"gpt-5.4" {:input-per-1m 2.5 :output-per-1m 15.0}}}
+          {:keys [refreshed changed]} (transform current {} upstream)]
+      (is (= {:input-per-1m 2.5 :output-per-1m 15.0 :max-input-tokens 272000}
+             (get refreshed "gpt-5.4")))
+      (is (= ["gpt-5.4"] (map :model changed))))))
+
 ;; ----------------------------------------------------------------- extract-preamble
 
 (deftest extract-preamble-pulls-text-before-first-brace-test

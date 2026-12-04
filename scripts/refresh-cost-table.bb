@@ -69,10 +69,23 @@
    :upstream-coverage-missing 3})
 
 (def price-keys
-  "The keys this ETL owns in a cost-table entry. Any other key in an
-   entry (e.g. `:max-input-tokens`, the long-context cutoff) is
-   hand-curated: a refresh keeps it and never counts it as a change."
+  "The two price keys of a cost-table entry. The ETL always owns them.
+   It also owns `:max-input-tokens` when upstream lists a long-context
+   tier (see `input-tier-pattern`). Any other key is hand-curated: a
+   refresh keeps it and never counts it as a change."
   [:input-per-1m :output-per-1m])
+
+(def input-tier-pattern
+  "Upstream names a long-context input price
+   `input_cost_per_token_above_<N>k_tokens`: past N thousand prompt
+   tokens the base rates no longer hold. The table caps an entry there
+   with `:max-input-tokens`, so a longer prompt gets no estimate rather
+   than a base-rate one."
+  #"^input_cost_per_token_above_(\d+)k_tokens$")
+
+(def tokens-per-k
+  "The `k` in upstream's tier names: a thousand tokens."
+  1000)
 
 (def price-precision
   "Decimal places a per-1M price is rounded to after converting from
@@ -178,12 +191,24 @@
   (let [scale (Math/pow 10 price-precision)]
     (/ (Math/round (* per-token tokens-per-million scale)) scale)))
 
+(defn base-rate-input-cap
+  "The prompt size, in tokens, up to which `entry`'s base rates hold: the
+   smallest long-context input tier upstream lists, or nil when it lists
+   none."
+  [entry]
+  (some->> (keys entry)
+           (keep #(some->> (re-find input-tier-pattern (name %)) second parse-long))
+           seq
+           (apply min)
+           (* tokens-per-k)))
+
 (defn upstream-pricing
   "Look up our `model-id` in the upstream JSON via `mapping`.
    Falls through to the direct upstream key if no mapping entry
    AND the upstream JSON has our id verbatim — handles the case
    where upstream and our naming line up.
-   Returns `{:input-per-1m :output-per-1m}` or nil."
+   Returns `{:input-per-1m :output-per-1m}`, plus `:max-input-tokens`
+   when upstream lists a long-context tier, or nil."
   [upstream-json mapping model-id]
   (let [upstream-key (get mapping model-id model-id)
         entry        (get upstream-json (keyword upstream-key))]
@@ -191,8 +216,10 @@
       (let [in  (:input_cost_per_token entry)
             out (:output_cost_per_token entry)]
         (when (and (number? in) (number? out))
-          {:input-per-1m  (per-1m in)
-           :output-per-1m (per-1m out)})))))
+          (cond-> {:input-per-1m  (per-1m in)
+                   :output-per-1m (per-1m out)}
+            (base-rate-input-cap entry)
+            (assoc :max-input-tokens (base-rate-input-cap entry))))))))
 
 (defn transform
   "Refresh each entry in `current` against `upstream` via `mapping`.
@@ -200,7 +227,8 @@
    [{:model :before :after}]}`. Unmatched models keep their existing
    prices — operator-curated entries don't get silently zeroed out
    when upstream renames or drops them. A matched entry takes the
-   fresh `price-keys` and keeps every other key; only a price that
+   fresh keys (`price-keys`, and `:max-input-tokens` when upstream
+   lists a tier) and keeps every other key; only a fresh value that
    differs counts as a change."
   [current-table mapping upstream]
   (let [current (:pricing/by-model-id current-table)]
@@ -208,7 +236,7 @@
       (fn [acc [model-id current-price]]
         (if-let [fresh (upstream-pricing upstream mapping model-id)]
           (cond-> (update acc :refreshed assoc model-id (merge current-price fresh))
-            (not= fresh (select-keys current-price price-keys))
+            (not= fresh (select-keys current-price (keys fresh)))
             (update :changed conj {:model model-id
                                    :before current-price
                                    :after  fresh}))
@@ -220,8 +248,9 @@
 
 ;; ----------------------------------------------------------------- Report
 
-(defn- format-price [{:keys [input-per-1m output-per-1m]}]
-  (format "$%s in / $%s out per 1M" (price-str input-per-1m) (price-str output-per-1m)))
+(defn- format-price [{:keys [input-per-1m output-per-1m max-input-tokens]}]
+  (cond-> (format "$%s in / $%s out per 1M" (price-str input-per-1m) (price-str output-per-1m))
+    max-input-tokens (str (format " up to %d input tokens" max-input-tokens))))
 
 (defn print-summary
   "Human-readable change summary. Used as the GitHub Action's job
