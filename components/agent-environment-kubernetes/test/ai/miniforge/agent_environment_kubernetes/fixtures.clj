@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment-kubernetes.fixtures
   "Settings, targets, requests and a scripted kubectl for provider tests."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
    [cheshire.core :as json]))
 
@@ -27,7 +28,16 @@
 
 (def ^{:stratum 0} kata-nodes {"sandbox.example/kata" "true"})
 
-(def ^{:stratum 0} uid "ns-uid-1")
+(def ^{:stratum 0} uid "The environment namespace's own UID." "ns-uid-1")
+
+(def ^{:stratum 0} cluster-uid "The UID of the fixture cluster's kube-system namespace." "cluster-uid-1")
+
+(def ^{:stratum 0} other-cluster-uid "The UID of another cluster's kube-system namespace." "cluster-uid-2")
+
+(def ^{:stratum 0} stale-profile
+  "A profile hash other than the one any fixture settings give: a namespace
+   made under older settings."
+  "stale-profile")
 
 (def ^{:stratum 0} cluster-uid "The UID of the fixture cluster's kube-system namespace." "cluster-uid-1")
 
@@ -70,13 +80,15 @@
   "The workload pod's name for the fixture namespace UID."
   "workload-ns-uid-1")
 
-(defn ^{:stratum 0} namespace-json
-  "What `kubectl get namespace -o json` prints for a namespace with `ns-uid`
-   labelled with lease `gen`, and with `isolation` when given."
-  ([ns-uid gen] (namespace-json ns-uid gen nil))
-  ([ns-uid gen isolation]
-   (let [labels (cond-> {:miniforge.ai/lease-generation (str gen)} isolation (assoc :miniforge.ai/isolation isolation))]
-     (json/generate-string {:metadata {:uid ns-uid :labels labels}}))))
+(defn ^{:stratum 0} listing
+  "What `kubectl get namespace kube-system <name> -o json
+   --ignore-not-found` prints on the cluster whose kube-system UID is
+   `cluster`: a List of kube-system and, when given, the namespace's
+   `metadata`."
+  [cluster metadata]
+  (let [items (cond-> [{:metadata {:name handle/cluster-namespace :uid cluster}}]
+                metadata (conj {:metadata metadata}))]
+    (json/generate-string {:kind "List" :items items})))
 
 (defn ^{:stratum 0} pod-json
   "What `kubectl get pod -o json` prints for a pod labelled `isolation` on
@@ -87,6 +99,24 @@
                          :status {:phase "Running" :conditions [{:type "Ready" :status ready}]}}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} namespace-metadata
+  "A namespace's metadata with `ns-uid` and the fixture generation, and the
+   `isolation` label and `profile` annotation when given."
+  [ns-uid isolation profile]
+  (let [labels (cond-> {:miniforge.ai/lease-generation (str generation)} isolation (assoc :miniforge.ai/isolation isolation))]
+    (cond-> {:name namespace-name :uid ns-uid :labels labels}
+      profile (assoc :annotations {handle/profile-annotation profile}))))
+
+(defn ^{:stratum 1} created
+  "What `kubectl create -o json` answers for a namespace given `ns-uid`."
+  [ns-uid]
+  (result 0 (json/generate-string {:metadata {:uid ns-uid}})))
+
+(defn ^{:stratum 1} target-with
+  "The fixture target with UID `uid`."
+  [uid]
+  {:target/namespace namespace-name :target/uid uid :target/generation generation})
 
 (defn ^{:stratum 1} scripted
   "A runner answering by the first kubectl argument words; unmatched calls
@@ -100,27 +130,14 @@
 (def ^{:stratum 1} not-found (failed-with "Error from server (NotFound): namespaces \"x\" not found"))
 
 (def ^{:stratum 1} absent-read
-  "What `get namespace --ignore-not-found` answers for a namespace that does not exist."
-  (result 0 ""))
+  "What the namespace read answers for a namespace that does not exist."
+  (result 0 (listing cluster-uid nil)))
 
 (def ^{:stratum 1} unreachable
   "What kubectl prints when it cannot reach the API server at all."
   (failed-with "Unable to connect to the server: dial tcp 127.0.0.1:6443: connect: connection refused"))
 
 (defn ^{:stratum 1} refusal [reason] (failed-with (str "Error from server (" reason "): refused")))
-
-(def ^{:stratum 1} target
-  {:target/namespace namespace-name :target/uid uid :target/generation generation})
-
-(defn ^{:stratum 1} namespace-read
-  "A `get namespace` answer showing `ns-uid` at the fixture generation."
-  [ns-uid]
-  (result 0 (namespace-json ns-uid generation)))
-
-(defn ^{:stratum 1} labelled-read
-  "A `get namespace` answer showing `ns-uid` provisioned for `isolation`."
-  [ns-uid isolation]
-  (result 0 (namespace-json ns-uid generation isolation)))
 
 (defn ^{:stratum 1} settings
   "Defaults plus a test context, with `:isolation/dedicated-kernel` mapped
@@ -132,6 +149,35 @@
                 {:runtime/class kata :runtime/node-selector kata-nodes})))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} target
+  "A handle's target: its UID names the fixture cluster and namespace."
+  (target-with (handle/environment-uid cluster-uid uid)))
+
+(def ^{:stratum 2} placed
+  "The fixture target as its namespace sees it, as manifests and file calls take it."
+  (target-with uid))
+
+(defn ^{:stratum 2} unlabelled-read
+  "A namespace read showing `ns-uid` with no isolation label or profile hash."
+  [ns-uid]
+  (result 0 (listing cluster-uid (namespace-metadata ns-uid nil nil))))
+
+(defn ^{:stratum 2} profiled-read
+  "A namespace read showing `ns-uid` made for the dedicated kernel under `profile`."
+  [ns-uid profile]
+  (result 0 (listing cluster-uid (namespace-metadata ns-uid "dedicated-kernel" profile))))
+
+(defn ^{:stratum 2} namespace-read
+  "A namespace read showing `ns-uid` as the provider makes it for the fixture request now."
+  [ns-uid]
+  (result 0 (listing cluster-uid (namespace-metadata ns-uid "dedicated-kernel" (handle/profile-hash (settings) :isolation/dedicated-kernel)))))
+
+(defn ^{:stratum 2} labelled-read
+  "A namespace read showing `ns-uid` made for `isolation` under the profile
+   the fixture settings give it, with no profile hash when they map none."
+  [ns-uid isolation]
+  (result 0 (listing cluster-uid (namespace-metadata ns-uid isolation (handle/profile-hash (settings) (keyword "isolation" isolation))))))
 
 (defn ^{:stratum 2} provider-runner
   "A provider's `(runner settings args stdin)` over `scripted`."
