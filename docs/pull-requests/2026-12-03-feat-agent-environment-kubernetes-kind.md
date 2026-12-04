@@ -30,25 +30,33 @@ API server. CI runs no cluster, so this is a manual task, kept out of CI's integ
    `bb test:integration` discovers, under a new `:kind` alias of the agent-environments project.
 2. `test_runner_test` pins that CI's integration run discovers none of those tests, and that the new
    launcher sanitizes git's environment like the others.
-3. `kind_conformance_test`, from PR #2465. It refuses any context not named `kind-*` and any run
-   without a dedicated kubeconfig file, so it never reaches a shared cluster; unconfigured, it
-   fails. It covers:
+3. `kind_conformance_test`, from PR #2465. Before any cluster call it requires a context named
+   `kind-*`, a dedicated kubeconfig file, and an API server for that context on loopback, read
+   from the file with `kubectl config view --minify`. A remote cluster under a `kind-*` name is
+   refused, so the suite never reaches a shared cluster; unconfigured, it fails. It covers:
    1. the full contract conformance suite;
    2. a dedicated-kernel request refused at preflight, and the API refusing a pod whose RuntimeClass
       is absent;
    3. a namespace recreated under the same name, then released under the old UID: the newcomer
-      stays;
-   4. cancel with a workload orphan reparented to PID 1 and a process named `w) Z x`: both running
-      before, both stopped after. A killed orphan stays a zombie under the keep-alive, so the test
-      reads each process's state rather than trusting `kill -0`.
+      stays. Both UIDs must be present and different, so a failed provision cannot pass;
+   4. cancel with a workload orphan reparented to PID 1, a process named `w) Z x`, and one named
+      `w) Z x`, a newline, then `q`: all running before, all stopped after. A killed orphan stays a
+      zombie under the keep-alive, so the test reads each process's state rather than trusting
+      `kill -0`. The probe prints `alive` or `stopped` and exits 0, so a kubectl error or timeout
+      reads as neither and fails the test.
+4. A test with no cluster pins the locality check: loopback servers count as local; a private
+   address, a hostname, and `127.0.0.1.example.com` do not.
 
 ## Testing Plan
 
 1. `bb test:kind` against a local kind cluster (Kubernetes v1.37.0, kubectl v1.35.0, podman
-   provider): 5 tests, 22 assertions, about six minutes; no namespaces left behind.
-2. On kind, the cancel test fails with the old cancel script that spared PPID-1 processes by name and
-   split `stat` on whitespace.
-3. `test_runner_test` passes; clj-kondo and stratum-lint are clean; pre-commit passed on every commit.
+   provider): 6 tests, 31 assertions; no namespaces left behind.
+2. With MINIFORGE_KIND_KUBECONFIG naming a missing file, only the configuration test fails and no
+   cluster test runs.
+3. On kind, the cancel test fails with the old cancel script that spared PPID-1 processes by name and
+   split `stat` on whitespace, and with the script that read only the first line of `stat`
+   (the newline-named process is still `alive` after the cancel).
+4. `test_runner_test` passes; clj-kondo and stratum-lint are clean; pre-commit passed on every commit.
 
 To run it:
 

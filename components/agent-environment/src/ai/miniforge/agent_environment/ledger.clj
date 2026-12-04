@@ -51,7 +51,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} store-failure
+(defn ^{:stratum 1} store-failure
   "A store anomaly carrying a ledger reason, unchanged; any other becomes
    the ledger being unavailable, with the store's anomaly kept as data."
   [result k]
