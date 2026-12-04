@@ -51,7 +51,7 @@ the worktree at the kept phase's commit, then resets files to that phase's snaps
       is acquired. After the `try` it is thrown as `:anomalies.executor/acquisition-failed`. The
       throw sits outside the `try` because local mode turns what it catches into a warning and a
       nil environment. Every other local acquisition failure still does that.
-   5. `started-at-checkpoint` compares the new worktree's HEAD with the pinned commit. Other
+   5. `started-at-checkpoint` reads the new worktree's HEAD and compares it with the pinned commit. Other
       attempts share the task branch, so one can move it between the pin and `git worktree add`.
       On a mismatch the environment is released and a `:conflict` anomaly with the new
       `:env/resume-start-mismatch` message is thrown the same way. A worktree whose HEAD cannot
@@ -86,15 +86,18 @@ otherwise it is refused. Before, it warned and resumed from whatever the branch 
    4. a missing bundle does not stop a resume whose commit the host repo holds;
    5. a branch moved between the pin and the worktree refuses the resume, and the refused
       attempt leaves no worktree behind;
-   6. an interrupt during the pin's git lookup is rethrown with the interrupt flag set.
+   6. an interrupt during the pin's git lookup is rethrown with the interrupt flag set;
+   7. a worktree whose HEAD cannot be read is refused, though the provisioner recorded the
+      pinned commit.
 2. On `main`'s `runner_environment.clj` the new test fails 9 of 15 assertions: the worktree HEAD
    and the branch are at the second phase's commit, the second phase's file is present, nothing
    is refused, and the missing-bundle resume also starts at the second phase's commit.
 3. Tests 5 and 6 fail when their fix is disabled: the moved branch is accepted, and the
-   interrupt comes back as a failed git call.
+   interrupt comes back as a failed git call. Test 7 fails when the check compares the
+   environment's recorded `:base-sha` instead of reading HEAD.
 4. This branch, merged with `main`: `resume-restore-test`, `runner-environment-test`,
    `environment-notifications-test`, `runner-test`, `runner-environment-runtime-config-test` and
-   `runner-environment-selection-failure-test` run 52 tests and 172 assertions with no failures.
+   `runner-environment-selection-failure-test` run 53 tests and 173 assertions with no failures.
 
 ## Notes
 

@@ -21,7 +21,8 @@
    is the latest phase's commit; a rewind that keeps an earlier phase must
    resume at that phase's commit instead. Real git throughout: the bug is
    in which commit the branch ends up at."
-  (:require [ai.miniforge.workflow.checkpoint-branch :as checkpoint-branch]
+  (:require [ai.miniforge.workflow.boundary.environment :as boundary]
+            [ai.miniforge.workflow.checkpoint-branch :as checkpoint-branch]
             [ai.miniforge.workflow.isolation-test-support :as isolation]
             [ai.miniforge.workflow.runner-environment :as env]
             [clojure.java.io :as io]
@@ -148,6 +149,14 @@
       (testing "a missing bundle does not matter while the host repo holds the checkpoint's commit"
         (is (= (:commit-sha plan)
                (resumed-head (random-uuid) host (assoc plan :bundle-path (str host "/missing.bundle")))))))))
+
+(deftest ^{:stratum 2} unreadable-head-refuses-the-resume-test
+  (with-two-phases
+    (fn [{:keys [host environment] [plan] :checkpoints}]
+      (release! environment)
+      (testing "a worktree whose HEAD cannot be read is refused, whatever the provisioner recorded"
+        (with-redefs [boundary/head-sha (constantly nil)]
+          (is (refused? (random-uuid) host plan)))))))
 
 (deftest ^{:stratum 2} branch-moved-after-the-pin-refuses-the-resume-test
   (with-two-phases

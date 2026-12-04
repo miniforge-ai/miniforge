@@ -249,35 +249,46 @@
                       :workspace/bundle-path bundle-path
                       :restore/error         (:error result)})))
 
+(defn- ^{:stratum 0} pinned-commit
+  "The commit PINNED holds for a CHECKPOINT that recorded its commit; nil
+   when nothing was pinned. PINNED is what
+   `restore-local-workspace-checkpoint!` returned."
+  [{:keys [commit-sha]} pinned]
+  (when (and commit-sha (some? pinned) (dag/ok? pinned))
+    (dag/unwrap pinned)))
+
 (defn- ^{:stratum 0} start-mismatch
-  "A `:conflict` anomaly when ENVIRONMENT, acquired for a CHECKPOINT that
-   recorded its commit, does not start at the commit PINNED holds; nil
-   otherwise, including when nothing was pinned. PINNED is what
-   `restore-local-workspace-checkpoint!` returned. Other attempts share the
-   branch, so one can move it between the pin and `git worktree add`. A
-   worktree whose HEAD cannot be read counts as a mismatch."
-  [{:keys [branch commit-sha]} pinned environment]
-  (let [expected (when (and commit-sha (some? pinned) (dag/ok? pinned)) (dag/unwrap pinned))
-        actual   (get-in environment [:environment-metadata :base-sha])]
-    (when (and expected environment (not= expected actual))
-      (anomaly/anomaly :conflict
-                       (messages/t :env/resume-start-mismatch {:branch   branch
-                                                               :expected expected
-                                                               :actual   actual})
-                       {:workspace/branch     branch
-                        :workspace/commit-sha expected
-                        :workspace/start-sha  actual}))))
+  "A `:conflict` anomaly when a worktree for BRANCH that must start at
+   EXPECTED has its HEAD at ACTUAL instead; nil when they match. ACTUAL is
+   nil when HEAD could not be read, which is a mismatch."
+  [branch expected actual]
+  (when (not= expected actual)
+    (anomaly/anomaly :conflict
+                     (messages/t :env/resume-start-mismatch {:branch   branch
+                                                             :expected expected
+                                                             :actual   actual})
+                     {:workspace/branch     branch
+                      :workspace/commit-sha expected
+                      :workspace/start-sha  actual})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} started-at-checkpoint
-  "ENVIRONMENT when it starts where its checkpoint was pinned; otherwise
-   the `start-mismatch` anomaly, after releasing ENVIRONMENT."
+  "ENVIRONMENT when its worktree's HEAD is the commit its CHECKPOINT was
+   pinned at, or when nothing was pinned; otherwise the `start-mismatch`
+   anomaly, after releasing ENVIRONMENT. Other attempts share the branch,
+   so one can move it between the pin and `git worktree add`. HEAD is read
+   from the worktree here: the environment's recorded `:base-sha` falls
+   back to what the provisioner resolved when HEAD cannot be read."
   [checkpoint pinned environment]
-  (if-let [mismatch (start-mismatch checkpoint pinned environment)]
-    (do (boundary/release! (:executor environment) (:environment-id environment))
-        mismatch)
-    environment))
+  (let [expected (pinned-commit checkpoint pinned)
+        mismatch (when (and expected environment)
+                   (start-mismatch (:branch checkpoint) expected
+                                   (boundary/head-sha (:worktree-path environment))))]
+    (if mismatch
+      (do (boundary/release! (:executor environment) (:environment-id environment))
+          mismatch)
+      environment)))
 
 (defn- ^{:stratum 1} restore-local-workspace-checkpoint!
   "Restore a persisted local workspace branch before acquiring a worktree.
