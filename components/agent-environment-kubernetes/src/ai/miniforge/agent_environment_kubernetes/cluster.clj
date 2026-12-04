@@ -69,6 +69,10 @@
     :anomalies.agent-environment-kubernetes/output-limit-exceeded
     :anomalies.agent-environment-kubernetes/exec-status-unknown})
 
+(def ^{:stratum 0} server-query
+  "Reads the API server URL the context names from the kubeconfig; no cluster call."
+  ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}"])
+
 (defn ^{:stratum 0} create!
   "Create one manifest; kubectl's result, whose output is the created object."
   [run manifest]
@@ -100,8 +104,7 @@
    :namespace/profile (get-in metadata [:annotations (keyword handle/profile-annotation)])})
 
 (defn- ^{:stratum 0} metadata-by-name
-  "Each listed object's metadata by its name. A read of one name prints the
-   object itself, a read of several a List."
+  "Each listed object's metadata by name; a one-name read prints no List."
   [listed]
   (into {} (map (juxt (comp :name :metadata) :metadata)) (get listed :items [listed])))
 
@@ -132,6 +135,15 @@
   [result]
   (boolean (some #(answered-with? % result) refusal-reasons)))
 
+(defn ^{:stratum 1} server
+  "The API server URL the context names now, or a `server-unresolved`
+   anomaly when the kubeconfig cannot be read or names none."
+  [run]
+  (let [result (run server-query nil)
+        url (when (ok? result) (not-empty (str/trim (:kubectl/out result))))]
+    (or url (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/server-unresolved
+                                 (msg/t :anomalies.agent-environment-kubernetes/server-unresolved) {}))))
+
 (defn ^{:stratum 1} parsed [result]
   (when (ok? result) (json/parse-string (:kubectl/out result) true)))
 
@@ -158,15 +170,10 @@
       :else (or (remote-exit result) (status-unknown result)))))
 
 (defn ^{:stratum 2} namespace-identity
-  "`{:cluster/uid s :namespace/uid s :namespace/generation n-or-nil
-   :namespace/isolation s-or-nil :namespace/profile s-or-nil}`, read in one
-   call: the UID of the cluster's kube-system namespace, then the UID of
-   `namespace` with the lease generation, isolation level and profile hash
-   recorded on it at provision. The namespace fields are nil only when a
-   read that succeeded listed kube-system but not `namespace`
-   (`--ignore-not-found` leaves an absent object out); a read that failed,
-   or that did not list kube-system, is an anomaly, never absence, whatever
-   its error text says."
+  "The cluster's UID (its kube-system namespace's) with `namespace`'s UID,
+   lease generation, isolation and profile hash, read in one call. The
+   namespace fields are nil only when a read listed kube-system without it;
+   any other read is an anomaly, never absence, whatever its error text says."
   [run namespace]
   (let [result (run ["get" "namespace" handle/cluster-namespace namespace "-o" "json" "--ignore-not-found=true"] nil)
         listed (metadata-by-name (parsed result))

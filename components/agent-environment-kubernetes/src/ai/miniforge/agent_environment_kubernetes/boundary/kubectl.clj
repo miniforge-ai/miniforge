@@ -40,12 +40,15 @@
 
 (defn- ^{:stratum 0} argv
   "kubectl's arguments: the configured kubeconfig when set, always the
-   configured context, then `args`."
+   configured context, the API server the provider pinned for the operation
+   when set, then `args`."
   [settings args]
-  (let [kubeconfig (:kubernetes/kubeconfig settings)]
+  (let [kubeconfig (:kubernetes/kubeconfig settings)
+        server (:kubernetes/server settings)]
     (-> [(:kubernetes/kubectl settings)]
         (cond-> kubeconfig (into ["--kubeconfig" kubeconfig]))
         (into ["--context" (:kubernetes/context settings)])
+        (cond-> server (into ["--server" server]))
         (into args))))
 
 (defn- ^{:stratum 0} started

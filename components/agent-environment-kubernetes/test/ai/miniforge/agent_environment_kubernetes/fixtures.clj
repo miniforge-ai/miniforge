@@ -34,6 +34,10 @@
 
 (def ^{:stratum 0} other-cluster-uid "The UID of another cluster's kube-system namespace." "cluster-uid-2")
 
+(def ^{:stratum 0} server "The API server the fixture context names." "https://a.cluster.example:6443")
+
+(def ^{:stratum 0} other-server "The API server of the cluster a retargeted context names." "https://b.cluster.example:6443")
+
 (def ^{:stratum 0} stale-profile
   "A profile hash other than the one any fixture settings give: a namespace
    made under older settings."
@@ -74,10 +78,8 @@
   "workload-ns-uid-1")
 
 (defn ^{:stratum 0} listing
-  "What `kubectl get namespace kube-system <name> -o json
-   --ignore-not-found` prints on the cluster whose kube-system UID is
-   `cluster`: a List of kube-system and, when given, the namespace's
-   `metadata`."
+  "The namespace read's List on the cluster whose kube-system UID is
+   `cluster`: kube-system and, when given, the namespace's `metadata`."
   [cluster metadata]
   (let [items (cond-> [{:metadata {:name handle/cluster-namespace :uid cluster}}]
                 metadata (conj {:metadata metadata}))]

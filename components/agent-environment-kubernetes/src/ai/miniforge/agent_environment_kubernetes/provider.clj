@@ -17,10 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.provider
   "The Kubernetes environment provider: one namespace and one pod per
-   environment, on the RuntimeClass its isolation level maps to. Every call
-   on an existing environment first checks the cluster and namespace UIDs
-   its UID names, and exec and file calls the profile hash; a namespace
-   that cannot be read is an anomaly, never taken as absent."
+   environment, the pod on the RuntimeClass its isolation level maps to.
+   Every call on an existing environment first checks the cluster and
+   namespace its UID names, so a namespace recreated under the same name is
+   never treated as the leased one; a namespace that cannot be read is an
+   anomaly, never taken as absent. Exec and file calls check the profile too."
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.files :as files]
@@ -51,8 +52,6 @@
                        (msg/t :anomalies.agent-environment-kubernetes/target-missing) {:target target}))
 
 (defn- ^{:stratum 0} cluster-mismatch
-  "The read reached a cluster other than the one the target's UID names, or
-   the UID names none."
   [target known]
   (anomaly/sub-anomaly :conflict :anomalies.agent-environment-kubernetes/cluster-mismatch
                        (msg/t :anomalies.agent-environment-kubernetes/cluster-mismatch)
@@ -65,14 +64,11 @@
                        {:target target :namespace/profile (:namespace/profile known)}))
 
 (defn- ^{:stratum 0} on-namespace
-  "`target` as its namespace sees it: its UID the namespace's own, as the
-   manifests and file calls take it."
+  "`target` with its namespace's own UID, as manifests and file calls take it."
   [target bound]
   (assoc target :target/uid (:handle/namespace-uid bound)))
 
 (defn- ^{:stratum 0} workload-exec
-  "Run `argv` with `stdin` in the workload pod of `placed`, a target as its
-   namespace sees it."
   [run placed argv stdin]
   (cluster/exec run (:target/namespace placed) (manifests/pod-name (:target/uid placed)) argv stdin))
 
@@ -82,9 +78,15 @@
     {:exec/exit (:kubectl/exit result) :exec/stdout (:kubectl/out result) :exec/stderr (:kubectl/err result)}))
 
 (defn- ^{:stratum 0} runner-for
-  "The kubectl port for one call; a call with its own deadline carries it."
+  "The kubectl port for one operation, pinned with `--server` to the API
+   server the context names at its start, so a kubeconfig retargeted
+   mid-operation fails later calls instead of moving them; or
+   `server-unresolved` for every call. A deadline given is carried."
   [{:keys [settings runner]} timeout-ms]
-  (partial runner (cond-> settings timeout-ms (assoc :kubernetes/command-timeout-ms timeout-ms))))
+  (let [server (cluster/server (partial runner settings))
+        pinned (cond-> (assoc settings :kubernetes/server server)
+                 timeout-ms (assoc :kubernetes/command-timeout-ms timeout-ms))]
+    (if (anomaly/anomaly? server) (constantly server) (partial runner pinned))))
 
 (defn- ^{:stratum 0} deletion-deadline-ms
   "Room for the delete's own wait plus one ordinary call on either side."
@@ -92,10 +94,10 @@
   (+ (* 1000 (:kubernetes/delete-timeout-seconds settings)) (:kubernetes/command-timeout-ms settings)))
 
 (defn- ^{:stratum 0} namespace-outcome
-  "Applied with the created UID, failed when no create was sent or the API
-   refused it. A create whose answer was lost is uncertain even when the
-   name then reads absent, since the request may still commit; the
-   lifecycle recovers it by generation and cleans it up."
+  "Applied with the created UID, failed when none was sent or it was refused.
+   A create whose answer was lost is uncertain even when the name then
+   reads absent, since the request may still commit; the lifecycle
+   recovers it by generation and cleans it up."
   [created uid]
   (cond
     uid :outcome/applied
@@ -120,13 +122,11 @@
      :capabilities/max-limits (:kubernetes/max-limits settings)}))
 
 (defn- ^{:stratum 0} observed-state
-  "What `observe` reports for a namespace read as `known`: its UID joined to
-   the cluster's. Ready only when the namespace's own isolation label, set
-   at provision, is mapped in the settings, the namespace records the
-   profile hash that level has now, and its UID-bound pod is Ready, carries
-   that same label and runs on that mapping's RuntimeClass: a replacement
-   pod labelled or placed for weaker isolation, or a namespace made under
-   other settings, is never ready."
+  "What `observe` reports for a namespace read as `known`. Ready only when
+   the namespace's own isolation label, set at provision, is mapped in the
+   settings, its profile hash is current, and its UID-bound pod is Ready,
+   carries that same label and runs on that mapping's RuntimeClass: a
+   replacement pod labelled or placed for weaker isolation is never ready."
   [settings run namespace known]
   (let [uid (:namespace/uid known)
         label (:namespace/isolation known)
@@ -185,16 +185,11 @@
       :else :outcome/failed)))
 
 (defn- ^{:stratum 1} guarded
-  "`(f run placed)`, `placed` the target as its namespace sees it, only
-   while a read on the target's own cluster shows its namespace still
-   carrying its namespace UID and, when `checks` is `:checks/profile`, the
-   hash of the profile its isolation level has now. Otherwise the
-   read's anomaly when it failed; `target-missing` when the target names no
-   UID or the namespace is gone or recreated; `cluster-mismatch` when the
-   read reached another cluster or the UID names none; `profile-changed`
-   when the settings no longer build what the namespace runs. Cancel passes
-   `:checks/identity`: stopping work is how an environment made under older
-   settings is retired."
+  "`(f run placed)` only while a read on the target's cluster shows its
+   namespace UID and, for `:checks/profile`, the current profile hash;
+   `placed` is the target with that namespace UID. Otherwise the read's
+   anomaly, `target-missing`, `cluster-mismatch` or `profile-changed`.
+   Cancel passes `:checks/identity`, so work under old settings can be stopped."
   [{:keys [settings] :as provider} target timeout-ms checks f]
   (let [run (runner-for provider timeout-ms)
         uid (:target/uid target)
@@ -218,10 +213,8 @@
       :else [])))
 
 (defn- ^{:stratum 1} provision
-  "Read the cluster's UID, then create the namespace, annotated with the
-   requested isolation level's profile hash, and its pod. The UID returned
-   joins the cluster's UID to the namespace's. When the cluster's UID
-   cannot be read nothing is created and the namespace step fails."
+  "Read the cluster's UID, then create the namespace with its profile hash
+   and the pod; nothing when that UID is unreadable. Returns the joined UID."
   [{:keys [settings] :as provider} target request]
   (let [run (runner-for provider nil)
         isolation (:environment/isolation request)
@@ -239,9 +232,8 @@
      :provision/steps steps}))
 
 (defn- ^{:stratum 1} observe
-  "The namespace's state, or `cluster-mismatch` when the target has a UID
-   and the read reached a cluster other than the one it names: an
-   environment on another cluster is never reported absent."
+  "The namespace's state, or `cluster-mismatch` when the target's UID names
+   another cluster: an environment there is never reported absent."
   [{:keys [settings] :as provider} target]
   (let [run (runner-for provider nil)
         namespace (:target/namespace target)
@@ -253,10 +245,9 @@
       :else (observed-state settings run namespace known))))
 
 (defn- ^{:stratum 1} deprovision
-  "Delete the target's namespace only under its namespace UID, confirmed
-   gone only by a read on its own cluster, under any profile. A target
-   whose UID names no cluster and namespace shows no ownership, so nothing
-   is deleted by name and the step fails."
+  "Delete the target's namespace only under its UID, on its cluster. A target
+   whose UID names no cluster shows no ownership, so nothing is deleted by
+   name and the step fails."
   [{:keys [settings] :as provider} target]
   (let [run (runner-for provider (deletion-deadline-ms settings))
         bound (handle/parts (:target/uid target))
@@ -277,9 +268,9 @@
     (guarded this target (:exec/timeout-ms command) :checks/profile
              #(exec-result (workload-exec %1 %2 (:exec/argv command) (:exec/stdin command)))))
   (write-file! [this target path text]
-    (or (files/scope-refusal path) (guarded this target nil :checks/profile (partial files/written path text))))
+    (or (files/scope-refusal path) (guarded this target nil :checks/profile #(files/written %2 path text %1))))
   (read-file [this target path]
-    (or (files/scope-refusal path) (guarded this target nil :checks/profile (partial files/read-back path))))
+    (or (files/scope-refusal path) (guarded this target nil :checks/profile #(files/read-back %2 path %1))))
   (cancel! [this target]
     (let [stopped (guarded this target nil :checks/identity
                            #(dispatched (workload-exec %1 %2 ["sh" "-c" cancel-script "sh" proc-root] nil)))]

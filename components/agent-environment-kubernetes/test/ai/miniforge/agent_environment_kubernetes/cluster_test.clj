@@ -46,6 +46,14 @@
     (is (false? (eligible? fx/unreachable)))
     (is (= ["get" "nodes" "-o" "name" "-l" "sandbox.example/kata=true"] (:args (first @calls))))))
 
+(deftest ^{:stratum 0} test-the-api-server-is-read-from-the-kubeconfig-alone
+  (let [server-given #(cluster/server (fx/scripted (atom []) [[["config" "view"] %]]))]
+    (testing "given the context's server → its URL"
+      (is (= fx/server (server-given (fx/result 0 fx/server)))))
+    (testing "given no server, or an unreadable kubeconfig → server-unresolved"
+      (is (= :anomalies.agent-environment-kubernetes/server-unresolved (anomaly/subtype (server-given (fx/result 0 "")))))
+      (is (= :anomalies.agent-environment-kubernetes/server-unresolved (anomaly/subtype (server-given fx/unreachable)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-namespace-identity-is-absent-only-when-the-api-says-so

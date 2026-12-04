@@ -37,7 +37,8 @@
   (anomaly/anomaly :timeout "kubectl deadline" {}))
 
 (def ^{:stratum 0} healthy
-  [[["get" "--raw"] (fx/result 0 "ok")]
+  [[["config" "view"] (fx/result 0 fx/server)]
+   [["get" "--raw"] (fx/result 0 "ok")]
    [["get" "runtimeclass"] (fx/result 0 "runtimeclass.node.k8s.io/kata-test")]
    [["get" "nodes"] (fx/result 0 "node/sandbox-1")]
    [["get" "namespace"] (fx/namespace-read fx/uid)]
@@ -72,6 +73,13 @@
   "What the boundary returns when kubectl could not be started at all."
   (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-unavailable "no kubectl" {}))
 
+(defn- ^{:stratum 0} answered-at
+  "A namespace read at `server` lists only its kube-system; a create succeeds."
+  [server args]
+  (if (= ["get" "namespace"] (take 2 args))
+    (fx/result 0 (fx/listing (get {fx/server fx/cluster-uid fx/other-server fx/other-cluster-uid} server) nil))
+    (fx/created fx/uid)))
+
 (defn- ^{:stratum 0} marked? [result] (true? (get-in result [:anomaly/data :call/may-still-run?])))
 
 (defn- ^{:stratum 0} provider
@@ -93,6 +101,19 @@
          (anomaly/subtype (kubernetes/create-provider (kubernetes/default-settings))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} retargeting-runner
+  "kubectl whose context names `fx/server` until the first namespace read,
+   then `fx/other-server`; a call reaches its pinned server, else the
+   context's. Records `[server verb]` for each cluster call in `calls`."
+  [calls]
+  (let [current (atom fx/server)]
+    (fn [settings args _stdin]
+      (let [reached (get settings :kubernetes/server @current)
+            config? (= ["config" "view"] (take 2 args))]
+        (when-not config? (swap! calls conj [reached (first args)]))
+        (when (= ["get" "namespace"] (take 2 args)) (reset! current fx/other-server))
+        (if config? (fx/result 0 @current) (answered-at reached args))))))
 
 (defn- ^{:stratum 1} file-calls
   "Exec, write and read through `p` on the fixture target."
@@ -323,3 +344,15 @@
   (testing "given the command's own nonzero exit → its exit and stderr, kubectl's line removed, not marked"
     (is (= {:exec/exit 2 :exec/stdout "" :exec/stderr "err"}
            (protocol/exec! (provider (atom []) (into [[["exec"] (fx/remote-exit 2 "err")]] healthy)) fx/target probe-command)))))
+
+(deftest ^{:stratum 2} test-every-call-of-an-operation-reaches-one-api-server
+  (testing "given the context retargeted between the cluster read and the creates → every call still reaches the first server"
+    (let [calls (atom [])
+          provisioned (protocol/provision! (kubernetes/create-provider (fx/settings) (retargeting-runner calls)) fx/target fx/request)]
+      (is (= (:target/uid fx/target) (:provision/uid provisioned)))
+      (is (= [[fx/server "get"] [fx/server "create"] [fx/server "create"]] @calls))))
+  (testing "given a kubeconfig naming no server → refused before any cluster call"
+    (let [calls (atom [])
+          unresolved (provider calls (into [[["config" "view"] (fx/result 0 "")]] healthy))]
+      (is (= :anomalies.agent-environment-kubernetes/server-unresolved (anomaly/subtype (protocol/exec! unresolved fx/target probe-command))))
+      (is (= #{"config"} (verbs calls))))))
