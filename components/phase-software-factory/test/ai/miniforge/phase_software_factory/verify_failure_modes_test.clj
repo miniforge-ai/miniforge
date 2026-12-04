@@ -135,6 +135,13 @@
                          "FAIL in (many-test) (many_test.clj:3)\nexpected: 1\n  actual: 2\n\n"))
        "ERROR in (boom-test) (many_test.clj:9)\njava.lang.Exception: boom\n"))
 
+(def ^{:stratum 0} ^:private passing-run-printing-a-header
+  "A passing run whose test printed a failure header of its own, as a test
+   of a test runner can when it logs its fixture: no test of this run failed."
+  (str "Testing demo.runner-test\n"
+       "FAIL in (fixture-test) (fixture.clj:1)\n\n"
+       "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors.\n"))
+
 (def ^{:stratum 0} ^:private sigkill
   "SIGKILL's signal number, the one the kernel's out-of-memory killer sends."
   9)
@@ -410,7 +417,12 @@
     (let [r (verify/parse-test-output cut-after-many-blocks oom-killed-exit)]
       (is (= (inc output-config/max-failure-blocks) (:fail-count r)))
       (is (= 1 (:error-count r)))
-      (is (= output-config/max-failure-blocks (count (:failures r)))))))
+      (is (= output-config/max-failure-blocks (count (:failures r))))))
+  (testing "given a passing run that printed a failure header → nothing counts"
+    (let [r (verify/parse-test-output passing-run-printing-a-header 0)]
+      (is (true? (:passed? r)))
+      (is (= 0 (:fail-count r)))
+      (is (= [] (:failures r))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

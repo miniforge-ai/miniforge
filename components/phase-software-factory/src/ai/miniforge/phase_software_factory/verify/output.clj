@@ -109,7 +109,9 @@
         clean? (and (zero? summed-failures) (zero? summed-errors))
         passed? (and clean? (zero? exit-code))
         blocks (if passed? [] (failure-blocks output))
-        [failures errors] (if clean? (header-counts output) [summed-failures summed-errors])
+        [failures errors] (if (and clean? (not passed?))
+                            (header-counts output)
+                            [summed-failures summed-errors])
         tests (sum-groups config/ran-tests-pattern 1 output)
         assertions (sum-groups config/ran-tests-pattern 2 output)]
     (cond-> (assoc (result/summary passed? tests assertions failures errors output) :failures blocks)
