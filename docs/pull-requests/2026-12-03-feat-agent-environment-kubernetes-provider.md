@@ -18,7 +18,7 @@ API surface class 1: in-process EDN.
 ## Layer
 
 Adapters: the provider. Base branch: `feat/agent-environment-kubernetes-cluster-reads`, which is
-PR #2583; this PR retargets to `main` once PRs #2582 and #2583 merge.
+PR #2583; this PR retargets to `main` once PRs #2588, #2582 and #2583 merge.
 
 ## Motivation
 
@@ -73,7 +73,8 @@ from PR #2457 with these changes found while re-reviewing that code:
 2. Mutation checks, each failing the tests named: the guard without its UID check, `observe` taking an
    unreadable namespace as empty, a lost pod create as failed, and release without the UID check.
 3. `bb test:kind` against a local kind cluster (Kubernetes v1.37.0, kubectl v1.35.0, podman provider):
-   4 tests, 17 assertions, in about five minutes:
+   4 tests, 17 assertions, in about five minutes, rerun on the final code after each change below
+   it in the stack (the bounded kubectl boundary, then the `--ignore-not-found` read):
    1. the full conformance suite, every check passed, the cleanup and partial-provisioning checks
       included;
    2. a dedicated-kernel request refused at preflight, and the API refusing a pod whose RuntimeClass
@@ -95,7 +96,7 @@ manual task; no CI job runs a cluster.
 
 ## Related Issues/PRs
 
-Issue #2507; parent tracker issue #2439. Depends on PRs #2582 and #2583. Supersedes PR #2457 and
+Issue #2507; parent tracker issue #2439. Depends on PRs #2588, #2582 and #2583. Supersedes PR #2457 and
 PR #2465. Follow-ups under issue #2507: path and symlink scoping for file calls, readiness of
 declared services with a bounded wait, cluster and profile binding, and the lease-holder principal
 and grant rechecks before provider dispatch.
@@ -105,5 +106,5 @@ and grant rechecks before provider dispatch.
 - [x] Provider implementing the environment protocol, with tests
 - [x] Conformance suite passing on kind
 - [x] Gate 1 and gate 2 reviews before the first push
-- [ ] PRs #2582 and #2583 merged; this PR retargeted to `main`
+- [ ] PRs #2588, #2582 and #2583 merged; this PR retargeted to `main`
 - [ ] CI green, Copilot threads resolved, squash-merged
