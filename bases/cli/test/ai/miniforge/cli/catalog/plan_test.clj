@@ -25,7 +25,7 @@
 
 (deftest ^{:stratum 0} test-work-spec-is-a-public-scoped-experiment-with-stable-provenance
   (let [candidate {:card (f/card) :assessment (f/assessment)}
-        context {:target_repo "miniforge-ai/miniforge" :base_branch "main" :baseline_commit f/target-sha
+        context {:id "00000000-0000-4000-8000-000000000001" :target_repo "miniforge-ai/miniforge" :base_branch "main" :baseline_commit f/target-sha
                  :branch "mf/idea" :run_url "https://github.com/miniforge-ai/miniforge/actions/runs/1"}
         created (attempt/attempt candidate context "now")
         template {:source-branch "main" :repo-url "https://github.com/miniforge-ai/miniforge.git"
@@ -59,8 +59,8 @@
 (deftest ^{:stratum 0} test-active-and-previously-attempted-work-is-not-duplicated
   (doseq [status ["running" "pr_open" "failed" "adopted" "tabled"]]
     (is (nil? (f/select-candidate [(f/card)] [(f/assessment)] {} {:attempts [(f/record :status status)]}))))
-  (is (= (attempt/attempt-id (f/card)) (attempt/attempt-id (f/card :title "Renamed idea"))))
-  (is (not= (attempt/attempt-id (f/card)) (attempt/attempt-id (f/card :commit f/target-sha)))))
+  (is (attempt/attempted? {:attempts [(f/record)]} (f/card :title "Renamed idea")))
+  (is (not (attempt/attempted? {:attempts [(f/record)]} (f/card :commit f/target-sha)))))
 
 (deftest ^{:stratum 0} test-one-active-attempt-owns-the-lane-across-other-ideas
   (is (nil? (f/select-candidate [(f/card :id "new" :key "new")] [(f/assessment :id "new")] {}

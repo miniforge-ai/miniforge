@@ -16,8 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.catalog.fixtures
-  (:require [ai.miniforge.cli.catalog.plan :as sut]
-            [ai.miniforge.cli.catalog.attempt :as attempt]))
+  (:require [ai.miniforge.cli.catalog.plan :as sut]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -49,13 +48,13 @@
           :state "MERGED" :headRefName "mf/idea" :baseRefName "main"
           :headRefOid target-sha :mergeCommit {:oid merged-sha}} overrides))
 
+(defn ^{:stratum 1} record [& {:as overrides}]
+  (merge {:id "00000000-0000-4000-8000-000000000001" :card_key "idea" :source_commit source-sha
+          :status "pr_open" :branch "mf/idea" :base_branch "main"
+          :head_commit target-sha :target_repo "miniforge-ai/miniforge" :pr_number 9} overrides))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} select-candidate [cards rows choices ledger]
   (let [[catalog packet] (snapshot cards rows)]
     (sut/next-candidate policy catalog packet choices ledger)))
-
-(defn ^{:stratum 2} record [& {:as overrides}]
-  (merge {:id (attempt/attempt-id (card)) :card_key "idea" :source_commit source-sha
-          :status "pr_open" :branch "mf/idea" :base_branch "main"
-          :head_commit target-sha :target_repo "miniforge-ai/miniforge" :pr_number 9} overrides))

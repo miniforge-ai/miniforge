@@ -16,18 +16,13 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.catalog.attempt
-  "Implementation attempt identities, history, and observed adoption."
-  (:import [java.util UUID]))
+  "Implementation attempt identities, history, and observed adoption.")
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} active-statuses
   "Attempts that own the single implementation lane."
   #{"running" "pr_open"})
-
-(defn ^{:stratum 0} attempt-id [card]
-  (let [identity (str (:key card) ":" (:commit card))]
-    (str (UUID/nameUUIDFromBytes (.getBytes identity "UTF-8")))))
 
 (defn ^{:stratum 0} adopted? [ledger card]
   (some #(and (= (:key card) (:card_key %)) (= "adopted" (:status %))) (:attempts ledger)))
@@ -36,24 +31,20 @@
   (let [others (remove #(= (:id record) (:id %)) (:attempts ledger))]
     {:schema_version 1 :attempts (conj (vec others) record)}))
 
-(defn- ^{:stratum 0} matching-pr? [record pr]
+(defn ^{:stratum 0} matching-pr? [record pr]
   (and (= (:pr_number record) (:number pr))
        (= (:target_repo record) (get-in pr [:headRepository :nameWithOwner]))
        (= (:branch record) (:headRefName pr))
        (= (:base_branch record) (:baseRefName pr))
        (= (:head_commit record) (:headRefOid pr))))
 
-;------------------------------------------------------------------------------ Layer 1
+(defn ^{:stratum 0} attempted? [ledger card]
+  (some #(and (= (:key card) (:card_key %))
+              (= (:commit card) (:source_commit %))) (:attempts ledger)))
 
-(defn ^{:stratum 1} active-attempt [ledger]
-  (first (filter #(contains? active-statuses (:status %)) (:attempts ledger))))
-
-(defn ^{:stratum 1} attempted? [ledger card]
-  (some #(= (attempt-id card) (:id %)) (:attempts ledger)))
-
-(defn ^{:stratum 1} attempt [candidate context now]
+(defn ^{:stratum 0} attempt [candidate context now]
   (let [{:keys [card assessment]} candidate
-        id (attempt-id card)
+        id (:id context)
         provenance (select-keys context [:target_repo :base_branch :baseline_commit :branch :run_url])]
     (merge provenance
            {:id id
@@ -65,6 +56,11 @@
             :status "running"
             :started_at now
             :updated_at now})))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} active-attempt [ledger]
+  (first (filter #(contains? active-statuses (:status %)) (:attempts ledger))))
 
 (defn ^{:stratum 1} reconcile [record pr now]
   (cond
