@@ -338,7 +338,7 @@
 
 ;------------------------------------------------------------------------------ Archive
 
-(deftest ^{:stratum 4} archive-workflows-moves-file-and-counts-test
+(deftest ^{:stratum 2} archive-workflows-moves-file-and-counts-test
   (let [dir (temp-dir)
         wf-id "wf-archive-ok"]
     (try
@@ -352,7 +352,7 @@
         (cleanup! (io/file dir "archive"))
         (cleanup! dir)))))
 
-(deftest ^{:stratum 4} archive-workflows-reports-failed-move-test
+(deftest ^{:stratum 2} archive-workflows-reports-failed-move-test
   (testing "a move that fails is an error, not a silent success"
     (let [dir (temp-dir)
           wf-id "wf-archive-fail"
