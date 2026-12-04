@@ -639,8 +639,10 @@
         num-turns (or (last (keep :num-turns parsed)) (when (pos? turn-count) turn-count))
         tools (vec (keep :tool-name parsed))
         response (cond
+                   ;; All blank: "" lets error-response fall back to stderr,
+                   ;; and an exec-fn result without :err does not throw.
                    (not (zero? exit-code))
-                   (error-response (first (remove str/blank? [error-text text output]))
+                   (error-response (or (first (remove str/blank? [error-text text output])) "")
                                    exit-code stderr)
 
                    (and (str/blank? text) (not (str/blank? error-text)))

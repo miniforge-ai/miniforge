@@ -70,9 +70,12 @@ Codex they received the event stream instead of the model's answer.
      answer is an error.
    - A `nil` count does not throw, and partial or missing usage is marked.
    - An unreadable line is counted on the response and logged.
+   - A non-zero exit with no output and no `:err` (a custom `:exec-fn`)
+     is a `cli_error` response, not a NullPointerException.
 2. Mutation checks: routing Codex back to `parse-cli-output` fails 7
    assertions. Folding error text into the answer, keeping non-numeric
-   counts, or dropping the stop reason each fails its test.
+   counts, dropping the stop reason, or passing `nil` to `error-response`
+   each fails its test.
 3. All llm test namespaces under the shared JVM lock: 0 failures.
    `llm/mock-client` uses the Claude backend, so other components' mocks
    are unaffected.

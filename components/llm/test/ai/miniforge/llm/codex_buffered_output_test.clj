@@ -69,6 +69,15 @@
       (is (= 1 (get-in resp [:stream-parse-anomalies :count])))
       (is (= 1 (count (filter #(= :agent/stream-parse-anomalies (:log/event %)) @entries)))))))
 
+(deftest ^{:stratum 0} a-blank-failed-call-without-stderr-is-an-error-test
+  (testing "a non-zero exit with no output and no :err is an error response, not a throw"
+    (let [resp (llm/complete (llm/create-client {:backend :codex
+                                                 :exec-fn (fn [& _] {:out "" :exit 1})})
+                             {:prompt "Reply with exactly OK"})]
+      (is (false? (:success resp)))
+      (is (= "cli_error" (get-in resp [:error :type])))
+      (is (= 1 (:exit-code resp))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} buffered-output-is-read-as-events-test
