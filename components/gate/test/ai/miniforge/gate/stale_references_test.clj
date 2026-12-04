@@ -78,6 +78,8 @@
       (is (not (contains? tokens ":failed")))
       (is (not (contains? tokens ":dotted")))
       (is (not (contains? tokens ":dashed")))))
+  (testing "a namespaced keyword whose name is `/` keeps its trailing slash"
+    (is (contains? (stale/content-tokens "(get ops :math//)") ":math//")))
   (testing "the same keyword elsewhere as a whole token is still extracted"
     (is (contains? (stale/content-tokens ";; :completed/:failed\n(= s :failed)")
                    ":failed")))
@@ -117,6 +119,9 @@
   (testing "unchanged content removes nothing, even where a keyword-shaped
             match is not a whole token"
     (is (= [] (stale/removed-tokens [prose-keyword-src] [prose-keyword-src]))))
+  (testing "a removed keyword whose name is `/` is reported"
+    (is (= [":math//"]
+           (stale/removed-tokens ["{:math// 1 :keep 2}"] ["{:keep 2}"]))))
   (testing "rewording that comment removes no keyword: `:completed/` is
             not a keyword"
     (is (= [] (stale/removed-tokens [prose-keyword-src]
