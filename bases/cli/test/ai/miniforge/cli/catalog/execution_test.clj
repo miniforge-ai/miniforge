@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.catalog.execution-test
   (:require [clojure.test :refer [deftest is]]
+            [babashka.fs :as fs]
             [babashka.process :as process]
             [ai.miniforge.cli.catalog.cycle :as cycle]
             [ai.miniforge.cli.catalog.command :as command]
@@ -125,6 +126,12 @@
       (let [result (runtime/execution-failed! (state/configuration) "/tmp" (f/record) (ex-info "Fixture failure" {}))]
         (is (= (if pr "running" "failed") (:status result)))))))
 
+(deftest ^{:stratum 0} failed-publication-lookup-keeps-the-claimed-lane-for-reconciliation
+  (with-redefs [github/find-pr (fn [& _] (throw (ex-info "Lookup unavailable" {})))]
+    (let [result (runtime/execution-failed! (state/configuration) "/tmp" (f/record) (ex-info "Publication uncertain" {}))]
+      (is (= "running" (:status result)))
+      (is (= "publication_pending_reconciliation" (:reason result))))))
+
 (deftest ^{:stratum 0} test-interruption-is-propagated-for-orphan-reconciliation
   (with-redefs [factory/execute! (fn [& _] (throw (InterruptedException. "Fixture interruption")))
                 state/verify-source! (fn [& _] nil) state/execute! (fn [& _] "")]
@@ -135,6 +142,26 @@
                      (finally (Thread/interrupted)))]
       (is (:caught observed))
       (is (:interrupted observed)))))
+
+(deftest ^{:stratum 0} a-different-state-repository-cannot-reset-the-targets-shared-budget
+  (let [root (str (fs/create-temp-dir {:prefix "catalog-wrong-state-"}))
+        config (state/configuration)
+        path (fs/path root (get-in config [:paths :ledger]))
+        original {:schema_version 1 :attempts [] :marker "unchanged"}]
+    (try
+      (state/execute! root "git" "init" "-b" (:state-branch config))
+      (state/execute! root "git" "remote" "add" "origin" "https://github.com/other/repository.git")
+      (state/atomic-json! path original)
+      (with-redefs [state/snapshot (fn [& _] (throw (AssertionError. "Must verify repository before reading its budget")))]
+        (is (thrown? Exception (command/turn! {:opts {:state root :source "unused" :request "unused"}})))
+        (state/execute! root "git" "remote" "set-url" "origin" "https://github.com/miniforge-ai/miniforge.git")
+        (is (nil? (state/verify-source! root config)))
+        (let [nested (str (fs/path root "nested"))]
+          (fs/create-dirs nested)
+          (is (thrown? Exception (command/turn! {:opts {:state nested :source "unused" :request "unused"}})))))
+      (is (= original (state/json-file path nil)))
+      (is (empty? (state/execute! root "git" "diff" "--cached" "--name-only")))
+      (finally (fs/delete-tree root)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -202,3 +229,34 @@
     (is (= (:id record) (str (:run-id @seen))))
     (is (= "miniforge-ai/miniforge|" (:provider-repository @seen)))
     (is (= (:head_commit record) (:expected-head-sha @seen)))))
+
+(deftest ^{:stratum 1} candidate-extraction-cannot-supply-the-independent-baseline-receipt
+  (let [root (str (fs/create-temp-dir {:prefix "catalog-separated-receipts-"}))
+        record (f/record :baseline_commit f/source-sha :experiment_passed false)
+        saved (atom nil)
+        opts {:state "fixture" :source "fixture" :id (:id record) :receipts root}
+        baseline-path (fs/path root "baseline/baseline.json")]
+    (try
+      (state/atomic-json! baseline-path (receipt record "baseline" 0))
+      (state/atomic-json! (fs/path root "candidate/candidate.json") (receipt record "candidate" 0))
+      (state/atomic-json! (fs/path root "candidate.json") (receipt record "candidate" 0))
+      (doseq [path ["candidate/baseline.json" "baseline.json"]]
+        (state/atomic-json! (fs/path root path) (receipt record "baseline" 1)))
+      (with-redefs [state/verify-source! (fn [& _] nil)
+                    state/snapshot (fn [& _] {:ledger {:schema_version 1 :attempts [record]}})
+                    github/read-pr (fn [& _] (f/pull-request :state "OPEN"))
+                    runtime/save! (fn [_root _config _ledger verified] (reset! saved verified))
+                    runtime/advance! (fn [& _] (throw (AssertionError. "Forged baseline reached adoption")))
+                    runtime/terminal! (fn [_root _source _config _ledger verified _pr reason]
+                                        (assoc verified :status "tabled" :reason reason))]
+        (let [outcome (command/complete! {:opts opts})]
+          (is (= "baseline_already_satisfied" (:reason outcome)))
+          (is (= "tabled" (:status outcome)))
+          (is (false? (:experiment_passed @saved)))
+          (is (= 0 (get-in @saved [:experiment :baseline :counts :fail]))))
+        (fs/delete baseline-path)
+        (let [outcome (command/complete! {:opts opts})]
+          (is (= "experiment_incomparable" (:reason outcome)))
+          (is (= "tabled" (:status outcome)))
+          (is (nil? (get-in @saved [:experiment :baseline])))))
+      (finally (fs/delete-tree root)))))

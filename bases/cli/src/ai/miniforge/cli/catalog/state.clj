@@ -113,6 +113,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} verify-source! [source config]
+  (checked [:= (str (fs/canonicalize source))] (execute! source "git" "rev-parse" "--show-toplevel"))
   (doseq [options [["--all"] ["--push" "--all"]]]
     (let [urls (apply execute! source "git" "remote" "get-url" (conj options "origin"))]
       (checked [:vector {:min 1} [:= (str/lower-case (:target-repo config))]]
