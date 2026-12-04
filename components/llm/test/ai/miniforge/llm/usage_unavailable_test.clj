@@ -1,0 +1,83 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.llm.usage-unavailable-test
+  "A streaming call whose CLI wrote output but reported no usage says so
+   with :usage-unavailable?, so its :tokens is not read as a measured zero.
+   Codex reports usage only when a turn completes; a cancelled or cut turn
+   has none (#2378)."
+  (:require
+   [clojure.string :as str]
+   [clojure.test :refer [deftest testing is]]
+   [cheshire.core :as json]
+   [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.llm.protocols.records.llm-client :as records]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} cut-turn-events
+  "A `codex exec` turn killed before it completed: no turn.completed."
+  [{:type "thread.started" :thread_id "0199a213-81c0-7800-8aa1-bbab2a035a53"}
+   {:type "item.completed"
+    :item {:id "item_0" :type "agent_message" :text "Running it now."}}
+   {:type "item.started"
+    :item {:id "item_1" :type "command_execution" :command "python3 slow_task.py"
+           :aggregated_output "" :exit_code nil :status "in_progress"}}])
+
+(def ^{:stratum 0} killed-exit
+  "The exit code of a CLI the client killed (SIGTERM, 128 + 15)."
+  143)
+
+(defn ^{:stratum 0} streamed-codex-response
+  "Run a Codex client whose CLI writes `events`, then exits with `exit`.
+   `:out` holds what the CLI wrote, as the real stream executor returns."
+  [events exit]
+  (let [lines (map json/generate-string events)
+        client (records/create-client
+                {:backend :codex
+                 :stream-exec-fn (fn [_cmd on-line _opts]
+                                   (run! on-line lines)
+                                   {:out (str/join "\n" lines) :err "" :exit exit})})]
+    (llm/complete-stream client {:prompt "Run it."} (fn [_] nil))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} completed-turn-events
+  "The same turn, completed with its usage."
+  (conj (pop cut-turn-events)
+        {:type "turn.completed" :usage {:input_tokens 100 :output_tokens 20}}))
+
+(deftest ^{:stratum 1} a-cut-turn-reports-its-usage-unavailable-test
+  (testing "output but no usage: the call ran, its consumption is unknown"
+    (let [resp (streamed-codex-response cut-turn-events killed-exit)]
+      (is (false? (:success resp)))
+      (is (true? (:usage-unavailable? resp)))
+      (is (not (contains? resp :tokens)) "no made-up token count"))))
+
+(deftest ^{:stratum 1} a-cli-that-wrote-nothing-carries-no-mark-test
+  (testing "no output at all: nothing ran far enough to consume tokens"
+    (let [resp (streamed-codex-response [] 1)]
+      (is (not (contains? resp :usage-unavailable?))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-completed-turn-carries-no-mark-test
+  (testing "usage reported: measured, no mark"
+    (let [resp (streamed-codex-response completed-turn-events 0)]
+      (is (:success resp))
+      (is (= 120 (:tokens resp)))
+      (is (not (contains? resp :usage-unavailable?))))))

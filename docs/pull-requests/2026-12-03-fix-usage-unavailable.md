@@ -1,0 +1,78 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix: unreported LLM usage reads as unavailable, not as 0 tokens
+
+## Overview
+
+A Codex turn cut before it completes reports no usage. The run summary
+still printed `Tokens: 0 | Cost: $0.0000`, a measured zero for consumption
+nobody measured. The fact that usage is unknown now travels from the LLM
+response to the summary. The summary prints `Tokens: unavailable` and
+`Cost: unavailable`. When the rest of the run was measured, it prints a
+lower bound (`Tokens: at least N`).
+
+## Motivation
+
+Found in the issue 2378 qualification rerun on the Codex backend. A cancel
+killed Codex while its turn ran. Codex reports usage only on
+`turn.completed`, and its own session log for that call has no token
+count. Miniforge recorded `:tokens 0` at the implementer, the phase and
+the summary.
+
+## Changes in Detail
+
+1. LLM client (`handle-streaming`): when the CLI wrote output but no usage
+   was parsed, the response carries `:usage-unavailable? true`. A CLI that
+   wrote nothing gets no mark, because nothing ran far enough to spend
+   tokens. Error responses already omit `:tokens` when usage is unknown.
+2. Agent: `result-boundary/normalize-llm-result` passes the mark through.
+   The implementer puts `:usage-unavailable? true` in its result's
+   `:metrics` when the primary or recovery turn carries it.
+3. Workflow: `context/merge-metrics` turns a phase's `:usage-unavailable?`
+   (or a rolled-up run's `:tokens-unavailable?`) into `:tokens-unavailable?`
+   and `:cost-unavailable?` on the run's metrics. The DAG roll-ups
+   (`dag-finalize`, `dag-plan`, `execution-dag`) carry `:tokens-unavailable?`
+   the way they carry `:cost-unavailable?`.
+4. CLI: the metrics line prints `unavailable` when no usage was measured,
+   `at least N (some usage was not reported)` when some was, and the
+   measured count otherwise.
+
+## Testing Plan
+
+1. `usage_unavailable_test.clj` (llm): a cut Codex turn carries the mark
+   and no `:tokens`. A completed turn reports 120 tokens and no mark. A CLI
+   that wrote nothing gets no mark.
+2. `result_boundary_test.clj` (agent): the mark passes through
+   normalization.
+3. `tokens_unavailable_metrics_test.clj` (workflow): phase merges, a later
+   measured phase, a rolled-up run, the DAG roll-up, and a real pipeline
+   run all keep the mark.
+4. `display_cost_test.clj` (CLI): `Tokens: unavailable`,
+   `Tokens: at least 3000`, and a measured count.
+5. Mutation check: removing the mark at the LLM client, the result
+   boundary, the merge or the display fails 9 assertions across the four
+   namespaces.
+6. These four namespaces, plus `cost-unavailable-metrics-test`,
+   `codex-native-events-test` and `unknown-cost-test`, under the shared
+   JVM lock: 30 tests, 186 assertions, 0 failures.
+
+## Deployment Plan
+
+None. Metrics gain optional keys; the metrics schema is an open map.
+
+## Related Issues/PRs
+
+1. Refs #2378 (defect 1 of the 2026-12-04 rerun).
+2. #2580 also edits the response tails in `handle-streaming`; whichever
+   merges second resolves the adjacent lines.
+
+## Checklist
+
+- [x] Unknown usage marked at the LLM client
+- [x] Mark carried through implementer, phase, workflow and DAG metrics
+- [x] Summary prints unavailable or a lower bound, never a measured 0
+- [x] Tests at each layer, with a mutation check

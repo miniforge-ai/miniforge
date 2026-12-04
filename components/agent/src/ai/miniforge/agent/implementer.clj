@@ -114,6 +114,7 @@
          :recovery-normalized {:stop-reason (:stop-reason recovery-response)
                                :num-turns   (:num-turns recovery-response)
                                :tokens      (:tokens recovery-response)
+                               :usage-unavailable? (true? (:usage-unavailable? recovery-response))
                                :cost-usd    (:cost-usd recovery-response)}})
       (let [recovered (impl-collect/normalize-implementer-result raw context working-dir)]
         (if (or (:structured-artifact recovered)
@@ -333,6 +334,10 @@
       ;; which is a different fact from "no log surfaced" (capsule mode) —
       ;; dropping it would turn a real unread into unknown downstream.
       (cond-> result
+        ;; Some of this turn's usage is unknown: its :tokens is a lower
+        ;; bound, not a measurement.
+        (some :usage-unavailable? [normalized final (:recovery-normalized recovered)])
+        (assoc-in [:metrics :usage-unavailable?] true)
         (some? context-reads) (assoc :context-reads context-reads)
         ;; §7.7.2 explicit answers: same some?-not-seq reasoning as reads.
         ;; Recovery-turn answers append AFTER the primary log so

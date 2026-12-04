@@ -398,6 +398,10 @@
           tool-call-count (count tools)
           final-message-preview (cli-output/message-preview diagnostic-content)
           usage @accumulated-usage
+          ;; The CLI wrote output but reported no usage: Codex reports it
+          ;; only when a turn completes, so a cancelled or cut turn has
+          ;; none. Its consumption is unknown, not zero (#2378).
+          usage-unavailable? (and (nil? usage) (not (str/blank? raw-output)))
           ;; A caller that journals every provider call sets
           ;; `:empty-stream-fallback? false`, so an empty stream is
           ;; returned as it is instead of retried unjournaled.
@@ -450,7 +454,8 @@
                                                   tool-call-count final-message-preview
                                                   (:err result) @cli-text)
                 (seq tools) (assoc :tools-called tools)
-                session-id  (assoc :session-id session-id))
+                session-id  (assoc :session-id session-id)
+                usage-unavailable? (assoc :usage-unavailable? true))
               ;; A run that was cut (timeout) or died still consumed
               ;; tokens and made tool calls; carry them so the role's
               ;; bookkeeping (`implementer/llm-called`) reports what
@@ -470,7 +475,8 @@
                 ;; us estimate it — same as the success branch.
                 (some? resolved-cost)
                 (assoc :cost-usd resolved-cost)
-                session-id    (assoc :session-id session-id)))))))))
+                session-id    (assoc :session-id session-id)
+                usage-unavailable? (assoc :usage-unavailable? true)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
