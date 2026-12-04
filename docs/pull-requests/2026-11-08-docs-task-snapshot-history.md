@@ -66,6 +66,7 @@ The git mechanics the design relies on were tested in a scratch repo with git 2.
 7. `fsck --strict --no-dangling <sha>` exits 2 for a missing blob and 3 for a corrupted one.
 8. A `commondir` file in the store redirects git to another repo's config even with an explicit `--git-dir`.
    Setting `GIT_COMMON_DIR` to the store overrides it.
+9. A `0600` file restored under `umask 022` comes back `0644`; under `umask 077` it stays `0600`.
 
 Snapshot cost was measured on this checkout.
 

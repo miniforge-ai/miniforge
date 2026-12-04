@@ -188,7 +188,9 @@ error in place of the release result, which would drop snapshot data reported fr
    index, so the read-tree also deletes files the snapshot lacks. A restore never moves a ref: `reset --hard` would
    rewind the history branch and skip its compare-and-swap. Tested: the tree matched the snapshot exactly, an extra file
    was deleted, a removed one came back, and the history branch did not move. A nested repo is the exception (Store,
-   item 5). Other opts go to the delegate unchanged.
+   item 5). Restore runs under `umask 077`. Git records only the executable bit, so a restored file otherwise takes the
+   process umask. A `0600` `.env` came back `0644` under `umask 022` and `0600` under `umask 077` (tested). Owners, ACLs
+   and extended attributes are not captured at all. Other opts go to the delegate unchanged.
 
 The store also checks the files git reads from it besides objects and refs. The check runs before every store operation
 except init: snapshot, restore, import and repack. The store's `config` and `info/attributes` must match what `init!`
@@ -312,11 +314,13 @@ versus `/Volumes/Work`, with 105 MB of objects. Clones need their own design (fo
    environment. The source belongs to another run, so the import holds the source store's lock through the fetch. It
    takes it as acquire does: the source run's slot lock, then the store lock, then it releases the slot lock. The
    in-process registry rules apply. GC then skips the source while the fetch runs. If the source lock is busy, or the
-   fetch fails, nothing is carried forward and the attempt falls back to the bundle. Only after the fetch succeeds does
-   it carry their events forward, naming its own store. Each event's other fields, `nested-repos` included, stay
-   unchanged, as `resume.clj` already carries persisted checkpoints. So every store holds every snapshot its run's
-   events and evidence name, and GC can judge each run's store on that run alone (decision 4). When the source store is
-   already gone, the attempt falls back to the bundle and warns.
+   fetch fails, nothing is carried forward and the attempt falls back to the bundle. That fallback is reported, not
+   silent: `:workspace/snapshot-failed` with `:import-failed` and the source dir. Evidence then shows the attempt has no
+   inherited snapshots, and a later rewind to an inherited phase uses the bundle. Only after the fetch succeeds does it
+   carry their events forward, naming its own store. Each event's other fields, `nested-repos` included, stay unchanged,
+   as `resume.clj` already carries persisted checkpoints. So every store holds every snapshot its run's events and
+   evidence name, and GC can judge each run's store on that run alone (decision 4). When the source store is already
+   gone, the attempt falls back to the bundle and warns.
 3. **Evidence (N6).** An optional `:evidence/workspace-snapshots` field holds
    `[{:kind :phase :sha :tree :tag :nested-repos}]`. `:nested-repos` lists paths only, so evidence shows which paths
    a snapshot does not cover without holding any of their content.
