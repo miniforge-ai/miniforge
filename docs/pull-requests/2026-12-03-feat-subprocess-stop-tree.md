@@ -65,14 +65,18 @@ class each (rule 211's first exemption).
       forced phase waited only for the already-exited parent. The child prints its readiness after
       setting its trap, so the polite signal cannot reach it first (Copilot, round 2);
    3. a writer blocked on 4 MiB of stdin to a child that ignores SIGTERM and never reads: the stop
-      still sends SIGKILL and returns within the grace periods;
+      still sends SIGKILL and returns within the grace periods. The stop starts only once the writer
+      thread is parked in `FileOutputStream.writeBytes` holding the stream (Copilot, round 3), so
+      the test cannot pass by the stop winning the race;
    4. a process that obeys SIGTERM: exits 143 (128 + SIGTERM) within the grace period;
-   5. an interrupted caller: the tree is still stopped and the interrupt survives the call.
+   5. an interrupted caller: the tree is still stopped and the interrupt survives the call;
+   6. a stopping thread interrupted while in its timed wait on a lone process that ignores SIGTERM:
+      the full grace period still elapses before SIGKILL, and the interrupt survives (round 3).
 2. A brick test: a `Process` proxy with no native handle is signalled directly and reported stopped.
 3. Mutation checks: without the SIGKILL pass, the stubborn-tree and interrupt tests fail; without
    restoring the interrupt, the interrupt test fails; waiting only for the parent fails the
    obedient-parent test; signalling the process through `Process.destroy` makes the blocked-writer
-   test report a hang.
+   test report a hang; an interrupt that ends a wait early fails the mid-wait interrupt test.
 4. clj-kondo and stratum-lint are clean; pre-commit passed on every commit.
 
 ## Deployment Plan
@@ -89,4 +93,5 @@ Issue #2507. Needed by PR #2582, which will run kubectl through it.
 - [x] Gate 1 and gate 2 reviews before the first push
 - [x] Copilot round 1: the forced phase now waits for every listed descendant
 - [x] Copilot round 2: readiness printed after the trap; the process signalled through its handle
+- [x] Copilot round 3: the writer race made deterministic; an interrupt during a timed wait tested
 - [ ] CI green, Copilot threads resolved, squash-merged
