@@ -16,19 +16,29 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.repo-index.storage
-  "Persist and load repo indexes to `.miniforge/index/`.
-
-   Filesystem I/O only — no dependency on schema or factory."
+  "Persist and load repo indexes at
+   `<git-common-dir>/miniforge/index/<tree-sha>.edn`. Git never tracks
+   files there, so the cache never looks like agent work in a worktree,
+   and worktrees of one repository share it. Filesystem I/O only: the git
+   directory is read from `<repo-root>/.git`, with no git subprocess."
   (:require [clojure.java.io :as io]
-            [clojure.edn :as edn])
+            [clojure.edn :as edn]
+            [clojure.string :as str])
   (:import [java.nio.file Files StandardCopyOption]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Path helpers
-(def ^{:stratum 0} ^:private index-dir-name
-  "Directory name for storing indexes within the repo."
-  ".miniforge/index")
+(def ^{:stratum 0} ^:private index-subdir
+  "Path under the git common directory that holds the index cache."
+  ["miniforge" "index"])
+
+(def ^{:stratum 0} ^:private max-cached-indexes
+  "How many indexes the cache keeps; a save deletes the oldest beyond
+   this. One index is a few hundred KB, and every task worktree of the
+   repository writes to this one cache, so without a bound it grows by
+   one file per indexed tree for ever. Twenty covers the trees a run
+   and its retries revisit."
+  20)
 
 (defn- ^{:stratum 0} temp-file
   "Return a sibling temp path for an atomic write; stays on the same
@@ -37,37 +47,75 @@
   (io/file (.getParentFile target)
            (str (.getName target) "." (random-uuid) ".tmp")))
 
+(defn ^{:stratum 0} git-common-dir
+  "The git common directory for the repository rooted at `repo-root`, or
+   nil when `repo-root` has no `.git` entry.
+
+   - `.git` is a directory: that directory.
+   - `.git` is a file (a linked worktree or a submodule): it reads
+     `gitdir: <path>`, relative to `repo-root` when not absolute. A linked
+     worktree's gitdir holds a `commondir` file naming the common
+     directory, relative to the gitdir; without one the gitdir is the
+     common directory."
+  [repo-root]
+  (let [dot-git (io/file repo-root ".git")]
+    (cond
+      (.isDirectory dot-git)
+      dot-git
+
+      (.isFile dot-git)
+      (when-let [gitdir-path (some->> (slurp dot-git)
+                                      (re-find #"(?m)^gitdir:\s*(.+?)\s*$")
+                                      second)]
+        (let [gitdir (let [f (io/file gitdir-path)]
+                       (if (.isAbsolute f) f (io/file repo-root gitdir-path)))
+              commondir (io/file gitdir "commondir")]
+          (.getCanonicalFile
+           (if (.isFile commondir)
+             (let [common-path (str/trim (slurp commondir))
+                   f (io/file common-path)]
+               (if (.isAbsolute f) f (io/file gitdir common-path)))
+             gitdir))))
+
+      :else
+      nil)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} index-dir
-  "Get the index directory path for a repo root."
-  [repo-root]
-  (io/file repo-root index-dir-name))
+(defn- ^{:stratum 1} index-file
+  "The cache file for `tree-sha`, or nil outside a git repository."
+  [repo-root tree-sha]
+  (when-let [common-dir (git-common-dir repo-root)]
+    (apply io/file common-dir (conj index-subdir (str tree-sha ".edn")))))
+
+(defn- ^{:stratum 1} prune-cache!
+  "Delete all but the `max-cached-indexes` most recently written cache
+   files in `dir`."
+  [^java.io.File dir]
+  (->> (.listFiles dir)
+       (filter #(str/ends-with? (.getName ^java.io.File %) ".edn"))
+       (sort-by #(.lastModified ^java.io.File %) >)
+       (drop max-cached-indexes)
+       (run! #(io/delete-file % true))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn- ^{:stratum 2} index-file
-  "Get the index file path for a given tree-sha."
-  [repo-root tree-sha]
-  (io/file (index-dir repo-root) (str tree-sha ".edn")))
-
-;------------------------------------------------------------------------------ Layer 3
-
 ;; Persistence
-(defn ^{:stratum 3} save-index
-  "Save a repo index to disk, keyed by tree-sha.
+(defn ^{:stratum 2} save-index
+  "Save a repo index to the cache, keyed by tree-sha.
 
    Arguments:
    - repo-root - Path to the repository root
    - index     - RepoIndex map from scanner/scan
 
+   Keeps the newest `max-cached-indexes` cache files and deletes the rest.
+
    Returns:
-   - Path to the saved file, or nil on failure"
+   - Path to the saved file, or nil on failure or outside a git repository"
   [repo-root index]
   (try
-    (let [dir (index-dir repo-root)
-          f (index-file repo-root (:tree-sha index))]
-      (.mkdirs dir)
+    (when-let [f (index-file repo-root (:tree-sha index))]
+      (.mkdirs (.getParentFile f))
       (let [tmp (temp-file f)]
         (try
           (spit tmp (pr-str index))
@@ -79,11 +127,12 @@
             ;; Gone after a successful move; on failure, don't leave a
             ;; uniquely named orphan behind for every attempt.
             (Files/deleteIfExists (.toPath tmp)))))
+      (prune-cache! (.getParentFile f))
       (.getPath f))
     (catch Exception _
       nil)))
 
-(defn ^{:stratum 3} load-index
+(defn ^{:stratum 2} load-index
   "Load a previously saved repo index by tree-sha.
 
    Arguments:
@@ -91,28 +140,14 @@
    - tree-sha  - Git tree SHA to look up
 
    Returns:
-   - RepoIndex map, or nil if not found"
+   - RepoIndex map, or nil if not found or outside a git repository"
   [repo-root tree-sha]
   (try
-    (let [f (index-file repo-root tree-sha)]
+    (when-let [f (index-file repo-root tree-sha)]
       (when (.exists f)
         (edn/read-string (slurp f))))
     (catch Exception _
       nil)))
-
-;------------------------------------------------------------------------------ Layer 4
-
-(defn ^{:stratum 4} cached-index
-  "Load the cached index for the current HEAD tree-sha, if available.
-
-   Arguments:
-   - repo-root - Path to the repository root
-   - tree-sha  - Current HEAD tree SHA
-
-   Returns:
-   - RepoIndex map if cache hit, nil if cache miss"
-  [repo-root tree-sha]
-  (load-index repo-root tree-sha))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
@@ -124,8 +159,5 @@
 
   ;; Load
   (load-index "." (:tree-sha idx))
-
-  ;; Check cache
-  (cached-index "." (:tree-sha idx))
 
   :leave-this-here)

@@ -90,7 +90,7 @@
    - RepoIndex map, or nil if not a git repo"
   [repo-root]
   (when-let [index (scanner/scan repo-root)]
-    (let [cached (storage/cached-index repo-root (:tree-sha index))]
+    (let [cached (storage/load-index repo-root (:tree-sha index))]
       (if cached
         cached
         (do
