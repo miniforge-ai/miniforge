@@ -251,12 +251,12 @@ jobs:
         if: needs.experiment.result == 'success'
         with:
           name: catalog-experiment-baseline
-          path: receipts
+          path: receipts/baseline
       - uses: actions/download-artifact@v4
         if: needs.experiment.result == 'success'
         with:
           name: catalog-experiment-candidate
-          path: receipts
+          path: receipts/candidate
       - name: Record the independently observed experiment
         if: needs.experiment.result == 'success' || needs.experiment.result == 'failure'
         working-directory: source
