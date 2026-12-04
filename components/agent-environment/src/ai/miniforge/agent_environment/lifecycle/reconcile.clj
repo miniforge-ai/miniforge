@@ -26,6 +26,7 @@
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
    [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.anomaly.interface :as anomaly]))
@@ -47,11 +48,12 @@
   "The environment a reconcile deletes before the key is reused: the stale
    entry's own, or an object the provider shows under this or an earlier
    generation of the key. Nil when there is nothing of the key's to delete;
-   an object with no generation is never the key's."
+   an object with no generation, or one this contract never writes, is
+   never the key's."
   [stale target seen]
   (let [own (:entry/environment stale)
         seen-generation (:observed/generation seen)
-        earlier? (and (:observed/uid seen) seen-generation (<= seen-generation (:entry/generation stale)))
+        earlier? (and (:observed/uid seen) (lease/contract-generation? seen-generation) (<= seen-generation (:entry/generation stale)))
         at (assoc target :target/generation seen-generation)]
     (cond
       own own

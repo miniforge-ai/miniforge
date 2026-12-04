@@ -39,6 +39,17 @@ environment it made, indefinitely.
    `:environment/reconcile`, as a replay's is. It returns the key and the state the settle left,
    or the anomaly that stopped it, per entry.
 3. `interface/reconcile-stale!`: any principal of the tenant may run it.
+4. `lease/contract-generation?`: a generation this contract writes is a positive integer. Both
+   the reconcile path's choice of a leftover to delete and `lease/orphan?` use it, so an
+   environment labelled generation 0, or anything not an integer, is never deleted as the key's.
+
+## Review Findings
+
+Copilot's first review found that the reconcile path, for an expired reservation with no recorded
+environment, selected an observed environment with generation 0 for deletion, since 0 is not
+greater than the entry's generation. The bug was already reachable through a replayed acquire;
+the sweep makes it reachable without one. Reproduced with a test, then fixed with the shared
+generation check above.
 
 ## Design Notes
 
@@ -66,10 +77,12 @@ still the one read.
    4. A claim still held is left alone.
    5. Tenant B's sweep leaves tenant A's entries.
    6. An entry the provider cannot answer for is reported with the anomaly and left as it was.
+   7. An expired reservation whose namespace is labelled generation 0 is released and the
+      namespace left alone.
 2. The existing reconcile and takeover tests pass unchanged over the `settled!` refactor.
-3. Mutation check: with each of the 5 new checks removed or inverted in turn, at least one test
+3. Mutation check: with each of the 7 new checks removed or inverted in turn, at least one test
    fails.
-4. The agent-environment suite passes: 161 tests with 614 assertions, counting the stacked PRs'
+4. The agent-environment suite passes: 162 tests with 616 assertions, counting the stacked PRs'
    tests. clj-kondo and stratum-lint are clean.
 
 Fake-provider evidence only. Receipts stay `:profile/unqualified`.

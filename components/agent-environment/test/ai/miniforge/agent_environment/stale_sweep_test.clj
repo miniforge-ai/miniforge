@@ -38,6 +38,11 @@
   "A provider's answer when it cannot be asked what a namespace holds."
   (anomaly/anomaly :unavailable "cluster unreachable" {}))
 
+(def ^{:stratum 0} invalid-generation
+  "What the fake holds for a namespace labelled generation 0, which this
+   contract never writes: its generations start at 1."
+  {:uid "zero-generation" :generation 0 :ready? true :files {} :cancelled? false})
+
 (defn- ^{:stratum 0} settled-states [swept] (mapv :stale/state (:sweep/settled swept)))
 
 (defn- ^{:stratum 0} state-of [w req] (:entry/state (ledger/entry (:inner w) (lease/request-key req))))
@@ -105,6 +110,14 @@
     (swap! (:hooks w) assoc :observe (constantly unreachable))
     (is (= [:unavailable] (mapv (comp :anomaly/type :stale/anomaly) (:sweep/settled (env/reconcile-stale! (faults/late-controller w) (:a w))))))
     (is (= :state/provisioning (state-of w req)))))
+
+(deftest ^{:stratum 1} test-a-namespace-with-no-valid-generation-is-never-deleted
+  (let [w (outage-world)
+        req (fx/request w (:a w))]
+    (reserved! w req)
+    (swap! (:state (:fake w)) assoc (lease/namespace-name req) invalid-generation)
+    (is (= [:state/released] (settled-states (env/reconcile-stale! (faults/late-controller w) (:a w)))))
+    (is (= 1 (live-count w)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
