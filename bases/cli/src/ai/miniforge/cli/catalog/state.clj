@@ -33,6 +33,8 @@
 
 (def ^{:stratum 0} config-resource "config/cli/catalog.edn")
 
+(def ^{:stratum 0} github-host "Canonical API host for the public catalog adapter." "github.com")
+
 (def ^{:stratum 0} Config
   [:map
    [:target-repo :string] [:source-branch :string] [:state-branch :string]
@@ -89,7 +91,8 @@
 
 (defn ^{:stratum 1} execute! [directory & args]
   (let [result (apply process/sh {:dir (str directory) :env (or *command-environment* (release/local-git-env))
-                                  :extra-env (release/without-repository-env (:extra-env process/*defaults*))} args)]
+                                  :extra-env (cond-> (release/without-repository-env (:extra-env process/*defaults*))
+                                               (= "gh" (first args)) (assoc "GH_HOST" github-host))} args)]
     (when-not (zero? (:exit result))
       (binding [*out* *err*] (println (redaction/redact (:err result))))
       (response/throw-anomaly! :anomalies/fault (messages/t :catalog/command-failed)

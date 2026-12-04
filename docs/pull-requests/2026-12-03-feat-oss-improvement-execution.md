@@ -31,7 +31,8 @@ CI, the latest current-head Copilot approval recommendation, and resolved thread
 before a governed merge. After publication starts, errors retain the lane even when an immediate branch lookup is empty.
 Unknown publication remains recoverable; definite failures before publication can release the lane.
 
-Verify every fetch and push destination. Pin GitHub routing and remove inherited Git repository overrides. This protects
+Verify every fetch and push destination. Pin the GitHub repository and API host, and remove inherited Git repository
+overrides. This protects
 publication from caller defaults and hook environments. Generic OSS facts remain separate from these product outcomes.
 
 ```mermaid

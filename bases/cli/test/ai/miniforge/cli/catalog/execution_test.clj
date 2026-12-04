@@ -54,7 +54,16 @@
 
 (defn ^{:stratum 0} capture-merge! [calls _directory _number _policy context]
   (reset! calls (assoc context :provider-repository
-                      (:out (process/sh "bb" "-e" "(print (str (System/getenv \"GH_REPO\") \"|\" (System/getenv \"GIT_DIR\")))")))))
+                      (:out (process/sh "bb" "-e" "(print (str (System/getenv \"GH_REPO\") \"|\" (System/getenv \"GIT_DIR\") \"|\" (System/getenv \"GH_HOST\")))")))))
+
+(deftest ^{:stratum 0} direct-github-cli-commands-override-an-inherited-api-host
+  (let [seen (atom nil)]
+    (binding [process/*defaults* (assoc process/*defaults* :extra-env {"GH_HOST" "github.internal.invalid"
+                                                                    "GIT_WORK_TREE" "/other/repository"})]
+      (with-redefs [process/sh (fn [options & _] (reset! seen options) {:exit 0 :out "version"})]
+        (is (= "version" (state/execute! "/tmp" "gh" "--version")))
+        (is (= state/github-host (get-in @seen [:extra-env "GH_HOST"])))
+        (is (not (contains? (:extra-env @seen) "GIT_WORK_TREE")))))))
 
 (deftest ^{:stratum 0} test-protected-paths-cannot-be-published
   (let [config (state/configuration)]
@@ -222,12 +231,14 @@
     (with-redefs [lifecycle/attempt-merge (partial capture-merge! seen)
                   state/verify-source! (fn [& _] nil)]
       (binding [process/*defaults* (update process/*defaults* :extra-env merge
-                                          {"GH_REPO" "other/repository" "GIT_DIR" "/not-the-task-repository"})]
+                                          {"GH_REPO" "other/repository" "GIT_DIR" "/not-the-task-repository"
+                                           "GH_HOST" "github.internal.invalid"})]
         (github/merge! "/tmp" (state/configuration) record)
-        (is (= "other/repository" (get-in process/*defaults* [:extra-env "GH_REPO"])))))
+        (is (= "other/repository" (get-in process/*defaults* [:extra-env "GH_REPO"])))
+        (is (= "github.internal.invalid" (get-in process/*defaults* [:extra-env "GH_HOST"])))))
     (is (uuid? (:run-id @seen)))
     (is (= (:id record) (str (:run-id @seen))))
-    (is (= "miniforge-ai/miniforge|" (:provider-repository @seen)))
+    (is (= "miniforge-ai/miniforge||github.com" (:provider-repository @seen)))
     (is (= (:head_commit record) (:expected-head-sha @seen)))))
 
 (deftest ^{:stratum 1} candidate-extraction-cannot-supply-the-independent-baseline-receipt

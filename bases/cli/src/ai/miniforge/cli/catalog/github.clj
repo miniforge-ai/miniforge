@@ -54,7 +54,8 @@
 (defn ^{:stratum 0} in-repository [config operation]
   (binding [process/*defaults* (-> process/*defaults*
                                   (assoc :env (release/local-git-env))
-                                  (update :extra-env #(assoc (release/without-repository-env %) "GH_REPO" (:target-repo config))))]
+                                  (update :extra-env #(assoc (release/without-repository-env %) "GH_REPO" (:target-repo config)
+                                                            "GH_HOST" state/github-host)))]
     (operation)))
 
 (defn ^{:stratum 0} request-review! [directory config record]
