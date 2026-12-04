@@ -150,7 +150,7 @@ jobs:
           path: receipts
           merge-multiple: true
       - name: Record the independently observed experiment
-        if: needs.experiment.result == 'success'
+        if: needs.experiment.result == 'success' || needs.experiment.result == 'failure'
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
