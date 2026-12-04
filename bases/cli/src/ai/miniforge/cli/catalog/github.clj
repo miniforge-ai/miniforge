@@ -21,7 +21,8 @@
             [clojure.string :as str]
             [ai.miniforge.cli.catalog.state :as state]
             [ai.miniforge.cli.catalog.attempt :as attempt]
-            [ai.miniforge.pr-lifecycle.interface :as lifecycle]))
+            [ai.miniforge.pr-lifecycle.interface :as lifecycle])
+  (:import [java.util UUID]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -50,7 +51,7 @@
 
 (defn ^{:stratum 0} merge! [directory config record]
   (lifecycle/attempt-merge directory (:pr_number record) (:merge-policy config)
-                           {:run-id (:id record) :task-id (:card_key record) :expected-head-sha (:head_commit record)}))
+                           {:run-id (UUID/fromString (:id record)) :expected-head-sha (:head_commit record)}))
 
 (defn ^{:stratum 0} request-review! [directory config record]
   (state/execute! directory "gh" "api" "--method" "POST"

@@ -22,7 +22,8 @@
             [ai.miniforge.cli.catalog.factory :as factory]
             [ai.miniforge.cli.catalog.fixtures :as f]
             [ai.miniforge.cli.catalog.github :as github]
-            [ai.miniforge.cli.catalog.state :as state]))
+            [ai.miniforge.cli.catalog.state :as state]
+            [ai.miniforge.pr-lifecycle.interface :as lifecycle]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -42,6 +43,9 @@
 (defn ^{:stratum 0} plan! [_config _candidate _now] (f/record :status "running"))
 
 (defn ^{:stratum 0} now [] "2026-12-04T00:00:00Z")
+
+(defn ^{:stratum 0} capture-merge! [calls _directory _number _policy context]
+  (reset! calls context))
 
 (deftest ^{:stratum 0} test-protected-paths-cannot-be-published
   (let [config (state/configuration)]
@@ -100,3 +104,12 @@
         outcome (factory/outcome (f/record) context nil (now))]
     (is (= "tabled" (:status outcome)))
     (is (= "factory_reported_already_satisfied" (:reason outcome)))))
+
+(deftest ^{:stratum 1} test-merge-adapts-persisted-identity-to-the-governed-grant-contract
+  (let [seen (atom nil)
+        record (f/record)]
+    (with-redefs [lifecycle/attempt-merge (partial capture-merge! seen)]
+      (github/merge! "/tmp" (state/configuration) record))
+    (is (uuid? (:run-id @seen)))
+    (is (= (:id record) (str (:run-id @seen))))
+    (is (= (:head_commit record) (:expected-head-sha @seen)))))
