@@ -72,6 +72,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} taken-over!
+  "Release `lease` through `rival`, then have another principal of its tenant
+   take `req`'s key and persist a file there, as a rival controller would."
+  [w rival lease req]
+  (env/release! rival (:a w) lease)
+  (let [other (colleague (:a w))
+        taken (:environment/lease (env/acquire! rival other (fx/provision-grant w other) (same-key w other req)))]
+    (env/write-file! rival other taken log-path "contents")
+    (env/persist-artifacts! rival other taken [log-path])))
+
 (defn- ^{:stratum 1} acquired-lease
   "Acquire `req` for `acting` through `c`, tenant a through `w`'s own
    controller by default, and write both artifact files into it."
@@ -136,12 +146,9 @@
         req (fx/request w (:a w))
         lease (acquired-lease w req)
         rival (faults/controller-over w (:inner w))
-        other (colleague (:a w))
-        take-over! (fn []
-                     (env/release! rival (:a w) lease)
-                     (env/persist-artifacts! rival other (acquired-lease w rival other (same-key w other req)) [log-path]))]
+        take-over! (partial taken-over! w rival lease req)]
     (env/persist-artifacts! (:c w) (:a w) lease [report-path])
-    (testing "given the key released and taken by another principal between the call's checks and its read"
+    (testing "given the key released and taken by another principal between the call's checks and its read → stale-lease"
       (swap! (:faults w) assoc :before-read #(swap! (:faults w) assoc :before-read take-over!))
       (is (= :anomalies.agent-environment/stale-lease (reason (env/artifacts (:c w) (:a w) lease)))))
     (testing "given the ledger down for the read after the call's checks → its anomaly"
