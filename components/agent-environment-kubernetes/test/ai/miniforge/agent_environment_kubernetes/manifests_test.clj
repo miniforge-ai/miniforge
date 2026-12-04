@@ -59,6 +59,10 @@
 (deftest ^{:stratum 1} test-the-pod-name-is-bound-to-the-namespace-uid
   (is (= fx/pod (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/target fx/request) [:metadata :name]))))
 
+(deftest ^{:stratum 1} test-the-pod-is-owned-by-the-namespace-uid-it-was-made-for
+  (is (= [{:apiVersion "v1" :kind "Namespace" :name (:target/namespace fx/target) :uid (:target/uid fx/target)}]
+         (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/target fx/request) [:metadata :ownerReferences]))))
+
 (deftest ^{:stratum 1} test-node-default-runtime-omits-the-runtime-class
   (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/target fx/request))]
     (is (not (contains? spec :runtimeClassName)))
