@@ -1,5 +1,6 @@
 {:paths ["src" "resources"]
- :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
+ :deps {ai.miniforge/agent-environment {:local/root "../agent-environment"}
+        ai.miniforge/anomaly {:local/root "../anomaly"}
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/subprocess {:local/root "../subprocess"}
         cheshire/cheshire {:mvn/version "5.13.0"}
