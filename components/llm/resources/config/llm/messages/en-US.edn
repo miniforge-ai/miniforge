@@ -7,6 +7,10 @@
   :stream.system/run-cancelled
   "Run cancelled; agent process stopped"
 
+  ;; An agent CLI start refused because miniforge's exit stop has begun.
+  :agent-process.system/exit-in-progress
+  "miniforge is exiting; agent process not started"
+
   ;; System-locale diagnostics for a CLI run that exited 0.
   :cli-output.system/empty-success-output
   "CLI backend exited successfully but produced no output"
@@ -102,6 +106,20 @@
 
   :network-monitor.system/proxy-auth-cleared
   "The network probe for {probe-url} no longer gets a 407 from the proxy (probe status: {status}); network-drop detection resumed"
+
+  ;; Network-drop monitor: the probe's TLS trust store refuses the endpoint's certificate.
+  :network-monitor.system/probe-untrusted
+  "The network probe's TLS trust store does not trust the certificate presented for {probe-url}, so the probe cannot tell whether the provider is reachable (a TLS-inspecting proxy whose CA this runtime has not loaded? Babashka ignores JAVA_TOOL_OPTIONS: run bb with the same -Djavax.net.ssl.trustStore flags); network-drop detection is paused until the probe's TLS handshake succeeds"
+
+  :network-monitor.system/probe-untrusted-cleared
+  "The network probe for {probe-url} no longer fails TLS certificate verification (probe status: {status}); network-drop detection resumed"
+
+  ;; Network-drop monitor: one pause gave way to another, so detection stays paused.
+  :network-monitor.system/proxy-auth-replaced
+  "The network probe for {probe-url} no longer gets a 407 from the proxy (probe status: {status}); network-drop detection stays paused"
+
+  :network-monitor.system/probe-untrusted-replaced
+  "The network probe for {probe-url} no longer fails TLS certificate verification (probe status: {status}); network-drop detection stays paused"
 
   ;; Model selector (model_selector.clj select-model).
   :model-selection/fallback

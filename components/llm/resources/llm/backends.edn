@@ -52,6 +52,11 @@
           ;; past POSIX ARG_MAX. Claude CLI supports --input-format text
           ;; to read the user prompt from stdin; we use that instead.
           :prompt-via :stdin
+          ;; System prompt delivery: a file (--system-prompt-file). The
+          ;; reviewer's system prompt with its standards addendum runs past
+          ;; 200 KB, and Linux refuses to start a program with any one argv
+          ;; string over 128 KiB ("Argument list too long").
+          :system-prompt-via :file
           :probe-endpoint "https://api.anthropic.com/"
           :probe-endpoint-routes
           [{:when-env "CLAUDE_CODE_USE_BEDROCK"

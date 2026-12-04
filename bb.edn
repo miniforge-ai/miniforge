@@ -169,6 +169,11 @@
    :requires ([test-runner])
    :task (test-runner/integration)}
 
+  test:kind
+  {:doc  "Run the opt-in agent-environment tests against a local kind cluster (needs MINIFORGE_KIND_CONTEXT and MINIFORGE_KIND_KUBECONFIG)"
+   :requires ([test-runner])
+   :task (test-runner/kind-integration)}
+
   test:dev
   {:doc  "Run development/test (task and tooling tests; poly test :all skips the development project)"
    :requires ([test-runner])
@@ -778,6 +783,26 @@
   ;; ──────────────────────────────────────────────────────────────────────────
   ;; CLI Development
   ;; ──────────────────────────────────────────────────────────────────────────
+
+  catalog:setup-factory
+  {:doc "Install pinned factory tools and normal commit hooks"
+   :requires ([oss-operations])
+   :task (oss-operations/setup-factory!)}
+
+  catalog:configure
+  {:doc "Configure isolated factory and catalog checkouts"
+   :requires ([oss-operations])
+   :task (oss-operations/configure! *command-line-args*)}
+
+  catalog:publish
+  {:doc "Publish product implementation outcomes without model calls"
+   :requires ([oss-operations])
+   :task (oss-operations/publish! *command-line-args*)}
+
+  catalog:experiment
+  {:doc "Compare frozen candidate regression tests against a pinned baseline or candidate checkout"
+   :requires ([oss-experiment])
+   :task (oss-experiment/run-experiment! *command-line-args*)}
 
   miniforge
   {:doc     "Run miniforge CLI in development mode"

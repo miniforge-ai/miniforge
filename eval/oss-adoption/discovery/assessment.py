@@ -72,7 +72,7 @@ def resolve(rows: list[dict], cards: list[dict], files: dict[str, str], commit: 
     return rows
 
 
-def assess(cache: Path, output: Path, cards: list[dict], client: Model) -> dict:
+def assess(cache: Path, output: Path, cards: list[dict], client: Model, implementations: dict | None = None) -> dict:
     source_cards = cards
     cards = [{**{key: card[key] for key in ("id", "repo", "commit", "title", "mechanism", "benefit",
                                            "conditions", "baggage", "uncertainties")},
@@ -99,7 +99,12 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model) -> dict:
     if len(chosen) > FILE_LIMIT or not set(chosen) <= set(paths):
         raise ValueError("Product file selection is outside the pinned tree")
     files = {path: raw(TARGET, commit, path, cache) for path in chosen}
-    request = {"target": TARGET, "commit": commit, "cards": cards,
+    card_keys = {card.get("key", card["id"]) for card in source_cards}
+    latest = {row["card_key"]: row for row in (implementations or {}).get("attempts", [])
+              if row.get("card_key") in card_keys}
+    feedback_keys = {"card_key", "source_commit", "status", "reason", "merge_commit", "experiment_passed"}
+    outcomes = [{key: value for key, value in row.items() if key in feedback_keys} for row in latest.values()]
+    request = {"target": TARGET, "commit": commit, "cards": cards, "implementation_outcomes": outcomes,
                "files": {path: content[:9000] for path, content in files.items()}}
     task = ("PRODUCT ASSESSMENT: compare EVERY card with this public target snapshot. Rank at most FIVE "
             "for review by useful benefit, novelty to the target, evidence strength and effort. Merge "
@@ -110,6 +115,7 @@ def assess(cache: Path, output: Path, cards: list[dict], client: Model) -> dict:
             "Upstream evidence includes at most two anchors truncated to 400 characters; distinguish docs from implementation. "
             "unique verbatim product source anchors of at least 20 characters, copied from supplied files. "
             "Use priority 0 for defer/suppress. Explain adopt dependency vs adapt idea vs build. "
+            "Use product implementation outcomes as feedback. A failed factory run, incomparable experiment, or CI infrastructure error is not evidence against the OSS mechanism; distinguish it from a valid experiment finding no benefit. Do not propose an already adopted mechanism again. "
             "Preserve existing invariants and legitimate empty-set semantics. Return all dispositions.")
     result = client.ask(task, request, RATINGS)
     rows = resolve(result["assessments"], source_cards, files, commit)

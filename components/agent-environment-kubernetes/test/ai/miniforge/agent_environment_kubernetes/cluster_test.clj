@@ -50,7 +50,10 @@
 
 (deftest ^{:stratum 1} test-namespace-identity-is-absent-only-when-the-api-says-so
   (testing "given an existing namespace → its UID and labelled generation"
-    (is (= {:namespace/uid fx/uid :namespace/generation fx/generation} (identity-given (fx/namespace-read fx/uid)))))
+    (is (= {:namespace/uid fx/uid :namespace/generation fx/generation :namespace/isolation nil}
+           (identity-given (fx/namespace-read fx/uid)))))
+  (testing "given an isolation label → read with the identity"
+    (is (= "dedicated-kernel" (:namespace/isolation (identity-given (fx/labelled-read fx/uid "dedicated-kernel"))))))
   (testing "given a read that found nothing → absent, and the read asks kubectl to ignore not-found"
     (let [calls (atom [])]
       (is (= cluster/absent (cluster/namespace-identity (fx/scripted calls [[["get" "namespace"] fx/absent-read]]) fx/namespace-name)))
@@ -62,7 +65,7 @@
     (is (= lost (identity-given lost)))))
 
 (deftest ^{:stratum 1} test-a-namespace-without-a-generation-label-has-none
-  (is (= {:namespace/uid fx/uid :namespace/generation nil}
+  (is (= {:namespace/uid fx/uid :namespace/generation nil :namespace/isolation nil}
          (identity-given (fx/result 0 (json/generate-string {:metadata {:uid fx/uid}}))))))
 
 (deftest ^{:stratum 1} test-only-an-answered-refusal-counts-as-refused
@@ -75,7 +78,7 @@
     (is (not (cluster/refused? fx/not-found)))))
 
 (deftest ^{:stratum 1} test-a-pod-is-ready-only-on-its-ready-condition
-  (let [pod-state #(cluster/pod-state (fx/scripted (atom []) [[["get" "pod"] %]]) fx/namespace-name)
+  (let [pod-state #(cluster/pod-state (fx/scripted (atom []) [[["get" "pod"] %]]) fx/namespace-name fx/pod)
         running (pod-json "False")
         ready (pod-json "True")]
     (testing "given a Running pod whose Ready condition is false → not ready"
