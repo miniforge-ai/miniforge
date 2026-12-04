@@ -9,32 +9,43 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} a-resumed-run-continues-after-its-persisted-events
+(defn- ^{:stratum 0} saved-event
+  "An event of run `wf-id` as `es/read-workflow-events-by-id` returns it
+   from disk, numbered `sequence-number`."
+  [wf-id sequence-number]
+  {:event/type :workflow/phase-started
+   :event/id (random-uuid)
+   :workflow/id wf-id
+   :event/sequence-number sequence-number})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-resumed-run-continues-after-its-persisted-events
   (let [stream (es/create-event-stream {:sinks []})
         wf-id (random-uuid)]
     (testing "after the highest number, in any order, duplicates included"
-      (is (= 3 (es/continue-sequence! stream wf-id
-                                      [{:event/sequence-number 0} {:event/sequence-number 2}
-                                       {:event/sequence-number 1} {:event/sequence-number 0}]))))
+      (is (= 3 (es/continue-sequence! stream wf-id (map (partial saved-event wf-id) [0 2 1 0])))))
     (testing "the next event takes that number"
       (is (= 3 (:event/sequence-number (es/phase-started stream wf-id :implement)))))
     (testing "another run on the stream keeps its own sequence"
       (is (= 0 (:event/sequence-number (es/workflow-started stream (random-uuid))))))))
 
-(deftest ^{:stratum 0} a-run-without-persisted-numbers-starts-at-zero
+(deftest ^{:stratum 1} a-run-without-persisted-numbers-starts-at-zero
   (let [stream (es/create-event-stream {:sinks []})
         wf-id (random-uuid)]
     (is (= 0 (es/continue-sequence! stream wf-id nil)))
-    (is (= 0 (es/continue-sequence! stream wf-id [{:event/type :workflow/started}
-                                                  {:event/sequence-number "7"}])))
+    (testing "an event with no number, and one whose number is not an integer, are ignored"
+      (is (= 0 (es/continue-sequence! stream wf-id
+                                      [(dissoc (saved-event wf-id 0) :event/sequence-number)
+                                       (saved-event wf-id "7")]))))
     (is (= 0 (:event/sequence-number (es/workflow-started stream wf-id))))))
 
-(deftest ^{:stratum 0} the-stream-counter-is-never-lowered
+(deftest ^{:stratum 1} the-stream-counter-is-never-lowered
   (let [stream (es/create-event-stream {:sinks []})
         wf-id (random-uuid)
         built-on-this-stream 5]
     (dotimes [_ built-on-this-stream] (es/phase-started stream wf-id :plan))
-    (is (= built-on-this-stream (es/continue-sequence! stream wf-id [{:event/sequence-number 1}])))
+    (is (= built-on-this-stream (es/continue-sequence! stream wf-id [(saved-event wf-id 1)])))
     (is (= built-on-this-stream (:event/sequence-number (es/phase-completed stream wf-id :plan))))))
 
 (comment ::sequence-continuation)
