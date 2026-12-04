@@ -139,6 +139,14 @@
     (with-redefs [config/load-config (constantly {:llm {:backend 'opencode}})]
       (is (= :opencode (llm/client-backend (sut/create-llm-client nil nil true)))))))
 
+(deftest ^{:stratum 0} configured-model-reaches-the-backend-preflight-client-test
+  (let [model "openrouter/openai/gpt-6.1-terra"]
+    (with-redefs [config/load-config (constantly {:llm {:backend :opencode :model model}})]
+      (let [client (sut/create-llm-client nil nil true)
+            args ((get-in llm/backends [:opencode :args-fn]) {:prompt "OK" :model (llm/client-model client)})]
+        (is (= model (llm/client-model client)))
+        (is (some #{["--model" model]} (partition 2 1 args)))))))
+
 (deftest ^{:stratum 0} explicit-session-identity-survives-runtime-decoration-test
   (let [id (random-uuid)]
     (with-redefs [worktree/worktree-root (constantly "/tmp/repo-root")

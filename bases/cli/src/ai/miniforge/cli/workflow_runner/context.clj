@@ -151,7 +151,8 @@
                       (or backend-override
                           (get-in workflow [:workflow/config :llm-backend])
                           (:spec/llm-backend spec)))
-         network-access (get-in cfg [:llm :codex :network-access?])]
+         network-access (get-in cfg [:llm :codex :network-access?])
+         model (some-> (get-in cfg [:llm :model]) str str/trim not-empty)]
      (when-not (or (nil? network-access) (boolean? network-access))
        (let [invalid (anomaly/anomaly :invalid-input
                                       (messages/t :workflow-runner/codex-network-access-invalid
@@ -161,6 +162,8 @@
          (throw+ invalid (:anomaly/message invalid))))
      (if (contains? llm/backends llm-backend)
        (llm/create-client (cond-> {:backend llm-backend}
+                            (and model (llm/backend-serves-model? llm-backend model))
+                            (assoc :model model)
                             (and (true? network-access) (= :codex llm-backend))
                             (assoc :network-access? true)))
        (let [unknown (anomaly/anomaly :invalid-input
