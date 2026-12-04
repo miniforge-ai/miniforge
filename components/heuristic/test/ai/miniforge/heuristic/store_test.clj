@@ -12,7 +12,9 @@
 ;;
 ;; Unless required by applicable law or agreed to in writing, software
 ;; distributed under the License is distributed on an "AS IS" BASIS,
-
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
 (ns ai.miniforge.heuristic.store-test
   "Tests for the local file heuristic store."
   (:require
@@ -23,34 +25,53 @@
    (java.nio.file Files)
    (java.nio.file.attribute FileAttribute)))
 
-(defn- temp-dir []
-  (str (Files/createTempDirectory "heuristic-store-test" (make-array FileAttribute 0))))
+;------------------------------------------------------------------------------ Layer 0
 
-(deftest put-value-round-trips-and-overwrites-test
-  (let [dir (temp-dir)
-        s   (store/create-local-store {:path dir})]
-    (testing "a stored value reads back"
-      (is (true? (store/put-value s "prompt/a/1.0.0" {:v 1})))
-      (is (= {:v 1} (store/get-value s "prompt/a/1.0.0"))))
-    (testing "overwrite replaces the value"
-      (store/put-value s "prompt/a/1.0.0" {:v 2})
-      (is (= {:v 2} (store/get-value s "prompt/a/1.0.0"))))
-    (testing "no temp files are left behind and keys list cleanly"
-      (is (= ["prompt/a/1.0.0"] (vec (store/list-keys s))))
-      (is (= 1 (count (.listFiles (io/file dir))))))))
+(def ^{:stratum 0} ^:private heuristic-key "prompt/a/1.0.0")
 
-(deftest failed-overwrite-keeps-previous-value-test
-  (let [dir      (temp-dir)
-        s        (store/create-local-store {:path dir})
-        real-spit spit
-        key      "prompt/a/1.0.0"]
-    (store/put-value s key {:v 1})
-    (testing "a write that fails after partial output leaves the old value readable"
-      (with-redefs [spit (fn [f content & opts]
-                           (apply real-spit f (subs content 0 2) opts)
-                           (throw (ex-info "disk full" {})))]
-        (is (thrown? clojure.lang.ExceptionInfo
-                     (store/put-value s key {:v 2})))))
-    (testing "normal I/O restored: previous value intact, temp file removed"
-      (is (= {:v 1} (store/get-value s key)))
-      (is (= 1 (count (.listFiles (io/file dir))))))))
+(def ^{:stratum 0} ^:private partial-write-chars
+  "Characters an injected failing write emits before it throws."
+  2)
+
+(defn- ^{:stratum 0} with-temp-store
+  "Call f with a local store and its directory, then delete the directory."
+  [f]
+  (let [dir (str (Files/createTempDirectory "heuristic-store-test" (make-array FileAttribute 0)))]
+    (try
+      (f (store/create-local-store {:path dir}) dir)
+      (finally
+        (doseq [file (reverse (file-seq (io/file dir)))]
+          (.delete ^java.io.File file))))))
+
+(defn- ^{:stratum 0} file-count [dir]
+  (count (.listFiles (io/file dir))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} put-value-round-trips-and-overwrites-test
+  (with-temp-store
+    (fn [s dir]
+      (testing "a stored value reads back"
+        (is (true? (store/put-value s heuristic-key {:v 1})))
+        (is (= {:v 1} (store/get-value s heuristic-key))))
+      (testing "overwrite replaces the value"
+        (store/put-value s heuristic-key {:v 2})
+        (is (= {:v 2} (store/get-value s heuristic-key))))
+      (testing "no temp files are left behind and keys list cleanly"
+        (is (= [heuristic-key] (vec (store/list-keys s))))
+        (is (= 1 (file-count dir)))))))
+
+(deftest ^{:stratum 1} failed-overwrite-keeps-previous-value-test
+  (with-temp-store
+    (fn [s dir]
+      (let [real-spit spit]
+        (store/put-value s heuristic-key {:v 1})
+        (testing "a write that fails after partial output propagates the failure"
+          (with-redefs [spit (fn [f content & opts]
+                               (apply real-spit f (subs content 0 partial-write-chars) opts)
+                               (throw (ex-info "disk full" {})))]
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (store/put-value s heuristic-key {:v 2})))))
+        (testing "the previous value is intact and the temp file is removed"
+          (is (= {:v 1} (store/get-value s heuristic-key)))
+          (is (= 1 (file-count dir))))))))
