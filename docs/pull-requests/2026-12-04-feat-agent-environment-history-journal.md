@@ -41,7 +41,8 @@ admission or cleanup intent is gone once the next write lands, and nothing shows
 3. `ledger.journal`, the store. A write, under the key's lock, verifies the chain head, checks the
    revision the caller read, and publishes the next record create-only. A read checks that every
    earlier revision is still present, reads the record at the head it verified again, and verifies
-   only the records written since. The store keeps each key's verified head and never lets a reader
+   only the records written since, reading those by name, since a directory listing need not show
+   a file linked while it runs. The store keeps each key's verified head and never lets a reader
    replace it with an older one. A chain that shrinks below a head the store read is refused.
 4. `disk/publish-new!`: publication by hard link, which fails when the target exists, so a record
    file is never replaced, even by a writer outside the lock. `disk/read-digested` reads a record
@@ -110,6 +111,11 @@ it now trims the set's own record. A read returned the cached entry object, so m
 written or returned earlier changed later reads at that revision; a head is now built from the
 tip as read again from disk.
 
+Its fourth review asked for a closer look at concurrent appends. A listing taken while a writer
+links revisions 4 and 5 may show 5 without 4, and a reader then reported a missing record on a
+healthy journal. Revisions past the store's verified head are now read by name up to the highest
+listed; the listing decides gaps only below that head, where every file predates it.
+
 ## Not in This PR
 
 1. Exporting and restoring a key's history, and replay checks across an export. The ledger export
@@ -139,17 +145,19 @@ tip as read again from disk.
    7. A reader paused between listing the chain and keeping its head, across another write, does
       not move the store's head back: a later truncation is still refused.
    8. `publish-new!` refuses to replace an existing record file.
-   9. A read returns the entry as stored: mutating a Date written or returned earlier changes
-      nothing.
-   10. An entry that would not read back, or is not a map, is refused with nothing written.
+   9. A listing that misses a record linked during it does not read as a gap: the record is read
+      by name.
+   10. A read returns the entry as stored: mutating a Date written or returned earlier changes
+       nothing.
+   11. An entry that would not read back, or is not a map, is refused with nothing written.
        Entries the content hash cannot canonicalize or collapses are written and read back as
        written.
-   11. A controller over the journal acquires, runs one exec, and releases. The history runs
+   12. A controller over the journal acquires, runs one exec, and releases. The history runs
        from `provisioning` to `released` with contiguous revisions and holds the exec's
        admission; a fresh controller over the same directory reads the lease as released.
-2. Mutation check: with each of the 25 new checks removed or inverted in turn, at least one test
+2. Mutation check: with each of the 28 new checks removed or inverted in turn, at least one test
    fails.
-3. The agent-environment suite passes: 171 tests with 650 assertions. clj-kondo and stratum-lint
+3. The agent-environment suite passes: 172 tests with 651 assertions. clj-kondo and stratum-lint
    are clean.
 
 Fake-provider evidence only.
