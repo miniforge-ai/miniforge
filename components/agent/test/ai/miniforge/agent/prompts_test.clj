@@ -20,6 +20,7 @@
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
    [ai.miniforge.agent.prompts :as prompts]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [slingshot.slingshot :refer [try+]]))
 
@@ -34,6 +35,16 @@
   "Claude's name for an MCP tool, `mcp__<server>__<tool>`, as the tool
    policy lists it."
   #"mcp__\w+__\w+")
+
+(def ^{:stratum 0} per-task-test-split
+  "Planner text asking for a :test task for every :implement task, which
+   moves each task's tests out of the task that writes the code."
+  #"(?i)for each :implement task, create|every :implement task should\s+have a corresponding :test task")
+
+(def ^{:stratum 0} example-plan-section
+  "The planner prompt's worked example plan, from its heading to the note
+   that follows it."
+  #"(?s)### Example: Multi-Component Decomposition.*?\nNote: ")
 
 (defn- ^{:stratum 0} fault-anomaly
   [f]
@@ -87,3 +98,15 @@
       (doseq [tool (distinct (mapcat #(re-seq mcp-tool-name %) texts))]
         (is (contains? allowed tool)
             (str tool " is not in the implementer's tool policy"))))))
+
+(deftest ^{:stratum 1} planner-prompt-keeps-tests-in-the-implementing-task
+  (let [system  (:prompt/system (prompts/load-prompt-data :planner))
+        example (re-find example-plan-section system)]
+    (testing "given the planner prompt → it never asks for a :test task per :implement task"
+      (is (nil? (re-find per-task-test-split system))))
+    (testing "given the example plan → each :implement task lists its own test file"
+      (let [implement-tasks (filter #(str/includes? % ":task/type :implement")
+                                    (rest (str/split (str example) #"\{:task/id")))]
+        (is (seq implement-tasks) "the example plan has :implement tasks")
+        (doseq [task implement-tasks]
+          (is (re-find #"_test\.clj" task) task))))))

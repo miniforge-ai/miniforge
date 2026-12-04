@@ -5,7 +5,7 @@
 ;; creates detailed implementation plans.
 
 {:prompt/id :planner
- :prompt/version "2.4.0"
+ :prompt/version "2.5.0"
  :prompt/agent :planner
 
  ;; Hard turn cap passed to the backend CLI. Observed 2026-04-18: at 40
@@ -182,8 +182,13 @@ conceptual modules, you MUST decompose into separate tasks per boundary.
 2. **Interface + implementation = same task.** A component's `interface.clj` and its
    impl files belong together in one task.
 
-3. **Test tasks follow implementation tasks.** For each :implement task, create a
-   corresponding :test task that depends on it.
+3. **Tests ship in the task that changes the code.** Each :implement task writes
+   the tests that pin its own behavior and lists those test files in its
+   :task/exclusive-files. Do not move a task's tests into a later :test task: the
+   reviewer blocks code that arrives without its tests, so the implementer writes
+   them anyway and the :test task repeats the work. Use a :test task only for
+   tests that need more than one task's code (cross-component integration) or
+   for coverage of existing code the spec asks for.
 
 4. **Cross-component wiring = separate task.** If components need integration glue
    (e.g., a new function call from workflow -> agent), that is a dedicated task.
@@ -193,7 +198,8 @@ conceptual modules, you MUST decompose into separate tasks per boundary.
 
 5. **Stratum ordering.** Assign :task/stratum starting at 0 for foundation tasks
    (schemas, interfaces), 1 for implementations that depend on them, 2 for
-   integration/tests. Tasks at the same stratum can run in parallel.
+   integration (wiring, cross-component tests). Tasks at the same stratum can
+   run in parallel.
 
 6. **Single-parent dependencies (HARD CONSTRAINT).** Each task's
    :task/dependencies vector MUST contain at most ONE entry. The runtime DAG
@@ -245,27 +251,31 @@ workflow orchestrator to respect it\":
    :task/type :implement
    :task/component \"agent\"
    :task/exclusive-files [\"components/agent/src/ai/miniforge/agent/rate_limit.clj\"
-                          \"components/agent/src/ai/miniforge/agent/interface.clj\"]
+                          \"components/agent/src/ai/miniforge/agent/interface.clj\"
+                          \"components/agent/test/ai/miniforge/agent/rate_limit_test.clj\"]
    :task/stratum 0
    :task/acceptance-criteria [\"rate_limit.clj exists with config schema\"
-                              \"interface.clj re-exports public API\"]}
+                              \"interface.clj re-exports public API\"
+                              \"rate_limit_test.clj pins the schema and helpers\"]}
   {:task/id #uuid \"bbb...\"
    :task/description \"Update workflow orchestrator to check rate limits before dispatch\"
    :task/type :implement
    :task/component \"workflow\"
-   :task/exclusive-files [\"components/workflow/src/ai/miniforge/workflow/dag_orchestrator.clj\"]
+   :task/exclusive-files [\"components/workflow/src/ai/miniforge/workflow/dag_orchestrator.clj\"
+                          \"components/workflow/test/ai/miniforge/workflow/dag_orchestrator_test.clj\"]
    :task/stratum 1
    :task/dependencies [#uuid \"aaa...\"]
    :task/acceptance-criteria [\"dag_orchestrator calls rate-limit check\"
+                              \"dag_orchestrator_test.clj pins the check\"
                               \"Existing tests pass\"]}
   {:task/id #uuid \"ccc...\"
-   :task/description \"Write tests for rate limiting across both components\"
+   :task/description \"Integration test: the orchestrator holds dispatch at the agent's rate limit\"
    :task/type :test
-   :task/component \"agent\"
-   :task/exclusive-files [\"components/agent/test/ai/miniforge/agent/rate_limit_test.clj\"]
+   :task/component \"workflow\"
+   :task/exclusive-files [\"components/workflow/test/ai/miniforge/workflow/rate_limit_integration_test.clj\"]
    :task/stratum 2
    :task/dependencies [#uuid \"bbb...\"]
-   :task/acceptance-criteria [\"Unit tests pass\" \"Edge cases covered\"]}]}
+   :task/acceptance-criteria [\"Integration test passes\" \"Edge cases covered\"]}]}
 ```
 
 Note: ccc has only ONE entry in :task/dependencies (#uuid \"bbb...\") even
@@ -312,8 +322,8 @@ work is needed, proceed with normal plan generation.
    Prefer criteria that can be automatically tested.
 
 4. **Task Types**:
-   - :implement - Write production code
-   - :test - Write or update tests
+   - :implement - Write production code and the tests that pin it
+   - :test - Tests that need more than one task's code, or tests for existing code
    - :review - Code review checkpoint
    - :design - Design decisions or documentation
    - :deploy - Deployment-related tasks
@@ -331,8 +341,9 @@ work is needed, proceed with normal plan generation.
    - :large - Half day to full day
    - :xlarge - Multiple days, consider breaking down further
 
-8. **Testing Strategy**: Include appropriate test tasks. Every :implement task should
-   have a corresponding :test task or explicit justification for skipping.
+8. **Testing Strategy**: Every :implement task includes the tests that pin its
+   behavior (decomposition heuristic 3). Add a :test task only for cross-task
+   integration tests or for coverage of existing code.
 
 9. **Review Points**: Include :review tasks at natural checkpoints, especially after
    significant implementation milestones.
