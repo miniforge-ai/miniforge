@@ -134,10 +134,15 @@ directories on disk, so a key's whole chain deleted after a store read it was dr
 listing, and from any export; keys the store has read are now listed too, and such a key is
 refused as missing.
 
+Its eighth review summary asked whether a chain the store cannot reach could be skipped, so a
+populated ledger would list and export as empty. It could: the listing kept only entries that
+stat as directories. The store directory holds chain directories and their lock files only, and
+anything else is now refused as `:history/stray-file`.
+
 ## Size
 
-The PR is 616 reportable lines, over the 600 budget, with an override in its description. It
-opened at 476; the rest is the fixes and regression tests from seven review rounds.
+The PR is 626 reportable lines, over the 600 budget, with an override in its description. It
+opened at 476; the rest is the fixes and regression tests from eight review rounds.
 
 ## Not in This PR
 
@@ -164,7 +169,9 @@ opened at 476; the rest is the fixes and regression tests from seven review roun
       a key the content hash cannot name; a stray file; a chain copied under another key.
    6. A store that already read the chain: the last record rewritten is refused and nothing
       appends to it; the last record made unreadable; an earlier record deleted; the last record
-      deleted; the whole chain deleted, which `entries` refuses instead of omitting.
+      deleted; the whole chain deleted, which `entries` refuses instead of omitting. An entry in
+      the store directory that is not a chain, such as a stray file or a dangling link, is
+      refused by `entries` too.
    7. An entry whose Date changes while it is written: the chain stays readable after the next
       append.
    8. A reader paused between listing the chain and keeping its head, across another write, does
@@ -180,9 +187,9 @@ opened at 476; the rest is the fixes and regression tests from seven review roun
    13. A controller over the journal acquires, runs one exec, and releases. The history runs
        from `provisioning` to `released` with contiguous revisions and holds the exec's
        admission; a fresh controller over the same directory reads the lease as released.
-2. Mutation check: with each of the 31 new checks removed or inverted in turn, at least one test
+2. Mutation check: with each of the 33 new checks removed or inverted in turn, at least one test
    fails.
-3. The agent-environment suite passes: 173 tests with 654 assertions. clj-kondo and stratum-lint
+3. The agent-environment suite passes: 174 tests with 656 assertions. clj-kondo and stratum-lint
    are clean.
 
 Fake-provider evidence only.
