@@ -122,6 +122,52 @@
       (is (empty? unmatched))
       (is (empty? changed)))))
 
+(deftest transform-keeps-hand-curated-keys-test
+  (testing "A matched entry takes upstream's prices and keeps every
+            other key. Before, the refresh rebuilt the entry from the
+            two prices alone, so it dropped gemini-2.5-pro's
+            :max-input-tokens cutoff and reported that as a change."
+    (let [curated {:input-per-1m 0.3 :output-per-1m 2.5 :max-input-tokens 200000}
+          current {:pricing/by-model-id {"gemini-2.5-flash" curated}}
+          {:keys [refreshed changed]}
+          (transform current {} synthetic-upstream)]
+      (is (= curated (get refreshed "gemini-2.5-flash"))
+          ":max-input-tokens survives the refresh")
+      (is (empty? changed)
+          "same prices with an extra curated key is not a change"))))
+
+(deftest per-1m-drops-float-noise-test
+  (testing "Per-token prices times 1e6 carry binary noise; the per-1M
+            price is rounded so an unchanged price compares equal to
+            the table's value instead of showing up as a change."
+    (is (= 0.1 (per-1m 0.0000001))
+        "1e-7 * 1e6 is 0.09999999999999999 before rounding")
+    (is (= 1.75 (per-1m 0.00000175)))))
+
+(deftest price-str-keeps-sub-cent-prices-test
+  (testing "Whole-cent prices print with two decimals like the
+            hand-edited table; a finer price keeps all its digits."
+    (is (= "3.00" (price-str 3.0)))
+    (is (= "0.10" (price-str 0.1)))
+    (is (= "0.075" (price-str 0.075))
+        "rounding to cents would have written 0.08")))
+
+(deftest write-edn-file-round-trips-curated-keys-test
+  (testing "The written table reads back to the same data, curated
+            keys and sub-cent prices included, under the old header."
+    (let [path (str (fs/create-temp-file {:suffix ".edn"}))
+          table {:pricing/by-model-id
+                 {"gemini-2.5-pro" {:input-per-1m 1.25 :output-per-1m 10.0
+                                    :max-input-tokens 200000}
+                  "cheap-model"    {:input-per-1m 0.075 :output-per-1m 0.3}}}]
+      (try
+        (spit path ";; header kept\n{}\n")
+        (write-edn-file path table)
+        (is (= table (read-edn-file path)))
+        (is (str/starts-with? (slurp path) ";; header kept\n"))
+        (finally
+          (fs/delete-if-exists path))))))
+
 ;; ----------------------------------------------------------------- extract-preamble
 
 (deftest extract-preamble-pulls-text-before-first-brace-test

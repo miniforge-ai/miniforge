@@ -68,6 +68,26 @@
    :upstream-fetch-failed     2
    :upstream-coverage-missing 3})
 
+(def price-keys
+  "The keys this ETL owns in a cost-table entry. Any other key in an
+   entry (e.g. `:max-input-tokens`, the long-context cutoff) is
+   hand-curated: a refresh keeps it and never counts it as a change."
+  [:input-per-1m :output-per-1m])
+
+(def price-precision
+  "Decimal places a per-1M price is rounded to after converting from
+   upstream's per-token price. Per-token floats times 1e6 carry binary
+   noise (1e-7 * 1e6 = 0.09999999999999999); six places is a
+   millionth of a dollar per 1M tokens, far below any real price step,
+   so rounding removes only the noise."
+  6)
+
+(def table-decimals
+  "Decimal places the table shows for a price that is a whole number of
+   cents, matching the hand-edited layout. A finer price keeps all its
+   digits rather than being rounded to cents."
+  2)
+
 ;; ----------------------------------------------------------------- IO helpers
 
 (defn- read-edn-file
@@ -90,12 +110,24 @@
     (subs raw-text 0 open-idx)
     ""))
 
+(defn price-str
+  "Render a per-1M price for the table: `table-decimals` places when that
+   is exact (3.0 -> \"3.00\"), otherwise every digit (0.075 stays
+   \"0.075\"), so a sub-cent price is never rounded away."
+  [price]
+  ;; BigDecimal from the double's shortest repr: exact digits, and no
+  ;; dependence on the JVM locale's decimal separator.
+  (let [exact (bigdec (str (double price)))]
+    (.toPlainString (if (<= (.scale exact) table-decimals)
+                      (.setScale exact (int table-decimals))
+                      exact))))
+
 (defn- write-edn-file
   "Write `data` as pretty-readable EDN to `path`, preserving the
    existing file's header comments (license + docs) so a refresh
    doesn't permanently lose the documentation. Each model-id gets
    its own line, with `:input-per-1m` and `:output-per-1m` columns
-   aligned for visual diff. Sticks to the same shape
+   aligned for visual diff, followed by the entry's other keys. Sticks to the same shape
    `cost-table.edn` is hand-edited as, so a refresh PR reads as a
    per-cell update rather than a wholesale reformat."
   [path data]
@@ -104,11 +136,15 @@
         key-width (->> ordered (map (comp count pr-str key))
                        (reduce max 0))
         rows (->> ordered
-                  (map (fn [[k {:keys [input-per-1m output-per-1m]}]]
-                         (format "  %s {:input-per-1m %6.2f :output-per-1m %6.2f}"
+                  (map (fn [[k {:keys [input-per-1m output-per-1m] :as entry}]]
+                         (format "  %s {:input-per-1m %6s :output-per-1m %6s%s}"
                                  (format (str "%-" key-width "s") (pr-str k))
-                                 (double input-per-1m)
-                                 (double output-per-1m)))))
+                                 (price-str input-per-1m)
+                                 (price-str output-per-1m)
+                                 (->> (apply dissoc entry price-keys)
+                                      (sort-by key)
+                                      (map (fn [[ek ev]] (str " " (pr-str ek) " " (pr-str ev))))
+                                      (apply str))))))
         preamble (extract-preamble (when (fs/exists? path) (slurp path)))]
     (spit path
           (str preamble
@@ -135,6 +171,13 @@
     (catch Exception e
       {:ok false :error (.getMessage e)})))
 
+(defn per-1m
+  "Upstream's per-token price as a per-1M price, rounded to
+   `price-precision` places to drop float noise."
+  [per-token]
+  (let [scale (Math/pow 10 price-precision)]
+    (/ (Math/round (* per-token tokens-per-million scale)) scale)))
+
 (defn upstream-pricing
   "Look up our `model-id` in the upstream JSON via `mapping`.
    Falls through to the direct upstream key if no mapping entry
@@ -148,22 +191,24 @@
       (let [in  (:input_cost_per_token entry)
             out (:output_cost_per_token entry)]
         (when (and (number? in) (number? out))
-          {:input-per-1m  (* in  tokens-per-million)
-           :output-per-1m (* out tokens-per-million)})))))
+          {:input-per-1m  (per-1m in)
+           :output-per-1m (per-1m out)})))))
 
 (defn transform
   "Refresh each entry in `current` against `upstream` via `mapping`.
    Returns `{:refreshed <new-table> :unmatched [...] :changed
    [{:model :before :after}]}`. Unmatched models keep their existing
    prices — operator-curated entries don't get silently zeroed out
-   when upstream renames or drops them."
+   when upstream renames or drops them. A matched entry takes the
+   fresh `price-keys` and keeps every other key; only a price that
+   differs counts as a change."
   [current-table mapping upstream]
   (let [current (:pricing/by-model-id current-table)]
     (reduce
       (fn [acc [model-id current-price]]
         (if-let [fresh (upstream-pricing upstream mapping model-id)]
-          (cond-> (update acc :refreshed assoc model-id fresh)
-            (not= fresh current-price)
+          (cond-> (update acc :refreshed assoc model-id (merge current-price fresh))
+            (not= fresh (select-keys current-price price-keys))
             (update :changed conj {:model model-id
                                    :before current-price
                                    :after  fresh}))
@@ -176,7 +221,7 @@
 ;; ----------------------------------------------------------------- Report
 
 (defn- format-price [{:keys [input-per-1m output-per-1m]}]
-  (format "$%.2f in / $%.2f out per 1M" (double input-per-1m) (double output-per-1m)))
+  (format "$%s in / $%s out per 1M" (price-str input-per-1m) (price-str output-per-1m)))
 
 (defn print-summary
   "Human-readable change summary. Used as the GitHub Action's job
