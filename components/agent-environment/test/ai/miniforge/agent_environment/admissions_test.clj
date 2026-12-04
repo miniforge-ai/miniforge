@@ -44,6 +44,10 @@
   "A provider's answer when its client gave up on an exec that may have started."
   (anomaly/anomaly :timeout "exec deadline passed" {:call/may-still-run? true}))
 
+(def ^{:stratum 0} unseen-read
+  "A provider's answer when its client gave up on a read that may have started."
+  (anomaly/anomaly :timeout "read deadline passed" {:call/may-still-run? true}))
+
 (def ^{:stratum 0} unconfirmed-stop
   "A provider's answer to a stop it could not confirm."
   {:cancel/steps [(receipt/step :step/workload-stopped :outcome/uncertain)]})
@@ -70,6 +74,22 @@
         {:ledger/keys [entry revision]} (store/read-entry (:inner w) k)]
     (store/write-entry! (:inner w) k revision (dissoc entry :entry/admissions))))
 
+(defn- ^{:stratum 0} marked-under!
+  "Mark every call `lease`'s entry shows in flight as returned with its end
+   unseen, as each call timing out would."
+  [w lease]
+  (let [k (lease/lease-key lease)
+        {:ledger/keys [entry revision]} (store/read-entry (:inner w) k)
+        marked (update-vals (:entry/admissions entry) #(assoc % :admission/end-unseen? true))]
+    (store/write-entry! (:inner w) k revision (assoc entry :entry/admissions marked))))
+
+(defn- ^{:stratum 0} nth-call-answers
+  "A provider hook that answers its `n`th call with `answer` and lets the
+   provider answer every other."
+  [n answer]
+  (let [calls (atom 0)]
+    (fn [] (when (= n (swap! calls inc)) answer))))
+
 (defn- ^{:stratum 0} once-then
   "Clear the `op` hook, then run `f`; nil, so the provider still answers."
   [w op f]
@@ -91,6 +111,12 @@
   "Run `f` inside the provider's next `op` call, before it answers."
   [w op f]
   (swap! (:hooks w) assoc op (partial once-then w op f)))
+
+(defn- ^{:stratum 1} marking-on-next-read!
+  "As a stop that returned before the calls in flight timed out: they are
+   marked as their end unseen just before the cancel next reads the ledger."
+  [w lease]
+  (swap! (:faults w) assoc :before-read (partial marked-under! w lease)))
 
 (defn- ^{:stratum 1} stopped-ending-calls!
   "As a provider stop that ends every running call would, then leave `w`'s
@@ -210,3 +236,26 @@
       (swap! (:hooks w) dissoc :cancel!)
       (is (= :outcome/applied (:call/outcome (env/cancel! (:c w) (:a w) lease))))
       (is (= [] (in-flight w lease))))))
+
+(deftest ^{:stratum 2} test-a-persist-whose-read-may-still-run-stays-in-flight
+  (testing "given its only path's read marked → that failure, the persist still in flight"
+    (let [w (outage-world)
+          lease (acquired w)]
+      (swap! (:hooks w) assoc :read-file (constantly unseen-read))
+      (is (= unseen-read (env/persist-artifacts! (:c w) (:a w) lease [file-path])))
+      (is (= [:environment/persist-artifacts] (in-flight w lease)))))
+  (testing "given a marked read behind an ordinary failure → the first failure, the persist still in flight"
+    (let [w (outage-world)
+          lease (acquired w)]
+      (swap! (:hooks w) assoc :read-file (nth-call-answers 2 unseen-read))
+      (is (= :not-found (:anomaly/type (env/persist-artifacts! (:c w) (:a w) lease [missing-path file-path]))))
+      (is (= [:environment/persist-artifacts] (in-flight w lease))))))
+
+(deftest ^{:stratum 2} test-a-call-marked-only-after-the-stop-keeps-the-cancel-uncertain
+  (let [w (outage-world)
+        lease (acquired w)
+        cancelled (atom nil)]
+    (during! w :cancel! (partial marking-on-next-read! w lease))
+    (during! w :exec! (partial cancelled-into! w lease cancelled))
+    (env/exec! (:c w) (:a w) lease fx/probe-command)
+    (is (= :outcome/uncertain (:call/outcome @cancelled)))))

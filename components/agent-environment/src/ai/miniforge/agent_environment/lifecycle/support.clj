@@ -107,9 +107,16 @@
 
 (defn ^{:stratum 0} may-still-run?
   "True for a provider failure that says the call may have reached the
-   environment and still run there, its end unseen."
+   environment and still run there, its end unseen, and for a call result
+   carrying such a failure among its parts."
   [result]
-  (true? (get-in result [:anomaly/data :call/may-still-run?])))
+  (or (true? (get-in result [:anomaly/data :call/may-still-run?]))
+      (true? (:call/may-still-run? result))))
+
+(defn ^{:stratum 0} unseen-ids
+  "Ids of the admissions on `entry` already returned with their end unseen."
+  [entry]
+  (into #{} (comp (filter :admission/end-unseen?) (map :admission/id)) (vals (:entry/admissions entry))))
 
 (defn ^{:stratum 0} admission-end-unseen
   [id entry]
@@ -173,9 +180,10 @@
   (with-admissions entry (dissoc (:entry/admissions entry) id)))
 
 (defn ^{:stratum 1} unseen-ended
-  "`entry` without the admissions whose end was unseen: a confirmed stop ended them."
-  [entry]
-  (with-admissions entry (into {} (remove (comp :admission/end-unseen? val)) (:entry/admissions entry))))
+  "`entry` without the admissions `ids`, whose end was unseen before a
+   confirmed stop: the stop ended them."
+  [ids entry]
+  (with-admissions entry (apply dissoc (:entry/admissions entry) ids)))
 
 (defn ^{:stratum 1} reported-steps
   "The steps under `k` in a provider response. A response without any, such
@@ -255,11 +263,13 @@
 
 (defn ^{:stratum 2} drained!
   "`drained-step` for the calls `ids` once the provider's stop answered
-   with `reported` steps. A stop that applied ended every call whose end
-   was unseen, so those leave the entry first."
-  [c lease ids reported]
+   with `reported` steps. A stop that applied ended the calls `unseen`,
+   those already returned with their end unseen before it, so they leave
+   the entry first. A call marked only after the stop may have started
+   after it, and stays."
+  [c lease ids unseen reported]
   (when (= :outcome/applied (receipt/steps-outcome reported))
-    (controller/settle! c lease unseen-ended))
+    (controller/settle! c lease (partial unseen-ended unseen)))
   (drained-step c lease ids))
 
 (defn ^{:stratum 2} entry-check

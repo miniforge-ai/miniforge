@@ -50,14 +50,16 @@ this window in a comment.
    provider returned it bare (exec, copy) or as the call's value (persist).
    1. A failure the provider marks `:call/may-still-run? true`, such as its client timing out
       after the command may have started, keeps the admission, marked `:admission/end-unseen?`,
-      and returns the provider's failure: the remote work may still run.
+      and returns the provider's failure: the remote work may still run. A persist carries the
+      mark when any of its paths' reads does, even behind an earlier ordinary failure.
 3. `cancel!`: calls admitted before the cancel that a cancelled entry refuses must have ended once
    the provider stopped. That covers exec and copy; persist is still admitted after a cancel. A
    read after the stop checks, and the cancel adds the step `:step/admitted-calls-ended`. The step
    is applied when none of those calls is still admitted, and uncertain when one is or the entry
    cannot be read. A retried cancel stops and checks again. A stop whose steps all applied ends
-   every call whose end was unseen, so those leave the entry before the check; an unconfirmed stop
-   leaves them, and the cancel stays uncertain.
+   the calls already marked end-unseen when the cancel was recorded, so those leave the entry
+   before the check. A call marked only after that may have started after the stop and stays;
+   an unconfirmed stop leaves every one, and the cancel stays uncertain.
 4. A verified release removes every admission from the entry: the environment is gone, so no call
    runs in it.
 5. The provider protocol's `exec!`, `write-file!` and `read-file` docstrings define the
@@ -84,6 +86,16 @@ times out or is interrupted, only the local `kubectl` process is known to have s
 remote command may still run, yet its admission was cleared. Fixed: the provider contract now
 marks such a failure `:call/may-still-run?`, the controller keeps that admission until a
 confirmed stop or a verified release ends it, and the caller gets the provider's failure.
+
+A third review raised two more, both reproduced:
+
+1. A persist wraps its reads' failures in the call's value, and reports only the first, so a
+   marked read was missed, even behind an earlier ordinary failure. Fixed: the persist result
+   carries the mark when any path's failure does.
+2. A confirmed stop cleared every mark present after it, including one recorded by a call
+   admitted earlier that dispatched and timed out after the stop returned, so the cancel could
+   report `applied` while that command ran. Fixed: the cancel snapshots the marked calls when it
+   is recorded and clears only those.
 
 ## Design Notes
 
@@ -127,14 +139,16 @@ Cancel and release record none either; admissions are ordered against them.
       the exec returns, nothing is in flight and a retried cancel is applied.
    7. An exec the provider marks `:call/may-still-run?` returns that failure and stays in flight;
       a cancel whose stop the provider cannot confirm is uncertain and leaves it; a confirmed stop
-      is applied and ends it.
+      is applied and ends it. A persist whose only read is marked, and one whose marked read sits
+      behind an ordinary failure, stay in flight. A call marked only after the stop keeps the
+      cancel uncertain.
    8. A cancel whose provider stop ends the running exec is applied, and uncertain when the entry
       cannot be read after the stop.
    9. A cancel while a persist runs is applied, and the finished persist leaves no admission.
 2. `artifacts_test`: two tests that refused every ledger write now let the admission through, and
    its clear where needed, so they test what they did before.
-3. Mutation check: with each of the 20 new checks removed in turn, at least one test fails.
-4. The agent-environment suite passes: 146 tests with 565 assertions. clj-kondo and stratum-lint
+3. Mutation check: with each of the 22 new checks removed in turn, at least one test fails.
+4. The agent-environment suite passes: 148 tests with 570 assertions. clj-kondo and stratum-lint
    are clean.
 
 Fake-provider evidence only. Receipts stay `:profile/unqualified`.
