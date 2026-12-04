@@ -598,6 +598,45 @@
           (record-parsed-progress! progress-monitor parsed accumulated-content)
           (on-chunk (assoc parsed :content @accumulated-content)))))))
 
+(defn ^{:stratum 1} parse-jsonl-output
+  "Read the buffered output of a backend that writes JSONL events even
+   when not streaming (`:buffered-output :jsonl`, Codex's `exec --json`).
+   Each line goes through the backend's `stream-parser`, as on the
+   streaming path: the answer is the text of its content deltas, the
+   usage what the events report, and the tools its native tool items.
+   Read as plain text instead, the answer was the raw event stream and
+   the reported usage was lost."
+  [stream-parser output exit-code stderr]
+  (let [parsed (->> (str/split-lines (or output ""))
+                    (keep stream-parser)
+                    (remove anomaly/anomaly?))
+        text (->> parsed
+                  (remove #(or (:tool-use %) (:tool-result %) (:heartbeat %)))
+                  (keep :delta)
+                  (apply str)
+                  str/trim)
+        usage (reduce merge nil (keep :usage parsed))
+        cost (last (keep :cost-usd parsed))
+        tools (vec (keep :tool-name parsed))
+        response (cond
+                   (not (zero? exit-code))
+                   (error-response (if (str/blank? text) output text) exit-code stderr)
+
+                   (str/blank? text)
+                   (responses/llm-error :anomalies.agent/llm-error "empty_success_output"
+                                        (msg/t :cli-output.system/empty-success-output)
+                                        {:exit-code exit-code :stderr stderr :stdout output})
+
+                   :else
+                   (responses/llm-success text {:exit-code exit-code :usage usage}))]
+    (cond-> response
+      (and usage (not (:success response)))
+      (assoc :usage usage
+             :tokens (+ (get usage :input-tokens 0) (get usage :output-tokens 0)))
+      (number? cost) (assoc :cost-usd cost)
+      (seq tools) (assoc :tools-called tools)
+      (seq stderr) (assoc :stderr stderr))))
+
 (defn ^{:stratum 1} success-response
   ([output exit-code]
    (success-response output exit-code nil))

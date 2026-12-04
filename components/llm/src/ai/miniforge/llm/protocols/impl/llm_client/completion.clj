@@ -193,6 +193,9 @@
                        (:workdir request) (assoc :workdir (:workdir request))
                        env-fn             (assoc :env (env-fn request-with-model)))
             result   (run-cli-exec exec-fn full-cmd opts)
-            response (cli-output/parse-cli-output (:out result) (:exit result) (:err result))]
+            response (if (= :jsonl (:buffered-output backend-config))
+                       (cli-output/parse-jsonl-output (:stream-parser backend-config)
+                                                      (:out result) (:exit result) (:err result))
+                       (cli-output/parse-cli-output (:out result) (:exit result) (:err result)))]
         (log-response logger response)
         response))))
