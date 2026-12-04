@@ -67,6 +67,12 @@ Copilot's next review found two more, fixed here:
 2. A merge left most of the namespace-identity test outside its `deftest`, so those assertions ran
    at load time and were not counted. They are back inside it.
 
+Its review of that fix found one it had missed: the write script took the parent with
+`$(dirname "$1")`, which drops a trailing newline, so `/work/reports`, a newline, then
+`/result.txt` created `/work/reports` and the write failed. The parent is now cut with `${1%/*}`.
+In the pinned busybox image the old script made the wrong directory and exited 1; the new one wrote
+the exact path.
+
 ## Changes in Detail
 
 1. `provider`: `KubernetesProvider` implements `EnvironmentProvider`:
