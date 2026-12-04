@@ -16,14 +16,29 @@
   [pattern group output]
   (reduce + 0 (map #(parse-long (nth % group)) (re-seq pattern output))))
 
-(defn- ^{:stratum 0} synthesized-error-count
-  "The parsed error count, or one phantom error when every parsed count is
-   clean yet the runner exited non-zero (a brick that failed to compile
-   leaves no summary line). Counted failures are never topped up."
+(defn- ^{:stratum 0} uncounted-exit?
+  "True when every parsed count is clean yet the runner exited non-zero: the
+   run failed outside any test (a brick that failed to compile leaves no
+   summary line; a killed test process stops before printing one)."
   [fail-count error-count exit-code]
-  (if (and (zero? fail-count) (zero? error-count) (not (zero? exit-code)))
-    1
-    error-count))
+  (and (zero? fail-count) (zero? error-count) (not (zero? exit-code))))
+
+(defn- ^{:stratum 0} uncounted-exit-result
+  "`parsed` with one error that stands for the non-zero exit, so a failed run
+   never reports 0 errors. `:uncounted-error?` marks that no test reported
+   it, and the exit code travels for the summary. Counted failures are never
+   topped up."
+  [parsed exit-code]
+  (assoc parsed :error-count 1 :uncounted-error? true :exit-code exit-code))
+
+(defn- ^{:stratum 0} exit-message
+  "Why a run that named no failing test failed: its exit code, and the
+   signal when the code is `config/signal-exit-base` plus a signal number."
+  [exit-code]
+  (let [signal (- exit-code config/signal-exit-base)]
+    (if (<= 1 signal config/max-signal)
+      (messages/t :verify/killed-by-signal {:exit-code exit-code :signal signal})
+      (messages/t :verify/exited-without-failure {:exit-code exit-code}))))
 
 (defn- ^{:stratum 0} failing-test-list
   "Comma-separated failing test names, at most `config/max-named-failures`, with
@@ -56,10 +71,6 @@
          (take config/max-failure-blocks)
          (mapv #(block/failure-block (subvec lines %))))))
 
-(defn- ^{:stratum 0} parse-no-tests [output exit-code]
-  (assoc (result/summary (zero? exit-code) 0 0 0 (if (zero? exit-code) 0 1) output)
-         :no-tests? true))
-
 (defn- ^{:stratum 0} parse-cargo
   "Sum every test binary's `test result:` summary; `cargo test --workspace`
    prints one per binary, and the first is often a library with no unit tests."
@@ -78,15 +89,19 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} parse-no-tests [output exit-code]
+  (cond-> (assoc (result/summary (zero? exit-code) 0 0 0 0 output) :no-tests? true)
+    (not (zero? exit-code)) (uncounted-exit-result exit-code)))
+
 (defn- ^{:stratum 1} parse-clojure [output exit-code]
   (let [failures (sum-groups config/namespace-summary-pattern 1 output)
         errors (sum-groups config/namespace-summary-pattern 2 output)
         passed? (and (zero? failures) (zero? errors) (zero? exit-code))
         blocks (if passed? [] (failure-blocks output))
         tests (sum-groups config/ran-tests-pattern 1 output)
-        assertions (sum-groups config/ran-tests-pattern 2 output)
-        checked-errors (synthesized-error-count failures errors exit-code)]
-    (assoc (result/summary passed? tests assertions failures checked-errors output) :failures blocks)))
+        assertions (sum-groups config/ran-tests-pattern 2 output)]
+    (cond-> (assoc (result/summary passed? tests assertions failures errors output) :failures blocks)
+      (uncounted-exit? failures errors exit-code) (uncounted-exit-result exit-code))))
 
 (defn- ^{:stratum 1} parse-error-message [results]
   (let [preview (not-empty (bounded-output-preview (:output results)))]
@@ -112,6 +127,7 @@
   (cond
     (some results [:timed-out? :output-limit? :output-unsettled?]) (str (:output results))
     (:parse-error? results) (parse-error-message results)
+    (and (:uncounted-error? results) (:exit-code results)) (exit-message (:exit-code results))
     :else (failure-count-message results failures errors)))
 
 (comment ::test-output-language)

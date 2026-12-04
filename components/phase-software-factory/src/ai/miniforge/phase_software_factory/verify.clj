@@ -468,8 +468,10 @@
         pass-count (get test-results :test-count 0)
         raw-fails  (get test-results :fail-count 0)
         raw-errors (get test-results :error-count 0)
+        ;; An uncounted error is the failed run, not a test: :tests-pass shows the summary.
+        fail-count (if (:uncounted-error? test-results) 0 (+ raw-fails raw-errors))
         metrics    (cond-> (phase/test-metrics pass-count
-                                                (+ raw-fails raw-errors)
+                                                fail-count
                                                 (get test-results :output ""))
                      (:parse-error? test-results)
                      (assoc :parse-error? true)

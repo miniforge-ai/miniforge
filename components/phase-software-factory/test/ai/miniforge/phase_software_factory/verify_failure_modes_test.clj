@@ -114,6 +114,25 @@
        "Ran 7 tests containing 16 assertions.\n1 failures, 0 errors.\n\n"
        "\u001b[31mTest results: 15 passes, 1 failures, 0 errors.\u001b[0m\n"))
 
+(def ^{:stratum 0} ^:private clean-counts
+  "Per-namespace counts with nothing failing: all a run prints when it is
+   killed after its last finished namespace."
+  "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors.\n")
+
+(def ^{:stratum 0} ^:private sigkill
+  "SIGKILL's signal number, the one the kernel's out-of-memory killer sends."
+  9)
+
+(def ^{:stratum 0} ^:private oom-killed-exit
+  "The exit code of a run SIGKILL stopped: `output-config/signal-exit-base`
+   plus `sigkill`."
+  137)
+
+(def ^{:stratum 0} ^:private highest-exit-code
+  "The highest exit code. Less the signal base it is 127, past the last
+   signal number, so it names no signal."
+  255)
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} parse-test-output-sums-every-cargo-summary-test
@@ -342,6 +361,30 @@
   (testing "a clean run has no failure blocks"
     (is (= [] (:failures (verify/parse-test-output "Ran 3 tests containing 4 assertions.\n0 failures, 0 errors.\n" 0))))))
 
+(defn- ^{:stratum 1} entered-result
+  "verify's :enter phase result when run-tests! returns `test-results`."
+  [test-results]
+  (let [enter (:enter (phase/get-phase-interceptor {:phase :verify}))
+        ctx   (assoc (create-base-context) :phase-config {:phase :verify})]
+    (with-redefs-fn {run-tests-var (fn [_ & _opts] test-results)}
+      #(get-in (enter ctx) [:phase :result]))))
+
+(deftest ^{:stratum 1} parse-test-output-marks-an-uncounted-exit-test
+  ;; Dogfood 2026-12-04: the OOM killer stopped a 7 GB test JVM after seven
+  ;; clean projects. The run exited 137 with every count clean, and verify
+  ;; reported "0 failure(s), 1 error(s)", naming nothing.
+  (testing "given clean counts and a non-zero exit → one error no test reported"
+    (let [r (verify/parse-test-output clean-counts oom-killed-exit)]
+      (is (= 1 (:error-count r)) "a failed run still never reports 0 errors")
+      (is (true? (:uncounted-error? r)))
+      (is (= oom-killed-exit (:exit-code r)))))
+  (testing "given a failed run with nothing to test → uncounted"
+    (is (true? (:uncounted-error? (verify/parse-test-output "nothing to test" 1)))))
+  (testing "given output that cannot be parsed → uncounted"
+    (is (true? (:uncounted-error? (verify/parse-test-output "Syntax error compiling" 1)))))
+  (testing "given counted failures → not uncounted"
+    (is (not (:uncounted-error? (verify/parse-test-output multi-namespace-run 1))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;------------------------------------------------------------------------------ Enter Tests
@@ -379,6 +422,23 @@
 
           (is (pos? (get-in result [:phase :result :metrics :fail-count]))
               "Fail count captured in metrics when tests fail"))))))
+
+(deftest ^{:stratum 2} verify-reports-the-exit-of-an-uncounted-run-test
+  (testing "given clean counts and a signal's exit → the summary names the signal"
+    (let [result (entered-result (verify/parse-test-output clean-counts oom-killed-exit))]
+      (is (= (messages/t :verify/killed-by-signal {:exit-code oom-killed-exit :signal sigkill})
+             (:summary result)))))
+  (testing "given another non-zero exit → the summary names the exit code"
+    (doseq [exit [1 highest-exit-code]]
+      (is (= (messages/t :verify/exited-without-failure {:exit-code exit})
+             (:summary (entered-result (verify/parse-test-output clean-counts exit)))))))
+  (testing "given an uncounted run → no failing test is counted"
+    (let [result (entered-result (verify/parse-test-output clean-counts oom-killed-exit))]
+      (is (= :error (:status result)))
+      (is (= 0 (get-in result [:metrics :fail-count])))))
+  (testing "given a counted failure → it still counts"
+    (let [result (entered-result (verify/parse-test-output multi-namespace-run 1))]
+      (is (= 1 (get-in result [:metrics :fail-count]))))))
 
 (use-fixtures :each
   (fn [f]
