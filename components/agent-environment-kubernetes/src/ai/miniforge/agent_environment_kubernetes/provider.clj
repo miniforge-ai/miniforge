@@ -128,11 +128,12 @@
   "Signal every process in the container but the keep-alive (PID 1), this
    shell and its own children, wait a second, then exit
    `still-running-exit` if any is left. Zombies hold no work. Each status is
-   read past the last `)`, so a process name holding spaces or parentheses
-   cannot pose as another state or parent. A process gone before it is read
-   is spared; one whose status cannot be parsed is not. Exact only while
-   the keep-alive starts no children, which the shipped one does not."
-  (str "spared() { [ \"$1\" = 1 ] || [ \"$1\" = $$ ] || { read -r s 2>/dev/null < /proc/$1/stat || return 0; "
+   read whole, then past its last `)`, so a process name holding spaces,
+   parentheses or newlines cannot pose as another state or parent. A
+   process gone before it is read is spared; one whose status cannot be
+   parsed is not. Exact only while the keep-alive starts no children, which
+   the shipped one does not."
+  (str "spared() { [ \"$1\" = 1 ] || [ \"$1\" = $$ ] || { s=$(cat /proc/$1/stat 2>/dev/null) || return 0; "
        "set -- ${s##*) }; [ \"$1\" = Z ] || [ \"$2\" = $$ ]; }; }; "
        "for p in /proc/[0-9]*; do spared \"${p#/proc/}\" || kill -TERM \"${p#/proc/}\" 2>/dev/null; done; "
        "sleep 1; for p in /proc/[0-9]*; do spared \"${p#/proc/}\" || exit " still-running-exit "; done"))
