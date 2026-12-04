@@ -49,7 +49,8 @@
    :metrics (cond-> {:tokens (:total-tokens metrics-agg 0)
                      :cost-usd (:total-cost metrics-agg 0.0)
                      :duration-ms (:total-duration metrics-agg 0)}
-              (:cost-unavailable? metrics-agg) (assoc :cost-unavailable? true))})
+              (:cost-unavailable? metrics-agg) (assoc :cost-unavailable? true)
+              (:tokens-unavailable? metrics-agg) (assoc :tokens-unavailable? true))})
 
 (defn ^{:stratum 0} dag-execution-error [completed failed error]
   {:success? false

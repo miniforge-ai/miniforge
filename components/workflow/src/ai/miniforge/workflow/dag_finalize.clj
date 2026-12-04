@@ -95,6 +95,8 @@
              :total-duration total-duration}
       ;; A task whose cost is unknown leaves :total-cost incomplete.
       (some #(true? (:cost-unavailable? %)) metrics) (assoc :cost-unavailable? true)
+      ;; A task whose usage is partly unknown leaves :total-tokens a lower bound.
+      (some #(true? (:tokens-unavailable? %)) metrics) (assoc :tokens-unavailable? true)
       (seq pr-infos) (assoc :pr-infos pr-infos)
       (seq worktree-paths) (assoc :worktree-paths worktree-paths))))
 
