@@ -34,10 +34,10 @@
   "Read the bounded review-thread set; a larger response is held for review."
   "query($owner:String!,$repo:String!,$number:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$number){reviewThreads(first:100){nodes{isResolved}pageInfo{hasNextPage}}}}}")
 
-(defn ^{:stratum 0} current-copilot-review? [pr]
-  (some #(and (= "copilot-pull-request-reviewer" (get-in % [:author :login]))
+(defn ^{:stratum 0} current-copilot-review [pr]
+  (last (filter #(and (= "copilot-pull-request-reviewer" (get-in % [:author :login]))
               (= (:headRefOid pr) (get-in % [:commit :oid]))
-              (= "COMMENTED" (:state %))) (:reviews pr)))
+              (= "COMMENTED" (:state %))) (:reviews pr))))
 
 (defn ^{:stratum 0} green? [required pr]
   (let [passed (filter #(= "SUCCESS" (:conclusion %)) (:statusCheckRollup pr))
@@ -60,6 +60,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} current-copilot-review? [pr]
+  (some? (current-copilot-review pr)))
+
+(defn ^{:stratum 1} current-copilot-approval? [config pr]
+  (let [body (:body (current-copilot-review pr))
+        heading (first (filter #(str/starts-with? % "### ") (str/split-lines (or body ""))))]
+    (and (string? (:copilot-approval-marker config)) (= (:copilot-approval-marker config) heading))))
+
 (defn ^{:stratum 1} read-pr [directory config record]
   (let [pr (json/parse-string (state/execute! directory "gh" "pr" "view" (str (:pr_number record))
                                              "--repo" (:target-repo config) "--json" pr-fields) true)
@@ -74,7 +82,9 @@
                              "-F" (str "number=" number))]
     (get-in (json/parse-string body true) [:data :repository :pullRequest :reviewThreads])))
 
-(defn ^{:stratum 1} merge-ready? [config record pr review-threads]
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} merge-ready? [config record pr review-threads]
   (and (attempt/matching-pr? record pr)
        (= "OPEN" (:state pr))
        (= (:head_commit record) (:headRefOid pr))
@@ -82,10 +92,8 @@
        (true? (:experiment_passed record))
        (not= "CHANGES_REQUESTED" (:reviewDecision pr))
        (green? (:required-checks config) pr)
-       (current-copilot-review? pr)
+       (current-copilot-approval? config pr)
        (no-open-threads? review-threads)))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} find-pr [directory config branch]
   (when-let [pr (first (json/parse-string (state/execute! directory "gh" "pr" "list" "--repo" (:target-repo config)

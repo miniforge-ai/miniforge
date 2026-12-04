@@ -112,6 +112,8 @@
       (not (attempt/matching-pr? record pr)) (terminal! root source config ledger record pr "head_or_ownership_changed")
       (failed-check? pr) (terminal! root source config ledger record pr "ci_failed")
       (and threads (not (github/no-open-threads? threads))) (terminal! root source config ledger record pr "external_review_findings")
+      (and (github/current-copilot-review? pr) (not (github/current-copilot-approval? config pr)))
+      (terminal! root source config ledger record pr "external_review_not_approved")
       (expired? config record) (terminal! root source config ledger record pr "validation_timed_out")
       (review-due? config record pr) (request-review! root source config ledger record)
       (github/merge-ready? config record pr threads) (merge-and-observe! root source config ledger record)

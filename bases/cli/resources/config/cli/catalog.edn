@@ -6,6 +6,7 @@
          :decisions "site/products/miniforge/decisions.json"
          :ledger "products/miniforge/implementations.json"}
  :required-checks #{"Build" "Lint" "PR Size" "Structure" "Test" "Test (Windows, bb-platform unit tests)"}
+ :copilot-approval-marker "### 🟢 Approval recommended"
  :max-new-attempts-per-day 1
  :max-pr-age-hours 72
  :max-review-requests 3

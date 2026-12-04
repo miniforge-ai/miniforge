@@ -68,7 +68,8 @@
   (let [config (state/configuration)
         checks (mapv #(hash-map :name % :conclusion "SUCCESS") (:required-checks config))
         record (f/record :factory_review_passed true :experiment_passed true)
-        review {:author {:login "copilot-pull-request-reviewer"} :commit {:oid f/target-sha} :state "COMMENTED"}
+        review {:author {:login "copilot-pull-request-reviewer"} :commit {:oid f/target-sha} :state "COMMENTED"
+                :body (:copilot-approval-marker config)}
         pr (f/pull-request :state "OPEN" :statusCheckRollup checks :reviews [review])
         threads {:nodes [] :pageInfo {:hasNextPage false}}]
     (is (github/merge-ready? config record pr threads))
@@ -76,6 +77,9 @@
     (is (not (github/merge-ready? config record pr {:nodes [] :pageInfo {:hasNextPage true}})))
     (is (not (github/merge-ready? config (dissoc record :experiment_passed) pr threads)))
     (is (not (github/merge-ready? config record (assoc pr :reviews []) threads)))
+    (let [finding (assoc review :body "### 🔵 Needs a closer look\n\n**No open issues**\nA previously missed issue remains.")]
+      (is (not (github/merge-ready? config record (assoc pr :reviews [finding]) threads)))
+      (is (not (github/merge-ready? config record (assoc pr :reviews [review finding]) threads))))
     (is (not (github/merge-ready? config record (assoc pr :headRefOid f/source-sha) threads)))))
 
 (deftest ^{:stratum 0} test-workflow-source-is-pinned-to-the-claimed-baseline

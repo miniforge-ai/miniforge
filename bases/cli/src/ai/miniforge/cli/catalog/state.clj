@@ -39,6 +39,7 @@
    [:policy [:map [:efforts [:set :string]] [:modes [:set :string]]]]
    [:template :map]
    [:required-checks [:set :string]]
+   [:copilot-approval-marker [:string {:min 1}]]
    [:max-new-attempts-per-day pos-int?]
    [:max-pr-age-hours pos-int?]
    [:max-review-requests pos-int?] [:review-retry-hours pos-int?]
