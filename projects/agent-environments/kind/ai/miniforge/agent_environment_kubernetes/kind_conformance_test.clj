@@ -100,6 +100,13 @@
        "cp /tmp/named.sh \"$n\" && ('/tmp/w) Z x' /tmp/named.pid &) && (\"$n\" /tmp/newline.pid &) && "
        "until [ -s /tmp/named.pid ] && [ -s /tmp/newline.pid ]; do sleep 0.1; done"))
 
+(def ^{:stratum 0} other-image
+  "A pinned image other than the default: settings naming it give another
+   profile. No pod is made from it."
+  "docker.io/library/busybox@sha256:0000000000000000000000000000000000000000000000000000000000000000")
+
+(def ^{:stratum 0} ran-file "/work/ran")
+
 (def ^{:stratum 0} link-target-text "real")
 
 (def ^{:stratum 0} decoy-text "decoy")
@@ -140,6 +147,12 @@
   (-> (kubernetes/default-settings)
       (assoc :kubernetes/context ctx)
       (assoc :kubernetes/kubeconfig config-file)))
+
+(defn- ^{:stratum 0} on-another-cluster
+  "`target` with its UID naming a cluster that does not exist, its
+   namespace UID kept."
+  [target]
+  (update target :target/uid #(str (random-uuid) (subs % (str/index-of % "/")))))
 
 (defn- ^{:stratum 0} forced-target
   "A target outside the lifecycle, for a provision forced past preflight."
@@ -329,3 +342,32 @@
         (testing "given a plainly named link to a target whose name ends in a newline → the read returns that target"
           (is (= link-target-text (protocol/read-file provider leased "/work/nl-link"))))
         (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
+
+(deftest ^{:stratum 2} test-a-handle-is-refused-off-its-cluster-and-profile
+  (when (local-kind? context kubeconfig)
+    (let [provider (kubernetes/create-provider (settings context kubeconfig))
+          restyled (kubernetes/create-provider (assoc (settings context kubeconfig) :kubernetes/image other-image))
+          target (forced-target)
+          uid (:provision/uid (protocol/provision! provider target (shared-request)))
+          leased (assoc target :target/uid uid)
+          elsewhere (on-another-cluster leased)
+          touch {:exec/argv ["touch" ran-file] :exec/timeout-ms probe-timeout-ms}
+          ran? #(:exec/exit (protocol/exec! provider leased {:exec/argv ["test" "-e" ran-file] :exec/timeout-ms probe-timeout-ms}))]
+      (try
+        (await-observed provider leased)
+        (testing "given a handle naming another cluster → exec, file calls and observe refused, and nothing ran"
+          (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype (protocol/exec! provider elsewhere touch))))
+          (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype (protocol/write-file! provider elsewhere ran-file "x"))))
+          (is (= :anomalies.agent-environment-kubernetes/cluster-mismatch (anomaly/subtype (protocol/observe provider elsewhere))))
+          (is (= 1 (ran?)) "the file the refused calls would make is absent"))
+        (testing "given a release under that handle → failed, and the environment stays"
+          (is (= [:outcome/failed] (cleanup-outcomes provider elsewhere)))
+          (is (= uid (:observed/uid (protocol/observe provider leased)))))
+        (testing "given settings with another image → exec and file calls refused, not ready, and nothing ran"
+          (is (= :anomalies.agent-environment-kubernetes/profile-changed (anomaly/subtype (protocol/exec! restyled leased touch))))
+          (is (= :anomalies.agent-environment-kubernetes/profile-changed (anomaly/subtype (protocol/read-file restyled leased ran-file))))
+          (is (false? (:observed/ready? (protocol/observe restyled leased))))
+          (is (= 1 (ran?)) "the file the refused calls would make is absent"))
+        (testing "given those settings → a cancel still stops the work"
+          (is (= [:outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! restyled leased))))))
+        (finally (is (= [:outcome/applied] (cleanup-outcomes restyled leased)) "the environment is removed under other settings"))))))
