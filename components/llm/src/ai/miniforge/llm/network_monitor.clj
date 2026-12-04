@@ -154,11 +154,15 @@
                               `network-health/probe-network`. Must
                               accept `(fn [probe-url])` and return a
                               status as `next-failure-count` reads it
-                              (`:healthy`/true, `:proxy-auth-required`,
-                              or anything else for a failure).
+                              (`:healthy`/true, a status that pauses
+                              detection such as `:proxy-auth-required`
+                              or `:probe-untrusted`, or anything else
+                              for a failure).
    - `:logger`              — where a pause in outage detection (a
-                              proxy answering 407) is reported; defaults
-                              to `default-logger`.
+                              proxy answering 407, or a probe whose TLS
+                              trust store refuses the endpoint's
+                              certificate) is reported; defaults to
+                              `default-logger`.
 
    ## Returns
 

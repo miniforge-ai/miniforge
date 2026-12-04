@@ -103,6 +103,13 @@
   :network-monitor.system/proxy-auth-cleared
   "The network probe for {probe-url} no longer gets a 407 from the proxy (probe status: {status}); network-drop detection resumed"
 
+  ;; Network-drop monitor: the probe's TLS trust store refuses the endpoint's certificate.
+  :network-monitor.system/probe-untrusted
+  "The network probe's TLS trust store does not trust the certificate presented for {probe-url}, so the probe cannot tell whether the provider is reachable (a TLS-inspecting proxy whose CA this runtime has not loaded? Babashka ignores JAVA_TOOL_OPTIONS: run bb with the same -Djavax.net.ssl.trustStore flags); network-drop detection is paused until the probe's TLS handshake succeeds"
+
+  :network-monitor.system/probe-untrusted-cleared
+  "The network probe for {probe-url} no longer fails TLS certificate verification (probe status: {status}); network-drop detection resumed"
+
   ;; Model selector (model_selector.clj select-model).
   :model-selection/fallback
   "No model met the constraints for task type {task-type}; using fallback {model}"

@@ -35,6 +35,13 @@
                :data {:proxy proxy
                       :probe-url probe-url}})))
 
+(defn- ^{:stratum 0} log-probe-untrusted!
+  [logger probe-url]
+  (log/warn logger :system :llm/network-probe-untrusted
+            {:message (msg/t :network-monitor.system/probe-untrusted
+                             {:probe-url probe-url})
+             :data {:probe-url probe-url}}))
+
 (defn- ^{:stratum 0} log-pause-ended!
   "The entry names the status that ended the pause and does not claim the
    probe got through: it may be :unreachable, in the same probe that
@@ -54,7 +61,12 @@
   {:proxy-auth-required
    {:log-started! log-proxy-auth-required!
     :ended-event :llm/network-probe-proxy-auth-cleared
-    :ended-message :network-monitor.system/proxy-auth-cleared}})
+    :ended-message :network-monitor.system/proxy-auth-cleared}
+
+   :probe-untrusted
+   {:log-started! log-probe-untrusted!
+    :ended-event :llm/network-probe-untrusted-cleared
+    :ended-message :network-monitor.system/probe-untrusted-cleared}})
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -78,8 +90,8 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (pause-status :proxy-auth-required)
-  ;; => :proxy-auth-required
+  (pause-status :probe-untrusted)
+  ;; => :probe-untrusted
   (pause-status :unreachable)
   ;; => nil
   :leave-this-here)

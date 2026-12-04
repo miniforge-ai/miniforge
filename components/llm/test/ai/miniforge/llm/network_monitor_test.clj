@@ -20,8 +20,10 @@
    failure scheduler that turns the probe primitive into a single-fire
    network-drop signal."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [ai.miniforge.llm.network-monitor :as nm]))
+   [ai.miniforge.llm.network-monitor :as nm]
+   [ai.miniforge.logging.interface :as log]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -56,6 +58,32 @@
 
 (def ^{:stratum 0} ^:private fast-failure-threshold 3)
 
+(def ^{:stratum 0} ^:private probe-wait-ms
+  "How long a test waits for a scripted run of probes: half a second, fifty
+   times `fast-probe-interval-ms`, so a loaded CI machine does not flake."
+  500)
+
+(def ^{:stratum 0} ^:private quiet-probe-count
+  "Untrusted probes answered by a monitor that must not fire: three times
+   `fast-failure-threshold`, enough to fire the drop three times over were
+   they failures."
+  9)
+
+(def ^{:stratum 0} ^:private test-probe-url
+  "Endpoint the trust-pause tests probe."
+  "https://test.example.com/")
+
+(defn- ^{:stratum 0} probed
+  "Wrap `probe-fn` so `settled` is delivered :probed when the monitor asks
+   for probe `n`+1, which it does only after acting on the first `n`
+   answers: a test waits for that instead of sleeping."
+  [probe-fn n settled]
+  (let [calls (atom 0)]
+    (fn [probe-url]
+      (when (< n (swap! calls inc))
+        (deliver settled :probed))
+      (probe-fn probe-url))))
+
 (defn- ^{:stratum 0} wait-for-fire-or-timeout
   "Block up to `timeout-ms` for the on-drop callback to fire (the
    `latch` promise to be delivered). Returns the delivered value, or
@@ -89,6 +117,26 @@
           "integration's on-drop wins; caller's on-drop is discarded"))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} scripted-run
+  "Run a monitor through `statuses` (the last one repeats) until it fires
+   or has acted on `probe-count` answers, then stop it. Returns its drop
+   diagnostic (nil when it did not fire) and its log entries in order."
+  [statuses probe-count]
+  (let [[logger entries] (log/collecting-logger)
+        settled (promise)
+        stop! (nm/start-network-monitor!
+                {:probe-url         test-probe-url
+                 :backend-key       :claude
+                 :probe-interval-ms fast-probe-interval-ms
+                 :failure-threshold fast-failure-threshold
+                 :probe-fn          (probed (scripted-probe statuses) probe-count settled)
+                 :on-drop           (partial deliver settled)
+                 :logger            logger})
+        outcome (deref settled probe-wait-ms ::timeout)]
+    (stop!)
+    {:drop (when (map? outcome) outcome)
+     :entries @entries}))
 
 ;------------------------------------------------------------------------------ Healthy path
 (deftest ^{:stratum 1} steady-healthy-stream-never-fires-test
@@ -361,3 +409,45 @@
         (is (= 1 (count (:calls @record))))
         (finally
           (stop!))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+;------------------------------------------------------------------------------ TLS trust pause
+(deftest ^{:stratum 2} untrusted-probes-pause-detection-test
+  (testing "a probe whose trust store refuses the certificate never fires the drop"
+    (let [{:keys [drop entries]} (scripted-run [:probe-untrusted] quiet-probe-count)
+          entry (first entries)]
+      (is (nil? drop))
+      (is (= [:llm/network-probe-untrusted] (mapv :log/event entries))
+          "the pause is logged once, not once per probe")
+      (is (= :warn (:log/level entry)))
+      (is (= test-probe-url (get-in entry [:data :probe-url])))
+      (is (str/includes? (:log/message entry) test-probe-url)))))
+
+(deftest ^{:stratum 2} untrusted-probes-do-not-clear-failures-test
+  (testing "three failures with untrusted answers between them fire the drop"
+    (let [script [:unreachable :probe-untrusted :unreachable :probe-untrusted :unreachable]
+          {:keys [drop]} (scripted-run script (count script))]
+      (is (= fast-failure-threshold (:consecutive-failures drop)))))
+
+  (testing "three failures after a run of untrusted answers fire the drop"
+    (let [script [:probe-untrusted :probe-untrusted :unreachable :unreachable :unreachable]
+          {:keys [drop entries]} (scripted-run script (count script))]
+      (is (= fast-failure-threshold (:consecutive-failures drop)))
+      (is (= :unreachable (get-in (last entries) [:data :status]))
+          "the end of the pause names the status that ended it"))))
+
+(deftest ^{:stratum 2} untrusted-pause-end-is-logged-once-test
+  (testing "a healthy probe ends the pause, logged once"
+    (let [script [:probe-untrusted :probe-untrusted :healthy :healthy]
+          {:keys [entries]} (scripted-run script (count script))]
+      (is (= [:llm/network-probe-untrusted :llm/network-probe-untrusted-cleared]
+             (mapv :log/event entries)))))
+
+  (testing "a 407 pause giving way to a trust pause logs its end first"
+    (let [script [:proxy-auth-required :probe-untrusted]
+          {:keys [entries]} (scripted-run script (count script))]
+      (is (= [:llm/network-probe-proxy-auth-required
+              :llm/network-probe-proxy-auth-cleared
+              :llm/network-probe-untrusted]
+             (mapv :log/event entries))))))
