@@ -74,14 +74,19 @@
 (defn ^{:stratum 0} memory-persister [lease path _text]
   {:artifact/path path :artifact/location (str (:lease/environment-uid lease) ":" path)})
 
-(defn ^{:stratum 0} provision-grant [w acting]
+(defn ^{:stratum 0} provision-grant
+  "Issue a provision grant to `acting` for `w`'s run and record it in `w`'s
+   grant authority, which the controller reads at each call."
+  [w acting]
   (let [scope {:environment/tenant-id (:acting/tenant-id acting)
-               :environment/run-id (:run-id w)}]
-    (grant/issue {:principal (str (:acting/principal-id acting))
-                  :effect-class :effect/provision
-                  :scope scope
-                  :expires-at (:expires-at w)}
-                 (:now w))))
+               :environment/run-id (:run-id w)}
+        issued (grant/issue {:principal (str (:acting/principal-id acting))
+                             :effect-class :effect/provision
+                             :scope scope
+                             :expires-at (:expires-at w)}
+                            (:now w))]
+    (swap! (:grants w) assoc (:grant/id issued) issued)
+    issued))
 
 (defn ^{:stratum 0} outcomes
   "Receipt outcomes for `operations`, in emission order."
@@ -107,17 +112,20 @@
   {:exec/argv ["true"] :exec/timeout-ms exec-timeout-ms})
 
 (defn ^{:stratum 1} world
-  "A fresh controller over `provider`, two tenants, and a receipt log. The
+  "A fresh controller over `provider`, two tenants, a receipt log, and a
+   grant authority holding every grant `provision-grant` issues. The
    controller keeps leases in `ledger-store`, or an empty memory ledger."
   [provider isolation & [ledger-store]]
   (let [now (Instant/now)
         receipts (atom [])
+        grants (atom {})
         store (or ledger-store (memory-ledger/create))
         c (controller/create {:provider provider
                               :clock #(Instant/now)
                               :emit! #(swap! receipts conj %)
                               :persist! memory-persister
-                              :ledger store})
+                              :ledger store
+                              :current-grant #(get @grants %)})
         a (acting-for "conformance-tenant-a" now)
         b (acting-for "conformance-tenant-b" now)
         expires-at (.plusSeconds now grant-ttl-seconds)]
@@ -126,6 +134,7 @@
      :now now
      :expires-at expires-at
      :receipts receipts
+     :grants grants
      :isolation isolation
      :run-id (random-uuid)
      :a a

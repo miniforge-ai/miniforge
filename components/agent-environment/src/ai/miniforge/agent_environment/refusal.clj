@@ -27,6 +27,7 @@
 (def ^{:stratum 0} reasons-by-type
   "Anomaly type of each refusal or failure reason; unlisted reasons are faults."
   {:unauthorized #{:anomalies.agent-environment/forged-tenant :anomalies.agent-environment/forged-principal
+                   :anomalies.agent-environment/foreign-principal
                    :anomalies.agent-environment/grant-absent :anomalies.agent-environment/grant-inactive
                    :anomalies.agent-environment/grant-scope-mismatch :anomalies.agent-environment/grant-exceeded
                    :anomalies.agent-environment/grant-wrong-effect :anomalies.agent-environment/grant-wrong-principal
@@ -41,7 +42,7 @@
                :anomalies.agent-environment/unknown-lease :anomalies.agent-environment/stale-lease
                :anomalies.agent-environment/uid-mismatch :anomalies.agent-environment/operation-not-admitted
                :anomalies.agent-environment/ledger-conflict :anomalies.agent-environment/claim-lost}
-   :unavailable #{:anomalies.agent-environment/ledger-unavailable}})
+   :unavailable #{:anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable}})
 
 (def ^{:stratum 0} refusal-types
   "Anomaly types a provider result is receipted as refused, not failed."

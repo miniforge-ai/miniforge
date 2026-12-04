@@ -92,6 +92,18 @@
     {:call/value recorded :call/steps steps :call/reason (anomaly/subtype recorded)}
     {:call/value value :call/steps steps}))
 
+(defn ^{:stratum 0} live-grant
+  "The grant `entry`'s acquire was authorized by, read now through the
+   controller's `:current-grant`: nil when the entry records none or the
+   authority holds none, or a `grant-unavailable` anomaly when the
+   authority cannot be read."
+  [c entry]
+  (let [grant-id (:entry/grant-id entry)
+        current (when grant-id ((:controller/current-grant c) grant-id))]
+    (if (anomaly/anomaly? current)
+      (refusal/reason-anomaly :anomalies.agent-environment/grant-unavailable {:grant/id grant-id :grant/lookup current})
+      current)))
+
 (defn ^{:stratum 0} subject-of
   [acting request environment]
   (if environment
@@ -111,6 +123,20 @@
   [c request]
   (let [declared (admission/capability-failures (protocol/capabilities (provider c)) request)]
     (if (seq declared) declared (protocol/probe (provider c) request))))
+
+(defn ^{:stratum 1} authority-refusal
+  "Nil when `operation` runs under no live grant, or when the grant that
+   authorized `entry` still authorizes `acting` for its request now; else
+   the refusal reason, or the anomaly when the authority cannot be read.
+   Checked at each call, so a revoked grant refuses even a call queued
+   before the revocation."
+  [c operation acting entry]
+  (let [effect (get admission/operation-effects operation)
+        grant (when effect (live-grant c entry))]
+    (cond
+      (nil? effect) nil
+      (anomaly/anomaly? grant) grant
+      :else (admission/grant-refusal effect grant acting (:entry/request entry) (now c)))))
 
 (defn ^{:stratum 1} persist-one
   [c lease target path]

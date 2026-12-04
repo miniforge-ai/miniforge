@@ -43,15 +43,25 @@
     env))
 
 (defn- ^{:stratum 0} leased
+  "Run `call` on the leased environment only after every check, each read
+   from the ledger, never from what the caller holds: the acting tenant,
+   the lease and the entry's state, the principal that acquired it, and
+   for exec, copy and export the grant that authorized it, as it stands
+   now. A refusal reaches no provider."
   [c operation acting lease call]
   (let [subject (receipt/lease-subject acting lease)
         forged (admission/tenant-refusal acting (:lease/tenant-id lease))
         entry (when-not forged (controller/entry c (lease/lease-key lease)))
-        refusal (when-not (anomaly/anomaly? entry) (lease/lease-refusal entry operation lease (support/now c)))]
+        readable? (not (or forged (anomaly/anomaly? entry)))
+        refusal (when readable? (or (lease/lease-refusal entry operation lease (support/now c))
+                                    (admission/principal-refusal acting (:entry/request entry))))
+        authority (when (and readable? (not refusal)) (support/authority-refusal c operation acting entry))]
     (cond
       forged (controller/refuse! c subject operation forged [])
       (anomaly/anomaly? entry) (controller/refuse-anomaly! c subject operation entry)
       refusal (controller/refuse! c subject operation refusal [])
+      (anomaly/anomaly? authority) (controller/refuse-anomaly! c subject operation authority)
+      authority (controller/refuse! c subject operation authority [])
       :else (controller/finish! c subject operation (call (controller/target entry))))))
 
 (defn- ^{:stratum 0} observed
@@ -118,13 +128,13 @@
   "Act on a claim decision: provision the new generation, return the
    duplicate, or refuse. A `:reconcile` decision settles the stale
    reservation first and acts on the fresh decision."
-  [c acting subject request decision]
+  [c acting subject request grant-id decision]
   (cond
     (anomaly/anomaly? decision) (controller/refuse-anomaly! c subject :environment/acquire decision)
     (= :new (:decision/kind decision)) (provisioned c acting subject request (:decision/generation decision))
     (= :duplicate (:decision/kind decision)) (duplicate c acting request decision)
-    (= :reconcile (:decision/kind decision)) (acquisition c acting subject request
-                                                          (once (reconcile/reconcile! c acting request decision)))
+    (= :reconcile (:decision/kind decision)) (acquisition c acting subject request grant-id
+                                                          (once (reconcile/reconcile! c acting request grant-id decision)))
     :else (controller/refuse! c subject :environment/acquire (:decision/reason decision) [])))
 
 (defn ^{:stratum 1} readiness
@@ -164,12 +174,13 @@
         at (support/now c)
         refused (or (admission/identity-refusal acting request)
                     (admission/expiry-refusal request at)
-                    (admission/grant-refusal grant acting request at))
+                    (admission/grant-refusal admission/provision-effect grant acting request at))
         failures (when-not refused (support/preflight-failures c request))
-        decision (when-not (or refused (seq failures)) (controller/claim! c request))]
+        grant-id (:grant/id grant)
+        decision (when-not (or refused (seq failures)) (controller/claim! c request grant-id))]
     (cond
       refused (controller/refuse! c subject :environment/acquire refused [])
       (seq failures) (controller/refuse! c subject :environment/acquire
                                          :anomalies.agent-environment/preflight-failed
                                          (mapv support/failure-step failures))
-      :else (acquisition c acting subject request decision))))
+      :else (acquisition c acting subject request grant-id decision))))

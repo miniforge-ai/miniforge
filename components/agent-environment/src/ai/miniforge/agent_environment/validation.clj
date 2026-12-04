@@ -66,6 +66,7 @@
    [:emit! fn?]
    [:persist! fn?]
    [:ledger [:fn ledger?]]
+   [:current-grant fn?]
    [:claim-ttl-ms {:optional true} pos-int?]])
 
 (defn- ^{:stratum 1} pair-failure
