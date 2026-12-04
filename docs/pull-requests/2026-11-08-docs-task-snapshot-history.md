@@ -9,8 +9,8 @@
 ## Overview
 
 Adds `docs/design/task-snapshot-history.md`, a design with no code. It covers a per-task git snapshot store that
-the platform owns, kept in a git dir outside the task worktree, with a baseline, phase and final snapshot for each
-task, and restore by a verified SHA. It adapts PAODO-Workspaces' workspace git-versioning ADR to miniforge's linked
+the platform owns, kept in a git dir outside the task worktree. Each task gets a baseline, phase and final snapshot,
+and restore goes by a verified SHA. It adapts PAODO-Workspaces' workspace git-versioning ADR to miniforge's linked
 worktrees.
 
 ## Layer
@@ -20,18 +20,20 @@ Documentation. Base branch: `main`. Depends on nothing.
 ## Motivation
 
 A 2026-11-08 review of PAODO-Workspaces against miniforge flagged that the agent can change the git history of a
-local-mode task run, and that `host-git-guard` only reports shared-`.git` changes after the fact. The design
-records four decisions:
+local-mode task run. It also found that `host-git-guard` only reports shared-`.git` changes after the fact. The
+design records four decisions:
 
 1. The store sits beside linked worktrees, not a switch to clones.
 2. Snapshots feed a new N3 event, a resume and rewind restore (N2-delta §8), and an N6 evidence field.
-3. Governed capsules are left out for now.
+3. Governed capsules are left out for now. A governed run's agent still edits the host worktree, so that worktree
+   keeps its snapshots until the agent runs inside the capsule (N11 §6.1).
 4. Repack at release, with checkpoint-aligned retention.
 
 ## Changes in Detail
 
-1. `docs/design/task-snapshot-history.md`: problem, reachability model, store layout, snapshot points, executor
-   wiring, the four decisions, an eight-PR implementation plan by stratum, and follow-ups found while tracing.
+`docs/design/task-snapshot-history.md` holds the problem, the reachability model, the store layout and the snapshot
+points. It also holds the executor wiring, the four decisions, an eight-PR implementation plan by stratum, and
+follow-ups found while tracing.
 
 ## Findings recorded in the doc
 
@@ -44,7 +46,10 @@ records four decisions:
 
 No code. Every claim about current behaviour was checked against `main` at `ea407dfc3`. On 2026-12-03 the doc was
 checked again against `main` at `ed0986fe7`. Every file and function it names still exists. Two findings had been
-fixed by #2476 and #2527, and the doc now records that. The rewind finding still holds.
+fixed by #2476 and #2527, and the doc now records that. The rewind finding still holds. Review on that `main` found
+four more facts, each checked in the code. The governed implementer still works in the host worktree. An SSH clone
+uses the image's key. `copy-from-container` already has a 64 MiB ceiling. Store metadata needs a check before every
+operation, not only at acquire and restore.
 
 The git mechanics the design relies on were tested in a scratch repo with git 2.48.1:
 
