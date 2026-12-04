@@ -57,7 +57,9 @@ any future helper call, without threading usage through each caller.
    streaming, `handle-streaming` records the empty first invocation as a
    call too, before the retry, so a retry that throws still leaves both
    counted. It exited 0, so the backend ran it, and it reported no usage:
-   it is unknown usage even when its stdout was blank.
+   it is unknown usage even when its stdout was blank. A cost it
+   reported (a Claude result frame with `total_cost_usd` and no usage)
+   is kept.
 3. `responses/llm-success` marks a success built without a usage map, or
    with an empty one, `:usage-unavailable? true`. An HTTP provider that
    sends neither count produces the empty map. Its `:tokens` stays 0 so arithmetic holds,
@@ -85,7 +87,7 @@ any future helper call, without threading usage through each caller.
    - A cache-only call with no cost leaves the cost incomplete.
    - An empty stream and its retry count as two calls, also when the
      retry throws; a blank first invocation is unknown usage even when the
-     retry reports its own.
+     retry reports its own, and the first call's reported cost is kept.
 2. Mutation check: without recording in `complete*`, the client test
    fails. Without recording the thrown call, the throw test fails. Treating
    failed calls as exact fails 3 assertions. Dropping the cache check or

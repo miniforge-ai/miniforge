@@ -406,11 +406,15 @@
                          (cli-output/blank-streaming-success? exit-code final-content
                                                               tool-call-count usage))
           ;; The empty first invocation exited 0, so the backend ran it, and
-          ;; it reported no usage. It is recorded before the retry, so a
-          ;; retry that throws still leaves both calls counted; the client
-          ;; records the retry's response itself.
+          ;; it reported no usage, though it may have reported its cost. It
+          ;; is recorded before the retry, so a retry that throws still
+          ;; leaves both calls counted; the client records the retry's
+          ;; response itself.
           _ (when fallback?
-              (usage-ledger/record! (:usage-ledger client) {:usage-unavailable? true}))
+              (usage-ledger/record! (:usage-ledger client)
+                                    (cond-> {:usage-unavailable? true}
+                                      (number? @accumulated-cost)
+                                      (assoc :cost-usd @accumulated-cost))))
           fallback-response (when fallback? (complete-impl client request))]
       (if fallback-response
         (do

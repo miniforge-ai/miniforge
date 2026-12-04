@@ -135,6 +135,27 @@
                       :usage-ledger ledger
                       :stream-exec-fn (fn [_cmd _on-line _opts] {:out "" :err "" :exit 0})}))
 
+(deftest ^{:stratum 0} a-first-invocation-keeps-its-reported-cost-test
+  (testing "an empty Claude result that reported its cost keeps it in the ledger"
+    (let [ledger (llm/create-usage-ledger)
+          result-line (json/generate-string {:type "result" :subtype "success"
+                                             :result "" :total_cost_usd 0.02})
+          client (llm/create-client
+                  {:backend :claude
+                   :usage-ledger ledger
+                   :stream-exec-fn (fn [_cmd on-line _opts]
+                                     (on-line result-line)
+                                     {:out result-line :err "" :exit 0})})]
+      (with-redefs [llm-client/complete-impl
+                    (fn [_ _] {:success true :content "retried" :tokens 10 :cost-usd 0.01
+                               :usage {:input-tokens 7 :output-tokens 3}})]
+        (llm/complete-stream client {:prompt "one"} (fn [_] nil)))
+      (let [totals (llm/usage-totals ledger)]
+        (is (= 2 (:calls totals)))
+        (is (< (Math/abs (- 0.03 (:cost-usd totals))) 1e-9))
+        (is (true? (:tokens-unavailable? totals)))
+        (is (not (contains? totals :cost-unavailable?)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ledger-client
