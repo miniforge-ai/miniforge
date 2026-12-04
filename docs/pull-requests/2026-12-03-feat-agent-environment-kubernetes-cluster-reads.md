@@ -1,0 +1,96 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(agent-environment-kubernetes): cluster reads and a UID-bound namespace delete
+
+## Overview
+
+Second of three PRs for issue #2507. It adds the Kubernetes provider's cluster reads and the
+namespace delete, over the kubectl port from the first PR. A namespace read never takes an
+unanswered call as absence, and the delete only removes the namespace it was given. The provider
+itself and a conformance run against a local kind cluster follow in the third PR.
+
+API surface class 1: in-process EDN.
+
+## Layer
+
+Adapters: cluster calls as data. Base branch: `feat/agent-environment-kubernetes-settings`, which
+is PR #2582; this PR retargets to `main` once that merges.
+
+## Motivation
+
+These parts come from PR #2457, rebuilt on `main`. Re-reviewing them found two defects, fixed here:
+
+1. Reading a namespace's identity returned nil for any failed read, so an unreachable API server
+   looked the same as an absent namespace. The lifecycle's reconcile treats an absent namespace as
+   "nothing was created" and releases the reservation, which would orphan a namespace that still
+   exists; its cleanup check reads "absent" as verified gone. The read now returns an anomaly unless
+   the API server answers NotFound.
+2. The namespace was deleted by name after a separate UID check. A namespace recreated under the same
+   name between the two calls would have been deleted as the old one. The delete now carries the UID
+   as an API precondition, so the server refuses it for any other UID.
+
+## Changes in Detail
+
+1. `cluster`:
+   1. `namespace-identity`: the UID and labelled lease generation; `absent` only on NotFound; else a
+      `cluster-read-failed` anomaly (or the runner's own anomaly, such as a timeout).
+   2. `pod-state`: ready only on the pod's Ready condition, never on its Running phase; a pod that
+      cannot be read is not ready.
+   3. `refused?`, `not-found?`, `parsed`, `eligible-nodes?`: kubectl results read as data.
+2. `release/delete-namespace!`: `kubectl delete --raw /api/v1/namespaces/NAME -f -` with a
+   `DeleteOptions` body whose precondition is the UID, then `kubectl wait --for=delete`, then a read.
+   Applied once the name no longer carries the UID (absent, or recreated under another); failed when
+   the API refused the delete and the UID is still there; otherwise uncertain, including when the
+   read afterwards fails. The caller's runner must allow the wait its full timeout.
+3. `cluster-read-failed` joins the message catalog; test fixtures gain a scripted kubectl.
+
+## Design Notes
+
+kubectl has no flag for delete preconditions, hence the raw delete with a body on stdin. Checked by
+hand on a kind cluster (Kubernetes v1.37.0, kubectl v1.35.0):
+
+1. A wrong UID in the precondition: `Error from server (Conflict) ... Precondition failed`, exit 1,
+   and the namespace stays Active.
+2. The right UID: exit 0; `kubectl wait --for=delete` exits 0; the namespace then reads NotFound.
+3. `wait --for=delete` on an absent namespace exits 0.
+4. A raw delete of an absent namespace answers NotFound, exit 1.
+
+The outcome never rests on the wait's exit: it comes from reading the namespace afterwards. A
+precondition conflict reads as applied, because the name then carries another UID: the namespace
+that was provisioned is gone, and the newcomer was not touched.
+
+## Testing Plan
+
+1. Brick tests against a scripted kubectl: the three-valued namespace identity (an unreachable API
+   server and a timed-out call are never absent), a namespace without a generation label, refusals
+   versus lost answers, readiness from the Ready condition, eligible nodes, and every delete outcome:
+   the precondition and call order, applied when absent or recreated, uncertain on a timed-out wait
+   or an unreadable namespace afterwards, failed and not awaited when refused, and applied without a
+   wait on a precondition conflict.
+2. Mutation checks, each failing the tests named: `gone?` ignoring a failed read (release test); any
+   failed read taken as absent (cluster and release tests).
+3. The precondition delete checked on kind, as above.
+4. `poly check`, clj-kondo and stratum-lint are clean; pre-commit passed on every commit.
+
+Scripted and local kind checks only; nothing here is a real EKS or sandboxed-runtime observation.
+
+## Deployment Plan
+
+Nothing deploys. The component is opt-in; no default project depends on it.
+
+## Related Issues/PRs
+
+Issue #2507; parent tracker issue #2439. Depends on PR #2582. Rebuilds part of PR #2457, which this
+series supersedes.
+
+## Checklist
+
+- [x] Cluster reads distinguish absent from unreadable, with tests
+- [x] Namespace delete bound to its UID, checked on kind
+- [x] Gate 1 and gate 2 reviews before the first push
+- [ ] PR #2582 merged; this PR retargeted to `main`
+- [ ] CI green, Copilot threads resolved, squash-merged
