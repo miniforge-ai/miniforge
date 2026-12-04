@@ -12,11 +12,26 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} raw-classpath []
-  #?(:bb (classpath/get-classpath)
-     :clj (System/getProperty "java.class.path")))
+(def ^{:stratum 0} ^:private babashka-version-property
+  "Only Babashka implements the supported native proof launcher dialect."
+  "babashka.version")
+
+(def ^{:stratum 0} ^:private native-image-property
+  "A different native-image executable must not be invoked as clojure.main."
+  "org.graalvm.nativeimage.imagecode")
+
+(defn ^{:stratum 0} select-kind [babashka? native-image?]
+  (cond
+    babashka? :babashka
+    native-image? :unsupported
+    :else :jvm))
 
 (defn- ^{:stratum 0} absolute-entry [entry] (.getAbsolutePath ^File (io/file entry)))
+
+(defn- ^{:stratum 0} raw-classpath []
+  #?(:bb (classpath/get-classpath)
+     :clj (let [jvm-classpath-property "java.class.path"]
+            (System/getProperty jvm-classpath-property))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -32,7 +47,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} configuration []
-  (let [kind (if (System/getProperty "babashka.version") :babashka :jvm)
+  (let [kind (select-kind (some? (System/getProperty babashka-version-property))
+                          (some? (System/getProperty native-image-property)))
         program (executable)
         paths (absolute-classpath (raw-classpath))]
     {:runtime/kind kind
