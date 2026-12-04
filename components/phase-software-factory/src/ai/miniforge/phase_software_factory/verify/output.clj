@@ -132,6 +132,16 @@
     (cond-> (assoc (result/summary passed? tests assertions failures errors output) :failures blocks)
       (uncounted-exit? failures errors exit-code) (uncounted-exit-result exit-code))))
 
+(defn- ^{:stratum 1} parse-unsummarized
+  "Output with no clojure.test summary. Failure headers in it are a run
+   stopped inside its first namespace, so they count; output without them
+   cannot be read."
+  [output]
+  (let [[failures errors] (header-counts output)]
+    (if (pos? (+ failures errors))
+      (assoc (result/summary false 0 0 failures errors output) :failures (failure-blocks output))
+      (assoc (result/test-error-result output) :parse-error? true))))
+
 (defn- ^{:stratum 1} parse-error-message [results]
   (let [preview (not-empty (bounded-output-preview (:output results)))]
     (str (messages/t :verify/output-unparseable) (when preview (str "\n" preview)))))
@@ -150,7 +160,7 @@
     (re-find #"(?i)No changed bricks|nothing to test" output) (parse-no-tests output exit-code)
     (re-find #"test result:" output) (parse-cargo output exit-code)
     (clojure-summary? output) (parse-clojure output exit-code)
-    :else (assoc (result/test-error-result output) :parse-error? true)))
+    :else (parse-unsummarized output)))
 
 (defn ^{:stratum 2} verify-failure-message [results failures errors]
   (cond

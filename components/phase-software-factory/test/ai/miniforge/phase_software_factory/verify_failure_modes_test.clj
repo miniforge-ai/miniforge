@@ -127,6 +127,13 @@
        "FAIL in (cut-off-test) (cut_test.clj:7)\n"
        "expected: 1\n  actual: 2\n"))
 
+(def ^{:stratum 0} ^:private cut-in-first-namespace
+  "A run stopped inside its first namespace, after a FAIL block and before
+   any summary line."
+  (str "Testing demo.first-test\n\n"
+       "FAIL in (first-test) (first_test.clj:4)\n"
+       "expected: 1\n  actual: 2\n"))
+
 (def ^{:stratum 0} ^:private cut-after-many-blocks
   "A run stopped after one more FAIL block than verify keeps, then an ERROR
    block, before that namespace's summary line."
@@ -430,6 +437,12 @@
       (is (true? (:passed? r)))
       (is (= 0 (:fail-count r)))
       (is (= [] (:failures r)))))
+  (testing "given a run stopped in its first namespace after a FAIL block → the block counts"
+    (let [r (verify/parse-test-output cut-in-first-namespace oom-killed-exit)]
+      (is (not (:uncounted-error? r)))
+      (is (not (:parse-error? r)))
+      (is (= 1 (:fail-count r)))
+      (is (= ["first-test"] (map :test (:failures r))))))
   (testing "given a killed run after a namespace that printed a header → uncounted"
     (let [r (verify/parse-test-output killed-after-printed-header oom-killed-exit)]
       (is (true? (:uncounted-error? r)))
