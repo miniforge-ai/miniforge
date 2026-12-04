@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.llm.protocols.impl.llm-client.agent-processes
-  "The agent CLI processes miniforge runs. Its exit (SIGINT, SIGTERM,
+  "The agent CLI processes the llm client runs. Its exit (SIGINT, SIGTERM,
    System/exit) stops each with everything it started; re-parented to init,
    an agent would keep spending tokens and writing to the run's worktree."
   (:require

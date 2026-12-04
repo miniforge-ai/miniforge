@@ -8,12 +8,12 @@
 
 ## Overview
 
-miniforge now stops every agent CLI process it started when the miniforge
-process exits. This covers SIGINT, SIGTERM, and `System/exit`, under
-babashka and on the JVM. Each agent CLI process is stopped together with
-its MCP servers and tool commands. Previously, a `bb miniforge run` stopped
-with Ctrl-C exited 130, but its agent CLI kept running. The agent was
-re-parented to init and continued to spend tokens and write to the run's
+miniforge now stops every agent CLI process its llm client started when the
+miniforge process exits. This covers SIGINT, SIGTERM, and `System/exit`,
+under babashka and on the JVM. Each agent CLI process is stopped together
+with its MCP servers and tool commands. Previously, a `bb miniforge run`
+stopped with Ctrl-C exited 130, but its agent CLI kept running. The agent
+was re-parented to init and continued to spend tokens and write to the run's
 worktree.
 
 ## Motivation
@@ -88,8 +88,9 @@ a signal, nothing tracked the live agent processes.
    `stream-exec/start-stream-process!` are the client's two ways of starting
    an agent CLI. Each now calls `agent-processes/start!` where it called
    `.start` on its builder. Nothing else in them changes. Every agent CLI
-   miniforge starts, for every backend, goes through one of these two
-   functions, so there is no branching on backend kind.
+   the llm client starts, for every backend, goes through one of these two
+   functions, so there is no branching on backend kind. Backend preflight
+   probes start outside the llm client; see Notes.
 4. **Config:** `llm/client-defaults.edn` adds
    `[:agent-process :exit-stop-grace-ms]`, set to 1000. Exit is delayed by
    at most about 2 seconds. It also adds
@@ -224,6 +225,15 @@ needed.
   follows that existing convention.
 - SIGKILL to miniforge still leaves agents running. No process can run code
   after it receives SIGKILL.
+- Backend preflight probes are not registered. `preflight_probe.clj` starts
+  each probe through `workflow-runner.process/run-cli-command` in the cli
+  base, which calls `.start` itself. A probe is a one-shot prompt
+  (`Reply with exactly {"ok":true}`) or `--version`. miniforge times it out
+  at 30 s or 5 s, but if miniforge exits first, nothing stops the probe.
+  Registering probes needs an llm interface function for the cli base to
+  call, a separate layer, so it is left for a follow-up. `self-healing`'s
+  `execute-resume!` also starts an agent CLI directly, but nothing calls it
+  today.
 - Behavior changes from session isolation:
   - A missing agent CLI is reported by the launcher, not by
     `ProcessBuilder.start`. `setsid` exits 127 and prints
@@ -254,7 +264,8 @@ needed.
 
 ## Checklist
 
-- [x] Agent CLI processes are registered on start and removed on exit
+- [x] Agent CLI processes the llm client starts are registered on start
+      and removed on exit
 - [x] One lazily installed shutdown hook stops every registered tree
 - [x] The hook works under babashka and on the JVM
 - [x] No agent starts after the exit stop has begun
