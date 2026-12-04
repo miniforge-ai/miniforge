@@ -66,6 +66,16 @@
    "miniforge-core"     ["test"]
    "agent-environments" ["test"]})
 
+(def ^{:stratum 0} ^:private kind-test-root
+  "Opt-in tests that drive a real local kind cluster, outside every
+   `project-test-roots` entry so `bb test:integration` and CI never run
+   them; `bb test:kind` does, and they fail when no kind context is set."
+  "projects/agent-environments/kind")
+
+(def ^{:stratum 0} ^:private kind-test-mode
+  "The agent-environments alias whose classpath adds `kind-test-root`."
+  "-M:kind")
+
 (def ^{:stratum 0} ^:private development-test-root
   "Task and tooling tests (tests for tasks/*.clj, build.clj, the dev
    harness). `poly test :all` skips the development project, so
@@ -125,6 +135,19 @@
        sort
        vec))
 
+(defn ^{:stratum 1} discovered-kind-tests
+  "Every *_test.clj namespace under `kind-test-root`, as sorted strings."
+  []
+  (->> (bb-test-runner/discover-test-namespaces [kind-test-root])
+       (map (comp str :ns))
+       sort
+       vec))
+
+(defn- ^{:stratum 1} project-test-mode
+  "The -M flag for `project`'s own test aliases."
+  [project]
+  (project-test-alias-flag (edn/read-string (slurp (str "projects/" project "/deps.edn")))))
+
 (defn ^{:stratum 1} discovered-development-tests
   "Every *_test.clj namespace under development/test, as sorted strings."
   []
@@ -134,10 +157,8 @@
        vec))
 
 (defn- ^{:stratum 1} run-project-tests!
-  [project test-nses]
-  (let [deps (slurp (str "projects/" project "/deps.edn"))
-        test-mode (project-test-alias-flag (edn/read-string deps))
-        clojure-cmd (proc/clojure-command)
+  [project test-mode test-nses]
+  (let [clojure-cmd (proc/clojure-command)
         require-expr (apply str (map (fn [ns] (str " '" ns)) test-nses))
         run-expr (apply str (map (fn [ns] (str " '" ns)) test-nses))
         expr (str "(require 'clojure.test" require-expr ") "
@@ -223,10 +244,25 @@
         (System/exit 1))
       (println (format "Running %d integration test namespaces in project %s"
                        (count test-nses) project))
-      (let [exit (run-project-tests! project test-nses)]
+      (let [exit (run-project-tests! project (project-test-mode project) test-nses)]
         (when-not (zero? exit)
           (println "❌ Integration tests failed in project:" project)
           (System/exit exit))))))
+
+(defn ^{:stratum 2} kind-integration
+  "Run the kind cluster tests under `kind-test-root` in the
+   agent-environments project. They need MINIFORGE_KIND_CONTEXT and
+   MINIFORGE_KIND_KUBECONFIG; see the tests' namespace docstring."
+  []
+  (println "🧪 Running kind cluster tests...")
+  (let [test-nses (discovered-kind-tests)]
+    (when (empty? test-nses)
+      (println "❌ No kind tests discovered under" kind-test-root)
+      (System/exit 1))
+    (let [exit (run-project-tests! "agent-environments" kind-test-mode test-nses)]
+      (when-not (zero? exit)
+        (println "❌ Kind cluster tests failed")
+        (System/exit exit)))))
 
 (defn ^{:stratum 2} development
   "Run every development/test namespace from the repo root on the
