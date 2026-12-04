@@ -105,6 +105,11 @@ Its second review found three more, all from hashing values with the canonical c
 Records now link by the digest of their stored bytes, which closes the first two and finding 5
 above, and a key the content hash cannot name is refused as `:history/broken-chain`.
 
+Its third review found two more. The collision test trimmed a record that did not hold the set;
+it now trims the set's own record. A read returned the cached entry object, so mutating a Date
+written or returned earlier changed later reads at that revision; a head is now built from the
+tip as read again from disk.
+
 ## Not in This PR
 
 1. Exporting and restoring a key's history, and replay checks across an export. The ledger export
@@ -134,15 +139,17 @@ above, and a key the content hash cannot name is refused as `:history/broken-cha
    7. A reader paused between listing the chain and keeping its head, across another write, does
       not move the store's head back: a later truncation is still refused.
    8. `publish-new!` refuses to replace an existing record file.
-   9. An entry that would not read back, or is not a map, is refused with nothing written.
-      Entries the content hash cannot canonicalize or collapses are written and read back as
-      written.
-   10. A controller over the journal acquires, runs one exec, and releases. The history runs
+   9. A read returns the entry as stored: mutating a Date written or returned earlier changes
+      nothing.
+   10. An entry that would not read back, or is not a map, is refused with nothing written.
+       Entries the content hash cannot canonicalize or collapses are written and read back as
+       written.
+   11. A controller over the journal acquires, runs one exec, and releases. The history runs
        from `provisioning` to `released` with contiguous revisions and holds the exec's
        admission; a fresh controller over the same directory reads the lease as released.
-2. Mutation check: with each of the 24 new checks removed or inverted in turn, at least one test
+2. Mutation check: with each of the 25 new checks removed or inverted in turn, at least one test
    fails.
-3. The agent-environment suite passes: 170 tests with 649 assertions. clj-kondo and stratum-lint
+3. The agent-environment suite passes: 171 tests with 650 assertions. clj-kondo and stratum-lint
    are clean.
 
 Fake-provider evidence only.
