@@ -18,10 +18,12 @@
 (ns ai.miniforge.cli.catalog.github
   "GitHub observations and merge gates for one owned improvement PR."
   (:require [cheshire.core :as json]
+            [babashka.process :as process]
             [clojure.string :as str]
             [ai.miniforge.cli.catalog.state :as state]
             [ai.miniforge.cli.catalog.attempt :as attempt]
-            [ai.miniforge.pr-lifecycle.interface :as lifecycle])
+            [ai.miniforge.pr-lifecycle.interface :as lifecycle]
+            [ai.miniforge.release-executor.interface :as release])
   (:import [java.util UUID]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -49,9 +51,11 @@
        (false? (get-in threads [:pageInfo :hasNextPage]))
        (every? :isResolved (:nodes threads))))
 
-(defn ^{:stratum 0} merge! [directory config record]
-  (lifecycle/attempt-merge directory (:pr_number record) (:merge-policy config)
-                           {:run-id (UUID/fromString (:id record)) :expected-head-sha (:head_commit record)}))
+(defn ^{:stratum 0} in-repository [config operation]
+  (binding [process/*defaults* (-> process/*defaults*
+                                  (assoc :env (release/local-git-env))
+                                  (update :extra-env #(assoc (release/without-repository-env %) "GH_REPO" (:target-repo config))))]
+    (operation)))
 
 (defn ^{:stratum 0} request-review! [directory config record]
   (state/execute! directory "gh" "api" "--method" "POST"
@@ -59,6 +63,12 @@
                   "-f" "reviewers[]=copilot-pull-request-reviewer[bot]" "--silent"))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} merge! [directory config record]
+  (state/verify-source! directory config)
+  (in-repository config #(lifecycle/attempt-merge directory (:pr_number record) (:merge-policy config)
+                                                {:run-id (UUID/fromString (:id record))
+                                                 :expected-head-sha (:head_commit record)})))
 
 (defn ^{:stratum 1} current-copilot-review? [pr]
   (some? (current-copilot-review pr)))
