@@ -21,7 +21,8 @@
    an agent would keep spending tokens and writing to the run's worktree."
   (:require
    [ai.miniforge.llm.protocols.impl.llm-client.process-registry :as process-registry]
-   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]))
+   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
+   [babashka.fs :as fs]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -34,7 +35,23 @@
   []
   (settings/client-default [:agent-process :exit-stop-grace-ms]))
 
+(defn- ^{:stratum 0} session-launcher
+  []
+  (let [launcher (settings/client-default
+                  [:agent-process :session-launcher (System/getProperty "os.name")])]
+    (when (some-> launcher first fs/which)
+      launcher)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} in-own-session
+  "A terminal's Ctrl-C signals miniforge's whole process group; an agent in
+   it could exit before the exit stop runs, orphaning children that ignore
+   SIGINT."
+  ^ProcessBuilder [^ProcessBuilder builder]
+  (if-let [launcher (session-launcher)]
+    (.command builder ^java.util.List (into launcher (.command builder)))
+    builder))
 
 (defonce ^{:stratum 1 :private true} exit-hook
   (delay
@@ -45,12 +62,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} start!
-  "Start `builder`'s agent CLI process, registered until it exits; the first
-   start installs the exit hook. Once miniforge's exit has begun this starts
-   nothing and throws an :anomalies/interrupted anomaly."
+  "Start `builder`'s agent CLI process in a session of its own where the OS
+   has a launcher, registered until it exits; the first start installs the
+   exit hook. Once miniforge's exit has begun this starts nothing and throws
+   an :anomalies/interrupted anomaly."
   ^Process [builder]
   @exit-hook
-  (process-registry/start! registry builder))
+  (process-registry/start! registry (in-own-session builder)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

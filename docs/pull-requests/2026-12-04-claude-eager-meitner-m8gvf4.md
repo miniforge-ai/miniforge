@@ -67,7 +67,20 @@ a signal, nothing tracked the live agent processes.
      catch in the llm component is specific to that `IOException`.
 2. **New namespace `llm-client.agent-processes`.** It holds the one registry
    of agent CLI processes and the JVM shutdown hook that stops it.
-   - `start!` starts an agent CLI through that registry.
+   - `start!` starts an agent CLI through that registry, in a session of
+     its own. A terminal's Ctrl-C signals its whole foreground process
+     group. An agent left in miniforge's group could exit on it before the
+     hook runs, and its children that ignore SIGINT, such as a
+     non-interactive shell's `&` jobs, would be re-parented to init where
+     the stop cannot find them. In a session of its own, the agent misses
+     the Ctrl-C. The hook then finds it alive and stops its whole tree.
+   - The session launcher is a command prefix from config, keyed by the
+     JVM's `os.name`: `setsid` on Linux, and a `perl` one-liner calling
+     `POSIX::setsid` on macOS. It is skipped when its program is not on
+     PATH (`babashka.fs/which`). Windows has none. Both launchers exec the
+     command, so the agent keeps its pid, its pipes, and its exit status.
+     util-linux `setsid` forks only when its caller leads a process group.
+     A process that `ProcessBuilder` has just started never does.
    - The hook is installed by a `delay` that the first `start!` forces, so
      it is installed lazily and at most once per process. The hook calls
      `stop-registered!` with the configured grace period.
@@ -79,7 +92,9 @@ a signal, nothing tracked the live agent processes.
    functions, so there is no branching on backend kind.
 4. **Config:** `llm/client-defaults.edn` adds
    `[:agent-process :exit-stop-grace-ms]`, set to 1000. Exit is delayed by
-   at most about 2 seconds.
+   at most about 2 seconds. It also adds
+   `[:agent-process :session-launcher]`. The llm component now depends on
+   `babashka/fs` 0.5.34, the version other components use.
 5. **Message:** the catalog adds `:agent-process.system/exit-in-progress`.
 
 The registry and the hook are in separate namespaces to keep each within
@@ -96,10 +111,14 @@ generic registry free of process-wide state.
 - Rejected: removing processes that have exited by polling `isAlive`
   instead of using `onExit`. That keeps dead handles in the registry
   between polls and adds a timer thread.
+- Rejected: polling a snapshot of each agent's descendants, so the stop
+  could still reach the children of an agent that a Ctrl-C ended. A child
+  started between polls escapes, and it adds a timer thread. Isolating the
+  agent removes the cause: the Ctrl-C does not reach it.
 
 ## Testing Plan
 
-1. `agent_process_exit_test.clj` has 5 tests and runs in about 90 ms:
+1. `agent_process_exit_test.clj` has 6 tests and runs in about 110 ms:
    - A stub (`cat`) started through `agent-processes/start!` is registered
      while it runs. The start installed the exit hook, and the grace period
      is configured. After its stdin closes, the stub exits 0 and leaves the
@@ -114,6 +133,17 @@ generic registry free of process-wide state.
      does not throw. A redefined `stop-tree!` records no call.
    - After `stop-registered!`, `start!` throws `:anomalies/interrupted`,
      and the registry stays empty.
+   - A Ctrl-C to a terminal's whole foreground group misses the agent.
+     A `bash` with job control stands in for the terminal. It starts a
+     job, a shell that leads a process group of its own, as miniforge
+     does. That shell runs the exact command `agent-processes/start!`
+     would run. The test sends SIGINT to the whole group, then SIGTERM to
+     the stub alone. The stub reports the first of the two to reach it.
+     A shell runs pending traps in signal-number order, so a SIGINT that
+     reached it is always the one reported. No sleep is needed. The stub
+     reports SIGTERM, and the test takes about 10 ms. In 300 runs it
+     passed every time. With the isolation removed, it failed in each of
+     100 runs.
 2. The stub tree is `sh -c "trap 'wait; exit' TERM; sleep 600 & echo $!; wait"`,
    rather than `sh -c 'sleep 600 & sleep 600'`. On SIGTERM it reaps its
    child, as an agent CLI stopping its MCP servers does. Without that, the
@@ -127,6 +157,12 @@ generic registry free of process-wide state.
    - Removing the `onExit` deregistration.
    - Stopping each tree on a `future` instead of a thread.
    - Reverting either spawn site to `.start`. The failure names the path.
+   - Starting the agent without the session launcher, whether
+     `in-own-session` does nothing, `start!` skips it, or no launcher is
+     found on PATH.
+
+   The macOS `perl` launcher also passes the Ctrl-C test on Linux, where it
+   was forced in place of `setsid`.
 4. End-to-end, with real signals sent to the process, not run in the test
    suite. A script started a two-process stub tree through
    `start-capture-process!`, then kept starting one more stub agent every
@@ -142,7 +178,19 @@ generic registry free of process-wide state.
 
    This stub tree does not reap its child, so the stop waits out its
    bounded phases on the zombie. With a tree that reaps its child on
-   SIGTERM, exit took 22 ms under bb and 32 ms on the JVM.
+   SIGTERM, exit took 22 ms under bb and 32 ms on the JVM. With session
+   isolation added, the runs gave the same exit statuses, and no stub
+   survived.
+
+   Ctrl-C to the whole foreground group, as a terminal sends it, used
+   `sh -c "sleep 6001 & wait"`. The root exits on SIGINT, and the `sleep`
+   child ignores it:
+
+   | Runtime | Exit | Survivors before isolation | Survivors after |
+   |---------|------|----------------------------|-----------------|
+   | bb | 130 | 1 (the `sleep`, re-parented to init) | 0 |
+   | JVM | 130 | not run | 0 |
+
 5. All llm test namespaces pass.
 
 ## Deployment Plan
@@ -176,6 +224,22 @@ needed.
   follows that existing convention.
 - SIGKILL to miniforge still leaves agents running. No process can run code
   after it receives SIGKILL.
+- Behavior changes from session isolation:
+  - A missing agent CLI is reported by the launcher, not by
+    `ProcessBuilder.start`. `setsid` exits 127 and prints
+    `setsid: failed to execute <cli>: No such file or directory`. The
+    `perl` launcher exits with the errno. The client returns its usual
+    error response for a non-zero exit, with that stderr, instead of
+    `start` throwing an `IOException`. No code catches that exception
+    specifically.
+  - Agent CLIs have no controlling terminal. A tool that opens `/dev/tty`
+    to prompt now fails at once instead of reading from the user's
+    terminal.
+  - Ctrl-Z and `Ctrl-\` now reach only miniforge. While miniforge is
+    suspended, its agents keep running until their output pipes fill.
+  - On Windows no launcher is configured. A console Ctrl-C reaches every
+    process attached to the console, so an agent that exits on it before
+    the hook runs can still leave children behind there.
 - Each stop lists its process's descendants by scanning the process table.
   With about 160 agents, exit stayed within about 2 seconds. A stress run
   that had accumulated several thousand stubs took over 4 seconds to exit,
@@ -195,3 +259,5 @@ needed.
 - [x] The hook works under babashka and on the JVM
 - [x] No agent starts after the exit stop has begun
 - [x] No branching on backend kind
+- [x] A terminal's Ctrl-C misses the agent CLIs, so the exit stop finds
+      each agent's whole tree

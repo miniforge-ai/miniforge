@@ -69,10 +69,17 @@
   :parse-anomaly-preview-chars 200
   :parse-anomaly-samples 5}
 
- ;; Wait per phase (SIGTERM, then SIGKILL) when miniforge's exit stops the
- ;; agent CLIs still running; exit waits at most twice this.
  :agent-process
- {:exit-stop-grace-ms 1000}
+ {;; Wait per phase (SIGTERM, then SIGKILL) when miniforge's exit stops the
+  ;; agent CLIs still running; exit waits at most twice this.
+  :exit-stop-grace-ms 1000
+  ;; Per JVM os.name, a prefix (skipped when not on PATH) that execs the
+  ;; agent CLI, keeping its pid and pipes, in a session beyond a terminal's
+  ;; Ctrl-C.
+  :session-launcher
+  {"Linux" ["setsid"]
+   "Mac OS X" ["perl" "-MPOSIX=setsid" "-e"
+               "setsid; exec {$ARGV[0]} @ARGV or die \"$ARGV[0]: $!\\n\""]}}
 
  ;; OpenCode allows most tools when its config says nothing. A call
  ;; outside an artifact session has no miniforge hook, so it runs with this

@@ -26,6 +26,7 @@
    [ai.miniforge.llm.protocols.impl.llm-client.stream-exec :as stream-exec]
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [ai.miniforge.subprocess.interface :as process-tree]
+   [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
   (:import
    [java.io BufferedReader InputStreamReader]
@@ -63,6 +64,21 @@
   "A process that exits at once."
   ["true"])
 
+(def ^{:stratum 0} ^:private missed-ctrl-c-report
+  "What the signal-reporting stub prints when a SIGTERM reaches it first."
+  "terminated")
+
+(def ^{:stratum 0} ^:private foreground-group-cmd
+  "Runs the command in its arguments as the child of a shell that leads a
+   process group, as an agent CLI is miniforge's when miniforge is a
+   terminal's foreground job. The `:` keeps that shell from exec'ing it."
+  ["bash" "-c" "set -m; sh -c '\"$@\"; :' sh \"$@\" & wait" "bash"])
+
+(def ^{:stratum 0} ^:private ctrl-c-cmd
+  "Sends SIGINT to the process group its argument names, as a terminal's
+   Ctrl-C does."
+  ["sh" "-c" "kill -s INT -- \"-$1\"" "sh"])
+
 (def ^{:stratum 0} ^:private spawn-paths
   "The client's two ways of starting an agent CLI."
   {:capture #'subprocess/start-capture-process!
@@ -72,14 +88,18 @@
   ^ProcessBuilder [cmd]
   (ProcessBuilder. ^java.util.List cmd))
 
-(defn- ^{:stratum 0} first-line
+(defn- ^{:stratum 0} output-lines
   [^Process process]
-  (.readLine (BufferedReader. (InputStreamReader. (.getInputStream process)))))
+  (line-seq (BufferedReader. (InputStreamReader. (.getInputStream process)))))
 
 (defn- ^{:stratum 0} kill!
   "Test cleanup, so a failing run does not leave 10-minute sleeps behind."
   [handles]
   (run! #(.destroyForcibly ^ProcessHandle %) handles))
+
+(defn- ^{:stratum 0} live-handles
+  [pids]
+  (keep #(.orElse (ProcessHandle/of %) nil) pids))
 
 (defn- ^{:stratum 0} deliver-once-gone!
   [left reg process]
@@ -102,6 +122,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} ^:private signal-reporting-cmd
+  "A stub agent CLI that prints its parent's, its own and its child's pids,
+   then reports the first of SIGINT and SIGTERM to reach it, and exits. A
+   shell runs pending traps in signal-number order, so a SIGINT sent before
+   a SIGTERM is the one reported."
+  ["sh" "-c" "trap 'echo interrupted; exit' INT; trap 'echo \"$1\"; exit' TERM; sleep 600 & echo $PPID $$ $!; wait"
+   "sh" missed-ctrl-c-report])
+
 (defn- ^{:stratum 1} deregistered?
   "True once `process` leaves `reg`, false when `exit-wait-ms` passes first."
   [reg process]
@@ -117,7 +145,18 @@
 (defn- ^{:stratum 1} child-handle
   "The stub tree's child, from the pid its parent printed."
   ^ProcessHandle [process]
-  (.get (ProcessHandle/of (parse-long (first-line process)))))
+  (.get (ProcessHandle/of (parse-long (first (output-lines process))))))
+
+(defn- ^{:stratum 1} ctrl-c-group!
+  "True when the group existed."
+  [pgid]
+  (zero? (.waitFor (.start (builder (conj ctrl-c-cmd (str pgid)))))))
+
+(defn- ^{:stratum 1} launched-cmd
+  "The command `agent-processes/start!` runs for `cmd`."
+  [cmd]
+  (with-redefs [sut/start! (fn [_ ^ProcessBuilder b] (vec (.command b)))]
+    (agent-processes/start! (builder cmd))))
 
 (defn- ^{:stratum 1} exited-process
   []
@@ -171,6 +210,19 @@
         (is (not (.isAlive child)) "its child was stopped")
         (finally
           (kill! [(.toHandle process) child]))))))
+
+(deftest ^{:stratum 2} test-a-ctrl-c-to-miniforges-group-misses-its-agents
+  (testing "given an agent CLI started by a terminal's foreground job, and a Ctrl-C to that job's whole group → the Ctrl-C misses the agent, leaving it for the exit stop"
+    (let [job (.start (builder (into foreground-group-cmd (launched-cmd signal-reporting-cmd))))
+          lines (output-lines job)
+          [pgid agent child] (map parse-long (str/split (first lines) #" "))]
+      (try
+        (is (ctrl-c-group! pgid))
+        (run! #(.destroy ^ProcessHandle %) (live-handles [agent]))
+        (is (= missed-ctrl-c-report (second lines)) "the Ctrl-C did not reach the agent")
+        (finally
+          (kill! (live-handles [agent child pgid]))
+          (.destroyForcibly job))))))
 
 (deftest ^{:stratum 2} test-an-exited-process-is-skipped
   (testing "given a process that already exited → the stop does not signal it and does not throw"
