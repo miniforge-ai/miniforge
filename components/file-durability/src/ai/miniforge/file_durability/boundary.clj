@@ -5,6 +5,7 @@
   "Convert filesystem failures to data without claiming successful durability."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.messages.interface :as messages]
+            [ai.miniforge.resource-cleanup.interface :as cleanup]
             [slingshot.slingshot :refer [try+ throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -35,7 +36,24 @@
     (anomaly/anomaly :fault (t :file/unverified-publication {:path location})
                      {:durability/path location})))
 
-(defn- ^{:stratum 1} failure [operation file]
+(defn ^{:stratum 1} unverified-locks [path]
+  (anomaly/sub-anomaly :unavailable :anomalies.file-durability/unverified-locks
+                       (t :file/unverified-locks)
+                       {:durability/path (str path)}))
+
+(defn ^{:stratum 1} unqualified-store [path profile]
+  (anomaly/sub-anomaly :unavailable :anomalies.file-durability/unqualified-store
+                       (t :file/unqualified-store)
+                       {:durability/path (str path)
+                        :storage/profile profile}))
+
+(defn ^{:stratum 1} unreaped-peer [path]
+  (anomaly/sub-anomaly :unavailable :anomalies.file-durability/unreaped-peer
+                       (t :file/unreaped-peer)
+                       {:durability/path (str path)
+                        :durability/cleanup :unresolved}))
+
+(defn ^{:stratum 1} io-failure [operation file]
   (anomaly/anomaly :fault (t :file/io-failed)
                    {:durability/operation operation
                     :durability/path (str file)}))
@@ -48,12 +66,13 @@
   ([operation file action completed-value]
    (try+
      (completed-value (action))
-     (catch InterruptedException _
-       (let [result (failure operation file)]
-         (.interrupt (Thread/currentThread))
-         result))
      (catch anomaly/anomaly? result result)
-     (catch Exception _ (failure operation file)))))
+     (catch Exception failure
+       (let [critical (cleanup/fatal-cause failure)]
+         (when (instance? Error critical) (throw critical))
+         (when (instance? InterruptedException critical)
+           (.interrupt (Thread/currentThread)))
+         (io-failure operation file))))))
 
 (comment
-  (failure :confirm nil))
+  (io-failure :confirm nil))
