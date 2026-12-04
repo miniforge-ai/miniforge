@@ -136,6 +136,7 @@
                                           "bb-etl-runner"
                                           "bb-generate-icon"
                                           "bb-platform"
+                                          "bb-qualify"
                                           "bb-r2"
                                           "bb-task-classpath"
                                           "bb-test-runner"]}}}

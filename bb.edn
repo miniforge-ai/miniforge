@@ -105,6 +105,15 @@
    :task (pr-budget/run nil)}
 
   ;; ──────────────────────────────────────────────────────────────────────────
+  ;; Qualification
+  ;; ──────────────────────────────────────────────────────────────────────────
+
+  qualify
+  {:doc  "Run one qualification gate's scenario and write its report under target/qualification: bb qualify <gate-namespace/gate-name>. Gates are listed in resources/qualification/gates.edn."
+   :requires ([ai.miniforge.bb-qualify.interface :as qualify])
+   :task (System/exit (qualify/run! "resources/qualification/gates.edn" "." *command-line-args*))}
+
+  ;; ──────────────────────────────────────────────────────────────────────────
   ;; Testing
   ;; ──────────────────────────────────────────────────────────────────────────
 
