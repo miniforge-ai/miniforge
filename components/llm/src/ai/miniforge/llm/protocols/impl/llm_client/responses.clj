@@ -35,15 +35,21 @@
 ;; These builders ensure consistent construction across all backends
 ;; (CLI, HTTP/Ollama, streaming, non-streaming).
 (defn ^{:stratum 0} llm-success
-  "Build a successful LLM response."
+  "Build a successful LLM response.
+
+   Without a `usage` map the backend reported no usage: `:tokens` is 0 so
+   arithmetic downstream holds, and `:usage-unavailable? true` says the 0
+   is not a measurement. A reported usage of zero carries no mark."
   ([content]
    (llm-success content nil))
   ([content {:keys [usage exit-code]}]
-   (let [usage (or usage {:input-tokens 0 :output-tokens 0})]
+   (let [unreported? (nil? usage)
+         usage (or usage {:input-tokens 0 :output-tokens 0})]
      (cond-> {:success true
               :content content
               :usage usage
               :tokens (+ (get usage :input-tokens 0) (get usage :output-tokens 0))}
+       unreported? (assoc :usage-unavailable? true)
        (some? exit-code) (assoc :exit-code exit-code)))))
 
 (def ^{:stratum 0} ^:private category->type
