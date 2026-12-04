@@ -144,6 +144,16 @@ jobs:
           bb check:bb-classpaths 2>&1 | tee bb-classpaths.log
           echo "::endgroup::"
 
+      # io/resource reads the first copy of a path on the classpath. Two
+      # bricks shipping the same resource path read one copy between
+      # them, by classpath order, and nothing else reports it.
+      - name: Check resource path collisions
+        run: |
+          set -o pipefail
+          echo "::group::Resource path collisions"
+          bb check:resource-collisions 2>&1 | tee resource-collisions.log
+          echo "::endgroup::"
+
       - name: Lint Markdown
         run: |
           echo "::group::Markdown Linting"
@@ -160,6 +170,7 @@ jobs:
             clj-kondo.log
             malli-types.log
             bb-classpaths.log
+            resource-collisions.log
             markdownlint.log
           retention-days: 7
 

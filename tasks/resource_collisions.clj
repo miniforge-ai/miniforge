@@ -109,9 +109,11 @@
 
 (defn ^{:stratum 1} resource-roots
   "The resources directories that `deps-edn`'s :paths and :dev alias put
-   on the classpath."
+   on the classpath, written as git lists them: no leading ./ and no
+   trailing /, which would otherwise match no tracked file."
   [deps-edn]
   (->> (concat (:paths deps-edn) (get-in deps-edn [:aliases :dev :extra-paths]))
+       (map #(str/replace % #"^\./|/+$" ""))
        (filter #(= resources-dir-name (last (str/split % #"/"))))
        distinct
        vec))

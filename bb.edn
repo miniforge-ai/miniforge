@@ -79,6 +79,13 @@
            (when-not (zero? exit)
              (System/exit exit)))}
 
+  check:resource-collisions
+  {:doc  "Fail when two resources directories on the dev classpath ship the same path (io/resource reads only the first copy)"
+   :requires ([resource-collisions])
+   :task (let [exit (resource-collisions/check-all! {})]
+           (when-not (zero? exit)
+             (System/exit exit)))}
+
   fmt:md
   {:doc  "Format staged Markdown files (lint --fix)"
    :requires ([fmt])

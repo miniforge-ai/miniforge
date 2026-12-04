@@ -19,7 +19,10 @@
   "Pins `resource-collisions`: which resources directories it reads from
    deps.edn, how it maps tracked files to resource paths, and when a
    duplicate path fails the check."
-  (:require [clojure.test :refer [deftest is testing]]))
+  (:require [clojure.java.io :as io]
+            [clojure.java.shell :as shell]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]))
 
 (load-file "tasks/resource_collisions.clj")
 
@@ -30,6 +33,8 @@
 (def ^{:stratum 0} shipped-paths (resolve 'resource-collisions/shipped-paths))
 
 (def ^{:stratum 0} findings (resolve 'resource-collisions/findings))
+
+(def ^{:stratum 0} check-all! (resolve 'resource-collisions/check-all!))
 
 (def ^{:stratum 0} ^:private a "components/a/resources")
 
@@ -46,13 +51,50 @@
   [kind path roots]
   {:finding kind :path path :roots roots})
 
+(defn ^{:stratum 0} ^:private write-file!
+  [root path content]
+  (let [f (io/file root path)]
+    (io/make-parents f)
+    (spit f content)))
+
+(defn ^{:stratum 0} ^:private delete-tree!
+  [f]
+  (doseq [child (reverse (file-seq (io/file f)))]
+    (.delete child)))
+
+(defn ^{:stratum 0} ^:private git-index!
+  "Run `git init` and `git add -A` in `dir` without the caller's GIT_*
+   variables, so a hook's GIT_DIR cannot aim them at this checkout."
+  [dir]
+  (let [env (into {} (remove (fn [[k _]] (str/starts-with? k "GIT_"))) (System/getenv))]
+    (doseq [args [["init" "-q"] ["add" "-A"]]]
+      (let [{:keys [exit err]} (apply shell/sh "git" (concat args [:dir (str dir) :env env]))]
+        (when-not (zero? exit)
+          (throw (ex-info "git fixture command failed" {:args args :err err})))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} ^:private check-output
+  "[exit output] of `check-all!` over a scratch git repo: a deps.edn whose
+   :dev alias lists `a`, `b` and `a-src`, plus `files` (path -> content),
+   all in the index. No duplicate is allowed unless `opts` says otherwise."
+  [files opts]
+  (let [dir (.toFile (java.nio.file.Files/createTempDirectory
+                      "resource-collisions" (make-array java.nio.file.attribute.FileAttribute 0)))
+        deps (pr-str {:aliases {:dev {:extra-paths [a b a-src]}}})
+        args (merge {:repo-root (str dir) :allowed {}} opts)
+        out (java.io.StringWriter.)]
+    (try
+      (run! (fn [[path content]] (write-file! dir path content)) (assoc files "deps.edn" deps))
+      (git-index! dir)
+      [(binding [*out* out] (check-all! args)) (str out)]
+      (finally (delete-tree! dir)))))
+
 (deftest ^{:stratum 1} resource-roots-are-the-dev-classpath-resources-dirs-test
-  (testing "given :paths, a :dev alias and a :test alias → the distinct resources dirs of the first two"
+  (testing "given :paths, a :dev alias and a :test alias → the distinct resources dirs of the first two, as git writes them"
     (is (= ["resources" a b]
            (resource-roots {:paths ["src" "resources"]
-                            :aliases {:dev  {:extra-paths [a a-src b a]}
+                            :aliases {:dev  {:extra-paths [a a-src (str "./" b "/") a]}
                                       :test {:extra-paths [c]}}})))))
 
 (deftest ^{:stratum 1} shipped-paths-maps-files-under-each-root-test
@@ -76,3 +118,22 @@
     (is (= [(finding :stale-allowance "x.edn" #{a b})
             (finding :stale-allowance "z.edn" #{a c})]
            (findings {"x.edn" #{a}} {"x.edn" #{a b} "z.edn" #{a c}})))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} check-all-reads-the-tracked-files-test
+  (testing "given two resources dirs tracking one path → exit 1 naming both"
+    (let [[exit out] (check-output {(str a "/config/x.edn") "{}" (str b "/config/x.edn") "{}"} {})]
+      (is (= 1 exit))
+      (is (str/includes? out (str "config/x.edn is shipped by " a ", " b)))))
+  (testing "given distinct paths and a copy under a source dir → exit 0"
+    (let [[exit out] (check-output {(str a "/config/x.edn") "{}" (str b "/config/y.edn") "{}"
+                                    (str a-src "/config/y.edn") "{}"}
+                                   {})]
+      (is (= 0 exit))
+      (is (str/includes? out "across 2 resources directories"))))
+  (testing "given a classpath with no resources directory → exit 1, not a check of nothing"
+    (let [no-roots {:aliases {:dev {:extra-paths [a-src]}}}
+          [exit out] (check-output {"no-roots.edn" (pr-str no-roots)} {:deps-edn-path "no-roots.edn"})]
+      (is (= 1 exit))
+      (is (str/includes? out "no resources directory")))))
