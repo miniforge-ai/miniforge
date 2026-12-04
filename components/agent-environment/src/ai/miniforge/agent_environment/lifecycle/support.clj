@@ -124,6 +124,13 @@
   (let [declared (admission/capability-failures (protocol/capabilities (provider c)) request)]
     (if (seq declared) declared (protocol/probe (provider c) request))))
 
+(defn ^{:stratum 1} call-refusal
+  "Why `acting` may not run `operation` on `entry` under `lease`, or nil:
+   the lease and the entry's state first, then the acquiring principal."
+  [c operation acting lease entry]
+  (or (lease/lease-refusal entry operation lease (now c))
+      (admission/principal-refusal acting (:entry/request entry))))
+
 (defn ^{:stratum 1} authority-refusal
   "Nil when `operation` runs under no live grant, or when the grant that
    authorized `entry` still authorizes `acting` for its request now; else

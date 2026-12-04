@@ -53,8 +53,7 @@
         forged (admission/tenant-refusal acting (:lease/tenant-id lease))
         entry (when-not forged (controller/entry c (lease/lease-key lease)))
         readable? (not (or forged (anomaly/anomaly? entry)))
-        refusal (when readable? (or (lease/lease-refusal entry operation lease (support/now c))
-                                    (admission/principal-refusal acting (:entry/request entry))))
+        refusal (when readable? (support/call-refusal c operation acting lease entry))
         authority (when (and readable? (not refusal)) (support/authority-refusal c operation acting entry))]
     (cond
       forged (controller/refuse! c subject operation forged [])

@@ -73,19 +73,15 @@
    (env/read-file c acting lease work-path)
    (env/persist-artifacts! c acting lease [work-path])])
 
-(defn- ^{:stratum 1} single-use-grant!
-  "Issue tenant a of `w` a provision grant with a count ceiling of one,
-   recorded in `w`'s grant authority."
-  [w]
-  (let [acting (:a w)
-        issued (grant/issue {:principal (str (:acting/principal-id acting))
-                             :effect-class :effect/provision
-                             :scope {:environment/tenant-id (:acting/tenant-id acting) :environment/run-id (:run-id w)}
-                             :constraints single-use
-                             :expires-at (:expires-at w)}
-                            (:now w))]
-    (swap! (:grants w) assoc (:grant/id issued) issued)
-    issued))
+(deftest ^{:stratum 1} test-rechecks-never-drain-a-single-use-grant
+  (let [w (outage-world)
+        issued (fx/provision-grant w (:a w) single-use)
+        lease (:environment/lease (env/acquire! (:c w) (:a w) issued (fx/request w (:a w))))]
+    (testing "given an acquire under a single-use grant → the entry records that grant"
+      (is (= (:grant/id issued) (:entry/grant-id (stored-entry w lease)))))
+    (testing "given a grant with a count ceiling of one → every call still authorized"
+      (is (= 0 (:exec/exit (env/exec! (:c w) (:a w) lease fx/probe-command))))
+      (is (= 0 (:exec/exit (env/exec! (:c w) (:a w) lease fx/probe-command)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -118,21 +114,13 @@
       (is (= :outcome/applied (:call/outcome (env/cancel! (:c w) (:a w) lease))))
       (is (= :outcome/applied (:call/outcome (env/release! (:c w) (:a w) lease)))))))
 
-(deftest ^{:stratum 2} test-rechecks-never-drain-a-single-use-grant
-  (let [w (outage-world)
-        issued (single-use-grant! w)
-        lease (:environment/lease (env/acquire! (:c w) (:a w) issued (fx/request w (:a w))))]
-    (is (= (:grant/id issued) (:entry/grant-id (stored-entry w lease))))
-    (testing "given a grant with a count ceiling of one → every call still authorized"
-      (is (= 0 (:exec/exit (env/exec! (:c w) (:a w) lease fx/probe-command))))
-      (is (= 0 (:exec/exit (env/exec! (:c w) (:a w) lease fx/probe-command)))))))
-
 (deftest ^{:stratum 2} test-an-unreadable-grant-authority-refuses-before-dispatch
   (let [w (outage-world)
         lease (acquired w)
         blind (faults/controller-over w (get-in w [:c :controller/ledger]) {:current-grant (constantly lookup-down)})
         before (calls w)
         result (env/exec! blind (:a w) lease fx/probe-command)]
-    (is (= :anomalies.agent-environment/grant-unavailable (reason result)))
-    (is (= :unavailable (:anomaly/type result)))
-    (is (= before (calls w)))))
+    (testing "given a grant authority that cannot answer → exec refused as unavailable, no provider call"
+      (is (= :anomalies.agent-environment/grant-unavailable (reason result)))
+      (is (= :unavailable (:anomaly/type result)))
+      (is (= before (calls w))))))

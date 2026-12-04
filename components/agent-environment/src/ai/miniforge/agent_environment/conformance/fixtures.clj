@@ -75,18 +75,21 @@
   {:artifact/path path :artifact/location (str (:lease/environment-uid lease) ":" path)})
 
 (defn ^{:stratum 0} provision-grant
-  "Issue a provision grant to `acting` for `w`'s run and record it in `w`'s
-   grant authority, which the controller reads at each call."
-  [w acting]
-  (let [scope {:environment/tenant-id (:acting/tenant-id acting)
-               :environment/run-id (:run-id w)}
-        issued (grant/issue {:principal (str (:acting/principal-id acting))
-                             :effect-class :effect/provision
-                             :scope scope
-                             :expires-at (:expires-at w)}
-                            (:now w))]
-    (swap! (:grants w) assoc (:grant/id issued) issued)
-    issued))
+  "Issue a provision grant to `acting` for `w`'s run, under `constraints`
+   (none by default), and record it in `w`'s grant authority, which the
+   controller reads at each call."
+  ([w acting] (provision-grant w acting {}))
+  ([w acting constraints]
+   (let [scope {:environment/tenant-id (:acting/tenant-id acting)
+                :environment/run-id (:run-id w)}
+         issued (grant/issue {:principal (str (:acting/principal-id acting))
+                              :effect-class :effect/provision
+                              :scope scope
+                              :constraints constraints
+                              :expires-at (:expires-at w)}
+                             (:now w))]
+     (swap! (:grants w) assoc (:grant/id issued) issued)
+     issued)))
 
 (defn ^{:stratum 0} outcomes
   "Receipt outcomes for `operations`, in emission order."
