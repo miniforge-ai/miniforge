@@ -18,18 +18,15 @@ jobs:
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
       (github.event_name == 'workflow_dispatch' || vars.OSS_IMPROVEMENT_ENABLED == 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 55
-    permissions:
-      contents: write
+    timeout-minutes: 20
     outputs:
       id: ${{ steps.turn.outputs.id }}
       status: ${{ steps.turn.outputs.status }}
+      worker_required: ${{ steps.turn.outputs.worker_required }}
       baseline_commit: ${{ steps.turn.outputs.baseline_commit }}
       head_commit: ${{ steps.turn.outputs.head_commit }}
       experiment_passed: ${{ steps.turn.outputs.experiment_passed }}
     env:
-      MINIFORGE_LLM_BACKEND: opencode
-      MINIFORGE_LLM_MODEL: openrouter/${{ vars.OSS_DISCOVERY_MODEL || 'openai/gpt-6.1-terra' }}
       OSS_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4
@@ -42,9 +39,8 @@ jobs:
         with:
           ref: oss-catalog-state
           path: state
+          persist-credentials: false
       - uses: ./source/.github/actions/setup-catalog-runtime
-        with:
-          factory: 'true'
       - uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547
         id: app
         with:
@@ -52,23 +48,128 @@ jobs:
           private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
           owner: miniforge-ai
           repositories: miniforge
-      - name: Configure normal factory commits and authenticated publication
+      - name: Configure authenticated catalog checkpoints
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
         working-directory: source
         run: bb catalog:configure --source "$GITHUB_WORKSPACE/source" --state "$GITHUB_WORKSPACE/state" --authenticate
-      - name: Select, execute, or reconcile one attempt
+      - name: Claim work or reconcile an existing attempt without executing generated code
         id: turn
         working-directory: source
         env:
-          MINIFORGE_HOME: ${{ runner.temp }}/miniforge-home
           GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: >-
+          bb miniforge catalog turn --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
+          --request "$GITHUB_WORKSPACE/request.json"
+      - uses: actions/upload-artifact@v4
+        if: steps.turn.outputs.worker_required == 'true'
+        with:
+          name: catalog-request
+          path: request.json
+          if-no-files-found: error
+          retention-days: 30
+
+  implementation:
+    needs: cycle
+    if: needs.cycle.outputs.worker_required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - uses: ./source/.github/actions/setup-catalog-runtime
+        with:
+          factory: 'true'
+      - uses: actions/download-artifact@v4
+        with:
+          name: catalog-request
+          path: request
+      - name: Configure normal factory commits without catalog access
+        working-directory: source
+        run: bb catalog:configure --source "$GITHUB_WORKSPACE/source"
+      - name: Prepare a reviewed commit with read-only repository access
+        working-directory: source
+        env:
+          MINIFORGE_HOME: ${{ runner.temp }}/miniforge-home
+          MINIFORGE_LLM_BACKEND: opencode
+          MINIFORGE_LLM_MODEL: openrouter/${{ vars.OSS_DISCOVERY_MODEL || 'openai/gpt-6.1-terra' }}
+          GH_TOKEN: ${{ github.token }}
           OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
-        run: bb miniforge catalog turn --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
+        run: >-
+          bb miniforge catalog execute --source "$GITHUB_WORKSPACE/source"
+          --request "$GITHUB_WORKSPACE/request/request.json" --output "$GITHUB_WORKSPACE/implementation"
+      - uses: actions/upload-artifact@v4
+        if: always() && !cancelled()
+        with:
+          name: catalog-implementation
+          path: |
+            implementation/result.json
+            implementation/change.bundle
+          if-no-files-found: ignore
+          retention-days: 30
+
+  open-pr:
+    needs: [cycle, implementation]
+    if: always() && !cancelled() && needs.cycle.outputs.worker_required == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      id: ${{ steps.publication.outputs.id }}
+      status: ${{ steps.publication.outputs.status }}
+      baseline_commit: ${{ steps.publication.outputs.baseline_commit }}
+      head_commit: ${{ steps.publication.outputs.head_commit }}
+      experiment_passed: ${{ steps.publication.outputs.experiment_passed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          fetch-depth: 0
+          submodules: true
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: oss-catalog-state
+          path: state
+          persist-credentials: false
+      - uses: ./source/.github/actions/setup-catalog-runtime
+      - uses: actions/create-github-app-token@d72941d797fd3113feb6b93fd0dec494b13a2547
+        id: app
+        with:
+          app-id: ${{ secrets.HOMEBREW_APP_ID }}
+          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          owner: miniforge-ai
+          repositories: miniforge
+      - name: Configure trusted publication
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: bb catalog:configure --source "$GITHUB_WORKSPACE/source" --state "$GITHUB_WORKSPACE/state" --authenticate
+      - uses: actions/download-artifact@v4
+        if: needs.implementation.result == 'success'
+        with:
+          name: catalog-implementation
+          path: implementation
+      - name: Validate the bundle as data, publish its PR, and checkpoint the outcome
+        id: publication
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
+        run: >-
+          bb miniforge catalog publish --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
+          --id "$ATTEMPT_ID" --result "$GITHUB_WORKSPACE/implementation/result.json"
+          --bundle "$GITHUB_WORKSPACE/implementation/change.bundle"
 
   experiment:
-    needs: cycle
-    if: needs.cycle.outputs.status == 'pr_open' && needs.cycle.outputs.experiment_passed != 'true'
+    needs: [cycle, open-pr]
+    if: >-
+      always() && !cancelled() &&
+      (needs.open-pr.outputs.status == 'pr_open' || needs.cycle.outputs.status == 'pr_open') &&
+      (needs.open-pr.outputs.experiment_passed || needs.cycle.outputs.experiment_passed) != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -83,7 +184,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: product
-          ref: ${{ matrix.variant == 'baseline' && needs.cycle.outputs.baseline_commit || needs.cycle.outputs.head_commit }}
+          ref: ${{ matrix.variant == 'baseline' && (needs.open-pr.outputs.baseline_commit || needs.cycle.outputs.baseline_commit) || (needs.open-pr.outputs.head_commit || needs.cycle.outputs.head_commit) }}
           fetch-depth: 0
           submodules: true
           persist-credentials: false
@@ -91,8 +192,8 @@ jobs:
       - name: Run identical frozen regression cases without model or write credentials
         working-directory: source
         env:
-          BASELINE_COMMIT: ${{ needs.cycle.outputs.baseline_commit }}
-          HEAD_COMMIT: ${{ needs.cycle.outputs.head_commit }}
+          BASELINE_COMMIT: ${{ needs.open-pr.outputs.baseline_commit || needs.cycle.outputs.baseline_commit }}
+          HEAD_COMMIT: ${{ needs.open-pr.outputs.head_commit || needs.cycle.outputs.head_commit }}
           ATTEMPT_ID: ${{ needs.cycle.outputs.id }}
           VARIANT: ${{ matrix.variant }}
         run: >-
@@ -107,12 +208,12 @@ jobs:
           retention-days: 30
 
   publish:
-    needs: [cycle, experiment]
+    needs: [cycle, implementation, open-pr, experiment]
     if: always() && !cancelled() && needs.cycle.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
-      contents: write
+      contents: read
       pages: write
       id-token: write
     environment:
@@ -129,6 +230,7 @@ jobs:
         with:
           ref: oss-catalog-state
           path: state
+          persist-credentials: false
       - uses: ./source/.github/actions/setup-catalog-runtime
       - uses: actions/setup-python@v5
         with:
@@ -142,7 +244,9 @@ jobs:
           repositories: miniforge
       - name: Configure catalog checkpoints
         working-directory: source
-        run: bb catalog:configure --source "$GITHUB_WORKSPACE/source" --state "$GITHUB_WORKSPACE/state"
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: bb catalog:configure --source "$GITHUB_WORKSPACE/source" --state "$GITHUB_WORKSPACE/state" --authenticate
       - uses: actions/download-artifact@v4
         if: needs.experiment.result == 'success'
         with:
@@ -164,6 +268,8 @@ jobs:
           --id "$ATTEMPT_ID" --receipts "$GITHUB_WORKSPACE/receipts"
       - name: Project and persist implementation outcomes
         working-directory: source
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
         run: bb catalog:publish --state "$GITHUB_WORKSPACE/state"
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -77,5 +77,5 @@
 (defn ^{:stratum 2} configure! [args]
   (let [opts (cli/parse-opts args)]
     (configure-repository! (:source opts) "Miniforge improvement factory" "factory@miniforge.ai")
-    (configure-repository! (:state opts) "Miniforge catalog" "catalog@miniforge.ai")
+    (when (:state opts) (configure-repository! (:state opts) "Miniforge catalog" "catalog@miniforge.ai"))
     (when (:authenticate opts) (command! (:source opts) "gh" "auth" "setup-git"))))
