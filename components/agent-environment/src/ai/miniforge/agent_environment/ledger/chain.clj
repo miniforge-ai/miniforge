@@ -16,12 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.ledger.chain
-  "A key's history as a chain of records, one per revision. Each record
-   holds the entry its revision wrote and names the digest of the record
-   before it: the SHA-256 of that record's stored bytes. A record
-   rewritten in any byte no longer matches the digest its successor names,
-   and one dropped or moved breaks the run of revisions. Pure: reading,
-   writing and digesting the records is the journal store's."
+  "A key's history as a chain of records, one per revision, each naming
+   the SHA-256 of the stored bytes of the record before it, so a record
+   changed in any byte breaks its successor's link and one dropped or
+   moved breaks the run of revisions. Pure: reading, writing and digesting
+   are the journal store's."
   (:require
    [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]

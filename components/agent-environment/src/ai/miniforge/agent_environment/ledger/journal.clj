@@ -16,14 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.ledger.journal
-  "A durable ledger store that keeps every revision. A key's entries form
-   a chain of record files, one per revision, each naming the digest of
-   the record before it (`ledger.chain`). A write appends the key's next
-   record and never replaces one, so a read returns the last record's
-   entry and every earlier revision stays on disk as written. A store
-   verifies each record once, as it first reads it: a record rewritten,
-   missing or out of place makes the key's ledger unavailable rather than
-   reading as another history. `history` verifies a whole chain again."
+  "A durable ledger store that keeps every revision as a chain of record
+   files per key (`ledger.chain`). A write appends the key's next record
+   and never replaces one, so a read returns the last record's entry and
+   every earlier revision stays on disk. A record changed, missing or out
+   of place makes the key's ledger unavailable rather than reading as
+   another history. `history` verifies a whole chain again."
   (:require
    [ai.miniforge.agent-environment.interface.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger.chain :as chain]

@@ -52,9 +52,8 @@
 
 ;; Plain try: this component has no slingshot dependency (rule 211, exemption 1).
 (defn- ^{:stratum 0} name-of
-  "The directory name for key `k`, or nil for a key read from a damaged
-   record that the content hash cannot canonicalize: a set holding a Date
-   and an Instant for one moment, or an Instant it cannot print."
+  "The directory name for key `k`, or nil for a damaged record's key that
+   the content hash cannot canonicalize."
   [k]
   (try
     (when (vector? k) (disk/key-name k))
@@ -102,13 +101,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} listing
-  "`k`'s chain on disk as a store that verified it to revision `after`
-   reads it: `{:chain/revisions [n ...] :chain/tip record :chain/records
-   [[revision record] ...]}`. Every revision present, in order; the record
-   at `after` read again, nil when `after` is 0; and each record after it.
-   A record is read whole with its digest, `disk/read-digested`, or is its
-   read's refusal. The refusal when the
-   chain's directory cannot be listed or holds a file that is not a record."
+  "`k`'s chain as a store verified to revision `after` reads it: every
+   revision present in order, the record at `after` again (nil at 0), and
+   each later record, as `{:chain/revisions :chain/tip :chain/records}`,
+   each record read by `disk/read-digested`. The refusal when the chain's
+   directory cannot be listed or holds a file that is not a record."
   [dir k after]
   (anomaly/let-ok [files (disk/record-files (key-dir dir k))
                    pairs (numbered k files)]
