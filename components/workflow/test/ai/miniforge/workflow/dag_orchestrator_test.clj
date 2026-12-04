@@ -40,6 +40,11 @@
 
 (def ^{:stratum 0} id-d (random-uuid))
 
+(def ^{:stratum 0} ^:private detached-spec-branch
+  "Spec branch of a run from a detached checkout: what
+   `git rev-parse --abbrev-ref HEAD` prints when no branch is checked out."
+  "HEAD")
+
 ;; Per-task base branch chaining — `task-sub-opts` resolves the right
 ;; base branch from the per-workflow registry so a downstream task's
 ;; sub-workflow forks off its dependency's persisted branch instead of
@@ -332,6 +337,21 @@
                  (registry-context {id-a {:branch "task-a"}} "main")
                  (make-task-def id-b "B" #{id-a}))]
       (is (= "main" (:release/base-branch child)))))
+
+  (testing "a run from a detached checkout (spec branch \"HEAD\") sets NO
+            :release/base-branch for a task that falls back to the spec
+            branch: \"HEAD\" names no branch, and the release would fetch
+            it and open its PR against it. The worktree still forks there."
+    (let [root  (dag-orch/task-sub-opts (registry-context {} detached-spec-branch)
+                                        (make-task-def id-a "A"))
+          child (dag-orch/task-sub-opts
+                 (registry-context {id-a {:branch "task-a" :pr-branch "mf/a-pushed"}}
+                                   detached-spec-branch)
+                 (make-task-def id-b "B" #{id-a}))]
+      (is (not (contains? root :release/base-branch)))
+      (is (= detached-spec-branch (:branch root)) "the worktree fork point is unchanged")
+      (is (= "mf/a-pushed" (:release/base-branch child))
+          "a chained task still stacks on its parent's pushed branch")))
 
   (testing "single-arity (task-def nil, adapter / non-DAG path) sets NO
             :release/base-branch — no forced override/fetch in the release
