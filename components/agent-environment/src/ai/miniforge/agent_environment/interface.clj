@@ -26,6 +26,7 @@
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.ledger.file :as file-ledger]
    [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
+   [ai.miniforge.agent-environment.ledger.transfer :as transfer]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.schema :as schema]
    [ai.miniforge.agent-environment.validation :as v]))
@@ -140,7 +141,36 @@
    stable storage, and controllers in any process sharing `dir` share its
    leases. Instants in entries read back as Instants."
   [dir]
-  (or (v/check v/LedgerDir dir) (file-ledger/create dir)))
+  (or (v/check v/LocalPath dir) (file-ledger/create dir)))
+
+(defn ^{:stratum 0} export-ledger!
+  "Write every entry in ledger store `store` to `file`, one EDN document
+   forced to stable storage, with a digest of its records, so a fresh
+   service can restore the ledger. Stop every controller using `store`
+   first: an entry written after the export is not in it. Keep `file` out
+   of every file ledger's directory, whose `.edn` files that store reads
+   as its records. Returns
+   `{:ledger-export/count n :ledger-export/digest d}`, or a ledger anomaly:
+   the store's own, or one for an entry with no single EDN form to write
+   or digest."
+  [store file]
+  (or (v/check v/LedgerStore store v/LocalPath file) (transfer/export! store file)))
+
+(defn ^{:stratum 0} restore-ledger!
+  "Restore the export in `file` into ledger store `store`, overwriting
+   nothing. Every record is checked and every key read before the first
+   write, so nothing is written when the export cannot be read, was
+   changed after export, or stores an entry under a key its request or
+   lease does not name (`ledger-export-invalid`); when `store` holds
+   another entry for one of its keys (`ledger-restore-conflict`); or when
+   `store` cannot answer. A key already holding the same entry is written
+   again, so every key a restore reports was acknowledged by `store` in
+   that restore. Returns `{:ledger-restore/written [k]
+   :ledger-restore/unchanged [k]}`. A write the store refuses returns its
+   anomaly carrying both lists so far, and restoring the same export again
+   finishes the job."
+  [store file]
+  (or (v/check v/LedgerStore store v/LocalPath file) (transfer/restore! store file)))
 
 (defn ^{:stratum 0} fake-provider
   "An in-memory provider; `ai.miniforge.agent-environment.fake` documents
