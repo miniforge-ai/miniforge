@@ -43,6 +43,13 @@
    made under older settings."
   "stale-profile")
 
+(def ^{:stratum 0} cluster-uid "The UID of the fixture cluster's kube-system namespace." "cluster-uid-1")
+
+(def ^{:stratum 0} stale-profile
+  "A profile hash other than the one any fixture settings give: a namespace
+   made under older settings."
+  "stale-profile")
+
 (def ^{:stratum 0} other-uid
   "The UID of a namespace recreated under the environment's name."
   "ns-uid-2")

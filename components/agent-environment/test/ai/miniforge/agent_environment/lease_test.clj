@@ -61,6 +61,22 @@
      :entry/claim claim
      :entry/environment {:environment/lease current}}))
 
+(deftest ^{:stratum 1} test-an-orphan-is-what-no-generation-of-the-entry-owns
+  (let [held {:entry/state :state/provisioned :entry/generation 2}
+        released (assoc held :entry/state :state/released)]
+    (testing "given an older generation → an orphan"
+      (is (lease/orphan? held {:observed/uid uid :observed/generation 1})))
+    (testing "given the entry's own generation → owned, until the entry is released"
+      (is (not (lease/orphan? held {:observed/uid uid :observed/generation 2})))
+      (is (lease/orphan? released {:observed/uid uid :observed/generation 2})))
+    (testing "given a newer generation → a later reservation's, never an orphan"
+      (is (not (lease/orphan? released {:observed/uid uid :observed/generation 3}))))
+    (testing "given nothing, or what this contract did not make → never an orphan"
+      (is (not (lease/orphan? released {:observed/uid nil :observed/generation 1})))
+      (is (not (lease/orphan? released {:observed/uid uid :observed/generation nil})))
+      (is (not (lease/orphan? released {:observed/uid uid :observed/generation 0})))
+      (is (not (lease/orphan? released {:observed/uid uid :observed/generation "1"}))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-acquire-decision-per-ledger-state
