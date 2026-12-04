@@ -123,12 +123,11 @@
                                 :anomalies.agent-environment/environment-releasing)
                             {})))
 
-(defn- ^{:stratum 1} deleted
-  "Send `cleanup`'s deletes at `target` and verify them: the steps, with
+(defn ^{:stratum 1} deleted
+  "Send the deletes for `uid` at `target` and verify them: the steps, with
    whether the deletes applied and whether the UID is gone."
-  [c target cleanup]
-  (let [uid (:cleanup/uid cleanup)
-        at (assoc target :target/uid uid)
+  [c target uid]
+  (let [at (assoc target :target/uid uid)
         steps (support/reported-steps (protocol/deprovision! (support/provider c) at) :deprovision/steps)
         verified? (gone? c at uid)
         verify-outcome (if verified? :outcome/applied :outcome/uncertain)]
@@ -148,7 +147,7 @@
         cleanup (intent (random-uuid) (:lease/environment-uid lease) (:lease/generation lease) now)]
     (anomaly/let-ok [changed (controller/settle! c lease (partial requested-under-lease lease now cleanup))
                      _ (unowned cleanup changed lease now)]
-      (let [{:keys [steps applied? verified?]} (deleted c target cleanup)
+      (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup))
             recorded (controller/settle! c lease (partial outcome-recorded cleanup applied? verified?))
             settled (or (superseded cleanup recorded) recorded)]
         (support/recorded-call settled {:call/outcome (receipt/steps-outcome steps)} steps)))))
@@ -170,7 +169,7 @@
         changed (controller/change-entry! c k (partial requested environment cleanup claim))]
     (if (or (anomaly/anomaly? changed) (not (owns? cleanup changed)))
       {:cleanup/receipt nil :cleanup/recorded changed}
-      (let [{:keys [steps applied? verified?]} (deleted c target cleanup)
+      (let [{:keys [steps applied? verified?]} (deleted c target (:cleanup/uid cleanup))
             recorded (controller/change-entry! c k (partial outcome-recorded cleanup applied? verified?))
             outcome (receipt/steps-outcome steps)
             cleaned (controller/record! c subject :environment/release outcome steps reason)]
