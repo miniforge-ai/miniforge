@@ -25,23 +25,25 @@ record the platform keeps of a task's files can be changed by the agent, or is b
 
 1. **Task branch.** It lives in the shared ref store, so the agent can reset, amend or delete it.
 2. **Persist bundle.** `archive-bundle!` runs `git add -A` and `git commit --no-verify` inside the worktree under
-   the shared config. So it follows `.gitignore` and `.gitattributes` the agent edited, and runs any
-   `core.fsmonitor` or post-commit hook that config names. Every phase overwrites the one file,
+   the shared config. So it follows `.gitignore` and `.gitattributes` the agent edited. Since #2527 these git calls
+   run with hooks and `core.fsmonitor` off. Every phase overwrites the one file,
    `<archive-dir>/<workflow-id>/<env-id>.bundle` (`persist-opts` passes the environment id as `:task-id`).
 3. **Scratch refs.** `scratch-commit!` writes `refs/miniforge/scratch/<workflow-id>` into the shared ref store. Only
    the interface exports it; no production code calls it.
 
-Two problems found while checking this against the code:
+Two problems found while checking this against the code on 2026-11-08. The first is still open on `main`. The
+second was fixed by #2476:
 
 1. **A `--from-phase` rewind restores later work.** `apply-from-phase` (`bases/cli/.../commands/resume.clj`) picks
    the checkpoint of the last kept phase. `restore-local-workspace-checkpoint!` passes only `:bundle-path` and
    `:branch` to `restore-from-bundle!`, which fetches the bundle's branch tip. That bundle was overwritten by the
    latest phase, so the rewind starts from work its docstring says it never restores. The event's
    `:workspace/commit-sha` is recorded, but the restore does not use it.
-2. **`host-git-guard` does not watch code-execution keys.** Besides remote-tracking refs, the only config keys it
-   compares are remote URLs and `insteadOf` (`redirect-config-pattern`). Running `git config core.hooksPath <dir>`
+2. **`host-git-guard` did not watch code-execution keys.** Besides remote-tracking refs, the only config keys it
+   compared were remote URLs and `insteadOf` (`redirect-config-pattern`). Running `git config core.hooksPath <dir>`
    in a linked worktree writes the host's `.git/config` (tested). The host's next commit, including the operator's
-   own, then runs those hooks.
+   own, then runs those hooks. The guard now also compares the keys in `command-config-pattern`, so it reports
+   this change. It still reports after the fact and does not prevent the write.
 
 ## Goals
 
@@ -357,10 +359,10 @@ runs in the infrastructure store, which implements the application's `SnapshotSt
 
 1. Rewind restores the latest phase's bundle. Fix: restore at the event's `:workspace/commit-sha`. This is a live
    bug, so it lands first.
-2. `host-git-guard` should also watch config keys that run commands or pull in other config, for example
-   `core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, `include.path`, `includeIf.*`, `credential.helper`,
+2. Done in #2476: `host-git-guard` also watches config keys that run commands or pull in other config. Examples
+   are `core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, `include.path`, `includeIf.*`, `credential.helper`,
    `filter.*` and `diff.*.textconv`.
-3. `archive-bundle!`'s git calls should pass `core.hooksPath=/dev/null` and `core.fsmonitor=false`, as the store does.
+3. Done in #2527: `archive-bundle!`'s git calls run with hooks and `core.fsmonitor` off, as the store's do.
 4. A design for task clones in place of linked worktrees. This is the prevention that `host-git-guard`'s docstring
    names.
 5. Retire `scratch-commit!` and `notify-file-written!` once PR 6 lands: the store does what they were meant to, out

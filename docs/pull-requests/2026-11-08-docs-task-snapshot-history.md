@@ -37,13 +37,16 @@ records four decisions:
 
 1. A `--from-phase` rewind restores the latest phase's work. Every phase overwrites the one bundle, and
    `restore-from-bundle!` fetches its branch tip; the kept phase's `:workspace/commit-sha` is ignored.
-2. `host-git-guard` does not watch code-execution config keys. `git config core.hooksPath` run in a linked worktree
-   writes the host's `.git/config`.
+2. `host-git-guard` did not watch code-execution config keys. `git config core.hooksPath` run in a linked worktree
+   writes the host's `.git/config`. #2476 has since fixed this, and the doc says so.
 
 ## Testing Plan
 
-No code. Every claim about current behaviour was checked against `main` at `ea407dfc3`. The git mechanics the
-design relies on were tested in a scratch repo with git 2.48.1:
+No code. Every claim about current behaviour was checked against `main` at `ea407dfc3`. On 2026-12-03 the doc was
+checked again against `main` at `ed0986fe7`. Every file and function it names still exists. Two findings had been
+fixed by #2476 and #2527, and the doc now records that. The rewind finding still holds.
+
+The git mechanics the design relies on were tested in a scratch repo with git 2.48.1:
 
 1. `add --all --force` with `core.excludesFile=/dev/null` keeps ignored files, skips the worktree's `.git` file,
    and stores a nested repo as a gitlink.
