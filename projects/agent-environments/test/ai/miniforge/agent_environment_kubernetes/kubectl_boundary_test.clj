@@ -56,6 +56,19 @@
   "A stand-in that ignores its arguments and copies stdin to stdout."
   "cat")
 
+(def ^{:stratum 0} endless-writer
+  "A stand-in that ignores its arguments and prints without end. GNU `yes`
+   itself would reject kubectl's `--context` and exit."
+  "exec yes")
+
+(def ^{:stratum 0} unread-stdin
+  "Far more than a pipe buffer: the feeder blocks on a stand-in that never reads."
+  (apply str (repeat (* 4 1024 1024) "x")))
+
+(def ^{:stratum 0} hang-ms
+  "Past the deadline and both stop grace periods: a call still running then has hung."
+  15000)
+
 (defn- ^{:stratum 0} stand-in
   "An executable shell script running `body`, deleted when the JVM exits."
   [body]
@@ -124,7 +137,7 @@
     (is (not (alive? pids)))))
 
 (deftest ^{:stratum 2} test-output-past-the-limit-stops-the-call
-  (let [result (kubectl/run (assoc (settings "yes" generous-deadline-ms) :kubernetes/max-output-bytes small-output-bytes)
+  (let [result (kubectl/run (assoc (settings (stand-in endless-writer) generous-deadline-ms) :kubernetes/max-output-bytes small-output-bytes)
                             ["get" "namespace"] nil)]
     (is (= :anomalies.agent-environment-kubernetes/output-limit-exceeded (anomaly/subtype result)))
     (is (= :exhausted (:anomaly/type result)))))
@@ -137,3 +150,12 @@
     (is (= :anomalies.agent-environment-kubernetes/kubectl-interrupted (anomaly/subtype result)))
     (is (true? still-interrupted?))
     (is (not (alive? pids)))))
+
+(deftest ^{:stratum 2} test-unread-stdin-never-holds-up-a-timed-out-call
+  (let [pids (pid-file)
+        call (future (kubectl/run (settings (stand-in (recording pids "trap '' TERM\nexec sleep 30")) short-deadline-ms)
+                                  ["apply" "-f" "-"] unread-stdin))
+        result (deref call hang-ms ::hung)]
+    (testing "given 4 MiB of stdin to a stand-in that ignores SIGTERM and never reads → timed out and killed, no hang"
+      (is (= :anomalies.agent-environment-kubernetes/kubectl-timeout (anomaly/subtype result)))
+      (is (not (alive? pids))))))

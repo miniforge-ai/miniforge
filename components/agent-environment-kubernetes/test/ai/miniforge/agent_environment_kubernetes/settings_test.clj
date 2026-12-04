@@ -36,6 +36,11 @@
 
 (defn- ^{:stratum 0} reason [settings] (anomaly/subtype (kubernetes/settings-failure settings)))
 
+(deftest ^{:stratum 0} test-node-selector-values-may-be-empty
+  (let [role-only {"node-role.kubernetes.io/worker" ""}]
+    (is (nil? (kubernetes/settings-failure (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/node-selector] role-only))))
+    (is (some? (kubernetes/settings-failure (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/node-selector] {"" "x"}))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-settings-name-a-context-and-a-pinned-image
@@ -57,7 +62,10 @@
     (testing "given a registry host with a dot, a port, or localhost → valid"
       (is (nil? (with-image "registry.example.com/team/tool")))
       (is (nil? (with-image "registry:5000/tool")))
-      (is (nil? (with-image "localhost/tool"))))))
+      (is (nil? (with-image "localhost/tool"))))
+    (testing "given a tag before the digest → valid; a malformed tag → invalid"
+      (is (nil? (with-image "docker.io/library/busybox:1.37")))
+      (is (some? (with-image "docker.io/library/busybox:-bad"))))))
 
 (deftest ^{:stratum 1} test-a-dedicated-kernel-always-names-a-runtime-class
   (is (= :anomalies.agent-environment-kubernetes/invalid-settings
