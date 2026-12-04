@@ -64,6 +64,8 @@ The git mechanics the design relies on were tested in a scratch repo with git 2.
 6. A nested repo with an uncommitted change is stored as its HEAD commit only, and a restore into an empty
    directory leaves it empty. The design states this limit.
 7. `fsck --strict --no-dangling <sha>` exits 2 for a missing blob and 3 for a corrupted one.
+8. A `commondir` file in the store redirects git to another repo's config even with an explicit `--git-dir`.
+   Setting `GIT_COMMON_DIR` to the store overrides it.
 
 Snapshot cost was measured on this checkout.
 

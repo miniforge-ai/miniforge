@@ -102,13 +102,14 @@ capsule (N11 §6.1).
    `info/attributes` outranks in-tree `.gitattributes`. Without it, a work tree with `text=auto eol=crlf` was stored
    with LF line endings instead of the CRLF on disk (tested).
 3. Every command is `git --git-dir <dir>`, plus `--work-tree <worktree>` when it touches files, with
-   `-c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false` and
-   a fixed `user.name`/`user.email`. The process starts from an empty environment holding only `PATH`, `LC_ALL=C`,
-   `GIT_CONFIG_GLOBAL=/dev/null` and `GIT_CONFIG_NOSYSTEM=1`, plus the per-write `GIT_INDEX_FILE` the store itself
-   sets (Executor wiring). An explicit `--git-dir` overrides `GIT_DIR` but not an inherited `GIT_INDEX_FILE` or
-   `GIT_OBJECT_DIRECTORY`; a stray `GIT_INDEX_FILE` moved the index (tested). With
-   an explicit `--git-dir` git does no discovery, so it never opens the worktree's `.git` file or the host's
-   `.git/config`.
+   `-c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false` and a
+   fixed `user.name`/`user.email`. The process starts from an empty environment holding only `PATH`, `LC_ALL=C`,
+   `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1` and `GIT_COMMON_DIR=<dir>`, plus the per-write
+   `GIT_INDEX_FILE` the store itself sets (Executor wiring). An explicit `--git-dir` still honours a `commondir` file in
+   that dir. A store with one pointing elsewhere read the other repo's config (tested). Setting `GIT_COMMON_DIR` to the
+   store overrides the file (tested). An explicit `--git-dir` overrides `GIT_DIR` but not an inherited `GIT_INDEX_FILE`
+   or `GIT_OBJECT_DIRECTORY`; a stray `GIT_INDEX_FILE` moved the index (tested). With an explicit `--git-dir` git does
+   no discovery, so it never opens the worktree's `.git` file or the host's `.git/config`.
 4. A snapshot is `add --all --force` and then a commit only if the tree changed. The first commit uses
    `--allow-empty`, so every store has a root commit. Tested: ignored files are kept, and the worktree's own `.git`
    file is skipped. An uninitialized submodule directory is empty, so it is not recorded. So the baseline is read
@@ -191,11 +192,12 @@ error in place of the release result, which would drop snapshot data reported fr
 
 The store also checks the files git reads from it besides objects and refs. The check runs before every store operation
 except init: snapshot, restore, import and repack. The store's `config` and `info/attributes` must match what `init!`
-wrote. `objects/info/alternates` and `refs/replace/` must not exist. A difference reports `:store-tampered`, and the
-store is not used for that operation or later ones. Checking before each snapshot matters. Suppose `info/attributes`
-were removed mid-run. The worktree's attributes would then normalize the bytes the next snapshot stores, and that
-snapshot's recorded SHA would vouch for the changed bytes. Like the SHA check, this detects a deliberate edit; it does
-not prevent one.
+wrote. `commondir`, `objects/info/alternates` and `refs/replace/` must not exist. `GIT_COMMON_DIR` already overrides a
+`commondir` file, so the check reports the edit rather than leaving it in place unnoticed. A difference reports
+`:store-tampered`, and the store is not used for that operation or later ones. Checking before each snapshot matters.
+Suppose `info/attributes` were removed mid-run. The worktree's attributes would then normalize the bytes the next
+snapshot stores, and that snapshot's recorded SHA would vouch for the changed bytes. Like the SHA check, this detects a
+deliberate edit; it does not prevent one.
 
 A snapshot result is `{:kind :phase :sha :tree :tag :dir :changed? :bytes :nested-repos}`, or
 `{:kind :error :reason ...}` on failure. `:nested-repos` is the vector of gitlink paths, empty when there are none.
@@ -259,8 +261,15 @@ Governed mode also acquires a host worktree (`governed-environment/acquire!`), a
 governed record's `:worktree-path` is that host worktree, the implementer resolves its working dir from it
 (`resolve-execution-workdir`), and the host LLM subprocess runs there. `runner_preparation.clj` sets
 `:execution/exec-fn` to the capsule, but no production code reads it. So governed runs keep snapshots of the host
-worktree, the same as local runs. PR 4 turns them off there (`{:worktree {:snapshots? false}}`) only in the same
-change that routes the implementer into the capsule (N11 §6.1), not before.
+worktree, the same as local runs. Keeping the wrapper on is not enough by itself. `attach-capsule` builds the governed
+record from the capsule and keeps only the host worktree's path and executor pair, so the host baseline result is
+dropped. The context then holds only the capsule pair, and `snapshot-workspace!` on that unwrapped pair returns nil. So
+PR 4 makes `attach-capsule` keep the host record's `:workspace/snapshot`. The context gains
+`:execution/snapshot-executor` and `:execution/snapshot-environment-id`: the host worktree pair in governed mode, the
+main pair in local mode. Phase, final and restore calls use that pair. Release already reaches the host pair through
+`release-acquired-environments!`, so the release fallback needs no change. Governed host-worktree snapshots are turned
+off (`{:worktree {:snapshots? false}}`) only in the same change that routes the implementer into the capsule (N11 §6.1),
+not before.
 
 ## Decisions
 
@@ -300,10 +309,14 @@ versus `/Volumes/Work`, with 105 MB of objects. Clones need their own design (fo
    A resume in place keeps the run id and passes the recorded store dir (`:snapshot-dir`), so it reopens the same store.
    A new attempt has its own run id and store. It imports the snapshots it inherits at acquire (`:snapshot-import`).
    That is a `fetch` of their tags from the source run's store into its own, under the same platform flags and
-   environment. It then carries their events forward naming its own store, with each event's other fields,
-   `nested-repos` included, unchanged, as `resume.clj` already carries persisted checkpoints. So every store holds every
-   snapshot its run's events and evidence name, and GC can judge each run's store on that run alone (decision 4). When
-   the source store is already gone, the attempt falls back to the bundle and warns.
+   environment. The source belongs to another run, so the import holds the source store's lock through the fetch. It
+   takes it as acquire does: the source run's slot lock, then the store lock, then it releases the slot lock. The
+   in-process registry rules apply. GC then skips the source while the fetch runs. If the source lock is busy, or the
+   fetch fails, nothing is carried forward and the attempt falls back to the bundle. Only after the fetch succeeds does
+   it carry their events forward, naming its own store. Each event's other fields, `nested-repos` included, stay
+   unchanged, as `resume.clj` already carries persisted checkpoints. So every store holds every snapshot its run's
+   events and evidence name, and GC can judge each run's store on that run alone (decision 4). When the source store is
+   already gone, the attempt falls back to the bundle and warns.
 3. **Evidence (N6).** An optional `:evidence/workspace-snapshots` field holds
    `[{:kind :phase :sha :tree :tag :nested-repos}]`. `:nested-repos` lists paths only, so evidence shows which paths
    a snapshot does not cover without holding any of their content.
@@ -363,9 +376,9 @@ runs in the infrastructure store, which implements the application's `SnapshotSt
 | 1 | domain | `dag_executor/snapshot_policy.clj`, pure: store path, tag names and the next `n`, the git argv and environment for each operation, result shapes; pure tests | — |
 | 2 | application | `snapshotted.clj` wrapper and the `SnapshotStore` port it calls; `snapshot-workspace!` in the interface; tests with a fake store | 1 |
 | 3 | infrastructure | `dag_executor/snapshot_store.clj`, implementing the port: the slot and store locks; runs PR 1's commands for init, snapshot, verify, restore, import and repack; tests on scratch repos for the cases above | 1, 2 |
-| 4 | wiring | composition in `executor.clj` with PR 3's store, governed runs included until N11 §6.1 lands; `:workflow/snapshot-root` resolution; run id through acquisition; `:workspace/snapshot` kept by `describe`; phase-boundary and final calls; `:execution/workspace-snapshots`; deny-pattern | 3 |
+| 4 | wiring | composition in `executor.clj` with PR 3's store, governed runs included until N11 §6.1 lands; `:workflow/snapshot-root` resolution; run id through acquisition; `:workspace/snapshot` kept by `describe` and `attach-capsule`; `:execution/snapshot-executor` pair; phase-boundary and final calls; `:execution/workspace-snapshots`; deny-pattern | 3 |
 | 5 | adapter | N3 amendment; event schema and constructors; publication at acquire, phase, final and release | 4 |
-| 6 | application | N2-delta §8 amendment; resume and rewind restore from snapshots; `:snapshot-dir` for a resume in place and `:snapshot-import` for a new attempt | 5, follow-up 1 |
+| 6 | application | N2-delta §8 amendment; resume and rewind restore from snapshots; `:snapshot-dir` for a resume in place and `:snapshot-import` for a new attempt, holding the source store's lock | 5, follow-up 1 |
 | 7 | adapter | N6 amendment; `:evidence/workspace-snapshots` in `extract-output`; verifier | 4 |
 | 8 | infrastructure | snapshot dirs in the checkpoint GC pass, deleting under the slot and store locks | 4 |
 
