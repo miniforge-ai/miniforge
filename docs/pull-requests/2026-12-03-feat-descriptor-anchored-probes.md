@@ -69,7 +69,7 @@ Only the supported installed runtime dialect executes; other native images refus
 ## Review integration
 
 The real sibling directory-binding fix is separated into prerequisite #2606.
-This runner must consume its shared launcher and restricted UTF-8 environment before its next push.
+This runner consumes its merged shared launcher and restricted UTF-8 environment.
 
 Linux mount-profile metadata now resolves relative roots through the kernel cwd link.
 Publication and lock I/O remain relative to the held directory.
@@ -90,6 +90,13 @@ UTF-8 environment policy (four failures), each with zero errors in every context
 Production and fixture consumers now use the shared retained-runtime launcher/environment.
 The unused original native launcher was removed after tracing all consumers.
 Current-head CI remains required after the prerequisite's actual squash is composed.
+
+The actual #2606 squash is now composed, preserving its classpath and OCI test fixes.
+The final native packet passed 93 tests/393 assertions in all four runtime contexts.
+The adversarial pass consolidated duplicated neutral EDN printing across both storage launchers.
+The changed printer fault still causes two intended failures and zero errors in every context.
+All four changed namespace examples execute in every context.
+Incoming PR documents also needed prose-lint fixes; their technical claims and counts are unchanged.
 
 ## Deployment plan
 

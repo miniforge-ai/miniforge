@@ -3,7 +3,8 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.boundary.anchored-probe-packet
   "Preserve host-selected peer paths and lossless transport across a cwd change."
-  (:require [ai.miniforge.file-durability.boundary.probe-runtime :as runtime])
+  (:require [ai.miniforge.file-durability.boundary.probe-runtime :as runtime]
+            [ai.miniforge.file-durability.wire-text :as wire])
   (:import [java.io File]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -12,11 +13,6 @@
   (let [executable (.getAbsolutePath ^File (:peer/executable peer))
         paths (runtime/absolute-classpath (:peer/classpath peer))]
     (assoc peer :peer/executable executable :peer/classpath paths)))
-
-(defn- ^{:stratum 0} encoded [request]
-  (binding [*print-length* nil *print-level* nil *print-dup* false
-            *print-readably* true *print-meta* false *print-namespace-maps* false]
-    (pr-str request)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -28,11 +24,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} text [expected peer limits]
-  (encoded (request expected peer limits)))
+  (wire/encode (request expected peer limits)))
 
 (defn ^{:stratum 2} qualification-text [profile expected peer limits]
   (-> (request expected peer limits)
       (assoc :probe/storage-profile profile)
-      encoded))
+      wire/encode))
 
 (comment (runtime/absolute-classpath "."))
