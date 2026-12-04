@@ -31,14 +31,15 @@ record the platform keeps of a task's files can be changed by the agent, or is b
 3. **Scratch refs.** `scratch-commit!` writes `refs/miniforge/scratch/<workflow-id>` into the shared ref store. Only
    the interface exports it; no production code calls it.
 
-Two problems found while checking this against the code on 2026-11-08. The first is still open on `main`. The
-second was fixed by #2476:
+Two problems found while checking this against the code on 2026-11-08. Both have since been fixed on `main`, the first
+by #2477 and the second by #2476:
 
-1. **A `--from-phase` rewind restores later work.** `apply-from-phase` (`bases/cli/.../commands/resume.clj`) picks
-   the checkpoint of the last kept phase. `restore-local-workspace-checkpoint!` passes only `:bundle-path` and
-   `:branch` to `restore-from-bundle!`, which fetches the bundle's branch tip. That bundle was overwritten by the
-   latest phase, so the rewind starts from work its docstring says it never restores. The event's
-   `:workspace/commit-sha` is recorded, but the restore does not use it.
+1. **A `--from-phase` rewind restored later work.** `apply-from-phase` (`bases/cli/.../commands/resume.clj`) picks the
+   checkpoint of the last kept phase. `restore-local-workspace-checkpoint!` passed only `:bundle-path` and `:branch` to
+   `restore-from-bundle!`, which fetches the bundle's branch tip. That bundle was overwritten by the latest phase, so
+   the rewind started from work its docstring says it never restores. Since #2477 the restore pins the branch at the
+   checkpoint's `:workspace/commit-sha`. The resumed worktree's HEAD is then read and compared with it. A missing
+   commit, a mismatch or an unreadable HEAD refuses the resume.
 2. **`host-git-guard` did not watch code-execution keys.** Besides remote-tracking refs, the only config keys it
    compared were remote URLs and `insteadOf` (`redirect-config-pattern`). Running `git config core.hooksPath <dir>`
    in a linked worktree writes the host's `.git/config` (tested). The host's next commit, including the operator's
@@ -302,11 +303,11 @@ versus `/Volumes/Work`, with 105 MB of objects. Clones need their own design (fo
    3. final, in `runner_session.clj`;
    4. the release fallback, in `boundary/environment.clj` and `runner_cleanup.clj`.
 2. **Resume (N2-delta §8).** `extract-workspace-snapshots` goes in `workflow_resume/core.clj`, beside
-   `extract-workspace-checkpoints`. `apply-from-phase` picks the snapshot of the last kept phase, by the same rule
-   as the checkpoint. The worktree is first placed at that phase's `:workspace/commit-sha`, which is follow-up 1's
-   fix. After acquire, `restore-workspace!` resets its files to the snapshot. This is a second step: the bundle
-   restore has to happen before the worktree exists, and the snapshot restore needs it to exist. With no usable
-   snapshot (pruned, or a bad SHA), resume falls back to the bundle and warns.
+   `extract-workspace-checkpoints`. `apply-from-phase` picks the snapshot of the last kept phase, by the same rule as
+   the checkpoint. The worktree is first placed at that phase's `:workspace/commit-sha`, which #2477 already does. After
+   acquire, `restore-workspace!` resets its files to the snapshot. This is a second step: the bundle restore has to
+   happen before the worktree exists, and the snapshot restore needs it to exist. With no usable snapshot (pruned, or a
+   bad SHA), resume falls back to the bundle and warns.
 
    A resume in place keeps the run id and passes the recorded store dir (`:snapshot-dir`), so it reopens the same store.
    A new attempt has its own run id and store. It imports the snapshots it inherits at acquire (`:snapshot-import`).
@@ -382,14 +383,14 @@ runs in the infrastructure store, which implements the application's `SnapshotSt
 | 3 | infrastructure | `dag_executor/snapshot_store.clj`, implementing the port: the slot and store locks; runs PR 1's commands for init, snapshot, verify, restore, import and repack; tests on scratch repos for the cases above | 1, 2 |
 | 4 | wiring | composition in `executor.clj` with PR 3's store, governed runs included until N11 §6.1 lands; `:workflow/snapshot-root` resolution; run id through acquisition; `:workspace/snapshot` kept by `describe` and `attach-capsule`; `:execution/snapshot-executor` pair; phase-boundary and final calls; `:execution/workspace-snapshots`; deny-pattern | 3 |
 | 5 | adapter | N3 amendment; event schema and constructors; publication at acquire, phase, final and release | 4 |
-| 6 | application | N2-delta §8 amendment; resume and rewind restore from snapshots; `:snapshot-dir` for a resume in place and `:snapshot-import` for a new attempt, holding the source store's lock | 5, follow-up 1 |
+| 6 | application | N2-delta §8 amendment; resume and rewind restore from snapshots; `:snapshot-dir` for a resume in place and `:snapshot-import` for a new attempt, holding the source store's lock | 5 (follow-up 1 done in #2477) |
 | 7 | adapter | N6 amendment; `:evidence/workspace-snapshots` in `extract-output`; verifier | 4 |
 | 8 | infrastructure | snapshot dirs in the checkpoint GC pass, deleting under the slot and store locks | 4 |
 
 ## Follow-ups outside this design
 
-1. Rewind restores the latest phase's bundle. Fix: restore at the event's `:workspace/commit-sha`. This is a live
-   bug, so it lands first.
+1. Done in #2477: a rewind pins the task branch at the kept checkpoint's `:workspace/commit-sha`. It refuses the
+   resume when the worktree's HEAD does not match.
 2. Done in #2476: `host-git-guard` also watches config keys that run commands or pull in other config. Examples
    are `core.hooksPath`, `core.fsmonitor`, `core.sshCommand`, `include.path`, `includeIf.*`, `credential.helper`,
    `filter.*` and `diff.*.textconv`.

@@ -37,19 +37,20 @@ follow-ups found while tracing.
 
 ## Findings recorded in the doc
 
-1. A `--from-phase` rewind restores the latest phase's work. Every phase overwrites the one bundle, and
-   `restore-from-bundle!` fetches its branch tip; the kept phase's `:workspace/commit-sha` is ignored.
+1. A `--from-phase` rewind restored the latest phase's work. Every phase overwrites the one bundle, and
+   `restore-from-bundle!` fetches its branch tip; the kept phase's `:workspace/commit-sha` was ignored. #2477 has since
+   fixed this, and the doc says so.
 2. `host-git-guard` did not watch code-execution config keys. `git config core.hooksPath` run in a linked worktree
    writes the host's `.git/config`. #2476 has since fixed this, and the doc says so.
 
 ## Testing Plan
 
 No code. Every claim about current behaviour was checked against `main` at `ea407dfc3`. On 2026-12-03 the doc was
-checked again against `main` at `ed0986fe7`. Every file and function it names still exists. Two findings had been
-fixed by #2476 and #2527, and the doc now records that. The rewind finding still holds. Review on that `main` found
-four more facts, each checked in the code. The governed implementer still works in the host worktree. An SSH clone
-uses the image's key. `copy-from-container` already has a 64 MiB ceiling. Store metadata needs a check before every
-operation, not only at acquire and restore.
+checked again against `main` at `ed0986fe7`. Every file and function it names still exists. Two findings had been fixed
+by #2476 and #2527, and the doc now records that. The rewind finding held then; #2477 has since fixed it, and the doc
+records that too. Review on that `main` found four more facts, each checked in the code. The governed implementer still
+works in the host worktree. An SSH clone uses the image's key. `copy-from-container` already has a 64 MiB ceiling. Store
+metadata needs a check before every operation, not only at acquire and restore.
 
 The git mechanics the design relies on were tested in a scratch repo with git 2.48.1:
 
