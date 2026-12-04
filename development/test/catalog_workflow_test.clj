@@ -53,3 +53,21 @@
                         (get-in workflow [:jobs :publish :steps]))]
     (is (= "receipts/baseline" (get downloads "catalog-experiment-baseline")))
     (is (= "receipts/candidate" (get downloads "catalog-experiment-candidate")))))
+
+(deftest ^{:stratum 0} trusted-jobs-require-only-the-catalogs-scoped-app-permissions
+  (let [workflow (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml"))
+        expected {:client-id "${{ vars.OSS_IMPROVEMENT_APP_CLIENT_ID }}"
+                  :private-key "${{ secrets.OSS_IMPROVEMENT_APP_PRIVATE_KEY || secrets.CI_BOT_WRITE_PEM }}"
+                  :owner "miniforge-ai"
+                  :repositories "miniforge"
+                  :permission-actions "read"
+                  :permission-checks "read"
+                  :permission-statuses "read"
+                  :permission-contents "write"
+                  :permission-pull-requests "write"}]
+    (doseq [job [:cycle :open-pr :publish]]
+      (let [tokens (filter #(str/starts-with? (get % :uses "") "actions/create-github-app-token@")
+                           (get-in workflow [:jobs job :steps]))]
+        (is (= 1 (count tokens)))
+        (is (= "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc" (:uses (first tokens))))
+        (is (= expected (:with (first tokens))))))))
