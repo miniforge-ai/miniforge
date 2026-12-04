@@ -53,11 +53,25 @@
   [err]
   {:kubectl/exit 1 :kubectl/out "" :kubectl/err err})
 
+(def ^{:stratum 0} pod
+  "The workload pod's name for the fixture namespace UID."
+  "workload-ns-uid-1")
+
 (defn ^{:stratum 0} namespace-json
   "What `kubectl get namespace -o json` prints for a namespace with `ns-uid`
-   labelled with lease `gen`."
-  [ns-uid gen]
-  (json/generate-string {:metadata {:uid ns-uid :labels {:miniforge.ai/lease-generation (str gen)}}}))
+   labelled with lease `gen`, and with `isolation` when given."
+  ([ns-uid gen] (namespace-json ns-uid gen nil))
+  ([ns-uid gen isolation]
+   (let [labels (cond-> {:miniforge.ai/lease-generation (str gen)} isolation (assoc :miniforge.ai/isolation isolation))]
+     (json/generate-string {:metadata {:uid ns-uid :labels labels}}))))
+
+(defn ^{:stratum 0} pod-json
+  "What `kubectl get pod -o json` prints for a pod labelled `isolation` on
+   `runtime-class` whose Ready condition has `ready`."
+  [isolation runtime-class ready]
+  (json/generate-string {:metadata {:labels {:miniforge.ai/isolation isolation}}
+                         :spec (cond-> {} runtime-class (assoc :runtimeClassName runtime-class))
+                         :status {:phase "Running" :conditions [{:type "Ready" :status ready}]}}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -89,6 +103,11 @@
   "A `get namespace` answer showing `ns-uid` at the fixture generation."
   [ns-uid]
   (result 0 (namespace-json ns-uid generation)))
+
+(defn ^{:stratum 1} labelled-read
+  "A `get namespace` answer showing `ns-uid` provisioned for `isolation`."
+  [ns-uid isolation]
+  (result 0 (namespace-json ns-uid generation isolation)))
 
 (defn ^{:stratum 1} settings
   "Defaults plus a test context, with `:isolation/dedicated-kernel` mapped

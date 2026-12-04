@@ -57,6 +57,30 @@
 (def ^{:stratum 0} small-limits
   {:limits/cpu-millicores 100 :limits/memory-mib 64 :limits/ephemeral-storage-mib 64})
 
+(defn- ^{:stratum 0} polled
+  "Call `poll` until `done?` holds for its answer or `attempts` run out,
+   `interval-ms` apart. Real pods start asynchronously; this is the one
+   place these tests wait."
+  [attempts interval-ms done? poll]
+  (loop [n attempts]
+    (let [r (poll)]
+      (if (or (done? r) (zero? n))
+        r
+        (do (Thread/sleep (long interval-ms)) (recur (dec n)))))))
+
+(def ^{:stratum 0} spawn-timeout-ms
+  "Deadline for an exec that leaves a background process behind: kubectl
+   exec does not return while it lives, so the call is cut here once the
+   process is started."
+  5000)
+
+(defn- ^{:stratum 0} live-command
+  "A command exiting 0 only while the pid recorded in `file` names a running
+   process. A killed orphan stays a zombie under the keep-alive, which does
+   not reap, so `kill -0` alone would count it alive."
+  [file]
+  (str "s=$(cat /proc/$(cat " file ")/stat 2>/dev/null) || exit 1; set -- ${s##*) }; [ \"$1\" != Z ]"))
+
 (defn- ^{:stratum 0} configured?
   [ctx config-file]
   (boolean (and ctx (str/starts-with? ctx "kind-") (not (str/blank? config-file)))))
@@ -76,14 +100,9 @@
     (kubernetes/kubectl-run settings args stdin)))
 
 (defn- ^{:stratum 1} await-ready
-  "Poll a readiness thunk until ready or out of attempts. Real pods start
-   asynchronously; this is the one place a test waits."
+  "Poll a readiness thunk until ready or out of attempts."
   [poll]
-  (loop [n ready-attempts]
-    (let [r (poll)]
-      (if (or (:readiness/ready? r) (zero? n))
-        r
-        (do (Thread/sleep (long ready-interval-ms)) (recur (dec n)))))))
+  (polled ready-attempts ready-interval-ms :readiness/ready? poll))
 
 (def ^{:stratum 1} context (System/getenv context-env))
 
@@ -91,6 +110,13 @@
 
 (defn- ^{:stratum 1} dedicated-request []
   {:environment/isolation :isolation/dedicated-kernel
+   :environment/limits small-limits
+   :environment/tenant-id (random-uuid)
+   :environment/run-id (random-uuid)
+   :environment/task-id (random-uuid)})
+
+(defn- ^{:stratum 1} shared-request []
+  {:environment/isolation :isolation/shared-kernel
    :environment/limits small-limits
    :environment/tenant-id (random-uuid)
    :environment/run-id (random-uuid)
@@ -105,6 +131,11 @@
       (assoc :kubernetes/kubeconfig config-file)
       (assoc-in [:kubernetes/runtimes :isolation/dedicated-kernel]
                 {:runtime/class absent-runtime-class :runtime/node-selector {}})))
+
+(defn- ^{:stratum 1} await-observed
+  "Poll `observe` until the target is ready or out of attempts."
+  [provider target]
+  (polled ready-attempts ready-interval-ms :observed/ready? #(protocol/observe provider target)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -148,3 +179,26 @@
         (is (= [:outcome/applied] (mapv :step/outcome (:deprovision/steps stale))))
         (is (= second-uid (:observed/uid still-there))))
       (protocol/deprovision! provider (assoc target :target/uid second-uid)))))
+
+(deftest ^{:stratum 2} test-cancel-stops-orphans-and-oddly-named-processes
+  (when (configured? context kubeconfig)
+    (let [provider (kubernetes/create-provider (settings context kubeconfig))
+          target (forced-target)
+          uid (:provision/uid (protocol/provision! provider target (shared-request)))
+          leased (assoc target :target/uid uid)
+          run! #(protocol/exec! provider leased {:exec/argv ["sh" "-c" %] :exec/timeout-ms 30000})
+          spawn! #(protocol/exec! provider leased {:exec/argv ["sh" "-c" %] :exec/timeout-ms spawn-timeout-ms})
+          gone? #(not= 0 (:exec/exit (run! (live-command %))))]
+      (try
+        (await-observed provider leased)
+        (spawn! "sleep 300 & echo $! > /tmp/orphan.pid")
+        (protocol/write-file! provider leased "/tmp/w) Z x" "#!/bin/sh\necho $$ > /tmp/named.pid\nwhile :; do sleep 1; done\n")
+        (spawn! "chmod +x '/tmp/w) Z x' && ('/tmp/w) Z x' &) && until [ -s /tmp/named.pid ]; do sleep 0.1; done")
+        (testing "given both started → both running before the cancel"
+          (is (not (gone? "/tmp/orphan.pid")))
+          (is (not (gone? "/tmp/named.pid"))))
+        (testing "given an orphan reparented to PID 1 and a process named `w) Z x` → both stopped, cancel applied"
+          (is (= [:outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! provider leased)))))
+          (is (gone? "/tmp/orphan.pid"))
+          (is (gone? "/tmp/named.pid")))
+        (finally (protocol/deprovision! provider leased))))))
