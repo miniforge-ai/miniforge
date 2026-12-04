@@ -39,7 +39,8 @@
    same proxy (`proxy-request-opts`). A probe that went direct would
    fail on every attempt behind a proxy, and the monitor would kill a
    healthy agent."
-  (:require [clojure.string :as str]
+  (:require [ai.miniforge.llm.tls-trust :as tls-trust]
+            [clojure.string :as str]
             [org.httpkit.client :as http]
             [slingshot.slingshot :refer [try+]]))
 
@@ -110,14 +111,25 @@
   [status]
   (<= 200 status 299))
 
+(defn- ^{:stratum 0} failure-status
+  "Status of a probe that failed with `ex`: `:probe-untrusted` when the
+   probe's TLS trust store refused the endpoint's certificate (the probe
+   reached the endpoint, so the network is not the problem),
+   `:unreachable` for anything else."
+  [ex]
+  (if (tls-trust/trust-failure? ex)
+    :probe-untrusted
+    :unreachable))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; Probe primitive
 (defn- ^{:stratum 1} response-status
-  "Classify an http-kit response as `:healthy`, `:unreachable` or
-   `:proxy-auth-required`.
+  "Classify an http-kit response as `:healthy`, `:unreachable`,
+   `:proxy-auth-required` or `:probe-untrusted`.
 
-   An exception (`:error`) or a missing `:status` is `:unreachable`. A
+   An exception (`:error`) is classified by `failure-status`. A missing
+   `:status` is `:unreachable`. A
    407 comes from a proxy that wants credentials: `:proxy-auth-required`.
    From the origin (a direct probe, or an http probe relayed by a proxy)
    any other status is `:healthy`: a 4xx or even a 5xx means the network
@@ -127,7 +139,10 @@
   [response tunneled?]
   (let [status (:status response)]
     (cond
-      (not (and (map? response) (nil? (:error response)) (pos-int? status)))
+      (some? (:error response))
+      (failure-status (:error response))
+
+      (not (and (map? response) (pos-int? status)))
       :unreachable
 
       (= proxy-auth-required-status status)
@@ -191,23 +206,25 @@
       nil)))
 
 (defn ^{:stratum 2} probe-network
-  "Probe `probe-url` and return `:healthy`, `:unreachable` or
-   `:proxy-auth-required`.
+  "Probe `probe-url` and return `:healthy`, `:unreachable`,
+   `:proxy-auth-required` or `:probe-untrusted`.
 
    `:healthy` when the probe receives an HTTP response within
    `:timeout-ms` (any status code from the origin counts — a 4xx still
    proves the network reached the server; through a CONNECT tunnel only
    2xx, see `response-status`). `:proxy-auth-required` when a proxy
-   answers 407: the probe cannot tell whether the provider is reachable,
-   so callers must treat it as neither healthy nor failed.
-   `:unreachable` on any failure mode:
+   answers 407, and `:probe-untrusted` when the probe's TLS trust store
+   refuses the endpoint's certificate (a TLS-inspecting proxy whose CA
+   this runtime has not loaded): either way the probe cannot tell whether
+   the provider is reachable, so callers must treat it as neither healthy
+   nor failed.
+   `:unreachable` on any other failure mode:
    - http-kit's response carries `:error` (DNS failure, connection
      refused, timeout, etc.).
    - The request map promise is missing `:status` for any reason.
    - The http call itself throws or the `@` deref throws (http-kit can
-     surface failures via either channel; both must be treated as
-     `:unreachable` so the probe stays safe to call from the PR-B
-     scheduler loop).
+     surface failures via either channel; both are classified alike
+     so the probe stays safe to call from the PR-B scheduler loop).
 
    Options (`opts`):
    - `:timeout-ms`  — per-probe deadline; defaults to
@@ -235,9 +252,10 @@
                           (proxy-request-opts probe-url env))
            response @(http-client request)]
        (response-status response (boolean (:tunnel? request))))
-     (catch Exception _
+     (catch Exception e
        ;; http-kit can also surface connection failures as a thrown
        ;; exception (see `llm_client/http-post-request` comments).
        ;; Swallow both shapes here so the scheduler loop never crashes
-       ;; on a probe.
-       :unreachable))))
+       ;; on a probe. Plain `try`: `try+` would not catch an `ex-info`
+       ;; carrying a map under `(catch Exception ...)`.
+       (failure-status e)))))
