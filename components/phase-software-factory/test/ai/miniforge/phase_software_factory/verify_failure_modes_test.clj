@@ -158,6 +158,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} ^:private killed-after-printed-header
+  "A run stopped in its next namespace after a namespace that printed a
+   failure header and then reported no failure."
+  (str passing-run-printing-a-header "\nTesting demo.next-test\n"))
+
 (deftest ^{:stratum 1} parse-test-output-sums-every-cargo-summary-test
   (testing "every Cargo test binary's summary counts, not just the first, so a
             library without unit tests does not hide the integration tests"
@@ -392,7 +397,9 @@
     (with-redefs-fn {run-tests-var (fn [_ & _opts] test-results)}
       #(get-in (enter ctx) [:phase :result]))))
 
-(deftest ^{:stratum 1} parse-test-output-marks-an-uncounted-exit-test
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} parse-test-output-marks-an-uncounted-exit-test
   ;; Dogfood 2026-12-04: the OOM killer stopped a 7 GB test JVM after seven
   ;; clean projects. The run exited 137 with every count clean, and verify
   ;; reported "0 failure(s), 1 error(s)", naming nothing.
@@ -422,9 +429,12 @@
     (let [r (verify/parse-test-output passing-run-printing-a-header 0)]
       (is (true? (:passed? r)))
       (is (= 0 (:fail-count r)))
+      (is (= [] (:failures r)))))
+  (testing "given a killed run after a namespace that printed a header → uncounted"
+    (let [r (verify/parse-test-output killed-after-printed-header oom-killed-exit)]
+      (is (true? (:uncounted-error? r)))
+      (is (= 0 (:fail-count r)))
       (is (= [] (:failures r))))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 ;------------------------------------------------------------------------------ Enter Tests
 (deftest ^{:stratum 2} verify-succeeds-when-tests-pass-test

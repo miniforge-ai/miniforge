@@ -23,6 +23,17 @@
   [fail-count error-count exit-code]
   (and (zero? fail-count) (zero? error-count) (not (zero? exit-code))))
 
+(defn- ^{:stratum 0} unfinished-namespace
+  "The output after its last namespace summary line: what a stopped run's
+   unfinished namespace printed. A failure header before a clean summary
+   belongs to a namespace that reported no failure, so a test printed it."
+  [output]
+  (->> (str/split-lines (str output))
+       reverse
+       (take-while #(nil? (re-find config/namespace-summary-pattern %)))
+       reverse
+       (str/join "\n")))
+
 (defn- ^{:stratum 0} header-counts
   "[failures errors] counted from every FAIL / ERROR header in `output`,
    past the cap on kept blocks. A run stopped after a namespace's failure
@@ -110,9 +121,11 @@
         summed-errors (sum-groups config/namespace-summary-pattern 2 output)
         clean? (and (zero? summed-failures) (zero? summed-errors))
         passed? (and clean? (zero? exit-code))
-        blocks (if passed? [] (failure-blocks output))
-        [failures errors] (if (and clean? (not passed?))
-                            (header-counts output)
+        clean-failure? (and clean? (not passed?))
+        failing-output (if clean-failure? (unfinished-namespace output) output)
+        blocks (if passed? [] (failure-blocks failing-output))
+        [failures errors] (if clean-failure?
+                            (header-counts failing-output)
                             [summed-failures summed-errors])
         tests (sum-groups config/ran-tests-pattern 1 output)
         assertions (sum-groups config/ran-tests-pattern 2 output)]
