@@ -1,0 +1,107 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment.ledger.chain-files
+  "Where the journal store keeps each key's chain: a directory per key
+   under the store's directory, holding one record file per revision,
+   named by the revision. Each read returns its result or the store's
+   refusal, as `ledger.disk` does."
+  (:require
+   [ai.miniforge.agent-environment.ledger.chain :as chain]
+   [ai.miniforge.agent-environment.ledger.disk :as disk]
+   [ai.miniforge.agent-environment.refusal :as refusal]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [clojure.java.io :as io])
+  (:import
+   [java.io File]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} revision-of
+  [^File file]
+  (chain/revision-of (.getName file)))
+
+(defn- ^{:stratum 0} key-dir
+  "The directory holding `k`'s chain: one key names the same directory in
+   every process."
+  ^File [dir k]
+  (io/file dir (disk/key-name k)))
+
+(defn- ^{:stratum 0} newer?
+  [after [revision _]]
+  (< after revision))
+
+(defn- ^{:stratum 0} read-pair
+  [[revision file]]
+  [revision (disk/read-document file)])
+
+(defn- ^{:stratum 0} unreadable
+  "The refusal for `file`, under `k`'s chain or naming `k`, for the reason
+   `detail` names."
+  [k detail ^File file]
+  (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
+                          {:ledger/key k :ledger/detail detail :ledger/path (.getPath file)}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} chain-file
+  "The file for `k`'s record at `revision`."
+  ^File [dir k revision]
+  (io/file (key-dir dir k) (chain/record-name revision)))
+
+(defn- ^{:stratum 1} numbered
+  "`files` as `[revision file]` pairs in revision order, or the refusal
+   for the first file whose name is not a revision."
+  [k files]
+  (if-let [unnumbered (first (remove revision-of files))]
+    (unreadable k :history/stray-file unnumbered)
+    (sort-by first (mapv (juxt revision-of identity) files))))
+
+(defn- ^{:stratum 1} chain-key
+  "The key the chain in directory `dir` holds, read from its first record;
+   nil for a directory with no records yet, or the refusal when the first
+   record cannot be read or names a key this directory is not for."
+  [^File dir]
+  (let [first-file (io/file dir (chain/record-name 1))]
+    (anomaly/let-ok [files (disk/record-files dir)
+                     first-record (when (seq files) (disk/read-document first-file))]
+      (let [k (:ledger/key first-record)]
+        (cond
+          (nil? first-record) nil
+          (and (vector? k) (= (.getName dir) (disk/key-name k))) k
+          :else (unreadable k :history/misplaced-chain first-file))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} listing
+  "`k`'s chain on disk after revision `after`: `{:chain/last-revision n
+   :chain/records [[revision record] ...]}`, each record read whole or its
+   read's refusal, n 0 for a key with no records. The refusal when the
+   chain's directory cannot be listed or holds a file that is not a record."
+  [dir k after]
+  (anomaly/let-ok [files (disk/record-files (key-dir dir k))
+                   pairs (numbered k files)]
+    {:chain/last-revision (or (first (last pairs)) 0)
+     :chain/records (into [] (comp (filter (partial newer? after)) (map read-pair)) pairs)}))
+
+(defn ^{:stratum 2} chain-keys
+  "The key of every chain under `dir`, or the refusal when `dir` cannot
+   be listed or a chain's first record cannot be read or is misplaced."
+  [dir]
+  (anomaly/let-ok [dirs (disk/subdirectories (io/file dir))]
+    (let [ks (mapv chain-key dirs)]
+      (or (first (filter anomaly/anomaly? ks)) (filterv some? ks)))))
