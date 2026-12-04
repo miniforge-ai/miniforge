@@ -79,9 +79,12 @@ into `keyword-pattern`. That keeps two literal copies of one boundary,
 and a later edit to one copy brings the bug back. With the filter, the
 two cannot disagree.
 
-Cost: `content-tokens` now runs one `token-present?` scan of the content
-per candidate token. `removed-tokens` already runs one scan per candidate
-over the after-content, so the gate's scanning roughly doubles.
+Cost: `content-tokens` removes duplicate matches first, then runs one
+`token-present?` scan of the content per distinct candidate.
+`removed-tokens` already runs one scan per candidate over the
+after-content, so the gate's scanning roughly doubles. Filtering before
+deduplication would scan once per occurrence; a test pins one scan per
+distinct candidate.
 
 ## Testing Plan
 
@@ -94,7 +97,10 @@ over the after-content, so the gate's scanning roughly doubles.
    where it also appears as a whole token. Every extracted token is
    `token-present?` in its own content, across three fixtures. Six of
    these assertions fail on main.
-3. Ran all 26 gate test namespaces on the JVM: 254 tests, 931
+3. `content-tokens-scans-each-distinct-candidate-once`: 50 copies of the
+   comment produce no repeated `token-present?` scan. It fails when the
+   filter runs before deduplication.
+4. Ran all 26 gate test namespaces on the JVM: 255 tests, 933
    assertions, 0 failures. `changed-paths-are-listed-as-named-on-disk`
    needs a UTF-8 locale (`LANG=C.UTF-8`). Without one it fails on main
    too.

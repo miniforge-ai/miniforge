@@ -55,6 +55,11 @@
        ";; happy path below marks :completed/:failed after drain;\n"
        "(defn f [] {:status :running})"))
 
+(def ^{:stratum 0} repeated-occurrences
+  "How many times a fixture repeats one prose line: enough that a scan
+   per occurrence, rather than per distinct candidate, shows in the count."
+  50)
+
 (deftest ^{:stratum 0} content-tokens-extracts-keywords-and-def-names
   (let [tokens (stale/content-tokens
                 "(defn read-ledger [x]\n  {:entries [] :skipped 0 :a 1})\n(def ^{:stratum 0} ledger-filename \"f\")")]
@@ -118,6 +123,17 @@
                                     [(str/replace prose-keyword-src
                                                   ":completed/:failed"
                                                   "the terminal status")])))))
+
+(deftest ^{:stratum 1} content-tokens-scans-each-distinct-candidate-once
+  (let [scanned (atom [])
+        present? stale/token-present?
+        content (str/join "\n" (repeat repeated-occurrences prose-keyword-src))]
+    (with-redefs [stale/token-present? (fn [blob token]
+                                         (swap! scanned conj token)
+                                         (present? blob token))]
+      (stale/content-tokens content))
+    (is (seq @scanned))
+    (is (= (count (distinct @scanned)) (count @scanned)))))
 
 (deftest ^{:stratum 1} check-guards
   (testing "no changed files -> pass, no warnings"

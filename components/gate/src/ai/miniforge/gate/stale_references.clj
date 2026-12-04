@@ -177,7 +177,7 @@
   ;; strings directly; def-name-pattern captures the bound name.
   (let [s (str content)]
     (into #{}
-          (filter #(token-present? s %))
+          (comp (distinct) (filter #(token-present? s %)))
           (concat (re-seq keyword-pattern s)
                   (map second (re-seq def-name-pattern s))))))
 
