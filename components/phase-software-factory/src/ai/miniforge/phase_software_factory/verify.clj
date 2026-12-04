@@ -241,12 +241,19 @@
         ;; timeout or a rate limit.
         output-text? (some #(true? (get-in result [:metrics %]))
                            [:parse-error? :output-limit? :output-unsettled?])
+        ;; A run that counted failing tests reports their names and
+        ;; counts, never a provider's reply: a test named for rate limits,
+        ;; or 429 failures, is not a rate limit. The timeout check stays
+        ;; unguarded: a capsule run that timed out can count failures from
+        ;; its partial output.
+        tests-failed? (pos? (get-in result [:metrics :fail-count] 0))
         timeout? (and (= :error agent-status)
                       (not output-text?)
                       (some-> (get-in result [:error :message])
                               (str/includes? timeout-message-fragment)))
         rate-limited? (and (= :error agent-status)
                            (not output-text?)
+                           (not tests-failed?)
                            (let [msg (str (get-in result [:error :message]))]
                              (re-find verify-rate-limit-pattern msg)))
         phase-status (cond

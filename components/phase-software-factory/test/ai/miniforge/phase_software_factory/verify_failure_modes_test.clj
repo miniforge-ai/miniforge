@@ -153,6 +153,18 @@
   "SIGKILL's signal number, the one the kernel's out-of-memory killer sends."
   9)
 
+(def ^{:stratum 0} ^:private rate-limit-test-failed
+  "A run whose one failing test is named for rate limits. Verify's summary
+   names that test."
+  (str "Testing demo.client-test\n\n"
+       "FAIL in (rate-limit-retry-test) (client_test.clj:9)\n"
+       "expected: 1\n  actual: 2\n\n"
+       "Ran 1 tests containing 1 assertions.\n1 failures, 0 errors.\n"))
+
+(def ^{:stratum 0} ^:private failed-429-times
+  "A run that counts 429 failures. Verify's summary states the count."
+  "Ran 429 tests containing 429 assertions.\n429 failures, 0 errors.\n")
+
 (def ^{:stratum 0} ^:private oom-killed-exit
   "The exit code of a run SIGKILL stopped: `output-config/signal-exit-base`
    plus `sigkill`."
@@ -505,6 +517,19 @@
     (let [result (entered-result (verify/parse-test-output cut-after-failure oom-killed-exit))]
       (is (= 1 (get-in result [:metrics :fail-count])))
       (is (= ["cut-off-test"] (map :test (get-in result [:metrics :failures])))))))
+
+(deftest ^{:stratum 2} a-counted-failure-is-never-read-as-a-rate-limit-test
+  ;; A counted failure's summary holds test names and counts, never a
+  ;; provider's reply, so matching them against the rate-limit pattern ends
+  ;; the workflow for a test that only needs fixing.
+  (doseq [[given output] [["a failing test named for rate limits" rate-limit-test-failed]
+                          ["429 failing tests" failed-429-times]]]
+    (testing (str "given " given " → the run redirects to implement")
+      (let [entered (entered-result (verify/parse-test-output output 1))
+            left    (verify/leave-verify (make-leave-ctx entered :implement))]
+        (is (re-find #"429|rate-limit" (get-in entered [:error :message]))
+            "the summary holds text the rate-limit pattern matches")
+        (is (= :repair-requested (get-in left [:phase :verdict])))))))
 
 (use-fixtures :each
   (fn [f]
