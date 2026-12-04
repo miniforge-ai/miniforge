@@ -10,12 +10,20 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Require PR write from the known read-only App
+      - name: Verify the read App credentials with a supported read capability
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: Iv23liQUf79NZq0mGIr1
+          private-key: ${{ secrets.MINIFORGE_CI_BOT_KEY }}
+          owner: miniforge-ai
+          repositories: miniforge
+          permission-contents: read
+      - name: Require PR write from the same read-only App
         id: app
         continue-on-error: true
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:
-          app-id: ${{ secrets.MINIFORGE_CI_BOT_APPID }}
+          client-id: Iv23liQUf79NZq0mGIr1
           private-key: ${{ secrets.MINIFORGE_CI_BOT_KEY }}
           owner: miniforge-ai
           repositories: miniforge
