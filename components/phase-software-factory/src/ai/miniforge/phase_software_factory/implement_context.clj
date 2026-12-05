@@ -158,6 +158,20 @@
                  (get-in ctx [:execution/phase-results phase-name :phase/gate-failures]))
                [:implement :verify])))
 
+(defn ^{:stratum 0} earlier-gate-failures
+  "Gate failures from the run's denial history that `current` (the latest
+   denials, from `prior-gate-failures`) does not already carry, oldest first
+   and without repeats. Each round's fix can trip another rule; without the
+   earlier denials the next attempt can undo a fix an earlier round asked for.
+   nil when there are none."
+  [ctx current]
+  (let [shown (set current)]
+    (->> (:execution/gate-failure-history ctx)
+         (mapcat :gate-failures)
+         distinct
+         (remove shown)
+         seq)))
+
 (defn ^{:stratum 0} build-verify-failures
   "Extract lean verify-failure data from phase results.
    In the environment model, test metrics are in :result :metrics."

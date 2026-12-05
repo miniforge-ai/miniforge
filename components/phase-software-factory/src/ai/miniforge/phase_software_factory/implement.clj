@@ -87,6 +87,7 @@
         ;; a wall into a repair instruction — deny, retry with the
         ;; evidence, fix, pass.
         gate-failures (impl-context/prior-gate-failures ctx)
+        earlier-gate-failures (impl-context/earlier-gate-failures ctx gate-failures)
         {:keys [formatted manifest]} (kb-helpers/inject-with-manifest
                                        (:knowledge-store ctx) :implementer (get input :tags []))
         base-task (impl-context/assoc-optional-task-fields
@@ -107,6 +108,8 @@
                (assoc :task/verify-failures (impl-context/build-verify-failures verify-failure))
                gate-failures
                (assoc :task/gate-failures (vec gate-failures))
+               earlier-gate-failures
+               (assoc :task/earlier-gate-failures (vec earlier-gate-failures))
                review-feedback
                (assoc :task/review-feedback review-feedback)
                phase-handoff
