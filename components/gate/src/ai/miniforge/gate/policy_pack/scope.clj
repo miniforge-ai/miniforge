@@ -21,7 +21,8 @@
    touched file predates the change and becomes a non-blocking warning.
 
    Each finding names its file under `:file` and its line under `:line`, as
-   `semantic-analyzer` reports them. A finding the gate cannot place blocks
+   `semantic-analyzer` reports them, and is first moved to the nearby line
+   its quote is on (see `placement`). A finding the gate cannot place blocks
    as before: one with no positive line or a line past the file's last, or
    in a file whose edits cannot be found because there is no checkout, no
    base resolves, git fails, or the content or its base cannot be read."
@@ -31,6 +32,7 @@
    [ai.miniforge.gate.git-change :as git-change]
    [ai.miniforge.gate.messages :as msg]
    [ai.miniforge.gate.policy-pack.artifact :as artifact]
+   [ai.miniforge.gate.policy-pack.placement :as placement]
    [babashka.fs :as fs]
    [clojure.string :as str]))
 
@@ -58,6 +60,14 @@
     (boolean (and edited (pos-int? line) (<= line line-count)
                   (not (contains? edited line))))))
 
+(defn- ^{:stratum 0} placed
+  "Judge FINDING moved to the line its quote is on (see
+   `placement/placed-line`); as cited when SCOPE does not cover its file."
+  [scope finding]
+  (if-let [line-texts (get-in scope [(:file finding) :line-texts])]
+    (assoc finding :line (placement/placed-line line-texts finding))
+    finding))
+
 (defn- ^{:stratum 0} outside-change-message
   "The warning message for VIOLATION's FINDINGS outside the change."
   [violation findings]
@@ -66,18 +76,20 @@
           :sites   (str/join ", " (map #(str (:file %) ":" (:line %)) findings))}))
 
 (defn- ^{:stratum 0} file-scope
-  "{:edited lines :line-count n} for changed FILE ({:path :content}): the
-   lines the change edits, diffed against BASE under DIR as NAME, and how
-   many lines the file has, trailing blank lines included. Nil when the
-   edits cannot be placed."
+  "{:edited lines :line-count n :line-texts texts} for changed FILE ({:path
+   :content}): the lines the change edits, diffed against BASE under DIR as
+   NAME, how many lines the file has, trailing blank lines included, and
+   the text of each line. Nil when the edits cannot be placed."
   [ctx base dir name {:keys [path content]}]
   (when (and (string? path) (string? content))
     (when-let [diff (git-change/version-diff ctx base path content dir name)]
-      (let [lines (edited-forms/edited-lines path content
-                                             (git-change/base-text ctx base path)
-                                             (set (map first (git-change/added-lines diff))))]
+      (let [lines      (edited-forms/edited-lines path content
+                                                  (git-change/base-text ctx base path)
+                                                  (set (map first (git-change/added-lines diff))))
+            line-texts (vec (str/split-lines content))]
         (when-not (anomaly/anomaly? lines)
-          {:edited     lines
+          {:line-texts line-texts
+           :edited     lines
            :line-count (+ (count (re-seq #"\n" content))
                           (if (or (= "" content) (str/ends-with? content "\n")) 0 1))})))))
 
@@ -103,15 +115,16 @@
           (finally (fs/delete-tree dir)))))))
 
 (defn- ^{:stratum 1} scope-entry
-  "Judge violation ENTRY split by SCOPE: findings outside the change move to
-   a :warn copy of the entry whose message says so; the rest stay in ENTRY.
-   The blocking part comes last because `checks/classify-rules` keeps a
-   rule's last entry as its evidence summary."
+  "Judge violation ENTRY split by SCOPE, each finding first placed on the
+   line it quotes (`placed`): findings outside the change move to a :warn
+   copy of the entry whose message says so; the rest stay in ENTRY. The
+   blocking part comes last because `checks/classify-rules` keeps a rule's
+   last entry as its evidence summary."
   [scope {:keys [violation] :as entry}]
-  (let [{outside true inside false} (group-by #(outside-change? scope %)
-                                              (:violations violation))]
+  (let [findings                    (mapv (partial placed scope) (:violations violation))
+        {outside true inside false} (group-by (partial outside-change? scope) findings)]
     (if (empty? outside)
-      [entry]
+      [(assoc-in entry [:violation :violations] findings)]
       (cond-> [(-> entry
                    (assoc-in [:rule :rule/enforcement :action] :warn)
                    (assoc :violation (assoc violation
