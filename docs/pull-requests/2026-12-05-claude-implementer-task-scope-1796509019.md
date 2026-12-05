@@ -66,9 +66,11 @@ round (about 15 minutes) on a rename.
       the plan and intent are not listed there either.
 3. `repo-index` message catalog (which holds the implementer prompt's
    section text): headers and intros for the two sections. The paths intro
-   says review is scoped to the paths and each path is used exactly as
-   written; the task description and criteria say whether to create, edit
-   or delete each file.
+   says review is scoped to the paths, a directory covering the files under
+   it (`reviewer.scope/entry-matches-file?`); each path is used exactly as
+   written unless the task description asks for another name; the task
+   description and criteria say whether to create, edit, delete or rename
+   each file.
 4. Tests:
    1. `implementer_task_sections_test.clj`: both sections render as
       bullets, in order, between the description and the plan; a
