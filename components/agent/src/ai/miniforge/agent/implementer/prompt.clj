@@ -235,11 +235,14 @@
                               (conj (format-phase-handoff-section phase-handoff))
                               desc
                               (conj desc)
-                              (seq files-in-scope)
+                              ;; The paths and criteria qualify a description.
+                              ;; A task without one keeps the whole-map
+                              ;; fallback below, which carries them too.
+                              (and desc (seq files-in-scope))
                               (conj (format-list-section :prompt/task-files-header
                                                          :prompt/task-files-intro
                                                          files-in-scope))
-                              (seq acceptance-criteria)
+                              (and desc (seq acceptance-criteria))
                               (conj (format-list-section :prompt/acceptance-criteria-header
                                                          :prompt/acceptance-criteria-intro
                                                          acceptance-criteria))
