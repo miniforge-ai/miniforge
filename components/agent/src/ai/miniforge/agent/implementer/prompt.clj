@@ -146,11 +146,13 @@
 
 (defn- ^{:stratum 0} format-list-section
   "A markdown section with the catalog's HEADER-KEY text as its heading,
-   its INTRO-KEY text, and one bullet per item of ITEMS."
+   its INTRO-KEY text, and one bullet per item of ITEMS. An item's later
+   lines are indented under its bullet, so a multi-line item stays one
+   bullet."
   [header-key intro-key items]
   (str "\n\n## " (messages/t header-key) "\n\n"
        (messages/t intro-key) "\n\n"
-       (str/join "\n" (map #(str "- " %) items))))
+       (str/join "\n" (map #(str "- " (str/replace % #"\r?\n" "\n  ")) items))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -1160,7 +1160,13 @@
       (let [ctx (update (create-base-context) :execution/input merge input-extra)
             {:keys [task]} (implement/build-implement-task ctx)]
         (is (not (contains? task :task/files-in-scope)))
-        (is (not (contains? task :task/acceptance-criteria)))))))
+        (is (not (contains? task :task/acceptance-criteria))))))
+  (testing "given a spec run's scope, which the CLI runner nests under
+            :context → no task paths (they are reference files there)"
+    (let [ctx (assoc-in (create-base-context) [:execution/input :context :files-in-scope]
+                        (:files-in-scope dag-task-input))
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (not (contains? task :task/files-in-scope))))))
 
 (deftest ^{:stratum 2} build-implement-task-puts-failing-tests-in-front-test
   ;; Series 8 (2026-09-04): head 30 + tail 25 lines of a 6,681-line run

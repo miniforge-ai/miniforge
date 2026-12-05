@@ -18,7 +18,7 @@ blocked it for the missing planned file.
 
 The implement phase now copies both onto the implementer's task, and the
 implementer prompt shows them after the task description, as a list of the
-files the task owns and a list of its acceptance criteria.
+task's paths and a list of its acceptance criteria.
 
 ## Motivation
 
@@ -41,21 +41,26 @@ round (about 15 minutes) on a rename.
    input key.
 2. `agent/implementer/prompt.clj`:
    1. New Layer 0 `format-list-section`: a heading and an intro from the
-      catalog, then one bullet per item.
+      catalog, then one bullet per item. An item's later lines are indented
+      under its bullet, so a multi-line criterion stays one bullet.
    2. `task->text` renders the files, then the criteria, after the
       description and before the plan. Neither is added to `task-sections`,
       which lists the evidence sections the prompt-sections log reports;
       the plan and intent are not listed there either.
 3. `repo-index` message catalog (which holds the implementer prompt's
-   section text): headers and intros for the two sections.
+   section text): headers and intros for the two sections. The paths intro
+   says review is scoped to the paths and each path is used exactly as
+   written; the task description and criteria say whether to create, edit
+   or delete each file.
 4. Tests:
    1. `implementer_task_sections_test.clj`: both sections render as
-      bullets, in order, between the description and the plan; with nil or
-      empty files and criteria, neither renders and `task-sections` claims
-      neither.
+      bullets, in order, between the description and the plan; a
+      multi-line criterion stays one bullet; with nil or empty files and
+      criteria, neither renders and `task-sections` claims neither.
    2. `implement_test.clj`: a DAG sub-workflow input's files and criteria
       reach the task and the rendered prompt; with neither, or empty ones,
-      the task has neither key.
+      the task has neither key. A spec run's scope, which the CLI runner
+      nests under `:context`, does not become task paths.
 
 ### Scope
 
@@ -77,9 +82,11 @@ would render nothing in production.
 ## Testing Plan
 
 1. Against main's sources, the new tests fail: 5 failures and 1 error
-   across the two namespaces.
+   across the two namespaces. The multi-line criterion case fails on this
+   PR's first commit. The `:context` case guards the existing behavior and
+   passes on main.
 2. With the change, `implementer-task-sections-test`, `implement-test`,
-   `implementer-test` and `implementer-gate-evidence-test`: 96 tests, 409
+   `implementer-test` and `implementer-gate-evidence-test`: 96 tests, 411
    assertions, 0 failures.
 3. `stratum-lint --fix` leaves all four changed Clojure files unchanged and
    the plain pass reports nothing; clj-kondo reports no errors or warnings.
@@ -87,7 +94,13 @@ would render nothing in production.
 ## Deployment Plan
 
 No migration. Implementer prompts for DAG tasks gain the two sections.
-Prompts for non-DAG runs are unchanged: their input has neither key.
+Prompts for spec runs are unchanged: the CLI runner puts a spec's scope
+under `:context :files-in-scope`, which this change does not read, and
+sets no top-level `:files-in-scope` or `:task/acceptance-criteria`. Only
+`dag-sub-workflow/task-sub-input` sets the top-level keys. An input written
+by hand with a top-level `:files-in-scope` also gets the paths section;
+review already scopes to that key for such an input, so the section's text
+holds there too.
 
 ## Related Issues/PRs
 

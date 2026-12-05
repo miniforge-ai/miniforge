@@ -95,6 +95,11 @@
                (str/index-of text (str "- " (first criteria)))
                (str/index-of text (str "- " (second criteria)))
                (str/index-of text "PLAN")))))
+    (testing "given a multi-line criterion → its later lines are indented
+              under its one bullet"
+      (let [text (impl-prompt/task->text
+                  (dag-task [owned-path] ["Option C is chosen\nwith SSE for streaming"]))]
+        (is (str/includes? text "- Option C is chosen\n  with SSE for streaming"))))
     (testing "given no files and no criteria, nil or empty → no section, and
               task-sections claims neither (they define the task; they are
               not evidence)"
