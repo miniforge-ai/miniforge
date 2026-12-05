@@ -25,6 +25,7 @@
             [ai.miniforge.workflow.fsm :as workflow-fsm]
             [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner-defaults :as runner-defaults]
+            [ai.miniforge.workflow.runner-failure-event :as failure-event]
             ;; loaded for its eager guard/action registration
             [ai.miniforge.workflow.standard-guards-and-actions]))
 
@@ -107,7 +108,10 @@
     (testing "given the budget guard failed the run → the response chain records it with the redirect count"
       (is (response/failed? chain))
       (is (= :anomalies.workflow/max-redirects-exceeded (response/last-anomaly chain)))
-      (is (= {:redirect-count max-redirects} (response/last-response chain))))))
+      (is (= {:redirect-count max-redirects} (response/last-response chain))))
+    (testing "given the budget guard failed the run → the failure event classifies it as resource exhaustion"
+      (is (= :failure.class/resource
+             (get-in (failure-event/data out) [:options :failure/class]))))))
 
 (deftest ^{:stratum 2} test-redirects-within-the-budget-record-no-error
   (testing "given exactly the budgeted redirects → the run continues with no error"
