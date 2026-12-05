@@ -20,6 +20,7 @@
    round-trips a report as EDN and JSON."
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.qualification.build :as build]
             [ai.miniforge.qualification.writer :as writer]
             [cheshire.core :as json]
@@ -122,7 +123,7 @@
       (is (.startsWith (.getCanonicalPath (io/file json)) (str base "/"))))))
 
 (deftest ^{:stratum 1} test-writer-refuses-escapes-and-merged-keys
-  (testing "given a symlinked gate directory, two keys one JSON property (also inside a Java map), or EDN that would not read back → an anomaly; an existing JSON file → java.nio throws; no new file"
+  (testing "given a symlinked gate directory, two keys one JSON property (also inside a Java map), or EDN that would not read back → an anomaly; an existing JSON or EDN file → java.nio throws; no new or temp file"
     (let [dir     (temp-dir)
           outside (temp-dir)]
       (Files/createSymbolicLink (.toPath (io/file dir "fixture.gate")) (.toPath (io/file outside))
@@ -137,23 +138,35 @@
       (let [dir (temp-dir)]
         (is (anomaly/anomaly? (writer/write-report! dir unreadable)))
         (is (empty? (.list (io/file dir))))))
-    (let [dir (temp-dir) {:keys [edn json]} (writer/report-paths dir report)]
-      (io/make-parents json) (spit json "old")
-      (is (thrown? Exception (writer/write-report! dir report)))
-      (is (and (not (.exists (io/file edn))) (= "old" (slurp json)))))))
+    (doseq [existing [:json :edn]]
+      (let [dir (temp-dir) paths (writer/report-paths dir report) other (if (= :json existing) :edn :json)]
+        (io/make-parents (existing paths)) (spit (existing paths) "old")
+        (is (thrown? Exception (writer/write-report! dir report)))
+        (is (= "old" (slurp (existing paths))))
+        (is (= [(.getName (io/file (existing paths)))] (vec (.list (.getParentFile (io/file (other paths)))))))))))
 
-(deftest ^{:stratum 1} test-failed-write-removes-only-its-own-file
-  (testing "given a write failing after the file is created (nil text) → throws, file gone; an existing file → kept"
-    (let [path (str (io/file (temp-dir) "r.edn"))]
-      (is (thrown? Exception (#'writer/write-new! path nil)))
-      (is (not (.exists (io/file path))))
-      (spit path "old")
-      (is (thrown? Exception (#'writer/write-new! path "new")))
-      (is (= "old" (slurp path))))))
+(deftest ^{:stratum 1} test-failed-write-leaves-no-temp-file
+  (testing "given a temp write failing after creation (nil text) → throws, no file; publishing onto an existing file → throws, file kept"
+    (let [dir (temp-dir) target (str (io/file dir "r.edn"))]
+      (is (thrown? Exception (#'writer/write-temp! dir nil)))
+      (is (empty? (.list (io/file dir))))
+      (spit target "old")
+      (is (thrown? Exception (#'writer/link! (#'writer/write-temp! dir "new") target dir (volatile! []))))
+      (is (= "old" (slurp target))))))
+
+(deftest ^{:stratum 1} test-failed-directory-sync-leaves-no-report
+  (testing "given a sync failing after the JSON or EDN link → its anomaly, no report file; the rollback's sync failing too → only the JSON stays"
+    (doseq [[failing left] [[#{1} #{}] [#{2} #{}] [#{2 3} #{:json}]]]
+      (let [dir (temp-dir) calls (atom 0) paths (writer/report-paths dir report)]
+        (with-redefs [durability/sync-ancestry! (fn [d] (if (failing (swap! calls inc)) (anomaly/anomaly :fault "sync failed" {}) d))]
+          (is (= "sync failed" (:anomaly/message (writer/write-report! dir report)))))
+        (is (= (set (map #(.getName (io/file (paths %))) left))
+               (set (.list (.getParentFile (io/file (:edn paths)))))))))))
 
 (deftest ^{:stratum 1} test-written-report-round-trips
-  (testing "given a report → the EDN reads back equal, the JSON keeps namespaced names"
+  (testing "given a report → the EDN reads back equal, the JSON keeps namespaced names, no temp file stays"
     (let [{:keys [edn json]} (writer/write-report! (temp-dir) report)]
+      (is (= #{(.getName (io/file edn)) (.getName (io/file json))} (set (.list (.getParentFile (io/file edn))))))
       (is (= report (edn/read-string (slurp edn))))
       (is (= "fixture/gate" (get (json/parse-string (slurp json)) "report/gate-id")))
       (is (= "verdict/pass" (get (json/parse-string (slurp json)) "report/verdict"))))))
