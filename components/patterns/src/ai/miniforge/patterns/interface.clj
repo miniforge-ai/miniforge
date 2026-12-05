@@ -64,12 +64,15 @@
   core/file-extension)
 
 ;; EDN / structured content
-(def ^{:stratum 0} edn-code-block
-  "java.util.regex.Pattern matching a clojure/edn fenced code block
-   (lang tag clojure, edn, or absent). Capture group 1 holds the block
-   body. Use with re-find/re-seq: returns [whole-match body] vectors,
-   nil/empty on no match."
-  core/edn-code-block)
+(def ^{:stratum 0} edn-fenced-form
+  "java.util.regex.Pattern matching the first code fence whose lang tag is
+   clojure, edn, or absent. Capture group 1 holds everything after that
+   fence's line, closing fence and later text included.
+   Read one form from it (`edn/read-string`): the reader ends at the
+   form's last character, so a fence quoted inside an EDN string does not
+   end the block. Use with re-find: returns [whole-match rest] on a hit,
+   nil on no match."
+  core/edn-fenced-form)
 
 (def ^{:stratum 0} inline-already-implemented
   "java.util.regex.Pattern matching an inline

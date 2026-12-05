@@ -30,6 +30,7 @@
    [ai.miniforge.schema.interface :as schema]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.patterns.interface :as patterns]
    [ai.miniforge.response.interface :as response]
    [clojure.string :as str]
    [clojure.edn :as edn]
@@ -75,7 +76,7 @@
    Returns nil if the parsed result is not a map."
   [response-content]
   (try
-    (let [parsed (if-let [match (re-find #"```(?:clojure|edn)?\s*\n([\s\S]*?)\n```" response-content)]
+    (let [parsed (if-let [match (re-find patterns/edn-fenced-form response-content)]
                    (edn/read-string (second match))
                    ;; Try to parse the whole response as EDN
                    (edn/read-string response-content))]

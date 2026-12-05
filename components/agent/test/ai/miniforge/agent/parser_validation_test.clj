@@ -19,12 +19,40 @@
   "Tests for agent response parser validation.
    
    Tests that parsers correctly validate parsed EDN is a map
-   and reject other types (Symbol, List, etc.)."
-  (:require [clojure.test :refer [deftest testing is]]
+   and reject other types (Symbol, List, etc.), and read a fenced map
+   whose strings quote fenced code."
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest testing is]]
             [ai.miniforge.agent.planner :as planner]
+            [ai.miniforge.agent.releaser :as releaser]
+            [ai.miniforge.agent.reviewer.llm-response :as llm-response]
             [ai.miniforge.agent.implementer.code :as impl-code]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} review-quoting-a-fence
+  "A :changes-requested review whose suggestion quotes a fenced code
+   sample. The releaser and implementer parsers accept any map, so it
+   serves them too."
+  {:review/decision :changes-requested
+   :review/summary  "one blocking issue"
+   :review/issues   [{:severity    :blocking
+                      :file        "src/example.clj"
+                      :line        12
+                      :description "re-find runs twice on the same line"
+                      :suggestion  "Bind the match once:\n```clojure\n(when-let [m (re-find p s)] m)\n```"}]})
+
+(def ^{:stratum 0} fenced-map-parsers
+  "Agent parsers that read one EDN map from a fenced block or plain text."
+  {:releaser    releaser/parse-release-response
+   :reviewer    llm-response/parse-review-response
+   :implementer impl-code/parse-code-response})
+
+(defn- ^{:stratum 0} llm-edn
+  "M printed the way an LLM writes EDN: newlines inside strings are raw, so
+   a fence quoted in a string starts its own line."
+  [m]
+  (str/replace (pr-str m) "\\n" "\n"))
 
 (deftest ^{:stratum 0} parse-plan-response-validation-test
   (testing "parse-plan-response validates result is a map"
@@ -91,3 +119,23 @@
     (testing "returns nil for reasoning text without EDN map"
       (let [response "I've analyzed the codebase and the feature looks good. No changes needed."]
         (is (nil? (impl-code/parse-code-response response)))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} fenced-review
+  "`review-quoting-a-fence` in a ```clojure block, as the reviewer returns it."
+  (str "```clojure\n" (llm-edn review-quoting-a-fence) "\n```"))
+
+(def ^{:stratum 1} unclosed-fenced-review
+  "`fenced-review` cut off before its closing fence."
+  (str "```clojure\n" (llm-edn review-quoting-a-fence)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-parsers-read-a-map-that-quotes-a-fence
+  (testing "given a fenced map whose string quotes a fenced code sample → each parser reads the whole map"
+    (doseq [[role parse] fenced-map-parsers]
+      (is (= review-quoting-a-fence (parse fenced-review)) (str role))))
+  (testing "given a fenced map with no closing fence → each parser reads the map"
+    (doseq [[role parse] fenced-map-parsers]
+      (is (= review-quoting-a-fence (parse unclosed-fenced-review)) (str role)))))

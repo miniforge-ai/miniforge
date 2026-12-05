@@ -59,7 +59,7 @@
 (defn- ^{:stratum 0} try-parse-edn-block
   "Try to extract an EDN map from a fenced code block."
   [text]
-  (when-let [match (re-find #"```(?:clojure|edn)?\s*\n([\s\S]*?)\n```" text)]
+  (when-let [match (re-find patterns/edn-fenced-form text)]
     (let [parsed (edn/read-string (second match))]
       (when (map? parsed) parsed))))
 
