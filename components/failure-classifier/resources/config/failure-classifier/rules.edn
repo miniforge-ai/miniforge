@@ -173,4 +173,5 @@
   :anomalies.agent/invoke-failed      :failure.class/agent-error
   :anomalies.agent/parse-failed       :failure.class/agent-error
   :anomalies.workflow/rollback-limit  :failure.class/resource
-  :anomalies.workflow/max-phases      :failure.class/resource}}
+  :anomalies.workflow/max-phases      :failure.class/resource
+  :anomalies.workflow/max-redirects-exceeded :failure.class/resource}}

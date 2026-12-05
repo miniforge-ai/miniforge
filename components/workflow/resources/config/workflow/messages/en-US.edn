@@ -74,7 +74,6 @@
   :status/stopped-dashboard  "⏹  Workflow cancelled by operator intervention"
   :status/stopped-control    "Workflow stopped by control plane"
   :status/empty-completion   "Workflow completed but produced no artifacts or phase results"
-  :status/max-redirects      "Redirect cycle limit exceeded ({max-redirects} redirects)"
   :status/max-redirects-hit  "Exceeded {max-redirects} redirects"
   :status/invalid-phase-transition-event "Invalid phase transition event: {event}"
   :status/terminal-state-transition "Cannot transition from terminal state: {state}"

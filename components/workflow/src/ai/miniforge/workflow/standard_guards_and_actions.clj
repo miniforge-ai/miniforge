@@ -23,7 +23,8 @@
 
      {:on {:phase/fail
            [{:target :failed     :guard :verdict/terminal?}
-            {:target :failed     :guard :budget/redirects-spent?}
+            {:target :failed     :guard :budget/redirects-spent?
+                                 :actions [:redirect/mark-spent]}
             {:target on-fail     :actions [:redirect/inc-count]}
             {:target :failed}]}}
 
@@ -124,6 +125,16 @@
   (sc/assign (fn [ctx _event]
                (update ctx :redirect-count (fnil inc 0)))))
 
+(def ^{:stratum 0} redirect-mark-spent
+  "Action: sets `:redirects-spent?` in the FSM context when the
+   `:budget/redirects-spent?` branch routes a failure to `:failed`. That
+   branch is the only one whose cause the runner cannot read from the
+   event, so it records the cause on the machine; `apply-phase-transition`
+   turns the flag into the run's `:max-redirects-exceeded` error. Uses
+   `sc/assign` directly for the same reason as `redirect-inc-count`."
+  (sc/assign (fn [ctx _event]
+               (assoc ctx :redirects-spent? true))))
+
 (def ^{:stratum 0} infra-inc-count
   "Action: bumps the FSM-context `:infra-retry-count` by 1 on each infra
    retry. Separate counter from `:redirect-count` so transient
@@ -196,5 +207,7 @@
 (guards/register-guard! :budget/redirects-spent?   budget-redirects-spent?)
 
 (actions/register-action! :redirect/inc-count      redirect-inc-count)
+
+(actions/register-action! :redirect/mark-spent     redirect-mark-spent)
 
 (actions/register-action! :infra/inc-count         infra-inc-count)
