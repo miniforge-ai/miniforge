@@ -165,12 +165,14 @@
        seq))
 
 (defn- ^{:stratum 0} criteria-items
-  "A task's acceptance criteria as non-blank strings, in order. A plan
-   written by hand may give one criterion as a lone string; it is one item.
-   Non-string and blank entries are dropped. Nil when none remain."
+  "A task's acceptance criteria as trimmed, non-blank strings, in order. A
+   plan written by hand may give one criterion as a lone string; it is one
+   item. Non-string and blank entries are dropped. Trimming keeps a leading
+   or trailing newline from rendering an empty bullet or a blank line. Nil
+   when none remain."
   [criteria]
   (->> (if (string? criteria) [criteria] criteria)
-       (filter #(and (string? %) (not (str/blank? %))))
+       (keep #(when (string? %) (not-empty (str/trim %))))
        seq))
 
 ;------------------------------------------------------------------------------ Layer 1

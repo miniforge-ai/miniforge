@@ -101,6 +101,12 @@
       (let [text (impl-prompt/task->text
                   (dag-task [owned-path] ["Option C is chosen\nwith SSE for streaming"]))]
         (is (str/includes? text "- Option C is chosen\n  with SSE for streaming"))))
+    (testing "given a criterion with a leading or trailing newline → trimmed:
+              no empty bullet, no blank line inside the section"
+      (let [text (impl-prompt/task->text
+                  (dag-task [owned-path] (map #(str "\n" % "\n") criteria)))]
+        (is (str/includes? text (str "- " (first criteria) "\n- " (second criteria))))
+        (is (not (re-find #"(?m)^- *$" text)))))
     (testing "given padded, blank, nil and repeated paths → the paths listed
               are exactly the ones review scopes to"
       (let [paths [(str "  " owned-path " ") nil "" owned-path "docs/other.md"]

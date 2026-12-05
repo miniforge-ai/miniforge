@@ -52,7 +52,9 @@ round (about 15 minutes) on a rename.
       result instead. New Layer 0
       `criteria-items`: a lone-string criterion (a hand-written `:plan/id`
       plan can give one; `plan-executor` wraps it only for `:dag-id`
-      input) is one item; non-string and blank entries are dropped. Both
+      input) is one item; each criterion is trimmed, so a leading or
+      trailing newline renders no empty bullet or blank line; non-string
+      and blank entries are dropped. Both
       return nil when nothing remains, and the section is then omitted.
    3. `task->text` renders the files, then the criteria, after the
       description and before the plan. Neither is added to `task-sections`,
@@ -69,6 +71,8 @@ round (about 15 minutes) on a rename.
       multi-line criterion stays one bullet; padded, blank, nil and
       repeated paths list exactly the paths `effective-review-scope`
       returns for the same input; a lone-string criterion is one bullet;
+      a criterion wrapped in newlines renders trimmed, with no empty
+      bullet;
       with nil or empty files and criteria, or only blank entries, neither
       renders and `task-sections` claims neither.
    2. `implement_test.clj`: a DAG sub-workflow input's files and criteria
@@ -99,11 +103,12 @@ would render nothing in production.
 1. Against main's sources, the new tests fail: 5 failures and 1 error
    across the two namespaces. The multi-line criterion case fails on this
    PR's first commit; the path-cleanup and lone-string cases fail on its
-   second (1 failure, 1 error). The `:context` case guards the existing
+   second (1 failure, 1 error); the trimmed-criterion case fails on its
+   third (2 failures). The `:context` case guards the existing
    behavior and passes on main.
 2. With the change, `implementer-task-sections-test`, `implement-test`,
    `implementer-test`, `implementer-gate-evidence-test` and
-   `reviewer.scope-test`: 101 tests, 443 assertions, 0 failures.
+   `reviewer.scope-test`: 101 tests, 445 assertions, 0 failures.
 3. `stratum-lint --fix` leaves all four changed Clojure files unchanged and
    the plain pass reports nothing; clj-kondo reports no errors or warnings.
 
