@@ -74,6 +74,13 @@ pre-commit hook rejects any change to it until the namespace is split. That
 split is a separate change. `tester.clj`'s `parse-test-response` uses its
 own lazy pattern and is also left as is.
 
+Exception handling: `read-map` is the one catch site. It wraps only
+`edn/read-string`, library code that throws on malformed text, applied to
+LLM output, and it replaces the catch each parser had. A failed read gives
+nil, the parsers' existing no-map result, which their callers in
+`result-boundary` branch on. Returning anomalies instead would change those
+callers and is not part of this fix.
+
 Interface change: the `patterns` interface swaps `edn-code-block` for
 `edn-fenced-form`. No brick, base or project referenced `edn-code-block`.
 

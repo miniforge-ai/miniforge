@@ -24,7 +24,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} read-map
-  "The first EDN form of TEXT when it is a map, else nil."
+  "The first EDN form of TEXT when it is a map, else nil. The EDN reader
+   throws on malformed text, and LLM text often is; for a parser, a read
+   that fails holds no map."
   [text]
   (try+
     (let [form (edn/read-string text)]
