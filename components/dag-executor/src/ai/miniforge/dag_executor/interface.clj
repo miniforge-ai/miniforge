@@ -63,6 +63,11 @@
   "Extract data from an ok result, or return default if error."
   result/unwrap-or)
 
+(def ^{:stratum 0} unwrap-anomaly
+  "Extract data from an ok result; for an error, a :fault anomaly carrying
+   its message, code and data."
+  result/unwrap-anomaly)
+
 ;; Railway-binding macro
 ;; (.cursor/rules/languages/clojure-railway-binding.mdc — dewey 211)
 (defmacro ^{:stratum 0} when-let-ok
