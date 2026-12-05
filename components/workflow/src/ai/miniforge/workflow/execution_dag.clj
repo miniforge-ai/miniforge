@@ -87,6 +87,15 @@
         target (get-in machine [:workflow/source-states state-id :on :phase/succeed])]
     (get-in machine [:workflow/state->entry target :phase])))
 
+(defn- ^{:stratum 0} dag-context
+  "CTX as the DAG orchestrator reads it. The orchestrator files task events
+   and merge refs under :workflow-id; a run context holds its id as
+   :execution/id."
+  [ctx]
+  (assoc ctx
+         :workflow-id (:execution/id ctx)
+         :pre-completed-ids (get-in ctx [:execution/opts :pre-completed-dag-tasks] #{})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} dag-skip-reason
@@ -245,13 +254,11 @@
             (exec-events/emit-dag-skipped! ctx skip-reason extra)))
         nil)
       (let [plan (extract-plan-from-phase-result phase-result)
-            ctx-with-resume (assoc ctx :pre-completed-ids
-                                   (get-in ctx [:execution/opts :pre-completed-dag-tasks] #{}))
             _ (exec-events/emit-dag-considered! ctx :activated :plan-has-tasks
                                                 {:plan/id (:plan/id plan)
                                                  :plan/task-count (count (:plan/tasks plan))})
             _ (exec-events/emit-dag-activated! ctx plan)
-            dag-result (dag-orch/execute-plan-as-dag plan ctx-with-resume)]
+            dag-result (dag-orch/execute-plan-as-dag plan (dag-context ctx))]
         (if (schema/succeeded? dag-result)
           (apply-dag-success ctx dag-result pipeline
                              transition-to-completed-fn
