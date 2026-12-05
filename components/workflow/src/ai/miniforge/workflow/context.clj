@@ -70,6 +70,10 @@
    :execution/redirect-count   — Derived from machine context
    :execution/unpersisted-phases — Phases whose boundary persist committed
                                  nothing; the next boundary commit names them
+   :execution/gate-failure-history — Every gate-denied phase result's
+                                 {:phase :gate-failures}, oldest first;
+                                 :execution/phase-results keeps only the
+                                 latest. Not persisted.
 
    ### Phase Result Schema
    Entries in :execution/phase-results follow the shape:

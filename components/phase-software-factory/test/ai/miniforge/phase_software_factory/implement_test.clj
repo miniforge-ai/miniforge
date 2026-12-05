@@ -44,6 +44,17 @@
    spells it; `submission` does not match."
   #"(?i)\bsubmit\b")
 
+(defn ^{:stratum 0} gate-denial
+  "One gate's denial in the :phase/gate-failures shape, one error per message."
+  [gate & messages]
+  (let [errors (mapv #(hash-map :message %) messages)]
+    [{:gate gate :errors errors}]))
+
+(defn ^{:stratum 0} verify-round
+  "One :execution/gate-failure-history entry for a denied verify round."
+  [gate-failures]
+  {:phase :verify :gate-failures gate-failures})
+
 ;------------------------------------------------------------------------------ Test Fixtures
 (def ^{:stratum 0} mock-plan-result
   {:plan/id (random-uuid)
@@ -1170,6 +1181,49 @@
       (is (clojure.string/includes? text "Gate denial"))
       (is (clojure.string/includes? text "[stale-references]"))
       (is (clojure.string/includes? text "bb.edn")))))
+
+(deftest ^{:stratum 2} earlier-gate-denials-reach-the-rendered-prompt-test
+  ;; Linux dogfood finding 40: policy-verify denied a throw at namespace
+  ;; load, then a silent config fallback; with only the latest denial in
+  ;; view the next attempt threw again, until the redirect cap.
+  (let [throw-denial    (gate-denial :policy-verify "throw at namespace load")
+        fallback-denial (gate-denial :policy-verify "invalid config silently ignored")
+        ctx (-> (create-base-context)
+                (assoc-in [:execution/phase-results :verify :phase/gate-failures]
+                          fallback-denial)
+                (assoc :execution/gate-failure-history
+                       (mapv verify-round [throw-denial fallback-denial throw-denial])))
+        {:keys [task]} (implement/build-implement-task ctx)
+        text (agent/implementer-task->text task)]
+    (testing "given three denied rounds → the latest stays current; the earlier
+              one rides its own key, once, without the latest"
+      (is (= fallback-denial (:task/gate-failures task)))
+      (is (= throw-denial (:task/earlier-gate-failures task))))
+    (testing "given earlier denials → the prompt renders both rounds"
+      (is (clojure.string/includes? text "throw at namespace load"))
+      (is (clojure.string/includes? text "invalid config silently ignored"))))
+  (testing "given a history holding only the latest denial → no earlier key"
+    (let [denial (gate-denial :tests-pass "1 test failed")
+          ctx (-> (create-base-context)
+                  (assoc-in [:execution/phase-results :verify :phase/gate-failures] denial)
+                  (assoc :execution/gate-failure-history [(verify-round denial)]))
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (= denial (:task/gate-failures task)))
+      (is (not (contains? task :task/earlier-gate-failures))))))
+
+(deftest ^{:stratum 2} earlier-gate-denials-are-compared-per-error-test
+  (testing "given one gate's rounds [A B], [A], then [B] current → A once
+            as earlier, B only as current"
+    (let [current (gate-denial :policy-verify "B")
+          rounds  [(gate-denial :policy-verify "A" "B")
+                   (gate-denial :policy-verify "A")
+                   current]
+          ctx (-> (create-base-context)
+                  (assoc-in [:execution/phase-results :verify :phase/gate-failures] current)
+                  (assoc :execution/gate-failure-history (mapv verify-round rounds)))
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (= current (:task/gate-failures task)))
+      (is (= (gate-denial :policy-verify "A") (:task/earlier-gate-failures task))))))
 
 (deftest ^{:stratum 2} leave-implement-max-total-cut-routes-as-backend-timeout-test
   ;; 2026-09-04 trap-bench series 9: the implementer used to promote files

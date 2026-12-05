@@ -21,11 +21,23 @@
    claim what task->text actually rendered."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [ai.miniforge.agent.implementer.prompt :as impl-prompt]))
+            [ai.miniforge.agent.implementer.prompt :as impl-prompt]
+            [ai.miniforge.repo-index.interface :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} task-sections-mirror-what-renders-test
+(defn ^{:stratum 0} gate-denial
+  "One gate's denial in the :task/gate-failures shape."
+  [message]
+  [{:gate :g :errors [{:message message}]}])
+
+(def ^{:stratum 0} earlier-header
+  "The earlier-denials section header, read from the catalog the prompt uses."
+  (messages/t :prompt/earlier-gate-failures-header))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} task-sections-mirror-what-renders-test
   (testing "an EMPTY :task/gate-failures is neither rendered nor claimed"
     (let [task {:task/description "x" :task/gate-failures []}]
       (is (= [] (impl-prompt/task-sections task)))
@@ -33,7 +45,22 @@
   (testing "a non-empty denial is both rendered and claimed, in render order"
     (let [task {:task/description "x"
                 :task/verify-failures {:test-results {:fail-count 1}}
-                :task/gate-failures [{:gate :g :errors [{:message "m"}]}]}]
+                :task/gate-failures (gate-denial "m")}]
       (is (= [:task/gate-failures :task/verify-failures]
              (impl-prompt/task-sections task)))
-      (is (str/includes? (impl-prompt/task->text task) "Gate denial")))))
+      (is (str/includes? (impl-prompt/task->text task) "Gate denial"))))
+  (testing "given latest and earlier denials → both claimed; earlier renders
+            under its own header after the latest"
+    (let [task {:task/description "x"
+                :task/gate-failures (gate-denial "LATEST-DENIAL")
+                :task/earlier-gate-failures (gate-denial "EARLIER-DENIAL")}
+          text (impl-prompt/task->text task)]
+      (is (= [:task/gate-failures :task/earlier-gate-failures]
+             (impl-prompt/task-sections task)))
+      (is (< (str/index-of text "LATEST-DENIAL")
+             (str/index-of text earlier-header)
+             (str/index-of text "EARLIER-DENIAL")))))
+  (testing "given an EMPTY :task/earlier-gate-failures → neither rendered nor claimed"
+    (let [task {:task/description "x" :task/earlier-gate-failures []}]
+      (is (= [] (impl-prompt/task-sections task)))
+      (is (not (str/includes? (impl-prompt/task->text task) earlier-header))))))
