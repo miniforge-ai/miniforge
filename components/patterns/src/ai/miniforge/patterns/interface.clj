@@ -70,8 +70,9 @@
    fence's line, closing fence and later text included.
    Read one form from it (`edn/read-string`): the reader ends at the
    form's last character, so a fence quoted inside an EDN string does not
-   end the block. Use with re-find: returns [whole-match rest] on a hit,
-   nil on no match."
+   end the block. A fence quoted in a bare map's string also matches, so
+   read text that may be a bare map whole first. Use with re-find: returns
+   [whole-match rest] on a hit, nil on no match."
   core/edn-fenced-form)
 
 (def ^{:stratum 0} inline-already-implemented

@@ -19,8 +19,8 @@
   "Tests for agent response parser validation.
    
    Tests that parsers correctly validate parsed EDN is a map
-   and reject other types (Symbol, List, etc.), and read a fenced map
-   whose strings quote fenced code."
+   and reject other types (Symbol, List, etc.), and read a bare or fenced
+   map whose strings quote fenced code."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest testing is]]
             [ai.miniforge.agent.planner :as planner]
@@ -30,19 +30,25 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} review-quoting-a-fence
-  "A :changes-requested review whose suggestion quotes a fenced code
-   sample. The releaser and implementer parsers accept any map, so it
+(defn- ^{:stratum 0} review-suggesting
+  "A :changes-requested review with one blocking issue whose suggestion is
+   SUGGESTION. The releaser and implementer parsers accept any map, so it
    serves them too."
+  [suggestion]
   {:review/decision :changes-requested
    :review/summary  "one blocking issue"
    :review/issues   [{:severity    :blocking
                       :file        "src/example.clj"
                       :line        12
                       :description "re-find runs twice on the same line"
-                      :suggestion  "Bind the match once:\n```clojure\n(when-let [m (re-find p s)] m)\n```"}]})
+                      :suggestion  suggestion}]})
 
-(def ^{:stratum 0} fenced-map-parsers
+(def ^{:stratum 0} quoted-map-suggestion
+  "A suggestion quoting a fenced EDN map that each parser would accept on
+   its own."
+  "Return a map:\n```edn\n{:status :ok}\n```")
+
+(def ^{:stratum 0} edn-map-parsers
   "Agent parsers that read one EDN map from a fenced block or plain text."
   {:releaser    releaser/parse-release-response
    :reviewer    llm-response/parse-review-response
@@ -122,20 +128,46 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} fenced-review
-  "`review-quoting-a-fence` in a ```clojure block, as the reviewer returns it."
-  (str "```clojure\n" (llm-edn review-quoting-a-fence) "\n```"))
+(def ^{:stratum 1} reviews-quoting-fences
+  "Reviews whose suggestion quotes a fenced sample: a ```clojure form, a
+   shell sample whose fence line ends before the string closes, and an EDN
+   map each parser would accept on its own."
+  (mapv review-suggesting
+        ["Bind the match once:\n```clojure\n(when-let [m (re-find p s)] m)\n```"
+         "Run the suite:\n```bash\nbb test\n```\n"
+         quoted-map-suggestion]))
 
-(def ^{:stratum 1} unclosed-fenced-review
-  "`fenced-review` cut off before its closing fence."
-  (str "```clojure\n" (llm-edn review-quoting-a-fence)))
+(def ^{:stratum 1} malformed-review-quoting-a-map
+  "A review whose one issue has line 0, which the reviewer's issue check
+   rejects, and whose suggestion quotes a fenced EDN map."
+  (assoc-in (review-suggesting quoted-map-suggestion) [:review/issues 0 :line] 0))
+
+(defn- ^{:stratum 1} fenced
+  "REVIEW in a ```clojure block, as the reviewer returns it."
+  [review]
+  (str "```clojure\n" (llm-edn review) "\n```"))
+
+(defn- ^{:stratum 1} unclosed-fenced
+  "REVIEW in a ```clojure block cut off before its closing fence."
+  [review]
+  (str "```clojure\n" (llm-edn review)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-parsers-read-a-map-that-quotes-a-fence
+  (testing "given a bare map whose string quotes a fenced code sample → each parser reads the whole map"
+    (doseq [[role parse] edn-map-parsers
+            review reviews-quoting-fences]
+      (is (= review (parse (llm-edn review))) (str role))))
   (testing "given a fenced map whose string quotes a fenced code sample → each parser reads the whole map"
-    (doseq [[role parse] fenced-map-parsers]
-      (is (= review-quoting-a-fence (parse fenced-review)) (str role))))
+    (doseq [[role parse] edn-map-parsers
+            review reviews-quoting-fences]
+      (is (= review (parse (fenced review))) (str role))))
   (testing "given a fenced map with no closing fence → each parser reads the map"
-    (doseq [[role parse] fenced-map-parsers]
-      (is (= review-quoting-a-fence (parse unclosed-fenced-review)) (str role)))))
+    (doseq [[role parse] edn-map-parsers
+            review reviews-quoting-fences]
+      (is (= review (parse (unclosed-fenced review))) (str role)))))
+
+(deftest ^{:stratum 2} test-reviewer-rejects-a-bare-review-without-reading-its-strings
+  (testing "given a bare review the issue check rejects → the reviewer returns nil, not the map its suggestion quotes"
+    (is (nil? (llm-response/parse-review-response (llm-edn malformed-review-quoting-a-map))))))

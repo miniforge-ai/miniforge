@@ -41,13 +41,12 @@
    - Enumeration-retry validator + recovery (`enumeration-retry?`,
      `well-formed-recovery?`, `recover-review-enumeration`) — re-runs
      the LLM once when a rejection lands without inline blockers"
-  (:require [ai.miniforge.agent.messages :as msg]
+  (:require [ai.miniforge.agent.edn-response :as edn-response]
+            [ai.miniforge.agent.messages :as msg]
             [ai.miniforge.agent.result-boundary :as result-boundary]
             [ai.miniforge.agent.reviewer.issues :as issues]
             [ai.miniforge.agent.reviewer.prompts :as reviewer-prompts]
             [ai.miniforge.llm.interface :as llm]
-            [ai.miniforge.patterns.interface :as patterns]
-            [clojure.edn :as edn]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -57,15 +56,7 @@
   "Parse the LLM response to extract review feedback.
    Handles EDN in code blocks and plain EDN."
   [response-content]
-  (try
-    (let [parsed (if-let [match (re-find patterns/edn-fenced-form response-content)]
-                   (edn/read-string (second match))
-                   (edn/read-string response-content))]
-      (when (and (map? parsed)
-                 (issues/valid-review-issues? parsed))
-        parsed))
-    (catch Exception _
-      nil)))
+  (edn-response/read-response-map issues/valid-review-issues? response-content))
 
 ;; Failure messages
 (defn ^{:stratum 0} review-failure-message
