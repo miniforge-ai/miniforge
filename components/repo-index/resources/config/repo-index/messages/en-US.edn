@@ -39,6 +39,11 @@
   ;; task->text section headers
   :prompt/plan-header             "Plan"
   :prompt/intent-header           "Intent"
+  :prompt/task-files-header       "Files This Task Owns"
+  :prompt/task-files-intro
+  "The plan assigns these paths to this task, and review is scoped to them. Create or edit each one at exactly this path; do not rename or move it:"
+  :prompt/acceptance-criteria-header "Acceptance Criteria"
+  :prompt/acceptance-criteria-intro  "The task is done when each of these holds:"
   :prompt/phase-handoff-header    "Phase Handoff (MUST FIX)"
   :prompt/phase-handoff-intro
   "The previous phase emitted this structured repair request. Treat it as the durable phase-transition contract for this attempt:"

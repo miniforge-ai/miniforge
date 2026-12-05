@@ -55,6 +55,12 @@
   [gate-failures]
   {:phase :verify :gate-failures gate-failures})
 
+(def ^{:stratum 0} dag-task-input
+  "The files and acceptance criteria `dag-sub-workflow/task-sub-input` puts
+   on a DAG task's sub-workflow input, from its plan task."
+  {:files-in-scope ["docs/architecture/adr-n5.md"]
+   :task/acceptance-criteria ["ADR file exists at docs/architecture/adr-n5.md"]})
+
 ;------------------------------------------------------------------------------ Test Fixtures
 (def ^{:stratum 0} mock-plan-result
   {:plan/id (random-uuid)
@@ -1133,6 +1139,28 @@
   (testing "no prior denial -> key absent"
     (let [{:keys [task]} (implement/build-implement-task (create-base-context))]
       (is (not (contains? task :task/gate-failures))))))
+
+(deftest ^{:stratum 2} a-dag-task's-files-and-criteria-reach-the-implementer-test
+  ;; Linux dogfood run 18: the plan gave task A the ADR path in its files
+  ;; and acceptance criteria; the implementer, shown neither, picked
+  ;; another name, and review (scoped to the planned path) blocked.
+  (testing "given a DAG sub-workflow input → the task carries its files and
+            criteria, and the prompt shows each one"
+    (let [{files :files-in-scope criteria :task/acceptance-criteria} dag-task-input
+          ctx (update (create-base-context) :execution/input merge dag-task-input)
+          {:keys [task]} (implement/build-implement-task ctx)
+          text (agent/implementer-task->text task)]
+      (is (= files (:task/files-in-scope task)))
+      (is (= criteria (:task/acceptance-criteria task)))
+      (doseq [line (concat files criteria)]
+        (is (str/includes? text (str "- " line))))))
+  (testing "given an input with neither, or empty ones (a DAG task's default
+            criteria are []) → neither key"
+    (doseq [input-extra [{} {:files-in-scope [] :task/acceptance-criteria []}]]
+      (let [ctx (update (create-base-context) :execution/input merge input-extra)
+            {:keys [task]} (implement/build-implement-task ctx)]
+        (is (not (contains? task :task/files-in-scope)))
+        (is (not (contains? task :task/acceptance-criteria)))))))
 
 (deftest ^{:stratum 2} build-implement-task-puts-failing-tests-in-front-test
   ;; Series 8 (2026-09-04): head 30 + tail 25 lines of a 6,681-line run

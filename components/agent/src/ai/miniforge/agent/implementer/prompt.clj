@@ -17,9 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.implementer.prompt
   "Implementer prompt text: the system prompt and its prompt data, the
-   task text with its plan, intent, review, verify, gate-failure,
-   prior-attempt and phase-handoff sections, the user prompt, and the
-   submission-retry prompt."
+   task text with its files, acceptance criteria, plan, intent, review,
+   verify, gate-failure, prior-attempt and phase-handoff sections, the
+   user prompt, and the submission-retry prompt."
   (:require
    [ai.miniforge.agent.implementer.handoff :as impl-handoff]
    [ai.miniforge.agent.prompts :as prompts]
@@ -144,6 +144,14 @@
        (messages/t :prompt/phase-handoff-intro) "\n\n"
        (impl-handoff/format-phase-handoff-findings (impl-handoff/phase-handoff-findings phase-handoff))))
 
+(defn- ^{:stratum 0} format-list-section
+  "A markdown section with the catalog's HEADER-KEY text as its heading,
+   its INTRO-KEY text, and one bullet per item of ITEMS."
+  [header-key intro-key items]
+  (str "\n\n## " (messages/t header-key) "\n\n"
+       (messages/t intro-key) "\n\n"
+       (str/join "\n" (map #(str "- " %) items))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} format-existing-files
@@ -174,6 +182,8 @@
   (cond
     (string? task) task
     (map? task) (let [desc (or (:task/description task) (:description task) (:content task))
+                      files-in-scope (:task/files-in-scope task)
+                      acceptance-criteria (:task/acceptance-criteria task)
                       plan (:task/plan task)
                       intent (:task/intent task)
                       phase-handoff (:task/phase-handoff task)
@@ -200,6 +210,14 @@
                               (conj (format-phase-handoff-section phase-handoff))
                               desc
                               (conj desc)
+                              (seq files-in-scope)
+                              (conj (format-list-section :prompt/task-files-header
+                                                         :prompt/task-files-intro
+                                                         files-in-scope))
+                              (seq acceptance-criteria)
+                              (conj (format-list-section :prompt/acceptance-criteria-header
+                                                         :prompt/acceptance-criteria-intro
+                                                         acceptance-criteria))
                               plan
                               (conj (format-plan-section plan))
                               (and intent (map? intent))

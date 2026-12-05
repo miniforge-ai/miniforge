@@ -35,6 +35,23 @@
   "The earlier-denials section header, read from the catalog the prompt uses."
   (messages/t :prompt/earlier-gate-failures-header))
 
+(def ^{:stratum 0} owned-path
+  "A path the plan gives a DAG task."
+  "docs/architecture/adr-n5.md")
+
+(def ^{:stratum 0} criteria
+  "A DAG task's acceptance criteria, in the plan's order."
+  ["The ADR exists at its planned path" "Option C is chosen"])
+
+(defn ^{:stratum 0} dag-task
+  "A DAG task's implementer task with FILES and CRITERIA, and a description
+   and plan whose text marks where each renders."
+  [files criteria]
+  {:task/description "DESCRIPTION"
+   :task/files-in-scope files
+   :task/acceptance-criteria criteria
+   :task/plan "PLAN"})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} task-sections-mirror-what-renders-test
@@ -64,3 +81,25 @@
     (let [task {:task/description "x" :task/earlier-gate-failures []}]
       (is (= [] (impl-prompt/task-sections task)))
       (is (not (str/includes? (impl-prompt/task->text task) earlier-header))))))
+
+(deftest ^{:stratum 1} a-dag-task's-files-and-criteria-render-after-its-description-test
+  (let [files-header    (messages/t :prompt/task-files-header)
+        criteria-header (messages/t :prompt/acceptance-criteria-header)]
+    (testing "given files and criteria → bulleted sections, after the
+              description and before the plan"
+      (let [text (impl-prompt/task->text (dag-task [owned-path] criteria))]
+        (is (str/includes? text (str "- " owned-path)))
+        (is (< (str/index-of text "DESCRIPTION")
+               (str/index-of text files-header)
+               (str/index-of text criteria-header)
+               (str/index-of text (str "- " (first criteria)))
+               (str/index-of text (str "- " (second criteria)))
+               (str/index-of text "PLAN")))))
+    (testing "given no files and no criteria, nil or empty → no section, and
+              task-sections claims neither (they define the task; they are
+              not evidence)"
+      (doseq [task [(dag-task nil nil) (dag-task [] [])]]
+        (let [text (impl-prompt/task->text task)]
+          (is (not (str/includes? text files-header)))
+          (is (not (str/includes? text criteria-header)))
+          (is (= [] (impl-prompt/task-sections task))))))))
