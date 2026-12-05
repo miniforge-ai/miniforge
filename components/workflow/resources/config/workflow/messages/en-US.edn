@@ -119,6 +119,11 @@
   "Workflow {workflow-id} failed registration validation"
   :status/dag-executed-summary "DAG executed {task-count} task(s) successfully"
 
+  ;; DAG run failure, with each failed task's message
+  :dag/tasks-failed           "Parallel task execution failed: {reasons}"
+  :dag/task-failure           "task {task-id}: {message}"
+  :dag/task-failure-separator "; "
+
   ;; DAG sub-worktree sync into the parent worktree
   :dag.sync/git-failed
   "Could not list a DAG sub-worktree's changes: git {args} exited {exit}"

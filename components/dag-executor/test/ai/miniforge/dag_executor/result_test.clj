@@ -15,25 +15,25 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.dag-executor.result-test
   "Unit tests for result monad helpers."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.dag-executor.result :as result]))
 
+;------------------------------------------------------------------------------ Layer 0
+
 ;; ============================================================================
 ;; Result creation tests
 ;; ============================================================================
-
-(deftest ok-test
+(deftest ^{:stratum 0} ok-test
   (testing "ok creates success result"
     (let [r (result/ok {:value 42})]
       (is (map? r))
       (is (:ok? r))
       (is (= {:value 42} (:data r))))))
 
-(deftest err-test
+(deftest ^{:stratum 0} err-test
   (testing "err creates error result with code and message"
     (let [r (result/err :not-found "Item not found")]
       (is (map? r))
@@ -48,8 +48,7 @@
 ;; ============================================================================
 ;; Result predicate tests
 ;; ============================================================================
-
-(deftest ok?-test
+(deftest ^{:stratum 0} ok?-test
   (testing "ok? returns true for success results"
     (is (result/ok? (result/ok {})))
     (is (result/ok? (result/ok {:x 1}))))
@@ -57,7 +56,7 @@
   (testing "ok? returns false for error results"
     (is (not (result/ok? (result/err :error "failed"))))))
 
-(deftest err?-test
+(deftest ^{:stratum 0} err?-test
   (testing "err? returns true for error results"
     (is (result/err? (result/err :error "failed"))))
 
@@ -67,8 +66,7 @@
 ;; ============================================================================
 ;; Unwrap tests
 ;; ============================================================================
-
-(deftest unwrap-test
+(deftest ^{:stratum 0} unwrap-test
   (testing "unwrap returns data from ok result"
     (is (= {:value 42} (result/unwrap (result/ok {:value 42})))))
 
@@ -76,18 +74,25 @@
     (is (thrown? clojure.lang.ExceptionInfo
                  (result/unwrap (result/err :error "failed"))))))
 
-(deftest unwrap-or-test
+(deftest ^{:stratum 0} unwrap-or-test
   (testing "unwrap-or returns data from ok result"
     (is (= {:value 42} (result/unwrap-or (result/ok {:value 42}) :default))))
 
   (testing "unwrap-or returns default on error result"
     (is (= :default (result/unwrap-or (result/err :error "failed") :default)))))
 
+(deftest ^{:stratum 0} unwrap-anomaly-test
+  (testing "unwrap-anomaly returns data from ok result"
+    (is (= {:value 42} (result/unwrap-anomaly (result/ok {:value 42})))))
+
+  (testing "unwrap-anomaly carries an error result's message as the anomaly message"
+    (is (= "Exceeded 5 redirects"
+           (:anomaly/message (result/unwrap-anomaly (result/err :merge-failed "Exceeded 5 redirects")))))))
+
 ;; ============================================================================
 ;; Transform tests
 ;; ============================================================================
-
-(deftest map-ok-test
+(deftest ^{:stratum 0} map-ok-test
   (testing "map-ok transforms data in ok result"
     (let [r (result/ok {:value 10})
           r2 (result/map-ok r #(update % :value inc))]
@@ -99,7 +104,7 @@
           r2 (result/map-ok r #(update % :value inc))]
       (is (result/err? r2)))))
 
-(deftest map-err-test
+(deftest ^{:stratum 0} map-err-test
   (testing "map-err transforms error in err result"
     (let [r (result/err :error "failed")
           r2 (result/map-err r #(assoc % :wrapped true))]
@@ -115,8 +120,7 @@
 ;; ============================================================================
 ;; Chaining tests
 ;; ============================================================================
-
-(deftest and-then-test
+(deftest ^{:stratum 0} and-then-test
   (testing "and-then applies function to ok result"
     (let [r (result/ok {:value 10})
           r2 (result/and-then r (fn [data]
@@ -130,7 +134,7 @@
       (is (result/err? r2))
       (is (= :error (get-in r2 [:error :code]))))))
 
-(deftest or-else-test
+(deftest ^{:stratum 0} or-else-test
   (testing "or-else applies function to error result"
     (let [r (result/err :not-found "not found")
           r2 (result/or-else r (fn [_] (result/ok {:default true})))]
@@ -146,8 +150,7 @@
 ;; ============================================================================
 ;; Collection helpers
 ;; ============================================================================
-
-(deftest collect-test
+(deftest ^{:stratum 0} collect-test
   (testing "collect returns ok with all data when all results are ok"
     (let [results [(result/ok {:a 1}) (result/ok {:b 2}) (result/ok {:c 3})]
           collected (result/collect results)]
@@ -165,8 +168,7 @@
 ;; ============================================================================
 ;; Error codes
 ;; ============================================================================
-
-(deftest error-codes-test
+(deftest ^{:stratum 0} error-codes-test
   (testing "error-codes contains standard codes"
     (is (contains? result/error-codes :invalid-state))
     (is (contains? result/error-codes :task-not-found))
@@ -177,7 +179,6 @@
 ;; ============================================================================
 ;; Rich comment for REPL testing
 ;; ============================================================================
-
 (comment
   (result/ok {:value 42})
   (result/err :not-found "not found")

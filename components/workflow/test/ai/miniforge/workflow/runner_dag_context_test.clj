@@ -18,7 +18,8 @@
 (ns ai.miniforge.workflow.runner-dag-context-test
   "What the runner's DAG path hands the orchestrator: the run's id, under
    which each task event is filed for workflow-resume and per-run event
-   readers, and the task ids a resume restored."
+   readers, and the task ids a resume restored. And the error a failed DAG
+   leaves on the run."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.event-stream.interface :as es]
@@ -27,6 +28,7 @@
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.execution-dag :as execution-dag]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -56,6 +58,17 @@
    :task/description  "stand-in task"
    :task/type         :implement
    :task/dependencies []})
+
+(defn- ^{:stratum 0} dag-failure
+  [ctx]
+  (->> (:execution/errors ctx)
+       (filter (comp #{:dag-execution-failed} :type))
+       first))
+
+(def ^{:stratum 0} ^:private iteration-cap-result
+  "A failed DAG result that lists no failed task: the loop stopped at its
+   iteration cap."
+  (dag-plan/dag-execution-error 0 0 "Max iterations exceeded"))
 
 (defn- ^{:stratum 0} run-task
   "Stand-in for `execute-single-task`: FAILING-TASK-ID's task fails with
@@ -112,6 +125,22 @@
           resume-opts {:pre-completed-dag-tasks #{passing-id}}
           _ (run-plan! (run-context stream resume-opts) plan-phase-result)]
       (is (= [failing-id] (map :dag/task-id (published-task-events stream)))))))
+
+(deftest ^{:stratum 2} test-failed-dag-error-names-the-failed-task
+  (testing "given one task failing at the redirect cap → the run's error names that task and its message"
+    (let [stream (es/create-event-stream {:sinks []})
+          message (:message (dag-failure (run-plan! (run-context stream {}) plan-phase-result)))]
+      (is (str/includes? message (str failing-id)))
+      (is (str/includes? message cap-failure-message))
+      (is (not (str/includes? message (str passing-id)))))))
+
+(deftest ^{:stratum 2} test-dag-error-without-failed-tasks-keeps-the-result
+  (testing "given a DAG result that lists no failed task → the run's error has no :message and keeps the result"
+    (with-redefs [dag-orch/execute-plan-as-dag (constantly iteration-cap-result)]
+      (let [stream (es/create-event-stream {:sinks []})
+            failure (dag-failure (run-plan! (run-context stream {}) plan-phase-result))]
+        (is (not (contains? failure :message)))
+        (is (= iteration-cap-result (:dag-result failure)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

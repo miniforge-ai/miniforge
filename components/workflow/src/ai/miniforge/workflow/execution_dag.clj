@@ -28,6 +28,7 @@
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.schema.interface :as schema]
             [ai.miniforge.workflow.context :as context]
+            [ai.miniforge.workflow.dag-finalize :as dag-finalize]
             [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
             [ai.miniforge.workflow.execution-dag-sync :as dag-sync]
             [ai.miniforge.workflow.execution-events :as exec-events]
@@ -65,15 +66,19 @@
   "The :execution/errors entry for a failed DAG run. An operator cancel
    is recorded as :dashboard-stop with the stop anomaly's message and
    data, the same entry the runner writes when it sees :stopped at a
-   phase boundary, so a cancel reads the same wherever it lands."
+   phase boundary, so a cancel reads the same wherever it lands. Any
+   other failure is :dag-execution-failed, with a :message naming each
+   failed task when the result lists some."
   [dag-result]
-  (if (:cancelled? dag-result)
-    (let [stop (:error dag-result)]
+  (let [stop    (:error dag-result)
+        message (dag-finalize/failure-message dag-result)]
+    (if (:cancelled? dag-result)
       {:type    :dashboard-stop
        :message (:anomaly/message stop)
-       :data    (:anomaly/data stop)})
-    {:type       :dag-execution-failed
-     :dag-result dag-result}))
+       :data    (:anomaly/data stop)}
+      (cond-> {:type       :dag-execution-failed
+               :dag-result dag-result}
+        message (assoc :message message)))))
 
 (defn- ^{:stratum 0} phase-after-active
   "The phase the workflow enters when the active one (the plan phase, when
