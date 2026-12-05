@@ -52,8 +52,11 @@ policy gate ran.
   not in `persisted-execution-keys`, so a resumed run starts with an empty
   history.
 - `phase-software-factory/implement_context.clj`: `earlier-gate-failures`
-  returns the history's gate failures, oldest first, without repeats and
-  without any the current denial (`prior-gate-failures`) already carries.
+  returns the history's gate errors, oldest first, each once, without any the
+  current denial (`prior-gate-failures`) already carries, folded back into
+  `{:gate :errors}` maps. It compares one `[gate error]` pair at a time: a
+  gate's error list changes between rounds, so whole gate results rarely
+  match.
 - `phase-software-factory/implement.clj`: `build-implement-task` sets
   `:task/earlier-gate-failures` when there are any.
 - `agent/implementer/prompt.clj`: `format-gate-failures-section` takes its
@@ -77,19 +80,23 @@ policy gate ran.
     the task carries round 2 as current and round 1 once as earlier.
   - The rendered prompt carries both.
   - A history that holds only the current denial adds no earlier key.
+- `implement-test/earlier-gate-denials-are-compared-per-error-test`: one
+  gate's rounds `[A B]`, `[A]`, then `[B]` current give `A` once as earlier
+  and `B` only as current.
 - `implementer-task-sections-test`:
   - Earlier denials are claimed after the current one and render under their
     own header after it.
   - An empty vector is neither claimed nor rendered.
 
-Each of four mutations fails at least one of these tests:
+Each of five mutations fails at least one of these tests:
 
 1. Drop the `record-gate-failures` call.
 2. Drop `distinct`.
 3. Drop the removal of the current denial.
 4. Drop the `task-sections` predicate.
+5. Compare whole gate results instead of `[gate error]` pairs.
 
-The affected namespaces pass: 99 tests, 436 assertions.
+The affected namespaces pass.
 
 ## Deployment Plan
 

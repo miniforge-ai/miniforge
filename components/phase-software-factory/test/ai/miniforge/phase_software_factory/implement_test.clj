@@ -45,9 +45,10 @@
   #"(?i)\bsubmit\b")
 
 (defn ^{:stratum 0} gate-denial
-  "One gate's denial in the :phase/gate-failures shape."
-  [gate message]
-  [{:gate gate :errors [{:message message}]}])
+  "One gate's denial in the :phase/gate-failures shape, one error per message."
+  [gate & messages]
+  (let [errors (mapv #(hash-map :message %) messages)]
+    [{:gate gate :errors errors}]))
 
 (defn ^{:stratum 0} verify-round
   "One :execution/gate-failure-history entry for a denied verify round."
@@ -1209,6 +1210,20 @@
           {:keys [task]} (implement/build-implement-task ctx)]
       (is (= denial (:task/gate-failures task)))
       (is (not (contains? task :task/earlier-gate-failures))))))
+
+(deftest ^{:stratum 2} earlier-gate-denials-are-compared-per-error-test
+  (testing "given one gate's rounds [A B], [A], then [B] current → A once
+            as earlier, B only as current"
+    (let [current (gate-denial :policy-verify "B")
+          rounds  [(gate-denial :policy-verify "A" "B")
+                   (gate-denial :policy-verify "A")
+                   current]
+          ctx (-> (create-base-context)
+                  (assoc-in [:execution/phase-results :verify :phase/gate-failures] current)
+                  (assoc :execution/gate-failure-history (mapv verify-round rounds)))
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (= current (:task/gate-failures task)))
+      (is (= (gate-denial :policy-verify "A") (:task/earlier-gate-failures task))))))
 
 (deftest ^{:stratum 2} leave-implement-max-total-cut-routes-as-backend-timeout-test
   ;; 2026-09-04 trap-bench series 9: the implementer used to promote files
