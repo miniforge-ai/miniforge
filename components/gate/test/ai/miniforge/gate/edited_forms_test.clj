@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.edited-forms-test
   "A change edits whole top-level forms in Clojure files, whole map entries
-   in EDN and exact lines elsewhere; forms are found in any source a
-   namespace can hold."
+   and vector elements in EDN and exact lines elsewhere; forms are found in
+   any source a namespace can hold."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.edited-forms :as edited-forms]
             [clojure.string :as str]
@@ -43,7 +43,8 @@
        "(def g 2)\n"))
 
 (def ^{:stratum 0} ^:private data-path
-  "An EDN data path, so its maps are split into their entries."
+  "An EDN data path, so its maps and vectors are split into their entries
+   and elements."
   "resources/demo/messages.edn")
 
 (def ^{:stratum 0} ^:private catalog
@@ -152,11 +153,11 @@
       "a removed key"))
 
 (deftest ^{:stratum 1} an-edn-entry-is-edited-whole-test
-  (is (= #{1 2} (edited-forms/edited-lines data-path "{:a [1\n     4]\n :b 3}\n"
-                                           "{:a [1\n     2]\n :b 3}\n" #{2}))
+  (is (= #{1 2} (edited-forms/edited-lines data-path "{:a \"1\n     4\"\n :b 3}\n"
+                                           "{:a \"1\n     2\"\n :b 3}\n" #{2}))
       "a changed line of a multi-line value")
-  (is (= #{1 2} (edited-forms/edited-lines data-path "{:a [1\n     3]\n :b 4}\n"
-                                           "{:a [1\n     2\n     3]\n :b 4}\n" #{}))
+  (is (= #{1 2} (edited-forms/edited-lines data-path "{:a \"1\n     3\"\n :b 4}\n"
+                                           "{:a \"1\n     2\n     3\"\n :b 4}\n" #{}))
       "a removed line of a multi-line value"))
 
 (deftest ^{:stratum 1} edn-units-hold-tagged-values-and-other-top-level-forms-test
@@ -168,8 +169,28 @@
   (is (= [[1 1 "{"] [1 1 ":a 1"] [2 3 ":x ^:m {:y 1\n         :z 2}"]]
          (edn-units "{:a 1\n :x ^:m {:y 1\n         :z 2}}\n"))
       "a metadata-prefixed map stays one unit, its entry's value")
-  (is (= #{1 2} (edited-forms/edited-lines data-path "[1\n 3]\n" "[1\n 2]\n" #{2}))
-      "a top-level vector is one unit"))
+  (is (= [[1 1 "["] [1 2 "{:a 1\n  :b 2}"] [3 3 "{:c 3}"]] (edn-units "[{:a 1\n  :b 2}\n {:c 3}]\n"))
+      "a vector gives its head and its elements, each whole")
+  (is (= [[1 1 "{"] [1 2 ":x ^:m [1\n     2]"]] (edn-units "{:x ^:m [1\n     2]}\n"))
+      "a metadata-prefixed vector stays one unit, its entry's value"))
+
+(deftest ^{:stratum 1} an-added-vector-element-leaves-its-siblings-unedited-test
+  (is (= #{3 4} (edited-forms/edited-lines data-path
+                                           "[{:a 1\n  :b 2}\n {:a 1\n  :c 4}\n ;; note\n {:a 1\n  :b 3}]\n"
+                                           "[{:a 1\n  :b 2}\n ;; note\n {:a 1\n  :b 3}]\n" #{3 4}))
+      "an element added above a comment")
+  (is (= #{2} (edited-forms/edited-lines data-path "{:r [{:id 1}\n     {:id 2}\n     {:id 3}]}\n"
+                                         "{:r [{:id 1}\n     {:id 3}]}\n" #{2}))
+      "an element of a vector value")
+  (is (= #{} (edited-forms/edited-lines data-path "[1\n 3]\n" "[1\n 2\n 3]\n" #{}))
+      "a removed element")
+  (is (= #{1 2} (edited-forms/edited-lines data-path "{:b [1\n     2]}\n" "{:a [1\n     2]}\n" #{1}))
+      "a renamed key edits every element of its vector"))
+
+(deftest ^{:stratum 1} vector-elements-merged-by-deleted-lines-are-edited-test
+  (is (= #{1 2} (edited-forms/edited-lines data-path "[{:a 1\n  :c 3}]\n"
+                                           "[{:a 1\n  :x 9}\n {:b 2\n  :c 3}]\n" #{}))
+      "two elements merged by deleting the lines between them"))
 
 (deftest ^{:stratum 1} an-edited-map-head-edits-every-unit-inside-test
   (is (= #{1 2 3 4} (edited-forms/edited-lines data-path (str/replace catalog ":demo/messages" ":demo/other")

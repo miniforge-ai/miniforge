@@ -17,16 +17,19 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.edited-forms
   "The lines of a file a change edits, widened to whole top-level forms in
-   Clojure source and to whole map entries in EDN.
+   Clojure source and to whole map entries and vector elements in EDN.
 
    The units are top-level forms, except in EDN, where a map's units are its
    head (its source before its first entry, from its key or its form's
    start) and its entries, key to value, and a nested map gives its own head
    and entries: one edited key of a message catalog leaves the catalog's
-   other keys unedited. A unit's context is the source of the heads that
-   enclose it, after its top-level form's position in EDN, so a renamed
-   key, a removed tag or two top-level maps merged into one edit every unit
-   inside (and removing a whole form edits the units of the forms below).
+   other keys unedited. A vector's units are likewise its head and its
+   elements, each element whole: one element added to a registry vector
+   leaves the other elements unedited. A unit's context is the source of
+   the heads that enclose it, after its top-level form's position in EDN, so
+   a renamed key, a removed tag or two top-level maps merged into one edit
+   every unit inside (and removing a whole form edits the units of the
+   forms below).
    A unit is edited whole when it holds a line the change added, or when
    the file at the task base cannot vouch for it. A base unit vouches for
    the units with its context and source text that hold no added line,
@@ -54,7 +57,8 @@
   #{"clj" "cljc" "cljs" "bb" "edn"})
 
 (def ^{:stratum 0} ^:private data-extension
-  "Extension of EDN data files, whose map entries are independent units."
+  "Extension of EDN data files, whose map entries and vector elements are
+   independent units."
   "edn")
 
 (defn- ^{:stratum 0} file-extension
@@ -89,26 +93,39 @@
                                         (if (= i final) (min (dec end-col) (count line)) (count line))))
                                 rows))))
 
+(defn- ^{:stratum 0} with-parts
+  "LOCATED, a value edamame read as `{:obj :loc}`, with its :parts, each
+   [start value split?]: a map's entries, starting at their keys, whose
+   values split in turn, or a vector's elements, each kept whole; nil for
+   any other value."
+  [{:keys [obj] :as located}]
+  (assoc located :parts (cond (map? obj)    (map (fn [[k v]] [(:loc k) v true]) obj)
+                              (vector? obj) (map (fn [e] [(:loc e) e false]) obj))))
+
 (defn- ^{:stratum 0} unit-bounds
   "[position heads from to] for each unit of LOCATED, a top-level form read
-   with `{:obj :loc}` at every level: POSITION as given (the form's index in
-   EDN data, nil elsewhere), the [from to] locations of the map heads
-   enclosing the unit (HEADS), and the unit's edamame start and end
-   locations. Its unit starts at FROM (its own start, or its key's in a map
-   entry). The form is one unit, except in EDN data (DATA? true), where a
-   non-empty map whose keys all carry a location gives its head, from FROM
-   to its first key's start, and its entries' units instead: an entry is a
-   unit from its key to its value's end, and a nested map gives its own
-   head and entries. A namespaced or metadata-prefixed map is read wrapped
-   once more, so its keys carry no location, and it stays one unit."
+   with `{:obj :loc :parts}` at every level (see `with-parts`): POSITION as
+   given (the form's index in EDN data, nil elsewhere), the [from to]
+   locations of the heads enclosing the unit (HEADS), and the unit's
+   edamame start and end locations. Its unit starts at FROM (its own start,
+   or its key's in a map entry). The form is one unit, except in EDN data
+   (DATA? true), where a non-empty map whose keys all carry a location, or a
+   non-empty vector, gives its head, from FROM to its first key's or
+   element's start, and its parts' units instead. A map entry is a unit
+   from its key to its value's end, and a map or vector value gives its own
+   head and parts. A vector element is one unit, never split: sibling
+   element maps have alike heads, so the base could not tell which element
+   an entry belongs to. A namespaced or metadata-prefixed map, or a
+   metadata-prefixed vector, is read wrapped once more, so it is a map
+   whose keys carry no location, and it stays one unit."
   ([data? position located] (unit-bounds data? position [] (:loc located) located))
-  ([data? position heads from {:keys [obj loc]}]
-   (if (and data? (map? obj) (seq obj) (every? (comp map? :loc) (keys obj)))
-     (let [first-key (first (sort-by (juxt :row :col) (map :loc (keys obj))))
-           head      [from {:end-row (:row first-key) :end-col (:col first-key)}]
-           inner     (conj heads head)]
+  ([data? position heads from {:keys [loc parts]}]
+   (if (and data? (seq parts) (every? (comp map? first) parts))
+     (let [first-part (first (sort-by (juxt :row :col) (map first parts)))
+           head       [from {:end-row (:row first-part) :end-col (:col first-part)}]
+           inner      (conj heads head)]
        (cons (into [position heads] head)
-             (mapcat (fn [[k v]] (unit-bounds data? position inner (:loc k) v)) obj)))
+             (mapcat (fn [[start v split?]] (unit-bounds split? position inner start v)) parts)))
      [[position heads from loc]])))
 
 (defn- ^{:stratum 0} span-lines
@@ -154,7 +171,8 @@
   (contains? form-extensions (file-extension path)))
 
 (defn- ^{:stratum 1} data-file?
-  "True when PATH is EDN data, whose maps are split into their entries."
+  "True when PATH is EDN data, whose maps and vectors are split into their
+   entries and elements."
   [path]
   (= data-extension (file-extension path)))
 
@@ -162,16 +180,16 @@
   "{:start :end :text :context} for each unit of CONTENT, in order of its
    first line: its first and last line, its source text, and its context:
    its top-level form's position (in EDN data, nil elsewhere) followed by
-   the source texts of the map heads enclosing it. A unit is a top-level
-   form, or in EDN data (DATA? true) a map's head or entry (see
-   `unit-bounds`). An :invalid-input anomaly when edamame cannot read
-   CONTENT. Every syntax is enabled, aliases stay unresolved but distinct,
-   and reader conditionals are kept whole. CONTENT is read once with its
-   values and tagged literals kept whole, so an invalid literal (a duplicate
-   map key, an `#inst` that is no date) is refused, then again with every
-   value read with its location: locations alone would hide duplicates. In
-   that read a tag's reader unwraps its value, so a tagged literal is
-   wrapped once."
+   the source texts of the heads enclosing it. A unit is a top-level form,
+   or in EDN data (DATA? true) a map's head or entry or a vector's head or
+   element (see `unit-bounds`). An :invalid-input anomaly when edamame
+   cannot read CONTENT. Every syntax is enabled, aliases stay unresolved but
+   distinct, and reader conditionals are kept whole. CONTENT is read once
+   with its values and tagged literals kept whole, so an invalid literal (a
+   duplicate map key, an `#inst` that is no date) is refused, then again
+   with every value read with its location and parts (`with-parts`):
+   locations alone would hide duplicates. In that read a tag's reader unwraps its value, so a tagged
+   literal is wrapped once."
   [content data?]
   (try+
     (let [opts      {:all          true
@@ -186,7 +204,7 @@
       (edamame/parse-string-all content (assoc opts :readers tagged-reader))
       (->> (edamame/parse-string-all content (assoc opts
                                                     :readers     (constantly :obj)
-                                                    :postprocess identity))
+                                                    :postprocess with-parts))
            (mapcat (partial unit-bounds data?) positions)
            (map span)
            (sort-by :start)
