@@ -153,7 +153,9 @@
                    (streamed-claude-response empty-result 0))]
         (is (< (Math/abs (- 0.03 (:cost-usd resp))) 1e-9))
         (is (true? (:usage-unavailable? resp)))
-        (is (not (contains? resp :cost-unavailable?)))))
+        (is (not (contains? resp :cost-unavailable?)))
+        (is (not (contains? resp :usage-ledger/recorded?))
+            "a client without a ledger returns no ledger mark either")))
     (testing "the retry reported no cost: the first one's is kept, as a lower bound"
       (let [resp (with-redefs [llm-client/complete-impl
                                (fn [_ _] (dissoc priced-retry :cost-usd))]
