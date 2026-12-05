@@ -16,11 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.dag-finalize-test
-  "Which tasks a DAG's terminal result lists as failed, with their messages."
+  "Which tasks a DAG's terminal result lists as failed, with their messages,
+   including a failure in a batch whose rate-limited task ran again."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.dag-finalize :as dag-finalize]
+   [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
+   [ai.miniforge.workflow.dag-resilience :as resilience]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -36,12 +39,49 @@
   {:failed       (dag/err :task-execution-failed "Exceeded 5 redirects" {})
    :rate-limited (dag/err :task-execution-failed "rate limit reached" {})})
 
+(defn- ^{:stratum 0} plan-task
+  [id]
+  {:task/id           id
+   :task/description  "stand-in task"
+   :task/type         :implement
+   :task/dependencies []})
+
+(defn- ^{:stratum 0} run-task
+  "Stand-in for `execute-single-task`: FAILING-ID's task fails; LIMITED-ID's
+   task hits a rate limit on its first run and succeeds on the next."
+  [failing-id limited-id limited-runs task-def _context]
+  (let [task-id (:task/id task-def)]
+    (cond
+      (= failing-id task-id)
+      (dag/err :task-execution-failed "Exceeded 5 redirects" {})
+
+      (and (= limited-id task-id) (= 1 (swap! limited-runs inc)))
+      (dag/err :task-execution-failed "429 Too Many Requests" {})
+
+      :else
+      (dag/ok {:task-id task-id :artifacts []}))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} finalize
   [all-failed]
   (let [[logger _] (log/collecting-logger)]
     (dag-finalize/finalize-dag tasks-map #{} all-failed all-results [] 1 logger)))
+
+(deftest ^{:stratum 1} test-failure-in-a-rate-limited-batch-is-listed
+  (testing "given a batch with a failed task and a rate-limited task that runs again → the failed task is listed"
+    (let [[logger _] (log/collecting-logger)
+          failing-id (random-uuid)
+          limited-id (random-uuid)
+          plan {:plan/id (random-uuid)
+                :plan/name "failure beside a rate limit"
+                :plan/tasks [(plan-task failing-id) (plan-task limited-id)]}]
+      (with-redefs [dag-orch/execute-single-task (partial run-task failing-id limited-id (atom 0))
+                    resilience/handle-rate-limited-batch (constantly {:action :continue})]
+        (let [result (dag-orch/execute-plan-as-dag plan {:logger logger})]
+          (is (= 1 (:tasks-completed result)))
+          (is (= [{:task-id failing-id :message "Exceeded 5 redirects"}]
+                 (:task-failures result))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

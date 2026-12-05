@@ -310,10 +310,13 @@
                          current-backend
                          (inc iteration))
 
+                  ;; Keep the batch's completed and permanently failed
+                  ;; results; the rate-limited tasks run again.
                   (= :continue (:action decision))
                   (recur new-completed
                          new-failed
-                         (merge all-results (select-keys results completed))
+                         (merge all-results
+                                (select-keys results (concat completed other-failed-ids)))
                          (into sub-workflow-ids batch-sub-ids)
                          (:new-backend decision)
                          (inc iteration))
