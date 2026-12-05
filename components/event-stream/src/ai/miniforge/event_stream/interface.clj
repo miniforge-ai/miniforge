@@ -150,6 +150,15 @@
    :agent/id, :agent/instance-id)."
   stream/create-envelope)
 
+(def ^{:stratum 0} continue-sequence!
+  "`(continue-sequence! stream workflow-id persisted-events)`: start
+   `workflow-id`'s sequence numbers on `stream` (from `create-event-stream`)
+   after the highest one in `persisted-events`, the events earlier
+   processes published for that run. A resumed run continues its original
+   sequence (N3 §3.21). Never lowers the stream's counter. Pass the same id
+   value the run's events are built with. Returns the next sequence number."
+  stream/continue-sequence!)
+
 (def ^{:stratum 0} publish!
   "Publish an event to the stream: fan out to sinks, append to the
    in-memory log, fan out to matching subscribers, log. Returns the
