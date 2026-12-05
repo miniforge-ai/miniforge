@@ -43,9 +43,8 @@ Linux dogfood loop. The rule changes the plan in two ways:
   code it calls, in place of "exactly ONE upstream task".
 - Rule 6, renamed "Dependencies name only the work a task needs": a task
   with one dependency starts from that task's branch, a task with two or
-  more from a merge of their branches (`:task/merge-strategy`, default
-  `:git-merge`), and a task's branch holds no work from a task it does not
-  depend on. It says not to chain independent tasks, gives `A → X, B → X`
+  more from a git merge of their branches, and a task's branch holds no
+  work from a task it does not depend on. It says not to chain independent tasks, gives `A → X, B → X`
   as the shape for a task that needs two independent tasks, and asks for
   disjoint `:task/exclusive-files` between independent tasks so the merge
   is clean.
@@ -68,18 +67,24 @@ Behavior changes:
   from a merge of their parents' branches. A merge conflict goes to the
   resolution loop (`merge-resolution/resolve-conflict!`); a conflict it
   cannot resolve fails the task before the task runs.
-- A task with several dependencies opens its release PR against the
-  default branch (`branch-registry/resolve-pr-base-branch`), not a
-  parent's pushed branch, so its PR also shows its parents' commits until
-  they merge.
+- A task with several dependencies opens its release PR against the run's
+  spec branch (`dag-sub-workflow/resolve-task-pr-base-branch`), not a
+  parent's pushed branch. On a detached checkout, or when release cannot
+  fetch the spec branch, the PR targets the repository's default branch.
+  Either way the PR shows its parents' commits until they merge into its
+  base.
 
 Not changed:
 
+- `dag-plan/plan-task->dag-task` does not copy `:task/merge-strategy` to
+  the DAG task, so every multi-parent task merges with the default
+  `:git-merge`. The prompt does not offer the key.
 - `dag-executor`'s `validate-dag-forest` docstring and the
-  `:resolve/multi-parent` message still describe the v1 rule. Nothing
-  rejects a plan with them: the orchestrator calls the validator only to
-  log, and `task-sub-opts` routes a multi-parent task to the merge path
-  before `resolve-base-branch` would return the anomaly.
+  `:validate/multi-parent` and `:resolve/multi-parent` messages still
+  describe the v1 rule. Nothing rejects a plan with them: the orchestrator
+  calls the validator only to log, and `task-sub-opts` routes a
+  multi-parent task to the merge path before `resolve-base-branch` would
+  return the anomaly.
 
 ## Testing Plan
 

@@ -202,10 +202,10 @@ conceptual modules, you MUST decompose into separate tasks per boundary.
 6. **Dependencies name only the work a task needs.** A task's
    :task/dependencies lists each upstream task whose code it builds on, and
    nothing else. A task with one dependency starts from that task's branch.
-   A task with two or more starts from a merge of their branches, made
-   before it runs (:task/merge-strategy, default :git-merge). Its branch
-   holds no work from a task it does not depend on, directly or through its
-   dependencies. Tasks with no dependency between them can run in parallel.
+   A task with two or more starts from a git merge of their branches, made
+   before it runs. Its branch holds no work from a task it does not depend
+   on, directly or through its dependencies. Tasks with no dependency
+   between them can run in parallel.
 
    Do not chain independent tasks to give a task a single parent. A chain
    makes each task wait for the one before it and fail when that one fails,
