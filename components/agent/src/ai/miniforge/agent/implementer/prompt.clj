@@ -154,6 +154,25 @@
        (messages/t intro-key) "\n\n"
        (str/join "\n" (map #(str "- " (str/replace % #"\r?\n" "\n  ")) items))))
 
+(defn- ^{:stratum 0} task-paths
+  "A task's paths as review scopes to them (`reviewer.scope/
+   effective-review-scope`): non-string and blank entries dropped, each
+   trimmed, each once. Nil when none remain."
+  [paths]
+  (->> paths
+       (keep #(when (string? %) (not-empty (str/trim %))))
+       distinct
+       seq))
+
+(defn- ^{:stratum 0} criteria-items
+  "A task's acceptance criteria as non-blank strings, in order. A plan
+   written by hand may give one criterion as a lone string; it is one item.
+   Non-string and blank entries are dropped. Nil when none remain."
+  [criteria]
+  (->> (if (string? criteria) [criteria] criteria)
+       (filter #(and (string? %) (not (str/blank? %))))
+       seq))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} format-existing-files
@@ -184,8 +203,8 @@
   (cond
     (string? task) task
     (map? task) (let [desc (or (:task/description task) (:description task) (:content task))
-                      files-in-scope (:task/files-in-scope task)
-                      acceptance-criteria (:task/acceptance-criteria task)
+                      files-in-scope (task-paths (:task/files-in-scope task))
+                      acceptance-criteria (criteria-items (:task/acceptance-criteria task))
                       plan (:task/plan task)
                       intent (:task/intent task)
                       phase-handoff (:task/phase-handoff task)

@@ -22,6 +22,7 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [ai.miniforge.agent.implementer.prompt :as impl-prompt]
+            [ai.miniforge.agent.reviewer.scope :as review-scope]
             [ai.miniforge.repo-index.interface :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -100,6 +101,23 @@
       (let [text (impl-prompt/task->text
                   (dag-task [owned-path] ["Option C is chosen\nwith SSE for streaming"]))]
         (is (str/includes? text "- Option C is chosen\n  with SSE for streaming"))))
+    (testing "given padded, blank, nil and repeated paths → the paths listed
+              are exactly the ones review scopes to"
+      (let [paths [(str "  " owned-path " ") nil "" owned-path "docs/other.md"]
+            text (impl-prompt/task->text (dag-task paths nil))
+            section (subs text (str/index-of text files-header) (str/index-of text "PLAN"))
+            listed (->> (str/split-lines section)
+                        (filter #(str/starts-with? % "- "))
+                        (map #(subs % 2)))]
+        (is (= (review-scope/effective-review-scope {:task/files-in-scope paths})
+               listed))))
+    (testing "given a lone-string criterion → one bullet"
+      (let [text (impl-prompt/task->text (dag-task [owned-path] (first criteria)))]
+        (is (str/includes? text (str "- " (first criteria))))))
+    (testing "given only nil or blank entries → no section"
+      (let [text (impl-prompt/task->text (dag-task [nil " "] [nil ""]))]
+        (is (not (str/includes? text files-header)))
+        (is (not (str/includes? text criteria-header)))))
     (testing "given no files and no criteria, nil or empty → no section, and
               task-sections claims neither (they define the task; they are
               not evidence)"

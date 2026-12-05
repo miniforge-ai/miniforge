@@ -106,11 +106,12 @@
         task (cond-> base-task
                ;; A DAG sub-workflow's input carries its plan task's files
                ;; and acceptance criteria (`dag-sub-workflow/task-sub-input`);
-               ;; review scopes to the same files.
+               ;; review scopes to the same files. Passed as given: the
+               ;; implementer prompt cleans both before rendering them.
                (seq (:files-in-scope input))
-               (assoc :task/files-in-scope (vec (:files-in-scope input)))
+               (assoc :task/files-in-scope (:files-in-scope input))
                (seq (:task/acceptance-criteria input))
-               (assoc :task/acceptance-criteria (vec (:task/acceptance-criteria input)))
+               (assoc :task/acceptance-criteria (:task/acceptance-criteria input))
                verify-failure
                (assoc :task/verify-failures (impl-context/build-verify-failures verify-failure))
                gate-failures

@@ -1154,6 +1154,13 @@
       (is (= criteria (:task/acceptance-criteria task)))
       (doseq [line (concat files criteria)]
         (is (str/includes? text (str "- " line))))))
+  (testing "given a hand-written plan's lone-string criterion → the prompt
+            renders it as one criterion"
+    (let [criterion (first (:task/acceptance-criteria dag-task-input))
+          ctx (update (create-base-context) :execution/input merge
+                      (assoc dag-task-input :task/acceptance-criteria criterion))
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (str/includes? (agent/implementer-task->text task) (str "- " criterion)))))
   (testing "given an input with neither, or empty ones (a DAG task's default
             criteria are []) → neither key"
     (doseq [input-extra [{} {:files-in-scope [] :task/acceptance-criteria []}]]
