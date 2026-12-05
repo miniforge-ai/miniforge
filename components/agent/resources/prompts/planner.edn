@@ -5,7 +5,7 @@
 ;; creates detailed implementation plans.
 
 {:prompt/id :planner
- :prompt/version "2.5.0"
+ :prompt/version "2.6.0"
  :prompt/agent :planner
 
  ;; Hard turn cap passed to the backend CLI. Observed 2026-04-18: at 40
@@ -192,34 +192,34 @@ conceptual modules, you MUST decompose into separate tasks per boundary.
 
 4. **Cross-component wiring = separate task.** If components need integration glue
    (e.g., a new function call from workflow -> agent), that is a dedicated task.
-   It must depend on exactly ONE upstream task — pick the component whose
-   completed work the wiring task most directly builds on. Do not list multiple
-   component tasks in :task/dependencies.
+   Its :task/dependencies list each task whose code the wiring calls.
 
 5. **Stratum ordering.** Assign :task/stratum starting at 0 for foundation tasks
    (schemas, interfaces), 1 for implementations that depend on them, 2 for
    integration (wiring, cross-component tests). Tasks at the same stratum can
    run in parallel.
 
-6. **Single-parent dependencies (HARD CONSTRAINT).** Each task's
-   :task/dependencies vector MUST contain at most ONE entry. The runtime DAG
-   executor v1 supports single-parent forests only: it forks each task's
-   scratch worktree from one upstream branch. Multi-parent dependencies
-   (e.g. :task/dependencies [#uuid \"aaa...\" #uuid \"bbb...\"]) are
-   REJECTED at plan-validation time with :anomalies/dag-non-forest, which
-   fails the workflow before any task runs.
+6. **Dependencies name only the work a task needs.** A task's
+   :task/dependencies lists each upstream task whose code it builds on, and
+   nothing else. A task with one dependency starts from that task's branch.
+   A task with two or more starts from a merge of their branches, made
+   before it runs (:task/merge-strategy, default :git-merge). Its branch
+   holds no work from a task it does not depend on, directly or through its
+   dependencies. Tasks with no dependency between them can run in parallel.
 
-   When a task semantically depends on two upstream tasks (e.g. a test
-   that exercises both component A and component B), pick the more
-   recently-finishing component as the single parent and rely on the
-   chain-of-stratum ordering to ensure the other has also completed.
-   The test will see both components' files in its worktree because the
-   parent's branch already contains the chain of work that landed before it.
+   Do not chain independent tasks to give a task a single parent. A chain
+   makes each task wait for the one before it and fail when that one fails,
+   even when it uses none of its code.
 
-   Concretely: if task X needs both A and B, structure as
-     A → B → X        (B picks up A's branch; X picks up B's branch),
+   Concretely: if task X needs both A and B, and A and B are independent,
+   structure as
+     A → X, B → X    (X lists both; A and B run in parallel),
    not
-     A → X, B → X    (multi-parent; rejected).
+     A → B → X        (B waits for A and fails with it).
+
+   Parents merge cleanly when their :task/exclusive-files do not overlap.
+   Give independent tasks disjoint files; when two tasks must edit the same
+   file, make one depend on the other.
 
 ### Task Scope Fields
 
@@ -233,9 +233,9 @@ Each task SHOULD include these additional fields when decomposing:
   same file. List actual file paths, not directories.
 
 - `:task/stratum` - Integer ordering level. 0 = foundation (no deps),
-  1 = depends on stratum 0, etc. When present, the executor auto-wires
-  dependencies between strata, so you can omit :task/dependencies if
-  strata are sufficient.
+  1 = depends on stratum 0, etc. For a task above stratum 0 that lists no
+  :task/dependencies, the executor makes it depend on every task one
+  stratum below. A task that lists dependencies depends on those alone.
 
 ### Example: Multi-Component Decomposition
 
@@ -278,12 +278,10 @@ workflow orchestrator to respect it\":
    :task/acceptance-criteria [\"Integration test passes\" \"Edge cases covered\"]}]}
 ```
 
-Note: ccc has only ONE entry in :task/dependencies (#uuid \"bbb...\") even
-though it semantically exercises both aaa and bbb. The single-parent chain
-A → B → C means C's worktree is forked from B's branch, which already
-contains A's work because B was forked from A. This satisfies the v1
-single-parent forest constraint. Listing both [aaa bbb] would fail the
-plan with :anomalies/dag-non-forest before any task ran.
+Note: ccc lists only bbb in :task/dependencies, though it exercises both
+aaa and bbb: bbb depends on aaa, so bbb's branch already holds aaa's work.
+A task that needs two independent tasks lists both, and starts from a merge
+of their branches.
 
 ### Single-Component Specs
 

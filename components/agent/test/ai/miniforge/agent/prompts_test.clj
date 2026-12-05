@@ -41,6 +41,12 @@
    moves each task's tests out of the task that writes the code."
   #"(?i)for each :implement task, create|every :implement task should\s+have a corresponding :test task")
 
+(def ^{:stratum 0} single-parent-rule
+  "Planner text limiting a task to one dependency. The DAG runs a task
+   with several dependencies from a merge of their branches, so the limit
+   only makes the planner chain independent tasks."
+  #"(?i)at most ONE entry|depend on exactly ONE upstream|dag-non-forest")
+
 (def ^{:stratum 0} example-plan-section
   "The planner prompt's worked example plan, from its heading to the note
    that follows it."
@@ -131,6 +137,11 @@
         (doseq [task implement-tasks]
           (is (re-find #"_test\.clj" (str (second (re-find exclusive-files-vector task))))
               task))))))
+
+(deftest ^{:stratum 1} test-planner-prompt-allows-several-dependencies
+  (testing "given the planner prompt → it does not limit a task to one dependency"
+    (is (nil? (re-find single-parent-rule
+                       (:prompt/system (prompts/load-prompt-data :planner)))))))
 
 (deftest ^{:stratum 1} test-prompts-defer-error-handling-to-the-policy-rules
   (testing "given the implementer and reviewer prompts → no text prescribes ex-info, which the exceptions-as-data policy rule forbids"
