@@ -68,9 +68,9 @@ round (about 15 minutes) on a rename.
    section text): headers and intros for the two sections. The paths intro
    says review is scoped to the paths, a directory covering the files under
    it (`reviewer.scope/entry-matches-file?`); each path is used exactly as
-   written unless the task description asks for another name; the task
-   description and criteria say whether to create, edit, delete or rename
-   each file.
+   written unless the task description or criteria ask for another name;
+   the task description and criteria say whether to create, edit, delete
+   or rename each file.
 4. Tests:
    1. `implementer_task_sections_test.clj`: both sections render as
       bullets, in order, between the description and the plan; a

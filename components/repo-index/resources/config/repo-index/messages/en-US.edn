@@ -41,7 +41,7 @@
   :prompt/intent-header           "Intent"
   :prompt/task-files-header       "Task Paths"
   :prompt/task-files-intro
-  "Review is scoped to these paths; a directory covers the files under it. Use each path exactly as written: do not put a listed file's work under another name unless the task description asks for that name. The task description and acceptance criteria say whether to create, edit, delete or rename each file:"
+  "Review is scoped to these paths; a directory covers the files under it. Use each path exactly as written: do not put a listed file's work under another name unless the task description or acceptance criteria ask for that name. The task description and acceptance criteria say whether to create, edit, delete or rename each file:"
   :prompt/acceptance-criteria-header "Acceptance Criteria"
   :prompt/acceptance-criteria-intro  "The task is done when each of these holds:"
   :prompt/phase-handoff-header    "Phase Handoff (MUST FIX)"
