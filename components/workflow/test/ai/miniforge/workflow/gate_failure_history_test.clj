@@ -19,7 +19,7 @@
   "Every gate denial in a run stays in :execution/gate-failure-history;
    :execution/phase-results keeps only each phase's latest result."
   (:require [ai.miniforge.event-stream.interface :as events]
-            [ai.miniforge.phase.registry :as registry]
+            [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.response.interface :as response]
             [ai.miniforge.workflow.checkpoint-test-support :as checkpoint]
             [ai.miniforge.workflow.execution-lifecycle :as lifecycle]
@@ -108,11 +108,11 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defmethod ^{:stratum 2} registry/get-phase-interceptor probe
+(defmethod ^{:stratum 2} phase/get-phase-interceptor-method probe
   [config]
-  {:name probe :config (registry/merge-with-defaults config) :enter enter-probe})
+  {:name probe :config (phase/merge-with-defaults config) :enter enter-probe})
 
-(registry/register-phase-defaults! probe {:phase probe :gates [] :budget {:iterations 1}})
+(phase/register-phase-defaults! probe {:phase probe :gates [] :budget {:iterations 1}})
 
 (use-fixtures :once isolation/with-isolated-host)
 
