@@ -221,6 +221,21 @@
       (is (= ["components/agent/src/foo.clj"] (:task/exclusive-files task)))
       (is (= 0 (:task/stratum task))))))
 
+(deftest ^{:stratum 1} test-plan-to-dag-tasks-forwards-merge-strategy
+  (testing "a multi-parent task's :task/merge-strategy reaches its DAG task, where merge-parent-branches! reads it"
+    (let [plan {:plan/id (random-uuid)
+                :plan/name "fan-in"
+                :plan/tasks [{:task/id id-a :task/description "Left" :task/type :implement}
+                             {:task/id id-b :task/description "Right" :task/type :implement}
+                             {:task/id id-c
+                              :task/description "Uses both"
+                              :task/type :implement
+                              :task/dependencies [id-a id-b]
+                              :task/merge-strategy :sequential-merge}]}
+          task-c (nth (dag-orch/plan->dag-tasks plan {}) 2)]
+      (is (= #{id-a id-b} (:task/deps task-c)))
+      (is (= :sequential-merge (:task/merge-strategy task-c))))))
+
 (deftest ^{:stratum 1} plan-to-dag-tasks-stratum-wiring-integration-test
   (testing "stratum deps are auto-wired during plan->dag-tasks conversion"
     (let [plan {:plan/id (random-uuid)

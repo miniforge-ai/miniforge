@@ -235,7 +235,8 @@
                                   (select-keys context [:llm-backend :artifact-store]))}
       (:task/component t)      (assoc :task/component (:task/component t))
       (:task/exclusive-files t) (assoc :task/exclusive-files (:task/exclusive-files t))
-      (:task/stratum t)         (assoc :task/stratum (:task/stratum t)))))
+      (:task/stratum t)         (assoc :task/stratum (:task/stratum t))
+      (:task/merge-strategy t)  (assoc :task/merge-strategy (:task/merge-strategy t)))))
 
 (defn ^{:stratum 1} compute-max-level-width
   "Widest ready-batch across the plan's dependency graph, or the
