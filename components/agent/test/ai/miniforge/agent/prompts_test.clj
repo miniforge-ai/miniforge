@@ -51,6 +51,21 @@
    holds its entries."
   #"(?s):task/exclusive-files \[(.*?)\]")
 
+(def ^{:stratum 0} ex-info-form
+  "The throw form the exceptions-as-data policy rule tells an agent not to
+   reach for. A prompt that names it prescribes what that rule forbids."
+  "ex-info")
+
+(def ^{:stratum 0} policy-rules-heading
+  "The heading of the policy-rule section the runtime appends to an agent's
+   system prompt (`phase/format-behavior-addendum`)."
+  "## Policy Rules \u2014 Required Behaviors")
+
+(def ^{:stratum 0} policy-rules-precedence
+  "Implementer text ranking an appended policy rule above its generic
+   guidelines."
+  #"Where an\s+entry and the Guidelines above disagree, the entry wins")
+
 (defn- ^{:stratum 0} fault-anomaly
   [f]
   (try+
@@ -116,3 +131,13 @@
         (doseq [task implement-tasks]
           (is (re-find #"_test\.clj" (str (second (re-find exclusive-files-vector task))))
               task))))))
+
+(deftest ^{:stratum 1} test-prompts-defer-error-handling-to-the-policy-rules
+  (testing "given the implementer and reviewer prompts → no text prescribes ex-info, which the exceptions-as-data policy rule forbids"
+    (doseq [role [:implementer :reviewer]
+            text (filter string? (vals (prompts/load-prompt-data role)))]
+      (is (not (str/includes? text ex-info-form)) (str role))))
+  (testing "given the implementer prompt → it names the appended policy-rule section and ranks it above its guidelines"
+    (let [system (:prompt/system (prompts/load-prompt-data :implementer))]
+      (is (str/includes? system policy-rules-heading))
+      (is (re-find policy-rules-precedence system)))))
