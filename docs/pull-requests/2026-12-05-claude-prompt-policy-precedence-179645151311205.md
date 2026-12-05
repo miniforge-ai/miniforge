@@ -83,8 +83,11 @@ Not changed, left for an operator decision:
 
 ## Deployment Plan
 
-Merge to main. Prompt text only; takes effect on the next implement or
-review turn. No configuration or data changes.
+Merge to main. Prompt text only; no configuration or data changes. Each
+process reads the two prompts once (`delay` in `implementer/prompt.clj` and
+`reviewer/prompts.clj`), so a process already running keeps the old text. The
+change takes effect in a process started from a checkout that includes it,
+such as the next `bb dogfood` run from main.
 
 ## Related Issues/PRs
 
