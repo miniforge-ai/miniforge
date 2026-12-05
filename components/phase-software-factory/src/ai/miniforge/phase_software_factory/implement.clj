@@ -103,15 +103,20 @@
                     pack-ctx formatted)
         iteration (get-in ctx [:phase :iterations] 0)
         last-error (get-in ctx [:phase :last-error])
+        task-paths (:files-in-scope input)
+        criteria (:task/acceptance-criteria input)
         task (cond-> base-task
                ;; A DAG sub-workflow's input carries its plan task's files
                ;; and acceptance criteria (`dag-sub-workflow/task-sub-input`);
-               ;; review scopes to the same files. Passed as given: the
-               ;; implementer prompt cleans both before rendering them.
-               (seq (:files-in-scope input))
-               (assoc :task/files-in-scope (:files-in-scope input))
-               (seq (:task/acceptance-criteria input))
-               (assoc :task/acceptance-criteria (:task/acceptance-criteria input))
+               ;; review scopes to the same files. A non-empty collection
+               ;; (or, for criteria, a lone string) is passed as given: the
+               ;; implementer prompt cleans both before rendering them. A
+               ;; hand-written plan's scalar, such as a keyword, is not
+               ;; passed on; `seq` would throw on it.
+               (and (coll? task-paths) (seq task-paths))
+               (assoc :task/files-in-scope task-paths)
+               (and (or (string? criteria) (coll? criteria)) (seq criteria))
+               (assoc :task/acceptance-criteria criteria)
                verify-failure
                (assoc :task/verify-failures (impl-context/build-verify-failures verify-failure))
                gate-failures

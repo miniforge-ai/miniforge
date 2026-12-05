@@ -35,10 +35,13 @@ round (about 15 minutes) on a rename.
 ## Changes in Detail
 
 1. `phase_software_factory/implement.clj`, `build-implement-task`: when the
-   input has a non-empty `:files-in-scope` or `:task/acceptance-criteria`,
-   the task carries it, as given, as `:task/files-in-scope` or
-   `:task/acceptance-criteria`. `review.clj` reads the files from the same
-   input key.
+   input has a non-empty collection under `:files-in-scope`, or a
+   non-empty collection or string under `:task/acceptance-criteria`, the
+   task carries it, as given, as `:task/files-in-scope` or
+   `:task/acceptance-criteria`. A scalar a hand-written plan may hold
+   (a keyword, a number) is not passed on: `seq` throws on it, and before
+   this change the implement phase never read these keys. `review.clj`
+   reads the files from the same input key.
 2. `agent/implementer/prompt.clj`:
    1. New Layer 0 `format-list-section`: a heading and an intro from the
       catalog, then one bullet per item. An item's later lines are indented
@@ -55,7 +58,8 @@ round (about 15 minutes) on a rename.
       input) is one item; each criterion is trimmed, so a leading or
       trailing newline renders no empty bullet or blank line; non-string
       and blank entries are dropped. Both
-      return nil when nothing remains, and the section is then omitted.
+      return nil when nothing remains, or when given a scalar, and the
+      section is then omitted.
    3. `task->text` renders the files, then the criteria, after the
       description and before the plan. Neither is added to `task-sections`,
       which lists the evidence sections the prompt-sections log reports;
@@ -73,11 +77,12 @@ round (about 15 minutes) on a rename.
       returns for the same input; a lone-string criterion is one bullet;
       a criterion wrapped in newlines renders trimmed, with no empty
       bullet;
-      with nil or empty files and criteria, or only blank entries, neither
-      renders and `task-sections` claims neither.
+      with nil or empty files and criteria, only blank entries, or
+      scalars, neither renders and `task-sections` claims neither.
    2. `implement_test.clj`: a DAG sub-workflow input's files and criteria
       reach the task and the rendered prompt; with neither, or empty ones,
-      the task has neither key. A spec run's scope, which the CLI runner
+      the task has neither key; nor with a hand-written plan's scalars,
+      and the phase does not throw. A spec run's scope, which the CLI runner
       nests under `:context`, does not become task paths. A lone-string
       criterion renders as one criterion.
 
@@ -86,6 +91,9 @@ round (about 15 minutes) on a rename.
 The reviewer still does not see acceptance criteria. The file list is what
 review scoped to and blocked on in this case. Showing the reviewer the
 criteria is a separate change.
+
+`review.clj` applies `seq` and `vec` to `:files-in-scope` the same way
+the implement phase did; that predates this change and is left as is.
 
 The implement phase still resolves its context pack and existing-file
 contents from `[:context :files-in-scope]` and the intent's scope, not from
@@ -104,11 +112,12 @@ would render nothing in production.
    across the two namespaces. The multi-line criterion case fails on this
    PR's first commit; the path-cleanup and lone-string cases fail on its
    second (1 failure, 1 error); the trimmed-criterion case fails on its
-   third (2 failures). The `:context` case guards the existing
+   third (2 failures); the scalar cases throw on its fourth (2 errors).
+   The `:context` case guards the existing
    behavior and passes on main.
 2. With the change, `implementer-task-sections-test`, `implement-test`,
    `implementer-test`, `implementer-gate-evidence-test` and
-   `reviewer.scope-test`: 101 tests, 445 assertions, 0 failures.
+   `reviewer.scope-test`: 101 tests, 449 assertions, 0 failures.
 3. `stratum-lint --fix` leaves all four changed Clojure files unchanged and
    the plain pass reports nothing; clj-kondo reports no errors or warnings.
 

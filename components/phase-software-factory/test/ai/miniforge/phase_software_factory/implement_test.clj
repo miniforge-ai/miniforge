@@ -1161,9 +1161,11 @@
                       (assoc dag-task-input :task/acceptance-criteria criterion))
           {:keys [task]} (implement/build-implement-task ctx)]
       (is (str/includes? (agent/implementer-task->text task) (str "- " criterion)))))
-  (testing "given an input with neither, or empty ones (a DAG task's default
-            criteria are []) → neither key"
-    (doseq [input-extra [{} {:files-in-scope [] :task/acceptance-criteria []}]]
+  (testing "given an input with neither, empty ones (a DAG task's default
+            criteria are []), or a hand-written plan's scalars → neither
+            key, and no throw"
+    (doseq [input-extra [{} {:files-in-scope [] :task/acceptance-criteria []}
+                         {:files-in-scope :all :task/acceptance-criteria 3}]]
       (let [ctx (update (create-base-context) :execution/input merge input-extra)
             {:keys [task]} (implement/build-implement-task ctx)]
         (is (not (contains? task :task/files-in-scope)))

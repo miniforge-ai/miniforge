@@ -120,10 +120,12 @@
     (testing "given a lone-string criterion → one bullet"
       (let [text (impl-prompt/task->text (dag-task [owned-path] (first criteria)))]
         (is (str/includes? text (str "- " (first criteria))))))
-    (testing "given only nil or blank entries → no section"
-      (let [text (impl-prompt/task->text (dag-task [nil " "] [nil ""]))]
-        (is (not (str/includes? text files-header)))
-        (is (not (str/includes? text criteria-header)))))
+    (testing "given only nil or blank entries, or scalars a hand-written plan
+              may hold → no section, and no throw"
+      (doseq [task [(dag-task [nil " "] [nil ""]) (dag-task :all 3)]]
+        (let [text (impl-prompt/task->text task)]
+          (is (not (str/includes? text files-header)))
+          (is (not (str/includes? text criteria-header))))))
     (testing "given no files and no criteria, nil or empty → no section, and
               task-sections claims neither (they define the task; they are
               not evidence)"
