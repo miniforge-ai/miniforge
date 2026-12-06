@@ -33,7 +33,9 @@
    #uuid "00000000-0000-0000-0000-00000000000b"
    #uuid "00000000-0000-0000-0000-00000000000c"])
 
-(def ^{:stratum 0} writer-ns "ai.miniforge.agent-environment.file-ledger-writer")
+(def ^{:stratum 0} writer-ns
+  "The file ledger's writer process; the journal ledger's tests pass their own."
+  "ai.miniforge.agent-environment.file-ledger-writer")
 
 (def ^{:stratum 0} step-timeout-ms
   "Bound on each step of a writer process, JVM start and namespace loading
@@ -46,32 +48,34 @@
   []
   (str (.toFile (Files/createTempDirectory "ledger-process-test" (into-array FileAttribute [])))))
 
-(defn- ^{:stratum 0} reader-of ^BufferedReader [^Process p] (BufferedReader. (InputStreamReader. (.getInputStream p))))
+(defn ^{:stratum 0} reader-of ^BufferedReader [^Process p] (BufferedReader. (InputStreamReader. (.getInputStream p))))
 
-(defn- ^{:stratum 0} release!
+(defn ^{:stratum 0} release!
   "Let `p` write; a writer that already exited is skipped, its exit code reporting it."
   [^Process p]
   (try
     (doto (.getOutputStream p) (.write (.getBytes "go\n")) (.flush))
     (catch IOException _ nil)))
 
-(defn- ^{:stratum 0} destroy! [^Process p] (.destroyForcibly p))
+(defn ^{:stratum 0} destroy! [^Process p] (.destroyForcibly p))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} start-writer
-  ^Process [mode dir]
+(defn ^{:stratum 1} start-writer
+  "Start the writer process `writer` in `mode` on `dir` and the key `k`,
+   passing `args` after them."
+  ^Process [writer mode dir & args]
   (let [java (str (System/getProperty "java.home") "/bin/java")
-        command [java "-cp" (System/getProperty "java.class.path") "clojure.main" "-m" writer-ns mode dir (pr-str k)]]
+        command (into [java "-cp" (System/getProperty "java.class.path") "clojure.main" "-m" writer mode dir (pr-str k)] args)]
     (-> (ProcessBuilder. ^java.util.List command)
         (.redirectError ProcessBuilder$Redirect/INHERIT)
         (.start))))
 
-(defn- ^{:stratum 1} next-value
+(defn ^{:stratum 1} next-value
   [^BufferedReader reader]
   (edn/read-string (deref (future (.readLine reader)) step-timeout-ms timed-out)))
 
-(defn- ^{:stratum 1} exit-code
+(defn ^{:stratum 1} exit-code
   "`p`'s exit code within the step timeout; a writer still running then is
    killed and reported as `:writer/timed-out`, failing the test."
   [^Process p]
@@ -87,7 +91,7 @@
   [dir n]
   (let [started (atom [])]
     (try
-      (let [writers (vec (repeatedly n #(last (swap! started conj (start-writer "race" dir)))))
+      (let [writers (vec (repeatedly n #(last (swap! started conj (start-writer writer-ns "race" dir)))))
             readers (mapv reader-of writers)
             reads (mapv next-value readers)
             _ (run! release! writers)
@@ -99,7 +103,7 @@
 (defn ^{:stratum 2} read-in-fresh-process
   "What a fresh writer process reads from `dir`, with its exit code."
   [dir]
-  (let [p (start-writer "read" dir)]
+  (let [p (start-writer writer-ns "read" dir)]
     (try
       (let [value (next-value (reader-of p))
             exit (exit-code p)]
