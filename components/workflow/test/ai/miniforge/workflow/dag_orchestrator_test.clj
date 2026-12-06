@@ -17,11 +17,13 @@
 ;; limitations under the License.
 (ns ai.miniforge.workflow.dag-orchestrator-test
   "Tests for DAG orchestrator: stratum wiring, conflict-aware batching,
-   plan-to-DAG conversion with new decomposition fields, per-task base
+   plan-to-DAG conversion with new decomposition fields and creator deps
+   for bricks the plan creates, per-task base
    branch chaining, forest validation at plan time, artifact-of-record
    selection across multi-iteration repair cycles, and per-task event
    emission on both success and failure paths."
   (:require
+   [babashka.fs :as fs]
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
@@ -122,6 +124,28 @@
 ;; Sentinel for the complementary side of a one-sided batch (i.e. when all
 ;; tasks succeed the failure count is zero, and vice-versa).
 (def ^{:stratum 0} ^:private emit-batch-no-calls 0)
+
+(deftest ^{:stratum 0} plan-to-dag-tasks-adds-creator-deps-test
+  (testing "given a host repo holding index-quality but not canary → only canary's user gains an edge"
+    (let [root (fs/create-temp-dir)
+          plan {:plan/id (random-uuid)
+                :plan/tasks [{:task/id :canary
+                              :task/exclusive-files ["components/canary/deps.edn"]}
+                             {:task/id :uses-canary
+                              :task/description "Calls canary.interface/run-canary."}
+                             {:task/id :index-quality
+                              :task/exclusive-files ["components/index-quality/deps.edn"]}
+                             {:task/id :uses-index-quality
+                              :task/description "Calls index-quality.interface."}]}]
+      (try
+        (fs/create-dirs (fs/path root "components/index-quality"))
+        (is (= {:canary #{} :uses-canary #{:canary}
+                :index-quality #{} :uses-index-quality #{}}
+               (->> (dag-orch/plan->dag-tasks plan {:execution/repo-path (str root)})
+                    (map (juxt :task/id :task/deps))
+                    (into {}))))
+        (finally
+          (fs/delete-tree root))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

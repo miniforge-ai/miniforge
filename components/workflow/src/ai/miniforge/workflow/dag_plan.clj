@@ -24,12 +24,16 @@
    (workflow-success/-failure, dag-execution-result/-error/-paused),
    level-traversal / parallelism analysis over a plan's task graph, and
    converting a plan's tasks into validated DAG tasks (dependency
-   normalization, phantom-dep dropping, stratum auto-wiring), and the
+   normalization, phantom-dep dropping, stratum auto-wiring, creator
+   deps for bricks the plan creates), and the
    plan-shape logs the orchestrator emits before a run."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.logging.interface :as log]))
+   [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
+   [ai.miniforge.workflow.dag-plan-component-deps :as component-deps]
+   [babashka.fs :as fs]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -206,6 +210,24 @@
            :task/dependencies (vec (sort-by str (:task/deps t #{})))})
         task-defs))
 
+(defn ^{:stratum 0} brick-exists-in
+  "A predicate true for each brick directory, such as `components/canary`,
+   that exists under REPO-ROOT."
+  [repo-root]
+  (fn [brick-dir]
+    (fs/exists? (fs/path repo-root brick-dir))))
+
+(defn ^{:stratum 0} log-creator-deps!
+  "Log the creator edges `add-creator-deps` ADDED, and at warn those it
+   SKIPPED because they would close a cycle."
+  [logger plan-id {:keys [added skipped]}]
+  (when (seq added)
+    (log/info logger :dag-orchestrator :dag/creator-deps-added
+              {:data {:plan-id plan-id :added added}}))
+  (when (seq skipped)
+    (log/warn logger :dag-orchestrator :dag/creator-deps-cycle-skipped
+              {:data {:plan-id plan-id :skipped skipped}})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} workflow-success [artifact metrics]
@@ -295,14 +317,24 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} plan->dag-tasks [plan context]
+(defn ^{:stratum 2} plan->dag-tasks
+  "Convert PLAN's tasks to DAG tasks: validated deps, stratum auto-wiring,
+   then a dependency on each brick's creator for every task that names a
+   brick another task creates (`dag-plan-component-deps`). A brick counts
+   as created when it is absent from the host repository, the base every
+   task's worktree starts from."
+  [plan context]
   (let [tasks (:plan/tasks plan [])
         valid-task-ids (set (map (comp normalize-task-id :task/id) tasks))
         logger (or (:logger context) (log/create-logger {:min-level :info}))
         ctx (assoc context :logger logger)
         dag-tasks (mapv #(plan-task->dag-task % valid-task-ids (:plan/id plan) (:workflow-id context) ctx)
-                        tasks)]
-    (wire-stratum-deps dag-tasks)))
+                        tasks)
+        stratum-wired (wire-stratum-deps dag-tasks)
+        existing-brick? (brick-exists-in (merge-git/host-repo-path context))
+        creator-wired (component-deps/add-creator-deps stratum-wired existing-brick?)]
+    (log-creator-deps! logger (:plan/id plan) creator-wired)
+    (:tasks creator-wired)))
 
 ;; Plan Analysis
 (defn ^{:stratum 2} parallelizable-plan? [plan]
