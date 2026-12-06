@@ -11,9 +11,10 @@
 A DAG task's sub-workflow input carries the plan task's files, under
 `:files-in-scope`, and its acceptance criteria, under
 `:task/acceptance-criteria` (`dag-sub-workflow/task-sub-input`). The review
-phase passes the files to the reviewer, which limits its findings on
-specific files to them; automated checks still run on the whole change. The
-implement phase passed neither to the implementer. An implementer could
+phase passes the files to the reviewer, whose findings on files outside them
+are kept as out-of-scope observations that do not block the task; the files
+do not limit the automated checks. The implement phase passed neither to
+the implementer. An implementer could
 therefore put the work at a path the plan did not name, and review then
 blocked it for the missing planned file.
 
@@ -73,9 +74,11 @@ round (about 15 minutes) on a rename.
    section text): headers and intros for the two sections. The paths intro
    calls them the task's paths, a directory covering the files under it
    (`reviewer.scope/entry-matches-file?`), and says that when the workflow
-   reviews the task the reviewer limits its file-specific findings to them,
-   while automated checks, which `reviewer.clj` runs on the whole artifact,
-   still cover every changed file (not every workflow reviews: `mf plan-exec`
+   reviews the task the reviewer's findings on files outside them are kept
+   as out-of-scope observations that do not block the task
+   (`reviewer.scope/partition-issues-by-scope`), and that the paths do not
+   limit the automated checks, which no gate scopes to them (not every
+   workflow reviews: `mf plan-exec`
    runs implement and verify only, `plan-executor/build-execution-workflow`);
    each path is used exactly as written unless the task description or
    criteria ask for another name;
