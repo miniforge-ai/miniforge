@@ -30,6 +30,7 @@
    [ai.miniforge.workflow.dag-plan :as dag-plan]
    [ai.miniforge.workflow.dag-sub-workflow :as dag-sub-workflow]
    [ai.miniforge.workflow.messages :as messages]
+   [ai.miniforge.workflow.runner-failure-event :as failure-event]
    [ai.miniforge.workflow.runner-failure-source :as failure-source]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -45,7 +46,12 @@
    (`runner-failure-source/failed-result-message`). That result's `:data`
    (for release, the executor's own errors) is not added: the DAG reads
    this message for rate limits, and a tool's output there, such as a
-   GitHub API rate limit, would read as a model rate limit."
+   GitHub API rate limit, would read as a model rate limit.
+
+   Failing that, the message the run's failure event reports
+   (`runner-failure-event/reason`): an anomaly a phase set as its error,
+   such as review stagnation, or the gate denial the response chain
+   records, such as for a review that ended `:exhausted`."
   [result]
   (let [phase-results (vals (:execution/phase-results result))
         execution-error (-> result :execution/errors first :message)
@@ -59,6 +65,7 @@
         execution-error
         (first phase-errors)
         (failure-source/failed-result-message phase-results)
+        (failure-event/reason result)
         (messages/t :dag/sub-workflow-failed))))
 
 (defn ^{:stratum 0} extract-pr-info-from-result

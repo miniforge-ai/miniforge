@@ -9,9 +9,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} error-message [error cause]
+(defn- ^{:stratum 0} specific-message
+  "The message the failure's error or cause carries, or nil when neither
+   carries one."
+  [error cause]
   (or (when (string? error) error)
-      (:message error) (:anomaly/message cause) (messages/t :status/failed)))
+      (:message error) (:anomaly/message cause)))
 
 (defn- ^{:stratum 0} classified [error cause message]
   (failure/classify
@@ -22,18 +25,34 @@
                                (get-in error [:data :exception/class]))
           :error/message message)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} data [context]
-  (let [errors (:execution/errors context)
-        execution-error (source/execution-error context)
+(defn- ^{:stratum 0} selected-failure
+  "The failure that ended CONTEXT's run: the latest execution error, else
+   the failing phase's own error or cause (`source/select-failure`), as
+   {:phase-name :error :cause}."
+  [context]
+  (let [execution-error (source/execution-error context)
         phase-name (or (:phase execution-error) (:execution/current-phase context)
                        (:execution/attempt-phase context)
                        (get-in context [:phase :name]))
-        phase (get-in context [:execution/phase-results phase-name] (:phase context))
-        {:keys [error cause]} (source/select-failure context phase-name execution-error phase)
-        message (error-message error cause)
-        details (cond-> {:message message :errors errors}
+        phase (get-in context [:execution/phase-results phase-name] (:phase context))]
+    (assoc (source/select-failure context phase-name execution-error phase)
+           :phase-name phase-name)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} reason
+  "The message of the failure that ended CONTEXT's run, the one `data`
+   reports, or nil when no error or cause carries one. A DAG task reads
+   it for a sub-workflow whose run recorded no execution error and whose
+   phases set no error message, such as a review a gate denied."
+  [context]
+  (let [{:keys [error cause]} (selected-failure context)]
+    (specific-message error cause)))
+
+(defn ^{:stratum 1} data [context]
+  (let [{:keys [phase-name error cause]} (selected-failure context)
+        message (or (specific-message error cause) (messages/t :status/failed))
+        details (cond-> {:message message :errors (:execution/errors context)}
                   error (assoc :diagnostic error)
                   cause (assoc :anomaly cause))
         options (cond-> {:failure/class (classified error cause message)}
