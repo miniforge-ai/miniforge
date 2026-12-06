@@ -32,8 +32,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
-   [ai.miniforge.workflow.dag-plan-component-deps :as component-deps]
-   [babashka.fs :as fs]))
+   [ai.miniforge.workflow.dag-plan-component-deps :as component-deps]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -210,12 +209,13 @@
            :task/dependencies (vec (sort-by str (:task/deps t #{})))})
         task-defs))
 
-(defn ^{:stratum 0} brick-exists-in
+(defn ^{:stratum 0} brick-exists-at
   "A predicate true for each brick directory, such as `components/canary`,
-   that exists under REPO-ROOT."
-  [repo-root]
+   present at git REF of the repository at REPO-ROOT. A path git cannot
+   resolve there counts as absent."
+  [repo-root ref]
   (fn [brick-dir]
-    (fs/exists? (fs/path repo-root brick-dir))))
+    (zero? (:exit (merge-git/run-git repo-root "cat-file" "-e" (str ref ":" brick-dir))))))
 
 (defn ^{:stratum 0} log-creator-deps!
   "Log the creator edges `add-creator-deps` ADDED, and at warn those it
@@ -321,8 +321,8 @@
   "Convert PLAN's tasks to DAG tasks: validated deps, stratum auto-wiring,
    then a dependency on each brick's creator for every task that names a
    brick another task creates (`dag-plan-component-deps`). A brick counts
-   as created when it is absent from the host repository, the base every
-   task's worktree starts from."
+   as created when it is absent from the spec branch, the base every root
+   task's worktree forks from."
   [plan context]
   (let [tasks (:plan/tasks plan [])
         valid-task-ids (set (map (comp normalize-task-id :task/id) tasks))
@@ -331,7 +331,8 @@
         dag-tasks (mapv #(plan-task->dag-task % valid-task-ids (:plan/id plan) (:workflow-id context) ctx)
                         tasks)
         stratum-wired (wire-stratum-deps dag-tasks)
-        existing-brick? (brick-exists-in (merge-git/host-repo-path context))
+        existing-brick? (brick-exists-at (merge-git/host-repo-path context)
+                                         (default-spec-branch context))
         creator-wired (component-deps/add-creator-deps stratum-wired existing-brick?)]
     (log-creator-deps! logger (:plan/id plan) creator-wired)
     (:tasks creator-wired)))

@@ -29,7 +29,8 @@
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.dag-loop :as dag-loop]
-   [ai.miniforge.workflow.dag-resilience :as resilience]))
+   [ai.miniforge.workflow.dag-resilience :as resilience]
+   [ai.miniforge.workflow.isolation-test-support :as isolation]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -125,9 +126,25 @@
 ;; tasks succeed the failure count is zero, and vice-versa).
 (def ^{:stratum 0} ^:private emit-batch-no-calls 0)
 
-(deftest ^{:stratum 0} plan-to-dag-tasks-adds-creator-deps-test
-  (testing "given a host repo holding index-quality but not canary → only canary's user gains an edge"
-    (let [root (fs/create-temp-dir)
+(def ^{:stratum 0} ^:private checked-out-branch
+  "Branch the host checkout has out, ahead of the spec branch."
+  "feature")
+
+(defn- ^{:stratum 0} commit-brick!
+  "Commit a `deps.edn` for BRICK-DIR on the branch checked out in the
+   repository at ROOT."
+  [root brick-dir]
+  (let [deps-file (str brick-dir "/deps.edn")]
+    (fs/create-dirs (fs/path root brick-dir))
+    (spit (str (fs/path root deps-file)) "{}\n")
+    (isolation/git! (isolation/launch-env) root "add" deps-file)
+    (isolation/git! (isolation/launch-env) root "commit" "--quiet" "--no-verify" "-m" brick-dir)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} plan-to-dag-tasks-adds-creator-deps-test
+  (testing "given index-quality on the spec branch, canary only on the checked-out branch → only canary's user gains an edge"
+    (let [root (isolation/temp-root!)
           plan {:plan/id (random-uuid)
                 :plan/tasks [{:task/id :canary
                               :task/exclusive-files ["components/canary/deps.edn"]}
@@ -136,18 +153,21 @@
                              {:task/id :index-quality
                               :task/exclusive-files ["components/index-quality/deps.edn"]}
                              {:task/id :uses-index-quality
-                              :task/description "Calls index-quality.interface."}]}]
+                              :task/description "Calls index-quality.interface."}]}
+          context {:execution/repo-path root
+                   :execution/opts {:branch isolation/host-branch}}]
       (try
-        (fs/create-dirs (fs/path root "components/index-quality"))
+        (isolation/init-host-repo! root)
+        (commit-brick! root "components/index-quality")
+        (isolation/git! (isolation/launch-env) root "checkout" "--quiet" "-b" checked-out-branch)
+        (commit-brick! root "components/canary")
         (is (= {:canary #{} :uses-canary #{:canary}
                 :index-quality #{} :uses-index-quality #{}}
-               (->> (dag-orch/plan->dag-tasks plan {:execution/repo-path (str root)})
+               (->> (dag-orch/plan->dag-tasks plan context)
                     (map (juxt :task/id :task/deps))
                     (into {}))))
         (finally
-          (fs/delete-tree root))))))
-
-;------------------------------------------------------------------------------ Layer 1
+          (isolation/delete-tree! root))))))
 
 ;; wire-stratum-deps tests
 (deftest ^{:stratum 1} wire-stratum-deps-no-strata-test

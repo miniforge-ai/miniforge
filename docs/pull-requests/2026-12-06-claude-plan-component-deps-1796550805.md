@@ -14,12 +14,14 @@ the first task uses, that brick is missing from the first task's
 worktree. The implementer then drops the dependency or builds a
 stand-in, and the work no longer matches the plan.
 
-`plan->dag-tasks` now adds that edge. A task creates a brick when it
+`plan->dag-tasks` now adds that edge. A task writes a new brick when it
 lists the brick's `deps.edn` among its exclusive files and the brick is
-absent from the host repository. Another task names the brick when its
-description or one of its exclusive files contains the brick's name as a
-whole name. Each such task gets the creator as a dependency, unless it
-already reaches the creator or the edge would close a cycle.
+absent from the run's spec branch, which every root task forks from. The
+brick's creators are its first writers: those that reach no other writer
+of it. Another task names the brick when its description or one of its
+exclusive files contains the brick's name as a whole name. Each such
+task that does not write the brick gets the creators as dependencies,
+unless it already reaches one or the edge would close a cycle.
 
 ## Motivation
 
@@ -49,23 +51,31 @@ check does not rely on the planner getting it right.
      `index_quality/core.clj`, but not in `repo-index-quality-measured`.
    - `names-brick?`: the pattern against the task's description and
      exclusive files.
-2. `workflow/dag-plan-component-deps` (new): `add-creator-deps` adds the
-   creator edges in stratum order, so a later task that reaches the
-   creator through an earlier one gets no direct edge. It skips an edge
-   whose creator already reaches the task, and returns the added and
-   skipped edges.
+2. `workflow/dag-plan-component-deps` (new):
+   - `brick-writers`: each new brick's writers.
+   - `first-writers`: the writers that reach no other writer, so a task
+     that edits the brick's `deps.edn` after its creation is not taken
+     for the creator.
+   - `add-creator-deps` adds the creator edges in stratum order, so a
+     later task that reaches the creator through an earlier one gets no
+     direct edge. It skips an edge whose creator already reaches the
+     task, and returns the added and skipped edges.
 3. `dag-plan/plan->dag-tasks` calls `add-creator-deps` after stratum
-   wiring, checking brick existence under
-   `dag-merge-git/host-repo-path`. It logs `:dag/creator-deps-added` at
-   info and `:dag/creator-deps-cycle-skipped` at warn.
+   wiring. `brick-exists-at` checks each brick with `git cat-file -e` at
+   the spec branch (`default-spec-branch`) in
+   `dag-merge-git/host-repo-path`, so a brick that only the host's
+   checked-out branch has still counts as new. A path git cannot resolve
+   counts as absent. It logs `:dag/creator-deps-added` at info and
+   `:dag/creator-deps-cycle-skipped` at warn.
 
 ### Scope
 
 Only bricks that the plan creates count. A task that uses new functions
 another task adds to an existing brick still needs the planner to list
 that edge. The check reads names, so a new brick whose name is a common
-word could gain an edge from prose. An extra edge only serializes two
-tasks; it never removes one.
+word could gain an edge from prose. When the spec branch does not
+resolve in the host repository, every listed brick counts as new. An
+extra edge only serializes two tasks; it never removes one.
 
 ## Testing Plan
 
@@ -73,14 +83,17 @@ tasks; it never removes one.
    `dag-plan-component-deps-test` (reachability; the run-26 plan shape,
    where task 2 gains task 1 and nothing else changes; existing bricks,
    no change; two new bricks naming each other, one edge added and the
-   reverse skipped). `dag-orchestrator-test` adds `plan->dag-tasks`
-   against a temporary host repository holding one of two bricks.
-2. The DAG-related workflow test namespaces pass on the JVM (109 tests,
-   404 assertions).
+   reverse skipped; a later task that edits a new brick's `deps.edn`,
+   where the user still gains the first writer). `dag-orchestrator-test`
+   adds `plan->dag-tasks` against a temporary git repository whose spec
+   branch holds one brick and whose checked-out branch holds both.
+2. The DAG-related workflow test namespaces pass on the JVM (111 tests,
+   408 assertions).
 3. Replay of the 28 planner-written plans in this loop's stream dumps:
    only run 26's plan gains an edge (canary on index-quality). The three
    other plans that create bricks (`credential-store`, `otel-export`,
-   `contract-manifest`) gain none.
+   `contract-manifest`) gain none. No archived plan lists one brick's
+   `deps.edn` in two tasks.
 4. clj-kondo reports nothing; `stratum-lint --fix` leaves every changed
    file unchanged.
 
