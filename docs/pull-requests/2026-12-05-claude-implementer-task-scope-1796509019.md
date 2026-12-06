@@ -78,8 +78,8 @@ round (about 15 minutes) on a rename.
    as out-of-scope observations, not as review issues
    (`reviewer.scope/partition-issues-by-scope`), and that the paths do not
    limit the automated checks, which no gate scopes to them (not every
-   workflow reviews: `mf plan-exec`
-   runs implement and verify only, `plan-executor/build-execution-workflow`);
+   workflow reviews: `mf run` on a `:plan/id` or `:dag-id` file runs
+   implement and verify only, `plan-executor/build-execution-workflow`);
    each path is used exactly as written unless the task description or
    criteria ask for another name;
    the task description and criteria say whether to create, edit, delete
@@ -136,16 +136,16 @@ would render nothing in production.
 
 ## Testing Plan
 
-1. Against main's sources, the new tests fail: 5 failures and 1 error
-   across the two namespaces. The multi-line criterion case fails on this
-   PR's first commit; the path-cleanup and lone-string cases fail on its
-   second (1 failure, 1 error); the trimmed-criterion case fails on its
-   third (2 failures); the scalar cases throw on its fourth (2 errors);
-   the no-description case fails on its seventh (1 failure); the
-   plan-without-description case fails on its eighth (2 failures); the
-   bare carriage return case fails on its tenth (1 failure). The `:context`
-   case and the criteria-without-paths case guard existing behavior and pass
-   before the change.
+1. Against main's sources (4fba71ba8), the two namespaces give 12
+   failures and 2 errors (67 tests, 238 assertions). In
+   `implementer-task-sections-test`, the files-and-criteria case, the
+   multi-line criterion case (LF, CRLF and bare CR), the
+   criteria-without-paths case and the trimmed-criterion case fail, and
+   the path-cleanup case throws outside an assertion, which ends that test
+   before its later cases run. In `implement-test`, the DAG-input case and
+   the lone-string criterion case fail; the case with neither key, empty
+   ones or scalars and the `:context` case pass, since they guard behavior
+   main already has.
 2. With the change, `implementer-task-sections-test`, `implement-test`,
    `implementer-test`, `implementer-gate-evidence-test` and
    `reviewer.scope-test`: 101 tests, 457 assertions, 0 failures.
@@ -156,8 +156,9 @@ would render nothing in production.
 
 No migration. Implementer prompts for DAG tasks gain the two sections
 (for `mf run` on a `:dag-id` file, the criteria section only; see Scope).
-Prompts for spec runs are unchanged: the CLI runner puts a spec's scope
-under `:context :files-in-scope`, which this change does not read, and
+A spec run's own implement phase, outside a DAG task, gets neither
+section: the CLI runner puts a spec's scope under
+`:context :files-in-scope`, which this change does not read, and
 sets no top-level `:files-in-scope` or `:task/acceptance-criteria`. Only
 `dag-sub-workflow/task-sub-input` sets the top-level keys. An input written
 by hand with a top-level `:files-in-scope` also gets the paths section;
