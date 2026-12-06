@@ -93,3 +93,13 @@ task.
 - Found by the Linux dogfood loop (run 31, clj-xref-context-neighborhoods).
 - Follows #2654, which added the failed-result fallback to the same
   function, and #2641, which records the redirect-cap error.
+
+## Checklist
+
+- [x] Regression tests fail on main and pass on this branch
+- [x] `runner-failure-event/data` output unchanged (its existing assertions pass unmodified)
+- [x] Test fixtures use the producers' shapes: envelope reasons for gate
+  errors, the stagnation `sub-anomaly`
+- [x] Pre-commit hook passes (no `--no-verify`)
+- [ ] CI green
+- [ ] Copilot review addressed

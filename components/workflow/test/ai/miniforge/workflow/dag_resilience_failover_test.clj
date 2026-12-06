@@ -225,9 +225,11 @@
   (testing "given a review its gates denied, with no error of its own → the gate denial"
     ;; A review that ends :exhausted fails on its gates and sets no error;
     ;; only the response chain records why.
-    (let [review (phase-result :failed (response/success {:review/decision :rejected})
-                               :phase/gate-errors [{:code :reason/gate-check-failed
-                                                    :message "Review not approved"}])
+    (let [denial {:reason/code :reason/gate-check-failed
+                  :reason/detail "gate review-approved failed: Review not approved"}
+          review (phase-result :failed (response/success {:review/decision :rejected})
+                               :phase/status :failed
+                               :phase/gate-errors [denial])
           result (-> (sub-workflow-result [] {})
                      (assoc :execution/attempt-phase :review
                             :execution/response-chain (response/create :sub-workflow))
@@ -237,7 +239,8 @@
 
   (testing "given a phase whose error is an anomaly → the anomaly's message"
     ;; Review stagnation sets its error as an anomaly, with no :message key.
-    (let [stagnation (anomaly/anomaly :exhausted "Review stagnated" {})
+    (let [stagnation (anomaly/sub-anomaly :exhausted :anomalies.review/stagnation
+                                          "Review stagnated" {})
           review (phase-result :failed (response/success {}) :error stagnation)
           result (assoc (sub-workflow-result [] {:review review})
                         :execution/attempt-phase :review)]

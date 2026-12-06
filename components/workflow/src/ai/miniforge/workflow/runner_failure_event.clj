@@ -25,11 +25,7 @@
                                (get-in error [:data :exception/class]))
           :error/message message)))
 
-(defn- ^{:stratum 0} selected-failure
-  "The failure that ended CONTEXT's run: the latest execution error, else
-   the failing phase's own error or cause (`source/select-failure`), as
-   {:phase-name :error :cause}."
-  [context]
+(defn- ^{:stratum 0} selected-failure [context]
   (let [execution-error (source/execution-error context)
         phase-name (or (:phase execution-error) (:execution/current-phase context)
                        (:execution/attempt-phase context)
@@ -42,17 +38,17 @@
 
 (defn ^{:stratum 1} reason
   "The message of the failure that ended CONTEXT's run, the one `data`
-   reports, or nil when no error or cause carries one. A DAG task reads
-   it for a sub-workflow whose run recorded no execution error and whose
-   phases set no error message, such as a review a gate denied."
+   reports, or nil when no error or cause carries one, so a caller can
+   supply its own default."
   [context]
   (let [{:keys [error cause]} (selected-failure context)]
     (specific-message error cause)))
 
 (defn ^{:stratum 1} data [context]
-  (let [{:keys [phase-name error cause]} (selected-failure context)
+  (let [errors (:execution/errors context)
+        {:keys [phase-name error cause]} (selected-failure context)
         message (or (specific-message error cause) (messages/t :status/failed))
-        details (cond-> {:message message :errors (:execution/errors context)}
+        details (cond-> {:message message :errors errors}
                   error (assoc :diagnostic error)
                   cause (assoc :anomaly cause))
         options (cond-> {:failure/class (classified error cause message)}
