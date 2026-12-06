@@ -11,8 +11,8 @@
 A DAG task's sub-workflow input carries the plan task's files, under
 `:files-in-scope`, and its acceptance criteria, under
 `:task/acceptance-criteria` (`dag-sub-workflow/task-sub-input`). The review
-phase passes the files to the reviewer, whose findings on files outside them
-are kept as out-of-scope observations that do not block the task; the files
+phase passes the files to the reviewer, which records its findings on files
+outside them as out-of-scope observations, not as review issues; the files
 do not limit the automated checks. The implement phase passed neither to
 the implementer. An implementer could
 therefore put the work at a path the plan did not name, and review then
@@ -74,8 +74,8 @@ round (about 15 minutes) on a rename.
    section text): headers and intros for the two sections. The paths intro
    calls them the task's paths, a directory covering the files under it
    (`reviewer.scope/entry-matches-file?`), and says that when the workflow
-   reviews the task the reviewer's findings on files outside them are kept
-   as out-of-scope observations that do not block the task
+   reviews the task the reviewer records its findings on files outside them
+   as out-of-scope observations, not as review issues
    (`reviewer.scope/partition-issues-by-scope`), and that the paths do not
    limit the automated checks, which no gate scopes to them (not every
    workflow reviews: `mf plan-exec`
