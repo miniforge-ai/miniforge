@@ -17,11 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.bb-test-runner.project-bricks
   "Which bricks a project tests, from its `deps.edn` and its `:test`
-   settings in `workspace.edn`.
-
-   Layer 0: `brick-dirs`.
-   Layer 1: `local-root->brick-dir`.
-   Layer 2: `project-tested-bricks`."
+   settings in `workspace.edn`."
   (:require [babashka.fs :as fs]
             [clojure.string :as str]))
 

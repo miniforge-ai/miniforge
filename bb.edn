@@ -988,6 +988,7 @@
                  "components/bb-r2/src"
                  "components/bb-r2/resources"
                  "components/bb-test-runner/src"
+                 "components/bb-test-runner/resources"
                  "components/boundary/src"
                  "components/coerce/src"
                  "components/connector/src"

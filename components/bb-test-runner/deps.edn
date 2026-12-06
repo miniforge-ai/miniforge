@@ -1,5 +1,6 @@
-{:paths ["src"]
- :deps  {babashka/fs {:mvn/version "0.5.34"}}
+{:paths ["src" "resources"]
+ :deps  {babashka/fs {:mvn/version "0.5.34"}
+         ai.miniforge/messages {:local/root "../messages"}}
  :aliases
  {:test {:extra-paths ["test"]
          :extra-deps {io.github.cognitect-labs/test-runner

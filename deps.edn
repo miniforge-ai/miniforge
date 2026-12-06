@@ -255,6 +255,7 @@
                        "components/bb-proc/src"
                        "components/bb-dev-tools/src"
                        "components/bb-test-runner/src"
+                       "components/bb-test-runner/resources"
                        "components/bb-config/src"
                        "components/bb-config/resources"
                        "components/bb-generate-icon/src"
