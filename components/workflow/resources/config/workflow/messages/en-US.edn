@@ -123,6 +123,7 @@
   :dag/tasks-failed           "Parallel task execution failed: {reasons}"
   :dag/task-failure           "task {task-id}: {message}"
   :dag/task-failure-separator "; "
+  :dag/sub-workflow-failed    "Sub-workflow failed"
 
   ;; DAG sub-worktree sync into the parent worktree
   :dag.sync/git-failed
