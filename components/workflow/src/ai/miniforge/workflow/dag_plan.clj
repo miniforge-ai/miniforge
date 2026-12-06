@@ -286,12 +286,14 @@
   "Emit an informational log (NOT an anomaly) when the plan has
    multi-parent tasks. v2 runs them via the merge path; the log
    surfaces plan shape on the dashboard so operators can see fan-in
-   patterns without the orchestrator rejecting work."
+   patterns without the orchestrator rejecting work. The tasks come from
+   the validator's anomaly, which carries them in its `:anomaly/data`."
   [logger plan task-defs]
   (when-let [non-forest (dag/validate-dag-forest (task-defs->forest-shape task-defs))]
-    (log/info logger :dag-orchestrator :dag/multi-parent-detected
-              {:data {:plan-id (:plan/id plan)
-                      :multi-parent-tasks (:multi-parent-tasks non-forest)}})))
+    (let [multi-parent-tasks (get-in non-forest [:anomaly/data :multi-parent-tasks])]
+      (log/info logger :dag-orchestrator :dag/multi-parent-detected
+                {:data {:plan-id (:plan/id plan)
+                        :multi-parent-tasks multi-parent-tasks}}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
