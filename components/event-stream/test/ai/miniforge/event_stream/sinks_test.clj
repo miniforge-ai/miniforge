@@ -34,6 +34,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} ^:private cleanup-wait-ms
+  "How long the cleanup stub waits for its release, and the test for the
+   stub's call. Generous for a loaded CI host, but finite, so a sink that
+   never runs its cleanup fails the test instead of hanging it."
+  (* 10 1000))
+
 ;------------------------------------------------------------------------------ Helpers
 (defn ^{:stratum 0} with-temp-dir [f]
   (let [dir (java.nio.file.Files/createTempDirectory
@@ -109,23 +115,29 @@
   ;; cleanup is held until the default has moved on to `other`, then
   ;; released, and an event is written then too: both must still use
   ;; `dir`. Deletion is stubbed: the stub only records what it was given.
+  ;; with-redefs is global, so a cleanup that an earlier test's sink
+  ;; started can still reach the stub with that test's temp dir; the stub
+  ;; records only calls on this test's two dirs. `other` stays in the set
+  ;; so a cleanup on the moved default still fails the test.
   (with-temp-dir
     (fn [dir]
       (with-temp-dir
         (fn [other]
           (let [release (java.util.concurrent.CountDownLatch. 1)
                 seen (promise)
-                wf (random-uuid)]
+                wf (random-uuid)
+                this-tests-dirs #{(str dir) (str other)}]
             (with-redefs [cleanup/cleanup-stale-events! (fn [opts]
-                                                          (.await release 10 java.util.concurrent.TimeUnit/SECONDS)
-                                                          (deliver seen opts)
+                                                          (when (this-tests-dirs (str (:events-dir opts)))
+                                                            (.await release cleanup-wait-ms java.util.concurrent.TimeUnit/MILLISECONDS)
+                                                            (deliver seen opts))
                                                           0)]
               (let [sink (with-redefs [sinks/default-events-dir (constantly dir)]
                            (file/file-sink))]
                 (with-redefs [sinks/default-events-dir (constantly other)]
                   (.countDown release)
                   (sink (sample-event {:workflow/id wf}))
-                  (is (= (str dir) (str (:events-dir (deref seen 10000 ::never))))
+                  (is (= (str dir) (str (:events-dir (deref seen cleanup-wait-ms ::never))))
                       "cleanup runs on the creation-time dir")
                   (is (seq (list-files (io/file dir "live" (str wf))))
                       "writes go to the creation-time dir")
