@@ -11,7 +11,8 @@
 A DAG task's sub-workflow input carries the plan task's files, under
 `:files-in-scope`, and its acceptance criteria, under
 `:task/acceptance-criteria` (`dag-sub-workflow/task-sub-input`). The review
-phase passes the files to the reviewer, and review is scoped to them. The
+phase passes the files to the reviewer, which limits its findings on
+specific files to them; automated checks still run on the whole change. The
 implement phase passed neither to the implementer. An implementer could
 therefore put the work at a path the plan did not name, and review then
 blocked it for the missing planned file.
@@ -71,10 +72,13 @@ round (about 15 minutes) on a rename.
 3. `repo-index` message catalog (which holds the implementer prompt's
    section text): headers and intros for the two sections. The paths intro
    calls them the task's paths, a directory covering the files under it
-   (`reviewer.scope/entry-matches-file?`), and says review is scoped to
-   them when the workflow reviews the task (`mf plan-exec` runs implement
-   and verify only, `plan-executor/build-execution-workflow`); each path is used exactly as
-   written unless the task description or criteria ask for another name;
+   (`reviewer.scope/entry-matches-file?`), and says that when the workflow
+   reviews the task the reviewer limits its file-specific findings to them,
+   while automated checks, which `reviewer.clj` runs on the whole artifact,
+   still cover every changed file (not every workflow reviews: `mf plan-exec`
+   runs implement and verify only, `plan-executor/build-execution-workflow`);
+   each path is used exactly as written unless the task description or
+   criteria ask for another name;
    the task description and criteria say whether to create, edit, delete
    or rename each file.
 4. Tests:
@@ -100,7 +104,7 @@ round (about 15 minutes) on a rename.
 ### Scope
 
 The reviewer still does not see acceptance criteria. The file list is what
-review scoped to and blocked on in this case. Showing the reviewer the
+the reviewer scoped its findings to, and blocked on, in this case. Showing the reviewer the
 criteria is a separate change.
 
 `mf run` on a `:dag-id` file normalizes each task with
@@ -135,12 +139,13 @@ would render nothing in production.
    second (1 failure, 1 error); the trimmed-criterion case fails on its
    third (2 failures); the scalar cases throw on its fourth (2 errors);
    the no-description case fails on its seventh (1 failure); the
-   plan-without-description case fails on its eighth (2 failures).
-   The `:context` case guards the existing
-   behavior and passes on main.
+   plan-without-description case fails on its eighth (2 failures); the
+   bare carriage return case fails on its tenth (1 failure). The `:context`
+   case and the criteria-without-paths case guard existing behavior and pass
+   before the change.
 2. With the change, `implementer-task-sections-test`, `implement-test`,
    `implementer-test`, `implementer-gate-evidence-test` and
-   `reviewer.scope-test`: 101 tests, 452 assertions, 0 failures.
+   `reviewer.scope-test`: 101 tests, 457 assertions, 0 failures.
 3. `stratum-lint --fix` leaves all four changed Clojure files unchanged and
    the plain pass reports nothing; clj-kondo reports no errors or warnings.
 

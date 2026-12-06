@@ -96,11 +96,19 @@
                (str/index-of text (str "- " (first criteria)))
                (str/index-of text (str "- " (second criteria)))
                (str/index-of text "PLAN")))))
-    (testing "given a multi-line criterion → its later lines are indented
-              under its one bullet"
-      (let [text (impl-prompt/task->text
-                  (dag-task [owned-path] ["Option C is chosen\nwith SSE for streaming"]))]
-        (is (str/includes? text "- Option C is chosen\n  with SSE for streaming"))))
+    (testing "given a multi-line criterion, split by LF, CRLF or a bare CR →
+              its later lines are indented under its one bullet"
+      (doseq [line-end ["\n" "\r\n" "\r"]]
+        (let [text (impl-prompt/task->text
+                    (dag-task [owned-path] [(str "Option C is chosen" line-end "with SSE for streaming")]))]
+          (is (str/includes? text "- Option C is chosen\n  with SSE for streaming")
+              (pr-str line-end)))))
+    (testing "given criteria and no paths → the criteria section renders and
+              the paths section does not"
+      (let [text (impl-prompt/task->text (dag-task nil criteria))]
+        (is (str/includes? text criteria-header))
+        (is (str/includes? text (str "- " (first criteria))))
+        (is (not (str/includes? text files-header)))))
     (testing "given a criterion with a leading or trailing newline → trimmed:
               no empty bullet, no blank line inside the section"
       (let [text (impl-prompt/task->text
