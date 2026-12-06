@@ -172,7 +172,8 @@ more:
 mf config set workflow.max-concurrent-test-runs 2
 ```
 
-A value that is not a positive integer is logged and treated as 1.
+A value that is not an integer from 1 to 2147483647 is logged and treated
+as 1.
 
 ## Container runtime
 

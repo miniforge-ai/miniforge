@@ -60,9 +60,11 @@ two tasks.
 3. `workflow/dag_loop.clj`: `execute-dag-loop` makes the run's slots, a fair
    `java.util.concurrent.Semaphore`, and puts them on the context as
    `:dag/test-run-slots`, next to `:dag/branch-registry`. `test-run-slots`
-   reads the permit count from the merged config. A value that is not a
-   positive integer (0 would hold every verify forever) is logged as
-   `:dag/test-run-limit-invalid` and replaced by 1. The stratum autofix
+   reads the permit count from the merged config. A value that is not an
+   integer from 1 to `Integer/MAX_VALUE` is logged as
+   `:dag/test-run-limit-invalid` and replaced by 1: 0 would hold every
+   verify forever, and a larger count is not a valid `Semaphore` permit
+   count, so the run would fail before its first task. The stratum autofix
    moved `execute-dag-loop` from Layer 1 to Layer 2, since it now calls a
    Layer 1 function.
 4. `workflow/dag_sub_workflow.clj`: `task-sub-opts` carries
@@ -109,8 +111,9 @@ little memory.
      once the slot frees, reports `:verify/run-stopped` and frees the slot.
 2. New `dag-test-run-slots-test`: a three-task fan-out plan run through
    `execute-plan-as-dag` gives every task's sub-workflow the identical
-   semaphore with the configured number of permits (2 here), and for 0, -1,
-   nil, `"2"` and 1.5 gives one permit and logs the warning.
+   semaphore with the configured number of permits (2 and
+   `Integer/MAX_VALUE`), and for 0, -1, `Integer/MAX_VALUE` + 1, nil, `"2"`
+   and 1.5 gives one permit and logs the warning.
 3. `user-defaults-test`: the shipped defaults and the fallback resource both
    set the limit to 1.
 4. The new tests and the existing verify, implement, DAG orchestrator,

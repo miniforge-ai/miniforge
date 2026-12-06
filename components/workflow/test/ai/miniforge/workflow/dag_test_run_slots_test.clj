@@ -88,19 +88,20 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} every-task-gets-the-runs-one-set-of-slots-test
-  (testing "given a configured limit → every task's sub-workflow gets the
-            same slots, with that many permits"
-    (let [{:keys [result sub-opts entries]} (run-fan-out raised-limit)
-          slots (map :dag/test-run-slots sub-opts)]
-      (is (schema/succeeded? result))
-      (is (= (count (:plan/tasks fan-out-plan)) (count slots)))
-      (is (instance? Semaphore (first slots)))
-      (is (every? #(identical? (first slots) %) slots))
-      (is (= raised-limit (.availablePermits ^Semaphore (first slots))))
-      (is (not (logged? entries :dag/test-run-limit-invalid))))))
+  (doseq [configured [raised-limit Integer/MAX_VALUE]]
+    (testing (str "given " configured " → every task's sub-workflow gets the
+                   same slots, with that many permits")
+      (let [{:keys [result sub-opts entries]} (run-fan-out configured)
+            slots (map :dag/test-run-slots sub-opts)]
+        (is (schema/succeeded? result))
+        (is (= (count (:plan/tasks fan-out-plan)) (count slots)))
+        (is (instance? Semaphore (first slots)))
+        (is (every? #(identical? (first slots) %) slots))
+        (is (= configured (.availablePermits ^Semaphore (first slots))))
+        (is (not (logged? entries :dag/test-run-limit-invalid)))))))
 
-(deftest ^{:stratum 2} a-limit-that-is-not-a-positive-integer-is-one-slot-test
-  (doseq [configured [0 -1 nil "2" 1.5]]
+(deftest ^{:stratum 2} a-limit-that-is-not-a-semaphore-permit-count-is-one-slot-test
+  (doseq [configured [0 -1 (inc Integer/MAX_VALUE) nil "2" 1.5]]
     (testing (str "given " (pr-str configured) " → one slot, and a warning
                    naming the configured value")
       (let [{:keys [sub-opts entries]} (run-fan-out configured)]

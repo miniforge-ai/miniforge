@@ -138,9 +138,15 @@
 ;; Verify test runs
 (def ^{:stratum 0} ^:private default-max-concurrent-test-runs
   "One verify test run at a time: the limit when the configured one is
-   missing or not a positive integer, since a limit of zero would hold
+   missing or not a `test-run-limit?`, since a limit of zero would hold
    every task's verify forever."
   1)
+
+(defn- ^{:stratum 0} test-run-limit?
+  "True when N can be a `Semaphore`'s permit count: an integer from 1 to
+   `Integer/MAX_VALUE`."
+  [n]
+  (and (pos-int? n) (<= n Integer/MAX_VALUE)))
 
 ;; Operator Control (pause / resume / cancel)
 (defn- ^{:stratum 0} run-control-state
@@ -205,12 +211,13 @@
 (defn- ^{:stratum 1} test-run-slots
   "A fair semaphore with one permit per verify test command the run's tasks
    may run at once: [:workflow :max-concurrent-test-runs] from the merged
-   config. A value that is not a positive integer is logged and replaced
+   config. A value that is not a `test-run-limit?` is logged and replaced
    by `default-max-concurrent-test-runs`."
   [logger]
   (let [configured (get-in (config/load-merged-config) [:workflow :max-concurrent-test-runs])
-        limit (if (pos-int? configured) configured default-max-concurrent-test-runs)]
-    (when-not (pos-int? configured)
+        valid? (test-run-limit? configured)
+        limit (if valid? configured default-max-concurrent-test-runs)]
+    (when-not valid?
       (log/warn logger :dag-orchestrator :dag/test-run-limit-invalid
                 {:data {:configured configured :limit limit}}))
     (Semaphore. limit true)))
