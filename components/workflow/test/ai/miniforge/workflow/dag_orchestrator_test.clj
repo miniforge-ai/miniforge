@@ -480,14 +480,17 @@
                              (make-plan-task id-b "B" [id-a])
                              (make-plan-task id-c "C" [id-a])
                              (make-plan-task id-d "D" [id-b id-c])]}
-          result (dag-orch/execute-plan-as-dag plan {:logger logger})]
+          result (dag-orch/execute-plan-as-dag plan {:logger logger})
+          detected (first (filter #(= :dag/multi-parent-detected (:log/event %)) @entries))]
       (is (:success? result)
           "v2 runs diamond plans end-to-end")
       (is (= 4 (:tasks-completed result))
           "all four tasks complete (placeholder execution, no real merge)")
-      (is (some #(= :dag/multi-parent-detected (:log/event %)) @entries)
+      (is (some? detected)
           "the multi-parent detection is logged for plan-quality observability —
-           dashboard surfaces fan-in even though it doesn't reject"))))
+           dashboard surfaces fan-in even though it doesn't reject")
+      (is (= [id-d] (mapv :task/id (get-in detected [:data :multi-parent-tasks])))
+          "the log names the fan-in task"))))
 
 (defn- ^{:stratum 1} approx=
   [expected actual]
