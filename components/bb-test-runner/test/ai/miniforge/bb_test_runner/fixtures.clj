@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.bb-test-runner.fixtures
-  "Project deps configs for the project-bricks and test-registration
-   tests."
+  "Project and brick deps configs for the project-bricks and
+   test-registration tests."
   (:require [babashka.fs :as fs]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -31,6 +31,12 @@
                (map (fn [root] [(symbol "ai.miniforge" (fs/file-name root))
                                 {:local/root root}]))
                local-roots)})
+
+(def ^{:stratum 0} brick-deps
+  "A brick `deps.edn` config that declares its `test` directory, as
+   Polylith requires for the brick's tests to run."
+  {:paths ["src"]
+   :aliases {:test {:extra-paths ["test"]}}})
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

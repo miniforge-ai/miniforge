@@ -3,7 +3,7 @@
 ;; Licensed under the Apache License, Version 2.0.
 {:bb-test-runner/system-messages
  {:log/untested-bricks "No project under projects/ runs the tests of these bricks:"
-  :log/untested-bricks-hint "Add each to the :deps of a project that should test it, and remove it from that project's :test :exclude in workspace.edn if it is listed there."
+  :log/untested-bricks-hint "Add each to the :deps of a project that should test it, and remove it from that project's :test :exclude in workspace.edn if it is listed there. Its deps.edn must also list \"test\" under :aliases :test :extra-paths, where Polylith finds its tests."
   :log/stale-known-untested-bricks "These bricks are listed as untested, but a project runs their tests or they have none:"
   :log/stale-known-untested-bricks-hint "Remove each from {list} in {file}."
   :log/invalid-config "{file} does not have the shape the untested-brick check reads: {errors}"

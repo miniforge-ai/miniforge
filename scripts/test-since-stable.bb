@@ -84,14 +84,19 @@
   ".")
 
 (def ^:private known-untested-bricks
-  "Bricks with tests that no project under projects/ contains, so
-   neither `bb test` nor `poly test :all` runs their tests. Each needs a
-   project that tests it, or a decision that it should have none; the
-   PR doc docs/pull-requests/2026-12-06-claude-test-registration-1796543697.md
+  "Bricks with tests that no project under projects/ tests: no project
+   contains them, or their deps.edn does not declare their test
+   directory. Neither `bb test` nor `poly test :all` runs their tests.
+   Each needs a project that tests it, or a decision that it should have
+   none; the PR doc
+   docs/pull-requests/2026-12-06-claude-test-registration-1796543697.md
    records the gap. Remove an entry once a project tests it; the check
    fails while a listed brick is tested. Never add a brick here to pass
    the check."
-  ["components/adapter-miniforge"
+  ["bases/cli"
+   "bases/lsp-mcp-bridge"
+   "bases/mcp-context-server"
+   "components/adapter-miniforge"
    "components/buzzword-bingo"
    "components/datalevin"
    "components/dataset"
@@ -102,6 +107,7 @@
    "components/pipeline-pack-store"
    "components/policy-calibration"
    "components/pr-scoring"
+   "components/release-executor"
    "components/workflow-security-compliance"])
 
 (def ^:private known-untested-location

@@ -65,6 +65,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} declares-test-dir?
+  "True when a brick's DEPS-CONFIG lists its test directory among its
+   `:test` alias's `:extra-paths`. Polylith reads a brick's tests only
+   from those paths."
+  [deps-config]
+  (boolean (some #(= brick-test-dir (str (fs/normalize (fs/path %))))
+                 (get-in deps-config [:aliases :test :extra-paths]))))
+
 (defn ^{:stratum 1} bricks-with-tests
   [repo-root]
   (sort
@@ -77,7 +85,7 @@
                     (seq (fs/glob test-dir test-file-glob)))]
      (str dir "/" (fs/file-name brick)))))
 
-(defn ^{:stratum 1} workspace-tested-bricks
+(defn ^{:stratum 1} project-contained-bricks
   [repo-root]
   (let [workspace (workspace-config/read-workspace-config
                    (str (fs/path repo-root workspace-config-file)))
@@ -106,6 +114,21 @@
                      bricks
                      (msg/system :log/stale-known-untested-bricks-hint
                                  known-list-location)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} workspace-tested-bricks
+  [repo-root]
+  (let [contained (project-contained-bricks repo-root)]
+    (if (anomaly/anomaly? contained)
+      contained
+      (let [brick-configs (vec (for [brick-dir (sort contained)]
+                                 [brick-dir (workspace-config/read-brick-deps
+                                             (str (fs/path repo-root brick-dir deps-file)))]))]
+        (or (first (filter anomaly/anomaly? (map second brick-configs)))
+            (set (for [[brick-dir deps-config] brick-configs
+                       :when (declares-test-dir? deps-config)]
+                   brick-dir)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

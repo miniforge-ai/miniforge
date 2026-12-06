@@ -9,15 +9,16 @@
 ## Overview
 
 `poly test` runs a brick's tests only through a project that contains
-the brick. `bb test` asks Polylith for the changed or affected projects
+the brick, and only from the test paths the brick's own `deps.edn`
+declares under `:aliases :test :extra-paths`. `bb test` asks Polylith for the changed or affected projects
 with `skip:dev`, so the development project never counts. A brick that
-no project under `projects/` contains has its tests skipped, and
-`bb test` still passes.
+no project under `projects/` contains, or that does not declare its
+`test` directory, has its tests skipped, and `bb test` still passes.
 
 `bb test` (`scripts/test-since-stable.bb`) now checks this before it
 plans the run. It exits 1 and names each brick that has tests but that
 no project tests. It lists only bricks missing from
-`known-untested-bricks`, the twelve such bricks on main today. It also
+`known-untested-bricks`, the sixteen such bricks on main today. It also
 exits 1 when a listed brick is no longer untested, so the list only
 shrinks.
 
@@ -29,10 +30,10 @@ Verify's `:tests-pass` gate passed: verify runs `bb test`, and the plan
 never loaded the new tests. The same `bb test` runs on pull requests in
 CI, so a PR adding such a brick would pass the same way.
 
-Main has twelve such bricks. `poly info :all` shows `---` for each in all
-eight projects and `st-` (tests present, not run) in development. Neither
-`bb test` (pull requests) nor `bb test:poly` (`poly test :all`, main)
-runs their tests:
+Main has sixteen such bricks. Neither `bb test` (pull requests) nor
+`bb test:poly` (`poly test :all`, main) runs their tests. Twelve are in
+no project: `poly info :all` shows `---` for each in all eight projects
+and `st-` in development.
 
 - `components/adapter-miniforge`
 - `components/buzzword-bingo`
@@ -46,6 +47,15 @@ runs their tests:
 - `components/policy-calibration`
 - `components/pr-scoring`
 - `components/workflow-security-compliance`
+
+Four are in projects but declare no test path in their own `deps.edn`,
+so `poly info :all` shows `s--` (source only) in each project that
+contains them:
+
+- `bases/cli`
+- `bases/lsp-mcp-bridge`
+- `bases/mcp-context-server`
+- `components/release-executor`
 
 Each needs a project that tests it, or a decision that it should have
 no tests. This PR does not make that call. It lists them so the check
@@ -67,16 +77,20 @@ one of them.
    - `bricks-with-tests` lists the bricks under `bases/` and `components/`
      whose `test` directory holds a `*_test.clj` or `*_test.cljc` file.
    - `workspace-tested-bricks` unions `project-tested-bricks` over every
-     `projects/*/deps.edn`. When `workspace.edn` or a project's
+     `projects/*/deps.edn`, then keeps the bricks whose own `deps.edn`
+     lists `test` under `:aliases :test :extra-paths`
+     (`declares-test-dir?`), where Polylith's `brick-paths` reads a
+     brick's test roots. When `workspace.edn` or a project's or brick's
      `deps.edn` cannot be read, or lacks the shape the check reads, it
      returns an `:invalid-input` anomaly naming the file instead.
    - `untested-brick-findings` compares the two against the known list
      and returns `{:unlisted [...] :stale [...]}`.
    - Two report functions render the findings.
-3. `bb-test-runner/workspace-config` (new) reads both files at that
+3. `bb-test-runner/workspace-config` (new) reads these files at that
    boundary (dewey 004). Malli schemas in `bb-test-runner/schema` (new)
-   cover the parts the check reads: each project's `:test` `:include` and `:exclude` in `workspace.edn`,
-   and the coordinates in a project's `:deps` and `:test` alias. A
+   cover the parts the check reads: each project's `:test` `:include`
+   and `:exclude` in `workspace.edn`, the coordinates in a project's
+   `:deps` and `:test` alias, and a brick's `:test` `:extra-paths`. A
    coordinate that is not a map, or an `:exclude` that is not a list of
    names, is reported instead of silently dropped. bb-test-runner now
    depends on `anomaly` and `malli`, which `bb-utils` already carries.
@@ -103,27 +117,36 @@ one of them.
 The check reads `deps.edn` and `workspace.edn` itself rather than asking
 Polylith, so `bb test` starts no extra JVM; on main it takes under 0.1s.
 It does not model Polylith settings that `workspace.edn` does not use
-today, such as profiles.
+today, such as profiles. It looks for test namespaces only under a
+brick's `test` directory and requires that directory itself among the
+declared test paths. A brick declaring only a subdirectory, such as
+`test/clj`, would be reported untested although Polylith runs its tests.
+No brick does that today, and the failure is loud rather than silent.
 
 ## Testing Plan
 
 1. New unit tests, `project-bricks-test` and `test-registration-test`
-   (11 tests, 28 assertions):
+   (12 tests, 34 assertions):
    - `:exclude`, `:include` and the `:test` alias;
    - non-brick roots, and roots Polylith does not read as bricks;
-   - a malformed `workspace.edn`, a malformed coordinate and unreadable
-     EDN, each returning an anomaly that names the file;
+   - a malformed `workspace.edn`, a malformed coordinate, a malformed
+     brick `:extra-paths` and unreadable EDN, each returning an anomaly
+     that names the file;
    - unlisted and stale findings;
-   - a temporary workspace with two projects, an exclusion and a
-     development project that does not count;
+   - a temporary workspace with two projects, an exclusion, a brick
+     that declares no test path and a development project, none of which
+     count;
+   - `declares-test-dir?` on `test`, `./test` and other paths;
    - the catalog keys resolve.
    The catalog test fails when the component's `resources` are off the
    classpath.
-2. All bb-test-runner tests on the JVM (`:dev:test`), 47 tests, 0
+2. All bb-test-runner tests on the JVM (`:dev:test`), 48 tests, 0
    failures; under bb, the two new namespaces pass. `poly test
    project:bb-utils brick:bb-test-runner` passes, so the project's
    classpath carries `messages` and the catalog.
-3. On main's tree the check passes. With a probe brick
+3. On main's tree the check passes, and with an empty known list it
+   names the same sixteen bricks that `poly info :all` shows tested in
+   no project. With a probe brick
    `components/zz-probe` holding one test namespace, `bb test` exits 1
    in under a second, before planning, naming only that brick.
 4. Against run 25's output worktree, the findings are

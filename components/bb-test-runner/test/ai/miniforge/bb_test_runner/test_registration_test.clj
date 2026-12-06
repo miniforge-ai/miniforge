@@ -55,6 +55,13 @@
                                         #{"components/a" "components/d"}
                                         ["components/b" "components/d"])))))
 
+(deftest ^{:stratum 0} test-declares-test-dir-reads-test-alias-paths
+  (testing "given test among the :test alias's :extra-paths → true, else false"
+    (is (true? (sut/declares-test-dir? {:aliases {:test {:extra-paths ["test"]}}})))
+    (is (true? (sut/declares-test-dir? {:aliases {:test {:extra-paths ["./test"]}}})))
+    (is (false? (sut/declares-test-dir? {:aliases {:test {:extra-paths ["test-resources"]}}})))
+    (is (false? (sut/declares-test-dir? {:paths ["src" "test"]})))))
+
 (deftest ^{:stratum 0} test-brick-list-report-lists-each-brick
   (testing "given two bricks → the heading, one indented line per brick, then the hint"
     (is (= ["heading" "  components/a" "  bases/b" "hint"]
@@ -98,13 +105,17 @@
     (is (empty? (in-workspace {"src/x/core.clj" ""} sut/bricks-with-tests)))))
 
 (deftest ^{:stratum 1} test-workspace-tested-bricks-unions-projects
-  (testing "given two projects, one excluding a brick, and a dev project → union less both"
+  (testing "given two projects, an exclusion, an undeclared test dir and a dev project → the rest"
     (is (= #{"components/a" "components/c"}
            (in-workspace {"workspace.edn" (pr-str {:projects {"p1" {:test {:exclude ["b"]}}}})
                           "projects/p1/deps.edn" (pr-str (fixtures/project-deps "../../components/a"
                                                                        "../../components/b"))
-                          "projects/p2/deps.edn" (pr-str (fixtures/project-deps "../../components/c"))
-                          "development/deps.edn" (pr-str (fixtures/project-deps "../components/d"))}
+                          "projects/p2/deps.edn" (pr-str (fixtures/project-deps "../../components/c"
+                                                                       "../../components/e"))
+                          "development/deps.edn" (pr-str (fixtures/project-deps "../components/d"))
+                          "components/a/deps.edn" (pr-str fixtures/brick-deps)
+                          "components/c/deps.edn" (pr-str fixtures/brick-deps)
+                          "components/e/deps.edn" (pr-str {:paths ["src"]})}
                          sut/workspace-tested-bricks)))))
 
 (deftest ^{:stratum 1} test-workspace-tested-bricks-rejects-config-it-cannot-read
@@ -123,7 +134,12 @@
     (testing "given a deps.edn that is not EDN → an anomaly naming the file"
       (let [a (result {"workspace.edn" "{}" "projects/p1/deps.edn" "{:deps"})]
         (is (anomaly/anomaly? a))
-        (is (str/includes? (:anomaly/message a) "projects/p1/deps.edn"))))))
+        (is (str/includes? (:anomaly/message a) "projects/p1/deps.edn"))))
+    (testing "given a brick's :extra-paths that is not a list → an anomaly naming its deps.edn"
+      (let [a (result {"workspace.edn" "{}" "projects/p1/deps.edn" project-deps
+                       "components/a/deps.edn" (pr-str {:aliases {:test {:extra-paths "test"}}})})]
+        (is (anomaly/anomaly? a))
+        (is (str/includes? (:anomaly/message a) "components/a/deps.edn"))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

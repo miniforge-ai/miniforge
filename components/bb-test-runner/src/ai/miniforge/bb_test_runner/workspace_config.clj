@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.bb-test-runner.workspace-config
-  "Read `workspace.edn` and project `deps.edn` files, checked against
-   the schemas for the parts of them the untested-brick check reads."
+  "Read `workspace.edn` and project and brick `deps.edn` files, checked
+   against the schemas for the parts of them the untested-brick check
+   reads."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.bb-test-runner.messages :as msg]
             [ai.miniforge.bb-test-runner.schema :as schema]
@@ -59,6 +60,11 @@
   "The project `deps.edn` at PATH, or an anomaly as `read-config` returns."
   [path]
   (read-config path ::project-deps schema/ProjectDeps))
+
+(defn ^{:stratum 1} read-brick-deps
+  "The brick `deps.edn` at PATH, or an anomaly as `read-config` returns."
+  [path]
+  (read-config path ::brick-deps schema/BrickDeps))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

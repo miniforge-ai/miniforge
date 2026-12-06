@@ -25,6 +25,15 @@
   "Dependency coordinates by library name. A brick's carries `:local/root`."
   [:map-of :symbol [:map [:local/root {:optional true} :string]]])
 
+(def ^{:stratum 0} BrickDeps
+  "The part of a brick's `deps.edn` the check reads: its `:test` alias's
+   `:extra-paths`, where Polylith finds the brick's tests."
+  [:map
+   [:aliases {:optional true}
+    [:map
+     [:test {:optional true}
+      [:map [:extra-paths {:optional true} [:sequential :string]]]]]]])
+
 (def ^{:stratum 0} WorkspaceConfig
   "The part of `workspace.edn` the check reads: the brick names each
    project's `:test` settings include or exclude."
