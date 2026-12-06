@@ -160,10 +160,10 @@
   (str/replace criterion #"\r\n|\r|\n" "\n  "))
 
 (defn- ^{:stratum 0} path-text
-  "PATH as written, or, when it holds a line break that a bullet cannot
-   show, as an EDN string literal that spells the break out."
+  "PATH as an EDN string literal, which spells out any line break, quote or
+   backslash it holds, so no two paths render alike."
   [path]
-  (if (re-find #"[\r\n]" path) (pr-str path) path))
+  (pr-str path))
 
 (defn- ^{:stratum 0} task-paths
   "A task's paths as review scopes to them (`reviewer.scope/

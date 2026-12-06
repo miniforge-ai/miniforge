@@ -1152,7 +1152,7 @@
           text (agent/implementer-task->text task)]
       (is (= files (:task/files-in-scope task)))
       (is (= criteria (:task/acceptance-criteria task)))
-      (doseq [line (concat files criteria)]
+      (doseq [line (concat (map pr-str files) criteria)]
         (is (str/includes? text (str "- " line))))))
   (testing "given a hand-written plan's lone-string criterion → the prompt
             renders it as one criterion"

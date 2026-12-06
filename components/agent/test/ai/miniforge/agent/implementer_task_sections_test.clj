@@ -19,7 +19,8 @@
   "task-sections is the one predicate list behind both prompt rendering
    and the :implementer/prompt-sections telemetry — so the log can only
    claim what task->text actually rendered."
-  (:require [clojure.string :as str]
+  (:require [clojure.edn :as edn]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [ai.miniforge.agent.implementer.prompt :as impl-prompt]
             [ai.miniforge.agent.reviewer.scope :as review-scope]
@@ -43,6 +44,11 @@
 (def ^{:stratum 0} line-break-path
   "A path holding a line break, which a bullet cannot show as written."
   "docs/a\nb.md")
+
+(def ^{:stratum 0} escaped-line-break-path
+  "A path whose characters spell `line-break-path`'s EDN literal: a quote,
+   a backslash and an n where that path has its line break."
+  "\"docs/a\\nb.md\"")
 
 (def ^{:stratum 0} criteria
   "A DAG task's acceptance criteria, in the plan's order."
@@ -93,7 +99,7 @@
     (testing "given files and criteria → bulleted sections, after the
               description and before the plan"
       (let [text (impl-prompt/task->text (dag-task [owned-path] criteria))]
-        (is (str/includes? text (str "- " owned-path)))
+        (is (str/includes? text (str "- " (pr-str owned-path))))
         (is (< (str/index-of text "DESCRIPTION")
                (str/index-of text files-header)
                (str/index-of text criteria-header)
@@ -107,11 +113,17 @@
                     (dag-task [owned-path] [(str "Option C is chosen" line-end "with SSE for streaming")]))]
           (is (str/includes? text "- Option C is chosen\n  with SSE for streaming")
               (pr-str line-end)))))
-    (testing "given a path with a line break → its bullet is the path as an
-              EDN string literal, not the path split across lines"
-      (let [text (impl-prompt/task->text (dag-task [line-break-path] criteria))]
-        (is (str/includes? text (str "- " (pr-str line-break-path))))
-        (is (not (str/includes? text "- docs/a\n")))))
+    (testing "given a path with a line break and a path spelling that break's
+              escape → two different one-line bullets, each reading back as
+              its own path"
+      (let [paths [line-break-path escaped-line-break-path]
+            text (impl-prompt/task->text (dag-task paths criteria))
+            bullets (map #(str "- " (pr-str %)) paths)]
+        (is (= escaped-line-break-path (pr-str line-break-path)))
+        (is (apply distinct? bullets))
+        (doseq [bullet bullets]
+          (is (str/includes? text (str bullet "\n"))))
+        (is (= paths (map #(edn/read-string (subs % 2)) bullets)))))
     (testing "given criteria and no paths → the criteria section renders and
               the paths section does not"
       (let [text (impl-prompt/task->text (dag-task nil criteria))]
@@ -131,7 +143,7 @@
             section (subs text (str/index-of text files-header) (str/index-of text "PLAN"))
             listed (->> (str/split-lines section)
                         (filter #(str/starts-with? % "- "))
-                        (map #(subs % 2)))]
+                        (map #(edn/read-string (subs % 2))))]
         (is (= (review-scope/effective-review-scope {:task/files-in-scope paths})
                listed))))
     (testing "given a lone-string criterion → one bullet"
