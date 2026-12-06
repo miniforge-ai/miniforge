@@ -30,6 +30,7 @@
             [ai.miniforge.phase-software-factory.phase-config :as phase-config]
             [ai.miniforge.phase-software-factory.messages :as messages]
             [ai.miniforge.phase-software-factory.phase-terminal :as phase-terminal]
+            [ai.miniforge.phase-software-factory.run-control :as run-control]
             [ai.miniforge.phase-software-factory.verify.output :as output]
             [ai.miniforge.phase-software-factory.verify.output-config :as output-config]
             [ai.miniforge.phase-software-factory.verify.result :as result]
@@ -415,6 +416,15 @@
     :else (assoc (test-error-result (messages/t :verify/interrupted-waiting))
                  :interrupted? true)))
 
+(defn- ^{:stratum 1} unless-run-stopped
+  "RUN-TESTS's result, or a failure that runs no tests when the run in CTX
+   was cancelled before they start, as when a cancel lands while verify
+   waits for a test-run slot."
+  [ctx run-tests]
+  (if (run-control/run-stopped? ctx)
+    (test-error-result (messages/t :verify/run-stopped))
+    (run-tests)))
+
 (defn ^{:stratum 1} run-tests-in-capsule!
   "Run tests inside a task capsule via execute-fn (N11 §6).
    Routes the test command through the executor instead of host process/shell.
@@ -500,7 +510,7 @@
                              :test-cmd test-cmd
                              :timeout-ms timeout-ms))
         test-results (with-test-run-slot (get-in ctx [:execution/opts :dag/test-run-slots])
-                                         run-tests)
+                                         (partial unless-run-stopped ctx run-tests))
 
         ;; Phase result carries environment reference and test metrics (N6 environment model).
         ;; No serialized code — changes live in the environment's worktree.

@@ -21,6 +21,7 @@
    test commands run one after the other."
   (:require
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.verify :as verify]
    [ai.miniforge.phase-software-factory.verify-test :as verify-test])
   (:import (java.util.concurrent Semaphore)))
@@ -46,9 +47,9 @@
     {:thread thread :value value}))
 
 (defn- ^{:stratum 0} verify-ctx
-  [slots]
+  [slots & {:as opts}]
   (assoc (verify-test/create-base-context)
-         :execution/opts {:dag/test-run-slots slots}
+         :execution/opts (assoc opts :dag/test-run-slots slots)
          :phase-config {:phase :verify}))
 
 (defn- ^{:stratum 0} slot-outcome
@@ -92,6 +93,12 @@
     (deref finish wait-ms nil)
     passing-run))
 
+(defn- ^{:stratum 1} flag-setting-run
+  [ran]
+  (fn [& _]
+    (reset! ran true)
+    passing-run))
+
 (defn- ^{:stratum 1} permit-recording-run
   "A `run-tests!` stand-in that records SLOTS' free permits in FREE."
   [^Semaphore slots free]
@@ -114,6 +121,25 @@
       (with-redefs [verify/run-tests! (permit-recording-run slots free-during-run)]
         (verify/enter-verify (verify-ctx slots)))
       (is (= 0 @free-during-run))
+      (is (= 1 (.availablePermits slots))))))
+
+(deftest ^{:stratum 2} a-cancel-while-waiting-runs-no-tests-test
+  (testing "given a task's verify waiting for the slot when the run is
+            cancelled → once the slot frees, it runs no tests, reports the
+            cancel and frees the slot"
+    (let [slots (Semaphore. 1 true)
+          control-state (atom {:stopped false})
+          ran (atom false)]
+      (.acquire slots)
+      (with-redefs [verify/run-tests! (flag-setting-run ran)]
+        (let [task (start-thread #(verify/enter-verify
+                                   (verify-ctx slots :control-state control-state)))]
+          (is (await-queued slots))
+          (swap! control-state assoc :stopped true)
+          (.release slots)
+          (let [result (get-in (deref (:value task) wait-ms nil) [:phase :result])]
+            (is (= (messages/t :verify/run-stopped) (get-in result [:metrics :test-output]))))))
+      (is (false? @ran))
       (is (= 1 (.availablePermits slots))))))
 
 (deftest ^{:stratum 2} one-slot-runs-two-tasks-tests-one-after-the-other-test
