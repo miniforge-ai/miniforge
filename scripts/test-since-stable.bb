@@ -19,6 +19,7 @@
 
 (require '[babashka.process :as p]
          '[clojure.string :as str]
+         '[ai.miniforge.anomaly.interface :as anomaly]
          '[ai.miniforge.bb-test-runner.interface :as bb-test-runner])
 
 (def ^:private clean-env
@@ -78,6 +79,65 @@
     (System/exit 2))
   result)
 
+(def ^:private repo-root
+  "The workspace root. `bb test` runs from it."
+  ".")
+
+(def ^:private known-untested-bricks
+  "Bricks with tests that no project under projects/ tests: no project
+   contains them, or their deps.edn does not declare their test
+   directory. Neither `bb test` nor `poly test :all` runs their tests.
+   Each needs a project that tests it, or a decision that it should have
+   none; the PR doc
+   docs/pull-requests/2026-12-06-claude-test-registration-1796543697.md
+   records the gap. Remove an entry once a project tests it; the check
+   fails while a listed brick is tested. Never add a brick here to pass
+   the check."
+  ["bases/cli"
+   "bases/lsp-mcp-bridge"
+   "bases/mcp-context-server"
+   "components/adapter-miniforge"
+   "components/buzzword-bingo"
+   "components/datalevin"
+   "components/dataset"
+   "components/dataset-schema"
+   "components/gate-classification"
+   "components/metric-registry"
+   "components/pipeline-pack"
+   "components/pipeline-pack-store"
+   "components/policy-calibration"
+   "components/pr-scoring"
+   "components/release-executor"
+   "components/workflow-security-compliance"])
+
+(def ^:private known-untested-location
+  "Where `known-untested-bricks` lives, for the stale-entry hint."
+  {:list "known-untested-bricks"
+   :file "scripts/test-since-stable.bb"})
+
+(defn- exit-on-untested-bricks!
+  "Exit 1 when a brick with tests is in no project that tests it and is
+   not in `known-untested-bricks`, when a listed brick no longer is, or
+   when the workspace's config cannot be read for the check. Without
+   this the plan below passes without running those tests."
+  []
+  (let [tested (bb-test-runner/workspace-tested-bricks repo-root)
+        {:keys [unlisted stale]} (when-not (anomaly/anomaly? tested)
+                                   (bb-test-runner/untested-brick-findings
+                                    (bb-test-runner/bricks-with-tests repo-root)
+                                    tested
+                                    known-untested-bricks))]
+    (binding [*out* *err*]
+      (when (anomaly/anomaly? tested)
+        (println (:anomaly/message tested)))
+      (when (seq unlisted)
+        (println (bb-test-runner/untested-bricks-report unlisted)))
+      (when (seq stale)
+        (println (bb-test-runner/stale-known-untested-report
+                  stale known-untested-location))))
+    (when (or (anomaly/anomaly? tested) (seq unlisted) (seq stale))
+      (System/exit 1))))
+
 (defn- stable-tags
   []
   (->> (sh-string (concat ["git" "tag" "-l"]
@@ -113,6 +173,7 @@
   [& args]
   (let [parsed-args (exit-on-parse-error!
                      (bb-test-runner/parse-diagnostic-args args))]
+    (exit-on-untested-bricks!)
     (if-not (bb-test-runner/stable-tags-present? (stable-tags))
       (System/exit (run-step! (full-suite-step)))
       (if-let [plan (effective-plan parsed-args)]
