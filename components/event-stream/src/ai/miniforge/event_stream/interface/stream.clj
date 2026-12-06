@@ -95,6 +95,12 @@
    :agent/id, :agent/instance-id)."
   core/create-envelope)
 
+(def ^{:stratum 0} continue-sequence!
+  "Start a workflow's sequence numbers on a stream after the highest one in
+   the events earlier processes published for it (N3 §3.21). Never lowers
+   the stream's counter. Returns the next sequence number."
+  core/continue-sequence!)
+
 (def ^{:stratum 0} create-event-draft
   "Create event identity and optional metadata without reserving a sequence number.
    This is not publication or acknowledgment; retain the draft across retries.
