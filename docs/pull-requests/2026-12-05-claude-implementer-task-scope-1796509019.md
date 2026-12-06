@@ -49,9 +49,11 @@ round (about 15 minutes) on a rename.
       catalog, then one bullet per item, rendered by the item function it
       is given. `criterion-text` indents a criterion's later lines under
       its bullet, so a multi-line criterion stays one bullet. `path-text`
-      renders every path as an EDN string literal, which spells out a line
-      break, quote or backslash, so two different paths never render
-      alike.
+      renders every path as an EDN string literal: `pr-str` escapes quotes
+      and backslashes, so two different paths never render alike, and LF
+      and CR, the only Markdown line endings, so each path stays on its
+      bullet's line. A character it does not escape, such as a Unicode
+      line separator, prints as it is, inside the quotes.
    2. New Layer 0 `task-paths`: the paths review scopes to, cleaned the
       same way (`reviewer.scope/effective-review-scope`): non-string and
       blank entries dropped, each trimmed, each once. It does not call the

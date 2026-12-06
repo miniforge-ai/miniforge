@@ -160,8 +160,11 @@
   (str/replace criterion #"\r\n|\r|\n" "\n  "))
 
 (defn- ^{:stratum 0} path-text
-  "PATH as an EDN string literal, which spells out any line break, quote or
-   backslash it holds, so no two paths render alike."
+  "PATH as an EDN string literal. `pr-str` escapes its quotes and
+   backslashes, so no two paths render alike, and its LF and CR characters,
+   the only Markdown line endings, so the path stays on its bullet's line.
+   A character it does not escape, such as a Unicode line separator,
+   prints as it is, inside the quotes."
   [path]
   (pr-str path))
 
