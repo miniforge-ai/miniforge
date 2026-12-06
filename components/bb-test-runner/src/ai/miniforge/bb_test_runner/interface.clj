@@ -173,7 +173,9 @@
    project's `:local/root` bricks, test-only ones in its `:test` alias
    included, less those its `:test` settings in `workspace.edn` exclude
    or, given an `:include`, leave out. The development project is not
-   counted; `bb test` skips it."
+   counted; `bb test` skips it. Returns an `:invalid-input` anomaly
+   naming the file instead when `workspace.edn` or a project's
+   `deps.edn` cannot be read or lacks the shape the check reads."
   [repo-root]
   (test-registration/workspace-tested-bricks repo-root))
 

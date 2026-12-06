@@ -19,11 +19,11 @@
   "Find bricks whose tests no project runs. `poly test` reaches a brick
    only through a project that contains it and `bb test` skips the
    development project, so only the projects under `projects/` count."
-  (:require [ai.miniforge.bb-test-runner.coverage-exec :as coverage-exec]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.bb-test-runner.messages :as msg]
             [ai.miniforge.bb-test-runner.project-bricks :as project-bricks]
+            [ai.miniforge.bb-test-runner.workspace-config :as workspace-config]
             [babashka.fs :as fs]
-            [clojure.edn :as edn]
             [clojure.set :as set]
             [clojure.string :as str]))
 
@@ -79,16 +79,20 @@
 
 (defn ^{:stratum 1} workspace-tested-bricks
   [repo-root]
-  (let [workspace-path (str (fs/path repo-root workspace-config-file))
-        project-settings (:projects (edn/read-string (slurp workspace-path)))]
-    (reduce set/union
-            #{}
-            (for [project (fs/list-dir (fs/path repo-root projects-dir))
-                  :when (fs/exists? (fs/path project deps-file))
-                  :let [project-name (str (fs/file-name project))]]
-              (project-bricks/project-tested-bricks
-               (coverage-exec/load-deps-config (str project))
-               (get-in project-settings [project-name :test]))))))
+  (let [workspace (workspace-config/read-workspace-config
+                   (str (fs/path repo-root workspace-config-file)))
+        projects (vec (for [project (sort (fs/list-dir (fs/path repo-root projects-dir)))
+                            :let [deps-path (fs/path project deps-file)]
+                            :when (fs/exists? deps-path)]
+                        [(str (fs/file-name project))
+                         (workspace-config/read-project-deps (str deps-path))]))]
+    (or (first (filter anomaly/anomaly? (cons workspace (map second projects))))
+        (reduce set/union
+                #{}
+                (for [[project-name deps-config] projects]
+                  (project-bricks/project-tested-bricks
+                   deps-config
+                   (get-in workspace [:projects project-name :test])))))))
 
 (defn ^{:stratum 1} untested-bricks-report
   [bricks]

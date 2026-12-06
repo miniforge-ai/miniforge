@@ -18,8 +18,7 @@
 (ns ai.miniforge.bb-test-runner.project-bricks
   "Which bricks a project tests, from its `deps.edn` and its `:test`
    settings in `workspace.edn`."
-  (:require [babashka.fs :as fs]
-            [clojure.string :as str]))
+  (:require [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -27,16 +26,23 @@
   "Workspace directories whose subdirectories are bricks."
   ["bases" "components"])
 
+(def ^{:stratum 0} project-workspace-root
+  "The workspace root as a project under `projects/` reaches it. Polylith
+   reads a project's `:local/root` as a brick only below this prefix."
+  "../../")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} local-root->brick-dir
   "The workspace-relative brick directory a project's `:local/root`
-   coordinate names, such as `components/anomaly` for
-   `../../components/anomaly`, or nil when it names no brick."
+   coordinate names, read as Polylith reads it: the path after
+   `../../` when that starts with `bases/` or `components/`, such as
+   `components/anomaly` for `../../components/anomaly`. Nil otherwise."
   [local-root]
-  (let [[kind brick] (take-last 2 (str/split local-root #"/"))]
-    (when (some #{kind} brick-dirs)
-      (str kind "/" brick))))
+  (when (str/starts-with? local-root project-workspace-root)
+    (let [brick-dir (subs local-root (count project-workspace-root))]
+      (when (some #(str/starts-with? brick-dir (str % "/")) brick-dirs)
+        brick-dir))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -52,7 +58,7 @@
         included (some-> (:include test-settings) set)]
     (set (for [coord coords
                :let [brick-dir (some-> (:local/root coord) local-root->brick-dir)
-                     brick (some-> brick-dir fs/file-name)]
+                     brick (some-> brick-dir (str/split #"/" 2) second)]
                :when (and brick-dir
                           (not (excluded brick))
                           (or (nil? included) (included brick)))]

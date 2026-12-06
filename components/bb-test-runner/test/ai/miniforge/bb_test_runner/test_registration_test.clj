@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.bb-test-runner.test-registration-test
   "Unit tests for `test-registration`."
-  (:require [ai.miniforge.bb-test-runner.fixtures :as fixtures]
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.bb-test-runner.fixtures :as fixtures]
             [ai.miniforge.bb-test-runner.messages :as msg]
             [ai.miniforge.bb-test-runner.test-registration :as sut]
             [babashka.fs :as fs]
@@ -105,6 +106,24 @@
                           "projects/p2/deps.edn" (pr-str (fixtures/project-deps "../../components/c"))
                           "development/deps.edn" (pr-str (fixtures/project-deps "../components/d"))}
                          sut/workspace-tested-bricks)))))
+
+(deftest ^{:stratum 1} test-workspace-tested-bricks-rejects-config-it-cannot-read
+  (let [project-deps (pr-str (fixtures/project-deps "../../components/a"))
+        result (fn [files] (in-workspace files sut/workspace-tested-bricks))]
+    (testing "given a workspace.edn :exclude that is not a list → an anomaly naming the file"
+      (let [a (result {"workspace.edn" (pr-str {:projects {"p1" {:test {:exclude "a"}}}})
+                       "projects/p1/deps.edn" project-deps})]
+        (is (anomaly/anomaly? a))
+        (is (str/includes? (:anomaly/message a) "workspace.edn"))))
+    (testing "given a project coordinate that is not a map → an anomaly naming its deps.edn"
+      (let [a (result {"workspace.edn" "{}"
+                       "projects/p1/deps.edn" (pr-str {:deps {'ai.miniforge/a "../../components/a"}})})]
+        (is (anomaly/anomaly? a))
+        (is (str/includes? (:anomaly/message a) "projects/p1/deps.edn"))))
+    (testing "given a deps.edn that is not EDN → an anomaly naming the file"
+      (let [a (result {"workspace.edn" "{}" "projects/p1/deps.edn" "{:deps"})]
+        (is (anomaly/anomaly? a))
+        (is (str/includes? (:anomaly/message a) "projects/p1/deps.edn"))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

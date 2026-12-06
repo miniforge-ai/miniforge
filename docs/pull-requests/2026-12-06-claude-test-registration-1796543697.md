@@ -59,27 +59,41 @@ one of them.
    its `:test` alias's `:extra-deps` (Polylith's test-only bricks), less
    those its `:test` settings in `workspace.edn` exclude or, given an
    `:include`, leave out. `deliberation-lab` excludes `llm` this way.
+   It reads a `:local/root` as a brick the way Polylith does: only a
+   path starting `../../bases/` or `../../components/`, with the rest of
+   the path as the brick's name. A coordinate Polylith would not read as
+   a brick, such as `../components/x`, does not count as tested.
 2. `bb-test-runner/test-registration` (new):
    - `bricks-with-tests` lists the bricks under `bases/` and `components/`
      whose `test` directory holds a `*_test.clj` or `*_test.cljc` file.
    - `workspace-tested-bricks` unions `project-tested-bricks` over every
-     `projects/*/deps.edn`.
+     `projects/*/deps.edn`. When `workspace.edn` or a project's
+     `deps.edn` cannot be read, or lacks the shape the check reads, it
+     returns an `:invalid-input` anomaly naming the file instead.
    - `untested-brick-findings` compares the two against the known list
      and returns `{:unlisted [...] :stale [...]}`.
    - Two report functions render the findings.
-3. The report text is in a new system catalog,
+3. `bb-test-runner/workspace-config` (new) reads both files at that
+   boundary (dewey 004). Malli schemas in `bb-test-runner/schema` (new)
+   cover the parts the check reads: each project's `:test` `:include` and `:exclude` in `workspace.edn`,
+   and the coordinates in a project's `:deps` and `:test` alias. A
+   coordinate that is not a map, or an `:exclude` that is not a list of
+   names, is reported instead of silently dropped. bb-test-runner now
+   depends on `anomaly` and `malli`, which `bb-utils` already carries.
+4. The report text is in a new system catalog,
    `config/bb-test-runner/messages/system.edn`, read through
    `bb-test-runner.messages` and the shared `messages` component
    (dewey 050). bb-test-runner now depends on `messages` and ships
    `resources`. `projects/bb-utils`, the root `:dev` alias and the
    `miniforge` bb task's paths list them.
-4. `interface.clj` exposes `bricks-with-tests`, `workspace-tested-bricks`,
+5. `interface.clj` exposes `bricks-with-tests`, `workspace-tested-bricks`,
    `untested-brick-findings` and the two reports.
-5. `scripts/test-since-stable.bb`: `exit-on-untested-bricks!` runs after
+6. `scripts/test-since-stable.bb`: `exit-on-untested-bricks!` runs after
    argument parsing, before the stable-tag check and the plan, so it
    applies to `bb test` and to every `test:since-stable` task, the
    diagnostic `subset`, `expand` and `bisect` modes included. It prints
-   to stderr and exits 1. The report has no clojure.test summary, so
+   the report, or the anomaly's message, to stderr and exits 1. The
+   report has no clojure.test summary, so
    verify records a parse error and sends the implementer back with the
    report in its output preview. The text matches neither verify's
    no-tests pattern nor its rate-limit pattern.
@@ -89,23 +103,23 @@ one of them.
 The check reads `deps.edn` and `workspace.edn` itself rather than asking
 Polylith, so `bb test` starts no extra JVM; on main it takes under 0.1s.
 It does not model Polylith settings that `workspace.edn` does not use
-today, such as profiles. It reads both files without a schema (a gap
-under dewey 004, validation at boundaries). tools.deps and `poly check`,
-which CI's Structure job runs, already reject files of the wrong shape.
+today, such as profiles.
 
 ## Testing Plan
 
 1. New unit tests, `project-bricks-test` and `test-registration-test`
-   (10 tests, 19 assertions):
+   (11 tests, 28 assertions):
    - `:exclude`, `:include` and the `:test` alias;
-   - non-brick roots;
+   - non-brick roots, and roots Polylith does not read as bricks;
+   - a malformed `workspace.edn`, a malformed coordinate and unreadable
+     EDN, each returning an anomaly that names the file;
    - unlisted and stale findings;
    - a temporary workspace with two projects, an exclusion and a
      development project that does not count;
    - the catalog keys resolve.
    The catalog test fails when the component's `resources` are off the
    classpath.
-2. All bb-test-runner tests on the JVM (`:dev:test`), 46 tests, 0
+2. All bb-test-runner tests on the JVM (`:dev:test`), 47 tests, 0
    failures; under bb, the two new namespaces pass. `poly test
    project:bb-utils brick:bb-test-runner` passes, so the project's
    classpath carries `messages` and the catalog.

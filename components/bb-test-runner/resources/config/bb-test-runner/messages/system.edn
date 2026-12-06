@@ -5,4 +5,6 @@
  {:log/untested-bricks "No project under projects/ runs the tests of these bricks:"
   :log/untested-bricks-hint "Add each to the :deps of a project that should test it, and remove it from that project's :test :exclude in workspace.edn if it is listed there."
   :log/stale-known-untested-bricks "These bricks are listed as untested, but a project runs their tests or they have none:"
-  :log/stale-known-untested-bricks-hint "Remove each from {list} in {file}."}}
+  :log/stale-known-untested-bricks-hint "Remove each from {list} in {file}."
+  :log/invalid-config "{file} does not have the shape the untested-brick check reads: {errors}"
+  :log/unreadable-config "Could not read {file} for the untested-brick check: {error}"}}

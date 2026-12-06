@@ -28,7 +28,12 @@
     (is (= "components/anomaly" (sut/local-root->brick-dir "../../components/anomaly")))
     (is (= "bases/cli" (sut/local-root->brick-dir "../../bases/cli")))
     (is (nil? (sut/local-root->brick-dir "../../projects/other")))
-    (is (nil? (sut/local-root->brick-dir "vendor")))))
+    (is (nil? (sut/local-root->brick-dir "vendor"))))
+  (testing "given a path Polylith does not read as a brick → nil"
+    (is (nil? (sut/local-root->brick-dir "../components/anomaly")))
+    (is (nil? (sut/local-root->brick-dir "../../../other/components/anomaly"))))
+  (testing "given a trailing /. → Polylith's verbatim name, which no brick dir has"
+    (is (= "components/anomaly/." (sut/local-root->brick-dir "../../components/anomaly/.")))))
 
 (deftest ^{:stratum 0} test-project-tested-bricks-applies-test-settings
   (let [deps (fixtures/project-deps "../../components/a" "../../bases/b")]
