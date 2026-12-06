@@ -35,16 +35,25 @@
 ;; These builders ensure consistent construction across all backends
 ;; (CLI, HTTP/Ollama, streaming, non-streaming).
 (defn ^{:stratum 0} llm-success
-  "Build a successful LLM response."
+  "Build a successful LLM response.
+
+   Unless the usage map reports both an input and an output count, the
+   total is not a measurement: no map, an empty one (an HTTP provider that
+   sent neither count) or a map missing one count gives
+   `:usage-unavailable? true`, with `:tokens` summing what was reported so
+   arithmetic downstream holds. Reported zeros are a measurement."
   ([content]
    (llm-success content nil))
   ([content {:keys [usage exit-code]}]
-   (let [usage (or usage {:input-tokens 0 :output-tokens 0})]
+   (let [unreported? (not (and (number? (:input-tokens usage))
+                               (number? (:output-tokens usage))))
+         usage (or usage {:input-tokens 0 :output-tokens 0})]
      (cond-> {:success true
               :content content
               :usage usage
-              ;; `or`, not a get default: Codex keeps a missing count as nil.
+              ;; `or`, not a get default: a count can be present as nil.
               :tokens (+ (or (:input-tokens usage) 0) (or (:output-tokens usage) 0))}
+       unreported? (assoc :usage-unavailable? true)
        (some? exit-code) (assoc :exit-code exit-code)))))
 
 (def ^{:stratum 0} ^:private category->type
