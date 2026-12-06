@@ -31,6 +31,7 @@
    [ai.miniforge.phase-software-factory.knowledge-helpers :as kb-helpers]
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase-software-factory.implement-result :as implement-result]
+   [ai.miniforge.phase-software-factory.run-control :as run-control]
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.context-pack.interface :as context-pack]
    [ai.miniforge.knowledge.interface :as knowledge]
@@ -122,12 +123,6 @@
     {:task task
      :rules-manifest manifest
      :codex-outcome codex-outcome}))
-
-(defn- ^{:stratum 0} run-stopped?
-  "True when the run's control state, carried in `ctx`'s execution opts,
-   is stopped. The runner records the stop when the phase returns."
-  [ctx]
-  (boolean (some-> (get-in ctx [:execution/opts :control-state]) deref :stopped)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -419,7 +414,7 @@
         ;; poison the curator run or subsequent work on this thread.
         _ (when stalled? (Thread/interrupted))
         ;; A cancelled agent turn gets no curator; a turn that succeeded keeps its work.
-        cancelled-turn? (and (run-stopped? ctx) (response/error? impl-result))
+        cancelled-turn? (and (run-control/run-stopped? ctx) (response/error? impl-result))
         ;; Curator post-processes the implementer's environment writes into a
         ;; structured :code artifact. The environment is the artifact, so we
         ;; invoke the curator regardless of the implementer's self-reported
@@ -497,7 +492,7 @@
         result (cond
                  ;; A cancel before or during a failed curator; the agent's spend is kept.
                  (or cancelled-turn?
-                     (and (run-stopped? ctx) (not (phase/result-succeeded? curator-result))))
+                     (and (run-control/run-stopped? ctx) (not (phase/result-succeeded? curator-result))))
                  (merge (response/error (messages/t :implement/run-stopped) {:data {:code :run-stopped}})
                         (select-keys impl-result [:metrics :cost-usd]))
                  ;; Stream watchdog fired: the agent stalled silently and was

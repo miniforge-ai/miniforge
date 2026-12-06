@@ -180,6 +180,9 @@
    runner session creates a fresh control atom nothing can reach, and
    the task runs through release and opens its PR after a cancel.
 
+   Carries the run's `:dag/test-run-slots` the same way, so every task's
+   verify phase draws from the one limit on concurrent test runs.
+
    When `task-def` is supplied, resolves its dependency to a persisted
    branch and passes it as `:branch` so the sub-workflow's
    `acquire-environment!` forks off that branch instead of the spec
@@ -260,6 +263,7 @@
        (get-in context [:execution/opts :event-stream])
        (assoc :event-stream (get-in context [:execution/opts :event-stream]))
        (:control-state context) (assoc :control-state (:control-state context))
+       (:dag/test-run-slots context) (assoc :dag/test-run-slots (:dag/test-run-slots context))
        resolved-branch (assoc :branch resolved-branch)
        pr-base-branch  (assoc :release/base-branch pr-base-branch)
        merge-anomaly  (assoc :dag/merge-anomaly merge-anomaly)))))
