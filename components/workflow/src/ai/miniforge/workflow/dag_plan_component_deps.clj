@@ -23,7 +23,11 @@
    When a planner gives two tasks no edge although one task's text uses
    a brick the other creates, the naming task's worktree has no such
    brick: its code drops the dependency or builds a stand-in, and the
-   plan's own description no longer matches the work."
+   plan's own description no longer matches the work.
+
+   Every task that lists a new brick's `deps.edn` writes the brick. Its
+   creators are the first writers, those that reach no other writer;
+   a later writer only edits what a first writer made."
   (:require
    [ai.miniforge.workflow.dag-plan-bricks :as bricks]))
 
@@ -42,24 +46,26 @@
         :else (recur (into (vec more) (get deps-map id)) (conj seen id)))
       false)))
 
-(defn ^{:stratum 0} brick-creators
-  "Map of each brick directory a task in DAG-TASKS creates to that task's
-   id."
+(defn ^{:stratum 0} brick-writers
+  "Map of each brick directory a task in DAG-TASKS creates to the set of
+   ids of the tasks that list its `deps.edn`."
   [dag-tasks existing-brick?]
-  (into {}
-        (for [task dag-tasks
-              brick-dir (bricks/created-bricks task existing-brick?)]
-          [brick-dir (:task/id task)])))
+  (apply merge-with into {}
+         (for [task dag-tasks
+               brick-dir (bricks/created-bricks task existing-brick?)]
+           {brick-dir #{(:task/id task)}})))
 
 (defn ^{:stratum 0} creator-candidates
   "One `{:task/id :creator :brick}` entry per task in DAG-TASKS that names
-   a brick in CREATOR-OF created by another task. Tasks come in stratum
-   order, so an earlier task's edge is in place before a later task that
-   reaches the creator through it is considered."
-  [dag-tasks creator-of]
+   a brick it does not write, for each of the brick's CREATORS. WRITERS
+   and CREATORS map a brick directory to a set of task ids. Tasks come in
+   stratum order, so an earlier task's edge is in place before a later
+   task that reaches the creator through it is considered."
+  [dag-tasks writers creators]
   (for [task (sort-by #(get % :task/stratum 0) dag-tasks)
-        [brick-dir creator] (sort creator-of)
-        :when (and (not= creator (:task/id task))
+        [brick-dir brick-creators] (sort creators)
+        creator (sort-by str brick-creators)
+        :when (and (not (contains? (get writers brick-dir) (:task/id task)))
                    (bricks/names-brick? task brick-dir))]
     {:task/id (:task/id task) :creator creator :brick brick-dir}))
 
@@ -83,6 +89,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} first-writers
+  "The WRITERS that reach no other writer through DEPS-MAP: the tasks
+   that create the brick rather than edit it after its creation."
+  [deps-map writers]
+  (set (for [id writers
+             :when (not-any? #(and (not= id %) (reaches? deps-map id %)) writers)]
+         id)))
+
 (defn ^{:stratum 1} add-candidate
   "Reduce step over creator candidates. STATE is
    `{:deps-map {...} :added [...] :skipped [...]}`. A task that already
@@ -100,17 +114,20 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} add-creator-deps
-  "Make each task in DAG-TASKS that names a brick another task creates
-   depend on that task, unless it already reaches it or the edge would
-   close a cycle. EXISTING-BRICK? is true for a brick directory, such as
-   `components/canary`, that already exists.
+  "Make each task in DAG-TASKS that names a brick it does not write
+   depend on each of the brick's creators, unless it already reaches the
+   creator or the edge would close a cycle. EXISTING-BRICK? is true for a
+   brick directory, such as `components/canary`, that already exists at
+   the base the tasks start from.
 
    Returns `{:tasks [...] :added [...] :skipped [...]}`. Each `:added` or
    `:skipped` entry is `{:task/id <id> :creator <task id> :brick <dir>}`."
   [dag-tasks existing-brick?]
-  (let [creator-of (brick-creators dag-tasks existing-brick?)
-        candidates (creator-candidates dag-tasks creator-of)
-        initial {:deps-map (task-deps-map dag-tasks) :added [] :skipped []}
+  (let [plan-deps (task-deps-map dag-tasks)
+        writers (brick-writers dag-tasks existing-brick?)
+        creators (update-vals writers #(first-writers plan-deps %))
+        candidates (creator-candidates dag-tasks writers creators)
+        initial {:deps-map plan-deps :added [] :skipped []}
         {:keys [deps-map added skipped]} (reduce add-candidate initial candidates)
         tasks (with-deps dag-tasks deps-map)]
     {:tasks tasks

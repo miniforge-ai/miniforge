@@ -45,6 +45,10 @@
       (is (true? (sut/reaches? deps-map :a :c)))
       (is (false? (sut/reaches? deps-map :c :a))))))
 
+(deftest ^{:stratum 0} test-first-writers-drops-later-writers
+  (testing "given c after a, and b unordered with both → a and b"
+    (is (= #{:a :b} (sut/first-writers {:a #{} :b #{} :c #{:a}} #{:a :b :c})))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} rn-16-tasks
@@ -74,6 +78,13 @@
   [(dag-task :a #{} "Uses beta." ["components/alpha/deps.edn"])
    (dag-task :b #{} "Uses alpha." ["components/beta/deps.edn"])])
 
+(def ^{:stratum 1} create-use-update-tasks
+  "A creates widget; B uses it with no edge; C, after both, edits
+   widget's deps.edn."
+  [(dag-task :a #{} "Create widget." ["components/widget/deps.edn"])
+   (dag-task :b #{} "Calls widget.interface/render." ["components/panel/src/ai/miniforge/panel/core.clj"])
+   (dag-task :c #{:a :b} "Add a dependency to widget." ["components/widget/deps.edn"])])
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-add-creator-deps-adds-the-missing-edge
@@ -82,6 +93,13 @@
       (is (= {:index-quality #{} :canary #{:index-quality} :events #{:canary} :integration #{:events}}
              (deps-of tasks)))
       (is (= [{:task/id :canary :creator :index-quality :brick "components/index-quality"}] added))
+      (is (empty? skipped)))))
+
+(deftest ^{:stratum 2} test-add-creator-deps-uses-the-first-writer
+  (testing "given a later task that edits a new brick's deps.edn → the user depends on the task that created it"
+    (let [{:keys [tasks added skipped]} (sut/add-creator-deps create-use-update-tasks (constantly false))]
+      (is (= {:a #{} :b #{:a} :c #{:a :b}} (deps-of tasks)))
+      (is (= [{:task/id :b :creator :a :brick "components/widget"}] added))
       (is (empty? skipped)))))
 
 (deftest ^{:stratum 2} test-add-creator-deps-leaves-existing-bricks
