@@ -74,8 +74,11 @@ Only bricks that the plan creates count. A task that uses new functions
 another task adds to an existing brick still needs the planner to list
 that edge. The check reads names, so a new brick whose name is a common
 word could gain an edge from prose. When the spec branch does not
-resolve in the host repository, every listed brick counts as new. An
-extra edge only serializes two tasks; it never removes one.
+resolve in the host repository, every listed brick counts as new. The
+check never removes an edge. An extra edge runs the two tasks in
+sequence, skips the dependent when the creator fails
+(`scheduler/skip-dependent-tasks`), and, when the dependent already had
+a parent, makes its worktree merge both parents' branches.
 
 ## Testing Plan
 
