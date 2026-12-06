@@ -46,8 +46,11 @@ round (about 15 minutes) on a rename.
    reads the files from the same input key.
 2. `agent/implementer/prompt.clj`:
    1. New Layer 0 `format-list-section`: a heading and an intro from the
-      catalog, then one bullet per item. An item's later lines are indented
-      under its bullet, so a multi-line criterion stays one bullet.
+      catalog, then one bullet per item, rendered by the item function it
+      is given. `criterion-text` indents a criterion's later lines under
+      its bullet, so a multi-line criterion stays one bullet. `path-text`
+      shows a path as written, or, when the path holds a line break, which
+      a bullet cannot show, as an EDN string literal.
    2. New Layer 0 `task-paths`: the paths review scopes to, cleaned the
       same way (`reviewer.scope/effective-review-scope`): non-string and
       blank entries dropped, each trimmed, each once. It does not call the
@@ -87,7 +90,8 @@ round (about 15 minutes) on a rename.
 4. Tests:
    1. `implementer_task_sections_test.clj`: both sections render as
       bullets, in order, between the description and the plan; a
-      multi-line criterion stays one bullet; padded, blank, nil and
+      multi-line criterion stays one bullet; a path with a line break
+      renders as an EDN string literal; padded, blank, nil and
       repeated paths list exactly the paths `effective-review-scope`
       returns for the same input; a lone-string criterion is one bullet;
       a criterion wrapped in newlines renders trimmed, with no empty
@@ -136,11 +140,12 @@ would render nothing in production.
 
 ## Testing Plan
 
-1. Against main's sources (4fba71ba8), the two namespaces give 12
-   failures and 2 errors (67 tests, 238 assertions). In
+1. Against main's sources (4fba71ba8), the two namespaces give 13
+   failures and 2 errors (67 tests, 240 assertions). In
    `implementer-task-sections-test`, the files-and-criteria case, the
-   multi-line criterion case (LF, CRLF and bare CR), the
-   criteria-without-paths case and the trimmed-criterion case fail, and
+   multi-line criterion case (LF, CRLF and bare CR), the line-break path
+   case, the criteria-without-paths case and the trimmed-criterion case
+   fail, and
    the path-cleanup case throws outside an assertion, which ends that test
    before its later cases run. In `implement-test`, the DAG-input case and
    the lone-string criterion case fail; the case with neither key, empty
@@ -148,7 +153,7 @@ would render nothing in production.
    main already has.
 2. With the change, `implementer-task-sections-test`, `implement-test`,
    `implementer-test`, `implementer-gate-evidence-test` and
-   `reviewer.scope-test`: 101 tests, 457 assertions, 0 failures.
+   `reviewer.scope-test`: 101 tests, 459 assertions, 0 failures.
 3. `stratum-lint --fix` leaves all four changed Clojure files unchanged and
    the plain pass reports nothing; clj-kondo reports no errors or warnings.
 

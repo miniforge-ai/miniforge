@@ -146,13 +146,24 @@
 
 (defn- ^{:stratum 0} format-list-section
   "A markdown section with the catalog's HEADER-KEY text as its heading,
-   its INTRO-KEY text, and one bullet per item of ITEMS. An item's later
-   lines, after LF, CRLF or a bare CR, are indented under its bullet, so a
-   multi-line item stays one bullet."
-  [header-key intro-key items]
+   its INTRO-KEY text, and one bullet per item of ITEMS, each rendered by
+   ITEM-TEXT."
+  [header-key intro-key item-text items]
   (str "\n\n## " (messages/t header-key) "\n\n"
        (messages/t intro-key) "\n\n"
-       (str/join "\n" (map #(str "- " (str/replace % #"\r\n|\r|\n" "\n  ")) items))))
+       (str/join "\n" (map #(str "- " (item-text %)) items))))
+
+(defn- ^{:stratum 0} criterion-text
+  "CRITERION with its later lines, after LF, CRLF or a bare CR, indented
+   under its bullet, so a multi-line criterion stays one bullet."
+  [criterion]
+  (str/replace criterion #"\r\n|\r|\n" "\n  "))
+
+(defn- ^{:stratum 0} path-text
+  "PATH as written, or, when it holds a line break that a bullet cannot
+   show, as an EDN string literal that spells the break out."
+  [path]
+  (if (re-find #"[\r\n]" path) (pr-str path) path))
 
 (defn- ^{:stratum 0} task-paths
   "A task's paths as review scopes to them (`reviewer.scope/
@@ -239,10 +250,12 @@
                                    (seq files-in-scope)
                                    (conj (format-list-section :prompt/task-files-header
                                                               :prompt/task-files-intro
+                                                              path-text
                                                               files-in-scope))
                                    (seq acceptance-criteria)
                                    (conj (format-list-section :prompt/acceptance-criteria-header
                                                               :prompt/acceptance-criteria-intro
+                                                              criterion-text
                                                               acceptance-criteria)))
                       trailing (cond-> []
                                  plan

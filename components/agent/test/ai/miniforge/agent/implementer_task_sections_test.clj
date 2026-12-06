@@ -40,6 +40,10 @@
   "A path the plan gives a DAG task."
   "docs/architecture/adr-n5.md")
 
+(def ^{:stratum 0} line-break-path
+  "A path holding a line break, which a bullet cannot show as written."
+  "docs/a\nb.md")
+
 (def ^{:stratum 0} criteria
   "A DAG task's acceptance criteria, in the plan's order."
   ["The ADR exists at its planned path" "Option C is chosen"])
@@ -103,6 +107,11 @@
                     (dag-task [owned-path] [(str "Option C is chosen" line-end "with SSE for streaming")]))]
           (is (str/includes? text "- Option C is chosen\n  with SSE for streaming")
               (pr-str line-end)))))
+    (testing "given a path with a line break → its bullet is the path as an
+              EDN string literal, not the path split across lines"
+      (let [text (impl-prompt/task->text (dag-task [line-break-path] criteria))]
+        (is (str/includes? text (str "- " (pr-str line-break-path))))
+        (is (not (str/includes? text "- docs/a\n")))))
     (testing "given criteria and no paths → the criteria section renders and
               the paths section does not"
       (let [text (impl-prompt/task->text (dag-task nil criteria))]
