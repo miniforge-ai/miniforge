@@ -103,6 +103,16 @@ The reviewer still does not see acceptance criteria. The file list is what
 review scoped to and blocked on in this case. Showing the reviewer the
 criteria is a separate change.
 
+`mf run` on a `:dag-id` file normalizes each task with
+`plan-executor/normalize-dag-task`, which keeps the id, dependencies,
+description, acceptance criteria and type, and drops
+`:task/exclusive-files`. Those tasks get the acceptance-criteria section
+but no paths section. Keeping the files there would also change how the
+DAG loop batches the run's tasks (`dag-loop/select-non-conflicting-batch`
+keeps tasks whose exclusive files overlap out of one batch), so it is a
+separate change. Plan-format files (`:plan/id`) and planner-produced plans
+keep the field.
+
 `review.clj` applies `seq` and `vec` to `:files-in-scope` the same way
 the implement phase did; that predates this change and is left as is.
 
@@ -136,7 +146,8 @@ would render nothing in production.
 
 ## Deployment Plan
 
-No migration. Implementer prompts for DAG tasks gain the two sections.
+No migration. Implementer prompts for DAG tasks gain the two sections
+(for `mf run` on a `:dag-id` file, the criteria section only; see Scope).
 Prompts for spec runs are unchanged: the CLI runner puts a spec's scope
 under `:context :files-in-scope`, which this change does not read, and
 sets no top-level `:files-in-scope` or `:task/acceptance-criteria`. Only
