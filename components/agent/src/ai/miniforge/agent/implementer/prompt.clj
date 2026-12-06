@@ -218,44 +218,44 @@
                       earlier-gate-failures (:task/earlier-gate-failures task)
                       prior-attempts (:task/prior-attempts task)
                       sections (set (task-sections task))
-                      parts (cond-> []
-                              (sections :task/prior-attempts)
-                              (conj (format-prior-attempts-section prior-attempts))
-                              (sections :task/gate-failures)
-                              (conj (format-gate-failures-section
-                                     :prompt/gate-failures-header
-                                     :prompt/gate-failures-intro
-                                     gate-failures))
-                              (sections :task/earlier-gate-failures)
-                              (conj (format-gate-failures-section
-                                     :prompt/earlier-gate-failures-header
-                                     :prompt/earlier-gate-failures-intro
-                                     earlier-gate-failures))
-                              (sections :task/phase-handoff)
-                              (conj (format-phase-handoff-section phase-handoff))
-                              desc
-                              (conj desc)
-                              ;; The paths and criteria qualify a description.
-                              ;; A task without one keeps the whole-map
-                              ;; fallback below, which carries them too.
-                              (and desc (seq files-in-scope))
-                              (conj (format-list-section :prompt/task-files-header
-                                                         :prompt/task-files-intro
-                                                         files-in-scope))
-                              (and desc (seq acceptance-criteria))
-                              (conj (format-list-section :prompt/acceptance-criteria-header
-                                                         :prompt/acceptance-criteria-intro
-                                                         acceptance-criteria))
-                              plan
-                              (conj (format-plan-section plan))
-                              (and intent (map? intent))
-                              (conj (format-intent-section intent))
-                              (sections :task/review-feedback)
-                              (conj (format-review-section review-feedback))
-                              (sections :task/verify-failures)
-                              (conj (format-verify-section verify-failures)))]
-                  (if (seq parts)
-                    (str/join "" parts)
+                      leading (cond-> []
+                                (sections :task/prior-attempts)
+                                (conj (format-prior-attempts-section prior-attempts))
+                                (sections :task/gate-failures)
+                                (conj (format-gate-failures-section
+                                       :prompt/gate-failures-header
+                                       :prompt/gate-failures-intro
+                                       gate-failures))
+                                (sections :task/earlier-gate-failures)
+                                (conj (format-gate-failures-section
+                                       :prompt/earlier-gate-failures-header
+                                       :prompt/earlier-gate-failures-intro
+                                       earlier-gate-failures))
+                                (sections :task/phase-handoff)
+                                (conj (format-phase-handoff-section phase-handoff))
+                                desc
+                                (conj desc))
+                      task-lists (cond-> []
+                                   (seq files-in-scope)
+                                   (conj (format-list-section :prompt/task-files-header
+                                                              :prompt/task-files-intro
+                                                              files-in-scope))
+                                   (seq acceptance-criteria)
+                                   (conj (format-list-section :prompt/acceptance-criteria-header
+                                                              :prompt/acceptance-criteria-intro
+                                                              acceptance-criteria)))
+                      trailing (cond-> []
+                                 plan
+                                 (conj (format-plan-section plan))
+                                 (and intent (map? intent))
+                                 (conj (format-intent-section intent))
+                                 (sections :task/review-feedback)
+                                 (conj (format-review-section review-feedback))
+                                 (sections :task/verify-failures)
+                                 (conj (format-verify-section verify-failures)))]
+                  ;; Lists alone fall back to pr-str, which carries them too.
+                  (if (or (seq leading) (seq trailing))
+                    (str/join "" (concat leading task-lists trailing))
                     (pr-str task)))
     :else (str task)))
 

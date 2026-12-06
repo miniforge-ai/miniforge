@@ -61,9 +61,11 @@ round (about 15 minutes) on a rename.
       return nil when nothing remains, or when given a scalar, and the
       section is then omitted.
    3. `task->text` renders the files, then the criteria, after the
-      description and before the plan, and only when the task has a
-      description: a task without one keeps the whole-map fallback
-      (`pr-str`), which carries its other keys as well. Neither is added to `task-sections`,
+      description and before the plan, with whatever other sections the
+      task has. A task with no other section keeps the whole-map fallback
+      (`pr-str`), which carries its other keys as well. A task with a plan
+      or retry feedback but no description gets the two sections; the
+      fallback does not render for it. Neither is added to `task-sections`,
       which lists the evidence sections the prompt-sections log reports;
       the plan and intent are not listed there either.
 3. `repo-index` message catalog (which holds the implementer prompt's
@@ -85,8 +87,9 @@ round (about 15 minutes) on a rename.
       bullet;
       with nil or empty files and criteria, only blank entries, or
       scalars, neither renders and `task-sections` claims neither; with
-      paths and criteria but no description, the text is the task's
-      `pr-str`.
+      paths and criteria but no description or other section, the text
+      is the task's `pr-str`; with a plan or review feedback but no
+      description, both render before that section.
    2. `implement_test.clj`: a DAG sub-workflow input's files and criteria
       reach the task and the rendered prompt; with neither, or empty ones,
       the task has neither key; nor with a hand-written plan's scalars,
@@ -121,12 +124,13 @@ would render nothing in production.
    PR's first commit; the path-cleanup and lone-string cases fail on its
    second (1 failure, 1 error); the trimmed-criterion case fails on its
    third (2 failures); the scalar cases throw on its fourth (2 errors);
-   the no-description case fails on its seventh (1 failure).
+   the no-description case fails on its seventh (1 failure); the
+   plan-without-description case fails on its eighth (2 failures).
    The `:context` case guards the existing
    behavior and passes on main.
 2. With the change, `implementer-task-sections-test`, `implement-test`,
    `implementer-test`, `implementer-gate-evidence-test` and
-   `reviewer.scope-test`: 101 tests, 450 assertions, 0 failures.
+   `reviewer.scope-test`: 101 tests, 452 assertions, 0 failures.
 3. `stratum-lint --fix` leaves all four changed Clojure files unchanged and
    the plain pass reports nothing; clj-kondo reports no errors or warnings.
 

@@ -120,12 +120,23 @@
     (testing "given a lone-string criterion → one bullet"
       (let [text (impl-prompt/task->text (dag-task [owned-path] (first criteria)))]
         (is (str/includes? text (str "- " (first criteria))))))
-    (testing "given paths and criteria but no description → the whole-map
-              fallback, which keeps the task's other keys"
+    (testing "given paths and criteria but no description or other section →
+              the whole-map fallback, which keeps the task's other keys"
       (let [task (-> (dag-task [owned-path] criteria)
                      (dissoc :task/description :task/plan)
                      (assoc :task/title "TITLE"))]
         (is (= (pr-str task) (impl-prompt/task->text task)))))
+    (testing "given paths and criteria with a plan or review feedback but no
+              description → both sections render, before that section"
+      (doseq [[k marker] [[:task/plan "PLAN"] [:task/review-feedback "FEEDBACK"]]]
+        (let [text (impl-prompt/task->text
+                    (-> (dag-task [owned-path] criteria)
+                        (dissoc :task/description :task/plan)
+                        (assoc k marker)))
+              [files-at criteria-at marker-at]
+              (map #(str/index-of text %) [files-header criteria-header marker])]
+          (is (and files-at criteria-at marker-at (< files-at criteria-at marker-at))
+              (str k)))))
     (testing "given only nil or blank entries, or scalars a hand-written plan
               may hold → no section, and no throw"
       (doseq [task [(dag-task [nil " "] [nil ""]) (dag-task :all 3)]]
