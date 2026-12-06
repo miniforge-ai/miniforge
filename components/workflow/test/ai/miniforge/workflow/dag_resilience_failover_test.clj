@@ -20,6 +20,7 @@
   (:require
    [clojure.test :refer [deftest testing is]]
    [clojure.string :as str]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.workflow.dag-resilience :as resilience]
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
@@ -27,6 +28,7 @@
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.self-healing.interface :as self-healing]
+   [ai.miniforge.workflow.execution-lifecycle :as lifecycle]
    [ai.miniforge.workflow.messages :as messages])
   (:import [java.time Instant]))
 
@@ -218,6 +220,31 @@
                   {:verify (phase-result :failed (response/failure "Verify agent failed")
                                          :error {:message "Tests failed"})})]
       (is (= "Tests failed"
+             (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "given a review its gates denied, with no error of its own → the gate denial"
+    ;; A review that ends :exhausted fails on its gates and sets no error;
+    ;; only the response chain records why.
+    (let [denial {:reason/code :reason/gate-check-failed
+                  :reason/detail "gate review-approved failed: Review not approved"}
+          review (phase-result :failed (response/success {:review/decision :rejected})
+                               :phase/status :failed
+                               :phase/gate-errors [denial])
+          result (-> (sub-workflow-result [] {})
+                     (assoc :execution/attempt-phase :review
+                            :execution/response-chain (response/create :sub-workflow))
+                     (lifecycle/process-phase-result :review review merge))]
+      (is (= (messages/t :phase/gate-failed-phase {:phase "review"})
+             (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "given a phase whose error is an anomaly → the anomaly's message"
+    ;; Review stagnation sets its error as an anomaly, with no :message key.
+    (let [stagnation (anomaly/sub-anomaly :exhausted :anomalies.review/stagnation
+                                          "Review stagnated" {})
+          review (phase-result :failed (response/success {}) :error stagnation)
+          result (assoc (sub-workflow-result [] {:review review})
+                        :execution/attempt-phase :review)]
+      (is (= "Review stagnated"
              (dag-orch/extract-sub-workflow-error result)))))
 
   (testing "falls back to default message"
