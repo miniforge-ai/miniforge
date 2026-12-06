@@ -60,8 +60,9 @@ production code is unchanged.
    that move.
 3. New `with-acquisition-timeout-never-runs-a-body-cancelled-before-it-starts-test`:
    with `future-call` returning an unsubmitted `FutureTask` (a body no
-   thread has started), the caller gets the `:timeout` error, the body never
-   runs, and `abandon!` is not called.
+   thread has started), the caller gets the `:timeout` error and the task is
+   cancelled. Running the task afterwards does not run the body, and
+   `abandon!` is not called.
 
 ## Testing Plan
 
@@ -69,7 +70,9 @@ production code is unchanged.
    `future-call` redefinition in a REPL script, not committed), main's
    versions of both tests fail, the abandon test with the message above.
    With this change both pass.
-2. `oci-cli-test`: 73 tests, 250 assertions, 0 failures.
+2. `oci-cli-test`: 73 tests, 251 assertions, 0 failures.
+   With `future-cancel` redefined to do nothing, the new test fails its
+   cancelled, body-not-run and not-abandoned assertions.
 3. `stratum-lint --fix` leaves the file unchanged and the plain pass
    reports nothing; clj-kondo reports no errors or warnings.
 

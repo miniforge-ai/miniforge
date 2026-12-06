@@ -238,18 +238,23 @@
 
 (deftest ^{:stratum 0} with-acquisition-timeout-never-runs-a-body-cancelled-before-it-starts-test
   (testing "given a deadline that fires before any thread starts the body →
-            the caller gets the timeout, and the body never runs, so
-            abandon! is not called"
+            the caller gets the timeout and the task is cancelled, so a
+            thread that then runs it never runs the body, and abandon! is
+            not called"
     ;; An unsubmitted task is a body no thread has started yet.
     (let [ran         (promise)
           abandoned   (promise)
+          task        (atom nil)
           deadline-ms 50
-          r           (with-redefs [future-call (fn [f] (java.util.concurrent.FutureTask. ^Callable f))]
+          r           (with-redefs [future-call (fn [f] (reset! task (java.util.concurrent.FutureTask. ^Callable f)))]
                         (oci-acq/with-acquisition-timeout
                          deadline-ms
                          #(deliver ran true)
-                         #(deliver abandoned %)))]
+                         #(deliver abandoned %)))
+          ^java.util.concurrent.FutureTask unstarted @task]
+      (.run unstarted)
       (is (= :timeout (get-in r [:error :code])))
+      (is (.isCancelled unstarted))
       (is (not (realized? ran)))
       (is (not (realized? abandoned))))))
 
