@@ -828,6 +828,38 @@
         (is (nil? (get-in enter-result [:phase :result :raw-agent-status]))
             "no degraded-handoff means no :raw-agent-status sidecar")))))
 
+(deftest ^{:stratum 2} implement-retries-a-cut-turn-without-curating-it-test
+  ;; A turn cut at --max-turns or the :max-total ceiling leaves its partial
+  ;; work on disk. The curator would promote those files as a degraded
+  ;; handoff, or, with none on disk, end the phase on its terminal
+  ;; no-files verdict. The phase skips it and retries the turn instead.
+  (doseq [cut-by [:max-turns :max-total]
+          [on-disk curate] {"partial files"
+                            (fn [_]
+                              (response/success {:code/files [{:path "src/core.clj"
+                                                               :content "(ns core"
+                                                               :action :create}]}
+                                                {:metrics {:tokens 25 :duration-ms 50}}))
+                            "no files" mock-curator-no-files}]
+    (testing (str cut-by " cut with " on-disk " on disk")
+      (let [curated (atom false)]
+        (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
+                      agent/invoke (fn [_ _ _]
+                                     (response/error "Implement turn cut before it finished"
+                                                     {:data {:implementer/cut-by cut-by
+                                                             :partial-files ["src/core.clj"]}}))
+                      agent/curate-implement-output (fn [m] (reset! curated true) (curate m))]
+          (let [interceptor (phase/get-phase-interceptor {:phase :implement})
+                enter-result ((:enter interceptor)
+                              (assoc (create-base-context) :phase-config {:phase :implement}))
+                final-result ((:leave interceptor) enter-result)]
+            (is (false? @curated) "the cut turn's files are not curated")
+            (is (= cut-by (get-in enter-result [:phase :result :error :data :implementer/cut-by])))
+            (is (not (get-in enter-result [:phase :result :degraded-handoff?])))
+            (is (= :retrying (get-in final-result [:phase :status]))
+                "the phase retries the turn within its iteration budget")
+            (is (nil? (get-in final-result [:phase :verdict])))))))))
+
 (deftest ^{:stratum 2} implement-handles-agent-exception-test
   (testing "implement phase handles agent exceptions gracefully"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
@@ -1258,6 +1290,37 @@
       (let [final-ctx (implement/leave-implement (ctx-at 3))]
         (is (= :failed (get-in final-ctx [:phase :status])))
         (is (= :implement/backend-timeout (get-in final-ctx [:phase :verdict])))))))
+
+(deftest ^{:stratum 2} leave-implement-retries-a-cut-turn-its-gates-denied-test
+  ;; Gates run on error results too (fail-closed), and a cut turn has no
+  ;; :output, so its gates deny it. The denial must not end the phase: the
+  ;; cut turn was never curated, and the turn is retried.
+  (doseq [[cut-by data] [[:max-turns {:num-turns 50}]
+                         [:max-total {:type "adaptive_timeout"
+                                      :timeout {:type :hard-limit
+                                                :elapsed-ms 1800042
+                                                :max-ms 1800000}
+                                      :llm/terminated-by :max-total}]]]
+    (testing (str cut-by " cut with a gate denial")
+      (let [ctx (-> (create-base-context)
+                    (assoc :phase {:name :implement
+                                   :agent :implementer
+                                   :status :running
+                                   :phase/status :failed
+                                   :phase/gate-errors [{:gate :syntax
+                                                        :errors [{:message "No artifact"}]}]
+                                   :iterations 1
+                                   :budget {:iterations 3}
+                                   :started-at (System/currentTimeMillis)
+                                   :result {:status :error
+                                            :error {:message "Implement turn cut before it finished"
+                                                    :data (assoc data
+                                                                 :implementer/cut-by cut-by
+                                                                 :partial-files ["src/core.clj"])}
+                                            :metrics {:tokens 8000 :duration-ms 1000}}}))
+            final-ctx (implement/leave-implement ctx)]
+        (is (= :retrying (get-in final-ctx [:phase :status])))
+        (is (nil? (get-in final-ctx [:phase :verdict])))))))
 
 (deftest ^{:stratum 2} a-cancelled-run-skips-the-curator-test
   (testing "a cancelled agent turn gets no curator"

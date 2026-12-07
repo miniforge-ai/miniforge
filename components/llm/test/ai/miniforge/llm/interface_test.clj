@@ -130,7 +130,17 @@
     (is (= "hello" (llm/get-content {:success true :content "hello"}))))
 
   (testing "get-error extracts error"
-    (is (= {:type "err"} (llm/get-error {:success false :error {:type "err"}})))))
+    (is (= {:type "err"} (llm/get-error {:success false :error {:type "err"}}))))
+
+  (testing "max-turns-cut? reads the CLI's --max-turns cut, whatever the exit code"
+    (is (llm/max-turns-cut? {:success true :stop-reason "max_turns"}))
+    (is (llm/max-turns-cut? {:success false :stop-reason "max_turns"
+                             :error {:type "cli_error" :message "Next, run the tests."}}))
+    (is (not (llm/max-turns-cut? {:success true :stop-reason "end_turn"})))
+    (is (not (llm/max-turns-cut? {:success false :stop-reason "max_turns"
+                                  :error {:type "adaptive_timeout"
+                                          :timeout {:type :stream-idle}}}))
+        "a run the client cut routes as a timeout")))
 
 ;; Echo backend test moved to integration tests
 ;; (actual CLI calls belong in projects/miniforge/test)
@@ -180,7 +190,28 @@
                   :result {:usage {:input_tokens 1 :output_tokens 2}}})
           parsed (impl/parse-claude-stream-line line)]
       (is (= 42 (:num-turns parsed)))
-      (is (= "max_turns" (:stop-reason parsed))))))
+      (is (= "max_turns" (:stop-reason parsed)))))
+
+  (testing "a --max-turns cut reads as max_turns, not its last message's tool_use"
+    ;; The frame Claude Code 2.1.x writes (and exits 1 after) when the
+    ;; run reaches --max-turns.
+    (let [frame {:type "result"
+                 :subtype "error_max_turns"
+                 :is_error true
+                 :terminal_reason "max_turns"
+                 :stop_reason "tool_use"
+                 :num_turns 41
+                 :errors ["Reached maximum number of turns (40)"]
+                 :result nil}
+          parse #(impl/parse-claude-stream-line (json/generate-string %))]
+      (is (= "max_turns" (:stop-reason (parse frame))))
+      (is (= (:num_turns frame) (:num-turns (parse frame))))
+      (is (= "max_turns" (:stop-reason (parse (dissoc frame :subtype))))
+          "terminal_reason alone marks the cut")
+      (is (= "max_turns" (:stop-reason (parse (dissoc frame :terminal_reason))))
+          "subtype alone marks the cut")
+      (is (= "tool_use" (:stop-reason (parse (dissoc frame :subtype :terminal_reason))))
+          "without either marker the frame's stop_reason stands"))))
 
 (deftest ^{:stratum 0} parse-claude-stream-liveness-event-test
   (testing "rate_limit_event parses as a heartbeat — keeps stream supervision alive"

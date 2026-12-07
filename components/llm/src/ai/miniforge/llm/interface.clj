@@ -23,6 +23,7 @@
    [ai.miniforge.llm.cost :as cost]
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+   [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [ai.miniforge.llm.protocols.records.llm-client :as records]
    [ai.miniforge.llm.progress-monitor :as pm]
@@ -250,6 +251,13 @@
   "Check if a response indicates the provider rate-limited the request."
   [response]
   (= :anomalies.agent/rate-limited (:anomaly response)))
+
+(def ^{:stratum 0} max-turns-cut?
+  "Check if the CLI ended a response's run at its --max-turns budget, so
+   the agent stopped before it finished: whether the call succeeded (older
+   Claude CLIs exit 0 on the cut) or failed (current ones exit 1). False
+   for a run the client cut (an adaptive timeout), which routes as one."
+  responses/max-turns-cut?)
 
 ;; Progress Monitoring
 (defn ^{:stratum 0} create-progress-monitor

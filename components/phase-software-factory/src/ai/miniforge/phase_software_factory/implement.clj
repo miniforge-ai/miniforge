@@ -160,6 +160,10 @@
         backend-timeout? (and (= :error agent-status)
                               (implement-result/backend-timeout-in-result? result))
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
+        ;; A turn cut before the agent finished (--max-turns or the
+        ;; :max-total ceiling). enter-implement did not curate it, so
+        ;; nothing was promoted; the turn is retried like a stall.
+        turn-cut? (implement-result/turn-cut-in-result? result)
         ;; Curator's empty-diff verdict: the implementer wrote no files to the
         ;; environment. Retrying with the same prompt won't change that — the
         ;; next attempt would just burn another 10+ minutes producing nothing.
@@ -187,6 +191,12 @@
                        ;; the next iteration rather than terminating.
                        stalled? (phase/determine-phase-status
                                   effective-status iterations max-iterations)
+                       ;; Cut turn — retriable, as a stall is. Gates run on
+                       ;; error results too, and a gate that denies the cut
+                       ;; turn's partial work must not end the phase: that
+                       ;; work was never curated or promoted.
+                       turn-cut? (phase/determine-phase-status
+                                   effective-status iterations max-iterations)
                        gate-failed? :failed
                        invalid-already-implemented? :failed
                        (= :already-implemented agent-status) :already-implemented
@@ -415,6 +425,11 @@
         _ (when stalled? (Thread/interrupted))
         ;; A cancelled agent turn gets no curator; a turn that succeeded keeps its work.
         cancelled-turn? (and (run-control/run-stopped? ctx) (response/error? impl-result))
+        ;; A turn cut before the agent finished (--max-turns or the
+        ;; :max-total ceiling) gets no curator either: it would collect the
+        ;; partial files and promote them. The implementer's error stands,
+        ;; and leave-implement retries the turn within the iteration budget.
+        turn-cut? (implement-result/turn-cut-in-result? impl-result)
         ;; Curator post-processes the implementer's environment writes into a
         ;; structured :code artifact. The environment is the artifact, so we
         ;; invoke the curator regardless of the implementer's self-reported
@@ -423,7 +438,7 @@
         ;; the implementer truly wrote nothing, the curator fast-fails with a
         ;; clear "no files" error instead of silently retrying.
         curator-result
-        (if cancelled-turn?
+        (if (or cancelled-turn? turn-cut?)
           impl-result
           (try
             (agent/curate-implement-output
@@ -502,6 +517,10 @@
                  ;; gates treat it as RETRIABLE rather than terminal.
                  stalled?
                  (assoc-in impl-result [:error :data :code] :agent-stalled)
+                 ;; Cut turn: not curated (see turn-cut?), so neither the
+                 ;; curator's success nor its no-files verdict replaces it.
+                 turn-cut?
+                 impl-result
                  ;; Curator found files — use its artifact, even if the
                  ;; implementer reported error. Merge implementer metrics through.
                  (phase/result-succeeded? curator-result)

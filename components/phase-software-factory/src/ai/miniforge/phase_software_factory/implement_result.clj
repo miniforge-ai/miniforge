@@ -119,6 +119,14 @@
           (and (string? msg)
                (re-find #"(?i)type:\s*(stream-idle|stagnation|hard-limit)" msg))))))
 
+(defn ^{:stratum 0} turn-cut-in-result?
+  "True when the implementer refused a turn that was cut before the agent
+   finished: the CLI's --max-turns budget or the client's `:max-total`
+   ceiling (`:implementer/cut-by`). The files on disk are the cut turn's
+   partial work, so the curator must not promote them."
+  [result]
+  (some? (get-in result [:error :data :implementer/cut-by])))
+
 (defn ^{:stratum 0} extract-error-message
   "Extract the most relevant error message from an agent result."
   [result default-msg]

@@ -54,6 +54,20 @@
                  :content "(ns minimal)"
                  :action :create}]})
 
+(def ^:private ^{:stratum 0} max-turns-responses
+  "The response a --max-turns cut reaches the implementer as, per Claude CLI
+   version. The exit-1 shape mirrors the llm client's
+   `streaming-error-response`: no stderr, so the streamed text is the message."
+  (let [agent-text "Next, run the tests."]
+    {"exit 0 (older Claude CLIs)"
+     {:success true :stop-reason "max_turns" :num-turns 40 :tokens 5000
+      :tools-called ["mcp__context__context_read"]}
+     "exit 1 (current Claude CLIs)"
+     {:success false :exit-code 1
+      :error {:type "cli_error" :message agent-text :stdout agent-text}
+      :stop-reason "max_turns" :num-turns 40 :tokens 5000
+      :tools-called ["mcp__context__context_read"]}}))
+
 (defn- ^{:stratum 0} llm-response
   "Create a mock successful LLM response."
   [& {:keys [content tokens cost-usd tools-called]
@@ -891,15 +905,15 @@
       (is (response/error? result))
       (is (= :hard-limit (get-in result [:error :data :timeout :type])))
       (is (= :max-total (get-in result [:error :data :llm/terminated-by])))
+      (is (= :max-total (get-in result [:error :data :implementer/cut-by]))
+          "the phase skips its curator for a cut turn")
       (is (= [] (get-in result [:error :data :partial-files])))
       (is (= 0 (get-in cut-log [:data :partial-file-count])))
       (is (= 0 @recovery-calls)))))
 
-(deftest ^{:stratum 1} implementer-max-turns-cut-is-a-failed-result-test
-  (testing "exit-0 + stop_reason=max_turns does not promote partial files"
-    ;; Regression: before the fix, the implementer saw {:success true,
-    ;; :stop-reason "max_turns"}, passed usable-content?, and called
-    ;; process-llm-response — silently promoting whatever was on disk.
+(defn- ^{:stratum 1} check-max-turns-cut-not-promoted
+  [cli max-turns-response]
+  (testing (str cli ": a max_turns cut does not promote partial files")
     (let [[logger entries] (log/collecting-logger {:min-level :trace})
           partial-artifact {:code/files [{:path "src/unfinished.clj"
                                           :content "(ns unfinished)"
@@ -908,11 +922,6 @@
                             :code/language "clojure"
                             :code/tests-needed? true}
           recovery-calls (atom 0)
-          max-turns-response {:success     true
-                              :stop-reason "max_turns"
-                              :num-turns   40
-                              :tokens      5000
-                              :tools-called ["mcp__context__context_read"]}
           result (with-redefs [artifact-session/create-session!
                                (fn [& _] (session-map))
                                artifact-session/write-mcp-config!
@@ -941,26 +950,27 @@
           "files on disk must not be promoted when turns are exhausted")
       (is (nil? (get-in result [:output :code/files])))
       (is (= "max_turns" (get-in result [:error :data :stop-reason])))
-      (is (= 40 (get-in result [:error :data :num-turns])))
+      (is (= (:num-turns max-turns-response) (get-in result [:error :data :num-turns])))
       (is (= ["src/unfinished.clj"] (get-in result [:error :data :partial-files])))
+      (is (= :max-turns (get-in result [:error :data :implementer/cut-by]))
+          "the phase skips its curator for a cut turn")
       (is (= 0 @recovery-calls) "no submission-recovery turn after a max-turns cut")
       (is (nil? (find-log-entry entries :implementer/file-artifact-fallback))
           "no silent file-artifact promotion")
       (is (some? cut-log) "the max-turns cut is logged")
       (is (= :warn (:log/level cut-log)))
-      (is (= 40 (get-in cut-log [:data :num-turns])))
+      (is (= (:num-turns max-turns-response) (get-in cut-log [:data :num-turns])))
       (is (= 1 (get-in cut-log [:data :partial-file-count])))
-      (is (true? (get-in called-log [:data :success])))
+      (is (= (messages/t :error/llm-max-turns-exceeded)
+             (get-in result [:error :message]))
+          "the cut, not the agent's last text, is the error message")
+      (is (= (:success max-turns-response) (get-in called-log [:data :success])))
       (is (= "max_turns" (get-in called-log [:data :stop-reason])))
-      (is (= 40 (get-in called-log [:data :num-turns]))))))
+      (is (= (:num-turns max-turns-response) (get-in called-log [:data :num-turns]))))))
 
-(deftest ^{:stratum 1} implementer-recovery-max-turns-cut-is-a-failed-result-test
-  (testing "recovery turn exhausting max_turns does not promote partial files"
-    ;; Regression: the primary-turn guard (cut-by-max-turns?) only covered the
-    ;; first LLM call. When the primary turn produced prose (triggering recovery)
-    ;; and the recovery turn returned {:success true :stop-reason "max_turns"},
-    ;; normalize-implementer-result received the full file-artifact as fallback
-    ;; and usable-content? returned true — silently promoting the partial files.
+(defn- ^{:stratum 1} check-recovery-max-turns-cut-not-promoted
+  [cli max-turns-response]
+  (testing (str cli ": recovery turn exhausting max_turns does not promote partial files")
     (let [[logger entries] (log/collecting-logger {:min-level :trace})
           recovery-partial {:code/files [{:path "src/recovery-partial.clj"
                                           :content "(ns recovery-partial)"
@@ -974,6 +984,8 @@
                             :tokens      1500
                             :content     "Here is my analysis of what needs to change."
                             :tools-called []}
+          recovery-response (assoc max-turns-response
+                                   :num-turns 6 :tokens 2000 :cost-usd 0.003)
           collect-calls    (atom 0)
           result (with-redefs [artifact-session/create-session!
                                (fn [& _] (session-map))
@@ -991,12 +1003,7 @@
                                (fn [& _] prose-response)
                                submission-recovery/run-recovery-session
                                (fn [& _]
-                                 {:llm-result        {:success     true
-                                                      :stop-reason "max_turns"
-                                                      :num-turns   6
-                                                      :tokens      2000
-                                                      :cost-usd    0.003
-                                                      :tools-called ["mcp__context__context_read"]}
+                                 {:llm-result        recovery-response
                                   :artifact           nil
                                   :worktree-artifacts nil
                                   :context-misses     nil
@@ -1020,6 +1027,7 @@
       (is (= 6 (get-in result [:error :data :num-turns])))
       (is (= ["src/recovery-partial.clj"] (get-in result [:error :data :partial-files])))
       (is (true? (get-in result [:error :data :recovery-turn?])))
+      (is (= :max-turns (get-in result [:error :data :implementer/cut-by])))
       ;; Token/cost provenance: the error carries the RECOVERY turn's usage
       ;; (2000 tokens / $0.003) through error-response, plus the primary
       ;; turn's 1500 tokens: the recovery is a fresh session, and both
@@ -1171,6 +1179,18 @@
           "primary first, recovery appended — last-recording-wins sees t2")
       (is (response/error? result)
           "answers-only recovery does not manufacture an artifact success"))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} implementer-max-turns-cut-is-a-failed-result-test
+  (doseq [[cli max-turns-response] max-turns-responses]
+    (check-max-turns-cut-not-promoted cli max-turns-response)))
+
+(deftest ^{:stratum 2} implementer-recovery-max-turns-cut-is-a-failed-result-test
+  ;; The primary turn's cut-by-max-turns? does not cover the submission-
+  ;; recovery turn, a separate session with its own --max-turns budget.
+  (doseq [[cli max-turns-response] max-turns-responses]
+    (check-recovery-max-turns-cut-not-promoted cli max-turns-response)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
