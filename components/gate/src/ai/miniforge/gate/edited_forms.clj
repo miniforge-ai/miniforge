@@ -72,8 +72,9 @@
 (def ^{:stratum 0} ^:private structural-residue
   "What a line may hold outside the units on it without being an edit of
    its own: whitespace, commas and closing delimiters, which a removed or
-   appended last entry moves onto the line above."
-  #"[\s,)\]}]*")
+   appended last entry moves onto the line above. Whitespace is what the
+   reader skips, `Character/isWhitespace`, not only ASCII."
+  #"[\p{javaWhitespace},)\]}]*")
 
 (defn- ^{:stratum 0} file-extension
   "PATH's extension without its dot, nil when it has none."

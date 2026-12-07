@@ -218,6 +218,9 @@
       "an entry on its map head's last line leaves the head unedited")
   (is (= #{} (edited-forms/edited-lines data-path (str/replace catalog "\n  :c \"z\"" "") catalog #{3}))
       "a removed last entry moves its map's closing delimiters onto the entry above")
+  (let [spaced (str/replace catalog "\"y\"" "\"y\" ")]
+    (is (= #{} (edited-forms/edited-lines data-path (str/replace spaced "\n  :c \"z\"" "") spaced #{3}))
+        "the reader's non-ASCII whitespace beside the entry above is residue too"))
   (is (= #{5} (edited-forms/edited-lines data-path (str/replace catalog "\"z\"}}" "\"z\"\n  :d \"w\"}}")
                                          catalog #{4 5}))
       "an appended entry moves them off the entry above")

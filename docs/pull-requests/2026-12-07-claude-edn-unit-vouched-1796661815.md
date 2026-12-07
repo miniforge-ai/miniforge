@@ -52,8 +52,9 @@ line the diff changed"); this run is the first denial traced to it.
       and leaves the original unedited, as the existing tests require.
    2. An added line inside units is also edited on its own when
       `foreign-text?` finds more than structural residue outside the units
-      on it. New Layer 0 `structural-residue` (whitespace, commas, closing
-      delimiters), `covered-columns` (the columns of a line a unit covers)
+      on it. New Layer 0 `structural-residue` (whitespace as the reader
+      skips it, `Character/isWhitespace`, commas and closing delimiters),
+      `covered-columns` (the columns of a line a unit covers)
       and `uncovered-text` (the line's other characters) compute that
       residue.
    3. `form-spans` carries each unit's `:start-col` and `:end-col` (1-based,
@@ -68,7 +69,9 @@ line the diff changed"); this run is the first denial traced to it.
       entry above unedited; an appended vector element leaves the previous
       last element unedited; a trailing comment beside an unchanged catalog
       entry or top-level form is edited on its line; a top-level form moved
-      below its sibling with its text unchanged is unedited.
+      below its sibling with its text unchanged is unedited; a non-ASCII
+      space (U+2003) beside the entry above is residue like any other
+      whitespace.
    3. A new test checks the columns `form-spans` reports.
 
 ### Behavior changes
@@ -111,18 +114,19 @@ Run with `clojure -M:dev:test` and a `clojure.test/run-tests` script over
 the named namespaces.
 
 1. `ai.miniforge.gate.edited-forms-test` and every gate test namespace:
-   280 tests, 1022 assertions, 0 failures.
-2. With `edited_forms.clj` from main and the new tests, 7 assertions fail:
-   both column assertions, the moved form, and the four
+   280 tests, 1023 assertions, 0 failures.
+2. With `edited_forms.clj` from main and the new tests, 8 assertions fail:
+   both column assertions, the moved form, and the five
    edit-beside-an-unchanged-unit cases. The two trailing-comment assertions
    pass on main by design; they pin coverage this change must keep.
 3. Mutants, each failing at least one assertion:
    1. vouching touched units against touched units only, or untouched
       units against every unit: the two paste tests fail;
    2. no `foreign-text?` check: both trailing-comment assertions fail;
-   3. every added line inside units edited: 4 assertions fail;
-   4. residue limited to whitespace: the removed-last-entry case fails;
-   5. the start or the end column off by one: 4 and 3 assertions fail.
+   3. every added line inside units edited: 5 assertions fail;
+   4. residue limited to whitespace: both removed-last-entry cases fail;
+   5. the start or the end column off by one: 5 and 4 assertions fail;
+   6. residue whitespace limited to ASCII (`\s`): the U+2003 case fails.
 4. Replay of the run's real catalog diff (base and head `en-US.edn`, added
    line 45): main edits lines 44 and 45, this change edits none.
 5. `clj-kondo --lint` on both files: 0 errors, 0 warnings. Stratum lint
