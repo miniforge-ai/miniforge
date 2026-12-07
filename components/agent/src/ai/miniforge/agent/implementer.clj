@@ -332,23 +332,27 @@
                       ;; Ceiling cut: always a failed result, whatever is on
                       ;; disk. `:data` keeps the llm-error (with its
                       ;; `:timeout` envelope, which the phase classifies as
-                      ;; a backend timeout) plus the marker and the partial
-                      ;; files for post-mortem.
+                      ;; a backend timeout), `:implementer/cut-by` (which
+                      ;; keeps the phase's curator from promoting the files)
+                      ;; and the partial files for post-mortem.
                       (result-boundary/error-response
                        final
                        (messages/t :error/llm-max-total-exceeded)
                        {:data {:llm/terminated-by :max-total
+                               :implementer/cut-by :max-total
                                :partial-files partial-files}})
 
                       cut-by-max-turns?
-                      ;; Partial files are not promoted. A failed CLI call's
-                      ;; error message is its stderr or the agent's streamed
-                      ;; text (both kept in :data); the cut's own message is
-                      ;; the headline.
+                      ;; Partial files are not promoted, here or by the
+                      ;; phase's curator (`:implementer/cut-by`). A failed
+                      ;; CLI call's error message is its stderr or the
+                      ;; agent's streamed text (both kept in :data); the
+                      ;; cut's own message is the headline.
                       (result-boundary/error-response
                        (update final :llm-error dissoc :message)
                        (messages/t :error/llm-max-turns-exceeded)
                        {:data {:num-turns (:num-turns response)
+                               :implementer/cut-by :max-turns
                                :partial-files partial-files}})
 
                       recovery-cut-by-max-turns?
@@ -364,6 +368,7 @@
                        (:recovery-normalized recovered)
                        (messages/t :error/llm-max-turns-exceeded)
                        {:data {:partial-files  (:partial-files recovered)
+                               :implementer/cut-by :max-turns
                                :recovery-turn? true}})
 
                       (result-boundary/usable-content? final)

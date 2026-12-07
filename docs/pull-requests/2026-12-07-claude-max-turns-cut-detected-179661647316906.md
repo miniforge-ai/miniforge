@@ -4,7 +4,7 @@
   Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 -->
 
-# fix(agent): the implementer refuses a turn the CLI cut at --max-turns
+# fix(implement): a turn cut at --max-turns is retried, not promoted
 
 ## Overview
 
@@ -14,7 +14,9 @@ fires with the Claude Code version the dogfood loop runs (2.1.337), so a cut
 turn's partial or unchanged work is promoted as a finished implement. Now the
 llm client reads the CLI's cut as `:stop-reason "max_turns"`, the llm
 interface exposes `max-turns-cut?`, and the implementer's two guards (primary
-turn and submission-recovery turn) use it.
+turn and submission-recovery turn) use it. The implement phase no longer
+curates a cut turn: its curator would promote the partial files the
+implementer refused, so the phase retries the turn instead.
 
 ## Motivation
 
@@ -59,19 +61,39 @@ changes, so the task's verify re-ran the same commit for another round.
   response. The cut's error message is the max-turns message rather than the
   failed CLI call's stderr or streamed text, which stay in `:data`. The
   branch's `:stop-reason "max_turns"` data entry is dropped; the normalized
-  response already carries it.
+  response already carries it. The three cut arms (max-turns, recovery
+  max-turns, `:max-total` ceiling) mark their error data with
+  `:implementer/cut-by` (`:max-turns` or `:max-total`).
+- `phase_software_factory/implement_result.clj`: `turn-cut-in-result?` reads
+  that marker.
+- `phase_software_factory/implement.clj`: `enter-implement` skips the curator
+  for a cut turn and keeps the implementer's error, ahead of the
+  curator-success and no-files branches.
 
 Dependency direction, no upward edges:
+`phase.implement -> phase.implement-result`, and
 `agent.implementer -> llm.interface -> llm...responses <- llm...cli-output`.
+The phase reads the marker from the agent's result data, as it reads the
+`:timeout` envelope for backend timeouts.
 
 ### Behaviour change
 
-A cut implement turn is now a failed agent result. The implement phase
-retries it within its iteration budget (`:iterations 8`), and the retry
-resumes the same Claude session from `.miniforge/session-id` with the files
-still on disk. Before, the partial work went to verify. This is the
-behaviour the guard was written for; it had stopped happening when the CLI
-changed.
+A cut implement turn is now a failed agent result, and the implement phase
+retries it within its iteration budget (`:iterations 8`). The retry resumes
+the same Claude session from `.miniforge/session-id` with the files still on
+disk. A max-turns cut goes through `leave-implement`'s ordinary error path; a
+`:max-total` cut keeps its backend-timeout routing and terminal verdict.
+
+Before, under the current CLI, the implementer promoted the partial work and
+it went to verify. Under the older CLI, and for every `:max-total` cut, the
+implementer refused the turn, but `enter-implement` still ran the curator on
+the worktree. With partial files on disk the curator's success replaced the
+error, and the phase completed with `:degraded-handoff? true`; verify ran on
+the partial work and review's handoff gate rejected it. With no files the
+curator's terminal `:curator/no-files-written` ended the phase as
+`:implement/empty-diff`. The `:max-total` half of that is a pre-existing
+hole in the 2026-09-04 ceiling fix; it shares the mechanism, so it is closed
+here too.
 
 ### Design note
 
@@ -83,9 +105,16 @@ shape, instead of in each role that checks for it.
 
 ### Layering
 
-Two strata of one concern: the llm response contract and the implementer role
-that consumes it. Split, the llm half would change no behaviour until the
-agent half landed.
+One concern across three strata: the llm response contract, the implementer
+role that consumes it, and the implement phase that consumes the role's
+result. No half delivers the retry alone: without the parser the guard never
+fires, and without the phase the curator promotes the files the guard
+refused.
+
+Out of scope: a Claude call without a streaming observer runs without
+`--output-format`, so its output has no result frame and no stop reason, on
+main as here. The implement phase streams whenever the run has an event
+stream.
 
 ## Testing Plan
 
@@ -94,8 +123,12 @@ agent half landed.
   neither keeps its `stop_reason`; `max-turns-cut?` for both CLI shapes, an
   ordinary stop, and a client-cut run.
 - `ai.miniforge.agent.implementer-test`: the primary-turn and recovery-turn
-  max-turns tests run for both the exit-0 and the exit-1 response shapes. On
-  main the exit-1 cases promote the partial files.
+  max-turns tests run for both the exit-0 and the exit-1 response shapes, and
+  every cut arm carries `:implementer/cut-by`. On main the exit-1 cases
+  promote the partial files.
+- `ai.miniforge.phase-software-factory.implement-test`: a `:max-turns` and a
+  `:max-total` cut, each with partial files and with none on disk, skip the
+  curator and leave the phase `:retrying` with no verdict.
 - stratum-lint and clj-kondo clean on every changed file.
 
 ## Deployment Plan

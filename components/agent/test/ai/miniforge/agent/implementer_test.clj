@@ -905,6 +905,8 @@
       (is (response/error? result))
       (is (= :hard-limit (get-in result [:error :data :timeout :type])))
       (is (= :max-total (get-in result [:error :data :llm/terminated-by])))
+      (is (= :max-total (get-in result [:error :data :implementer/cut-by]))
+          "the phase skips its curator for a cut turn")
       (is (= [] (get-in result [:error :data :partial-files])))
       (is (= 0 (get-in cut-log [:data :partial-file-count])))
       (is (= 0 @recovery-calls)))))
@@ -950,6 +952,8 @@
       (is (= "max_turns" (get-in result [:error :data :stop-reason])))
       (is (= (:num-turns max-turns-response) (get-in result [:error :data :num-turns])))
       (is (= ["src/unfinished.clj"] (get-in result [:error :data :partial-files])))
+      (is (= :max-turns (get-in result [:error :data :implementer/cut-by]))
+          "the phase skips its curator for a cut turn")
       (is (= 0 @recovery-calls) "no submission-recovery turn after a max-turns cut")
       (is (nil? (find-log-entry entries :implementer/file-artifact-fallback))
           "no silent file-artifact promotion")
@@ -1023,6 +1027,7 @@
       (is (= 6 (get-in result [:error :data :num-turns])))
       (is (= ["src/recovery-partial.clj"] (get-in result [:error :data :partial-files])))
       (is (true? (get-in result [:error :data :recovery-turn?])))
+      (is (= :max-turns (get-in result [:error :data :implementer/cut-by])))
       ;; Token/cost provenance: the error carries the RECOVERY turn's usage
       ;; (2000 tokens / $0.003) through error-response, plus the primary
       ;; turn's 1500 tokens: the recovery is a fresh session, and both
