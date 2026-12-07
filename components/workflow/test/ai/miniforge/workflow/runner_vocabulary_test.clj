@@ -130,7 +130,11 @@
            ["given verify's error its matcher missed, sent back to implement → failed"
             :verify :implement (judged-results :verify judgment/missed-limit-wording nil) :failed]
            ["given implement's error implement judged not a rate limit → failed"
-            :implement :implement (judged-results :implement judgment/missed-limit-wording false) :failed]]]
+            :implement :implement (judged-results :implement judgment/missed-limit-wording false) :failed]
+           ["given verify's timeout that reads as a rate limit, retried in verify → running"
+            :verify :verify
+            {:verify (judgment/timed-out-phase judgment/timeout-reading-as-limit judgment/timeout-limit-match)}
+            :running]]]
     (let [context (assoc (stuck-context) :execution/current-phase ran :execution/phase-results results)
           stepped (assoc context :execution/current-phase moved-to)]
       (testing label

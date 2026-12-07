@@ -94,12 +94,13 @@ Application (workflow component: DAG task result translation).
   that implement judged not one; the DAG reads it as a rate limit. A verify
   timeout whose deadline holds 429 gives the run's error.
 - `components/workflow/test/ai/miniforge/workflow/runner_vocabulary_test.clj`:
-  `test-phase-policy-reads-the-error-of-the-phase-that-ran`, five cases over
+  `test-phase-policy-reads-the-error-of-the-phase-that-ran`, six cases over
   `execute-phase` with a stubbed step. Implement passes with verify's summary
   in its entry; verify fails with its summary and is sent back to implement;
   both leave the run running. Verify's own rate limit, verify's "You hit your
   limit" that its matcher missed, and implement's "You hit your limit" that
-  implement judged not one each fail the run as rate-limited.
+  implement judged not one each fail the run as rate-limited. Verify's
+  timeout whose deadline holds 429, retried in verify, leaves it running.
   `test-phase-policy-keeps-the-outcome-of-a-step-that-ended-the-run`: with
   implement's rate limit in its entry, a step that cancelled the run leaves
   it cancelled, and a step a phase callback refused leaves it failed on the
@@ -117,10 +118,12 @@ rate-limited one implement round later. Verify's counted failures and errors,
 its test output, and gate-only failures all set the judgment false, so this
 covers only an error outside any test, such as a provider's reply.
 
-A verify error that verify judged a timeout is no longer preferred as the
-DAG task's rate-limit message. Before, a timeout message whose deadline or
-test command held 429 or rate-limit text was preferred over the run's error,
-and the DAG sent the task to rate-limit recovery.
+A verify error that verify judged a timeout is no longer read as a rate
+limit. `:verify/timeout` retries verify on its infra budget and fails the run
+once that is spent. Before, a timeout message whose deadline or test command
+held 429 or rate-limit text failed the run as rate-limited at the first
+timeout, instead of retrying; and, in a DAG task, it was preferred over the
+run's error and sent the task to rate-limit recovery.
 
 ## Strata affected
 
@@ -138,21 +141,23 @@ and the DAG sent the task to rate-limit recovery.
 
 When the run records no error of its own, the fallback is the first phase
 error, and the DAG still classifies that message by its text. A verify that
-ends on a terminal verdict, such as a timeout, and is the only phase error
-is that fallback: its message can still be read as a rate limit, for a
-timeout when its deadline or test command holds 429 or rate-limit text. Closing
+ends the run, such as a timeout once its infra retries are spent, and is the
+only phase error is that fallback: its message can still be read as a rate
+limit, for a timeout when its deadline or test command holds 429 or
+rate-limit text. Closing
 that needs `rate-limit-error?` to honour the phase's judgment, and
 `dag_resilience.clj` is over the stratum budget on main: 4 layer headings,
 6 layers after `--fix`. That change needs the namespace split first.
 
 ## Testing Plan
 
-- On the merge base's sources, 5 assertions fail; all pass with the fix:
+- On the merge base's sources, 6 assertions fail; all pass with the fix:
   - the DAG's verify-summary case: the summary is returned, and
     `rate-limit-error?` reads it as a rate limit (2 failures);
   - the DAG's verify-timeout case: the timeout message is returned;
   - the runner's "implement passed" case: the run fails as rate-limited;
-  - the runner's "matcher missed" case: the run keeps running.
+  - the runner's "matcher missed" case: the run keeps running;
+  - the runner's retried verify-timeout case: the run fails as rate-limited.
 
   The terminal-step test passes there: main's check never ran after a
   step that ended the run, and the test pins that.
@@ -167,7 +172,8 @@ that needs `rate-limit-error?` to honour the phase's judgment, and
     error is a rate limit;
   - checking a step that ended the run fails both terminal-step cases
     (3 assertions);
-  - reading verify's timeout error fails the DAG's verify-timeout case.
+  - reading verify's timeout error fails the runner's and the DAG's
+    verify-timeout cases.
 - The workflow component's `runner-*`, `dag-*`, `execution-*`, `failure-*`,
   `phase-*`, `workflow-failure-*` and `run7-*` test namespaces pass:
   59 namespaces, 402 tests, 1321 assertions.
