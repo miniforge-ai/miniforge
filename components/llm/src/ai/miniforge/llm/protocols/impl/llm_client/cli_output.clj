@@ -211,6 +211,16 @@
               {:data (assoc report :backend backend)}))
   report)
 
+(defn ^{:stratum 0} result-stop-reason
+  "Claude Code ends a --max-turns cut with stop_reason \"tool_use\" and
+   reports the cut as terminal_reason \"max_turns\" / subtype
+   \"error_max_turns\"; either reads as the max-turns stop reason."
+  [data]
+  (if (or (= responses/max-turns-stop-reason (:terminal_reason data))
+          (= "error_max_turns" (:subtype data)))
+    responses/max-turns-stop-reason
+    (:stop_reason data)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} parse-codex-stream-line
@@ -435,9 +445,9 @@
                 text (str/join text-blocks)
                 ;; Claude surfaces stop_reason on each assistant message.
                 ;; Values: "end_turn" | "max_tokens" | "stop_sequence" |
-                ;; "tool_use" | "max_turns" (Claude Code adds the last).
-                ;; The accumulator tracks the LATEST — that's the reason
-                ;; the overall turn ended.
+                ;; "tool_use". A --max-turns cut ("max_turns") arrives on
+                ;; the result frame. The accumulator tracks the LATEST —
+                ;; that's the reason the overall turn ended.
                 stop-reason (get-in data [:message :stop_reason])
                 ;; Per-message usage. The authoritative totals arrive on
                 ;; the final `result` frame — which a run cut by an
@@ -483,7 +493,8 @@
 
           "result"
           (let [usage (parsed-usage (or (:usage data)
-                                        (get-in data [:result :usage])))]
+                                        (get-in data [:result :usage])))
+                stop-reason (result-stop-reason data)]
             (cond-> {:delta "" :done? true
                      :final-content (:result data)
                      :cost-usd (:total_cost_usd data)}
@@ -493,7 +504,7 @@
               ;; Claude Code surfaces a top-level stop_reason on the
               ;; final result event too — prefer it over the per-message
               ;; stop_reason when both are present.
-              (:stop_reason data) (assoc :stop-reason (:stop_reason data))))
+              stop-reason (assoc :stop-reason stop-reason)))
 
           ;; User messages contain tool_result content blocks — emitted by
           ;; the CLI when tool output is fed back to the model. Surface a

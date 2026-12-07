@@ -71,8 +71,8 @@
    produced no artifact either, a `::no-recovered-artifact?` sentinel with
    the recovery turn's answers and spend.
 
-   When the recovery turn itself is cut by max_turns (exit-0 with
-   stop_reason=max_turns), returns a sentinel
+   When the recovery turn itself is cut by max_turns (`llm/max-turns-cut?`),
+   returns a sentinel
    `{::recovery-cut-by-max-turns? true :num-turns N :partial-files [...]
      :recovery-normalized {recovery LLM metadata}}` so the caller can emit a
    typed error that preserves the recovery turn's token/cost provenance.
@@ -105,8 +105,7 @@
         recovery-response   (:llm-result raw)
         recovery-answers    (:codex-answers raw)
         recovery-answer-log (:codex-answer-log raw)
-        recovery-cut?       (and (llm/success? recovery-response)
-                                 (= "max_turns" (:stop-reason recovery-response)))]
+        recovery-cut?       (llm/max-turns-cut? recovery-response)]
     (if recovery-cut?
       (let [partial-artifact (impl-collect/collect-session-artifact
                               context (:session-mode raw) working-dir
@@ -183,17 +182,10 @@
         ;; verdict). Stream-idle / stagnation keep the container-promotion
         ;; precedence below: there the model finished writing and hung.
         cut-by-ceiling? (= :max-total (:llm/terminated-by response))
-        ;; Claude CLI exited with code 0 but stop_reason="max_turns" — the
-        ;; agent ran out of turns before finishing. Exit 0 makes the LLM
-        ;; client classify this as success and returns {:success true,
-        ;; :stop-reason "max_turns"}, so cut-by-ceiling? is false and the
-        ;; partial files on disk would be silently promoted without this guard.
-        ;; Mirrors the fix for :max-total (commit 2a2f9e7) but for the turns
-        ;; budget rather than the wall-clock ceiling. Guard on success? so a
-        ;; combined adaptive-timeout+max_turns failure ({:success false, ...})
-        ;; still falls through to the :else path and preserves the full error.
-        cut-by-max-turns? (and (llm/success? response)
-                               (= "max_turns" (:stop-reason response)))
+        ;; The agent ran out of --max-turns before finishing. Without this
+        ;; guard the container-promotion precedence below would promote
+        ;; the partial files on disk.
+        cut-by-max-turns? (llm/max-turns-cut? response)
         file-artifact (impl-collect/collect-session-artifact context
                                                 session-mode
                                                 working-dir
@@ -349,14 +341,14 @@
                                :partial-files partial-files}})
 
                       cut-by-max-turns?
-                      ;; Max-turns cut: exit code 0 but stop_reason="max_turns"
-                      ;; means the CLI exhausted the turn budget, not that the
-                      ;; agent finished. Partial files are not promoted.
+                      ;; Partial files are not promoted. A failed CLI call's
+                      ;; error message is its stderr or the agent's streamed
+                      ;; text (both kept in :data); the cut's own message is
+                      ;; the headline.
                       (result-boundary/error-response
-                       final
+                       (update final :llm-error dissoc :message)
                        (messages/t :error/llm-max-turns-exceeded)
-                       {:data {:stop-reason "max_turns"
-                               :num-turns (:num-turns response)
+                       {:data {:num-turns (:num-turns response)
                                :partial-files partial-files}})
 
                       recovery-cut-by-max-turns?
