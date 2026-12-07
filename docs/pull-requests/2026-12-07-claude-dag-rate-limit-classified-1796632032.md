@@ -95,15 +95,17 @@ Application (workflow component: DAG task result translation).
   timeout whose deadline holds 429 gives the run's error.
 - `components/workflow/test/ai/miniforge/workflow/runner_vocabulary_test.clj`:
   `test-phase-policy-reads-the-error-of-the-phase-that-ran`, six cases over
-  `execute-phase` with a stubbed step. Implement passes with verify's summary
-  in its entry; verify fails with its summary and is sent back to implement;
-  both leave the run running. Verify's own rate limit, verify's "You hit your
-  limit" that its matcher missed, and implement's "You hit your limit" that
-  implement judged not one each fail the run as rate-limited. Verify's
-  timeout whose deadline holds 429, retried in verify, leaves it running.
+  `execute-phase` with a stubbed step that writes the phase results, as a real
+  step does, so the check must read them after the step. Implement passes with
+  verify's summary in its entry; verify fails with its summary and is sent
+  back to implement; both leave the run running. Verify's own rate limit,
+  verify's "You hit your limit" that its matcher missed, and implement's "You
+  hit your limit" that implement judged not one each fail the run as
+  rate-limited. Verify's timeout whose deadline holds 429, retried in verify,
+  leaves it running.
   `test-phase-policy-keeps-the-outcome-of-a-step-that-ended-the-run`: with
-  implement's rate limit in its entry, a step that cancelled the run leaves
-  it cancelled, and a step a phase callback refused leaves it failed on the
+  implement's rate limit in its entry, a step that cancelled the run leaves it
+  cancelled, and a step a phase callback refused leaves it failed on the
   refusal alone. The stepped context has no current phase, as the machine
   projects for terminal states.
 
@@ -164,6 +166,8 @@ that needs `rate-limit-error?` to honour the phase's judgment, and
 - Mutations, each run against both test namespaces:
   - the runner reading the phase the step moved to fails the runner's
     "matcher missed" case;
+  - the runner reading the phase results from before the step fails the
+    three runner cases that fail the run as rate-limited;
   - not honouring verify's judgment fails a runner case and both DAG
     assertions for the verify summary;
   - honouring every phase's judgment fails the runner's and the DAG's

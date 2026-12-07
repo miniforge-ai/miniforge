@@ -135,8 +135,8 @@
             :verify :verify
             {:verify (judgment/timed-out-phase judgment/timeout-reading-as-limit judgment/timeout-limit-match)}
             :running]]]
-    (let [context (assoc (stuck-context) :execution/current-phase ran :execution/phase-results results)
-          stepped (assoc context :execution/current-phase moved-to)]
+    (let [context (assoc (stuck-context) :execution/current-phase ran)
+          stepped (assoc context :execution/current-phase moved-to :execution/phase-results results)]
       (testing label
         (is (= status (:execution/status (policy-step context stepped))))))))
 
