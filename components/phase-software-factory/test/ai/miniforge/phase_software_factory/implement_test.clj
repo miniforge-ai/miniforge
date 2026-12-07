@@ -1291,6 +1291,37 @@
         (is (= :failed (get-in final-ctx [:phase :status])))
         (is (= :implement/backend-timeout (get-in final-ctx [:phase :verdict])))))))
 
+(deftest ^{:stratum 2} leave-implement-retries-a-cut-turn-its-gates-denied-test
+  ;; Gates run on error results too (fail-closed), and a cut turn has no
+  ;; :output, so its gates deny it. The denial must not end the phase: the
+  ;; cut turn was never curated, and the turn is retried.
+  (doseq [[cut-by data] [[:max-turns {:num-turns 50}]
+                         [:max-total {:type "adaptive_timeout"
+                                      :timeout {:type :hard-limit
+                                                :elapsed-ms 1800042
+                                                :max-ms 1800000}
+                                      :llm/terminated-by :max-total}]]]
+    (testing (str cut-by " cut with a gate denial")
+      (let [ctx (-> (create-base-context)
+                    (assoc :phase {:name :implement
+                                   :agent :implementer
+                                   :status :running
+                                   :phase/status :failed
+                                   :phase/gate-errors [{:gate :syntax
+                                                        :errors [{:message "No artifact"}]}]
+                                   :iterations 1
+                                   :budget {:iterations 3}
+                                   :started-at (System/currentTimeMillis)
+                                   :result {:status :error
+                                            :error {:message "Implement turn cut before it finished"
+                                                    :data (assoc data
+                                                                 :implementer/cut-by cut-by
+                                                                 :partial-files ["src/core.clj"])}
+                                            :metrics {:tokens 8000 :duration-ms 1000}}}))
+            final-ctx (implement/leave-implement ctx)]
+        (is (= :retrying (get-in final-ctx [:phase :status])))
+        (is (nil? (get-in final-ctx [:phase :verdict])))))))
+
 (deftest ^{:stratum 2} a-cancelled-run-skips-the-curator-test
   (testing "a cancelled agent turn gets no curator"
     (let [curated (atom false)]

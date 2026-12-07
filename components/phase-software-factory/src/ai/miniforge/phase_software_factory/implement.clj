@@ -160,6 +160,10 @@
         backend-timeout? (and (= :error agent-status)
                               (implement-result/backend-timeout-in-result? result))
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
+        ;; A turn cut before the agent finished (--max-turns or the
+        ;; :max-total ceiling). enter-implement did not curate it, so
+        ;; nothing was promoted; the turn is retried like a stall.
+        turn-cut? (implement-result/turn-cut-in-result? result)
         ;; Curator's empty-diff verdict: the implementer wrote no files to the
         ;; environment. Retrying with the same prompt won't change that — the
         ;; next attempt would just burn another 10+ minutes producing nothing.
@@ -187,6 +191,12 @@
                        ;; the next iteration rather than terminating.
                        stalled? (phase/determine-phase-status
                                   effective-status iterations max-iterations)
+                       ;; Cut turn — retriable, as a stall is. Gates run on
+                       ;; error results too, and a gate that denies the cut
+                       ;; turn's partial work must not end the phase: that
+                       ;; work was never curated or promoted.
+                       turn-cut? (phase/determine-phase-status
+                                   effective-status iterations max-iterations)
                        gate-failed? :failed
                        invalid-already-implemented? :failed
                        (= :already-implemented agent-status) :already-implemented

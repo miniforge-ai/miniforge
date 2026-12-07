@@ -68,7 +68,8 @@ changes, so the task's verify re-ran the same commit for another round.
   that marker.
 - `phase_software_factory/implement.clj`: `enter-implement` skips the curator
   for a cut turn and keeps the implementer's error, ahead of the
-  curator-success and no-files branches.
+  curator-success and no-files branches. `leave-implement` routes a cut turn
+  as it routes a stream stall, ahead of the gate-denial arm.
 
 Dependency direction, no upward edges:
 `phase.implement -> phase.implement-result`, and
@@ -79,10 +80,17 @@ The phase reads the marker from the agent's result data, as it reads the
 ### Behaviour change
 
 A cut implement turn is now a failed agent result, and the implement phase
-retries it within its iteration budget (`:iterations 8`). The retry resumes
-the same Claude session from `.miniforge/session-id` with the files still on
-disk. A max-turns cut goes through `leave-implement`'s ordinary error path; a
-`:max-total` cut keeps its backend-timeout routing and terminal verdict.
+retries it. Gates run on error results too, and a cut turn has no `:output`,
+so its gates deny it; `leave-implement` checks for a cut before the denial,
+as it does for a stall, so the denial does not end the phase. The runner
+bounds the retries at `max-consecutive-phase-retries` (3) consecutive runs of
+the phase. The phase's own `:iterations` count starts again at 1 on every
+attempt (`begin-phase-attempt` drops the `:phase` map), as it does on main
+for every retriable implement error, so the iteration budget does not end
+these retries. The retry resumes the same Claude session from
+`.miniforge/session-id` with the files still on disk. At the iteration
+budget, `leave-implement` still fails a `:max-total` cut with the
+`:implement/backend-timeout` verdict.
 
 Before, under the current CLI, the implementer promoted the partial work and
 it went to verify. Under the older CLI, and for every `:max-total` cut, the
@@ -128,7 +136,8 @@ stream.
   promote the partial files.
 - `ai.miniforge.phase-software-factory.implement-test`: a `:max-turns` and a
   `:max-total` cut, each with partial files and with none on disk, skip the
-  curator and leave the phase `:retrying` with no verdict.
+  curator and leave the phase `:retrying` with no verdict; both cuts stay
+  `:retrying` when their gates denied the turn.
 - stratum-lint and clj-kondo clean on every changed file.
 
 ## Deployment Plan
