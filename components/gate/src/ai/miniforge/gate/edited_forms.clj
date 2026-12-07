@@ -30,15 +30,23 @@
    a renamed key, a removed tag or two top-level maps merged into one edit
    every unit inside (and removing a whole form edits the units of the
    forms below).
-   A unit is edited whole when it holds a line the change added, or when
-   the file at the task base cannot vouch for it. A base unit vouches for
-   the units with its context and source text that hold no added line,
-   and only when they do not outnumber the base copies of that text.
-   Matching text covers the changes that add no line in the unit: a removed
-   `^:private` or `#_` prefix, an unwrapped `(comment ...)`, a deleted body
-   line. Holding an added line covers a pasted copy, even one inserted
-   above its original. An added line outside every unit is edited on its
-   own. Other files are edited exactly on their added lines.
+   A unit is edited whole when the file at the task base cannot vouch for
+   it. A base unit vouches for the units with its context and source text,
+   and only when they do not outnumber the base copies of that text. A unit
+   that holds a line the change added is counted against every unit, so a
+   pasted copy is edited, even one inserted above its original; a unit that
+   holds none is counted against the others that hold none, so the original
+   stays unedited. An added line whose change lies outside a unit leaves
+   the unit's text unchanged, and the unit unedited: closing delimiters
+   moved onto or off an entry's line when the last entry below it is
+   removed or a new one is appended, or an edited sibling on the same line.
+   Such a line is edited on its own only when it holds more than
+   whitespace, commas and closing delimiters outside its units, such as an
+   added trailing comment. Matching text covers the changes that add no
+   line in the unit: a removed `^:private` or `#_` prefix, an unwrapped
+   `(comment ...)`, a deleted body line. An added line outside every unit
+   is edited on its own. Other files are edited exactly on their added
+   lines.
 
    Forms are located with edamame, which reads past aliases, reader
    conditionals and tagged literals it cannot resolve, so one unknown
@@ -60,6 +68,13 @@
   "Extension of EDN data files, whose map entries and vector elements are
    independent units."
   "edn")
+
+(def ^{:stratum 0} ^:private structural-residue
+  "What a line may hold outside the units on it without being an edit of
+   its own: whitespace, commas and closing delimiters, which a removed or
+   appended last entry moves onto the line above. Whitespace is what the
+   reader skips, `Character/isWhitespace`, not only ASCII."
+  #"[\p{javaWhitespace},)\]}]*")
 
 (defn- ^{:stratum 0} file-extension
   "PATH's extension without its dot, nil when it has none."
@@ -138,6 +153,20 @@
   [forms line]
   (boolean (some (fn [{:keys [start end]}] (<= start line end)) forms)))
 
+(defn- ^{:stratum 0} covered-columns
+  "The 0-based columns of TEXT, line LINE, that FORM covers, none when it
+   does not hold the line, given its :start and :end lines and its 1-based
+   :start-col and :end-col (the end column exclusive)."
+  [line text {:keys [start end start-col end-col]}]
+  (when (<= start line end)
+    (range (if (= line start) (min (dec start-col) (count text)) 0)
+           (if (= line end) (min (dec end-col) (count text)) (count text)))))
+
+(defn- ^{:stratum 0} uncovered-text
+  "TEXT's characters at none of the COVERED columns, a set."
+  [text covered]
+  (apply str (keep-indexed (fn [i c] (when-not (covered i) c)) text)))
+
 (defn- ^{:stratum 0} holds-added?
   "True when FORM holds one of the ADDED lines."
   [added {:keys [start end]}]
@@ -165,6 +194,19 @@
         unplaced (outnumbered (juxt (comp rest :context) :text) forms base-forms)]
     (filterv (some-fn placed unplaced) forms)))
 
+(defn- ^{:stratum 1} foreign-text?
+  "True when LINE of LINE-TEXTS holds more than structural residue outside
+   the FORMS on it: an addition beside a unit, such as a trailing comment,
+   that leaves the unit's own text unchanged."
+  [line-texts forms line]
+  (let [text (get line-texts (dec line) "")]
+    (->> forms
+         (mapcat (partial covered-columns line text))
+         set
+         (uncovered-text text)
+         (re-matches structural-residue)
+         not)))
+
 (defn ^{:stratum 1} form-file?
   "True when PATH's content is read as top-level forms."
   [path]
@@ -177,8 +219,10 @@
   (= data-extension (file-extension path)))
 
 (defn ^{:stratum 1} form-spans
-  "{:start :end :text :context} for each unit of CONTENT, in order of its
-   first line: its first and last line, its source text, and its context:
+  "{:start :end :start-col :end-col :text :context} for each unit of
+   CONTENT, in order of its first line: its first and last line, the column
+   it starts at on its first line and the one it ends before on its last
+   (both 1-based), its source text, and its context:
    its top-level form's position (in EDN data, nil elsewhere) followed by
    the source texts of the heads enclosing it. A unit is a top-level form,
    or in EDN data (DATA? true) a map's head or entry or a vector's head or
@@ -199,8 +243,9 @@
           text      (partial span-text lines)
           positions (if data? (range) (repeat nil))
           span      (fn [[position heads from to]]
-                      {:start (:row from) :end (:end-row to) :text (text [from to])
-                       :context (into [position] (map text heads))})]
+                      {:start (:row from) :end (:end-row to)
+                       :start-col (:col from) :end-col (:end-col to)
+                       :text (text [from to]) :context (into [position] (map text heads))})]
       (edamame/parse-string-all content (assoc opts :readers tagged-reader))
       (->> (edamame/parse-string-all content (assoc opts
                                                     :readers     (constantly :obj)
@@ -223,9 +268,10 @@
   "The set of CONTENT's line numbers a change edits, given BASE (PATH's
    content at the task base, nil when the file is new) and the set of
    lines the change ADDED. In a form file, the lines of every edited unit
-   (see the namespace docstring) plus the added lines outside every unit;
-   an anomaly when CONTENT or BASE cannot be read. In any other file, the
-   added lines."
+   (see the namespace docstring), the added lines outside every unit and
+   the added lines that hold more than structural residue beside their
+   units; an anomaly when CONTENT or BASE cannot be read. In any other
+   file, the added lines."
   [path content base added]
   (if-not (form-file? path)
     (set added)
@@ -235,7 +281,12 @@
       (cond
         (anomaly/anomaly? forms)      forms
         (anomaly/anomaly? base-forms) base-forms
-        :else (let [{touched true untouched false} (group-by #(holds-added? added %) forms)]
-                (into (set (remove #(within-form? forms %) added))
-                      (mapcat span-lines)
-                      (concat touched (unmatched-forms untouched base-forms))))))))
+        :else (let [{touched true untouched false} (group-by #(holds-added? added %) forms)
+                    {inside true outside false}    (group-by #(within-form? forms %) added)
+                    unvouched                      (set (unmatched-forms forms base-forms))
+                    edited-units                   (concat (filter unvouched touched)
+                                                           (unmatched-forms untouched base-forms))
+                    line-texts                     (vec (str/split-lines content))]
+                (-> (set outside)
+                    (into (filter (partial foreign-text? line-texts forms)) inside)
+                    (into (mapcat span-lines) edited-units)))))))

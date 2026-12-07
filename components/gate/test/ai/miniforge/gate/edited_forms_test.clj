@@ -91,6 +91,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} form-spans-carries-each-unit's-columns-test
+  (is (= [[1 10] [11 20]]
+         (map (juxt :start-col :end-col) (edited-forms/form-spans "(def x 1) (def y 2)\n" false))))
+  (is (= [3 9] ((juxt :start-col :end-col) (last (edited-forms/form-spans catalog true))))
+      "a catalog's last entry ends before its map's closing delimiters"))
+
 (deftest ^{:stratum 1} form-spans-reads-past-unresolvable-syntax-test
   (is (= [[1 1] [3 5] [7 7] [8 8]] (map (juxt :start :end) (edited-forms/form-spans source false)))))
 
@@ -125,6 +131,10 @@
 (deftest ^{:stratum 1} a-copy-inserted-above-its-original-is-the-edited-one-test
   (is (= #{2} (edited-forms/edited-lines path "(ns demo.core)\n(def b 2)\n(def a 1)\n(def b 2)\n"
                                          "(ns demo.core)\n(def a 1)\n(def b 2)\n" #{2}))))
+
+(deftest ^{:stratum 1} a-form-moved-with-its-text-unchanged-is-unedited-test
+  (is (= #{} (edited-forms/edited-lines path "(ns demo.core)\n(def b 2)\n(def a 1)\n"
+                                        "(ns demo.core)\n(def a 1)\n(def b 2)\n" #{3}))))
 
 (deftest ^{:stratum 1} copies-the-base-cannot-tell-apart-are-all-edited-test
   (is (= #{2 3} (edited-forms/edited-lines path "(ns demo.core)\n(def a (f))\n(def a (f))\n"
@@ -201,9 +211,28 @@
       "a deleted tag-only line")
   (is (= #{1 2 3} (edited-forms/edited-lines data-path "{[:k\n  ]\n {:a \"x\"}}\n"
                                              "{[:k\n  :j\n  ]\n {:a \"x\"}}\n" #{}))
-      "a deleted line of a multi-line parent key")
-  (is (= #{1 2} (edited-forms/edited-lines data-path (str/replace catalog "\"x\"" "\"q\"") catalog #{2}))
-      "an entry on its map head's last line edits the head with it"))
+      "a deleted line of a multi-line parent key"))
+
+(deftest ^{:stratum 1} an-edit-beside-an-unchanged-unit-leaves-it-unedited-test
+  (is (= #{2} (edited-forms/edited-lines data-path (str/replace catalog "\"x\"" "\"q\"") catalog #{2}))
+      "an entry on its map head's last line leaves the head unedited")
+  (is (= #{} (edited-forms/edited-lines data-path (str/replace catalog "\n  :c \"z\"" "") catalog #{3}))
+      "a removed last entry moves its map's closing delimiters onto the entry above")
+  (let [spaced (str/replace catalog "\"y\"" "\"y\" ")]
+    (is (= #{} (edited-forms/edited-lines data-path (str/replace spaced "\n  :c \"z\"" "") spaced #{3}))
+        "the reader's non-ASCII whitespace beside the entry above is residue too"))
+  (is (= #{5} (edited-forms/edited-lines data-path (str/replace catalog "\"z\"}}" "\"z\"\n  :d \"w\"}}")
+                                         catalog #{4 5}))
+      "an appended entry moves them off the entry above")
+  (is (= #{3} (edited-forms/edited-lines data-path "[1\n 2\n 3]\n" "[1\n 2]\n" #{2 3}))
+      "an appended vector element"))
+
+(deftest ^{:stratum 1} text-added-beside-an-unchanged-unit-is-edited-on-its-line-test
+  (is (= #{3} (edited-forms/edited-lines data-path (str/replace catalog "\"y\"" "\"y\" ;; note") catalog #{3}))
+      "a trailing comment beside a catalog entry")
+  (is (= #{2} (edited-forms/edited-lines path "(ns demo.core)\n(def a 1) ;; note\n(def b 2)\n"
+                                         "(ns demo.core)\n(def a 1)\n(def b 2)\n" #{2}))
+      "a trailing comment beside a top-level form"))
 
 (deftest ^{:stratum 1} an-entry-moved-to-another-top-level-map-is-edited-test
   (is (= #{3} (edited-forms/edited-lines data-path "{\n :a 1\n :b 2}\n" "{\n :a 1\n}\n{\n :b 2}\n" #{}))
