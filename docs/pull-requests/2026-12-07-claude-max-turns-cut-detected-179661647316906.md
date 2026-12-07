@@ -80,9 +80,10 @@ The phase reads the marker from the agent's result data, as it reads the
 ### Behaviour change
 
 A cut implement turn is now a failed agent result, and the implement phase
-retries it. Gates run on error results too, and a cut turn has no `:output`,
-so its gates deny it; `leave-implement` checks for a cut before the denial,
-as it does for a stall, so the denial does not end the phase. The runner
+retries it. Gates run on error results too, and a gate can deny a cut turn:
+`:stale-references` reads the worktree, where the cut turn's partial work
+still is. `leave-implement` checks for a cut before the denial, as it does
+for a stall, so the denial does not end the phase. The runner
 bounds the retries at `max-consecutive-phase-retries` (3) consecutive runs of
 the phase. The phase's own `:iterations` count starts again at 1 on every
 attempt (`begin-phase-attempt` drops the `:phase` map), as it does on main

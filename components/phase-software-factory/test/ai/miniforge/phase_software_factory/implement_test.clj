@@ -1292,9 +1292,10 @@
         (is (= :implement/backend-timeout (get-in final-ctx [:phase :verdict])))))))
 
 (deftest ^{:stratum 2} leave-implement-retries-a-cut-turn-its-gates-denied-test
-  ;; Gates run on error results too (fail-closed), and a cut turn has no
-  ;; :output, so its gates deny it. The denial must not end the phase: the
-  ;; cut turn was never curated, and the turn is retried.
+  ;; Gates run on error results too, and a gate can deny a cut turn:
+  ;; :stale-references reads the worktree, where the partial work still is.
+  ;; The denial must not end the phase: the cut turn was never curated, and
+  ;; the turn is retried.
   (doseq [[cut-by data] [[:max-turns {:num-turns 50}]
                          [:max-total {:type "adaptive_timeout"
                                       :timeout {:type :hard-limit
