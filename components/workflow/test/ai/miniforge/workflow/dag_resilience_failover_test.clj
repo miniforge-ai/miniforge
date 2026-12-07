@@ -30,6 +30,7 @@
    [ai.miniforge.self-healing.interface :as self-healing]
    [ai.miniforge.workflow.execution-lifecycle :as lifecycle]
    [ai.miniforge.workflow.messages :as messages]
+   [ai.miniforge.workflow.rate-limit-judgment-fixtures :as judgment]
    [ai.miniforge.workflow.runner-defaults :as runner-defaults])
   (:import [java.time Instant]))
 
@@ -55,14 +56,6 @@
   [execution-errors phase-results]
   {:execution/errors execution-errors
    :execution/phase-results phase-results})
-
-(defn ^{:stratum 0} judged-phase
-  "A phase whose error carries its own rate-limit judgment, as implement
-   (`implement-result/build-phase-error`) and verify (`attach-verify-error`)
-   set `:rate-limited?` on the phase error."
-  [message rate-limited?]
-  {:error {:message message
-           :rate-limited? rate-limited?}})
 
 (def ^{:stratum 0} redirects-spent
   "The run's error when its redirects ran out, as `record-redirects-spent`
@@ -213,22 +206,25 @@
       (is (= "Exceeded 5 redirects"
              (dag-orch/extract-sub-workflow-error result)))))
 
-  (testing "given a phase error its phase judged not a rate limit → the run's error"
-    ;; Verify's summary of failing tests, written out: its catalog is another brick's.
-    (let [summary "Tests failed: 1 failure(s), 0 error(s) Failing: rate-limit-retry-test"
-          result (sub-workflow-result [{:message redirects-spent}]
-                                      {:verify (judged-phase summary false)})
+  (testing "given verify's error verify judged not a rate limit → the run's error"
+    (let [result (sub-workflow-result [{:message redirects-spent}]
+                                      {:verify (judgment/judged-phase judgment/failing-tests-summary false)})
           message (dag-orch/extract-sub-workflow-error result)]
       (is (= redirects-spent message))
       (is (not (resilience/rate-limit-error?
                 (dag/err :task-execution-failed message {:task-id :test}))))))
 
   (testing "given a phase error its phase judged a rate limit → that error"
-    ;; The Claude CLI's own text, written out: it comes from outside miniforge.
-    (let [limit "You've hit your limit · resets 2pm"
-          result (sub-workflow-result [{:message redirects-spent}]
-                                      {:implement (judged-phase limit true)})]
-      (is (= limit (dag-orch/extract-sub-workflow-error result)))))
+    (let [result (sub-workflow-result [{:message redirects-spent}]
+                                      {:implement (judgment/judged-phase judgment/limit-reply true)})]
+      (is (= judgment/limit-reply (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "given implement's error implement judged not a rate limit → that error, which the DAG reads as one"
+    (let [result (sub-workflow-result [{:message redirects-spent}]
+                                      {:implement (judgment/judged-phase judgment/missed-limit-wording false)})
+          message (dag-orch/extract-sub-workflow-error result)]
+      (is (= judgment/missed-limit-wording message))
+      (is (resilience/rate-limit-error? (dag/err :task-execution-failed message {:task-id :test})))))
 
   (testing "given a failed phase whose error is only in its result → the result's message"
     ;; Release's executor failure: a failure response with the executor's

@@ -40,9 +40,9 @@
    Digs into phase results to find rate limit messages and other details
    that may not appear in the top-level execution errors.
    Prioritizes rate-limit messages so the DAG orchestrator can detect them,
-   except a phase error its phase judged not a rate limit: read as one, a
-   failing test would send the task to rate-limit recovery instead of
-   failing it.
+   except a verify error verify judged not a rate limit
+   (`runner-failure-source/rate-limit-candidates`): read as one, a failing test
+   would send the task to rate-limit recovery instead of failing it.
 
    When neither the run nor any phase records an error message, a failed
    phase's result error message is used
@@ -61,7 +61,7 @@
         phase-errors (->> phase-results
                           (keep #(get-in % [:error :message]))
                           (filter not-empty))
-        rate-limit-candidates (failure-source/rate-limit-candidates phase-results)
+        rate-limit-candidates (failure-source/rate-limit-candidates (:execution/phase-results result))
         rate-limit-msg (first (filter #(re-find #"(?i)rate.?limit|429|hit your limit|quota.?exceeded"
                                                 (str %))
                                       (cons execution-error rate-limit-candidates)))]

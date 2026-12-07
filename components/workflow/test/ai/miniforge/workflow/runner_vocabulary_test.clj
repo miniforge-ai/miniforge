@@ -6,6 +6,7 @@
             [ai.miniforge.dag-executor.interface :as dag-exec]
             [ai.miniforge.workflow.execution :as execution]
             [ai.miniforge.workflow.monitoring :as monitoring]
+            [ai.miniforge.workflow.rate-limit-judgment-fixtures :as judgment]
             [ai.miniforge.workflow.runner-callbacks :as callbacks]
             [ai.miniforge.workflow.runner-defaults :as defaults]
             [ai.miniforge.workflow.runner-events :as events]
@@ -15,7 +16,7 @@
             [ai.miniforge.workflow.runner-outcome :as outcome]
             [ai.miniforge.workflow.runner-phase-step :as phase-step]
             [ai.miniforge.workflow.runner-preparation :as preparation]
-            [clojure.test :refer [deftest is]]))
+            [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -32,6 +33,9 @@
    :execution/errors []
    :execution/response-chain {}
    :execution/started-at (System/currentTimeMillis)})
+
+(defn- ^{:stratum 0} judged-results [phase message rate-limited?]
+  {phase (judgment/judged-phase message rate-limited?)})
 
 (deftest ^{:stratum 0} runtime-class-checks-the-executor-contract
   (doseq [[executor expected]
@@ -101,5 +105,26 @@
           (is (= order (mapv first @calls)))
           (when (= :failed status)
             (is (= :rate-limited (-> result :execution/errors last :type)))))))))
+
+(deftest ^{:stratum 1} test-phase-policy-reads-the-error-of-the-phase-that-ran
+  (doseq [[label ran moved-to results status]
+          [["given implement passed, with verify's last summary in its entry → running"
+            :implement :verify (judged-results :verify judgment/failing-tests-summary false) :running]
+           ["given verify's summary of failing tests, sent back to implement → running"
+            :verify :implement (judged-results :verify judgment/failing-tests-summary false) :running]
+           ["given verify's own rate limit → failed"
+            :verify :verify (judged-results :verify judgment/limit-reply true) :failed]
+           ["given verify's error its matcher missed, sent back to implement → failed"
+            :verify :implement (judged-results :verify judgment/missed-limit-wording nil) :failed]
+           ["given implement's error implement judged not a rate limit → failed"
+            :implement :implement (judged-results :implement judgment/missed-limit-wording false) :failed]]]
+    (let [context (assoc (stuck-context) :execution/current-phase ran :execution/phase-results results)
+          stepped (assoc context :execution/current-phase moved-to)]
+      (with-redefs [execution/execute-phase-step (constantly stepped)
+                    monitoring/clear-transient-state identity
+                    environment/persist-workspace-at-phase-boundary! (constantly nil)
+                    events/check-backend-health-at-boundary! (constantly nil)]
+        (testing label
+          (is (= status (:execution/status (phase-step/execute-phase [] context {} nil)))))))))
 
 (comment ::runner-vocabulary-contracts)
