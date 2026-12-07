@@ -38,8 +38,8 @@
       (ctx/transition-to-failed)
       (update :execution/errors conj (outcome/make-execution-error :rate-limited error-msg))))
 
-(defn- ^{:stratum 0} ran-phase-rate-limit-message [ran phase-context]
-  (when-not (outcome/terminal-state? phase-context)
+(defn- ^{:stratum 0} ran-phase-rate-limit-message [ran phase-context control-state]
+  (when-not (or (outcome/terminal-state? phase-context) (stop-signal/stopped? control-state))
     (failure-source/rate-limit-message ran (get-in phase-context [:execution/phase-results ran]))))
 
 (defn- ^{:stratum 0} apply-health-switch
@@ -93,7 +93,8 @@
    The rate-limit check reads the error of the phase that ran
    (`runner-failure-source/rate-limit-message`), not of the phase the step
    moved to, whose entry is still its last attempt's. A step that ended the
-   run keeps its outcome: the check is skipped."
+   run keeps its outcome, and a run stopped by now is left for the caller
+   to cancel: the check is skipped."
   [pipeline context callbacks control-state]
   (let [stepped (-> (exec/execute-phase-step pipeline context callbacks
                                            ctx/merge-metrics
@@ -103,7 +104,7 @@
         phase-context (->> (env/persist-workspace-at-phase-boundary! context stepped)
                            (env/track-unpersisted context stepped))
         ran (:execution/current-phase context)
-        error-message (ran-phase-rate-limit-message ran phase-context)]
+        error-message (ran-phase-rate-limit-message ran phase-context control-state)]
     (if (rate-limited? error-message)
       (apply-rate-limit-failure phase-context error-message)
       (do (apply-backoff-if-retrying! phase-context control-state)

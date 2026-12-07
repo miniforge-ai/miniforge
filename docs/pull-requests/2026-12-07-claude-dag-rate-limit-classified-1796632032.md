@@ -16,7 +16,7 @@ rate-limit recovery.
 The runner's per-phase rate-limit check had the same misreading, on any run:
 after implement passed, it read verify's last summary and failed the run as
 rate-limited. It now reads the error of the phase that ran, and only when
-the step left the run running.
+the step left the run running and the run has not been stopped.
 
 ## Motivation
 
@@ -77,7 +77,11 @@ Application (workflow component: DAG task result translation).
   no phase, so a failure, a refused phase callback or a cancel kept its
   outcome. Reading the phase that ran would otherwise turn a cancel into a
   rate-limit failure, or add a rate-limit error to a refusal from an earlier
-  attempt's entry.
+  attempt's entry. The check is also skipped once the run's control state is
+  stopped (`stop-signal/stopped?`): a cancel made while the boundary persist
+  runs is left for the iteration to record (`apply-dashboard-stop`), which
+  ends the run cancelled. A rate-limit failure applied first left the run
+  failed, and `transition-to-cancelled` keeps a failed run's outcome.
 - `components/workflow/test/ai/miniforge/workflow/rate_limit_judgment_fixtures.clj`
   (new): the `judged-phase` and `timed-out-phase` factories, the four
   messages the two test files use, and what verify's matcher finds in two
@@ -108,6 +112,11 @@ Application (workflow component: DAG task result translation).
   cancelled, and a step a phase callback refused leaves it failed on the
   refusal alone. The stepped context has no current phase, as the machine
   projects for terminal states.
+- `components/workflow/test/ai/miniforge/workflow/runner_iteration_control_test.clj`:
+  `stop-during-the-boundary-persist-cancels-the-run-test` runs one
+  iteration whose step leaves a 429 error on the phase that ran, with the
+  stop set from the stubbed boundary persist. The run ends cancelled, with
+  no rate-limit error.
 
 ## Behaviour change
 
@@ -126,6 +135,11 @@ once that is spent. Before, a timeout message whose deadline or test command
 held 429 or rate-limit text failed the run as rate-limited at the first
 timeout, instead of retrying; and, in a DAG task, it was preferred over the
 run's error and sent the task to rate-limit recovery.
+
+A run cancelled while the boundary persist runs now ends cancelled when the
+phase that ran reported a rate limit. Before, the rate-limit check failed the
+run first, and the iteration could not record the stop over the failure: the
+run ended failed as rate-limited, with the stop as an extra error.
 
 ## Strata affected
 
@@ -153,17 +167,19 @@ that needs `rate-limit-error?` to honour the phase's judgment, and
 
 ## Testing Plan
 
-- On the merge base's sources, 6 assertions fail; all pass with the fix:
+- On the merge base's sources, 8 assertions fail; all pass with the fix:
   - the DAG's verify-summary case: the summary is returned, and
     `rate-limit-error?` reads it as a rate limit (2 failures);
   - the DAG's verify-timeout case: the timeout message is returned;
   - the runner's "implement passed" case: the run fails as rate-limited;
   - the runner's "matcher missed" case: the run keeps running;
-  - the runner's retried verify-timeout case: the run fails as rate-limited.
+  - the runner's retried verify-timeout case: the run fails as rate-limited;
+  - the iteration's stop-during-persist case: the run ends failed as
+    rate-limited (2 failures).
 
   The terminal-step test passes there: main's check never ran after a
   step that ended the run, and the test pins that.
-- Mutations, each run against both test namespaces:
+- Mutations, each run against the three test namespaces:
   - the runner reading the phase the step moved to fails the runner's
     "matcher missed" case;
   - the runner reading the phase results from before the step fails the
@@ -177,11 +193,13 @@ that needs `rate-limit-error?` to honour the phase's judgment, and
   - checking a step that ended the run fails both terminal-step cases
     (3 assertions);
   - reading verify's timeout error fails the runner's and the DAG's
-    verify-timeout cases.
+    verify-timeout cases;
+  - not checking the stop fails the iteration's stop-during-persist case
+    (2 assertions).
 - The workflow component's `runner-*`, `dag-*`, `execution-*`, `failure-*`,
   `phase-*`, `workflow-failure-*` and `run7-*` test namespaces pass:
-  59 namespaces, 402 tests, 1321 assertions.
-- clj-kondo clean; stratum-lint clean, and `--fix` leaves all six changed
+  59 namespaces, 403 tests, 1325 assertions.
+- clj-kondo clean; stratum-lint clean, and `--fix` leaves all seven changed
   Clojure files unchanged.
 
 ## Deployment Plan
@@ -199,7 +217,7 @@ limit after each phase.
 ## Checklist
 
 - [x] Regression test fails on main and passes with the fix
-- [x] Mutation checks on phase selection, the terminal-step guard and each
-  judgment rule
+- [x] Mutation checks on phase selection, the terminal-step and stop guards
+  and each judgment rule
 - [x] clj-kondo and stratum-lint clean
 - [x] Known remainder documented
