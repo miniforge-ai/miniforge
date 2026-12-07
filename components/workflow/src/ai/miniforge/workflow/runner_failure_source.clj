@@ -27,6 +27,16 @@
        (filter not-empty)
        first))
 
+(defn ^{:stratum 0} rate-limit-candidates
+  "The non-empty phase error messages in PHASE-RESULTS that may be read as a
+   rate limit: all but those whose phase judged its error not one
+   (`:rate-limited?` false), such as verify's summary of failing tests."
+  [phase-results]
+  (->> phase-results
+       (remove #(false? (get-in % [:error :rate-limited?])))
+       (keep #(get-in % [:error :message]))
+       (filter not-empty)))
+
 (defn- ^{:stratum 0} matching-summary? [summary diagnostic]
   (and (map? summary) (map? diagnostic) (string? (:message summary))
        (= (:message summary) (:message diagnostic))))
