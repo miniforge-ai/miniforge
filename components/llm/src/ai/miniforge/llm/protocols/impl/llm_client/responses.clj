@@ -141,6 +141,10 @@
       (anomaly/sub-anomaly a-type category message data))))
 
 (defn ^{:stratum 1} max-turns-cut?
+  "True when the CLI ended the response's run at its --max-turns budget,
+   whatever the call's exit code. A run the client itself cut (an adaptive
+   timeout, carried as the error's `:timeout` envelope) is not a max-turns
+   cut, whatever stop reason it last recorded."
   [response]
   (and (= max-turns-stop-reason (:stop-reason response))
        (nil? (get-in response [:error :timeout]))))
