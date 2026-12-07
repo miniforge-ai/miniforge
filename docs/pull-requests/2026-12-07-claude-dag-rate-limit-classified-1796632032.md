@@ -15,7 +15,8 @@ rate-limit recovery.
 
 The runner's per-phase rate-limit check had the same misreading, on any run:
 after implement passed, it read verify's last summary and failed the run as
-rate-limited. It now reads the error of the phase that ran.
+rate-limited. It now reads the error of the phase that ran, and only when
+the step left the run running.
 
 ## Motivation
 
@@ -54,10 +55,12 @@ Application (workflow component: DAG task result translation).
 ## Changes in Detail
 
 - `components/workflow/src/ai/miniforge/workflow/runner_failure_source.clj`:
-  new `rate-limit-message` (Layer 0). Given a phase name and its phase map,
+  new `rate-limit-message` (Layer 1). Given a phase name and its phase map,
   it returns the phase's non-empty error message, or nil for verify's error
-  when verify judged it not a rate limit (`:rate-limited? false`). New
-  `rate-limit-candidates` (Layer 1) applies it to each entry of
+  when verify judged it not a rate limit (`:rate-limited? false`) or judged
+  it a timeout (`:timeout? true`), which verify's verdict puts first
+  (`verify-judged-otherwise?`, private, Layer 0). New
+  `rate-limit-candidates` (Layer 2) applies it to each entry of
   `:execution/phase-results`.
 - `components/workflow/src/ai/miniforge/workflow/dag_task_execution.clj`:
   `extract-sub-workflow-error` searches the run's error and
@@ -67,18 +70,29 @@ Application (workflow component: DAG task result translation).
 - `components/workflow/src/ai/miniforge/workflow/runner_phase_step.clj`:
   `execute-phase` reads `rate-limit-message` for the phase that ran (the
   current phase of the context the step started from), not for the phase the
-  step moved to.
+  step moved to. The check is skipped when the step ended the run
+  (`runner-outcome/terminal-state?`, the loop's own stop test), in the new
+  private `ran-phase-rate-limit-message` (Layer 0). On main the
+  phase the step moved to was nil there, since terminal machine states have
+  no phase, so a failure, a refused phase callback or a cancel kept its
+  outcome. Reading the phase that ran would otherwise turn a cancel into a
+  rate-limit failure, or add a rate-limit error to a refusal from an earlier
+  attempt's entry.
 - `components/workflow/test/ai/miniforge/workflow/rate_limit_judgment_fixtures.clj`
-  (new): the `judged-phase` factory and the three messages both test files
-  use. Verify's summary is written out from its catalog, which is another
+  (new): the `judged-phase` and `timed-out-phase` factories, the four
+  messages the two test files use, and what verify's matcher finds in two
+  of them: verify sets that match as `:rate-limited?`, so verify's
+  rate-limit fixtures carry it rather than `true`. Verify's summary and
+  timeout message are written out from its catalog, which is another
   brick's; the limit wordings come from outside miniforge.
 - `components/workflow/test/ai/miniforge/workflow/dag_resilience_failover_test.clj`:
-  three cases in `test-extract-sub-workflow-error-from-phase-results`, with
+  four cases in `test-extract-sub-workflow-error-from-phase-results`, with
   the run's redirect error built from its message key. A verify error judged not a rate limit, naming
   `rate-limit-retry-test`, gives the run's error, and the DAG result built
   from it is not a rate-limit error. An implement error judged a rate limit
   is still preferred over the run's error, and so is "You hit your limit"
-  that implement judged not one; the DAG reads it as a rate limit.
+  that implement judged not one; the DAG reads it as a rate limit. A verify
+  timeout whose deadline holds 429 gives the run's error.
 - `components/workflow/test/ai/miniforge/workflow/runner_vocabulary_test.clj`:
   `test-phase-policy-reads-the-error-of-the-phase-that-ran`, five cases over
   `execute-phase` with a stubbed step. Implement passes with verify's summary
@@ -86,6 +100,11 @@ Application (workflow component: DAG task result translation).
   both leave the run running. Verify's own rate limit, verify's "You hit your
   limit" that its matcher missed, and implement's "You hit your limit" that
   implement judged not one each fail the run as rate-limited.
+  `test-phase-policy-keeps-the-outcome-of-a-step-that-ended-the-run`: with
+  implement's rate limit in its entry, a step that cancelled the run leaves
+  it cancelled, and a step a phase callback refused leaves it failed on the
+  refusal alone. The stepped context has no current phase, as the machine
+  projects for terminal states.
 
 ## Behaviour change
 
@@ -98,45 +117,60 @@ rate-limited one implement round later. Verify's counted failures and errors,
 its test output, and gate-only failures all set the judgment false, so this
 covers only an error outside any test, such as a provider's reply.
 
+A verify error that verify judged a timeout is no longer preferred as the
+DAG task's rate-limit message. Before, a timeout message whose deadline or
+test command held 429 or rate-limit text was preferred over the run's error,
+and the DAG sent the task to rate-limit recovery.
+
 ## Strata affected
 
-- `ai.miniforge.workflow.runner-failure-source`: one Layer 0 and one Layer 1
-  function; still 3 layers.
+- `ai.miniforge.workflow.runner-failure-source`: one function each in
+  Layers 0, 1 and 2; still 3 layers.
 - `ai.miniforge.workflow.dag-task-execution`: the new selection lives in
   `runner-failure-source`, so this file gains no same-file definition and
   stays at 3 layers.
-- `ai.miniforge.workflow.runner-phase-step`: no new definition; still
+- `ai.miniforge.workflow.runner-phase-step`: one Layer 0 function; still
   3 layers.
+- `ai.miniforge.workflow.rate-limit-judgment-fixtures` (test, new): 2 layers;
+  the reply and the timeout phase build on Layer 0 values.
 
 ## Known remainder
 
 When the run records no error of its own, the fallback is the first phase
 error, and the DAG still classifies that message by its text. A verify that
-ends on a terminal verdict, such as a timeout whose message is the test
-output, can still be read as a rate limit if its output mentions one. Closing
+ends on a terminal verdict, such as a timeout, and is the only phase error
+is that fallback: its message can still be read as a rate limit, for a
+timeout when its deadline or test command holds 429 or rate-limit text. Closing
 that needs `rate-limit-error?` to honour the phase's judgment, and
 `dag_resilience.clj` is over the stratum budget on main: 4 layer headings,
 6 layers after `--fix`. That change needs the namespace split first.
 
 ## Testing Plan
 
-- On main, 4 assertions fail; all pass with the fix:
+- On the merge base's sources, 5 assertions fail; all pass with the fix:
   - the DAG's verify-summary case: the summary is returned, and
     `rate-limit-error?` reads it as a rate limit (2 failures);
+  - the DAG's verify-timeout case: the timeout message is returned;
   - the runner's "implement passed" case: the run fails as rate-limited;
   - the runner's "matcher missed" case: the run keeps running.
+
+  The terminal-step test passes there: main's check never ran after a
+  step that ended the run, and the test pins that.
 - Mutations, each run against both test namespaces:
   - the runner reading the phase the step moved to fails the runner's
     "matcher missed" case;
   - not honouring verify's judgment fails a runner case and both DAG
     assertions for the verify summary;
-  - honouring every phase's `false` fails the runner's and the DAG's
+  - honouring every phase's judgment fails the runner's and the DAG's
     implement "You hit your limit" cases;
   - never reading verify's error fails both runner cases where verify's
-    error is a rate limit.
+    error is a rate limit;
+  - checking a step that ended the run fails both terminal-step cases
+    (3 assertions);
+  - reading verify's timeout error fails the DAG's verify-timeout case.
 - The workflow component's `runner-*`, `dag-*`, `execution-*`, `failure-*`,
   `phase-*`, `workflow-failure-*` and `run7-*` test namespaces pass:
-  59 namespaces, 401 tests, 1316 assertions.
+  59 namespaces, 402 tests, 1321 assertions.
 - clj-kondo clean; stratum-lint clean, and `--fix` leaves all six changed
   Clojure files unchanged.
 
@@ -155,6 +189,7 @@ limit after each phase.
 ## Checklist
 
 - [x] Regression test fails on main and passes with the fix
-- [x] Mutation checks on phase selection and on each judgment rule
+- [x] Mutation checks on phase selection, the terminal-step guard and each
+  judgment rule
 - [x] clj-kondo and stratum-lint clean
 - [x] Known remainder documented

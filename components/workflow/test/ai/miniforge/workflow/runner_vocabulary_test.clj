@@ -37,6 +37,19 @@
 (defn- ^{:stratum 0} judged-results [phase message rate-limited?]
   {phase (judgment/judged-phase message rate-limited?)})
 
+(defn- ^{:stratum 0} ended-step
+  "CONTEXT after a step that ended the run with STATUS and ERRORS. Terminal
+   machine states have no phase, so the current phase is nil."
+  [context status errors]
+  (assoc context :execution/status status :execution/current-phase nil :execution/errors errors))
+
+(defn- ^{:stratum 0} policy-step [context stepped]
+  (with-redefs [execution/execute-phase-step (constantly stepped)
+                monitoring/clear-transient-state identity
+                environment/persist-workspace-at-phase-boundary! (constantly nil)
+                events/check-backend-health-at-boundary! (constantly nil)]
+    (phase-step/execute-phase [] context {} nil)))
+
 (deftest ^{:stratum 0} runtime-class-checks-the-executor-contract
   (doseq [[executor expected]
           [[nil nil] [:unsupported nil]
@@ -113,18 +126,28 @@
            ["given verify's summary of failing tests, sent back to implement → running"
             :verify :implement (judged-results :verify judgment/failing-tests-summary false) :running]
            ["given verify's own rate limit → failed"
-            :verify :verify (judged-results :verify judgment/limit-reply true) :failed]
+            :verify :verify (judged-results :verify judgment/limit-reply judgment/limit-reply-match) :failed]
            ["given verify's error its matcher missed, sent back to implement → failed"
             :verify :implement (judged-results :verify judgment/missed-limit-wording nil) :failed]
            ["given implement's error implement judged not a rate limit → failed"
             :implement :implement (judged-results :implement judgment/missed-limit-wording false) :failed]]]
     (let [context (assoc (stuck-context) :execution/current-phase ran :execution/phase-results results)
           stepped (assoc context :execution/current-phase moved-to)]
-      (with-redefs [execution/execute-phase-step (constantly stepped)
-                    monitoring/clear-transient-state identity
-                    environment/persist-workspace-at-phase-boundary! (constantly nil)
-                    events/check-backend-health-at-boundary! (constantly nil)]
-        (testing label
-          (is (= status (:execution/status (phase-step/execute-phase [] context {} nil)))))))))
+      (testing label
+        (is (= status (:execution/status (policy-step context stepped))))))))
+
+(deftest ^{:stratum 1} test-phase-policy-keeps-the-outcome-of-a-step-that-ended-the-run
+  (let [context (assoc (stuck-context) :execution/phase-results
+                       (judged-results :implement judgment/limit-reply true))
+        refusal (outcome/make-execution-error :phase-callback-failed "refused")]
+    (doseq [[label stepped]
+            [["given the step cancelled the run → cancelled"
+              (ended-step context :cancelled [])]
+             ["given a phase callback refused the step → failed on the refusal alone"
+              (ended-step context :failed [refusal])]]]
+      (testing label
+        (let [result (policy-step context stepped)]
+          (is (= (:execution/status stepped) (:execution/status result)))
+          (is (= (:execution/errors stepped) (:execution/errors result))))))))
 
 (comment ::runner-vocabulary-contracts)

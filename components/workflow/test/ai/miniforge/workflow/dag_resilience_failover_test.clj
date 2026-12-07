@@ -214,6 +214,12 @@
       (is (not (resilience/rate-limit-error?
                 (dag/err :task-execution-failed message {:task-id :test}))))))
 
+  (testing "given verify's timeout error that reads as a rate limit → the run's error"
+    (let [result (sub-workflow-result [{:message redirects-spent}]
+                                      {:verify (judgment/timed-out-phase judgment/timeout-reading-as-limit
+                                                                         judgment/timeout-limit-match)})]
+      (is (= redirects-spent (dag-orch/extract-sub-workflow-error result)))))
+
   (testing "given a phase error its phase judged a rate limit → that error"
     (let [result (sub-workflow-result [{:message redirects-spent}]
                                       {:implement (judgment/judged-phase judgment/limit-reply true)})]

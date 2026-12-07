@@ -40,7 +40,7 @@
    Digs into phase results to find rate limit messages and other details
    that may not appear in the top-level execution errors.
    Prioritizes rate-limit messages so the DAG orchestrator can detect them,
-   except a verify error verify judged not a rate limit
+   except a verify error verify judged not a rate limit, or a timeout
    (`runner-failure-source/rate-limit-candidates`): read as one, a failing test
    would send the task to rate-limit recovery instead of failing it.
 
