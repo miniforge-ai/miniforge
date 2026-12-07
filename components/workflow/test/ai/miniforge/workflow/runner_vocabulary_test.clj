@@ -33,6 +33,11 @@
    :execution/response-chain {}
    :execution/started-at (System/currentTimeMillis)})
 
+(defn- ^{:stratum 0} moved-on-context [context next-phase message]
+  (-> context
+      (assoc :execution/current-phase next-phase)
+      (assoc-in [:execution/phase-results :verify :error :message] message)))
+
 (deftest ^{:stratum 0} runtime-class-checks-the-executor-contract
   (doseq [[executor expected]
           [[nil nil] [:unsupported nil]
@@ -101,5 +106,21 @@
           (is (= order (mapv first @calls)))
           (when (= :failed status)
             (is (= :rate-limited (-> result :execution/errors last :type)))))))))
+
+(deftest ^{:stratum 1} phase-policy-reads-no-rate-limit-once-the-machine-moves-on
+  ;; Implement moved on to an earlier round's verify result; verify redirected to implement.
+  (let [failing "Tests failed: 9 failure(s) Failing: check-http-status-429-returns-rate-limited"]
+    (doseq [[ran next-phase] [[:implement :verify] [:verify :implement]]]
+      (let [calls (atom [])
+            context (assoc (stuck-context) :execution/current-phase ran)
+            stepped (moved-on-context context next-phase failing)]
+        (with-redefs [execution/execute-phase-step (recording calls :phase stepped)
+                      monitoring/clear-transient-state identity
+                      environment/persist-workspace-at-phase-boundary! (recording calls :persist nil)
+                      events/check-backend-health-at-boundary! (recording calls :health nil)]
+          (let [result (phase-step/execute-phase [] context {} nil)]
+            (is (= :running (:execution/status result)))
+            (is (= [:phase :persist :health] (mapv first @calls)))
+            (is (empty? (:execution/errors result)))))))))
 
 (comment ::runner-vocabulary-contracts)

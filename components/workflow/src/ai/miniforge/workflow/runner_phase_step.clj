@@ -45,6 +45,17 @@
     (cond-> phase-ctx
       switch-result (assoc :self-healing/backend-switch switch-result))))
 
+(defn- ^{:stratum 0} rerun-phase-error-message
+  "The error message of the phase CONTEXT was on while PHASE-CONTEXT is still
+   on it, so the machine runs it again; nil once the machine has moved on. The
+   current phase's result is then an earlier round's, and the phase that ran
+   was routed by its own verdict; its message can be any text, such as a
+   verify failure naming a test for HTTP 429."
+  [context phase-context]
+  (let [phase (:execution/current-phase phase-context)]
+    (when (= phase (:execution/current-phase context))
+      (get-in phase-context [:execution/phase-results phase :error :message]))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} rate-limited?
@@ -83,7 +94,8 @@
 (defn ^{:stratum 2} execute-phase
   "Execute one phase; persist workspace before applying retry or health policy.
    A cancel (`control-state` stopped) before or during the retry backoff
-   ends the backoff at once."
+   ends the backoff at once. Only the error of a phase the machine runs again
+   is read for a rate limit (`rerun-phase-error-message`)."
   [pipeline context callbacks control-state]
   (let [stepped (-> (exec/execute-phase-step pipeline context callbacks
                                            ctx/merge-metrics
@@ -92,10 +104,7 @@
                     (monitoring/clear-transient-state))
         phase-context (->> (env/persist-workspace-at-phase-boundary! context stepped)
                            (env/track-unpersisted context stepped))
-        error-message (get-in phase-context
-                              [:execution/phase-results
-                               (:execution/current-phase phase-context)
-                               :error :message] "")]
+        error-message (rerun-phase-error-message context phase-context)]
     (if (rate-limited? error-message)
       (apply-rate-limit-failure phase-context error-message)
       (do (apply-backoff-if-retrying! phase-context control-state)
