@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.provider-test
   (:require
+   [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
@@ -90,12 +91,18 @@
     (fx/result 0 (fx/listing (get {fx/server fx/cluster-uid fx/other-server fx/other-cluster-uid} server) nil))
     (fx/created fx/uid)))
 
-(defn- ^{:stratum 0} waits-recorded
-  "`run`, recording in `waits` each wait's arguments and the deadline its call was given."
-  [waits run]
+(defn- ^{:stratum 0} calls-recorded
+  "`run`, recording in `calls` each call's arguments and operation deadline."
+  [calls run]
   (fn [settings args stdin]
-    (when (= "wait" (first args)) (swap! waits conj [args (:kubernetes/command-timeout-ms settings)]))
+    (swap! calls conj {:args args :deadline (:kubernetes/deadline-nanos settings)})
     (run settings args stdin)))
+
+(defn- ^{:stratum 0} one-deadline?
+  "True when every recorded call carries one deadline, set between `earliest` and `latest`."
+  [{:keys [calls earliest latest]}]
+  (let [deadline (:deadline (first calls))]
+    (boolean (and deadline (apply = (map :deadline calls)) (<= earliest deadline latest)))))
 
 (defn- ^{:stratum 0} marked? [result] (true? (get-in result [:anomaly/data :call/may-still-run?])))
 
@@ -286,14 +293,15 @@
     (is (= (handle/profile-hash (fx/settings) :isolation/dedicated-kernel)
            (get-in namespace-create ["metadata" "annotations" handle/profile-annotation])))))
 
-(deftest ^{:stratum 1} test-the-acquire-wait-is-bounded-by-the-ready-timeout
-  (let [waits (atom [])
-        runner (waits-recorded waits (fx/provider-runner (atom []) healthy))
-        {:kubernetes/keys [ready-timeout-seconds command-timeout-ms]} (fx/settings)]
-    (protocol/provision! (kubernetes/create-provider (fx/settings) runner) fx/target fx/request)
-    (is (= [[["wait" "--for=condition=Ready" (str "pod/" fx/pod) "-n" fx/namespace-name (str "--timeout=" ready-timeout-seconds "s")]
-             (+ (* 1000 ready-timeout-seconds) command-timeout-ms)]]
-           @waits))))
+(defn- ^{:stratum 1} recorded
+  "The kubectl calls `operation` makes through a provider on a healthy
+   cluster, with the deadlines `budget-ms` from just before and just after it."
+  [budget-ms operation]
+  (let [calls (atom [])
+        provider (kubernetes/create-provider (fx/settings) (calls-recorded calls (fx/provider-runner (atom []) healthy)))
+        earliest (kubectl/deadline-in budget-ms)]
+    (operation provider)
+    {:calls @calls :earliest earliest :latest (kubectl/deadline-in budget-ms)}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -408,6 +416,20 @@
       (is (= [applied applied failed failed failed failed] (steps (serviced-pod "False" {}))))
       (is (= [applied applied failed failed failed failed] (steps fx/unreachable))))))
 
+(deftest ^{:stratum 2} test-an-acquire-and-a-release-each-end-within-one-deadline
+  (let [{:kubernetes/keys [ready-timeout-seconds delete-timeout-seconds command-timeout-ms]} (fx/settings)
+        acquired (recorded (+ (* 1000 ready-timeout-seconds) command-timeout-ms) #(protocol/provision! % fx/target fx/request))
+        released (recorded (+ (* 1000 delete-timeout-seconds) command-timeout-ms) #(protocol/deprovision! % fx/target))
+        executed (recorded command-timeout-ms #(protocol/exec! % fx/target probe-command))]
+    (testing "given an acquire → a wait bounded by the ready timeout, and every call sharing one deadline set at its start"
+      (is (= [["wait" "--for=condition=Ready" (str "pod/" fx/pod) "-n" fx/namespace-name (str "--timeout=" ready-timeout-seconds "s")]]
+             (filter #(= "wait" (first %)) (map :args (:calls acquired)))))
+      (is (one-deadline? acquired)))
+    (testing "given a release → every call sharing one deadline on the delete timeout"
+      (is (one-deadline? released)))
+    (testing "given an exec → each call bounded on its own, with no operation deadline"
+      (is (every? (comp nil? :deadline) (:calls executed))))))
+
 (deftest ^{:stratum 2} test-observe-requires-every-declared-service
   (let [read (fx/result 0 (fx/listing fx/cluster-uid (fx/namespace-metadata fx/uid "dedicated-kernel" (handle/profile-hash serviced-settings :isolation/dedicated-kernel))))
         ready? #(:observed/ready? (protocol/observe (serviced (into [[["get" "namespace"] read] [["get" "pod"] %]] healthy)) fx/target))]
@@ -415,4 +437,6 @@
       (is (true? (ready? (serviced-pod "True" {"workload" true "db" true "cache" true})))))
     (testing "given a declared service's container not ready, or not listed → not ready, even with the pod Ready"
       (is (false? (ready? (serviced-pod "True" {"workload" true "db" true "cache" false}))))
-      (is (false? (ready? (serviced-pod "True" {"workload" true "db" true})))))))
+      (is (false? (ready? (serviced-pod "True" {"workload" true "db" true})))))
+    (testing "given every declared service ready but no workload container → not ready"
+      (is (false? (ready? (serviced-pod "True" {"db" true "cache" true})))))))

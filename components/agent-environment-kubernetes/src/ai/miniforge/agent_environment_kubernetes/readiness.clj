@@ -44,10 +44,12 @@
 
 (defn ^{:stratum 1} ready?
   "True when the pod's Ready condition holds, it is placed for `label` on
-   `runtime`, and every declared service's container is ready."
+   `runtime`, and the workload's and every declared service's container is
+   ready: a pod without the workload container is never ready."
   [settings runtime label pod]
   (boolean (and (:pod/ready? pod)
                 (placed? runtime label pod)
+                (container-ready? pod manifests/container-name)
                 (every? #(container-ready? pod (:service/name %)) (:kubernetes/services settings)))))
 
 ;------------------------------------------------------------------------------ Layer 2

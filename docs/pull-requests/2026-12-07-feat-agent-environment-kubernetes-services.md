@@ -42,13 +42,17 @@ never became healthy could not fail the acquire.
    1. `steps`: `:step/workload-ready` (the workload container ready, on the isolation level's
       RuntimeClass with its label), one `:service-ready/<name>` step per declared service, then
       `:step/pod-ready` for the pod's Ready condition.
-   2. `ready?`: the pod's Ready condition, its placement, and every declared service's container ready.
+   2. `ready?`: the pod's Ready condition, its placement, and the workload's and every declared
+      service's container ready.
 4. `cluster`: `pod-state` also returns each container's readiness by name; `await-ready!` runs
    `kubectl wait --for=condition=Ready` with the timeout; `created-outcome` moves here from the
    provider. New namespace `step` owns the step map that the provider and `readiness` build.
 5. `provision!`: once the pod is created, waits up to the ready timeout, reads the pod, and appends
-   the readiness steps. Every call of the acquire gets a deadline covering the wait. `observe`
-   requires every declared service ready.
+   the readiness steps. The whole acquire runs under one deadline, the ready timeout plus one
+   command timeout from its start, and each kubectl call gets what is left of it; a release does
+   the same on the delete timeout. The kubectl boundary refuses a call whose operation deadline
+   has passed (`operation-deadline-passed`) without starting kubectl. `observe` requires every
+   declared service ready.
 6. `profile-hash` covers the declared services, in name order, and the probe timing, when services
    are declared.
 
@@ -71,15 +75,20 @@ receipts the acquire, cleans the environment up at once, and returns `provisioni
 cannot be read fails them all.
 
 One kubectl runner serves the whole acquire, so the per-operation `--server` pin from #2631 holds
-across the wait. Its deadline is the ready timeout plus one ordinary call, so every call of the
-acquire gets that deadline, as every call of a release gets the delete timeout's. Keep the ready
-timeout well under the controller's claim TTL (15 minutes by default), or the reservation can be
-reconciled while the acquire is still waiting.
+across the wait. The acquire is bounded as a whole: by default it ends within 300 seconds (180 for
+the wait, 120 for every other call together), and a release within 240. Keep those sums under the
+controller's claim TTL (15 minutes by default), or the reservation can be reconciled while the
+operation is still running.
 
 Copilot's first review found two gaps, both fixed. An admission-injected readiness gate can hold the
 pod's Ready condition false while every container is ready; the acquire then counted every step
 applied, so `:step/pod-ready` now checks the condition too. And the probe timing shapes the pod but
 was not in the hash; it is now, when services are declared.
+
+Copilot's second review found two more, both fixed. Each kubectl call of the acquire got a fresh
+extended timeout, so the acquire as a whole could outlast the claim TTL; it now has one deadline,
+and so does a release. And `ready?` did not require the workload container, so a pod holding only
+the services could pass as ready; it now does.
 
 Limits of this change:
 
@@ -109,7 +118,8 @@ Limits of this change:
    changes with a service added or its image, probe or variable changed, and with the probe timing
    only when services are declared.
 5. `cluster_test`: container readiness by name, and none for an unread pod.
-6. Component suite: 54 tests, 277 assertions. Mutations, each caught by the tests named:
+6. Component suite: 54 tests, 281 assertions; the kubectl boundary test: 10 tests, 23 assertions.
+   Mutations, each caught by the tests named:
    1. `observe` ignoring services: `test-observe-requires-every-declared-service`;
    2. a service step always applied, or the workload step ignoring placement, or no readiness
       steps: `test-an-acquire-waits-for-every-declared-service`;
@@ -122,7 +132,10 @@ Limits of this change:
       two provider tests;
    7. duplicate names allowed: `test-declared-services-are-pinned-probed-and-distinct`;
    8. no pod step: `test-an-acquire-waits-for-every-declared-service`; the hash ignoring probe timing:
-      `test-the-profile-hash-covers-what-shapes-the-pod`.
+      `test-the-profile-hash-covers-what-shapes-the-pod`;
+   9. no operation deadline: `test-an-acquire-and-a-release-each-end-within-one-deadline`; the
+      boundary ignoring it: `test-a-call-gets-only-what-is-left-of-its-operations-deadline`;
+      `ready?` ignoring the workload: `test-observe-requires-every-declared-service`.
 7. `bb test:kind` on a local kind cluster (Kubernetes v1.37.0, kubectl v1.35.0, podman provider):
    9 tests, 71 assertions, no namespaces left. The new test acquires with a service whose probe
    passes once it starts, and sees every step applied, the environment ready, the service's `/tmp`
@@ -149,5 +162,6 @@ Issue #2507; parent tracker issue #2439; builds on #2631.
 - [x] Observe requires every declared service
 - [x] Unit tests, mutations and a kind test
 - [x] Copilot round 1: pod Ready condition at acquire; probe timing in the hash
+- [x] Copilot round 2: one deadline per acquire and release; `ready?` requires the workload
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged
