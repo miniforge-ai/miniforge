@@ -27,34 +27,11 @@
    [ai.miniforge.workflow.configurable-phase :as configurable-phase]
    [ai.miniforge.workflow.configurable-result :as results]
    [ai.miniforge.workflow.context :as context]
-   [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.definition :as definition]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as defaults]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(def ^{:stratum 0} zero-metrics
-  "Canonical zeroed metrics for configurable workflow results.
-   Aliases dag-orchestrator's zero-metrics so both layers can't
-   drift on what an empty metrics map looks like."
-  dag-orch/zero-metrics)
-
-(defn- ^{:stratum 0} phase-error
-  [error-type message & [extra]]
-  (cond-> {:type error-type
-           :message message}
-    extra (merge extra)))
-
-(defn- ^{:stratum 0} execution-error
-  [error-type message & [extra]]
-  (cond-> {:type error-type
-           :message message}
-    extra (merge extra)))
-
-(defn- ^{:stratum 0} configurable-success?
-  [phase-result]
-  (true? (:success? phase-result)))
 
 (defn- ^{:stratum 0} terminal?
   [ctx]
@@ -83,56 +60,11 @@
   [max-phases]
   (messages/t :status/max-phases {:max-phases max-phases}))
 
-(defn- ^{:stratum 0} missing-phase-handler-message
-  [handler-key]
-  (messages/t :configurable/missing-phase-handler {:handler-key handler-key}))
-
-(defn- ^{:stratum 0} phase-execution-failed-message
-  [error-message]
-  (messages/t :configurable/phase-execution-failed {:error error-message}))
-
-(defn- ^{:stratum 0} dag-execution-failed-message
-  []
-  (messages/t :configurable/dag-execution-failed))
-
 (defn- ^{:stratum 0} fail-execution
   [ctx error-map]
   (-> ctx
       (update :execution/errors conj error-map)
       (context/transition-to-failed)))
-
-(defn ^{:stratum 0} extract-plan-from-result
-  "Extract the first plan artifact from a phase result, if present."
-  [phase-result]
-  (some #(when (or (:plan/id %)
-                   (= :plan (:artifact/type %)))
-           %)
-        (:artifacts phase-result)))
-
-(defn- ^{:stratum 0} pre-completed-dag-task-ids
-  [ctx execution-context]
-  (get-in ctx
-          [:execution/opts :pre-completed-dag-tasks]
-          (get execution-context :pre-completed-dag-tasks #{})))
-
-(defn- ^{:stratum 0} notify-dag-task-start
-  [on-phase-start ctx task-id]
-  (when on-phase-start
-    (on-phase-start ctx
-                    {:phase/id :dag-task
-                     :task-id task-id})))
-
-(defn- ^{:stratum 0} notify-dag-task-complete
-  [on-phase-complete ctx task-id result]
-  (when on-phase-complete
-    (on-phase-complete ctx
-                       {:phase/id :dag-task
-                        :task-id task-id}
-                       result)))
-
-(defn- ^{:stratum 0} dag-parallelization-enabled?
-  [execution-context]
-  (not (:disable-dag-parallelization execution-context)))
 
 (defn- ^{:stratum 0} continue-after-dag
   [ctx]
