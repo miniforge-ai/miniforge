@@ -21,8 +21,8 @@
    given, the exact SL003 line stratum-lint emits, and exits 1 as
    stratum-lint does on a finding. A linter past its deadline is in the
    miniforge project's repo-lint-integration-test: it takes real time."
-  (:require [ai.miniforge.gate.interface :as gate]
-            [ai.miniforge.gate.stale-references-test :as git-fixture]
+  (:require [ai.miniforge.gate.git-fixtures :as git-fixture]
+            [ai.miniforge.gate.interface :as gate]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]])
@@ -91,7 +91,7 @@
 
 (deftest ^{:stratum 1} test-a-repo-without-a-declaration-passes-silently
   (let [dir  (git-fixture/temp-git-repo {"src/narrow.clj" "(ns narrow)\n"})
-        base (git-fixture/head-sha dir)]
+        base (git-fixture/head-of dir)]
     (write! dir {"src/wide.clj" wide-src})
     (is (= {:passed? true} (select-keys (check dir base) [:passed? :warnings])))))
 
@@ -99,28 +99,28 @@
   (testing "given linters missing their :command → denied, naming the config"
     (let [dir    (git-fixture/temp-git-repo
                   {".miniforge/config.edn" (pr-str {:repo-lint/linters [{:id :x :extensions ["clj"]}]})})
-          result (check dir (git-fixture/head-sha dir))]
+          result (check dir (git-fixture/head-of dir))]
       (is (false? (:passed? result)))
       (is (= :repo-lint-declaration (-> result :errors first :type)))
       (is (str/includes? (-> result :errors first :message) ".miniforge/config.edn"))))
   (testing "given a config that is not EDN → denied"
     (let [dir (git-fixture/temp-git-repo {".miniforge/config.edn" "{:repo-lint/linters"})]
-      (is (false? (:passed? (check dir (git-fixture/head-sha dir)))))))
+      (is (false? (:passed? (check dir (git-fixture/head-of dir)))))))
   (testing "given a second form after the config map → denied, not read as the first form alone"
     (let [dir (git-fixture/temp-git-repo {".miniforge/config.edn" (str "{}\n" (declaration-edn ["true"]))})]
-      (is (= :repo-lint-declaration (-> (check dir (git-fixture/head-sha dir)) :errors first :type))))))
+      (is (= :repo-lint-declaration (-> (check dir (git-fixture/head-of dir)) :errors first :type))))))
 
 (deftest ^{:stratum 1} test-a-linter-that-cannot-start-denies
   (testing "given a command that cannot start → denied"
     (let [dir  (git-fixture/temp-git-repo
                 {".miniforge/config.edn" (declaration-edn ["miniforge-no-such-linter"])})
-          base (git-fixture/head-sha dir)]
+          base (git-fixture/head-of dir)]
       (write! dir {"src/wide.clj" wide-src})
       (is (false? (:passed? (check dir base)))))))
 
 (deftest ^{:stratum 1} test-an-empty-config-declares-nothing
   (let [dir  (git-fixture/temp-git-repo {".miniforge/config.edn" ""})
-        base (git-fixture/head-sha dir)]
+        base (git-fixture/head-of dir)]
     (write! dir {"src/wide.clj" wide-src})
     (is (= {:passed? true} (select-keys (check dir base) [:passed? :warnings])))))
 
@@ -145,7 +145,7 @@
 
 (deftest ^{:stratum 2} test-an-over-budget-file-denies-with-the-linter-output
   (let [dir  (git-fixture/temp-git-repo declared-base)
-        base (git-fixture/head-sha dir)
+        base (git-fixture/head-of dir)
         _    (write! dir {"src/wide.clj" wide-src "README.md" "notes\n"})
         result (check dir base)
         [error & more] (:errors result)]
@@ -162,14 +162,14 @@
 
 (deftest ^{:stratum 2} test-only-changed-files-are-linted
   (let [dir  (git-fixture/temp-git-repo (assoc declared-base "src/wide.clj" wide-src))
-        base (git-fixture/head-sha dir)]
+        base (git-fixture/head-of dir)]
     (testing "given an over-budget file at the base that the change leaves alone → passes"
       (write! dir {"src/narrow.clj" "(ns narrow)\n(def x 1)\n"})
       (is (true? (:passed? (check dir base)))))))
 
 (deftest ^{:stratum 2} test-an-earlier-committed-attempt-is-still-linted
   (let [dir  (git-fixture/temp-git-repo declared-base)
-        base (git-fixture/head-sha dir)]
+        base (git-fixture/head-of dir)]
     (git-fixture/persist-attempt! dir {"src/wide.clj" wide-src})
     (testing "given the file was committed by phase-boundary persistence → still denied"
       (is (false? (:passed? (check dir base)))))))
@@ -179,7 +179,7 @@
         link (File. ^String dir "src/wide.clj")]
     (Files/createSymbolicLink (.toPath link) (.toPath (File. "narrow.clj")) (make-array FileAttribute 0))
     (git-fixture/persist-attempt! dir {})
-    (let [base (git-fixture/head-sha dir)]
+    (let [base (git-fixture/head-of dir)]
       (.delete link)
       (write! dir {"src/wide.clj" wide-src})
       (testing "given a tracked symlink the change turns into an over-budget file → denied"
@@ -187,7 +187,7 @@
 
 (deftest ^{:stratum 2} test-the-declaration-is-read-at-the-base-only
   (let [dir  (git-fixture/temp-git-repo declared-base)
-        base (git-fixture/head-sha dir)]
+        base (git-fixture/head-of dir)]
     (write! dir {"src/wide.clj"          wide-src
                  ".miniforge/config.edn" (declaration-edn ["true"])})
     (testing "given the worktree rewrites the declaration to a no-op → the base's linter still denies"
@@ -195,7 +195,7 @@
 
 (deftest ^{:stratum 2} test-a-governed-run-lints-through-the-executor
   (let [dir   (git-fixture/temp-git-repo declared-base)
-        base  (git-fixture/head-sha dir)
+        base  (git-fixture/head-of dir)
         calls (atom [])
         _     (write! dir {"src/wide.clj" wide-src})
         result (check dir base {:execution/execute-fn      (host-executor dir calls)
@@ -211,7 +211,7 @@
 
 (deftest ^{:stratum 2} test-a-file-named-like-an-option-is-linted
   (let [dir  (git-fixture/temp-git-repo declared-base)
-        base (git-fixture/head-sha dir)]
+        base (git-fixture/head-of dir)]
     (write! dir {"--wide.clj" wide-src})
     (testing "given a changed file named --wide.clj → the linter gets ./--wide.clj and denies"
       (is (str/includes? (-> (check dir base) :errors first :message)
@@ -219,7 +219,7 @@
 
 (deftest ^{:stratum 2} test-a-git-failure-never-passes-as-no-declaration
   (let [dir  (git-fixture/temp-git-repo declared-base)
-        base (git-fixture/head-sha dir)
+        base (git-fixture/head-of dir)
         _    (write! dir {"src/wide.clj" wide-src})
         via  #(check dir base {:execution/execute-fn (executor-failing dir %)})]
     (testing "given git cannot list the base → skipped with a warning"

@@ -119,11 +119,15 @@ The hook-free commit is unchanged.
   `components/gate/test`, for the integration test's fixtures.
   `development/test/test_runner_test.clj` pins that alias's roots, so it
   lists the new one.
+- `gate/test/.../git_fixtures.clj`: `persist-attempt!` moves here from
+  `stale_references_test.clj`, since the repo-lint tests use it too
+  (testing standard 400: a helper shared by test files lives in the
+  fixtures namespace).
 
 ## Testing Plan
 
-`repo_lint_test.clj` runs against real temporary git repositories, as the
-gate's `stale_references_test.clj` does; each case takes under 100 ms. The
+`repo_lint_test.clj` runs against real temporary git repositories from the
+gate's shared `git_fixtures.clj`; each case takes under 100 ms. The
 declared linter is a stand-in shell script that prints stratum-lint's exact
 SL003 line for over-budget files:
 
@@ -160,7 +164,7 @@ Returning `[]` instead of nil for unlisted changes fails the git-failure
 test. On the previous declaration reader (first form only, `ACMR`), the
 second-form and symlink tests both fail.
 
-All 29 gate test files pass: 304 tests, 0 failures. Each commit passes
+All 30 gate test files pass on the current main: 314 tests, 0 failures. Each commit passes
 `bb commit-budget`, `bb lint:clj`, and `bb lint:stratum`. Full `bb
 pre-commit` passes on the last commit.
 
@@ -212,4 +216,7 @@ Repositories without a declaration are unaffected even then.
 - [x] Tests with code
 - [x] Apache header
 - [x] Layer budget (stratum-lint clean)
-- [x] Under commit and PR budgets
+- [x] Under the commit budget. The PR budget is overridden at 649/600: most
+  of the excess is stratum-lint `--fix` moving one unchanged
+  `stale_references_test` deftest after `persist-attempt!` moved to the
+  shared fixtures (rationale in the PR description).

@@ -65,6 +65,15 @@
   [dir]
   (str/trim (:out (shell/sh "git" "-C" dir "rev-parse" "HEAD"))))
 
+(defn ^{:stratum 0} persist-attempt!
+  "Write `files` ({path content}) into `dir` and commit them, as the
+   implement phase's boundary persistence commits an attempt's work."
+  [dir files]
+  (doseq [[path content] files]
+    (spit (str dir "/" path) content))
+  (shell/sh "git" "-C" dir "add" "-A")
+  (shell/sh "git" "-C" dir "commit" "-q" "-m" "implement phase completed"))
+
 (defn ^{:stratum 0} capsule-ctx
   "A governed-run context: the host path does not exist, and the fake
    execute-fn runs a command in DIR only when given the capsule's own
