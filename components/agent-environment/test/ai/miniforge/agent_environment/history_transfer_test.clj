@@ -362,11 +362,11 @@
     (is (not (.exists (io/file target (disk/key-name first-key)))))))
 
 (deftest ^{:stratum 2} test-chains-no-journal-could-hold-are-refused-before-any-write
-  (let [[recorded filed] equal-keys]
-    (doseq [[expected chains] [[[:history/broken-chain unnameable-key 1] [(one-record-chain unnameable-key)]]
-                               [[:history/misplaced-chain filed 1] [(assoc (one-record-chain recorded) :ledger/key filed)]]
-                               [[:ledger-export/duplicate-key nil nil] (mapv one-record-chain one-moment-keys)]
-                               [[:ledger-export/duplicate-key nil nil] (mapv one-record-chain equal-keys)]]]
+  (let [[nameable unnameable] equal-keys]
+    (doseq [[expected chains] [[[:ledger/unnameable-key unnameable-key nil] [(one-record-chain unnameable-key)]]
+                               [[:history/misplaced-chain nameable 1] [(assoc (one-record-chain unnameable) :ledger/key nameable)]]
+                               [[:ledger/unnameable-key (first one-moment-keys) nil] (mapv one-record-chain one-moment-keys)]
+                               [[:ledger/unnameable-key unnameable nil] (mapv one-record-chain equal-keys)]]]
       (let [file (export-path)
             target (temp-dir)]
         (hand-made-export! file chains)
@@ -397,13 +397,3 @@
       (is (= [:anomalies.agent-environment/ledger-unavailable :history/missing-record third-key 2]
              [(reason result) (:ledger/detail data) (:ledger/key data) (:ledger/revision data)])))
     (is (not (.exists (io/file target (disk/key-name first-key)))))))
-
-(deftest ^{:stratum 2} test-an-equal-key-the-destination-names-apart-is-a-conflict
-  (let [[exported held] equal-keys
-        file (export-path)
-        target (temp-dir)]
-    (hand-made-export! file [(one-record-chain exported)])
-    (store/write-entry! (env/journal-ledger target) held nil nil)
-    (is (= [{:ledger/key exported :ledger/revision 1}]
-           (get-in (env/restore-ledger-history! target file) [:anomaly/data :ledger-history/conflicts])))
-    (is (not (.exists (io/file target (chain-files/name-of exported)))))))

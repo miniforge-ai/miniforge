@@ -177,7 +177,10 @@
    created on first write. A write returns only once its record is on
    stable storage, and controllers in any process sharing `dir` share its
    leases. Instants in entries read back as Instants. Each write replaces
-   the key's record; `journal-ledger` keeps every revision."
+   the key's record; `journal-ledger` keeps every revision. A key is a
+   vector of UUIDs, strings, keywords and integers other than BigInts that
+   reads back as written; any other is refused as invalid input, since its
+   file name could be another key's."
   [dir]
   (or (v/check v/LocalPath dir) (file-ledger/create dir)))
 
@@ -185,8 +188,8 @@
   "A durable ledger store under `dir` that keeps every revision as a
    hash-chained series of record files per key, appended and never
    replaced. Controllers sharing `dir` share its leases, as with
-   `file-ledger`; a record changed, missing or out of place makes that
-   key's ledger unavailable."
+   `file-ledger`, and refuses the same keys; a record changed, missing or
+   out of place makes that key's ledger unavailable."
   [dir]
   (or (v/check v/LocalPath dir) (journal-ledger/create dir)))
 
@@ -216,8 +219,8 @@
    the same bytes, keeping digests and links, after confirming those it
    held are on stable storage. Nothing is written for an export that
    cannot be trusted (`ledger-export-invalid`, naming key and revision
-   where one applies), for a `dir` holding a record or key that differs
-   from the export's (`ledger-restore-conflict`, each key and revision
+   where one applies), for a `dir` holding a record that differs from the
+   export's, or more of them (`ledger-restore-conflict`, each key and revision
    under `:ledger-history/conflicts`), or for a `dir` a journal would
    refuse. Returns `{:ledger-history/written [k] :ledger-history/unchanged
    [k]}`; a refused write returns its anomaly with both lists so far, and
