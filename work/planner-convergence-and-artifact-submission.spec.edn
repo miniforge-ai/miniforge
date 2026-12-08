@@ -26,56 +26,35 @@
 ;; Prior art to respect:
 ;;   - A `submit_artifact` MCP tool was previously considered and REMOVED
 ;;     because agents did not reliably call it. Do not re-introduce it.
-;;   - Implementer already uses container promotion via
-;;     file-artifacts/collect-written-files — the worktree delta IS the
-;;     artifact. Same pattern applies to the planner: write plan.edn
-;;     into the worktree, runtime reads it after the LLM terminates.
+;;
+;; Already on main — do not re-implement:
+;;   - The planner writes `.miniforge/plan.edn`; artifact-session
+;;     readers/read-worktree-artifact reads it and
+;;     result-boundary/normalize-llm-result prefers it over the parsed
+;;     final message, which remains the fallback.
+;;   - planner/planner-disallowed-tools refuses Read, Bash, Grep, Glob,
+;;     Agent and LS (planner_test), and the default-deny tool-policy.edn
+;;     refuses them too. WebSearch and WebFetch stay allowed until the
+;;     cached web tools below exist.
+;;   - The planner prompt has no Option A/Option B section.
+;;   - The llm client's streaming CLI output parser records :stop-reason,
+;;     :final-message-preview, :num-turns and :tool-call-count;
+;;     workflow.runner-phase-event puts the stop reason on a failed
+;;     phase-completed event's :phase/meta.
+;;   - planner/parsed-plan-or-anomaly fails a plan miss with a typed
+;;     anomaly carrying stop reason, turn count and content preview.
+;;   - A one-shot submission recovery turn (recover-submitted-plan)
+;;     re-prompts a planner that wrote no plan. Whether it stays is outside
+;;     this spec.
 
-{:spec/title "Planner convergence — container-promoted plan artifact + forced context-MCP usage"
+{:spec/title "Planner convergence — cached web tools, planner diagnostics, plan.edn tests"
 
  :spec/description
- "Three interventions that make the planner converge. The artifact
-  submission path becomes container promotion (same model implementer
-  already uses). Context reads are forced through the MCP cache by
-  disallowing native filesystem tools. Observability gaps that kept us
-  guessing across five iterations are closed. Ordered by leverage.
-
-  GROUP 1 — Plan artifact as a worktree file (container promotion)
-  The planner writes `.miniforge/plan.edn` into the session worktree
-  using the Write tool. Runtime reads that file after the LLM
-  terminates via the same `file-artifacts/collect-written-files`
-  path the implementer uses. No submit_artifact MCP tool. No
-  text-parsing heuristics. The container (worktree delta) IS the
-  artifact; its presence and shape ARE the submission.
-
-  - components/agent/.../planner.clj: after invocation, look for
-    `<workdir>/.miniforge/plan.edn`. If present, parse and return.
-    If absent, fall through to the existing final-message EDN parser
-    (staged removal, see GROUP 4).
-  - components/agent/resources/prompts/planner.edn: replace the
-    'Option A / Option B' submission section with a single
-    directive: `Write .miniforge/plan.edn with the plan EDN as your
-    final act.` No ambiguity. One submission path.
-  - Plan shape validation (curate-plan, PR #585) still fires — it
-    already reads from :phase :result :output regardless of source.
-
-  GROUP 2 — Disallow native filesystem tools for the planner
-  The planner has no reason to call Bash. Read/Grep/Glob on the
-  filesystem bypass the explore-phase context cache entirely —
-  defeating the whole purpose of the cache. Force the convergence.
-
-  - components/agent/.../planner.clj passes
-    :disallowed-tools [\"Read\" \"Grep\" \"Glob\" \"Bash\"
-                       \"Agent\" \"WebSearch\" \"WebFetch\" \"LS\"]
-    to the LLM client. This is identical in form to tester.clj's
-    existing disallow-list — role-scoped tool allowlists are already
-    the precedent.
-  - Write stays allowed (required for GROUP 1).
-  - context_read / context_grep / context_glob MCP tools remain
-    allowed — these become the only way for the planner to inspect
-    source that was not already pre-loaded.
-  - Planner prompt is updated to stop referencing native tools; the
-    MCP context_* tools become the documented exploration path.
+ "The plan.edn submission path and the native filesystem disallow-list
+  have landed (see the header). What remains: a cached web surface so
+  the planner can lose WebSearch/WebFetch too, carrying every captured
+  diagnostic onto the planner result, and the tests the plan.edn path
+  never got.
 
   GROUP 2B — Cached web surface (required to disable WebSearch/WebFetch)
   Disabling WebSearch/WebFetch without a replacement takes away a
@@ -95,25 +74,31 @@
     runs should not re-fetch the same docs N times).
   - Planner + every other role that currently has WebSearch/WebFetch
     (implementer, reviewer) picks up the cached MCP tools in its
-    allowlist and gets WebSearch/WebFetch disallowed the same way.
-  - This MUST land alongside GROUP 2 — disabling the native web
-    tools without the cached replacement regresses capability.
+    allowlist and gets WebSearch/WebFetch disallowed the same way. The
+    allowlist is agent config/agent/tool-policy.edn: tool-supervisor
+    evaluate-tool-use denies any tool absent from its :common and role
+    sets, so both cached tools go there as well as in the MCP config.
+  - Disallow WebSearch/WebFetch for the planner in the same change —
+    disabling the native web tools without the cached replacement
+    regresses capability.
 
-  GROUP 3 — stop_reason + final-message capture (diagnostic)
-  Claude Code stream-json surfaces stop_reason on its terminal event
-  (end_turn, max_turns, stop_sequence, tool_use). Codex surfaces a
-  finish reason on turn.completed. We drop both.
+  GROUP 3 — Planner diagnostics reach the phase result and the timeline
+  The llm client captures all four diagnostics, but the planner result
+  keeps only :stop-reason and :num-turns (under :metrics on success,
+  under :error :data on failure); :final-message-preview and
+  :tool-call-count are dropped. `mf events show <wf-id>` renders the
+  phase timeline without the stop reason — only --raw shows it.
+  - Carry all four onto the planner result, success or failure.
+  - Render the stop reason in the `events show` timeline.
+  - Diagnostic only — no behavior change.
 
-  - components/llm/.../llm_client.clj captures the terminal stop
-    reason + the raw final assistant message block.
-  - Runtime records them on :phase :result :meta
-    {:stop-reason :max_turns :final-message-preview \"...\"
-     :turn-count N :tool-call-count M}.
-  - runner_events.clj includes them in phase-completed on failure.
-    `mf events show <wf-id>` displays 'stop_reason max_turns' so the
-    next post-mortem does not require guessing.
-  - Diagnostic only — no behavior change. Lands with GROUP 1/2 for
-    observability of their effect.
+  GROUP 5 — plan.edn tests
+  - A create-planner test whose stubbed session writes plan.edn yields
+    that plan; one whose session only emits text yields the
+    final-message plan.
+  - A plan from plan.edn and the same plan from the final message pass
+    and fail planner/validate-plan and plan/validate-dag-readiness
+    identically.
 
   GROUP 3B — Web cache promotion + invalidation (follow-up)
   Session-cache of web fetches becomes long-lived once we have a
@@ -121,8 +106,9 @@
   own spec.
 
   GROUP 4 — Remove final-message EDN parser (follow-up)
-  Once GROUP 1 lands and one dogfood iteration confirms plan.edn
-  submissions work, delete the text-parsing fallback. One submission
+  Once one dogfood iteration confirms plan.edn submissions work,
+  delete the text-parsing fallback and the code-fence fallback text in
+  the planner's user and retry templates. One submission
   path in prod, not two. This is a separate spec — ship GROUP 1-3
   first, confirm, then remove the fallback.
 
@@ -132,7 +118,7 @@
     replacement, not a parallel path.
   - Disabling WebSearch/WebFetch without a cached MCP replacement.
     That would regress capability. The replacement lands in the
-    same PR as the disable (GROUP 2 + GROUP 2B ship together).
+    same PR as the web-tool disallow (GROUP 2B).
   - Adding a forced-finalize re-prompt (\"you ran out of budget,
     emit the plan now\"). That is a band-aid over the real bug
     (agents over-exploring). GROUP 2 removes the exploration
@@ -150,15 +136,17 @@
  {:type :feature
   :scope ["components/agent/src"
           "components/agent/resources/prompts/planner.edn"
+          "components/agent/resources/config/agent/tool-policy.edn"
           "components/llm/src"
+          "components/agent/test"
           "components/event-stream/src"
-          "components/workflow-runner/src"
+          "components/workflow/src"
+          "bases/cli/src/ai/miniforge/cli/main/commands/events"
           "bases/mcp-context-server/src"
           "bases/mcp-context-server/resources"]}
 
  :spec/constraints
  ["Plan artifact path is `.miniforge/plan.edn` within the session worktree — stable, discoverable, colocated with other phase artifacts"
-  "File-based artifact read uses existing file-artifacts/collect-written-files path — no new snapshot mechanism"
   "Planner disallow-list includes Read/Grep/Glob/Bash/Agent/WebSearch/WebFetch/LS; Write remains allowed for artifact emission"
   "Role-scoped disallow-list — other agent roles keep their existing tool access (implementer needs Read/Grep, tester disallows Read, etc.)"
   "stop_reason capture MUST be per-backend; claude + codex covered here, cursor-agent/copilot/open-codex parity deferred to multi-backend-cli-parity spec"
@@ -167,25 +155,19 @@
   "Pre-commit + poly check green before merge"]
 
  :spec/acceptance-criteria
- ["A planner run that writes `.miniforge/plan.edn` to the worktree yields the plan from that file — final-message parser is not invoked"
-  "A planner run that does NOT write `.miniforge/plan.edn` still falls back to final-message parsing (backward compat through GROUP 3)"
-  "Planner LLM invocation is launched with :disallowed-tools including \"Read\" \"Bash\" \"Grep\" \"Glob\" \"Agent\""
-  "A dogfood run shows ZERO Read/Bash/Grep/Glob/Agent/WebSearch/WebFetch tool-call events on the planner; only context_read/context_grep/context_glob + web_fetch/web_search + Write"
+ ["A dogfood run shows ZERO Read/Bash/Grep/Glob/Agent/WebSearch/WebFetch tool-call events on the planner; only context_read/context_grep/context_glob + web_fetch/web_search + Write"
   "web_fetch MCP tool returns cached content on second fetch of the same URL within a session (content-addressed hit) — no network call on the second read"
   "web_search MCP tool returns cached results on an identical query within a session"
   ":phase :result :meta carries :stop-reason, :final-message-preview, :turn-count, :tool-call-count after every planner invocation (success or failure)"
   "phase-completed event on failure carries :stop-reason; `mf events show <wf-id>` displays it"
-  "Planner prompt no longer references 'Option A/Option B' — a single Write .miniforge/plan.edn directive"
-  "Unit test: parse-plan-from-worktree reads a plan.edn file and returns it; curate-plan validates it identically to final-message plans"
-  "Unit test: planner disallow-tools list is asserted in create-planner / invoke-planner-session"
-  "Integration test: a stubbed planner session that writes plan.edn yields that plan; one that only emits text yields the final-message path"
-  "Iteration 6 dogfood run against an unblocked queue spec produces a successful plan OR fails with a clearly-typed diagnostic (stop_reason surfaced, file absent, shape invalid) — no more 'mystery 85 char failure'"]
+  "Unit test: a plan read from plan.edn and the same plan parsed from the final message pass and fail planner/validate-plan and plan/validate-dag-readiness identically"
+  "Integration test: a stubbed planner session that writes plan.edn yields that plan; one that only emits text yields the final-message path"]
 
  :spec/priority
- {:tier :blocker
+ {:tier :high
   :axes #{:dogfood-enabler :token-conservation :observation :correctness}
   :theme :dogfood-resilience
-  :rationale "Every dogfood run currently risks 4+ minutes and real tokens on a planner that wanders through native filesystem tools and terminates without an artifact. Container promotion is already the model for implementer; extending it to planner + removing the native-tool escape hatches is the single largest convergence lever we have."
+  :rationale "The planner already submits plan.edn and has no native filesystem tools; the cached web tools, full diagnostics and plan.edn tests finish the convergence work and let the final-message fallback go."
   :blocks ["pedestal-interceptor-chain.spec.edn"
            "n07-opsv-agent-budgets.spec.edn"]
   :blocked-by []}
