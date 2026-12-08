@@ -1,6 +1,6 @@
 ---
 type: scar
-id: autodev-governance-leak
+id: fail-open-enablement-leak
 date: 2026
 cost: "unauthorised PR reached a repo"
 cost-horizon: strategic
