@@ -164,6 +164,12 @@ contract.
     `components/workflow-runner`; it now names the CLI's
     `workflow_runner/` and `main.clj`, where those commands and their
     flags live. `--status` is not implemented yet, so the spec adds it.
+  - `:blocked` must be a state of the compiled machine (N2 §2.1), so the
+    scope adds `components/workflow`: `state-topology` has no `:blocked`
+    state and `state-projection` cannot project one. The machine's
+    initial state is still named `:pending`, N2 §2.2's withdrawn synonym
+    of `:queued`; the spec adds no new use and leaves the rename to
+    separate work.
   - The dangling `spec-decomposition-into-dag-workflows` ref is gone.
 - `phase-transition-graph-validator`: the graph is the compiled execution
   machine or the definition it compiles from (N2 §2.1, §3.1). Terminals

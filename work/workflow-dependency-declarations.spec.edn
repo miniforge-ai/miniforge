@@ -62,6 +62,14 @@
   (N2 §2.2: unmet dependency) with a :spec/blocked-by reason, and the
   transition is observable (N2 §2.4). Supervisor re-evaluates on every
   workflow state change or every :heartbeat-interval-ms.
+  The run's state is the compiled machine's (N2 §2.1), so :blocked is a
+  machine state, not a parallel status field. workflow/state-topology
+  has no such state today: its lifecycle-states add :blocked, entered
+  from the initial state on an unmet dependency and left on :start
+  (or :cancel/:fail), and workflow/state-projection's execution-status
+  projects it. The machine's initial state is still named :pending,
+  N2 §2.2's withdrawn synonym of :queued; this spec adds no new use of
+  it, and renaming it is separate conformance work.
 
   GROUP 3: Clear blocked-on status in UI
   `mf workflow list` (N5 §2.3.2; `--status :blocked` filters to them)
@@ -88,6 +96,7 @@
  :spec/intent {:type :feature
                :scope ["components/spec-parser/src"
                        "components/orchestrator/src"
+                       "components/workflow/src"
                        "bases/cli/src/ai/miniforge/cli/main.clj"
                        "bases/cli/src/ai/miniforge/cli/main/commands/"
                        "bases/cli/src/ai/miniforge/cli/workflow_runner/"
@@ -100,7 +109,8 @@
   "Circular deps must be detected at schedule time, not runtime"
   "The override is never silent: it emits an event that an operator-approved N3 amendment registers first (N3 §6, §6.1)"
   "A transition into :blocked emits an N3-registered event (N2 §2.4), registered the same way"
-  "Workflow-run statuses use only N2 §2.2's vocabulary; never :pending, :executing or :succeeded for a run. DAG task states follow N2 §13.2"
+  "Workflow-run statuses this spec adds or emits use only N2 §2.2's vocabulary; never :executing or :succeeded, and no new use of :pending for a run (the existing initial state keeps its name until separate work renames it). DAG task states follow N2 §13.2"
+  ":blocked is a state of the compiled execution machine, projected by execution-status; no parallel status field (N2 §2.1)"
   "Default behavior for specs without :spec/depends-on must be unchanged (schedule immediately)"]
 
  :spec/acceptance-criteria
