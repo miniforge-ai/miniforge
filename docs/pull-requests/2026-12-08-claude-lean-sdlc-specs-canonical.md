@@ -11,7 +11,8 @@
 `work/gitlab-support.spec.edn` and `work/gitlab-support-tasks.spec.edn` name
 `:workflow/type :lean-sdlc`. That workflow was removed when the workflows were
 consolidated (#434), so neither spec can run. This PR points both at
-`:canonical-sdlc`.
+`:canonical-sdlc`, under the `:spec/workflow-type` key that work-spec
+authoring (dewey 021) requires.
 
 ## Motivation
 
@@ -39,8 +40,17 @@ are; the archive is a record, not a queue.
 
 ## Changes in Detail
 
-1. `work/gitlab-support.spec.edn`: `:workflow/type :canonical-sdlc`.
-2. `work/gitlab-support-tasks.spec.edn`: `:workflow/type :canonical-sdlc`.
+1. `work/gitlab-support.spec.edn`: `:workflow/type :lean-sdlc` becomes
+   `:spec/workflow-type :canonical-sdlc`.
+2. `work/gitlab-support-tasks.spec.edn`: the same change.
+
+`select-workflow-type` reads `:spec/workflow-type` first and falls back to
+`:workflow/type`, so the key change does not alter which workflow runs.
+
+Both specs still lack the `:spec/priority` block and theme that dewey 021
+requires; 50 of the 81 specs in `work/` lack it too. No theme in
+`work/themes.edn` covers GitLab or git-provider support, so the theme and tier
+are left for the operator.
 
 ## Testing Plan
 
