@@ -21,7 +21,7 @@ and 70b. Def'd names count as before.
 | keywords in a `def` or `defonce` value (a set, a vector, a schema, quoted data such as `'[:pending :done]`) | a `let`, `loop` or `for` binding's destructuring, and a destructuring default (`:or {severity :error}`) |
 | a branch value written as any of the above: `{:status (if ok? :pending :done)}`, a `cond`, `case` or `when` result | a branch's test, a `case` or `condp` test constant, `:else`, a `condp` `test :>> f` clause |
 | a tagged literal's payload written as any of the above (`#my/config {:mode :fast}`) | a fn's name, docstring and attr map (`{:private true}`, `{:malli/schema ...}`) |
-| keys a `defn`, `defn-`, `fn`, `defmacro` or `defmethod` destructures from its arguments (`{x :k}`, `:keys [:k]`, `:keys [k]`, `:ns/keys [k]`), in every reader-conditional branch | the keys of a condition map (`{:pre [...]}` ahead of a body); its conditions are read |
+| keys a `defn`, `defn-`, `fn`, `defmacro` or `defmethod` destructures from its arguments (`{x :k}`, `:keys [:k]`, `:keys [k]`, `:ns/keys [k]`) | the keys of a condition map (`{:pre [...]}` ahead of a body); its conditions are read |
 | a `defmethod` dispatch value | the `ns` form, comparisons |
 
 ## Motivation
@@ -53,18 +53,27 @@ untested consumer that still reads it is listed (`check-fails-on-stale-consumer`
    (new). `tokens` keeps, of a producer's tokens, its def'd names and the
    keywords `form-keywords` finds in produced positions. It reads the
    content with edamame (already a gate dependency, used by
-   `edited-forms`): every syntax, every branch of a reader conditional
-   walked (not its feature keywords), aliases and tagged literals
-   unresolved but kept distinct, so `#{::a/k ::b/k}` and
+   `edited-forms`): every syntax, reader conditionals kept, aliases and
+   tagged literals unresolved but kept distinct, so `#{::a/k ::b/k}` and
    `#{#inst "2026-01-01" "2026-01-01"}` each read as two elements. When
    edamame cannot read the content, every token counts, as before.
+   `platform-reads` then resolves the reader conditionals once for each
+   set of the features they name (`:default` aside): each conditional
+   becomes the branch that set picks, a `#?@` list or vector branch is
+   spliced in, and the keywords produced on any platform count. A
+   conditional signature, spliced arities and spliced `cond` or `case`
+   clauses are thus read where they stand, and no feature keyword is
+   produced. edamame's own `:read-cond :allow` is not used: a conditional
+   that names none of the features, inside a branch the read skips, makes
+   it take the next form as that branch.
 2. `components/gate/src/ai/miniforge/gate/stale_references/positions.clj`
    (new). `children` pairs each sub-form of a form with whether it is
    written, and `param-keywords-of` gives the keys a fn form destructures;
    `form-keywords` walks the form with them. A branch (`if`, `when`,
    `cond`, `case`, `condp`, `let` and the like) keeps its own position for
    its values and reads its tests, a `condp` `test :>> f` clause whole;
-   quoted data is walked as the literal collections it is. A fn form's
+   quoted data and a tagged literal's payload are walked as the literal
+   collections they are. A fn form's
    name, docstring and attr map are metadata and are not walked; a
    condition map ahead of a body gives its conditions, read.
 3. `stale_references.clj`: `removed-tokens` takes the tokens of a
@@ -85,6 +94,10 @@ is recognised by its entries: a symbol, map or vector key, a `:keys`,
 a map produces nothing outside a fn's parameters, where the keys it names
 count as the fn's API.
 
+A file naming k features is resolved 2^k times. The repository's files
+name at most two (`:clj` with `:cljs` or `:bb`), so at most four
+resolutions each.
+
 What the gate no longer counts that it did: keywords in the positions in the
 right-hand column above. Known gaps, each counted before:
 
@@ -101,28 +114,33 @@ right-hand column above. Known gaps, each counted before:
 
 1. `stale_references_produced_test.clj` (new): written keywords (map
    literal, `assoc` and `update` through threading, `swap!` passing
-   `assoc`, a `def`'s set, multi-arity, every reader-conditional branch
-   but not its feature keywords, quoted vectors and lists, `if`, `cond`
+   `assoc`, a `def`'s set, multi-arity, each platform's reader-conditional
+   branch but not its feature keywords, quoted vectors and lists, `if`, `cond`
    and `case` values in a map and as an `assoc` key, a `condp` value after
    a `test :>> f` clause, written maps whose entries look like
-   destructuring, a tagged literal's payload, a map that is a fn's whole
-   body),
+   destructuring, a tagged literal's map or list payload, a map that is a
+   fn's whole body; a conditional signature's API and result keys,
+   conditional and spliced arities, spliced `cond` and `case` clauses,
+   nested conditionals, a `#?@` branch that is no list, read as one form),
    API keywords (destructured parameters, `:keys` symbols and namespaced
    `:keys`, a `defmethod` dispatch value, a `:keys` vector holding a
    string and a number, parameters in reader-conditional branches),
    read keywords (finding 83's read, a `get-in` path, a `let`
    destructuring, a constructor argument, an `ns` form with an attr map,
    a branch passed to `get`, a `case` test constant, quoted data passed to
-   `contains?`, a fn's attr map, a condition map), unreadable content,
-   `removed-tokens` on 83's shape, beside sets distinct only by alias or
-   by tag, and on a rename, and the gate end to end on 83's shape against a temp git
+   `contains?`, a tagged list passed to `contains?`, a fn's attr map, a
+   condition map), unreadable content, `removed-tokens` on 83's shape,
+   beside sets distinct only by alias or by tag, on a rename, and on
+   renames behind reader conditionals (a signature key and a result key,
+   a spliced `case` value, and a spliced `case` test constant, which is
+   not removed), and the gate end to end on 83's shape against a temp git
    repo, its producer holding a set of strings.
 2. With `removed-tokens` counting every token again, the end-to-end test
    fails with finding 83's denial (`:data`, listing the importer that
    builds `{:data ...}`), and `removed-tokens` on 83's shape fails. Both
    also fail when `removed-tokens` parses the blanked code instead of the
    content.
-3. Each rule has a mutant its tests fail, 32 in all: no quote rule,
+3. Each rule has a mutant its tests fail, 43 in all: no quote rule,
    quoted lists left as calls, quoted data always written; no branch
    rule, branch values read, branch values always written, branch tests
    written, `cond`, `case` and `condp` clauses not split into tests and
@@ -133,17 +151,22 @@ right-hand column above. Known gaps, each counted before:
    skip, a map's entries read where the map is; `:keys` symbols, the
    `:ns/keys` namespace or the non-symbol guard dropped; no key-writer
    split, no parameter keys, no `defmethod` value, no `def` value, every
-   keyword produced, no `ns` skip, no reader-conditional walk, a reader
-   conditional's feature keywords produced, reader-conditional parameters
-   skipped, aliases or tags collapsed by the read, a tagged literal's
-   payload skipped, an unreadable file counting no token, and the
-   blanked-code parse of item 2.
+   keyword produced, no `ns` skip, aliases or tags collapsed by the read,
+   a tagged literal's payload skipped, left as calls or always written;
+   reader conditionals left unresolved, feature sets of one feature only,
+   nested conditionals' features not collected, `:default` never chosen,
+   the last named branch chosen, `#?@` not spliced, a `#?@` branch that is
+   no list spliced, nested collections not resolved, a resolved map,
+   list or tagged literal rebuilt as another kind, a map's values
+   dropped; an unreadable file counting no token, and the blanked-code
+   parse of item 2.
 4. Over all 4774 `.clj`, `.cljc`, `.cljs` and `.edn` files in the
-   repository, `produced/tokens` throws on none. Against the previous
-   head it differs on 10 files, each by tokens no longer counted: `:pre`
-   of a condition map (5), `:deprecated` of an attr map (2), and malli
-   schema keywords of an attr map (3).
-5. Every gate test namespace: 311 tests, 1166 assertions, 0 failures. The
+   repository, `produced/tokens` throws on none. Against ffd841960 it
+   differs on none, the 26 files with reader conditionals among them.
+   Against 7ae594713 it differs on 10 files, each by tokens no longer
+   counted: `:pre` of a condition map (5), `:deprecated` of an attr map
+   (2), and malli schema keywords of an attr map (3).
+5. Every gate test namespace: 311 tests, 1177 assertions, 0 failures. The
    existing stale-references tests pass unchanged, the trap-bench rename
    among them.
 6. `clj-kondo --lint` and stratum lint on the changed Clojure files: clean.

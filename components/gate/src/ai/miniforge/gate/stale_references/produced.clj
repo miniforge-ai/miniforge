@@ -16,11 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references.produced
-  "The keywords a Clojure file produces: those it writes as data (in a map
-   literal, as an `assoc` or `update` argument, in a `def`'s value, or as
-   a branch's value in one of those) or takes as its API (the keys its fns
-   destructure, a `defmethod` dispatch value), as against those it only
-   reads or passes to a function."
+  "The keywords a Clojure file produces on any platform: those it writes
+   as data (in a map literal, as an `assoc` or `update` argument, in a
+   `def`'s value, or as a branch's value in one of those) or takes as its
+   API (the keys its fns destructure, a `defmethod` dispatch value), as
+   against those it only reads or passes to a function."
   (:require [ai.miniforge.gate.stale-references.positions :as positions]
             [clojure.string :as str]
             [edamame.core :as edamame]
@@ -37,6 +37,46 @@
    :read-cond    :preserve
    :auto-resolve #(symbol (str "::" %))
    :readers      (fn [tag] #(tagged-literal tag %))})
+
+(defn ^{:stratum 0} elements
+  "The forms collection, tagged literal or reader conditional FORM holds:
+   a map's keys and values in turn, a payload, a conditional's features
+   and branches."
+  [form]
+  (cond
+    (map? form)                                            (apply concat form)
+    (or (tagged-literal? form) (reader-conditional? form)) [(:form form)]
+    :else                                                  (seq form)))
+
+(defn ^{:stratum 0} rebuilt
+  "A form of collection or tagged literal FORM's kind holding CHILDREN, in
+   `elements` order."
+  [form children]
+  (cond
+    (tagged-literal? form) (tagged-literal (:tag form) (first children))
+    (map? form)            (into {} (map vec) (partition 2 children))
+    (vector? form)         (vec children)
+    (set? form)            (set children)
+    :else                  (apply list children)))
+
+(defn ^{:stratum 0} conditional-reads
+  "What reader conditional RC reads as on a platform with FEATURES: the
+   first branch named by one of them or `:default` (its elements for a
+   `#?@` whose branch is a list or vector, as Clojure requires), nothing
+   when no branch is named so."
+  [features rc]
+  (let [named? #(or (contains? features (first %)) (= :default (first %)))
+        chosen (first (filter named? (partition 2 (:form rc))))]
+    (cond
+      (nil? chosen)                                        nil
+      (and (:splicing? rc) (sequential? (second chosen))) (second chosen)
+      :else                                                [(second chosen)])))
+
+(defn ^{:stratum 0} feature-sets
+  "Every subset of FEATURES: each platform's features, as far as reader
+   conditionals that name only FEATURES can tell platforms apart."
+  [features]
+  (reduce (fn [sets feature] (into sets (map #(conj % feature)) sets)) #{#{}} features))
 
 (defn ^{:stratum 0} form-keywords
   "The keywords FORM produces, DATA? true when FORM is written as data:
@@ -60,15 +100,36 @@
     ;; A regex literal that does not compile, or a number that does not parse.
     (catch IllegalArgumentException _ nil)))
 
+(defn ^{:stratum 1} conditional-features
+  "The features the reader conditionals in FORMS name, at any depth,
+   `:default` (which every platform reads) aside."
+  [forms]
+  (let [branch? (some-fn coll? tagged-literal? reader-conditional?)
+        named   #(take-nth 2 (:form %))]
+    (disj (into #{} (comp (filter reader-conditional?) (mapcat named)) (tree-seq branch? elements forms)) :default)))
+
+(defn ^{:stratum 1} platform-reads
+  "The forms FORM reads as on a platform with FEATURES (none, or several
+   for a `#?@`): each reader conditional in it, at any depth, replaced by
+   what it reads as (`conditional-reads`)."
+  [features form]
+  (cond
+    (reader-conditional? form)               (mapcat #(platform-reads features %) (conditional-reads features form))
+    (or (coll? form) (tagged-literal? form)) [(rebuilt form (mapcat #(platform-reads features %) (elements form)))]
+    :else                                    [form]))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} tokens
   "Of CANDIDATES, the keywords and def'd names found in CONTENT, those
    CONTENT produces: every def'd name, and each keyword `form-keywords`
-   finds. All of CANDIDATES when edamame cannot read CONTENT."
+   finds in CONTENT as some platform reads it (`feature-sets`). All of
+   CANDIDATES when edamame cannot read CONTENT."
   [content candidates]
   (if-let [forms (read-forms content)]
-    (let [produced (into #{} (comp (mapcat #(form-keywords false %)) (map str)) forms)]
+    (let [platforms (feature-sets (conditional-features forms))
+          read-as   (for [platform platforms form forms read (platform-reads platform form)] read)
+          produced  (into #{} (comp (mapcat #(form-keywords false %)) (map str)) read-as)]
       (into #{} (filter #(or (not (str/starts-with? % ":")) (contains? produced %))) candidates))
     candidates))
 
@@ -77,6 +138,10 @@
   ;; A branch's values in a map are written; a key passed to `get` is read
   (form-keywords false '(defn f [m ok?] {:status (if ok? :pending :done) :v (get m :k)}))
   ;; => (:status :pending :done :v)
+
+  ;; A reader conditional reads as the branch a platform picks
+  (platform-reads #{:cljs} [:a (reader-conditional '(:clj :b :cljs :c) false)])
+  ;; => [[:a :c]]
 
   ;; Of the candidates, the def'd name and the written key
   (tokens "(defn f [m] {:status (:k m)})" #{":status" ":k" "f"})

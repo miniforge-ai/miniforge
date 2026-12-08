@@ -103,12 +103,6 @@
       (next args)                          (recur (drop 2 args) (conj tests (first args)) (conj values (second args)))
       :else                                [tests (into values args)])))
 
-(defn ^{:stratum 0} reader-branches
-  "The branch forms of reader conditional RC, without their feature
-   keywords."
-  [rc]
-  (take-nth 2 (rest (:form rc))))
-
 (defn ^{:stratum 0} fn-arities
   "The arities `([params] body...)` of a fn form whose TAIL follows its
    head, name or dispatch value: its one arity, or each listed. A name,
@@ -132,8 +126,8 @@
   (map #(vector written? %) forms))
 
 (defn ^{:stratum 0} literal
-  "Quoted FORM as the data it is: each list in it a vector, so none reads
-   as a call."
+  "FORM, quoted or a tagged literal's payload, as the data it is: each
+   list in it a vector, so none reads as a call."
   [form]
   (walk/prewalk #(if (seq? %) (vec %) %) form))
 
@@ -144,10 +138,9 @@
    in `{x :k}`, and `:k` or `k` in a `:keys` vector."
   [form]
   (cond
-    (vector? form)             (mapcat param-keywords form)
-    (map? form)                (filter keyword? (concat (mapcat entry-keys form) (mapcat param-keywords (keys form))))
-    (reader-conditional? form) (mapcat param-keywords (reader-branches form))
-    :else                      nil))
+    (vector? form) (mapcat param-keywords form)
+    (map? form)    (filter keyword? (concat (mapcat entry-keys form) (mapcat param-keywords (keys form))))
+    :else          nil))
 
 (defn ^{:stratum 1} branch-split
   "[read value] arguments of a form headed by HEAD whose value is one of
@@ -192,8 +185,7 @@
   (let [head     (when (seq? form) (core-name (first form)))
         branches (when head (branch-split head (rest form)))]
     (cond
-      (reader-conditional? form)      (marked data? (reader-branches form))
-      (tagged-literal? form)          [[data? (:form form)]]
+      (tagged-literal? form)          [[data? (literal (:form form))]]
       (map? form)                     (when (or data? (not-any? binding-entry? form)) (marked true (apply concat form)))
       (or (vector? form) (set? form)) (marked data? form)
       (not (seq? form))               nil

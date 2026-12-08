@@ -84,7 +84,16 @@
     (is (= #{":roles" ":verifier"} (produced-in "(defn f [reader] {:roles {reader :verifier}})"))))
   (testing "given a tagged literal's payload or a map that is a fn's whole body → its keywords are produced"
     (is (= #{":mode" ":fast" "config"} (produced-in "(def config #my/config {:mode :fast})")))
-    (is (= #{":pre"} (produced-in "(defn f [x] {:pre [(some? x)]})")))))
+    (is (= #{":pre"} (produced-in "(defn f [x] {:pre [(some? x)]})")))
+    (is (= #{":pending" ":done" "statuses"} (produced-in "(def statuses #my/statuses (:pending :done))"))))
+  (testing "given reader conditionals around a signature, arities, clauses or each other → each platform's keys are produced"
+    (is (= #{":skipped" ":ignored" ":result"} (produced-in "(defn f #?(:clj [{x :skipped}] :cljs [{x :ignored}]) {:result x})")))
+    (is (= #{":one" ":two"} (produced-in "(defn g #?@(:clj [([x] {:one x}) ([x y] {:two y})] :cljs [([x] {:one x})]))")))
+    (is (= #{":v" ":ready" ":done" ":fallback"} (produced-in "(defn f [ok?] {:v (cond #?@(:clj [ok? :ready] :cljs [ok? :done]) :else :fallback)})")))
+    (is (= #{":v" ":ready" ":idle" ":fallback"} (produced-in "(defn f [k] {:v (case k #?@(:clj [:on :ready]) :off :idle :fallback)})")))
+    (is (= #{":solo" ":both"} (produced-in "#?(:clj #?(:bb {:both 1} :clj {:solo 2}))"))))
+  (testing "given a `#?@` whose branch is no list, which Clojure refuses to splice → it is read as one form"
+    (is (= #{":solo" "modes"} (produced-in "(def modes [#?@(:clj :solo)])")))))
 
 (deftest ^{:stratum 1} api-keywords-are-produced
   (testing "given keys a fn destructures and a defmethod dispatch value → each is produced"
@@ -106,7 +115,8 @@
   (testing "given a branch, a case or quoted data that is only read → no keyword is produced"
     (is (= #{} (produced-in "(defn f [m ok?] (get m (if ok? :alpha :beta)))")))
     (is (= #{":v"} (produced-in "(defn f [k] {:v (case k :alpha 1 2)})")))
-    (is (= #{} (produced-in "(defn f [k] (contains? '#{:alpha :beta} k))"))))
+    (is (= #{} (produced-in "(defn f [k] (contains? '#{:alpha :beta} k))")))
+    (is (= #{} (produced-in "(defn f [k] (contains? #my/statuses (:alpha :beta) k))"))))
   (testing "given a fn's attr map and condition map → their keys are not produced"
     (is (= #{"check"} (produced-in "(defn check {:private true} [x] x)")))
     (is (= #{"check"} (produced-in "(defn check [x] {:pre [(some? x)]} x)")))))
@@ -123,7 +133,14 @@
       (is (= [] (stale/removed-tokens [(str head "\n(defn g [r] (:data r))")] [(str head "\n(defn g [r] r)")])))))
   (testing "given a producer that renames a key it writes → the old key is removed"
     (is (= [":skipped"] (stale/removed-tokens ["(defn f [] {:skipped 0})"]
-                                              ["(defn f [] {:torn-lines 0})"])))))
+                                              ["(defn f [] {:torn-lines 0})"]))))
+  (testing "given renames behind reader conditionals → a renamed key or value is removed, a renamed test not"
+    (is (= [":skipped" ":status"] (stale/removed-tokens ["(defn f #?(:clj [{x :skipped}] :cljs [x]) {:status x})"]
+                                                        ["(defn f #?(:clj [{x :torn}] :cljs [x]) {:state x})"])))
+    (is (= [":ready"] (stale/removed-tokens ["(defn f [k] {:v (case k #?@(:clj [:on :ready]) :off :idle)})"]
+                                            ["(defn f [k] {:v (case k #?@(:clj [:on :armed]) :off :idle)})"])))
+    (is (= [] (stale/removed-tokens ["(defn f [k] {:v (case k #?@(:clj [:on :ready]) :off :idle)})"]
+                                    ["(defn f [k] {:v (case k #?@(:clj [:on :ready]) :disabled :idle)})"])))))
 
 (deftest ^{:stratum 1} check-passes-a-removed-read
   (testing "given finding 83's shape, a removed read of a key that importers
