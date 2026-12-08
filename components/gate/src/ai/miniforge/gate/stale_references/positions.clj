@@ -178,15 +178,16 @@
 (defn ^{:stratum 2} children
   "FORM's sub-forms, each paired with whether it is written, DATA? true
    when FORM is: a map literal's keys and values are written unless it
-   destructures, quoted data, a tagged literal's payload and a branch's
-   values keep DATA? (its tests are read), and a `def` value or key
-   writer argument is written."
+   destructures (every entry a `binding-entry?`, as Clojure requires),
+   quoted data, a tagged literal's payload and a branch's values keep
+   DATA? (its tests are read), and a `def` value or key writer argument
+   is written."
   [data? form]
   (let [head     (when (seq? form) (core-name (first form)))
         branches (when head (branch-split head (rest form)))]
     (cond
       (tagged-literal? form)          [[data? (literal (:form form))]]
-      (map? form)                     (when (or data? (not-any? binding-entry? form)) (marked true (apply concat form)))
+      (map? form)                     (when (or data? (not-every? binding-entry? form)) (marked true (apply concat form)))
       (or (vector? form) (set? form)) (marked data? form)
       (not (seq? form))               nil
       (= 'ns head)                    nil

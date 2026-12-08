@@ -88,10 +88,12 @@ untested consumer that still reads it is listed (`check-fails-on-stale-consumer`
    say a producer's removed keywords are the produced ones.
 
 A map written as data (in a `def` value, a map, a key writer's arguments,
-a branch of any) is data, whatever its keys. Elsewhere a destructuring map
-is recognised by its entries: a symbol, map or vector key, a `:keys`,
-`:strs` or `:syms` vector, `:as` a symbol, or `:or` a map of symbols. Such
-a map produces nothing outside a fn's parameters, where the keys it names
+a branch of any) is data, whatever its keys. Elsewhere a map destructures
+when every entry is a binding entry, as Clojure requires of a destructuring
+map: a symbol, map or vector key, a `:keys`, `:strs` or `:syms` vector,
+`:as` a symbol, or `:or` a map of symbols. A map with any other key, such
+as a returned `{:success? true data-key data}`, is data. A destructuring
+map produces nothing outside a fn's parameters, where the keys it names
 count as the fn's API.
 
 A file naming k features is resolved 2^k times. The repository's files
@@ -106,9 +108,17 @@ right-hand column above. Known gaps, each counted before:
 - A map built inside a syntax-quote, which edamame expands into calls.
 - A keyword a `defmulti` dispatch function reads: every `defmulti` in the
   repository dispatches through a `fn`, so its keys are reads.
-- A map with a symbol, map or vector key passed straight to a function,
-  `(f {id :pending})`, reads as destructuring. Written as data it counts;
-  the repository's sources have none passed this way.
+- A map whose every entry looks like destructuring, passed to a function
+  or returned (`(f {id :pending})`), reads as destructuring. Written as
+  data it counts. In the repository's sources one such map holds keywords,
+  keyed by a vector of keywords, in `reliability/degradation.clj`.
+- A keyword a fn returns outside a map, vector or set, bare or as a
+  branch value: `(defn kind [x] (if x :a :b))`. Counting a fn's return
+  position would add 856 tokens in 204 files (156 of them under `src/`).
+- A `case` or `condp` test constant, which is compared, not written, even
+  where a fn dispatches on its argument as a `defmethod` does on its
+  dispatch value (which counts). The repository's sources hold 358 `case`
+  forms.
 
 ## Testing Plan
 
@@ -119,7 +129,8 @@ right-hand column above. Known gaps, each counted before:
    and `case` values in a map and as an `assoc` key, a `condp` value after
    a `test :>> f` clause, written maps whose entries look like
    destructuring, a tagged literal's map or list payload, a map that is a
-   fn's whole body; a conditional signature's API and result keys,
+   fn's whole body, a returned map with a symbol key beside other keys;
+   a conditional signature's API and result keys,
    conditional and spliced arities, spliced `cond` and `case` clauses,
    nested conditionals, a `#?@` branch that is no list, read as one form),
    API keywords (destructured parameters, `:keys` symbols and namespaced
@@ -140,15 +151,16 @@ right-hand column above. Known gaps, each counted before:
    builds `{:data ...}`), and `removed-tokens` on 83's shape fails. Both
    also fail when `removed-tokens` parses the blanked code instead of the
    content.
-3. Each rule has a mutant its tests fail, 43 in all: no quote rule,
+3. Each rule has a mutant its tests fail, 44 in all: no quote rule,
    quoted lists left as calls, quoted data always written; no branch
    rule, branch values read, branch values always written, branch tests
    written, `cond`, `case` and `condp` clauses not split into tests and
    values, a `condp` `:>>` clause split as a pair, a trailing default
    value dropped; a fn's name, docstring and attr map walked, a condition
    map's keys written; a written map with
-   destructuring-like entries read as destructuring, no destructuring
-   skip, a map's entries read where the map is; `:keys` symbols, the
+   destructuring-like entries read as destructuring, a map read as
+   destructuring when any entry looks so, no destructuring skip, a map's entries read where the map is; `:keys` symbols,
+   the
    `:ns/keys` namespace or the non-symbol guard dropped; no key-writer
    split, no parameter keys, no `defmethod` value, no `def` value, every
    keyword produced, no `ns` skip, aliases or tags collapsed by the read,
@@ -162,11 +174,13 @@ right-hand column above. Known gaps, each counted before:
    parse of item 2.
 4. Over all 4774 `.clj`, `.cljc`, `.cljs` and `.edn` files in the
    repository, `produced/tokens` throws on none. Against ffd841960 it
-   differs on none, the 26 files with reader conditionals among them.
+   differs on 5 files, each by tokens now counted from a map with a symbol
+   key beside other keys (18 tokens; 2 files under `src/`), and on none of
+   the 26 files with reader conditionals.
    Against 7ae594713 it differs on 10 files, each by tokens no longer
    counted: `:pre` of a condition map (5), `:deprecated` of an attr map
    (2), and malli schema keywords of an attr map (3).
-5. Every gate test namespace: 311 tests, 1177 assertions, 0 failures. The
+5. Every gate test namespace: 311 tests, 1178 assertions, 0 failures. The
    existing stale-references tests pass unchanged, the trap-bench rename
    among them.
 6. `clj-kondo --lint` and stratum lint on the changed Clojure files: clean.

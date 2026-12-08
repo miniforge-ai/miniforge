@@ -82,6 +82,8 @@
            (produced-in "(def options {:keys [:skipped] :status :ready})")))
     (is (= #{":durable" ":fsync" "observers"} (produced-in "(def observers {[:durable :fsync] identity})")))
     (is (= #{":roles" ":verifier"} (produced-in "(defn f [reader] {:roles {reader :verifier}})"))))
+  (testing "given a returned map with a symbol key beside other keys, which no destructuring map can have → its keywords are produced"
+    (is (= #{":success?" ":error" "failure"} (produced-in "(defn failure [data-key e] {:success? false data-key nil :error e})"))))
   (testing "given a tagged literal's payload or a map that is a fn's whole body → its keywords are produced"
     (is (= #{":mode" ":fast" "config"} (produced-in "(def config #my/config {:mode :fast})")))
     (is (= #{":pre"} (produced-in "(defn f [x] {:pre [(some? x)]})")))
