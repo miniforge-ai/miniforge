@@ -61,9 +61,10 @@
   :theme/title "Polylith compliance"
   :theme/description
   "Keep `poly check` at zero errors and warnings so structural drift cannot
-   weaken release signal. The remaining active work is TUI optional-phase
-   loading: raw test errors and project summaries must agree without adding
-   unnecessary project dependencies."
+   weaken release signal. The remaining active work is optional phase
+   loading: a project that omits a listed phase brick reports a skip
+   instead of failing unrelated tests, without adding unnecessary project
+   dependencies."
   :theme/informative-spec nil
   :theme/normative-refs
   [{:doc "specs/normative/N1-architecture.md" :section "§4 Polylith conventions"

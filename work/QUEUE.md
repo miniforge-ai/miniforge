@@ -33,12 +33,12 @@ Make miniforge capable of running miniforge without paying for
 |---|---|---|---|---|
 | blocker | ● | dogfood-resilience | `agent-stream-watchdog-and-resume.spec.edn` — Agent stream watchdog + session-resume for hang recovery | tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `dogfood-handoff-redirect-loop.spec.edn` — Dogfood: stop degraded handoff redirect loops | correctness+tokenconservation+dogfoodenabler |
-| blocker | ● | dogfood-resilience | `planner-convergence-and-artifact-submission.spec.edn` — Planner convergence — container-promoted plan artifact + forced context-MCP usage | correctness+observation+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `workflow-resume-restore-failure-escalates.spec.edn` — Workflow resume — a failed local workspace restore stops the run instead of continuing without an environment | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `workflow-resume-status-handling.spec.edn` — Workflow resume — fail loud when the resumed run never enters a terminal status | observation+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `worktree-persistence-scratch-branch.spec.edn` — Persist worktrees outside /tmp + scratch-branch commits on every write | dogfoodenabler |
 | high | ● | dogfood-resilience | `pedestal-interceptor-chain.spec.edn` — Pedestal-style interceptor chain for phase lifecycle | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `phase-transition-graph-validator.spec.edn` — Phase transition graph validator — static checks over phase EDN configs | correctness+observation+dogfoodenabler |
+| high | ● | dogfood-resilience | `planner-convergence-and-artifact-submission.spec.edn` — Planner convergence — cached web tools, planner diagnostics, plan.edn tests | correctness+observation+tokenconservation+dogfoodenabler |
 | high | ● | dogfood-resilience | `spec-kanban-thrown-run.spec.edn` — A work spec whose run throws moves to work/failed instead of staying in work/in-progress | correctness+dogfoodenabler |
 | high | ● | dogfood-resilience | `tech-registry-doctor-repo-scoped-bootstrap.spec.edn` — Tech-registry-driven runtime bootstrap — repo-scoped, print-don't-install | correctness+ux+dogfoodenabler |
 | high | ● | dogfood-resilience | `workflow-dependency-declarations.spec.edn` — Workflow dependency declarations — supervisor sequencing + DAG dependencies | dogfoodenabler |
@@ -81,17 +81,6 @@ The DAG executor fires for LLM-generated plans: planner output
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
 | high | ● | dag-orchestration | `plan-from-agent-dag-wiring.spec.edn` — Reject cyclic LLM plans at plan time and test DAG activation end to end | correctness+observation+tokenconservation |
-
-## Theme — Polylith compliance (`polylith-compliance`, status: in-flight)
-
-Keep `poly check` at zero errors and warnings so structural drift cannot
-   weaken release signal. The remaining active work is TUI optional-phase
-   loading: raw test errors and project summaries must agree without adding
-   unnecessary project dependencies.
-
-| tier | r | theme | spec | axes |
-|---|---|---|---|---|
-| high | ● | polylith-compliance | `tui-phase-loader-classpath.spec.edn` — Fix miniforge-tui phase loader classpath drift | correctness+dogfoodenabler |
 
 ## Theme — Operational Policy Synthesis (OPSV) (`operational-policy-synthesis`, status: planned)
 
@@ -144,6 +133,18 @@ Step 3 of the ratified Ariadne adoption order. Identity stops being
 | high | ● | ariadne-tenancy | `ariadne-attested-contracts.spec.edn` — Ariadne step 3e: content-addressed, attested contracts | correctness+observation+governancecredibility |
 | blocker | ○ | ariadne-tenancy | `ariadne-owned-records.spec.edn` — Ariadne step 3c: every record is born owned | correctness+scale+governancecredibility |
 | high | ○ | ariadne-tenancy | `ariadne-engagement.spec.edn` — Ariadne step 3d: engagement as a relation, not containment | correctness+scale+governancecredibility |
+
+## Theme — Polylith compliance (`polylith-compliance`, status: in-flight)
+
+Keep `poly check` at zero errors and warnings so structural drift cannot
+   weaken release signal. The remaining active work is optional phase
+   loading: a project that omits a listed phase brick reports a skip
+   instead of failing unrelated tests, without adding unnecessary project
+   dependencies.
+
+| tier | r | theme | spec | axes |
+|---|---|---|---|---|
+| medium | ● | polylith-compliance | `tui-phase-loader-classpath.spec.edn` — Phase loader: report missing optional phase namespaces, and test load failures | correctness+dogfoodenabler |
 
 ## Theme — unassigned (`unassigned`, status: planned)
 
