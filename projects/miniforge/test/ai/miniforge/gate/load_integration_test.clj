@@ -106,10 +106,15 @@
   "(ns demo.client\n  (:require [demo.shadow]))\n")
 
 (def ^{:stratum 0} ^:private dep-shadow-source
-  "A written file declaring demo.dep with the `absent` that demo.dep lacks."
+  "A file at another path declaring demo.dep, with the `absent` that demo.dep's
+   own file lacks."
   "(ns demo.dep)\n(defn present [] :present)\n(defn absent [] :absent)\n")
 
 (def ^{:stratum 0} ^:private dep-shadow-path "src/demo/dep_shadow.clj")
+
+(def ^{:stratum 0} ^:private dep-shadow-client-source
+  "A namespace that requires demo.dep-shadow, whose file declares demo.dep."
+  "(ns demo.client\n  (:require [demo.dep-shadow]))\n")
 
 (def ^{:stratum 0} ^:private aot-deps
   "deps.edn of a temp project whose classpath also holds compiled classes."
@@ -256,6 +261,20 @@
       (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
 
+(deftest ^{:stratum 2} a-required-file-declaring-another-namespace-fails-test
+  (let [project (assoc (project-with-caller unloadable-caller)
+                       dep-shadow-path dep-shadow-source client-path dep-shadow-client-source)
+        client  (written-file client-path dep-shadow-client-source :create)
+        caller  (written-file caller-path unloadable-caller :modify)]
+    (testing "given a written namespace requiring demo.dep-shadow, whose file declares demo.dep, and then demo.caller → the gate fails, naming both"
+      (let [result (check-in! project [client caller])]
+        (is (false? (:passed? result)))
+        (is (str/includes? (-> result :errors first :message) "{demo.dep-shadow demo.dep}"))))
+    (testing "given the same with demo.dep's own file written too → the gate fails, naming both"
+      (let [result (check-in! project [client (written-file "src/demo/dep.clj" dep-source :modify) caller])]
+        (is (false? (:passed? result)))
+        (is (str/includes? (-> result :errors first :message) "{demo.dep-shadow demo.dep}"))))))
+
 (deftest ^{:stratum 2} an-ns-form-without-a-name-fails-test
   (testing "given a written file whose first form is `(ns)` → the gate fails with the ns spec error"
     (let [result (check-in! {"deps.edn" clojure-version-deps nameless-ns-path "(ns)\n"}
@@ -284,7 +303,14 @@
                              (written-file no-ns-path "{}\n" :create)
                              (written-file off-classpath-path "(ns tool)\n" :create)])]
       (is (true? (:passed? result)))
-      (is (= [off-classpath-path] (mapv :path (:warnings result)))))))
+      (is (= [off-classpath-path] (mapv :path (:warnings result))))))
+  (testing "given a written namespace that catches a failed require of demo.opt, whose file declares demo.opt → passes"
+    (let [client "(ns demo.client)\n(try (require 'demo.opt) (catch Exception _ nil))\n"
+          result (check-in! {"deps.edn"         clojure-version-deps
+                             "src/demo/opt.clj" "(ns demo.opt)\n(throw (ex-info \"broken\" {}))\n"
+                             client-path        client}
+                            [(written-file client-path client :create)])]
+      (is (true? (:passed? result))))))
 
 (deftest ^{:stratum 2} the-checkout-keeps-no-classpath-cache-test
   (testing "given a checkout without .cpcache → the check leaves none for a release's `git add -A` to stage"

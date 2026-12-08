@@ -113,8 +113,12 @@
    the written namespaces its ns form requires: its dependencies' ns forms
    register their names, so its require does not load them again. The
    other files come last, so a written namespace is compiled against the
-   file its required names resolve to. Then it prints the report the gate
-   reads on a line of its own.
+   file its required names resolve to. A namespace required here whose
+   file declares another fails the load: the declared name is registered
+   as loaded, so a later require skips the declared namespace's own file,
+   and loading that file into the reused namespace keeps the vars the
+   misnamed file defined. Then it prints the report the gate reads on a
+   line of its own.
    :gate.load/not-on-classpath lists the paths off it, and the JVM halts
    with status 0. Halting runs no shutdown hook and waits for no thread a
    loaded namespace started. Past `bound-ms` it reports
@@ -133,10 +137,12 @@
                    (with-open [r (java.io.PushbackReader. (clojure.java.io/reader path))]
                      (let [form (read {:eof nil :read-cond :allow} r)]
                        (when (and (seq? form) (= 'ns (first form))) form))))
+         resource-of (fn [ns-sym]
+                       (let [root (-> (name ns-sym) (.replace \- \_) (.replace \. \/))]
+                         (or (clojure.java.io/resource (str root ".clj"))
+                             (clojure.java.io/resource (str root ".cljc")))))
          resolves-to? (fn [ns-sym path]
-                        (let [root (-> (name ns-sym) (.replace \- \_) (.replace \. \/))
-                              url  (or (clojure.java.io/resource (str root ".clj"))
-                                       (clojure.java.io/resource (str root ".cljc")))]
+                        (let [url (resource-of ns-sym)]
                           (and url (= "file" (.getProtocol url))
                                (= (.getCanonicalPath (java.io.File. (.toURI url)))
                                   (.getCanonicalPath (java.io.File. path))))))
@@ -165,13 +171,24 @@
                                                   [done seen] (reduce visit [done (conj seen path)] deps)]
                                               [(conj done path) seen])))]
                               (first (reduce visit [[] #{}] paths))))
+         misnamed (fn [before]
+                    (into {} (for [lib (loaded-libs)
+                                   :when (not (or (before lib) (find-ns lib)))
+                                   :let [declared (some-> (resource-of lib) ns-form second)]
+                                   :when (and (symbol? declared) (not= lib declared))]
+                               [lib declared])))
          halt   (fn [status] (.halt (Runtime/getRuntime) status))]
      (doto (Thread. (fn [] (Thread/sleep (+ bound-ms halt-grace-ms)) (halt self-stop-exit)))
        (.setDaemon true)
        (.start))
-     (let [loading (future (let [paths (filter ns-form (filter on-cp? targets))]
+     (let [before  (loaded-libs)
+           loading (future (let [paths (filter ns-form (filter on-cp? targets))]
                              (run! load-file (dependency-order (filter named-here paths)))
-                             (run! load-file (remove named-here paths)))
+                             (run! load-file (remove named-here paths))
+                             (when-let [pairs (not-empty (misnamed before))]
+                               (throw (ex-info (str "Required namespaces whose files declare another namespace,"
+                                                    " so a later require of that one skips its own file: " pairs)
+                                               {}))))
                            true)
            loaded? (try (deref loading bound-ms false)
                         (catch java.util.concurrent.ExecutionException e

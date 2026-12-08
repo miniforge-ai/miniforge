@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 798 reportable lines, over the 600-line budget; the override and its
+is 839 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -105,7 +105,12 @@ rationale are in the PR description.
   that its `ns` form requires. A dependency's `ns` form registers its
   name, so the dependent's `require` does not load it again. Files that
   declare a name resolving elsewhere go last, so a written namespace is
-  compiled against the file its required names resolve to. The program runs the loads in a future
+  compiled against the file its required names resolve to. After the
+  loads, a namespace that was required during them and whose file
+  declares another namespace fails the load. The declared name is then
+  registered as loaded, so a later `require` skips that namespace's own
+  file, and `load-file` of that file reuses the namespace with the
+  misnamed file's vars still in it. The program runs the loads in a future
   bounded by the gate's time bound. The command is printed with readable,
   unbounded printer settings, whatever the caller has bound. Before it exits, it prints its report
   on a line of its own, so a namespace that prints without a newline does
@@ -151,6 +156,9 @@ rationale are in the PR description.
 - A written file whose first form is not an `ns` form is not loaded, even
   when an `ns` form follows. This covers files such as
   `data_readers.clj` and the `in-ns` parts of a namespace.
+- A required namespace whose file declares another namespace fails the
+  gate, even when nothing uses the declared namespace. A file of that
+  kind that is loaded with `load`, not `require`, is not detected.
 - A namespace that needs an alias other than `:dev`/`:test` fails. A sweep
   of the workspace's 3,759 dev/test namespaces found one:
   `development/test/build_test.clj`, which needs `:build`.
@@ -200,6 +208,13 @@ rationale are in the PR description.
     by a written namespace: the gate fails with the broken file's error. A
     written file that declares `demo.dep` and is listed first does not
     stand in for `demo.dep` when `demo.caller` compiles;
+  - a written namespace that requires `demo.dep-shadow`, whose file
+    declares `demo.dep` with the `absent` that `demo.dep`'s own file
+    lacks, fails the gate, which names both, whether or not `demo.dep`'s
+    own file is also written. A written namespace that catches a failed
+    `require` of a namespace whose file declares it passes. Mutation
+    checks: without the check, both failing cases pass; flagging every
+    required name that has no namespace fails the caught-require case;
   - a compiled `demo.caller` class newer than the broken written source
     does not stand in for it: the gate fails. Mutation checks: with
     `require` for the files whose names resolve to them, the
