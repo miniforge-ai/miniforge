@@ -42,8 +42,10 @@
    (`ai.miniforge.codex-gap` for `...codex-gap.ledger`). A family's
    candidate tokens are keywords and def'd names present in a
    producer's before and absent from THAT producer's after -- judged
-   per file. A token that survives in another changed non-test file
-   (of any family) is still a candidate (trap-bench rep ru3d: report.clj kept
+   per file, on code alone (`code-text`): a docstring or comment that
+   names a key neither provides it nor keeps it. A token that survives
+   in another changed non-test file (of any family) is still a
+   candidate (trap-bench rep ru3d: report.clj kept
    `:skipped` as a message-template key while ledger.clj renamed its
    result key, and a family-wide rule read that as a move and passed
    the sprung tree); the error names where it survives so the
@@ -134,6 +136,26 @@
 (def ^{:stratum 0} ns-pattern
   "The name bound by a file's (ns ...) form."
   #"\(ns\s+(?:\^\S+\s+|\^\{[^}]*\}\s+)*([A-Za-z][\w.*+!?<>=-]*)")
+
+(def ^{:stratum 0} prose-pattern
+  "The prose in Clojure source: a string literal (docstrings and regex
+   literals included) and a line comment, which ends at a newline or a
+   carriage return as the reader's does. An escape is a backslash and the
+   character after it, a line terminator included (`(?s)`): a regex
+   literal may escape a newline. A character literal is matched whole, as
+   the reader reads it: the character after the backslash, then every
+   character up to whitespace (`Character/isWhitespace` or a comma) or a
+   terminating macro (`\\space`, `\\u0041`). So a quote or semicolon
+   character opens neither, and no part of its name is left as a token.
+   Possessive, so a long string literal cannot overflow the stack."
+  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|;[^\r\n]*+|\\.[^\p{javaWhitespace},;\"@^`~()\[\]{}\\]*+")
+
+(defn- ^{:stratum 0} prose-blank
+  "What `code-text` leaves of a `prose-pattern` match: an empty string
+   literal for a string, so a string type hint such as `^\"[B\"` still
+   reads as metadata, and a space for anything else."
+  [match]
+  (if (str/starts-with? match "\"") "\"\"" " "))
 
 (defn ^{:stratum 0} test-path?
   "Test files are neither producers nor a token's new home. Public for
@@ -344,6 +366,13 @@
   [content]
   (second (re-find ns-pattern (str content))))
 
+(defn ^{:stratum 1} code-text
+  "`content` with its prose (`prose-pattern`) blanked (`prose-blank`): the
+   text whose keywords and def'd names a producer provides or reads.
+   Public for tests."
+  [content]
+  (str/replace (str content) prose-pattern prose-blank))
+
 (defn ^{:stratum 1} content-tokens
   "The keyword literals and def'd names in `content` that
    `token-present?` finds there as whole tokens -- the test removed-tokens
@@ -517,14 +546,14 @@
 
 (defn- ^{:stratum 2} carrier-of-ns
   "{:path :ns :before :after} for the worktree source that declares
-   `ns-name`, or nil. A changed path's after-content is `after-of`'s
-   (nil when deleted); an unchanged path's is its base content. The
-   before-content is the namespace's in `base`'s tree, wherever it was
-   declared, so a carrier moved from .cljc to .clj does not seem to gain
-   its keywords."
+   `ns-name`, or nil; contents are code text. A changed path's after is
+   `after-of`'s (nil when deleted); an unchanged path's is its base
+   content. The before is the namespace's in `base`'s tree, wherever it
+   was declared, so a carrier moved from .cljc to .clj does not seem to
+   gain its keywords."
   [{:keys [worktree base changed after-of sources base-sources]} ns-name]
   (let [base-paths (ns-source-paths @base-sources ns-name)
-        befores (zipmap base-paths (map #(before-content worktree base %) base-paths))
+        befores (zipmap base-paths (map #(code-text (before-content worktree base %)) base-paths))
         declares? #(= ns-name (ns-name-of %))
         before (first (filter declares? (map befores base-paths)))]
     (some (fn [path]
@@ -568,7 +597,7 @@
 
 (defn ^{:stratum 3} producer-removals
   "One entry per token removed from a single producer -- present in its
-   before and absent from its own after; a producer with no
+   before's `code-text` and absent from its after's; a producer with no
    after-content (deleted, or unreadable) has lost every token -- as
    {:token :producer :read-only? :carrier}. `route-of` takes the
    producer's path, before and after and returns a function from a token
@@ -579,7 +608,7 @@
         :let [after (get after-of path "")
               carrier-of (route-of path before after)
               read-only (delay (read-only-keywords before))]
-        token (removed-tokens [before] [after])]
+        token (removed-tokens [(code-text before)] [(code-text after)])]
     {:token token
      :producer path
      :read-only? (contains? @read-only token)
@@ -628,11 +657,11 @@
    output; changed files ride on :code/files ({:path :content :action})
    with :code/file-paths as the path fallback.
 
-   `before-of`/`after-of`/`stale` are computed up front, unconditionally
-   -- each is nil-safe on its own (a nil `worktree` or empty `paths`
-   just flows through as empty results) and the work is cheap, so
-   guarding each behind its own nesting level bought nothing but extra
-   conditional depth."
+   `before-of`/`after-of`, their code texts and `stale` are computed up
+   front, unconditionally -- each is nil-safe on its own (a nil
+   `worktree` or empty `paths` just flows through as empty results) and
+   the work is cheap, so guarding each behind its own nesting level
+   bought nothing but extra conditional depth."
   [artifact ctx]
   (let [worktree (get ctx :execution/worktree-path)
         files (:code/files artifact)
@@ -656,10 +685,12 @@
                                                           (catch Exception _ nil)))]
                                       [path a])))
                          paths))
-        env {:worktree worktree :base base :paths paths :after-of after-of
+        before-code (update-vals before-of code-text)
+        after-code (update-vals after-of code-text)
+        env {:worktree worktree :base base :paths paths :after-of after-code
              :changed (set paths) :sources (delay (source-paths worktree paths))
              :base-sources (delay (base-source-paths worktree base))}
-        findings (for [[family {:keys [befores] producer-paths :paths}] (producer-families paths before-of)
+        findings (for [[family {producer-paths :paths}] (producer-families paths before-code)
                        ;; A family nobody names any more (renamed out of
                        ;; the worktree) has NO consumers -- an empty set,
                        ;; so its bare tokens match nothing.
@@ -671,7 +702,7 @@
                                                                         (str/starts-with? % own-component))))
                                                     (import-needles family)))
                              {:keys [candidates rerouted]}
-                             (judged-removals (producer-removals befores producer-paths after-of
+                             (judged-removals (producer-removals (map before-of producer-paths) producer-paths after-of
                                                                  (partial route-carrier env)))]
                        finding (concat (map rerouted-warning rerouted)
                                        (keep #(token-finding env family consumers %) candidates))]

@@ -158,6 +158,15 @@
                  (get-in ctx [:execution/phase-results phase-name :phase/gate-failures]))
                [:implement :verify])))
 
+(defn ^{:stratum 0} with-prior-retry-state
+  "ctx with `[:phase :iterations]` and `[:phase :last-error]` restored from
+   the prior implement attempt when it ended `:retrying`; else ctx as is."
+  [ctx]
+  (let [prior (get-in ctx [:execution/phase-results :implement])]
+    (cond-> ctx
+      (phase/retrying? prior)
+      (update :phase merge (select-keys prior [:iterations :last-error])))))
+
 (defn- ^{:stratum 0} gate-error-pairs
   "[gate error] for each error of each gate failure, in order. Denials are
    compared one error at a time: a gate's error list changes between rounds."

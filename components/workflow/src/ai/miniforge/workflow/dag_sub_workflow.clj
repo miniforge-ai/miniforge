@@ -120,9 +120,10 @@
      (assoc :workflow/origin-id (get context :execution/origin-id)))))
 
 (defn- ^{:stratum 0} resolve-task-base-branch
-  "Look up the branch task-def's scratch worktree should be forked from.
-   Returns either a branch name string (the resolved base) or an anomaly
-   map (multi-parent / non-forest).
+  "Look up the branch a zero- or single-dep task-def's scratch worktree
+   should be forked from, as a branch name string. A multi-dep task-def
+   forks off `merge-parents` instead; `dag/resolve-base-branch` throws on
+   one.
 
    When `:dag/branch-registry` is absent on context (test scaffolding
    that didn't bother building one), behaves exactly as if an empty
@@ -222,17 +223,11 @@
                        (merge-parents context task-def)
 
                        :else
-                       ;; v1 single-parent path returns a branch string for
+                       ;; Single-parent path returns a branch string for
                        ;; 0/1-dep tasks; lift to dag/ok so downstream
                        ;; branching has a single shape (success → dag/ok,
-                       ;; failure → anomaly map). If the v1 path ever
-                       ;; produces a map (legacy multi-parent anomaly via
-                       ;; stratum auto-wiring or similar), pass it through
-                       ;; unchanged so merge-error? still catches it.
-                       (let [s (resolve-task-base-branch context task-def)]
-                         (if (string? s)
-                           (dag/ok {:branch s})
-                           s)))
+                       ;; failure → anomaly map).
+                       (dag/ok {:branch (resolve-task-base-branch context task-def)}))
          resolved-branch (when (and base-result (dag/ok? base-result))
                            (:branch (:data base-result)))
          ;; The PR base is the dep's PUSHED branch (a chained task stacks on

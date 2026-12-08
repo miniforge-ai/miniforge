@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.budget :as budget]
+   [cheshire.core :as json]
    [clojure.java.io :as io]
    [clojure.test :as test :refer [deftest testing is]]
    [clojure.string :as str]
@@ -54,19 +55,16 @@
                  :content "(ns minimal)"
                  :action :create}]})
 
-(def ^:private ^{:stratum 0} max-turns-responses
-  "The response a --max-turns cut reaches the implementer as, per Claude CLI
-   version. The exit-1 shape mirrors the llm client's
-   `streaming-error-response`: no stderr, so the streamed text is the message."
-  (let [agent-text "Next, run the tests."]
-    {"exit 0 (older Claude CLIs)"
-     {:success true :stop-reason "max_turns" :num-turns 40 :tokens 5000
-      :tools-called ["mcp__context__context_read"]}
-     "exit 1 (current Claude CLIs)"
-     {:success false :exit-code 1
-      :error {:type "cli_error" :message agent-text :stdout agent-text}
-      :stop-reason "max_turns" :num-turns 40 :tokens 5000
-      :tools-called ["mcp__context__context_read"]}}))
+(def ^:private ^{:stratum 0} buffered-max-turns-cut-output
+  "The result object Claude Code 2.1.339 writes, with `--output-format
+   json`, for a run cut at `--max-turns 40`: the llm component's
+   claude-buffered-output-test `cut-frame` capture, counted for 40 turns,
+   without the fields the llm client does not read."
+  (json/generate-string
+   {:type "result" :subtype "error_max_turns" :is_error true
+    :stop_reason "tool_use" :terminal_reason "max_turns" :num_turns 41
+    :errors ["Reached maximum number of turns (40)"]
+    :usage {:input_tokens 4000 :output_tokens 1000}}))
 
 (defn- ^{:stratum 0} llm-response
   "Create a mock successful LLM response."
@@ -509,6 +507,27 @@
                (get sentinel :ai.miniforge.agent.implementer/recovery-codex-answers)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^:private ^{:stratum 1} max-turns-responses
+  "The response a --max-turns cut reaches the implementer as, per Claude CLI
+   version. The streamed exit-1 shape mirrors the llm client's
+   `streaming-error-response`: no stderr, so the streamed text is the message.
+   The buffered one is what a Claude client with no `on-chunk` returns for
+   the result object Claude Code 2.1.339 writes on the cut."
+  (let [agent-text "Next, run the tests."
+        buffered-client (llm/create-client
+                         {:backend :claude
+                          :exec-fn (fn [& _] {:out buffered-max-turns-cut-output :err "" :exit 1})})]
+    {"exit 0 (older Claude CLIs)"
+     {:success true :stop-reason "max_turns" :num-turns 40 :tokens 5000
+      :tools-called ["mcp__context__context_read"]}
+     "exit 1 (current Claude CLIs)"
+     {:success false :exit-code 1
+      :error {:type "cli_error" :message agent-text :stdout agent-text}
+      :stop-reason "max_turns" :num-turns 40 :tokens 5000
+      :tools-called ["mcp__context__context_read"]}
+     "exit 1, buffered call (current Claude CLIs)"
+     (llm/chat buffered-client "prompt" {:max-turns 40})}))
 
 ;; Invoke tests
 (deftest ^{:stratum 1} implementer-invoke-test

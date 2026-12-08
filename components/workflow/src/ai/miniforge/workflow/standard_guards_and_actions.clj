@@ -80,6 +80,13 @@
     :review/reviewer-failed
     :phase/timeout})
 
+(def ^{:stratum 0} phase-retried-verdicts
+  "Infrastructure verdicts implement gives only after its own in-place
+   retries reach `:budget :iterations`; they end the run without an infra
+   retry."
+  #{:implement/network-dropped
+    :implement/backend-timeout})
+
 (def ^{:stratum 0} no-op-verdicts
   "EVIDENCE-OF-ABSENCE failures — the work produced nothing actionable, so a
    retry would just reproduce the same empty result. Always fail closed.
@@ -172,7 +179,8 @@
 
 (defn ^{:stratum 1} verdict-infra-retriable?
   "Guard: true when the failing-phase verdict is a TRANSIENT infrastructure
-   verdict (timeout / rate-limit / backend-died / network-dropped) AND the
+   verdict (timeout / rate-limit / backend-died) that its phase has not
+   already retried in place (`phase-retried-verdicts`) AND the
    infra-retry budget is not yet spent. When true the guarded `:phase/fail`
    array retries the SAME phase (a backoff can clear the failure) against the
    dedicated infra budget — not the redirect/work budget. Once the budget is
@@ -183,9 +191,11 @@
    :phase/timeout verdicts are covered — they land in `infrastructure-verdicts`
    and thus participate in infra-retry before falling through to terminal."
   [state event]
-  (and (contains? infrastructure-verdicts (:phase/verdict event))
-       (< (get (fsm/context state) :infra-retry-count 0)
-          (defaults/max-infra-retries))))
+  (let [verdict (:phase/verdict event)]
+    (and (contains? infrastructure-verdicts verdict)
+         (not (contains? phase-retried-verdicts verdict))
+         (< (get (fsm/context state) :infra-retry-count 0)
+            (defaults/max-infra-retries)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
