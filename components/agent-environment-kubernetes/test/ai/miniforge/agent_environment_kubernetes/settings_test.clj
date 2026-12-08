@@ -70,3 +70,17 @@
 (deftest ^{:stratum 1} test-a-dedicated-kernel-always-names-a-runtime-class
   (is (= :anomalies.agent-environment-kubernetes/invalid-settings
          (reason (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/class] nil)))))
+
+(deftest ^{:stratum 1} test-declared-services-are-pinned-probed-and-distinct
+  (let [with-services #(kubernetes/settings-failure (assoc (fx/settings) :kubernetes/services %))
+        db (first fx/services)]
+    (testing "given services with a command probe and a TCP probe → valid"
+      (is (nil? (with-services fx/services))))
+    (testing "given a service named as the workload, two with one name, or a name too long for its /tmp volume → invalid"
+      (is (some? (with-services [(assoc db :service/name "workload")])))
+      (is (some? (with-services [db db])))
+      (is (some? (with-services [(assoc db :service/name (apply str (repeat 60 "a")))]))))
+    (testing "given an unpinned image, no probe, or a probe naming both a command and a port → invalid"
+      (is (some? (with-services [(assoc db :service/image unpinned-image)])))
+      (is (some? (with-services [(dissoc db :service/ready)])))
+      (is (some? (with-services [(assoc db :service/ready {:probe/exec ["true"] :probe/tcp-port 1})]))))))

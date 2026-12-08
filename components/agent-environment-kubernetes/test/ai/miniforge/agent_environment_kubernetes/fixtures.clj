@@ -85,13 +85,25 @@
                 metadata (conj {:metadata metadata}))]
     (json/generate-string {:kind "List" :items items})))
 
+(def ^{:stratum 0} service-image
+  "A digest-pinned image for declared services."
+  "registry.example.com/service@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+
+(def ^{:stratum 0} service-limits
+  {:limits/cpu-millicores 100 :limits/memory-mib 128 :limits/ephemeral-storage-mib 64})
+
 (defn ^{:stratum 0} pod-json
-  "What `kubectl get pod -o json` prints for a pod labelled `isolation` on
-   `runtime-class` whose Ready condition has `ready`."
-  [isolation runtime-class ready]
-  (json/generate-string {:metadata {:labels {:miniforge.ai/isolation isolation}}
-                         :spec (cond-> {} runtime-class (assoc :runtimeClassName runtime-class))
-                         :status {:phase "Running" :conditions [{:type "Ready" :status ready}]}}))
+  "What `kubectl get pod -o json` prints for a Running pod labelled
+   `isolation` on `runtime-class` whose Ready condition has `ready`, with
+   `containers` (name to ready) in its status: by default the workload,
+   ready as the condition says."
+  ([isolation runtime-class ready] (pod-json isolation runtime-class ready {"workload" (= "True" ready)}))
+  ([isolation runtime-class ready containers]
+   (json/generate-string {:metadata {:labels {:miniforge.ai/isolation isolation}}
+                          :spec (cond-> {} runtime-class (assoc :runtimeClassName runtime-class))
+                          :status {:phase "Running"
+                                   :conditions [{:type "Ready" :status ready}]
+                                   :containerStatuses (mapv (fn [[n r]] {:name n :ready r :state {:running {}}}) containers)}})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -121,6 +133,13 @@
     (swap! calls conj {:args args :stdin stdin})
     (or (some (fn [[prefix answer]] (when (= prefix (take (count prefix) args)) answer)) answers)
         (result 0 ""))))
+
+(def ^{:stratum 1} services
+  "Two declared services: one probed by a command, with a command and
+   environment variables given out of name order, and one probed by TCP."
+  [{:service/name "db" :service/image service-image :service/command ["db" "--listen"]
+    :service/env {"Z_MODE" "test" "A_USER" "agent"} :service/ready {:probe/exec ["db-ready"]} :service/limits service-limits}
+   {:service/name "cache" :service/image service-image :service/ready {:probe/tcp-port 6379} :service/limits service-limits}])
 
 (def ^{:stratum 1} not-found (failed-with "Error from server (NotFound): namespaces \"x\" not found"))
 
