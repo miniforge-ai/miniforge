@@ -1,0 +1,210 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment.history-transfer-test
+  (:require
+   [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-environment.interface.ledger :as store]
+   [ai.miniforge.agent-environment.ledger-faults :as faults]
+   [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
+   [ai.miniforge.agent-environment.ledger.disk :as disk]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [clojure.java.io :as io]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.nio.file Files]
+   [java.nio.file.attribute FileAttribute]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} temp-dir
+  []
+  (str (.toFile (Files/createTempDirectory "history-transfer-test" (into-array FileAttribute [])))))
+
+(defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
+
+(defn- ^{:stratum 0} refused-at
+  "The detail, key and revision a restore refusal names."
+  [result]
+  ((juxt :ledger-export/detail :ledger/key :ledger/revision) (:anomaly/data result)))
+
+(def ^{:stratum 0} keys-in-export-order
+  "Two keys in the order an export lists their chains."
+  (vec (sort-by disk/key-name [[:tenant-a :run :task] [:tenant-b :run :task]])))
+
+(def ^{:stratum 0} revisions-per-key 3)
+
+(defn- ^{:stratum 0} keyed-entry
+  "Revision `n`'s entry for key `k`, whose request names `k`."
+  [[tenant run task] n]
+  {:entry/request {:environment/tenant-id tenant :environment/run-id run :environment/task-id task}
+   :entry/count n})
+
+(defn- ^{:stratum 0} lock-blocked!
+  "Put a directory where `k`'s lock file belongs under `dir`, so taking the
+   key's lock fails; returns it."
+  [dir k]
+  (doto (io/file dir (str (disk/key-name k) disk/lock-suffix)) .mkdirs))
+
+(defn- ^{:stratum 0} journal-world
+  "A world over a counted fake provider whose controller keeps its leases
+   in a journal ledger under `dir`."
+  [dir]
+  (let [calls (atom {})]
+    (assoc (fx/world (faults/counting (env/fake-provider) calls (atom {})) :isolation/shared-kernel (env/journal-ledger dir))
+           :calls calls)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} first-key (first keys-in-export-order))
+
+(def ^{:stratum 1} second-key (second keys-in-export-order))
+
+(defn- ^{:stratum 1} write-revisions!
+  "Write revisions `from` up to `to` of key `k` to journal store `s`."
+  [s k from to]
+  (doseq [n (range from to)]
+    (store/write-entry! s k (when (pos? n) n) (keyed-entry k n))))
+
+(defn- ^{:stratum 1} journal-holding
+  "A fresh journal directory holding `revisions-per-key` revisions of each key."
+  []
+  (let [dir (temp-dir)
+        s (env/journal-ledger dir)]
+    (doseq [k keys-in-export-order
+            n (range revisions-per-key)]
+      (store/write-entry! s k (when (pos? n) n) (keyed-entry k n)))
+    dir))
+
+(defn- ^{:stratum 1} histories
+  "Every key's verified history in the journal under `dir`."
+  [dir]
+  (into {} (map (juxt identity (partial env/ledger-history dir))) keys-in-export-order))
+
+(defn- ^{:stratum 1} tip-file
+  "The newest record file of `k`'s chain under `dir`."
+  [dir k]
+  (chain-files/chain-file dir k revisions-per-key))
+
+(defn- ^{:stratum 1} export-path [] (str (io/file (temp-dir) "history-export.edn")))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-restored-history-holds-the-same-chains
+  (let [source (journal-holding)
+        file (export-path)
+        target (temp-dir)
+        exported (env/export-ledger-history! source file)]
+    (is (= [2 6] ((juxt :ledger-history/keys :ledger-history/records) exported)))
+    (is (= {:ledger-history/written keys-in-export-order :ledger-history/unchanged []}
+           (env/restore-ledger-history! target file)))
+    (is (= (histories source) (histories target)))
+    (testing "given the restored journal exported → the same digest"
+      (is (= (:ledger-history/digest exported)
+             (:ledger-history/digest (env/export-ledger-history! target (export-path))))))
+    (testing "given the same export restored again → every chain unchanged"
+      (is (= {:ledger-history/written [] :ledger-history/unchanged keys-in-export-order}
+             (env/restore-ledger-history! target file))))))
+
+(deftest ^{:stratum 2} test-a-controller-over-a-restored-history-serves-the-same-lease
+  (let [source (temp-dir)
+        w (journal-world source)
+        req (fx/request w (:a w))
+        acquired (fx/acquire w (:a w) req)
+        lease (:environment/lease acquired)
+        file (export-path)
+        target (temp-dir)]
+    (env/export-ledger-history! source file)
+    (env/restore-ledger-history! target file)
+    (let [c (faults/controller-over w (env/journal-ledger target))]
+      (is (zero? (:exec/exit (env/exec! c (:a w) lease fx/probe-command))))
+      (is (= :anomalies.agent-environment/forged-tenant (reason (env/exec! c (:b w) lease fx/probe-command))))
+      (is (= acquired (faults/reacquire w c req)))
+      (is (= 1 (:provision! @(:calls w)))))))
+
+(deftest ^{:stratum 2} test-a-restore-appends-only-the-records-the-destination-lacks
+  (let [source (journal-holding)
+        target (temp-dir)
+        earlier (export-path)
+        later (export-path)]
+    (env/export-ledger-history! source earlier)
+    (env/restore-ledger-history! target earlier)
+    (write-revisions! (env/journal-ledger source) first-key revisions-per-key (* 2 revisions-per-key))
+    (env/export-ledger-history! source later)
+    (is (= {:ledger-history/written [first-key] :ledger-history/unchanged [second-key]}
+           (env/restore-ledger-history! target later)))
+    (is (= (histories source) (histories target)))
+    (testing "given the live journal's newest record deleted → restoring the export puts it back"
+      (let [before (histories source)]
+        (io/delete-file (chain-files/chain-file source second-key revisions-per-key))
+        (is (= {:ledger-history/written [second-key] :ledger-history/unchanged [first-key]}
+               (env/restore-ledger-history! source later)))
+        (is (= before (histories source)))))))
+
+(deftest ^{:stratum 2} test-a-destination-holding-other-records-is-a-conflict
+  (let [source (journal-holding)
+        file (export-path)]
+    (env/export-ledger-history! source file)
+    (testing "given another entry at revision 1 → a conflict there, and nothing written"
+      (let [target (temp-dir)]
+        (store/write-entry! (env/journal-ledger target) first-key nil {:entry/count -1})
+        (let [result (env/restore-ledger-history! target file)]
+          (is (= :anomalies.agent-environment/ledger-restore-conflict (reason result)))
+          (is (= [{:ledger/key first-key :ledger/revision 1}] (get-in result [:anomaly/data :ledger-history/conflicts]))))
+        (is (= [first-key] (chain-files/chain-keys target)))))
+    (testing "given more records than the export → a conflict past its last"
+      (let [target (journal-holding)]
+        (write-revisions! (env/journal-ledger target) second-key revisions-per-key (inc revisions-per-key))
+        (is (= [{:ledger/key second-key :ledger/revision (inc revisions-per-key)}]
+               (get-in (env/restore-ledger-history! target file) [:anomaly/data :ledger-history/conflicts])))))
+    (testing "given the live journal's newest record rewritten → the export exposes it"
+      (let [tip (tip-file source first-key)]
+        (spit tip (str/replace-first (slurp tip) ":entry/count 2" ":entry/count 7"))
+        (is (= [{:ledger/key first-key :ledger/revision revisions-per-key}]
+               (get-in (env/restore-ledger-history! source file) [:anomaly/data :ledger-history/conflicts])))))))
+
+(deftest ^{:stratum 2} test-an-entry-filed-under-another-key-exports-but-does-not-restore
+  (let [source (temp-dir)
+        file (export-path)]
+    (store/write-entry! (env/journal-ledger source) first-key nil (keyed-entry second-key 0))
+    (is (= 1 (:ledger-history/records (env/export-ledger-history! source file))))
+    (is (= [:ledger-export/misplaced-entry first-key 1] (refused-at (env/restore-ledger-history! (temp-dir) file))))))
+
+(deftest ^{:stratum 2} test-a-chain-that-does-not-verify-is-not-exported
+  (let [source (journal-holding)
+        file (export-path)]
+    (io/delete-file (chain-files/chain-file source first-key 2))
+    (let [result (env/export-ledger-history! source file)]
+      (is (= [:anomalies.agent-environment/ledger-unavailable :history/missing-record 2]
+             [(reason result) (get-in result [:anomaly/data :ledger/detail]) (get-in result [:anomaly/data :ledger/revision])])))
+    (is (not (.exists (io/file file))))))
+
+(deftest ^{:stratum 2} test-a-restore-a-write-interrupts-finishes-when-run-again
+  (let [source (journal-holding)
+        file (export-path)
+        target (temp-dir)
+        blocker (lock-blocked! target second-key)]
+    (env/export-ledger-history! source file)
+    (let [interrupted (env/restore-ledger-history! target file)]
+      (is (= :anomalies.agent-environment/ledger-unavailable (reason interrupted)))
+      (is (= [first-key] (get-in interrupted [:anomaly/data :ledger-history/written]))))
+    (io/delete-file blocker)
+    (is (= {:ledger-history/written [second-key] :ledger-history/unchanged [first-key]}
+           (env/restore-ledger-history! target file)))
+    (is (= (histories source) (histories target)))))

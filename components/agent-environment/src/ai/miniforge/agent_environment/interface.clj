@@ -25,6 +25,7 @@
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.ledger.file :as file-ledger]
+   [ai.miniforge.agent-environment.ledger.history-transfer :as history-transfer]
    [ai.miniforge.agent-environment.ledger.journal :as journal-ledger]
    [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
    [ai.miniforge.agent-environment.ledger.transfer :as transfer]
@@ -196,6 +197,36 @@
    not hold."
   [dir k]
   (or (v/check v/LocalPath dir) (journal-ledger/history dir k)))
+
+(defn ^{:stratum 0} export-ledger-history!
+  "Write every key's history in the journal ledger under `dir` to `file`:
+   each chain's records as stored, oldest first, with a digest over them
+   all, each chain verified whole first. Entries are copied as the journal
+   holds them; restore checks them. Stop every controller using `dir`
+   first, and keep `file` out of `dir`, which the journal reads as chains.
+   Returns `{:ledger-history/keys n :ledger-history/records m
+   :ledger-history/digest d}`, or the refusal for a chain that does not
+   verify or a directory that cannot be read."
+  [dir file]
+  (or (v/check v/LocalPath dir v/LocalPath file) (history-transfer/export! dir file)))
+
+(defn ^{:stratum 0} restore-ledger-history!
+  "Replay the history export in `file` into the journal ledger under `dir`.
+   Every chain is read, linked and compared with the one `dir` holds for
+   its key before the first write, so nothing is written when the export
+   cannot be read, was changed after export, or has a record missing,
+   unlinked, or filed under a key its request or lease does not name
+   (`ledger-export-invalid`, naming the key and revision); when `dir`
+   holds a record that differs from the export's at its revision, or more
+   records than it (`ledger-restore-conflict`, listing each key and
+   revision under `:ledger-history/conflicts`); or when a chain in `dir`
+   does not verify. Records `dir` lacks are appended as the same bytes,
+   so each chain's digests and links are kept. Returns
+   `{:ledger-history/written [k] :ledger-history/unchanged [k]}`; a write
+   refused returns its anomaly carrying both lists so far, and restoring
+   the same export again finishes the job."
+  [dir file]
+  (or (v/check v/LocalPath dir v/LocalPath file) (history-transfer/restore! dir file)))
 
 (defn ^{:stratum 0} sweep-orphans!
   "Delete every environment the provider holds at one of `acting`'s
