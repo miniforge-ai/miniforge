@@ -30,6 +30,18 @@ root, some of them fail on main:
 - `cli.workflow-runner.resume-records-test/a-live-target-test` failed on
   a real bug, fixed by #2683.
 
+Running the bases' tests also breaks two suites that were passing:
+
+- `event-stream.sinks-test` and `event-stream.retention-hold-test`: a
+  project runs every brick's tests in one JVM, and cli's tests (run
+  before event-stream's) load `workflow.checkpoint-store-gc`, whose
+  `::checkpoint` retention hold keeps an archive whose events it cannot
+  read. The cleanup tests' `"{}"` event files are such archives, so
+  cleanup prunes nothing.
+- `mcp-context-server.context-confinement-test`: `context_grep` falls
+  back to ripgrep, which the CI runner image does not ship; with no `rg`
+  every search answers "No matches found."
+
 ## Changes in Detail
 
 - `bases/{cli,lsp-mcp-bridge,mcp-context-server}/deps.edn`: a `:test`
@@ -64,6 +76,13 @@ root, some of them fail on main:
 - `scripts/test-since-stable.bb`: the three bases leave
   `known-untested-bricks`. `bb test` fails while a listed brick is
   tested.
+- `event-stream/test/.../test_helpers/retention_holds.clj`: new
+  `without-registered-holds` fixture runs a test with only the default
+  retention hold and restores the registered ones after.
+  `sinks-test` and `retention-hold-test` use it, so their cleanup results
+  no longer depend on which namespaces the JVM loaded first.
+- `.github/workflows/ci.yml`: the Test job installs ripgrep before the
+  tests run.
 
 ## Known limit
 
@@ -79,16 +98,22 @@ components the app profile's home, which is outside this PR.
   runs the three bases in `miniforge` and `miniforge-tui`, and the two
   MCP bases in `miniforge-core`.
 - Each fixed test fails on main and passes here.
-- In this session's sandbox,
-  `lsp-mcp-bridge.installer-integrity-test/cleanup-removes-symlink-without-following-it-test`
-  fails because the sandbox's `tar` wrapper stores a symlink pointing
-  outside the archive as a plain file. CI's GNU tar is the check.
+- With `workflow.checkpoint-store-gc` required first, `sinks-test` and
+  `retention-hold-test` fail 7 assertions without the fixture (as in CI)
+  and pass with it; the registered holds are the same before and after.
+- With `clojure.java.shell/sh` throwing "Cannot run program \"rg\"",
+  `context-confinement-test` fails the same 5 assertions as CI; with `rg`
+  on the path it passes.
+- `installer-integrity-test` passes in CI. In this session's sandbox its
+  symlink test fails: the sandbox's `tar` wrapper keeps an archive's
+  links inside its folder.
 - `bb pre-commit` on each commit; `bb pr-budget` on the branch.
 
 ## Deployment Plan
 
-Test-only. Main's CI `bb test:poly` runs these suites from the next push,
-adding the cli suite's run time once per project that contains it.
+Test and CI only. Main's CI `bb test:poly` runs these suites from the
+next push, adding the cli suite's run time once per project that
+contains it.
 
 ## Related Issues/PRs
 

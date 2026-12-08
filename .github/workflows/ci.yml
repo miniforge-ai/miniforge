@@ -214,6 +214,12 @@ jobs:
           restore-keys: |
             clojure-${{ runner.os }}-
 
+      # mcp-context-server's context_grep falls back to ripgrep for files
+      # outside its cache, and its tests search through it. The runner
+      # image does not ship rg.
+      - name: Install ripgrep
+        run: sudo apt-get update && sudo apt-get install -y ripgrep
+
       # Pull requests use stable-derived changed-and-affected scope. Main
       # pushes keep the full suite as the stable-tag authority (`bb test:all`
       # is `bb test:poly`, `bb test:integration` and `bb test:dev`, split
