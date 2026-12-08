@@ -96,9 +96,10 @@ The card offered three options. This PR combines the mechanical parts of
      reader-conditional setting below.
    - Removed tokens and survives-in compare code text (`code-text`,
      from #2680), so a docstring that names a key neither provides nor
-     keeps it. A carrier compares the keywords its forms use
-     (`keyword-use-map`), so a key in a docstring, a comment or a `#_`
-     form does not carry it. A carrier whose base cannot be read gained
+     keeps it. A carrier compares the keywords its forms use in the
+     `:clj` branch, the one Clojure loads (`keyword-use-map`), so a key in
+     a docstring, a comment, a `#_` form, a `(comment ...)` body or a
+     `:cljs` branch does not carry it. A carrier whose base cannot be read gained
      nothing: making it readable does not make its keys look new. `keyword-use-map`, `read-only-keywords` and
      `required-names` read the raw source: `code-text` blanks every
      string to `""` and every character literal to a space, so a set or
@@ -122,17 +123,22 @@ The card offered three options. This PR combines the mechanical parts of
      metadata. A `#?@` splice walks each branch's elements, so a
      list-valued branch, `#?@(:clj (:k 0))`, is data, not a call. A
      `case` whose clauses hold a splice is all data: the reader has not
-     paired its tests and results. A
+     paired its tests and results. A list headed by a reader
+     conditional, `(#?(:clj quote) (:k))`, is data: the reader has not
+     chosen its head. A `(comment ...)` body never runs, so its keywords
+     neither make a key read-only nor stop it being read-only; a key used
+     only there is not read-only. A
      quoted or syntax-quoted keyword and a `case` test constant are
      data. An auto-resolved keyword resolves through the ns
      form's name and aliases, so `::s/timeout` and `:ai.m.schema/timeout`
-     are one keyword. None of the 744 files that use `::` keywords
+     are one keyword. None of the 745 files that use `::` keywords
      changes its read-only set, and none becomes unreadable. Compared with the text match it replaces, across
-     the repo's source files: 522 keywords become read-only because their
-     other occurrences are in docstrings, comments or strings, and 175
-     stop being read-only (mentioned only in a docstring, or used as
-     data: quoted, a `case` constant, a reader-conditional feature key, a
-     type-hint `:tag`).
+     the repo's source files: 860 keywords become read-only because their
+     other occurrences are in docstrings, comments, strings or
+     `(comment ...)` bodies, and 202 stop being read-only (called only in
+     a docstring or a `(comment ...)` body, or used as data: quoted, a
+     `case` constant, a reader-conditional feature key, a type-hint
+     `:tag`).
    - `token-finding` applies the alias-line predicate (`family-line-pred`,
      `family-aliases`, `names-family?`) to read-only candidates. When it
      sets every hit aside, it reports the set-aside files as a warning.
@@ -173,7 +179,11 @@ The card offered three options. This PR combines the mechanical parts of
 - Only the ns form's `:clj` requires route. A run-time `(require ...)`
   call, bb.edn's `:requires`, a require in a `:bb` or `:cljs` branch,
   and every require of a file edamame cannot read whole route nothing,
-  so such a move stays denied as before.
+  so such a move stays denied as before. Likewise only a carrier's
+  `:clj` branch carries a key: a key moved into a `:bb` or `:cljs`
+  branch stays denied.
+- A `(comment ...)` form is read as `clojure.core/comment`, whose body
+  never runs, even in a file that excludes it and defines its own.
 - Follow-up, already on `main`: `import-needles` matches a family as a
   prefix, so `[ai.miniforge.workflow` also matches
   `ai.miniforge.workflow-foo`.
@@ -198,8 +208,8 @@ The card offered three options. This PR combines the mechanical parts of
    - run 45: `check-passes-a-file-that-stops-reading-another-components-key`
    - the trap-bench rename, where the producer already required a sibling
      that uses `:skipped` in another sense, a sibling that gains
-     `:skipped` only in a `#_` form, or a sibling whose unreadable base a
-     cleanup makes readable:
+     `:skipped` only in a `#_` form, a `(comment ...)` body or a `:cljs`
+     branch, or a sibling whose unreadable base a cleanup makes readable:
      `check-denies-a-rename-a-required-namespace-already-carried`
    - the same rename, where the producer gains no real require of the
      sibling: a quoted symbol, a `#_` or commented require, or a
@@ -213,7 +223,8 @@ The card offered three options. This PR combines the mechanical parts of
      require flat, with commas around `:as`, as a prefix list, as a
      prefix vector, and as a prefix list inside a `:bb` splice
    - `check-denies-a-renamed-key-the-producer-uses-as-data`: returned
-     quoted, and matched as a grouped `case` constant
+     quoted, quoted through a reader conditional, and matched as a
+     grouped `case` constant
    - `check-denies-a-def-moved-to-a-required-namespace`
 2. **`stale_references_scope_test.clj`**: the per-producer removal tests
    now go through `producer-removals` and `judged-removals`.
@@ -226,7 +237,10 @@ The card offered three options. This PR combines the mechanical parts of
    - Dropping the prefix-list needle failed the prefix-list option-key
      case; dropping the metadata walk failed the metadata case;
      dropping the `case` rule failed both `case` checks.
-4. Both namespaces pass: 39 tests, 178 assertions, and `main`'s
+   - Deleting the reader-conditional-head rule, the `comment` rule, the
+     read-only exemption for `comment` uses, or the carriers' `:clj`
+     read each failed its new case.
+4. Both namespaces pass: 39 tests, 184 assertions, and `main`'s
    `stale_references_prose_test.clj` passes beside them. clj-kondo reports no
    findings. stratum-lint reports only the pre-existing SL003.
 
@@ -247,6 +261,6 @@ Ships with the next build. No configuration or data migration.
 - [x] All three dogfood shapes pass, and the trap-bench rename is still denied
 - [x] Fail-open guards and per-file judging unchanged
 - [x] No new layer in an over-budget file; override disclosed
-- [x] Commit budgets checked; the PR is 623 reportable lines, over the
+- [x] Commit budgets checked; the PR is 632 reportable lines, over the
       600 budget by operator decision, with the override and its rationale
       in the PR description

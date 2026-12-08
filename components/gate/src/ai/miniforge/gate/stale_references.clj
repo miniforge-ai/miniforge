@@ -195,7 +195,7 @@
     (and (str/starts-with? s ":") (str/includes? s "/"))))
 
 (def ^{:stratum 0} clj-branch
-  "Reader options for a namespace's requires: the branch Clojure loads."
+  "Reader options for the branch Clojure loads: requires and carrier keywords."
   {:read-cond :allow :features #{:clj}})
 
 (def ^{:stratum 0} every-branch
@@ -241,9 +241,10 @@
 
 (defn- ^{:stratum 0} keyword-uses
   "[keyword use] for each keyword in `form` and its metadata: :call where
-   it heads a list that is evaluated, :data anywhere else -- a quoted
-   form, a `case` test constant, and every clause of a `case` whose
-   clauses hold a `#?@` splice included -- every reader-conditional
+   it heads a list that is evaluated, :comment in a `comment` body,
+   :data anywhere else -- a quoted form, a `case` test constant, every
+   clause of a `case` whose clauses hold a `#?@` splice, and a list
+   headed by a reader conditional included -- every reader-conditional
    branch included."
   [form]
   (let [uses #(mapcat keyword-uses %)
@@ -254,6 +255,8 @@
               (reader-conditional? form) (uses (cond->> (:form form) (:splicing? form) (mapcat #(if (sequential? %) % [%]))))
               (not (seq? form)) (when (coll? form) (uses form))
               (= 'quote (first form)) (as-data (rest form))
+              (reader-conditional? (first form)) (as-data form)
+              (#{'comment 'clojure.core/comment} (first form)) (map (fn [[kw _]] [kw :comment]) (uses (rest form)))
               (#{'case 'clojure.core/case} (first form))
               (let [[_ expr & clauses] form]
                 (concat (uses [expr])
@@ -453,16 +456,17 @@
 
 (defn- ^{:stratum 1} keyword-use-map
   "{keyword #{use}} for each keyword `content`'s forms use
-   (`keyword-uses`) -- none in a string, a comment or a `#_` form.
+   (`keyword-uses`), read with `branch` -- none in a string, a `;`
+   comment or a `#_` form.
    `::s/k` resolves through the ns form's name and aliases, so it and
    `:a.s/k` are one keyword. Nil, not empty, when `content` cannot be
    read or uses an alias the ns form does not bind."
-  [content]
+  [content branch]
   (let [ns-form (first (source-forms content clj-branch))
         aliases (into {:current (when (and (seq? ns-form) (= 'ns (first ns-form))) (second ns-form))}
                       (for [[lib {:keys [as as-alias]}] (ns-libspecs ns-form) :when (or as as-alias)]
                         [(or as as-alias) (symbol lib)]))]
-    (when-let [forms (source-forms content (assoc every-branch :auto-resolve aliases))]
+    (when-let [forms (source-forms content (merge every-branch branch {:auto-resolve aliases}))]
       (reduce (fn [acc [kw use]] (update acc (str kw) (fnil conj #{}) use)) {} (mapcat keyword-uses forms)))))
 
 (defn- ^{:stratum 1} source-paths
@@ -527,10 +531,10 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} read-only-keywords
-  "The keywords `content` only calls, as in `(:data r)` -- every use
-   heads a list that is not quoted (`keyword-use-map`). Public for tests."
+  "The keywords `content` only calls, as in `(:data r)`: called outside a
+   `comment` body and used there no other way (`keyword-use-map`). Public for tests."
   [content]
-  (into #{} (keep (fn [[token uses]] (when (= #{:call} uses) token))) (keyword-use-map content)))
+  (into #{} (keep (fn [[token uses]] (when (= #{:call} (disj uses :comment)) token))) (keyword-use-map content every-branch)))
 
 (defn- ^{:stratum 2} first-hit
   "`{:file :line :text}` for the first line of `path` that references
@@ -556,8 +560,9 @@
 
 (defn- ^{:stratum 2} carrier-of-ns
   "{:path :ns :before :after} for the worktree source that declares
-   `ns-name`, or nil; before and after are the keywords its forms use
-   (`keyword-use-map`), nil when unreadable. A changed path's after is `after-of`'s (nil when
+   `ns-name`, or nil; before and after are the keywords used outside
+   `comment` bodies in the branch Clojure loads (`keyword-use-map`),
+   nil when unreadable. A changed path's after is `after-of`'s (nil when
    deleted); an unchanged path's is its base content. The before is the
    namespace's in `base`'s tree, wherever it was declared, so a carrier
    moved from .cljc to .clj does not seem to gain its keywords."
@@ -566,7 +571,7 @@
         befores (zipmap base-paths (map #(before-content worktree base %) base-paths))
         declares? #(= ns-name (ns-name-of %))
         before (first (filter declares? (map befores base-paths)))
-        keyword-set #(when-let [uses (keyword-use-map %)] (set (keys uses)))]
+        keyword-set #(when-let [uses (keyword-use-map % clj-branch)] (into #{} (keep (fn [[kw use]] (when (not= #{:comment} use) kw))) uses))]
     (some (fn [path]
             (let [after (if (contains? changed path) (get after-of path) (get befores path))]
               (when (declares? after)

@@ -146,14 +146,15 @@
     (is (= #{":data"} (stale/read-only-keywords "#(:data %)")))
     (is (= #{":data-x"} (stale/read-only-keywords "(:data-x r) (get r :data) {:data 1}")))
     (is (= #{} (stale/read-only-keywords "(read-ledger)"))))
-  (testing "given a keyword called after reader whitespace, or in any reader branch → still only called"
+  (testing "given a keyword called after reader whitespace, in any reader branch, or built only in a comment body → still only called"
     (is (= #{":data"} (stale/read-only-keywords "( :data r)\n(,\n :data q)")))
     (is (= #{":data"} (stale/read-only-keywords "#?(:bb (:data r) :clj (:data q))")))
-    (is (= #{":data"} (stale/read-only-keywords "[#?@(:clj [(:data r)])]"))))
-  (testing "given a keyword quoted, syntax-quoted, a case constant, in metadata, another reader branch or a splice → not"
+    (is (= #{":data"} (stale/read-only-keywords "[#?@(:clj [(:data r)])]")))
+    (is (= #{":data"} (stale/read-only-keywords "(:data r) (comment {:data 1})"))))
+  (testing "given a keyword quoted, syntax-quoted, a case constant, in metadata, a comment body, another reader branch or a splice → not"
     (doseq [content ["(defn read-ledger [] '(:skipped))" "(defn f [] `(:skipped))"
                      "(defn f [s] (case s (:skipped :ignored) :ok :err))" "(case s #?@(:clj [1 :one]) (:skipped :i) :s :e)"
-                     "^{:skipped true} (defn f [r] (:skipped r))" "#?(:bb (:skipped r) :clj {:skipped 1})"
+                     "^{:skipped true} (defn f [r] (:skipped r))" "#?(:bb (:skipped r) :clj {:skipped 1})" "(comment (:skipped r))"
                      "(:skipped r) (hash-map #?@(:clj (:skipped 0)))" "(:skipped r) {#?@(:clj [:skipped 0])}"]]
       (is (not (contains? (stale/read-only-keywords content) ":skipped")) content)))
   (testing "given a keyword auto-resolved through the ns form → one keyword with its explicit spelling"
@@ -462,12 +463,13 @@
           result (check-after (ledger-trap-files header) (renamed-ledger header))]
       (is (false? (:passed? result)))
       (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
-  (testing "given the same rename while that sibling gains the old key only in a #_ form → still denied"
-    (let [header "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"
-          report "components/c/src/ai/m/c/report.clj"
-          result (check-after (assoc (ledger-trap-files header) report "(ns ai.m.c.report)")
-                              (assoc (renamed-ledger header) report "(ns ai.m.c.report)\n#_{:skipped 0}"))]
-      (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
+  (doseq [gained ["#_{:skipped 0}" "(comment {:skipped 0})" "#?(:cljs (def example {:skipped 0}))"]]
+    (testing (str "given the same rename while that sibling gains the old key only in " gained " → still denied")
+      (let [header "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"
+            report "components/c/src/ai/m/c/report.clj"
+            result (check-after (assoc (ledger-trap-files header) report "(ns ai.m.c.report)")
+                                (assoc (renamed-ledger header) report (str "(ns ai.m.c.report)\n" gained)))]
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
   (testing "given the same rename while a cleanup makes that sibling readable, its base unreadable → still denied"
     (let [header "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"
           report "components/c/src/ai/m/c/report.clj"
@@ -566,7 +568,9 @@
 (deftest ^{:stratum 2} check-denies-a-renamed-key-the-producer-uses-as-data
   (doseq [[shape before after] [["returns quoted" "'(:skipped)" "'(:torn-lines)"]
                                 ["matches as a case constant" "(case s (:skipped :ignored) :ok :err)"
-                                 "(case s (:torn-lines :ignored) :ok :err)"]]]
+                                 "(case s (:torn-lines :ignored) :ok :err)"]
+                                ["quotes through a reader conditional" "(#?(:clj quote :cljs quote) (:skipped))"
+                                 "(#?(:clj quote :cljs quote) (:torn-lines))"]]]
     (testing (str "given a key the producer " shape " → not read-only, so a
                   consumer using it on a line that names no alias is stale")
       (let [ledger "components/c/src/ai/m/c/ledger.clj"
