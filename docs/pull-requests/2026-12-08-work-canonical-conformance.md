@@ -138,8 +138,10 @@ contract.
   principal under the spawning tenant (§11.1).
 - `ariadne-owned-records`: records carry one owner slot (A2); principal
   and channel go in provenance (§6). Execution artifacts take the acting
-  tenant, domain outputs their target's owner. Sealed bundles are never
-  modified (N6 §2.14).
+  tenant, domain outputs their target's owner. Backfill never rewrites
+  an emitted event (N3 §1.1) or an evidence bundle (N6 §1.1, §2.14); a
+  sidecar record carries their owner. Events carry an owner only after
+  an N3 envelope amendment (§7.1).
 - `ariadne-engagement`: export follows ownership (§7); ending an
   engagement leaves records with their owner.
 - `ariadne-attested-contracts`: cites §13.6 as the RFC's row 2 reads it,
@@ -221,7 +223,10 @@ Recorded in the specs; none is resolved here.
    - the Annex A.3 agent and failover events;
    - a phase-completed stop-reason field;
    - N2 §4.2 and §4.3's phase-failed and machine-transition events, or
-     their mapping onto phase-completed `:failure` and `workflow/failed`.
+     their mapping onto phase-completed `:failure` and `workflow/failed`;
+   - an owner tenant on the event envelope, which the RFC's
+     owner-on-every-record row needs (N3 §7.1: an envelope change is a
+     change to N3).
 2. `:task/id`: a string in N1 §2.28 and N2 §3.2.1, a uuid in N3, N6,
    N11 and N5-delta-3. Dependency key: `:task/deps` in N2 §13.4,
    `:task/dependencies` in N6 and N5-delta-3.
