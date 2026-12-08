@@ -82,8 +82,11 @@ only. The Claude preflight probe builds its own command (already
   `:cost-usd`, `:stop-reason` and `:num-turns`. Before, its `:tokens` was 0
   and it had no cost, so token and cost accounting (`agent/budget.clj`) now
   see these calls.
-- A failed buffered Claude call's `[:error :stdout]` holds the CLI's JSON
-  result object rather than its plain text.
+- On a non-zero exit, a buffered Claude call's `[:error :stdout]` holds the
+  parsed text that is also its message: the result's `errors`, else its
+  `result` text, else the raw output when both are blank. Before, it held
+  the CLI's plain-text stdout. The raw JSON line is in `[:error :stdout]`
+  only for the exit-0 errors (`empty_success_output`, a rate-limit notice).
 - Claude stdout that is not JSON is a parse anomaly; with no answer left,
   the call fails with `empty_success_output` where plain text read it as the
   answer. Claude Code writes the result object on every exit observed.
