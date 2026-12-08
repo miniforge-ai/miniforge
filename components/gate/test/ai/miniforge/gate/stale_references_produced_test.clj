@@ -56,7 +56,31 @@
   "A file importing the producer's family that builds its own `:data` map."
   "(ns cli.run (:require [workflow.sub :as sub]))\n(defn failure [e] {:data (ex-data e)})")
 
+(def ^{:stratum 0} check-src
+  "A producer whose fn destructures `:status` by symbol, which no keyword
+   literal names, beside `sub-workflow-src`'s set of strings."
+  "(ns workflow.sub)\n(def exts #{\"clj\" \"cljs\"})\n(defn check [{:keys [status]}] status)")
+
+(def ^{:stratum 0} check-renamed
+  "`check-src` once its fn destructures `:state` instead."
+  "(ns workflow.sub)\n(def exts #{\"clj\" \"cljs\"})\n(defn check [{:keys [state]}] state)")
+
+(def ^{:stratum 0} caller-src
+  "A file importing the producer's family that passes `:status` to it."
+  "(ns cli.run (:require [workflow.sub :as sub]))\n(defn run [] (sub/check {:status 1}))")
+
+(deftest ^{:stratum 0} names-hold-every-keyword-and-destructured-key
+  (testing "given keys destructured in a let or behind a reader conditional → each is named"
+    (is (= #{":keys" ":class"} (produced/names "(defn render [opts] (let [{:keys [class]} opts] class))")))
+    (is (= #{":clj" ":keys" ":status"} (produced/names "#?(:clj (defn f [{:keys [status]}] status))"))))
+  (testing "given content edamame cannot read → no keyword is named"
+    (is (= #{} (produced/names "(defn f [{:keys [status]}] status")))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} check-extended
+  "`check-src` with a fn added beside the unchanged one."
+  (str check-src "\n(defn ready? [m] (check m))"))
 
 (deftest ^{:stratum 1} written-keywords-are-produced
   (testing "given keywords written as data → each is produced"
@@ -100,12 +124,15 @@
 (deftest ^{:stratum 1} api-keywords-are-produced
   (testing "given keys a fn destructures and a defmethod dispatch value → each is produced"
     (is (= #{":name" ":id"} (produced-in "(defn f [{n :name :keys [:id] :as m}] n)")))
-    (is (= #{":status" "check"} (produced-in "(defn check [{:keys [status]}] (get defaults :status status))")))
-    (is (= #{":run/id" ":run/kind"} (produced-in "(defn f [{:keys [run/id] :run/keys [kind]}] (get m :run/id (:run/kind m)))")))
+    (is (= #{":status" "check"} (produced-in "(defn check [{:keys [status]}] status)")))
+    (is (= #{":run/id" ":run/kind"} (produced-in "(defn f [{:keys [run/id] :run/keys [kind]}] [id kind])")))
     (is (= #{":skipped"} (produced-in "(defmethod handle :skipped [x] x)")))
     (is (= #{":skipped" ":ignored"} (produced-in "(defn f [#?(:clj {x :skipped} :cljs {x :ignored})] x)"))))
   (testing "given a :keys vector holding a string and a number → only its symbol's key is produced"
-    (is (= #{":id"} (produced-in "(defn f [{:keys [\"s\" 1 id]}] (get m :id id))")))))
+    (is (= #{":id"} (produced-in "(defn f [{:keys [\"s\" 1 id]}] (get m :id id))"))))
+  (testing "given keys a namespaced map writes → each is produced, an auto-resolved key not"
+    (is (= #{":run/kind" ":batch" "defaults"} (produced-in "(def defaults #:run{:kind :batch})")))
+    (is (= #{} (produced-in "(defn f [{::keys [id] :keys [::kind]}] [id kind])")))))
 
 (deftest ^{:stratum 1} read-keywords-are-not-produced
   (testing "given keywords only read or passed to a function → none is produced"
@@ -155,3 +182,35 @@
                   {:execution/worktree-path dir})]
       (is (true? (:passed? result)))
       (is (empty? (:errors result))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} removed-api-keywords
+  (testing "given a fn that renames a key it destructures by symbol → the old key is removed"
+    (is (= [":status"] (stale/removed-tokens [check-src] [check-renamed]))))
+  (testing "given unchanged keys no keyword literal names → none is removed"
+    (is (= [] (stale/removed-tokens [check-src] [check-src])))
+    (is (= [] (stale/removed-tokens [check-src] [check-extended])))
+    (is (= [] (stale/removed-tokens ["(def defaults #:run{:kind :batch})"] ["(def defaults #:run{:kind :batch})"]))))
+  (testing "given a destructured key the fn moves from its parameters into a let → it is not removed"
+    (is (= [] (stale/removed-tokens ["(defn render [{:keys [class]}] class)"]
+                                    ["(defn render [opts] (let [{:keys [class]} opts] class))"])))))
+
+(deftest ^{:stratum 2} check-reads-destructured-keys
+  (testing "given a renamed destructured key an importer still passes → the gate fails on it"
+    (let [dir    (temp-git-repo {sub-workflow-path check-src
+                                 "components/cli/src/cli/run.clj" caller-src})
+          _      (spit (str dir "/" sub-workflow-path) check-renamed)
+          result (check/check-stale-references
+                  {:code/files [{:path sub-workflow-path :content check-renamed :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [":status"] (mapv :token (:errors result))))))
+  (testing "given a fn added beside an unchanged destructured key, in a file whose blanked strings repeat → the gate passes"
+    (let [dir    (temp-git-repo {sub-workflow-path check-src
+                                 "components/cli/src/cli/run.clj" caller-src})
+          _      (spit (str dir "/" sub-workflow-path) check-extended)
+          result (check/check-stale-references
+                  {:code/files [{:path sub-workflow-path :content check-extended :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (true? (:passed? result))))))

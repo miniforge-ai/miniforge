@@ -30,8 +30,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} removed-per-file
-  "Tokens removed from any single producer: present in a file's before
-   (its content, not its code) and absent from that same file's after.
+  "Tokens removed from any single producer: produced by a file's before
+   and not named by that same file's after (`refs/removed-tokens`, each
+   read from its content, not its code).
    `after-of` maps path to after-content; a producer with no
    after-content -- deleted, or unreadable -- has lost every token it had.
    Longest first, deduplicated. Public for tests."
@@ -89,7 +90,7 @@
                                                              (remove #(and own-component
                                                                            (str/starts-with? % own-component))))
                                                        (refs/import-needles family)))]
-                          token (removed-per-file (map before-of producer-paths) producer-paths after-code)
+                          token (removed-per-file (map before-of producer-paths) producer-paths after-of)
                           :let [in-scope? (if (refs/namespaced-keyword? token)
                                             (constantly true)
                                             @consumers)

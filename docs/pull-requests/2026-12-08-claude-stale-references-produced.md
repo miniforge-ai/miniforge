@@ -12,11 +12,12 @@ The :stale-references gate fails a change that removes a keyword from a
 producer's code while a file outside the change still references it. It
 counted every keyword the producer's code held. It now counts only the
 keywords the producer produces, as agreed with the operator for findings 83
-and 70b. Def'd names count as before.
+and 70b, including keys no keyword literal names, such as `:status` in
+`{:keys [status]}`. Def'd names count as before.
 
 | Counted (produced) | Not counted (read or passed on) |
 |---|---|
-| keys and values of a map literal | a keyword invoked, `(:k x)` |
+| keys and values of a map literal, a namespaced one's (`#:ns{:a 1}`) as `:ns/a` | a keyword invoked, `(:k x)` |
 | keywords given to `assoc`, `assoc-in`, `update` or `update-in`, also when the call passes one (`(swap! a assoc :k v)`) | a keyword passed to any other function: `(get x :k)`, `get-in` paths, `(throw-anomaly! :anomalies/fault ...)` |
 | keywords in a `def` or `defonce` value (a set, a vector, a schema, quoted data such as `'[:pending :done]`) | a `let`, `loop` or `for` binding's destructuring, and a destructuring default (`:or {severity :error}`) |
 | a branch value written as any of the above: `{:status (if ok? :pending :done)}`, a `cond`, `case` or `when` result | a branch's test, a `case` or `condp` test constant, `:else`, a `condp` `test :>> f` clause |
@@ -50,13 +51,18 @@ untested consumer that still reads it is listed (`check-fails-on-stale-consumer`
 ## Changes in Detail
 
 1. `components/gate/src/ai/miniforge/gate/stale_references/produced.clj`
-   (new). `tokens` keeps, of a producer's tokens, its def'd names and the
-   keywords `form-keywords` finds in produced positions. It reads the
+   (new). `tokens` gives a producer's def'd names, of the candidate tokens
+   its code holds, and every keyword `form-keywords` finds in produced
+   positions, whether or not a keyword literal names it: `{:keys [status]}`
+   produces `:status`, `#:run{:kind :batch}` produces `:run/kind`. An
+   auto-resolved keyword (`::k`) is left out: the read leaves its
+   namespace unresolved, so the token would match no text. It reads the
    content with edamame (already a gate dependency, used by
    `edited-forms`): every syntax, reader conditionals kept, aliases and
    tagged literals unresolved but kept distinct, so `#{::a/k ::b/k}` and
    `#{#inst "2026-01-01" "2026-01-01"}` each read as two elements. When
-   edamame cannot read the content, every token counts, as before.
+   edamame cannot read the content, every candidate token counts, as
+   before.
    `platform-reads` then resolves the reader conditionals once for each
    set of the features they name (`:default` aside): each conditional
    becomes the branch that set picks, a `#?@` list or vector branch is
@@ -65,7 +71,10 @@ untested consumer that still reads it is listed (`check-fails-on-stale-consumer`
    clauses are thus read where they stand, and no feature keyword is
    produced. edamame's own `:read-cond :allow` is not used: a conditional
    that names none of the features, inside a branch the read skips, makes
-   it take the next form as that branch.
+   it take the next form as that branch. `names` gives every keyword a
+   content names, read or written: each keyword its forms hold, in every
+   branch, and each key a map in them destructures, wherever the map
+   stands.
 2. `components/gate/src/ai/miniforge/gate/stale_references/positions.clj`
    (new). `children` pairs each sub-form of a form with whether it is
    written, and `param-keywords-of` gives the keys a fn form destructures;
@@ -76,14 +85,17 @@ untested consumer that still reads it is listed (`check-fails-on-stale-consumer`
    collections they are. A fn form's
    name, docstring and attr map are metadata and are not walked; a
    condition map ahead of a body gives its conditions, read.
-3. `stale_references.clj`: `removed-tokens` takes the tokens of a
-   before-content's code (`code-text`) through `produced/tokens`, which
-   reads the content itself. Blanked strings would make `#{"clj" "cljs"}`
-   a set with a duplicate, which edamame refuses, and every token would
-   count again. `check.clj` passes each producer's content to
-   `removed-per-file` for that. The after-content side is unchanged: a
-   token still present anywhere in the producer's after-code, read or
-   written, is not removed.
+3. `stale_references.clj`: `removed-tokens` takes the tokens each
+   before-content produces through `produced/tokens`, with the tokens of
+   its code (`code-text`) as candidates; `produced/tokens` reads the
+   content itself. Blanked strings would make `#{"clj" "cljs"}` a set with
+   a duplicate, which edamame refuses, and every token would count again.
+   A token is removed when no after-content names it, read or written: as
+   a whole token in its code, or through `produced/names`. So an unchanged
+   `{:keys [status]}` does not remove `:status`, nor does moving it from a
+   fn's parameters into a `let`. `check.clj` passes each
+   producer's before- and after-content to `removed-per-file`, and
+   `removed-tokens` blanks the after-content's prose itself.
 4. The `stale-references` and `stale-references.check` namespace docstrings
    say a producer's removed keywords are the produced ones.
 
@@ -103,8 +115,6 @@ resolutions each.
 What the gate no longer counts that it did: keywords in the positions in the
 right-hand column above. Known gaps, each counted before:
 
-- `#:ns{:a 1}` namespaced map literals: edamame reads `:ns/a`, the text
-  holds `:a`, so the key is not matched. The repository has three.
 - A map built inside a syntax-quote, which edamame expands into calls.
 - A keyword a `defmulti` dispatch function reads: every `defmulti` in the
   repository dispatches through a `fn`, so its keys are reads.
@@ -120,6 +130,13 @@ right-hand column above. Known gaps, each counted before:
   dispatch value (which counts). The repository's sources hold 358 `case`
   forms.
 
+What the gate counts that it did not: a key no keyword literal names,
+destructured by symbol (`{:keys [status]}`, `{:keys [run/id]}`) or written
+in a namespaced map (`#:ns{:a 1}`). When a change leaves the producer
+unreadable, such a key counts as removed: the gate cannot tell whether the
+producer still produces it. The `survives-in` hint lists only the changed
+files whose code names a token, not one that destructures it by symbol.
+
 ## Testing Plan
 
 1. `stale_references_produced_test.clj` (new): written keywords (map
@@ -134,8 +151,12 @@ right-hand column above. Known gaps, each counted before:
    conditional and spliced arities, spliced `cond` and `case` clauses,
    nested conditionals, a `#?@` branch that is no list, read as one form),
    API keywords (destructured parameters, `:keys` symbols and namespaced
-   `:keys`, a `defmethod` dispatch value, a `:keys` vector holding a
-   string and a number, parameters in reader-conditional branches),
+   `:keys` with no keyword literal naming their keys, a `defmethod`
+   dispatch value, a `:keys` vector holding a string and a number,
+   parameters in reader-conditional branches), a namespaced map's keys,
+   auto-resolved keys (not produced), `produced/names` of keys
+   destructured in a `let` and behind a reader conditional and of
+   unreadable content,
    read keywords (finding 83's read, a `get-in` path, a `let`
    destructuring, a constructor argument, an `ns` form with an attr map,
    a branch passed to `get`, a `case` test constant, quoted data passed to
@@ -144,14 +165,21 @@ right-hand column above. Known gaps, each counted before:
    beside sets distinct only by alias or by tag, on a rename, and on
    renames behind reader conditionals (a signature key and a result key,
    a spliced `case` value, and a spliced `case` test constant, which is
-   not removed), and the gate end to end on 83's shape against a temp git
-   repo, its producer holding a set of strings.
+   not removed), on a renamed destructured key, on unchanged ones and on
+   one moved from a fn's parameters into a `let`, and
+   the gate end to end against a temp git repo whose producer holds a set
+   of strings: on 83's shape, on a renamed destructured key an importer
+   still passes, and on a fn added beside an unchanged destructured key.
 2. With `removed-tokens` counting every token again, the end-to-end test
    fails with finding 83's denial (`:data`, listing the importer that
    builds `{:data ...}`), and `removed-tokens` on 83's shape fails. Both
    also fail when `removed-tokens` parses the blanked code instead of the
-   content.
-3. Each rule has a mutant its tests fail, 44 in all: no quote rule,
+   content. On the previous head (211fc018c), six of the new assertions
+   fail: the produced keys of `{:keys [status]}`, of
+   `{:keys [run/id] :run/keys [kind]}` and of `#:run{:kind :batch}`,
+   `removed-tokens` on the renamed destructured key, and the gate's two
+   assertions on that rename.
+3. Each rule has a mutant its tests fail, 53 in all: no quote rule,
    quoted lists left as calls, quoted data always written; no branch
    rule, branch values read, branch values always written, branch tests
    written, `cond`, `case` and `condp` clauses not split into tests and
@@ -171,16 +199,26 @@ right-hand column above. Known gaps, each counted before:
    no list spliced, nested collections not resolved, a resolved map,
    list or tagged literal rebuilt as another kind, a map's values
    dropped; an unreadable file counting no token, and the blanked-code
-   parse of item 2.
+   parse of item 2; keys no keyword literal names dropped, auto-resolved
+   keys kept, `names` skipping destructured keys or reader conditionals,
+   the after-content's names ignored or narrowed to the keywords it
+   produces, its prose counted, its blanked code parsed, and `check.clj`
+   passing the after-content's blanked code.
 4. Over all 4774 `.clj`, `.cljc`, `.cljs` and `.edn` files in the
-   repository, `produced/tokens` throws on none. Against ffd841960 it
-   differs on 5 files, each by tokens now counted from a map with a symbol
-   key beside other keys (18 tokens; 2 files under `src/`), and on none of
-   the 26 files with reader conditionals.
-   Against 7ae594713 it differs on 10 files, each by tokens no longer
-   counted: `:pre` of a condition map (5), `:deprecated` of an attr map
-   (2), and malli schema keywords of an attr map (3).
-5. Every gate test namespace: 311 tests, 1178 assertions, 0 failures. The
+   repository, `produced/tokens` throws on none; the slowest file takes
+   28 ms. Against 211fc018c it differs only by keywords the candidate
+   tokens lack: 1268 tokens in 456 of the 4104 Clojure files (1078 tokens
+   in 356 non-test files, 137 of them namespaced). Of the 1268, 97 are
+   written in the code in a form the keyword pattern does not match
+   (`:*`, `:<=`, `:_id`, `:7d`); the rest no keyword literal names. On
+   every one of the 4104 files, `removed-tokens` of unchanged content
+   removes nothing. Replaying the 143 first-parent commits on `main` the
+   clone holds, two changed producers report a token 211fc018c missed,
+   each a real removed API key: `:trend` from `stat-card`'s options
+   (0a11ce35a) and `:prior-conflicted-paths` from
+   `curate :merge-resolution`'s (e162884f9). In the second it pushes
+   `llm-enrichment-fields` past the 24-token cap.
+5. Every gate test namespace: 314 tests, 1191 assertions, 0 failures. The
    existing stale-references tests pass unchanged, the trap-bench rename
    among them.
 6. `clj-kondo --lint` and stratum lint on the changed Clojure files: clean.

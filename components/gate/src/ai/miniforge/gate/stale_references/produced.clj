@@ -38,6 +38,11 @@
    :auto-resolve #(symbol (str "::" %))
    :readers      (fn [tag] #(tagged-literal tag %))})
 
+(def ^{:stratum 0} nested?
+  "Whether a form holds others: a collection, tagged literal or reader
+   conditional."
+  (some-fn coll? tagged-literal? reader-conditional?))
+
 (defn ^{:stratum 0} elements
   "The forms collection, tagged literal or reader conditional FORM holds:
    a map's keys and values in turn, a payload, a conditional's features
@@ -104,9 +109,17 @@
   "The features the reader conditionals in FORMS name, at any depth,
    `:default` (which every platform reads) aside."
   [forms]
-  (let [branch? (some-fn coll? tagged-literal? reader-conditional?)
-        named   #(take-nth 2 (:form %))]
-    (disj (into #{} (comp (filter reader-conditional?) (mapcat named)) (tree-seq branch? elements forms)) :default)))
+  (let [named #(take-nth 2 (:form %))]
+    (disj (into #{} (comp (filter reader-conditional?) (mapcat named)) (tree-seq nested? elements forms)) :default)))
+
+(defn ^{:stratum 1} named-keywords
+  "The keywords FORM names, read or written, on any platform: each keyword
+   in it, and each key a map in it destructures (`{:keys [status]}`),
+   whatever its position."
+  [form]
+  (let [nodes        (tree-seq nested? elements form)
+        destructured (mapcat positions/entry-keys (mapcat seq (filter map? nodes)))]
+    (filter keyword? (concat nodes destructured))))
 
 (defn ^{:stratum 1} platform-reads
   "The forms FORM reads as on a platform with FEATURES (none, or several
@@ -121,17 +134,27 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} tokens
-  "Of CANDIDATES, the keywords and def'd names found in CONTENT, those
-   CONTENT produces: every def'd name, and each keyword `form-keywords`
-   finds in CONTENT as some platform reads it (`feature-sets`). All of
-   CANDIDATES when edamame cannot read CONTENT."
+  "The tokens CONTENT produces: the def'd names among CANDIDATES (the
+   keywords and def'd names found in it), and each keyword
+   `form-keywords` finds in CONTENT as some platform reads it
+   (`feature-sets`), named in its text or not (`{:keys [status]}`), an
+   auto-resolved one (`::k`), whose namespace the read leaves as `::`
+   and its alias, aside. All of CANDIDATES when edamame cannot read
+   CONTENT."
   [content candidates]
   (if-let [forms (read-forms content)]
     (let [platforms (feature-sets (conditional-features forms))
           read-as   (for [platform platforms form forms read (platform-reads platform form)] read)
-          produced  (into #{} (comp (mapcat #(form-keywords false %)) (map str)) read-as)]
-      (into #{} (filter #(or (not (str/starts-with? % ":")) (contains? produced %))) candidates))
+          keywords  (map str (mapcat #(form-keywords false %) read-as))
+          produced  (remove #(str/starts-with? % "::") keywords)]
+      (into (set produced) (remove #(str/starts-with? % ":")) candidates))
     candidates))
+
+(defn ^{:stratum 2} names
+  "The keywords CONTENT names (`named-keywords`), none when edamame cannot
+   read it."
+  [content]
+  (into #{} (comp (mapcat named-keywords) (map str)) (read-forms content)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
@@ -146,6 +169,14 @@
   ;; Of the candidates, the def'd name and the written key
   (tokens "(defn f [m] {:status (:k m)})" #{":status" ":k" "f"})
   ;; => #{"f" ":status"}
+
+  ;; A key the fn destructures by symbol, which no candidate names
+  (tokens "(defn check [{:keys [status]}] status)" #{":keys" "check"})
+  ;; => #{"check" ":status"}
+
+  ;; A key destructured in a let is named, though not produced
+  (names "(defn render [opts] (let [{:keys [class]} opts] class))")
+  ;; => #{":keys" ":class"}
 
   ;; Unreadable content keeps every candidate
   (tokens "(defn f [m] {:status (:k m)" #{":status" ":k"})
