@@ -1,0 +1,127 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.stale-references.positions
+  "Where the sub-forms of a read Clojure form stand: `children` marks each
+   written (as data, so a keyword there is produced) or read, and
+   `param-keywords-of` gives the keys a fn form destructures.")
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} key-writers
+  "Functions that write into a map: in a call that is or passes one
+   (`(assoc m :k v)`, `(swap! a assoc :k v)`), each form from that
+   function on is written."
+  #{'assoc 'assoc-in 'update 'update-in})
+
+(def ^{:stratum 0} fn-heads
+  "Forms whose parameter vectors are an API, each with the number of its
+   leading elements (the head, a name, a dispatch value) before them."
+  {'defn      2
+   'defn-     2
+   'defmacro  2
+   'fn        1
+   'defmethod 3})
+
+(defn ^{:stratum 0} core-name
+  "X's name when X is a symbol that is unqualified or in clojure.core,
+   else nil."
+  [x]
+  (when (and (symbol? x) (contains? #{nil "clojure.core"} (namespace x)))
+    (symbol (name x))))
+
+(defn ^{:stratum 0} binding-entry?
+  "Whether map entry [K V] is destructuring: a binding form for a key
+   (`{x :k}`), a `:keys`, `:strs` or `:syms` vector, `:as` a symbol, or
+   `:or` a map of defaults."
+  [[k v]]
+  (or (symbol? k) (map? k) (vector? k)
+      (and (keyword? k) (contains? #{"keys" "strs" "syms"} (name k)) (vector? v))
+      (and (= :as k) (symbol? v))
+      (and (= :or k) (map? v) (every? symbol? (keys v)))))
+
+(defn ^{:stratum 0} entry-keys
+  "The keys destructuring map entry [K V] names: V for a binding form K,
+   and the elements of a vector V under a keyword K."
+  [[k v]]
+  (cond
+    (not (keyword? k)) [v]
+    (vector? v)        v
+    :else              nil))
+
+(defn ^{:stratum 0} param-vectors
+  "The parameter vectors of a fn form whose TAIL follows its head, name
+   or dispatch value: its one vector, or one per arity `([params] ...)`."
+  [tail]
+  (let [tail (drop-while (complement (some-fn vector? seq?)) tail)]
+    (if (vector? (first tail))
+      [(first tail)]
+      (keep #(when (and (seq? %) (vector? (first %))) (first %)) tail))))
+
+(defn ^{:stratum 0} marked
+  "FORMS, each paired with WRITTEN?."
+  [written? forms]
+  (map #(vector written? %) forms))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} param-keywords
+  "The keywords parameter FORM destructures as keys, at any depth: `:k`
+   in `{x :k}` and in a `:keys` vector."
+  [form]
+  (cond
+    (vector? form) (mapcat param-keywords form)
+    (map? form)    (filter keyword? (concat (mapcat entry-keys form) (mapcat param-keywords (keys form))))
+    :else          nil))
+
+(defn ^{:stratum 1} call-children
+  "The marked sub-forms of call FORM: those from a key writer on written,
+   the rest read."
+  [form]
+  (let [[call writes] (split-with #(not (key-writers (core-name %))) form)]
+    (concat (marked false call) (marked true writes))))
+
+(defn ^{:stratum 1} fn-children
+  "The marked sub-forms of a fn form headed by HEAD: a `defmethod`
+   dispatch value written, every element read."
+  [head form]
+  (concat (when (= 'defmethod head) [[true (nth form 2 nil)]]) (marked false form)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} param-keywords-of
+  "The keys fn FORM destructures from its arguments, or nil when FORM is
+   not a fn form."
+  [form]
+  (when-let [lead (and (seq? form) (get fn-heads (core-name (first form))))]
+    (mapcat param-keywords (param-vectors (drop lead form)))))
+
+(defn ^{:stratum 2} children
+  "FORM's sub-forms, each paired with whether it is written, DATA? true
+   when FORM is: a map literal's keys and values are written unless it
+   destructures, and a `def` value or key writer argument is written."
+  [data? form]
+  (let [head (when (seq? form) (core-name (first form)))]
+    (cond
+      (reader-conditional? form)      (marked data? (take-nth 2 (rest (:form form))))
+      (map? form)                     (when (not-any? binding-entry? form) (marked true (apply concat form)))
+      (or (vector? form) (set? form)) (marked data? form)
+      (not (seq? form))               nil
+      (= 'ns head)                    nil
+      (#{'def 'defonce} head)         (marked true (drop 2 form))
+      (fn-heads head)                 (fn-children head form)
+      :else                           (call-children form))))
