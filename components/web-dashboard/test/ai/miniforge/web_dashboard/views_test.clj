@@ -38,6 +38,19 @@
 (deftest ^{:stratum 0} title->pane-defaults-unknown-to-task-status
   (is (= :task-status (sut/title->pane "Unknown"))))
 
+(deftest ^{:stratum 0} stats-fragment-shows-counts-without-trends
+  (let [result (str (sut/stats-fragment {:workflows {:running 2 :total 5 :completed 3}
+                                         :trains {:active 1}
+                                         :health {:critical 4}}))]
+    (testing "each card shows the measured count"
+      (is (str/includes? result "<div class=\"stat-value\">2</div>"))
+      (is (str/includes? result "<div class=\"stat-value\">5</div>"))
+      (is (str/includes? result "<div class=\"stat-value\">1</div>"))
+      (is (str/includes? result "<div class=\"stat-value\">4</div>")))
+    (testing "no trend arrow: nothing compares the counts with an earlier window"
+      (is (not (str/includes? result "stat-trend")))
+      (is (not (re-find #"[↑↓→]" result))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} layout-renders-page-shell

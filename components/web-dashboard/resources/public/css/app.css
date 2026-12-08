@@ -470,23 +470,6 @@ body {
   color: var(--text-secondary);
 }
 
-.stat-trend {
-  font-size: 14px;
-  margin-top: var(--space-xs);
-}
-
-.stat-trend.up {
-  color: var(--color-status-success);
-}
-
-.stat-trend.down {
-  color: var(--color-status-error);
-}
-
-.stat-trend.neutral {
-  color: var(--text-muted);
-}
-
 /* Tables */
 table {
   width: 100%;
