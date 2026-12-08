@@ -270,13 +270,28 @@
   (with-io-failure :read file #(document file (read-text file))))
 
 (defn ^{:stratum 2} read-digested
-  "`{:ledger/document v :ledger/digest d}`: the one EDN value `file` holds
-   and the SHA-256 of its bytes, or the anomaly `read-document` returns."
+  "`{:ledger/document v :ledger/digest d :ledger/text t}`: the one EDN
+   value `file` holds, the SHA-256 of its bytes, and its text; or the
+   anomaly `read-document` returns."
   [^File file]
   (with-io-failure :read file
     #(let [text (read-text file)]
        (anomaly/let-ok [value (document file text)]
-         {:ledger/document value :ledger/digest (bytes-digest (.getBytes ^String text StandardCharsets/UTF_8))}))))
+         {:ledger/document value
+          :ledger/digest (bytes-digest (.getBytes ^String text StandardCharsets/UTF_8))
+          :ledger/text text}))))
+
+(defn ^{:stratum 2} publish-text-new!
+  "Write `text` as `file`, which must not exist yet, as `publish-new!`
+   writes a value: forced to stable storage with its directory entry
+   before the SHA-256 of its UTF-8 bytes is returned, and never replacing
+   an existing `file`. Text with no UTF-8 form is refused before anything
+   is written."
+  [^File file text]
+  (let [target (.getAbsoluteFile file)]
+    (with-io-failure :write target
+      #(let [bytes (codec/utf8-bytes text)]
+         (written-via-temp! (.getParentFile target) target bytes (bytes-digest bytes) link-into-place!)))))
 
 (defn ^{:stratum 2} with-lock
   "Run `thunk` holding key `k`'s lock in `dir` against every other writer,

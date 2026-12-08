@@ -63,7 +63,7 @@
   [cached fresh]
   (if (< (get cached :chain/revision 0) (get fresh :chain/revision 0)) fresh cached))
 
-(defn- ^{:stratum 0} first-gap
+(defn ^{:stratum 0} first-gap
   "The first revision missing from `revisions`, which run 1, 2, 3 ... when intact; or nil."
   [revisions]
   (ffirst (remove (partial apply =) (map vector (iterate inc 1) revisions))))
