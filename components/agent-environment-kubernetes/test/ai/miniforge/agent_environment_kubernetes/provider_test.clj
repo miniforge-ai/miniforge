@@ -42,7 +42,17 @@
    [["get" "runtimeclass"] (fx/result 0 "runtimeclass.node.k8s.io/kata-test")]
    [["get" "nodes"] (fx/result 0 "node/sandbox-1")]
    [["get" "namespace"] (fx/namespace-read fx/uid)]
+   [["get" "pod"] (fx/result 0 (fx/pod-json "dedicated-kernel" fx/kata "True"))]
    [["create"] (fx/created fx/uid)]])
+
+(def ^{:stratum 0} serviced-settings
+  "The fixture settings with two declared services."
+  (assoc (fx/settings) :kubernetes/services fx/services))
+
+(defn- ^{:stratum 0} serviced-pod
+  "The dedicated-kernel pod with Ready `ready` and `containers` (name to ready)."
+  [ready containers]
+  (fx/result 0 (fx/pod-json "dedicated-kernel" fx/kata ready containers)))
 
 (def ^{:stratum 0} elsewhere
   "A namespace read that reached another cluster, which has no namespace of that name."
@@ -80,6 +90,13 @@
     (fx/result 0 (fx/listing (get {fx/server fx/cluster-uid fx/other-server fx/other-cluster-uid} server) nil))
     (fx/created fx/uid)))
 
+(defn- ^{:stratum 0} waits-recorded
+  "`run`, recording in `waits` each wait's arguments and the deadline its call was given."
+  [waits run]
+  (fn [settings args stdin]
+    (when (= "wait" (first args)) (swap! waits conj [args (:kubernetes/command-timeout-ms settings)]))
+    (run settings args stdin)))
+
 (defn- ^{:stratum 0} marked? [result] (true? (get-in result [:anomaly/data :call/may-still-run?])))
 
 (defn- ^{:stratum 0} provider
@@ -101,6 +118,11 @@
          (anomaly/subtype (kubernetes/create-provider (kubernetes/default-settings))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} serviced
+  "A provider over `answers` whose settings declare `fx/services`."
+  [answers]
+  (kubernetes/create-provider serviced-settings (fx/provider-runner (atom []) answers)))
 
 (defn- ^{:stratum 1} retargeting-runner
   "kubectl whose context names `fx/server` until the first namespace read,
@@ -264,6 +286,15 @@
     (is (= (handle/profile-hash (fx/settings) :isolation/dedicated-kernel)
            (get-in namespace-create ["metadata" "annotations" handle/profile-annotation])))))
 
+(deftest ^{:stratum 1} test-the-acquire-wait-is-bounded-by-the-ready-timeout
+  (let [waits (atom [])
+        runner (waits-recorded waits (fx/provider-runner (atom []) healthy))
+        {:kubernetes/keys [ready-timeout-seconds command-timeout-ms]} (fx/settings)]
+    (protocol/provision! (kubernetes/create-provider (fx/settings) runner) fx/target fx/request)
+    (is (= [[["wait" "--for=condition=Ready" (str "pod/" fx/pod) "-n" fx/namespace-name (str "--timeout=" ready-timeout-seconds "s")]
+             (+ (* 1000 ready-timeout-seconds) command-timeout-ms)]]
+           @waits))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-calls-run-only-on-the-handles-cluster-and-profile
@@ -293,8 +324,8 @@
 
 (deftest ^{:stratum 2} test-provision-step-outcomes
   (let [steps #(outcomes (:provision/steps (protocol/provision! (provider (atom []) (into % healthy)) fx/target fx/request)))]
-    (testing "given the namespace and pod created → both applied"
-      (is (= [:outcome/applied :outcome/applied] (steps []))))
+    (testing "given the namespace and pod created and the pod ready → all three applied"
+      (is (= [:outcome/applied :outcome/applied :outcome/applied] (steps []))))
     (testing "given the pod refused, as admission would → a partial provision"
       (is (= [:outcome/applied :outcome/failed]
              (outcomes (:provision/steps (protocol/provision! (pod-create-answered healthy (fx/refusal "Forbidden")) fx/target fx/request))))))
@@ -350,9 +381,36 @@
     (let [calls (atom [])
           provisioned (protocol/provision! (kubernetes/create-provider (fx/settings) (retargeting-runner calls)) fx/target fx/request)]
       (is (= (:target/uid fx/target) (:provision/uid provisioned)))
-      (is (= [[fx/server "get"] [fx/server "create"] [fx/server "create"]] @calls))))
+      (is (= [[fx/server "get"] [fx/server "create"] [fx/server "create"] [fx/server "wait"] [fx/server "get"]] @calls))))
   (testing "given a kubeconfig naming no server → refused before any cluster call"
     (let [calls (atom [])
           unresolved (provider calls (into [[["config" "view"] (fx/result 0 "")]] healthy))]
       (is (= :anomalies.agent-environment-kubernetes/server-unresolved (anomaly/subtype (protocol/exec! unresolved fx/target probe-command))))
       (is (= #{"config"} (verbs calls))))))
+
+(deftest ^{:stratum 2} test-an-acquire-waits-for-every-declared-service
+  (let [provisioned #(protocol/provision! (serviced (into [[["get" "pod"] %]] healthy)) fx/target fx/request)
+        steps #(outcomes (:provision/steps (provisioned %)))
+        applied :outcome/applied
+        failed :outcome/failed]
+    (testing "given the workload and both services ready → a step per service, every step applied"
+      (is (= [:step/namespace :step/workload :step/workload-ready :service-ready/db :service-ready/cache]
+             (mapv :step/name (:provision/steps (provisioned (serviced-pod "True" {"workload" true "db" true "cache" true}))))))
+      (is (= [applied applied applied applied applied] (steps (serviced-pod "True" {"workload" true "db" true "cache" true})))))
+    (testing "given a service that never passes its probe → its step failed, the others applied"
+      (is (= [applied applied applied applied failed] (steps (serviced-pod "False" {"workload" true "db" true "cache" false})))))
+    (testing "given every container ready but the pod off the mapped RuntimeClass → the workload step failed"
+      (is (= [applied applied failed applied applied]
+             (steps (fx/result 0 (fx/pod-json "dedicated-kernel" nil "True" {"workload" true "db" true "cache" true}))))))
+    (testing "given a Running pod whose containers report no status, or a pod that cannot be read → every readiness step failed"
+      (is (= [applied applied failed failed failed] (steps (serviced-pod "False" {}))))
+      (is (= [applied applied failed failed failed] (steps fx/unreachable))))))
+
+(deftest ^{:stratum 2} test-observe-requires-every-declared-service
+  (let [read (fx/result 0 (fx/listing fx/cluster-uid (fx/namespace-metadata fx/uid "dedicated-kernel" (handle/profile-hash serviced-settings :isolation/dedicated-kernel))))
+        ready? #(:observed/ready? (protocol/observe (serviced (into [[["get" "namespace"] read] [["get" "pod"] %]] healthy)) fx/target))]
+    (testing "given the pod Ready with every declared service's container ready → ready"
+      (is (true? (ready? (serviced-pod "True" {"workload" true "db" true "cache" true})))))
+    (testing "given a declared service's container not ready, or not listed → not ready, even with the pod Ready"
+      (is (false? (ready? (serviced-pod "True" {"workload" true "db" true "cache" false}))))
+      (is (false? (ready? (serviced-pod "True" {"workload" true "db" true})))))))
