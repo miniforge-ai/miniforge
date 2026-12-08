@@ -14,14 +14,20 @@
 ;; ============================================================================
 (deftest ^{:stratum 0} file-matches-globs-test
   (testing "matches Clojure globs"
-    (is (some? (sut/file-matches-globs? "src/core.clj" ["**/*.clj"]))))
+    (is (some? (sut/file-matches-globs? "src/core.clj" ["**/*.clj"] []))))
 
   (testing "rejects non-matching extensions"
-    (is (nil? (sut/file-matches-globs? "src/core.py" ["**/*.clj"]))))
+    (is (nil? (sut/file-matches-globs? "src/core.py" ["**/*.clj"] []))))
 
   (testing "matches nested directory patterns"
     (is (some? (sut/file-matches-globs? "components/foo/src/bar.clj"
-                                        ["**/*.clj"])))))
+                                        ["**/*.clj"] []))))
+
+  (testing "an exclude glob removes a file the include globs match"
+    (is (false? (sut/file-matches-globs? "test/fixtures/bar.clj"
+                                         ["**/*.clj"] ["**/fixtures/**"])))
+    (is (true? (sut/file-matches-globs? "test/unit/bar.clj"
+                                        ["**/*.clj"] ["**/fixtures/**"])))))
 
 (deftest ^{:stratum 0} select-files-for-rule-test
   (testing "selects files matching rule globs from current repo"
