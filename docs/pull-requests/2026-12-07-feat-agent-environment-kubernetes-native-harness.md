@@ -35,8 +35,9 @@ runs on such clusters, and a guard that still never reaches a cluster nobody nam
    2. Native: `MINIFORGE_NATIVE_CONTEXT`, `MINIFORGE_NATIVE_KUBECONFIG`, and `MINIFORGE_NATIVE_SERVER`,
       which must equal the server the kubeconfig names for the context. `MINIFORGE_NATIVE_SETTINGS`
       optionally names an EDN file of provider settings merged over the defaults (a mirrored image,
-      a RuntimeClass mapping). The named context and kubeconfig go on after that file, so a context
-      in it cannot send the run to another cluster.
+      a RuntimeClass mapping). A map setting merges entry by entry, so a file mapping only the
+      dedicated kernel keeps the default shared-kernel runtime. The named context and kubeconfig go
+      on after that file, so a context in it cannot send the run to another cluster.
    3. Neither, or both: no target, and the suite fails.
    4. The checks are `local-kind` and `named-native`, which take the kubeconfig reader as an argument,
       so the suite tests every refusal without a cluster. Each returns the settings and the server it
@@ -90,13 +91,18 @@ environment namespace, made by the provider; that is a follow-up.
 
 1. Selection tests in the suite: a kind run needs a `kind-*` context, a named file and a loopback
    server; a native run needs a context, a named file and the exact named server; a settings file
-   cannot change the context or kubeconfig; every call goes to the checked server. Ten mutations of
-   `cluster-target` (each guard removed, the merge order reversed, the wrong server returned, the
+   cannot change the context or kubeconfig; every call goes to the checked server; naming both a
+   kind and a native cluster selects neither, though each would pass its own check; a settings file
+   mapping one runtime keeps the default shared-kernel one. Seventeen mutations of `cluster-target`
+   (each guard removed, the both-named guard dropped from either target, the merge order reversed,
+   the settings merged shallowly, the wrong server returned, the environment or reader ignored, the
    pin dropped) each failed at least one of them.
 2. `bb test:native` against the local kind cluster through a token for the service account in
-   `provider-rbac.yaml`, installed in the two steps, with the policy active: 14 tests, 84
-   assertions, no namespaces left. The mapped-dedicated-kernel test ran nothing: kind maps no such
-   class.
+   `provider-rbac.yaml`, installed in the two steps, with the policy active, and a settings file
+   mapping only the dedicated kernel to a RuntimeClass backed by runc (made for the run): 16 tests,
+   94 assertions, no namespaces left. The mapped-dedicated-kernel test ran, and the shared-kernel
+   tests passed with the file applied. `bb test:kind` on the same cluster: 16 tests, 90
+   assertions.
 3. The policy, probed as that account on kind (Kubernetes v1.37.0), denied exec into a `kube-system`
    pod, creating an unlabelled namespace, creating a labelled namespace without the pod security
    label, deleting a namespace it does not own, and creating a pod in one. It also denied, as server

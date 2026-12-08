@@ -48,7 +48,9 @@
 
 (def ^{:stratum 0} native-settings-env
   "An optional EDN file of provider settings merged over the defaults for a
-   native run, such as a mirrored image or a RuntimeClass mapping."
+   native run, such as a mirrored image or a RuntimeClass mapping. A map
+   setting merges entry by entry, so mapping the dedicated kernel keeps the
+   default shared-kernel runtime."
   "MINIFORGE_NATIVE_SETTINGS")
 
 (def ^{:stratum 0} server-query
@@ -67,14 +69,11 @@
   (contains? #{"127.0.0.1" "localhost" "[::1]"}
              (second (re-find #"\Ahttps://(\[[^\]]*\]|[^:/@\[\]]+)(?::[0-9]+)?(?:/.*)?\z" (str server)))))
 
-(defn ^{:stratum 0} on-context
-  "The shipped defaults with `overrides` merged over, pointed at context
-   `ctx` in `config-file`. The context and file go on last, so no settings
-   file can send a run to a cluster other than the one checked."
-  [overrides ctx config-file]
-  (-> (merge (kubernetes/default-settings) overrides)
-      (assoc :kubernetes/context ctx)
-      (assoc :kubernetes/kubeconfig config-file)))
+(defn- ^{:stratum 0} merged-setting
+  "`override` over `default`, entry by entry when both are maps, so an
+   overlay naming one runtime keeps the others."
+  [default override]
+  (if (and (map? default) (map? override)) (merge default override) override))
 
 (defn- ^{:stratum 0} overlay [path] (if path (edn/read-string (slurp path)) {}))
 
@@ -88,6 +87,15 @@
   (run (assoc settings :kubernetes/server server) args stdin))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} on-context
+  "The shipped defaults with `overrides` merged over, pointed at context
+   `ctx` in `config-file`. The context and file go on last, so no settings
+   file can send a run to a cluster other than the one checked."
+  [overrides ctx config-file]
+  (-> (merge-with merged-setting (kubernetes/default-settings) overrides)
+      (assoc :kubernetes/context ctx)
+      (assoc :kubernetes/kubeconfig config-file)))
 
 (defn ^{:stratum 1} server-of
   "The API server URL that `settings`' kubeconfig file names for its
@@ -115,29 +123,34 @@
       (chosen settings server))))
 
 (defn- ^{:stratum 1} both-named?
-  []
-  (boolean (and (env-value kind-context-env) (env-value native-context-env))))
+  [env]
+  (boolean (and (env kind-context-env) (env native-context-env))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} kind-target
   "The local kind cluster the environment names, as `local-kind` gives it;
-   nil when it names none, or names a native cluster too."
-  []
-  (when-not (both-named?)
-    (local-kind (on-context {} (env-value kind-context-env) (env-value kind-kubeconfig-env)) server-of)))
+   nil when it names none, or names a native cluster too. `env` looks up a
+   variable and `read-server` reads a kubeconfig's server; the process
+   environment and the kubeconfig file when not given."
+  ([] (kind-target env-value server-of))
+  ([env read-server]
+   (when-not (both-named? env)
+     (local-kind (on-context {} (env kind-context-env) (env kind-kubeconfig-env)) read-server))))
 
 (defn ^{:stratum 2} native-target
   "The native cluster the environment names, as `named-native` gives it,
    with the optional settings file merged under the named context; nil when
-   it names none, or names a kind cluster too."
-  []
-  (when-not (both-named?)
-    (named-native (on-context (overlay (env-value native-settings-env))
-                              (env-value native-context-env)
-                              (env-value native-kubeconfig-env))
-                  (env-value native-server-env)
-                  server-of)))
+   it names none, or names a kind cluster too. `env` and `read-server` as
+   for `kind-target`."
+  ([] (native-target env-value server-of))
+  ([env read-server]
+   (when-not (both-named? env)
+     (named-native (on-context (overlay (env native-settings-env))
+                               (env native-context-env)
+                               (env native-kubeconfig-env))
+                   (env native-server-env)
+                   read-server))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

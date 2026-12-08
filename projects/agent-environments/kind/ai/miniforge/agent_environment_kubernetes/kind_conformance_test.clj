@@ -287,11 +287,35 @@
       (is (nil? (cluster-target/named-native (named-settings nil named-kubeconfig) named-server reads-named)))
       (is (nil? (cluster-target/named-native (named-settings named-context nil) named-server reads-named))))))
 
+(deftest ^{:stratum 1} test-naming-both-clusters-selects-neither
+  (let [kind-env {cluster-target/kind-context-env named-context
+                  cluster-target/kind-kubeconfig-env named-kubeconfig}
+        native-env {cluster-target/native-context-env named-context
+                    cluster-target/native-kubeconfig-env named-kubeconfig
+                    cluster-target/native-server-env named-server}
+        both (merge kind-env native-env)
+        reads-local (constantly local-server)
+        reads-named (constantly named-server)]
+    (testing "given only one cluster named → that one is selected"
+      (is (= local-server (:cluster/server (cluster-target/kind-target kind-env reads-local))))
+      (is (= named-server (:cluster/server (cluster-target/native-target native-env reads-named)))))
+    (testing "given both named → neither, though each would pass its own check"
+      (is (nil? (cluster-target/kind-target both reads-local)))
+      (is (nil? (cluster-target/native-target both reads-named))))))
+
 (deftest ^{:stratum 1} test-a-settings-file-cannot-move-a-run-to-another-cluster
   (let [moved (cluster-target/on-context (assoc elsewhere :kubernetes/image other-image) named-context named-kubeconfig)]
     (is (= named-context (:kubernetes/context moved)))
     (is (= named-kubeconfig (:kubernetes/kubeconfig moved)))
     (is (= other-image (:kubernetes/image moved)) "the file's other settings still apply")))
+
+(deftest ^{:stratum 1} test-a-runtime-overlay-keeps-the-shared-kernel
+  (let [dedicated {:runtime/class absent-runtime-class :runtime/node-selector {}}
+        runtimes (:kubernetes/runtimes (cluster-target/on-context {:kubernetes/runtimes {:isolation/dedicated-kernel dedicated}}
+                                                                  named-context named-kubeconfig))]
+    (is (= dedicated (:isolation/dedicated-kernel runtimes)))
+    (is (= (get-in (kubernetes/default-settings) [:kubernetes/runtimes :isolation/shared-kernel])
+           (:isolation/shared-kernel runtimes)))))
 
 (deftest ^{:stratum 1} test-every-call-goes-to-the-checked-server
   (let [resolved (assoc (named-settings named-context named-kubeconfig) :kubernetes/server local-server)]
