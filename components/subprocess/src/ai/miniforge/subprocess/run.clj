@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.run
   "Running one command to its end under a deadline over the whole call:
-   until it exits and both output streams are read to their end, each kept
-   to a byte limit. A call that ends any other way has its process tree
+   until it exits and both output streams are read to what it wrote, each
+   kept to a byte limit. A call that ends any other way has its process tree
    stopped. The outcome is data for the caller to translate.
 
    Plain `try`: this component has no slingshot dependency (rule 211
@@ -75,9 +75,10 @@
 (defn- ^{:stratum 1} ending
   "How the call ended by `deadline`. Decided after both waits, so a limit
    passed at any point reads as `:overflowed` (its drain began the stop);
-   else `:exited` once the process exited and both streams were
-   read to their end, `:timed-out` when the process or a stream is still
-   open then, `:interrupted` when the calling thread was."
+   else `:exited` once the process exited and both streams were read to
+   what it wrote, `:timed-out` when the process is still running or a
+   stream still being read then, `:interrupted` when the calling thread
+   was."
   [^Process process drains deadline]
   (try
     (let [exited?  (.waitFor process (left-ns deadline) TimeUnit/NANOSECONDS)
@@ -92,15 +93,17 @@
 (defn- ^{:stratum 1} outcome
   "The call's result for how it `ended`. Every ending but `:exited` forces
    `stop`, the one stop of the process tree the call shares with its
-   drains, then cancels the drains. A stop a drain began on passing its
-   limit is waited out, not run again: once the process has died its
-   descendants can no longer be listed, so a second stop would find
-   nothing to signal while the first is still waiting on a descendant that
-   ignores SIGTERM. An interrupt is set again on the calling thread, since
-   catching it cleared the flag."
-  [^Process process drains stop ended]
+   drains, gives the drains `grace-ms` to read what the stopped tree left,
+   then cancels them. A stop a drain began on passing its limit is waited
+   out, not run again: once the process has died its descendants can no
+   longer be listed, so a second stop would find nothing to signal while
+   the first is still waiting on a descendant that ignores SIGTERM. An
+   interrupt is set again on the calling thread, since catching it cleared
+   the flag."
+  [^Process process drains stop grace-ms ended]
   (when-not (= :exited ended)
     (force stop)
+    (capture/await-drains! drains grace-ms)
     (run! capture/cancel-drain! drains))
   (when (= :interrupted ended)
     (.interrupt (Thread/currentThread)))
@@ -120,7 +123,8 @@
    `:grace-ms` per signal and returned only once that stop ended. The tree is
    the process and the processes it started that are still its
    descendants (see `stop-tree!`): a worker left running after the process
-   exited is no longer reachable. A command that cannot start returns
+   exited is no longer reachable. It does not hold the call either: what it
+   writes after the exit is not read. A command that cannot start returns
    `{:outcome :not-started}`."
   [argv {:keys [dir timeout-ms max-bytes grace-ms]}]
   ;; The deadline comes first: a call without :timeout-ms throws before
@@ -128,12 +132,13 @@
   (let [deadline (+ (System/nanoTime) (* nanos-per-ms timeout-ms))
         grace-ms (or grace-ms default-grace-ms)]
     (if-let [process (started argv dir)]
-      (let [stop   (delay (termination/stop-tree! process grace-ms))
-            limits (cond-> {:on-overflow #(force stop)}
-                     max-bytes (assoc :max-bytes max-bytes))
-            drains [(capture/drain-stream (.getInputStream process) limits)
-                    (capture/drain-stream (.getErrorStream process) limits)]]
-        (outcome process drains stop (ending process drains deadline)))
+      (let [stop    (delay (termination/stop-tree! process grace-ms))
+            limits  (cond-> {:on-overflow #(force stop)}
+                      max-bytes (assoc :max-bytes max-bytes))
+            exited? #(not (.isAlive process))
+            drains  [(capture/drain-until-exit (.getInputStream process) exited? limits)
+                     (capture/drain-until-exit (.getErrorStream process) exited? limits)]]
+        (outcome process drains stop grace-ms (ending process drains deadline)))
       {:outcome :not-started})))
 
 ;------------------------------------------------------------------------------ Rich Comment

@@ -66,6 +66,16 @@
   (filterv #(some #{arg} (.orElse (.arguments (.info ^ProcessHandle %)) nil))
            (iterator-seq (.iterator (.children (ProcessHandle/current))))))
 
+(def ^{:stratum 0} ^:private left-worker-script
+  "A shell that starts a worker holding its stdout, writes the worker's
+   pid to ./worker, prints, and exits."
+  "sleep 600 & echo $! > worker; echo done")
+
+(defn- ^{:stratum 0} kill-pid!
+  "SIGKILL `pid` when it is still running, so a test leaves nothing."
+  [pid]
+  (some-> pid (ProcessHandle/of) (.orElse nil) (.destroyForcibly)))
+
 (defn- ^{:stratum 0} eventually
   "Spin until `f` returns a truthy value or `within-ms` passes; its last
    value."
@@ -104,9 +114,9 @@
 
 (defn- ^{:stratum 1} interrupted-run
   "Run SCRIPT with sh in a temp dir on another thread, and interrupt that
-   thread once the pid the script writes to ./ready satisfies `ready?`.
-   Returns [result interrupt-flag-after-the-call pid]."
-  [script ready?]
+   thread once the script has written its pid to ./ready. Returns [result
+   interrupt-flag-after-the-call pid]."
+  [script]
   (let [dir    (temp-dir)
         caller (promise)
         call   (future
@@ -114,9 +124,18 @@
                  (let [result (sut/run-bounded ["sh" "-c" script] {:dir dir :timeout-ms ample-timeout-ms})]
                    [result (Thread/interrupted)]))
         pid    (eventually ample-timeout-ms #(written-pid (io/file dir "ready")))]
-    (eventually ample-timeout-ms #(ready? pid))
     (.interrupt ^Thread @caller)
     (conj (deref call ample-timeout-ms [{:outcome ::hung} false]) pid)))
+
+(deftest ^{:stratum 1} test-a-worker-left-behind-does-not-hold-the-call
+  (testing "given the process exits while a worker it left holds stdout → :exited with what the process wrote"
+    (let [dir    (temp-dir)
+          result (sut/run-bounded ["sh" "-c" left-worker-script] {:dir dir :timeout-ms ample-timeout-ms})
+          pid    (written-pid (io/file dir "worker"))]
+      (try
+        (is (= :exited (:outcome result)))
+        (is (= "done\n" (:out result)))
+        (finally (kill-pid! pid))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -150,14 +169,8 @@
 
 (deftest ^{:stratum 2} test-an-interrupt-while-the-process-runs-stops-it
   (testing "given the caller is interrupted while the child runs → :interrupted, flag kept, child stopped"
-    (let [[result flag pid] (interrupted-run "echo started; echo $$ > ready; exec sleep 600" (constantly true))]
+    (let [[result flag pid] (interrupted-run "echo started; echo $$ > ready; exec sleep 600")]
       (is (= :interrupted (:outcome result)))
       (is (str/includes? (:out result) "started"))
       (is (true? flag))
       (is (not (alive? pid))))))
-
-(deftest ^{:stratum 2} test-an-interrupt-while-the-streams-drain-ends-the-call
-  (testing "given the child exited but a worker holds its stdout → the interrupt still ends the call"
-    (let [[result flag] (interrupted-run "sleep 2 & echo $$ > ready" #(not (alive? %)))]
-      (is (= :interrupted (:outcome result)))
-      (is (true? flag)))))

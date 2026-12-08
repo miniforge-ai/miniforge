@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.run-bounded-integration-test
   "run-bounded scenarios that take real time: a deadline that must pass, a
-   stop that must wait out a grace period, and output that arrives late.
-   The fast scenarios live in the component's run-test."
+   stop that must wait out a grace period, and a worker that outlives the
+   process. The fast scenarios live in the component's run-test."
   (:require
    [ai.miniforge.subprocess.interface :as sut]
    [clojure.java.io :as io]
@@ -54,11 +54,11 @@
   "A capture limit the flooding commands below pass at once."
   64)
 
-(def ^{:stratum 0} ^:private late-flood-cmd
-  "A command that exits at once, leaving a worker that writes past
-   `small-limit-bytes` a moment later: the limit is passed while the call
-   waits on the streams, after the exit."
-  ["sh" "-c" "(sleep 0.3; head -c 4096 /dev/zero) & exit 0"])
+(def ^{:stratum 0} ^:private lingering-worker-cmd
+  "A shell that starts a worker holding both streams, then prints and
+   exits 200 ms later, once the call is surely reading them. The worker
+   writes its pid to ./ready, and 1 s in writes past `small-limit-bytes`."
+  ["sh" "-c" "sh -c 'echo $$ > ready; sleep 1; head -c 4096 /dev/zero; exec sleep 600' & sleep 0.2; echo done"])
 
 (def ^{:stratum 0} ^:private stubborn-flood-cmd
   "A shell that dies on SIGTERM, with a worker that ignores it: the worker
@@ -95,6 +95,15 @@
   (when (.exists file)
     (some-> (slurp file) str/trim not-empty parse-long)))
 
+(defn- ^{:stratum 0} capture-reads
+  "How many threads are waiting inside a read of a capture drain."
+  []
+  (count (filter (fn [frames]
+                   (and (some #(= "readBytes" (.getMethodName ^StackTraceElement %)) frames)
+                        (some #(str/starts-with? (.getClassName ^StackTraceElement %) "ai.miniforge.subprocess.capture")
+                              frames)))
+                 (vals (Thread/getAllStackTraces)))))
+
 (defn- ^{:stratum 0} temp-dir []
   (str (Files/createTempDirectory "run-bounded-test" (make-array FileAttribute 0))))
 
@@ -128,6 +137,20 @@
         (is (not (some-> pid alive?)))
         (finally (kill-pid! pid))))))
 
+(deftest ^{:stratum 1} test-a-worker-that-outlives-the-process-holds-nothing
+  (testing "given a worker left holding the streams, writing past :max-bytes later → :exited, no read left waiting"
+    (let [dir    (temp-dir)
+          before (capture-reads)
+          result (sut/run-bounded lingering-worker-cmd {:dir        dir
+                                                        :timeout-ms ample-timeout-ms
+                                                        :max-bytes  small-limit-bytes})
+          pid    (written-pid (io/file dir "ready"))]
+      (try
+        (is (= :exited (:outcome result)))
+        (is (= "done\n" (:out result)))
+        (is (= before (capture-reads)))
+        (finally (kill-pid! pid))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-a-command-past-its-deadline-is-stopped
@@ -136,7 +159,3 @@
       (is (= :timed-out (:outcome result)))
       (is (not (contains? result :exit)))
       (is (< ms stop-ceiling-ms)))))
-
-(deftest ^{:stratum 2} test-output-past-the-limit-is-overflowed-even-after-the-exit
-  (testing "given output past :max-bytes after the process exited → :overflowed, not :exited"
-    (is (= :overflowed (:outcome (run-in-tmp late-flood-cmd {:max-bytes small-limit-bytes}))))))
