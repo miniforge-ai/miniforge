@@ -74,6 +74,18 @@ Copilot's first review found three issues, each reproduced by a test that fails 
    Restore now checks the destination's layout as the journal does (`chain-files/chain-keys`)
    before any write.
 
+Its second review found three more, each also reproduced by a test that fails without its fix:
+
+1. Two unequal keys the content hash names alike, such as a Date and an Instant for one moment,
+   share one directory. Restore wrote the first chain and failed on the second, and no rerun could
+   finish. The duplicate check now compares directory names, not keys.
+2. The comparison with the destination ran before the key's lock was taken, so a record a writer
+   appended in between was missed and the key reported unchanged. Under the lock, restore now
+   plans the chain again against what the destination holds then, and reports a conflict.
+3. The layout check reads only each chain's first record, so a destination chain the export does
+   not hold could have a missing record and still let restore succeed. Restore now verifies every
+   chain the destination holds before any write.
+
 ## Not in This PR
 
 1. Guest paths cannot reach the ledger directory, and the store's API only appends; both were
@@ -102,12 +114,15 @@ Copilot's first review found three issues, each reproduced by a test that fails 
 8. A restore whose publish links a record and then reports it unconfirmed is refused; its rerun
    with the sync still failing is refused too; the rerun after that confirms the record and
    finishes. A key holding `Instant/MAX` and a destination with a stray file are refused, the
-   latter before any write.
-9. Ten mutants each fail at least one test: no gap check, no misplaced check, no longer-chain
+   latter before any write. So are two keys naming one directory, a record appended between
+   planning and the lock (a conflict), and a destination chain missing a record (before any
+   write).
+9. Thirteen mutants each fail at least one test: no gap check, no misplaced check, no longer-chain
    conflict, no stop on a refused write, no digest check, no chain check on export, digests over
-   lossy UTF-8, no confirmation of held records, no key-name check, and no destination layout
-   check.
-10. Component suite: 185 tests, 0 failures.
+   lossy UTF-8, no confirmation of held records, no key-name check, no destination layout check,
+   duplicates checked by key, no second plan under the lock, and no check of the destination's
+   other chains.
+10. Component suite: 188 tests, 0 failures.
 
 ## Deployment Plan
 

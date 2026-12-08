@@ -82,12 +82,6 @@
   [xs]
   (map vector (iterate inc 1) xs))
 
-(defn- ^{:stratum 0} first-difference
-  "The first revision whose digests differ in `held` and `ours`, compared
-   as far as both run; or nil."
-  [held ours]
-  (some (fn [[revision a b]] (when (not= a b) revision)) (map vector (iterate inc 1) held ours)))
-
 (defn- ^{:stratum 0} misplaced-revision
   "The revision of the first record whose entry a controller would not
    read under the record's key; or nil."
@@ -105,15 +99,47 @@
   [results]
   (or (first (filter anomaly/anomaly? results)) results))
 
-(defn- ^{:stratum 0} conflict-of
-  [{k :ledger/key revision :restore/conflict}]
-  {:ledger/key k :ledger/revision revision})
+(defn- ^{:stratum 0} conflict-failure
+  "The conflict for the planned chains that conflict with `dir`, naming
+   each key and the revision it conflicts at; or nil."
+  [plan]
+  (when-let [conflicts (seq (filter :restore/conflict plan))]
+    (refusal/reason-anomaly :anomalies.agent-environment/ledger-restore-conflict
+                            {:ledger/keys (mapv :ledger/key conflicts)
+                             :ledger-history/conflicts (mapv (fn [{k :ledger/key revision :restore/conflict}]
+                                                               {:ledger/key k :ledger/revision revision})
+                                                             conflicts)})))
 
 (defn- ^{:stratum 0} publish-step
   "Publish `text` as `k`'s record at `revision` under `dir`; a refusal ends the run."
   [dir k _ [revision text]]
   (let [published (disk/publish-text-new! (chain-files/chain-file dir k revision) text)]
     (when (anomaly/anomaly? published) (reduced published))))
+
+(defn- ^{:stratum 0} planned
+  "What restoring replayed `chain` into `dir` does, given the chain `dir`
+   holds for its key, verified first: append from `:restore/from`, the
+   revisions it holds, when each matches the export's; else
+   `:restore/conflict`, the first revision that differs, or the one past
+   the export's last when `dir` holds more. The refusal when `dir`'s chain
+   does not verify."
+  [dir {k :ledger/key ours :history/digests :as chain}]
+  (anomaly/let-ok [on-disk (chain-files/listing dir k 0)
+                   _ (chain/extended k nil on-disk)]
+    (let [held (mapv (comp :ledger/digest second) (:chain/records on-disk))
+          differing (some (fn [[revision a b]] (when (not= a b) revision)) (map vector (iterate inc 1) held ours))]
+      (cond
+        differing (assoc chain :restore/conflict differing)
+        (< (count ours) (count held)) (assoc chain :restore/conflict (inc (count ours)))
+        :else (assoc chain :restore/from (count held))))))
+
+(defn- ^{:stratum 0} reported
+  "`restored` with key `k` under `result`, the report `written!` returned;
+   a refusal ends the restore, carrying what it restored."
+  [restored k result]
+  (if (anomaly/anomaly? result)
+    (reduced (update result :anomaly/data merge restored))
+    (update restored result conj k)))
 
 (defn- ^{:stratum 0} exported-chain
   "`k`'s chain under `dir` as export writes it, the whole chain verified
@@ -135,18 +161,14 @@
 
 (defn- ^{:stratum 1} content-failure
   "The refusal for an export whose texts no longer match its digest, or
-   that holds two chains for one key. Run after every text has read."
+   whose chains name one directory twice: one key twice, or two unequal
+   keys, such as a Date and an Instant for one moment, the content hash
+   names alike. Run after every text has read and every key has a name."
   [{:ledger-history/keys [chains digest]}]
   (cond
     (not= digest (digest-of chains)) (transfer/invalid :ledger-export/digest-mismatch {})
-    (not= (count chains) (count (set (map :ledger/key chains)))) (transfer/invalid :ledger-export/duplicate-key {})))
-
-(defn- ^{:stratum 1} conflict-failure
-  [plan]
-  (when-let [conflicts (seq (filter :restore/conflict plan))]
-    (refusal/reason-anomaly :anomalies.agent-environment/ledger-restore-conflict
-                            {:ledger/keys (mapv :ledger/key conflicts)
-                             :ledger-history/conflicts (mapv conflict-of conflicts)})))
+    (not= (count chains) (count (set (map (comp chain-files/name-of :ledger/key) chains))))
+    (transfer/invalid :ledger-export/duplicate-key {})))
 
 (defn- ^{:stratum 1} replayed
   "Export `chain`, its records read and linked in order as the journal
@@ -170,38 +192,23 @@
       misplaced (transfer/invalid :ledger-export/misplaced-entry {:ledger/key k :ledger/revision misplaced})
       :else (assoc chain :history/digests (mapv :ledger/digest reads)))))
 
-(defn- ^{:stratum 1} planned
-  "What restoring replayed `chain` into `dir` does, given the chain `dir`
-   holds for its key, verified first: append from `:restore/from`, the
-   revisions it holds, when each matches the export's; else
-   `:restore/conflict`, the first revision that differs, or the one past
-   the export's last when `dir` holds more. The refusal when `dir`'s chain
-   does not verify."
-  [dir {k :ledger/key ours :history/digests :as chain}]
-  (anomaly/let-ok [on-disk (chain-files/listing dir k 0)
-                   _ (chain/extended k nil on-disk)]
-    (let [held (mapv (comp :ledger/digest second) (:chain/records on-disk))
-          differing (first-difference held ours)]
-      (cond
-        differing (assoc chain :restore/conflict differing)
-        (< (count ours) (count held)) (assoc chain :restore/conflict (inc (count ours)))
-        :else (assoc chain :restore/from (count held))))))
-
-(defn- ^{:stratum 1} write-step
-  "Under planned `chain`'s key lock, confirm the records `dir` already held
+(defn- ^{:stratum 1} written!
+  "Restore planned `chain` into `dir`; run holding its key's lock. Plans it
+   again against the chain `dir` holds now, since a writer may have
+   appended since the first plan; confirms the records `dir` already held
    are on stable storage, since a write that failed after linking one left
-   it visible but unconfirmed, then append the records past
-   `:restore/from`. Reports the key written, or unchanged when `dir` held
-   them all. A refusal ends the restore, carrying what it restored."
-  [dir restored {k :ledger/key texts :history/records from :restore/from}]
-  (let [held (map (partial chain-files/chain-file dir k) (range 1 (inc from)))
-        pending (map vector (iterate inc (inc from)) (drop from texts))
-        failure (disk/with-lock dir k #(or (some disk/confirm-file! held)
-                                           (reduce (partial publish-step dir k) nil pending)))]
-    (cond
-      failure (reduced (update failure :anomaly/data merge restored))
-      (seq pending) (update restored :ledger-history/written conj k)
-      :else (update restored :ledger-history/unchanged conj k))))
+   it visible but unconfirmed; then appends the rest. Returns
+   `:ledger-history/written`, or `:ledger-history/unchanged` when `dir`
+   held them all, or the refusal or conflict."
+  [dir {k :ledger/key texts :history/records :as chain}]
+  (anomaly/let-ok [now (planned dir chain)
+                   _ (conflict-failure [now])]
+    (let [from (:restore/from now)
+          held (map (partial chain-files/chain-file dir k) (range 1 (inc from)))
+          pending (map vector (iterate inc (inc from)) (drop from texts))]
+      (or (some disk/confirm-file! held)
+          (reduce (partial publish-step dir k) nil pending)
+          (if (seq pending) :ledger-history/written :ledger-history/unchanged)))))
 
 (defn ^{:stratum 1} export!
   [dir file]
@@ -225,7 +232,10 @@
                      _ (shape-failure doc)
                      chains (first-refusal (mapv replayed (:ledger-history/chains doc)))
                      _ (content-failure doc)
-                     _ (chain-files/chain-keys dir)
+                     held-keys (chain-files/chain-keys dir)
+                     _ (first-refusal (mapv (partial exported-chain dir) held-keys))
                      plan (first-refusal (mapv (partial planned dir) chains))
                      _ (conflict-failure plan)]
-      (reduce (partial write-step dir) nothing-restored plan))))
+      (reduce (fn [restored {k :ledger/key :as chain}]
+                (reported restored k (disk/with-lock dir k (partial written! dir chain))))
+              nothing-restored plan))))

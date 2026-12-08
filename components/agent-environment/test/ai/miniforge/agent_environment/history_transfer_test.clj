@@ -34,7 +34,8 @@
    [java.nio.charset StandardCharsets]
    [java.nio.file Files]
    [java.nio.file.attribute FileAttribute]
-   [java.time Instant]))
+   [java.time Instant]
+   [java.util Date]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -135,15 +136,28 @@
   "A file a journal directory does not hold, such as a file ledger's record."
   "stray-record.edn")
 
-(defn- ^{:stratum 0} hand-made-export!
-  "Write to `file` an export of `k`'s one record, its entry nil, digested
-   as export digests, as no journal could export it."
-  [file k]
-  (let [record {:ledger/key k :ledger/revision 1 :ledger/entry nil :history/previous nil}
-        chains [{:ledger/key k :history/records [(String. ^bytes (codec/encode record) StandardCharsets/UTF_8)]}]]
-    (disk/write-document! (io/file file) {:ledger-history/format history-transfer/history-format
-                                          :ledger-history/chains chains
-                                          :ledger-history/digest (history-transfer/digest-of chains)})))
+(def ^{:stratum 0} one-moment-keys
+  "Two unequal keys the content hash names alike: a Date and an Instant for one moment."
+  [[(Date. 0) :run :task] [Instant/EPOCH :run :task]])
+
+(def ^{:stratum 0} third-key
+  "A key only a destination holds."
+  [:tenant-c :run :task])
+
+(defn- ^{:stratum 0} one-record-chain
+  "`k`'s chain of one record, its entry nil, as an export holds it."
+  [k]
+  (let [record {:ledger/key k :ledger/revision 1 :ledger/entry nil :history/previous nil}]
+    {:ledger/key k :history/records [(String. ^bytes (codec/encode record) StandardCharsets/UTF_8)]}))
+
+(defn- ^{:stratum 0} appending-first
+  "`with-lock`, which before the first lock it takes runs `append!`, as a
+   controller writing while restore runs."
+  [with-lock append!]
+  (let [appended? (atom false)]
+    (fn [dir k thunk]
+      (when (compare-and-set! appended? false true) (append!))
+      (with-lock dir k thunk))))
 
 (defn- ^{:stratum 0} journal-world
   "A world over a counted fake provider whose controller keeps its leases
@@ -154,6 +168,15 @@
            :calls calls)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} hand-made-export!
+  "Write to `file` an export of one record for each key in `ks`, digested
+   as export digests, as no journal could export it."
+  [file ks]
+  (let [chains (mapv one-record-chain ks)]
+    (disk/write-document! (io/file file) {:ledger-history/format history-transfer/history-format
+                                          :ledger-history/chains chains
+                                          :ledger-history/digest (history-transfer/digest-of chains)})))
 
 (def ^{:stratum 1} first-key (first keys-in-export-order))
 
@@ -345,7 +368,7 @@
 
 (deftest ^{:stratum 2} test-a-key-no-directory-can-be-named-for-is-refused
   (let [file (export-path)]
-    (hand-made-export! file unnameable-key)
+    (hand-made-export! file [unnameable-key])
     (is (= [:history/broken-chain unnameable-key 1] (refused-at (env/restore-ledger-history! (temp-dir) file))))))
 
 (deftest ^{:stratum 2} test-a-destination-holding-a-stray-file-is-refused-before-any-write
@@ -357,4 +380,36 @@
     (let [result (env/restore-ledger-history! target file)]
       (is (= [:anomalies.agent-environment/ledger-unavailable :history/stray-file]
              [(reason result) (get-in result [:anomaly/data :ledger/detail])])))
+    (is (not (.exists (io/file target (disk/key-name first-key)))))))
+
+(deftest ^{:stratum 2} test-two-keys-naming-one-directory-are-refused
+  (let [file (export-path)
+        target (temp-dir)]
+    (hand-made-export! file one-moment-keys)
+    (is (= [:ledger-export/duplicate-key nil nil] (refused-at (env/restore-ledger-history! target file))))
+    (is (empty? (chain-files/chain-keys target)))))
+
+(deftest ^{:stratum 2} test-a-record-appended-after-planning-is-a-conflict
+  (let [source (journal-holding)
+        target (journal-holding)
+        file (export-path)
+        with-lock disk/with-lock
+        append! #(write-revisions! (env/journal-ledger target) first-key revisions-per-key (inc revisions-per-key))]
+    (env/export-ledger-history! source file)
+    (let [result (with-redefs [disk/with-lock (appending-first with-lock append!)]
+                   (env/restore-ledger-history! target file))]
+      (is (= :anomalies.agent-environment/ledger-restore-conflict (reason result)))
+      (is (= [{:ledger/key first-key :ledger/revision (inc revisions-per-key)}]
+             (get-in result [:anomaly/data :ledger-history/conflicts]))))))
+
+(deftest ^{:stratum 2} test-a-destination-chain-the-export-lacks-is-verified-before-any-write
+  (let [source (journal-holding)
+        file (export-path)
+        target (temp-dir)]
+    (env/export-ledger-history! source file)
+    (write-revisions! (env/journal-ledger target) third-key 0 revisions-per-key)
+    (io/delete-file (chain-files/chain-file target third-key 2))
+    (let [{data :anomaly/data :as result} (env/restore-ledger-history! target file)]
+      (is (= [:anomalies.agent-environment/ledger-unavailable :history/missing-record third-key 2]
+             [(reason result) (:ledger/detail data) (:ledger/key data) (:ledger/revision data)])))
     (is (not (.exists (io/file target (disk/key-name first-key)))))))
