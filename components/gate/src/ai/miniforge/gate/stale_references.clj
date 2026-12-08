@@ -266,6 +266,40 @@
                     (not (str/starts-with? token ":")) (str/replace alias-qualifier "$1"))
                   token))
 
+(defn- ^{:stratum 1} stale-error
+  "The denial for `token`, with each consumer's first hit and where the
+   token survives among the changed non-test files."
+  [token family hits after-of]
+  (let [files (mapv :file hits)
+        survives-in (->> after-of
+                         (keep (fn [[path a]]
+                                 (when (and (not (test-path? path)) (token-present? a token))
+                                   path)))
+                         sort
+                         (take max-files-per-token)
+                         vec)]
+    {:type :stale-reference
+     :token token
+     :family family
+     :files files
+     :hits hits
+     :survives-in survives-in
+     :message (str (messages/t :stale-references/stale
+                               {:token token :files (str/join ", " files)})
+                   (when (seq survives-in)
+                     (str " " (messages/t :stale-references/survives
+                                          {:files (str/join ", " survives-in)})))
+                   (str/join "" (map #(str "\n" (messages/t :stale-references/hit %)) hits)))}))
+
+(defn ^{:stratum 1} judged-removals
+  "The candidates in `producer-removals` entries -- each token some
+   producer removed, {:token}, longest first. Public for tests."
+  [entries]
+  (->> (distinct (map :token entries))
+       (sort-by (comp - count))
+       (take max-tokens)
+       (mapv (fn [token] {:token token}))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn- ^{:stratum 2} first-hit
@@ -314,21 +348,27 @@
 
 ;------------------------------------------------------------------------------ Layer 3
 
-(defn ^{:stratum 3} removed-per-file
-  "Tokens removed from any single producer: present in a file's before
-   and absent from that same file's after. `after-of` maps path to
-   after-content; a producer with no after-content -- deleted, or
-   unreadable -- has lost every token it had. Longest first,
-   deduplicated. Public for tests."
+(defn ^{:stratum 3} producer-removals
+  "One entry per token removed from a single producer -- present in its
+   before and absent from its own after; a producer with no
+   after-content (deleted, or unreadable) has lost every token -- as
+   {:token :producer}. Public for tests."
   [befores paths after-of]
-  (->> (map (fn [before path]
-              (removed-tokens [before] [(get after-of path "")]))
-            befores paths)
-       (apply concat)
-       distinct
-       (sort-by (comp - count))
-       (take max-tokens)
-       vec))
+  (for [[before path] (map vector befores paths)
+        token (removed-tokens [before] [(get after-of path "")])]
+    {:token token :producer path}))
+
+(defn- ^{:stratum 3} token-finding
+  "For one candidate {:token} of `family`: the stale-reference error when
+   an in-scope consumer still references it, else nil."
+  [{:keys [worktree paths after-of]} family consumers {:keys [token]}]
+  (let [in-scope? (if (namespaced-keyword? token) (constantly true) @consumers)
+        hits (into [] (comp (filter in-scope?)
+                            (keep #(first-hit worktree token %))
+                            (take max-files-per-token))
+                   (referencing-files worktree paths token))]
+    (when (seq hits)
+      (stale-error token family hits after-of))))
 
 ;------------------------------------------------------------------------------ Layer 4
 
@@ -365,50 +405,22 @@
                                                           (catch Exception _ nil)))]
                                       [path a])))
                          paths))
-        stale (into []
-                    (for [[family {:keys [befores] producer-paths :paths}] (producer-families paths before-of)
-                          ;; A family nobody names any more (renamed out of
-                          ;; the worktree) has NO consumers -- an empty set,
-                          ;; so its bare tokens match nothing.
-                          :let [own-component (some component-dir producer-paths)
-                                consumers (delay (into #{}
-                                                       (comp (mapcat #(referencing-files worktree paths %))
-                                                             (remove test-path?)
-                                                             (remove #(and own-component
-                                                                           (str/starts-with? % own-component))))
-                                                       (import-needles family)))]
-                          token (removed-per-file befores producer-paths after-of)
-                          :let [in-scope? (if (namespaced-keyword? token)
-                                            (constantly true)
-                                            @consumers)
-                                hits (into [] (comp (filter in-scope?)
-                                                    (keep #(first-hit worktree token %))
-                                                    (take max-files-per-token))
-                                           (referencing-files worktree paths token))
-                                files (mapv :file hits)
-                                survives-in (->> after-of
-                                                 (keep (fn [[path a]]
-                                                         (when (and (not (test-path? path))
-                                                                    (token-present? a token))
-                                                           path)))
-                                                 sort
-                                                 (take max-files-per-token)
-                                                 vec)]
-                          :when (seq files)]
-                      {:type :stale-reference
-                       :token token
-                       :family family
-                       :files files
-                       :hits hits
-                       :survives-in survives-in
-                       :message (str (messages/t :stale-references/stale
-                                                 {:token token
-                                                  :files (str/join ", " files)})
-                                     (when (seq survives-in)
-                                       (str " " (messages/t :stale-references/survives
-                                                            {:files (str/join ", " survives-in)})))
-                                     (str/join "" (map #(str "\n" (messages/t :stale-references/hit %))
-                                                       hits)))}))]
+        env {:worktree worktree :paths paths :after-of after-of}
+        stale (vec (for [[family {:keys [befores] producer-paths :paths}] (producer-families paths before-of)
+                         ;; A family nobody names any more (renamed out of
+                         ;; the worktree) has NO consumers -- an empty set,
+                         ;; so its bare tokens match nothing.
+                         :let [own-component (some component-dir producer-paths)
+                               consumers (delay (into #{}
+                                                      (comp (mapcat #(referencing-files worktree paths %))
+                                                            (remove test-path?)
+                                                            (remove #(and own-component
+                                                                          (str/starts-with? % own-component))))
+                                                      (import-needles family)))]
+                         candidate (judged-removals (producer-removals befores producer-paths after-of))
+                         :let [finding (token-finding env family consumers candidate)]
+                         :when finding]
+                     finding))]
     (cond
       (empty? paths)
       {:passed? true}
