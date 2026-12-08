@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 919 reportable lines, over the 600-line budget; the override and its
+is 978 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -104,7 +104,8 @@ rationale are in the PR description.
   skips a name that an earlier `ns` form registered, and loads a compiled
   class that is newer than the source. Files whose namespace name the
   classpath resolves to them go first, each after the written namespaces
-  that its `ns` form requires. A dependency's `ns` form registers its
+  that its `ns` form loads. An `:as-alias` alone loads none, so a cycle
+  through one does not load a file twice. A dependency's `ns` form registers its
   name, so the dependent's `require` does not load it again. Each of
   these files goes into a fresh namespace: if an earlier load populated
   it, for example from a newer compiled class reached through an
@@ -119,10 +120,16 @@ rationale are in the PR description.
   registered as loaded, so a later `require` skips that namespace's own
   file, and `load-file` of that file reuses the namespace with the
   misnamed file's vars still in it. The program runs the loads in a future
-  bounded by the gate's time bound. The command is printed with readable,
-  unbounded printer settings, whatever the caller has bound. Before it exits, it prints its report
-  on a line of its own, so a namespace that prints without a newline does
-  not hide the report. The report lists the files that are not on the
+  bounded by the gate's time bound. The future rebinds the vars that
+  clojure.main binds, so a file can `set!` one, such as `*assert*`, as it
+  can on clojure.main's own thread. The command is printed with readable,
+  unbounded printer settings, whatever the caller has bound. What the
+  loads print to stdout, through `*out*` or `System/out`, is discarded, so
+  a thread that floods stdout does not reach the run's output cap. Before
+  it exits, the JVM prints its report on a line of its own, so flushed
+  output from a classpath `user.clj` without a newline does not hide it.
+  The report is printed with the printer's defaults bound, so a loaded
+  namespace that changes the printer's roots does not change it. The report lists the files that are not on the
   classpath, or says the load timed out. The JVM stops itself because, in
   a capsule, the executor's bound stops only the runtime CLI, not the
   command inside the container. It halts rather than exits, so a shutdown
@@ -173,6 +180,9 @@ rationale are in the PR description.
 - A process that a loaded namespace starts can outlive the check if it
   leaves the JVM's process tree (a daemon that forks twice), or if
   `timeout(1)` kills the JVM.
+- A loaded namespace that writes past the output cap to stderr stops the
+  run, and the gate fails. Stderr carries clojure.main's error, so it is
+  not discarded.
 - A namespace that needs an alias other than `:dev`/`:test` fails. A sweep
   of the workspace's 3,759 dev/test namespaces found one:
   `development/test/build_test.clj`, which needs `:build`.
@@ -206,8 +216,8 @@ rationale are in the PR description.
   Its file starts with a comment header. Mutation check: with
   `load-target` returning nil, this test fails. Also
   tested:
-  - a loadable namespace that prints without a newline passes, with an
-    off-classpath warning;
+  - a loadable namespace passes, with an off-classpath warning, also when
+    a classpath `user.clj` prints and flushes without a newline;
   - a broken written file that declares a namespace a loadable file
     already holds fails;
   - a written file whose first form is `(ns)` fails with the `ns` spec
@@ -218,7 +228,19 @@ rationale are in the PR description.
     `(:require (demo once))`. Mutation checks: without the dependency
     order, it loads twice and fails; without joining the prefix to the
     name, the prefix case loads twice and fails; with `require` for every named file, the test
-    of a written file that declares a held namespace fails;
+    of a written file that declares a held namespace fails. It also loads
+    once when `demo.once`, written first, names `demo.client` with
+    `:as-alias`, in a vector or in a prefix list, and `demo.client`
+    requires `demo.once`. Mutation checks: counting the alias as a
+    dependency, in either form, loads `demo.once` twice and fails;
+  - a namespace whose thread writes 1 MiB lines through `*out*` and
+    `System/out` without end passes, as does one that sets the roots of
+    `*print-dup*` and `*print-readably*` and `set!`s `*assert*`. At the
+    prior head, the first stopped at the output cap and the second failed
+    with `Can't set!: *assert* from non-binding thread`. Mutation checks:
+    without redirecting `*out*`, or without redirecting `System/out`, the
+    first fails; without rebinding in the future, or without binding the
+    printer for the report, the second fails;
   - a file that declares `demo.caller` does not hide the broken
     `demo.caller` file, whether it is written and listed first or required
     by a written namespace: the gate fails with the broken file's error. A

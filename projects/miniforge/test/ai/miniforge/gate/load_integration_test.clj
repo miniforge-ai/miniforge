@@ -47,9 +47,14 @@
   ";; Licensed under the Apache License, Version 2.0.\n(ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/absent))\n")
 
 (def ^{:stratum 0} ^:private loadable-caller
-  "The same namespace calling the var demo.dep defines. Loading it prints
-   with no trailing newline, so the gate's report must start a line."
-  "(ns demo.caller\n  (:require [demo.dep :as dep]))\n(print \"loading\")\n(defn call [] (dep/present))\n")
+  "The same namespace calling the var demo.dep defines."
+  "(ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/present))\n")
+
+(def ^{:stratum 0} ^:private printing-user-source
+  "A classpath user.clj, which runs before the program starts, printing
+   and flushing with no trailing newline, so the gate's report must start
+   a line."
+  "(print \"user\")\n(flush)\n")
 
 (def ^{:stratum 0} ^:private slow-source
   "A namespace whose load outlives `inner-bound-ms` by far."
@@ -85,6 +90,24 @@
 (def ^{:stratum 0} ^:private prefix-client-source
   "demo.client requiring demo.once through a prefix list."
   "(ns demo.client\n  (:require (demo once)))\n")
+
+(def ^{:stratum 0} ^:private flooding-source
+  "A namespace whose thread writes 1 MiB lines through *out* and System/out
+   without end, past the run's capture limit, while its load sleeps."
+  (str "(ns demo.noisy)\n"
+       "(let [line (apply str (repeat 1048576 \\x))]\n"
+       "  (doto (Thread. #(loop [] (println line) (.println System/out line) (recur))) (.setDaemon true) (.start)))\n"
+       "(Thread/sleep 3000)\n"))
+
+(def ^{:stratum 0} ^:private printer-source
+  "A namespace that sets the printer's roots and set!s *assert*, which
+   clojure.main binds in its own thread."
+  (str "(ns demo.printer)\n"
+       "(alter-var-root #'*print-dup* (constantly true))\n"
+       "(alter-var-root #'*print-readably* (constantly false))\n"
+       "(set! *assert* false)\n"))
+
+(def ^{:stratum 0} ^:private noisy-path "src/demo/noisy.clj")
 
 (def ^{:stratum 0} ^:private inner-bound-ms
   "The load JVM's own bound: short, so the JVM stops itself."
@@ -180,6 +203,14 @@
     (str dir)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private alias-once-source
+  "demo.once naming demo.client with :as-alias, which does not load it."
+  (str/replace-first once-source "(ns demo.once)" "(ns demo.once\n  (:require [demo.client :as-alias client]))"))
+
+(def ^{:stratum 1} ^:private prefix-alias-once-source
+  "The same :as-alias in a prefix list."
+  (str/replace-first once-source "(ns demo.once)" "(ns demo.once\n  (:require (demo [client :as-alias client])))"))
 
 (defn- ^{:stratum 1} compiled-project!
   "A temp project holding FILES, with COMPILE-NS and what it requires
@@ -361,11 +392,28 @@
     (let [result (check-in! {"deps.edn" clojure-version-deps once-path once-source client-path prefix-client-source}
                             [(written-file client-path prefix-client-source :create)
                              (written-file once-path once-source :create)])]
+      (is (true? (:passed? result)))))
+  (doseq [[shape source] [["a vector" alias-once-source] ["a prefix list" prefix-alias-once-source]]]
+    (testing (str "given demo.once written first, naming demo.client with :as-alias in " shape ", and demo.client requiring it → it loads once, and the gate passes")
+      (let [result (check-in! {"deps.edn" clojure-version-deps once-path source client-path client-source}
+                              [(written-file once-path source :create)
+                               (written-file client-path client-source :create)])]
+        (is (true? (:passed? result)))))))
+
+(deftest ^{:stratum 2} what-a-loaded-namespace-prints-does-not-hide-the-report-test
+  (testing "given a namespace whose thread floods stdout past the capture limit → passes"
+    (let [result (check-in! {"deps.edn" clojure-version-deps noisy-path flooding-source}
+                            [(written-file noisy-path flooding-source :create)])]
+      (is (true? (:passed? result)))))
+  (testing "given a namespace that sets the printer's roots and set!s *assert* → passes"
+    (let [result (check-in! {"deps.edn" clojure-version-deps "src/demo/printer.clj" printer-source}
+                            [(written-file "src/demo/printer.clj" printer-source :create)])]
       (is (true? (:passed? result))))))
 
 (deftest ^{:stratum 2} a-namespace-that-loads-passes-test
-  (testing "given a loadable namespace, a file with no ns form, and one off the classpath → passes, warning of the last"
+  (testing "given a loadable namespace, a user.clj that prints without a newline, a file with no ns form, and one off the classpath → passes, warning of the last"
     (let [result (check-in! (assoc (project-with-caller loadable-caller)
+                                   "src/user.clj"     printing-user-source
                                    no-ns-path        "{}\n"
                                    off-classpath-path "(ns tool)\n")
                             [(written-file caller-path loadable-caller :create)

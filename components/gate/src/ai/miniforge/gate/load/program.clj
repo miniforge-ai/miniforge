@@ -113,21 +113,25 @@
    gate's time bound, `halt-grace-ms`, `self-stop-exit` to
    `self-stop-exit-code` and `misnamed-message` to :load/misnamed: loads
    each one under a classpath directory whose first form is an ns form,
-   with load-file, so each written source is
-   compiled: `require` skips a name an earlier ns form registered, and
-   loads a newer compiled class in place of the source. First come the
-   files whose namespace name the classpath resolves to them, each after
-   the written namespaces its ns form requires: its dependencies' ns forms
+   with load-file, so each written source is compiled: `require` skips a
+   name an earlier ns form registered, and loads a newer compiled class in
+   place of the source. First come the files whose namespace name the
+   classpath resolves to them, each after the written namespaces its ns
+   form loads (an :as-alias alone loads none): its dependencies' ns forms
    register their names, so its require does not load them again. Each
    goes into a fresh namespace: one that an earlier load populated, as
    from a newer compiled class, is removed first, so no var the written
-   source dropped stays defined. The other files come last, so a written namespace is compiled against the
-   file its required names resolve to. A namespace required here whose
-   file declares another fails the load: the declared name is registered
-   as loaded, so a later require skips the declared namespace's own file,
-   and loading that file into the reused namespace keeps the vars the
-   misnamed file defined. Then it prints the report the gate reads on a
-   line of its own.
+   source dropped stays defined. The other files come last, so a written
+   namespace is compiled against the file its required names resolve to.
+   A namespace required here whose file declares another fails the load:
+   the declared name is registered as loaded, so a later require skips the
+   declared namespace's own file, and loading that file into the reused
+   namespace keeps the vars the misnamed file defined. The files load in a
+   thread that rebinds the vars clojure.main binds, so a file can set! one
+   as in clojure.main's own thread. What they print to stdout, through
+   *out* or System/out, is discarded: the report the gate reads, printed
+   with the printer's defaults, is stdout's last line, and no flood of
+   output reaches the run's capture limit.
    :gate.load/not-on-classpath lists the paths off it, and the JVM halts
    with status 0. Halting runs no shutdown hook and waits for no thread a
    loaded namespace started. Past `bound-ms` it reports
@@ -165,10 +169,15 @@
                      (let [libspec? (fn [x] (or (symbol? x)
                                                 (and (vector? x) (or (nil? (second x)) (keyword? (second x))))))
                            lib-of   (fn [spec] (if (symbol? spec) spec (first spec)))
+                           loads?   (fn [spec]
+                                      (or (symbol? spec)
+                                          (let [opts (set (take-nth 2 (rest spec)))]
+                                            (or (opts :as) (not (opts :as-alias))))))
                            names    (fn [arg]
                                       (if (libspec? arg)
-                                        [(lib-of arg)]
-                                        (map (fn [spec] (symbol (str (first arg) "." (lib-of spec)))) (rest arg))))]
+                                        (when (loads? arg) [(lib-of arg)])
+                                        (keep (fn [spec] (when (loads? spec) (symbol (str (first arg) "." (lib-of spec)))))
+                                              (rest arg))))]
                        (set (mapcat (fn [clause]
                                       (when (and (seq? clause) (#{:require :use} (first clause)))
                                         (mapcat names (filter (some-fn symbol? sequential?) (rest clause)))))
@@ -191,27 +200,36 @@
          stop-children (fn []
                          (run! (fn [child] (.destroyForcibly child))
                                (.toArray (.descendants (java.lang.ProcessHandle/current)))))
-         halt   (fn [status] (stop-children) (.halt (Runtime/getRuntime) status))]
+         halt   (fn [status] (stop-children) (.halt (Runtime/getRuntime) status))
+         report-out System/out
+         quiet  (java.io.PrintStream. (java.io.OutputStream/nullOutputStream))]
      (.addShutdownHook (Runtime/getRuntime) (Thread. stop-children))
      (doto (Thread. (fn [] (Thread/sleep (+ bound-ms halt-grace-ms)) (halt self-stop-exit)))
        (.setDaemon true)
        (.start))
+     (System/setOut quiet)
+     (alter-var-root #'*out* (constantly (java.io.PrintWriter. quiet)))
      (let [before  (loaded-libs)
-           loading (future (let [paths (filter ns-form (filter on-cp? targets))]
-                             (run! (fn [path] (remove-ns (named-here path)) (load-file path))
-                                   (dependency-order (filter named-here paths)))
-                             (run! load-file (remove named-here paths))
-                             (when-let [pairs (not-empty (misnamed before))]
-                               (throw (ex-info (str misnamed-message pairs) {}))))
+           loading (future (with-bindings (get-thread-bindings)
+                             (let [paths (filter ns-form (filter on-cp? targets))]
+                               (run! (fn [path] (remove-ns (named-here path)) (load-file path))
+                                     (dependency-order (filter named-here paths)))
+                               (run! load-file (remove named-here paths))
+                               (when-let [pairs (not-empty (misnamed before))]
+                                 (throw (ex-info (str misnamed-message pairs) {})))))
                            true)
            loaded? (try (deref loading bound-ms false)
                         (catch java.util.concurrent.ExecutionException e
-                          (throw (.getCause e))))]
-       (newline)
-       (prn (if loaded?
-              {:gate.load/not-on-classpath (vec (remove on-cp? targets))}
-              {:gate.load/timed-out true}))
-       (flush)
+                          (throw (.getCause e))))
+           report  (if loaded?
+                     {:gate.load/not-on-classpath (vec (remove on-cp? targets))}
+                     {:gate.load/timed-out true})]
+       (.print report-out (str "\n" (binding [*print-length* nil *print-level* nil *print-meta* false
+                                              *print-readably* true *print-dup* false
+                                              *print-namespace-maps* false]
+                                      (pr-str report))
+                               "\n"))
+       (.flush report-out)
        (halt (if loaded? 0 self-stop-exit)))))
 
 (defn ^{:stratum 1} load-target
