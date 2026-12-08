@@ -25,15 +25,25 @@
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as timed-process]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.protocols.impl.worktree-git-mock :as git-mock]
    [ai.miniforge.dag-executor.protocols.impl.worktree.archive :as worktree-archive]
    [ai.miniforge.dag-executor.protocols.impl.worktree.archive-steps :as worktree-archive-steps]
    [ai.miniforge.dag-executor.protocols.impl.worktree.executor :as worktree-executor]
    [ai.miniforge.dag-executor.protocols.impl.worktree.paths :as worktree-paths]
    [ai.miniforge.dag-executor.protocols.impl.worktree.provision :as worktree-provision]
-   [ai.miniforge.dag-executor.result :as result]))
+   [ai.miniforge.dag-executor.result :as result]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} interrupt-submodule! [& args]
+  (if (= "submodule" (first (git-mock/subcommand args)))
+    (do (.interrupt (Thread/currentThread)) {:exit runtime-process/interrupted-exit-code :out "" :err "fixture cancelled Git command"})
+    {:exit 0 :out "" :err ""}))
+
+(defn- ^{:stratum 0} cancellation-state [context]
+  {:failure (:throwable context) :interrupted? (.isInterrupted (Thread/currentThread))})
 
 (defn- ^{:stratum 0} submodule-status-result [marker & args]
   (let [status? (= ["submodule" "status"] (take 2 (git-mock/subcommand args)))
@@ -778,6 +788,20 @@
                 "warning was emitted before creation proceeded")))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-cancelled-submodule-provisioning-cleans-before-restoring-interruption
+  (let [cleanup (atom nil)]
+    (with-redefs [worktree/run-git interrupt-submodule!
+                  worktree/remove-worktree (fn [path] (reset! cleanup {:path path :interrupted? (Thread/interrupted)}))
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      (let [observed (try+
+                       (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")
+                       (catch Object _ (cancellation-state &throw-context))
+                       (finally (Thread/interrupted)))]
+        (is (instance? InterruptedException (:failure observed)))
+        (is (true? (:interrupted? observed)))
+        (is (= {:path "/tmp/base/task-abc" :interrupted? false} @cleanup))))))
 
 (deftest ^{:stratum 1} test-successful-git-exit-does-not-hide-uninitialized-or-mismatched-submodules
   (doseq [marker [" " "-" "+" "U"]]

@@ -18,6 +18,7 @@
 (ns ai.miniforge.dag-executor.protocols.impl.worktree.submodules
   "Bounded checkout and readiness verification for every pinned submodule."
   (:require [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
+            [ai.miniforge.dag-executor.protocols.impl.worktree.boundary.submodules :as boundary]
             [ai.miniforge.dag-executor.result :as result]
             [clojure.string :as str])
   (:import [java.util.concurrent TimeUnit]))
@@ -32,17 +33,12 @@
     (and (zero? (:exit status)) (string? stdout)
          (or (empty? stdout) (every? #(str/starts-with? % " ") (str/split-lines stdout))))))
 
-(defn- ^{:stratum 0} rollback! [repo data failed]
-  (worktree/remove-worktree (:worktree-path data))
-  (worktree/run-git "-C" repo "worktree" "prune")
-  (result/err :worktree-submodule-init-failed (if (zero? (:exit failed)) (:out failed) (:err failed))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} verify! [repo data started timeout-ms]
   (let [status (worktree/run-git {:timeout-ms (remaining-ms started timeout-ms)} "-C" (:worktree-path data)
                                 "submodule" "status" "--recursive" "--" ".")]
-    (if (ready? status) (result/ok data) (rollback! repo data status))))
+    (if (ready? status) (result/ok data) (boundary/rollback! repo data status))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -52,5 +48,5 @@
         updated (worktree/run-git {:timeout-ms timeout-ms} "-C" directory
                                   "submodule" "update" "--init" "--recursive" "--checkout" "--" ".")]
     (if-not (zero? (:exit updated))
-      (rollback! repo data updated)
+      (boundary/rollback! repo data updated)
       (verify! repo data started timeout-ms))))

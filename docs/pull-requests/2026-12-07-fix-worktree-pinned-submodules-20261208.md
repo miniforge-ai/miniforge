@@ -25,10 +25,11 @@ Select all submodule paths explicitly and verify recursive status before reporti
 Uninitialized, mismatched, or conflicted submodules fail acquisition even when Git exits successfully.
 Bound the Git process tree with a two-minute configurable deadline and roll back failed initialization.
 Load and validate that deadline before creating a checkout, so invalid configuration leaves no acquired resources.
+Clean up interrupted Git commands with the interrupt temporarily cleared, then propagate cancellation with its flag restored.
 Propagate explicit acquisition refusals through the workflow boundary, including local mode.
 Match structured refusals directly and rethrow them with their original wrappers; preserve wrapped fatal and
 interruption causes.
-The DAG executor owns provisioning; workflow owns refusal propagation. No public interface changes or new dependencies.
+The DAG executor owns provisioning; workflow owns refusal propagation. No public interface changes or new external dependencies.
 
 ## Testing Plan
 
