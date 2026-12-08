@@ -143,6 +143,13 @@
   [task-deps]
   (> (count task-deps) 1))
 
+(defn- ^{:stratum 0} multi-parent-base-error
+  [task-deps]
+  (IllegalArgumentException.
+   (str "resolve-base-branch takes at most one dependency, got "
+        (pr-str (vec task-deps))
+        "; a multi-parent task forks off merge-parent-branches!'s merge")))
+
 (defn ^{:stratum 0} collapse-duplicate-tips
   "Drop later parents whose `:commit-sha` matches an earlier parent's
    `:commit-sha`.
@@ -187,26 +194,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} non-forest-anomaly
-  "Build the canonical anomaly map for a multi-parent task.
-
-   Returned as data (not thrown) at the resolve boundary so the
-   orchestrator can short-circuit the workflow with the same anomaly
-   shape downstream consumers (evidence bundle, dashboard) already
-   expect from other anomaly emitters.
-
-   W2 convergence: produces a canonical `ai.miniforge.anomaly` map with
-   `:anomaly/type :conflict` and the legacy category keyword preserved
-   verbatim as `:anomaly/subtype`. The multi-parent domain payload
-   (`:task/dependencies`) is flattened under `:anomaly/data` per the
-   batch-2 domain-flatten precedent (key name unchanged so telemetry
-   survives once consumers migrate their reads)."
-  [task-deps]
-  (anomaly/sub-anomaly dag-non-forest-anomaly-type
-                       dag-non-forest-anomaly
-                       (t :resolve/multi-parent)
-                       {:task/dependencies (vec task-deps)}))
-
 (defn ^{:stratum 1} resolve-pr-base-branch
   "Decide which branch a task's RELEASE PR should target (its base).
 
@@ -226,20 +213,6 @@
     (if (= 1 (count deps))
       (or (:pr-branch (lookup-branch registry (first deps))) default-branch)
       default-branch)))
-
-(defn ^{:stratum 1} resolve-error?
-  "True for `resolve-base-branch` outputs that represent an anomaly rather
-   than a usable branch name. Lets callers branch on the result without
-   coupling to the anomaly shape.
-
-   Post-W2 the anomaly carries the legacy category keyword verbatim as
-   `:anomaly/subtype` on a canonical `ai.miniforge.anomaly` map; this
-   predicate reads the subtype directly. The producer is own-brick, so a
-   single-shape read is sufficient — no upstream-of-uncertain-shape
-   dual-predicate."
-  [resolved]
-  (and (map? resolved)
-       (= dag-non-forest-anomaly (:anomaly/subtype resolved))))
 
 (defn ^{:stratum 1} validate-forest
   "Return nil when the dependency graph is a forest (every task has ≤1
@@ -335,9 +308,7 @@
                              (str/join "," (map (comp pr-str :commit-sha) parents))])]
     (subs (hex-digest canonical) 0 16)))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} resolve-base-branch
+(defn ^{:stratum 1} resolve-base-branch
   "Decide which branch a task's scratch worktree should be forked from.
 
    Three cases:
@@ -348,10 +319,10 @@
      `default-branch` if the dep hasn't completed yet (treat 'not yet
      persisted' the same as 'no dependency' rather than blocking — the
      scheduler is responsible for ordering).
-   - Multiple deps: return the `:anomalies/dag-non-forest` anomaly map.
-     The orchestrator surfaces this at plan-validation time so callers
-     can linearize or split; v1 explicitly excludes multi-parent DAGs
-     until a follow-up settles on a merge strategy."
+   - Multiple deps: throw IllegalArgumentException. A multi-parent task
+     forks off a merge of its parents' branches, which the orchestrator's
+     `merge-parent-branches!` builds from `resolve-multi-parent-base`;
+     callers check `multi-parent?` first and never reach this case."
   [registry task-deps default-branch]
   (let [deps (vec task-deps)]
     (cond
@@ -363,7 +334,9 @@
           default-branch)
 
       :else
-      (non-forest-anomaly deps))))
+      (throw (multi-parent-base-error deps)))))
+
+;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} forest?
   "Predicate form of `validate-forest`. True when the DAG is a forest."
@@ -390,11 +363,8 @@
   ;; => "main"  (single dep, not yet registered, falls back)
 
   (resolve-base-branch (create-registry) [:a :b] "main")
-  ;; => {:anomaly/type :conflict
-  ;;     :anomaly/subtype :anomalies/dag-non-forest
-  ;;     :anomaly/message "..."
-  ;;     :anomaly/data {:task/dependencies [:a :b]}
-  ;;     :anomaly/at  #inst "..."}
+  ;; => throws IllegalArgumentException — multi-parent tasks fork off
+  ;;    merge-parent-branches!'s merge
 
   (validate-forest [{:task/id :a :task/dependencies []}
                     {:task/id :b :task/dependencies [:a]}

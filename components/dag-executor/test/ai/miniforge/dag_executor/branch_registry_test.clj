@@ -84,26 +84,20 @@
     ;; upstream task). Falling back keeps the orchestrator from blocking.
     (is (= "main" (br/resolve-base-branch (br/create-registry) [:a] "main")))))
 
-(deftest ^{:stratum 0} resolve-multiple-deps-returns-anomaly-test
-  (testing "multiple deps: return :anomalies/dag-non-forest as data"
-    (let [resolved (br/resolve-base-branch (br/create-registry) [:a :b] "main")]
-      (is (br/resolve-error? resolved))
-      (is (= :conflict (:anomaly/type resolved))
-          "non-forest classifies as :conflict per the convergence runbook")
-      (is (= :anomalies/dag-non-forest (:anomaly/subtype resolved))
-          "legacy category keyword preserved verbatim as :anomaly/subtype")
-      (is (= [:a :b] (get-in resolved [:anomaly/data :task/dependencies]))
-          "multi-parent domain payload flattened under :anomaly/data")
-      (is (string? (:anomaly/message resolved))
-          "anomaly carries a human-readable message for downstream display"))))
-
-(deftest ^{:stratum 0} resolve-error-predicate-test
-  (testing "resolve-error? distinguishes anomaly maps from branch strings"
-    (is (true?  (br/resolve-error? {:anomaly/subtype :anomalies/dag-non-forest})))
-    (is (false? (br/resolve-error? "task-a")))
-    (is (false? (br/resolve-error? nil)))
-    (is (false? (br/resolve-error? {:branch "task-a"}))
-        "unrelated maps are not anomalies")))
+(deftest ^{:stratum 0} resolve-multiple-deps-throws-test
+  (testing "given a multi-parent task → IllegalArgumentException: its base is
+            merge-parent-branches!'s merge, so a caller that skipped the
+            multi-parent? gate fails loud"
+    (let [reg (-> (br/create-registry)
+                  (br/register-branch :a {:branch "task-a"})
+                  (br/register-branch :b {:branch "task-b"}))]
+      (is (thrown-with-msg? IllegalArgumentException
+                            #"at most one dependency.*merge-parent-branches!"
+                            (br/resolve-base-branch reg [:a :b] "main"))
+          "registered parents are not narrowed to one parent's branch")
+      (is (thrown? IllegalArgumentException
+                   (br/resolve-base-branch (br/create-registry) [:a :b] "main"))
+          "unregistered parents do not fall back to the spec branch"))))
 
 ;; validate-forest
 (deftest ^{:stratum 0} validate-forest-empty-test

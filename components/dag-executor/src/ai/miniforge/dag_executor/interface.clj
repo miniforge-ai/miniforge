@@ -612,9 +612,11 @@
   branch-registry/lookup-branch)
 
 (def ^{:stratum 0} resolve-base-branch
-  "Decide a downstream task's scratch base: the dep's branch when there's
-   exactly one registered, the default branch on zero deps or unregistered
-   single dep, or an `:anomalies/dag-non-forest` map on multi-dep tasks."
+  "Decide a root or single-parent task's scratch base: the dep's branch when
+   there's exactly one registered, the default branch on zero deps or an
+   unregistered single dep. Throws IllegalArgumentException on a multi-dep
+   task, which forks off `merge-parent-branches!`'s merge; check
+   [[multi-parent?]] first."
   branch-registry/resolve-base-branch)
 
 (def ^{:stratum 0} resolve-pr-base-branch
@@ -623,12 +625,6 @@
    branch. Falls back to the default branch for root / not-yet-released /
    multi-dep tasks. Distinct from resolve-base-branch (local worktree fork)."
   branch-registry/resolve-pr-base-branch)
-
-(def ^{:stratum 0} resolve-base-branch-error?
-  "True when `resolve-base-branch` returned an anomaly map rather than a
-   branch string. Lets callers branch on the result without coupling to
-   the anomaly shape."
-  branch-registry/resolve-error?)
 
 (def ^{:stratum 0} validate-dag-forest
   "Plan-time validator: nil when every task has ≤1 dependency,
