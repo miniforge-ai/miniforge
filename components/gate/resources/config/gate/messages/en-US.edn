@@ -297,7 +297,15 @@
 
   ;; Syntax gate — registry description
   :syntax/description
-  "Validates code parses without syntax errors"
+  "Fails when a Clojure-family source the change leaves does not read"
+
+  ;; Syntax gate — a source does not read; location is file:line:column
+  :syntax/unreadable
+  "{location} does not read as Clojure: {error}"
+
+  ;; Syntax gate — location label for the artifact's own content
+  :syntax/artifact-content
+  "artifact content"
 
   ;; Coverage gate — no measurement reached the gate (fails closed)
   :coverage/no-data

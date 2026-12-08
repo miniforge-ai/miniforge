@@ -16,36 +16,48 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.syntax
-  "Syntax validation gate.
-
-   Checks that code artifacts parse without errors."
-  (:require [ai.miniforge.gate.messages :as messages]
-            [ai.miniforge.gate.registry :as registry]))
+  "Syntax gate: every Clojure-family source the artifact carries must read,
+   as `edited-forms/form-spans` reads it."
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.gate.edited-forms :as edited-forms]
+            [ai.miniforge.gate.messages :as messages]
+            [ai.miniforge.gate.registry :as registry]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Syntax checking
-(defn ^{:stratum 0} parse-clojure
-  "Parse Clojure code using clojure.core/read with a PushbackReader.
+(defn- ^{:stratum 0} clojure-source?
+  "True for content with no path or a path `edited-forms/form-file?` names."
+  [[path]]
+  (or (nil? path) (edited-forms/form-file? path)))
 
-   Reads all top-level forms (not just the first one).
+(defn- ^{:stratum 0} read-error
+  "The :syntax-error for TEXT, PATH's content (nil for the artifact's own),
+   with the reader's message and position; nil when TEXT reads."
+  [[path text]]
+  (let [result (edited-forms/form-spans text false)]
+    (when (anomaly/anomaly? result)
+      (let [{:anomaly/keys [ex-message ex-data]} (:anomaly/data result)
+            line   (or (:row ex-data) (:line ex-data))
+            column (:col ex-data)
+            where  (or path (messages/t :syntax/artifact-content))]
+        {:type     :syntax-error
+         :message  (messages/t :syntax/unreadable
+                               {:location (str/join ":" (remove nil? [where line column]))
+                                :error    ex-message})
+         :location {:file path :line line :column column}}))))
 
-   Returns:
-     {:valid? bool :error string? :form-count int?}"
-  [code-str]
-  (try
-    (let [rdr (java.io.PushbackReader. (java.io.StringReader. code-str))
-          eof (Object.)
-          form-count (binding [*read-eval* false]
-                       (loop [n 0]
-                         (let [form (read {:eof eof} rdr)]
-                           (if (identical? form eof)
-                             n
-                             (recur (inc n))))))]
-      {:valid? true :form-count form-count})
-    (catch Exception ex
-      {:valid? false
-       :error (ex-message ex)})))
+(defn- ^{:stratum 0} artifact-sources
+  "[path text] for each text the artifact carries: :content or
+   :artifact/content under :artifact/path, and each :code/files entry's
+   string :content."
+  [artifact]
+  (let [content (or (:content artifact) (:artifact/content artifact))]
+    (concat (when (some? content)
+              [[(:artifact/path artifact) (if (string? content) content (pr-str content))]])
+            (for [{:keys [path content]} (:code/files artifact)
+                  :when (string? content)]
+              [path content]))))
 
 (defn ^{:stratum 0} repair-syntax
   "Attempt to repair syntax errors.
@@ -60,26 +72,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} check-syntax
-  "Check syntax of artifact content.
-
-   Arguments:
-     artifact - Artifact with :content
-     ctx      - Execution context
-
-   Returns:
-     {:passed? bool :errors [...]}"
+  "Gate check (see ns docstring): {:passed? true}, or {:passed? false
+   :errors [...]} with every source that does not read."
   [artifact _ctx]
-  (let [content (or (:content artifact)
-                    (get-in artifact [:artifact/content])
-                    "")
-        content-str (if (string? content) content (pr-str content))
-        result (parse-clojure content-str)]
-    (if (:valid? result)
-      {:passed? true}
-      {:passed? false
-       :errors [{:type :syntax-error
-                 :message (:error result)
-                 :location nil}]})))
+  (let [errors (distinct (keep read-error (filter clojure-source? (artifact-sources artifact))))]
+    (if (seq errors)
+      {:passed? false :errors (vec errors)}
+      {:passed? true})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -90,7 +89,6 @@
    :check check-syntax
    :repair repair-syntax})
 
-;; Registry
 (registry/register-gate! :syntax)
 
 ;------------------------------------------------------------------------------ Rich Comment
@@ -99,8 +97,8 @@
   (check-syntax {:content "(defn foo [] 42)"} {})
   ;; => {:passed? true}
 
-  ;; Invalid syntax
+  ;; Invalid syntax, with the reader's position
   (check-syntax {:content "(defn foo [] 42"} {})
-  ;; => {:passed? false :errors [...]}
+  ;; => {:passed? false :errors [{:type :syntax-error :location {:file nil :line 1 :column 15} ...}]}
 
   :leave-this-here)
