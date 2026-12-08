@@ -151,9 +151,30 @@
   (testing "given a require of a longer namespace → it does not require the shorter"
     (is (true? (stale/requires-ns? "(:require [a.b :as c])" "a.b")))
     (is (true? (stale/requires-ns? "(require 'a.b)" "a.b")))
-    (is (false? (stale/requires-ns? "(:require [a.b.c :as c])" "a.b")))))
+    (is (true? (stale/requires-ns? "(ns x (:require a.b))" "a.b")))
+    (is (false? (stale/requires-ns? "(:require [a.b.c :as c])" "a.b"))))
+  (testing "given a namespace symbol quoted as data, or a vector outside a require → no require"
+    (is (false? (stale/requires-ns? "(def report-ns 'a.b)" "a.b")))
+    (is (false? (stale/requires-ns? "(let [a.b 1] a.b)" "a.b")))))
+
+(def ^{:stratum 0} trap-ledger
+  "The ledger whose :skipped the trap-bench renames."
+  "components/c/src/ai/m/c/ledger.clj")
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} ledger-trap-files
+  "The trap-bench repo under `ledger-head` (the ledger's ns form): the
+   ledger returns :skipped, a bb.edn task reads it through a binding, and
+   a sibling report uses :skipped in another sense."
+  [ledger-head]
+  {trap-ledger (str ledger-head "(defn read-ledger [] {:entries [] :skipped 0})")
+   "components/c/src/ai/m/c/report.clj" "(ns ai.m.c.report)\n(defn header [n] {:skipped n})"
+   "bb.edn" "{:tasks {r {:requires ([ai.m.c.interface :as c]) :task (:skipped (c/read-ledger))}}}"})
+
+(defn ^{:stratum 1} renamed-ledger
+  [ledger-head]
+  {trap-ledger (str ledger-head "(defn read-ledger [] {:entries [] :torn-lines 0})")})
 
 (defn ^{:stratum 1} check-after
   "Commit `base-files` ({path content}) to a temp repo, write `changed`
@@ -412,13 +433,17 @@
 (deftest ^{:stratum 2} check-denies-a-rename-a-required-namespace-already-carried
   (testing "given a rename where the producer already required a sibling
             that used the old key in another sense → still denied"
-    (let [ledger "components/c/src/ai/m/c/ledger.clj"
-          header "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"
-          result (check-after
-                  {ledger (str header "(defn read-ledger [] {:entries [] :skipped 0})")
-                   "components/c/src/ai/m/c/report.clj" "(ns ai.m.c.report)\n(defn header [n] {:skipped n})"
-                   "bb.edn" "{:tasks {r {:requires ([ai.m.c.interface :as c]) :task (:skipped (c/read-ledger))}}}"}
-                  {ledger (str header "(defn read-ledger [] {:entries [] :torn-lines 0})")})]
+    (let [header "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"
+          result (check-after (ledger-trap-files header) (renamed-ledger header))]
+      (is (false? (:passed? result)))
+      (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+
+(deftest ^{:stratum 2} check-denies-a-rename-beside-a-namespace-quoted-as-data
+  (testing "given a rename where the producer gains a sibling's namespace
+            only as a quoted symbol → no require was added, still denied"
+    (let [header "(ns ai.m.c.ledger)\n"
+          result (check-after (ledger-trap-files header)
+                              (renamed-ledger (str header "(def report-ns 'ai.m.c.report)\n")))]
       (is (false? (:passed? result)))
       (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
 

@@ -90,6 +90,12 @@ The card offered three options. This PR combines the mechanical parts of
      producer, to worktree sources (`source-paths`, `ns-source-path`,
      `carrier-of-ns`), and applies `carries-route?`. Re-routed entries
      join the gate's findings as `:stale-references-rerouted` warnings.
+   - `requires-ns?` and `required-names` read only require forms
+     (`require-forms`): an ns form's `(:require ...)`, a `(require ...)`
+     call, and bb.edn's `:requires (...)`. A namespace quoted as data,
+     such as `(def report-ns 'a.b)`, is not a require. Across the repo's
+     2226 source files, the only references this drops are quoted data
+     (docstrings and `optional-composition-var` lookups).
    - `read-only-keyword?`; `token-finding` applies the alias-line
      predicate (`family-line-pred`, `family-aliases`, `names-family?`) to
      read-only candidates. When it sets every hit aside, it reports the
@@ -115,6 +121,8 @@ The card offered three options. This PR combines the mechanical parts of
   `:refer` before `:as`, a `:refer`'d name, or a fully qualified name.
 - Prose in a carrier counts as carrying the keyword, the same way prose
   in an after-content already counts as keeping it.
+- A require form nested more than one level deep is not read, so it
+  routes nothing.
 - Follow-up, already on `main`: `import-needles` matches a family as a
   prefix, so `[ai.miniforge.workflow` also matches
   `ai.miniforge.workflow-foo`.
@@ -122,14 +130,17 @@ The card offered three options. This PR combines the mechanical parts of
 ## Testing Plan
 
 1. **`stale_references_test.clj`**: one Layer 0 test for
-   `read-only-keyword?` and `requires-ns?`, and six end-to-end checks on a
-   temp git repo:
+   `read-only-keyword?` and `requires-ns?`, and seven end-to-end checks on
+   a temp git repo:
    - run 30: `check-passes-a-key-moved-into-a-required-constructor`
    - run 39: `check-passes-schema-keys-moved-to-a-newly-required-file`
    - run 45: `check-passes-a-file-that-stops-reading-another-components-key`
    - the trap-bench rename, where the producer already required a sibling
      that uses `:skipped` in another sense:
      `check-denies-a-rename-a-required-namespace-already-carried`
+   - the same rename, where the producer gains the sibling's namespace
+     only as a quoted symbol:
+     `check-denies-a-rename-beside-a-namespace-quoted-as-data`
    - `check-denies-a-renamed-option-a-caller-passes`
    - `check-denies-a-def-moved-to-a-required-namespace`
 2. **`stale_references_scope_test.clj`**: the per-producer removal tests
@@ -140,7 +151,7 @@ The card offered three options. This PR combines the mechanical parts of
    - Dropping the "change made it" condition failed the trap-bench test.
    - Routing def'd names failed the def-move test.
    - A line predicate that never matches failed the option-key test.
-4. Both namespaces pass: 36 tests, 134 assertions. clj-kondo reports no
+4. Both namespaces pass: 37 tests, 139 assertions. clj-kondo reports no
    findings. stratum-lint reports only the pre-existing SL003.
 
 ## Deployment Plan

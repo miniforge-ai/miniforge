@@ -166,20 +166,13 @@
   (let [s (str token)]
     (and (str/starts-with? s ":") (str/includes? s "/"))))
 
-(defn ^{:stratum 0} requires-ns?
-  "Whether `content` requires exactly `ns-name`: the name opened by a
-   require vector's bracket or quoted, then a delimiter, so
-   `[a.b.c :as c]` does not require `a.b`. Public for tests."
-  [content ns-name]
-  (boolean (re-find (re-pattern (str "[\\[']" (java.util.regex.Pattern/quote ns-name) "(?=[\\s\\])])"))
-                    (str content))))
-
-(defn- ^{:stratum 0} required-names
-  "Every namespace `content` requires, plus any vector that merely opens
-   with a dotted symbol, which resolves to no source."
+(defn- ^{:stratum 0} require-forms
+  "The text of `content`'s require forms -- an ns form's (:require ...),
+   a (require ...) call, bb.edn's :requires (...) -- through one level of
+   nested forms. A namespace symbol anywhere else is data."
   [content]
-  (into #{} (map second) (re-seq #"[\['](\w[\w*+!?<>=-]*(?:\.[\w*+!?<>=-]+)+)(?=[\s\])])"
-                                 (str content))))
+  (str/join "\n" (re-seq #"\(:?require\b(?:[^()]|\([^()]*\))*\)|:requires\s+\((?:[^()]|\([^()]*\))*\)"
+                         (str content))))
 
 (defn- ^{:stratum 0} ns-source-suffixes
   [ns-name]
@@ -265,6 +258,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} requires-ns?
+  "Whether a require form in `content` names exactly `ns-name`, so
+   `[a.b.c :as c]` does not require `a.b`. Public for tests."
+  [content ns-name]
+  (boolean (re-find (re-pattern (str "[\\s\\['(]" (java.util.regex.Pattern/quote ns-name) "(?=[\\s\\])])"))
+                    (require-forms content))))
+
+(defn- ^{:stratum 1} required-names
+  "The dotted names `content`'s require forms name -- every namespace it
+   requires, plus any :refer vector that opens with a dotted symbol,
+   which resolves to no source."
+  [content]
+  (into #{} (map second) (re-seq #"[\s\['(](\w[\w*+!?<>=-]*(?:\.[\w*+!?<>=-]+)+)(?=[\s\])])"
+                                 (require-forms content))))
+
 (defn ^{:stratum 1} ns-name-of
   "The namespace a Clojure file declares, or nil -- edn, bb.edn and
    scripts without an ns form are data, not producers. Public for tests."
@@ -342,16 +350,6 @@
          (token-present? s token)
          (not (token-present? (str/replace s (str "(" token) "(") token)))))
 
-(defn- ^{:stratum 1} carries-route?
-  "Whether this change routed `token` through `carrier` ({:ns :before
-   :after}), a namespace the producer now requires: the carrier has the
-   token now and either gained it or was not required before. A carrier
-   that already had it on a require that already existed is coincidence."
-  [token producer-before {:keys [ns before after]}]
-  (and (token-present? after token)
-       (or (not (token-present? before token))
-           (not (requires-ns? producer-before ns)))))
-
 (defn- ^{:stratum 1} source-paths
   "Tracked paths and the change's own, new files included."
   [worktree paths]
@@ -406,6 +404,16 @@
      :rerouted (into [] (filter #(and (:carrier %) (not (contains? owed (:token %))))) entries)}))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn- ^{:stratum 2} carries-route?
+  "Whether this change routed `token` through `carrier` ({:ns :before
+   :after}), a namespace the producer now requires: the carrier has the
+   token now and either gained it or was not required before. A carrier
+   that already had it on a require that already existed is coincidence."
+  [token producer-before {:keys [ns before after]}]
+  (and (token-present? after token)
+       (or (not (token-present? before token))
+           (not (requires-ns? producer-before ns)))))
 
 (defn- ^{:stratum 2} first-hit
   "`{:file :line :text}` for the first line of `path` that references
