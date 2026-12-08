@@ -70,7 +70,9 @@ untested consumer that still reads it is listed (`check-fails-on-stale-consumer`
    dependency, used by `edited-forms`): every syntax, reader conditionals
    kept, aliases and tagged literals unresolved but kept distinct, so
    `#{::a/k ::b/k}` and `#{#inst "2026-01-01" "2026-01-01"}` each read as
-   two elements. `platform-forms` resolves the reader conditionals once
+   two elements. Content edamame cannot read gives nil: any ex-info its
+   parsers throw for syntax, and any exception a literal throws (`#"["`,
+   `2r102`, `1/0`, `#14`). `platform-forms` resolves the reader conditionals once
    for each set of the features they name (`:default` aside): each
    conditional becomes the branch that set picks, and a `#?@` list or
    vector branch is spliced in. A conditional signature, spliced arities
@@ -164,6 +166,9 @@ files whose code names a token, not one that destructures it by symbol.
    destructured in a `let`, behind a reader conditional and in a `:keys`
    vector a reader conditional chooses or fills, and of unreadable
    content,
+   unreadable content of each kind (an unclosed form, a bad escape, a
+   regex, a radix number, `1/0`, `#14`) through `tokens`, `names` and
+   `removed-tokens`,
    read keywords (finding 83's read, a `get-in` path, a `let`
    destructuring, a constructor argument, an `ns` form with an attr map,
    a branch passed to `get`, a `case` test constant, quoted data passed to
@@ -189,8 +194,11 @@ files whose code names a token, not one that destructures it by symbol.
    assertions on that rename. On the commit that moves the reading into
    `platform` (638557038), four fail: `removed-tokens` reports `:status`
    and `:state` removed from each unchanged `:keys` vector a reader
-   conditional chooses or fills, and `names` of each lacks them.
-3. Each rule has a mutant its tests fail, 56 in all: no quote rule,
+   conditional chooses or fills, and `names` of each lacks them. On the
+   next commit (a0da86b2e), six fail: `1/0` and `#14` throw out of
+   `tokens`, `names` and `removed-tokens`, which the gate reports as a
+   `:check-error` denial.
+3. Each rule has a mutant its tests fail, 59 in all: no quote rule,
    quoted lists left as calls, quoted data always written; no branch
    rule, branch values read, branch values always written, branch tests
    written, `cond`, `case` and `condp` clauses not split into tests and
@@ -216,8 +224,10 @@ files whose code names a token, not one that destructures it by symbol.
    conditionals, reading only the forms as written or only as each
    platform reads them,
    the after-content's names ignored or narrowed to the keywords it
-   produces, its prose counted, its blanked code parsed, and `check.clj`
-   passing the after-content's blanked code.
+   produces, its prose counted, its blanked code parsed, `check.clj`
+   passing the after-content's blanked code, and the read's ex-info catch
+   dropped or narrowed to edamame's own errors, or its exception catch
+   dropped.
 4. Over all 4775 `.clj`, `.cljc`, `.cljs` and `.edn` files in the
    repository, `produced/tokens` throws on none; the slowest file takes
    28 ms. Against 211fc018c it differs only by keywords the candidate
@@ -232,7 +242,7 @@ files whose code names a token, not one that destructures it by symbol.
    (0a11ce35a) and `:prior-conflicted-paths` from
    `curate :merge-resolution`'s (e162884f9). In the second it pushes
    `llm-enrichment-fields` past the 24-token cap.
-5. Every gate test namespace: 314 tests, 1195 assertions, 0 failures. The
+5. Every gate test namespace: 314 tests, 1213 assertions, 0 failures. The
    existing stale-references tests pass unchanged, the trap-bench rename
    among them.
 6. `clj-kondo --lint` and stratum lint on the changed Clojure files: clean.

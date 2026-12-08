@@ -31,6 +31,12 @@
   [src]
   (produced/tokens src (stale/content-tokens src)))
 
+(def ^{:stratum 0} unreadable-tails
+  "Text edamame cannot read after a readable form: an unclosed form, a bad
+   string escape, a regex that does not compile, a radix number with a digit
+   its radix lacks, a ratio over zero, a dispatch on a number."
+  ["(" "\"\\q\"" "#\"[\"" "2r102" "1/0" "#14"])
+
 (def ^{:stratum 0} sub-workflow-path
   "A producer that reads another component's result, as finding 83's
    dag_sub_workflow.clj did."
@@ -160,7 +166,12 @@
 
 (deftest ^{:stratum 1} unreadable-content-keeps-every-token
   (testing "given content edamame cannot read → every token counts"
-    (is (= #{":kind" ":data"} (produced-in "(defn g [r] (:kind (:data r)")))))
+    (is (= #{":kind" ":data"} (produced-in "(defn g [r] (:kind (:data r)"))))
+  (testing "given each kind of text edamame cannot read → every token counts, none is named, none removed"
+    (doseq [src (map #(str "(defn g [r] (:kind (:data r)))\n" %) unreadable-tails)]
+      (is (= #{":kind" ":data"} (produced-in src)))
+      (is (= #{} (produced/names src)))
+      (is (= [] (stale/removed-tokens [src] [src]))))))
 
 (deftest ^{:stratum 1} removed-read-is-not-removed
   (testing "given a producer that stops reading a key → no token is removed"

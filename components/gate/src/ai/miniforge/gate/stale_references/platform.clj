@@ -87,12 +87,13 @@
   [content]
   (try+
     (edamame/parse-string-all content read-opts)
-    (catch [:type :edamame/error] _ nil)
-    ;; tools.reader, which reads strings and characters, refuses a bad
-    ;; escape with its own ex-info.
-    (catch [:type :reader-exception] _ nil)
-    ;; A regex literal that does not compile, or a number that does not parse.
-    (catch IllegalArgumentException _ nil)))
+    ;; edamame and tools.reader refuse syntax with an ex-info, whose data
+    ;; `try+` matches (`map?`). Other text fails with a JVM exception: a
+    ;; regex, radix number or ratio the JVM refuses (`#"["`, `2r102`,
+    ;; `1/0`), a `#` before a number (`#14`). Either way CONTENT cannot be
+    ;; read.
+    (catch map? _ nil)
+    (catch Exception _ nil)))
 
 (defn ^{:stratum 1} conditional-features
   "The features the reader conditionals in FORMS name, at any depth,
