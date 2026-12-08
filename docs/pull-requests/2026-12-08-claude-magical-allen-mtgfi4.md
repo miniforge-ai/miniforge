@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1024 reportable lines, over the 600-line budget; the override and its
+is 1070 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -93,13 +93,13 @@ rationale are in the PR description.
   so a later `git add -A` cannot stage it. Where `timeout(1)` is
   installed, the script runs the JVM under `timeout -s KILL`, 10 s past
   the bound: `clojure.main` loads a classpath `user.clj` before the
-  program, and with it the program's watchdog, starts. Either status that
+  program, and with it the program's bound, starts. Either status that
   `timeout(1)` gives for its SIGKILL reads as timed out: 124 from uutils,
   as on the CI runners' Ubuntu 26.04, or 137 from GNU coreutils and
   BusyBox. The JVM stops itself with 75 (EX_TEMPFAIL), which is neither.
 - The JVM program `load-file`s each written file under a classpath
-  directory whose first form is an `ns` form; the reader skips comments
-  before it. `load-file` compiles each exact written source. `require`
+  directory whose first form is an `ns` or `clojure.core/ns` form; the
+  reader skips comments before it. `load-file` compiles each exact written source. `require`
   would not: it loads whichever file the classpath resolves the name to,
   and skips a name that an earlier `ns` form registered. Files whose namespace name the
   classpath resolves to them go first, each after the written namespaces
@@ -120,10 +120,10 @@ rationale are in the PR description.
   too. Files that
   declare a name resolving elsewhere go last, so a written namespace is
   compiled against the file its required names resolve to. After the
-  loads, a namespace that was required during them and whose file
-  declares another namespace fails the load. Every name the loads
-  registered is checked, including one that already has a namespace: an
-  `:as-alias` creates an empty one. The declared name is then
+  loads, a loaded namespace whose file declares another namespace fails
+  the load. Every registered name is checked: one registered before the
+  program, as by a classpath `user.clj`, and one that already has a
+  namespace, which an `:as-alias` creates empty. The declared name is then
   registered as loaded, so a later `require` skips that namespace's own
   file, and `load-file` of that file reuses the namespace with the
   misnamed file's vars still in it. The program runs the loads in a future
@@ -140,10 +140,11 @@ rationale are in the PR description.
   classpath, or says the load timed out. The JVM stops itself because, in
   a capsule, the executor's bound stops only the runtime CLI, not the
   command inside the container. It halts rather than exits, so a shutdown
-  hook that a loaded namespace registered does not run. A watchdog thread
-  halts the JVM 5 s past its bound, because clojure.main's exit after a
-  failed load still runs the hooks. Before each halt, and in a shutdown
-  hook for clojure.main's exit, the JVM kills its descendant processes,
+  hook that a loaded namespace registered does not run. A failed load
+  halts too, with status 1, after printing its error to stderr as
+  clojure.main would, so no hook starts a process after the JVM has
+  killed its own. Before each halt, and in a shutdown hook for an exit
+  that a loaded namespace makes, the JVM kills its descendant processes,
   so a process that a loaded namespace started does not outlive the
   check. The module also maps each outcome to a
   gate result.
@@ -188,8 +189,12 @@ rationale are in the PR description.
   leaves the JVM's process tree (a daemon that forks twice), or if
   `timeout(1)` kills the JVM.
 - A loaded namespace that writes past the output cap to stderr stops the
-  run, and the gate fails. Stderr carries clojure.main's error, so it is
+  run, and the gate fails. Stderr carries the load's error, so it is
   not discarded.
+- A loaded namespace that calls `System/exit` runs every registered
+  shutdown hook. One can start a process after the JVM's own hook has
+  killed the JVM's processes, and one that blocks holds the JVM until its
+  bound, so the gate reports a timeout.
 - A namespace that a classpath `user.clj` loaded from a compiled class
   in a classpath directory is unloaded and compiled again from source,
   so its top-level effects run twice.
@@ -210,7 +215,7 @@ rationale are in the PR description.
 
 - `gate/load/program_test.clj` (unit): picks targets and maps each outcome:
   timed out (the run's bound, the JVM's own report, or `timeout(1)`'s 124
-  or 137), the watchdog's status without a report (fails with the JVM's
+  or 137), the JVM's self-stop status without a report (fails with the JVM's
   error), no `deps.edn`,
   exit 78 without the no-deps marker, a report with files off the
   classpath, exit 0 without a report, and a failure through stderr or
@@ -230,9 +235,12 @@ rationale are in the PR description.
     a classpath `user.clj` prints and flushes without a newline;
   - a broken written file that declares a namespace a loadable file
     already holds fails;
-  - a written file whose first form is `(ns)` fails with the `ns` spec
-    error. Mutation check: when an `ns` form without a name is skipped,
-    this test fails;
+  - a written file whose first form is `(ns)` or `(clojure.core/ns)`
+    fails with the `ns` spec error, and the run-12 namespace declared with
+    `clojure.core/ns` fails with `No such var: dep/absent`. At the prior
+    head, both `clojure.core/ns` cases passed. Mutation checks: when an
+    `ns` form without a name is skipped, the `(ns)` case fails; accepting
+    only `ns`, both `clojure.core/ns` cases fail;
   - a written namespace that another written one requires loads once, and
     the gate passes, also when the require is in a prefix list such as
     `(:require (demo once))`. Mutation checks: without the dependency
@@ -259,21 +267,29 @@ rationale are in the PR description.
   - a written namespace that requires `demo.dep-shadow`, whose file
     declares `demo.dep` with the `absent` that `demo.dep`'s own file
     lacks, fails the gate, which names both, also when `demo.client`
-    names `demo.dep-shadow` with `:as-alias` before it requires it. When
+    names `demo.dep-shadow` with `:as-alias` before it requires it, and
+    when a classpath `user.clj` requires `demo.dep-shadow` before the
+    program and the written `demo.caller` requires `demo.dep`. The
+    `user.clj` case passed at the prior head. When
     `demo.dep`'s own file is written too, it loads into a fresh
     namespace, and `demo.caller` fails with `No such var: dep/absent`. A written
     namespace that catches a failed `require` of a namespace whose file
     declares it passes. Mutation checks: without the check, the failing
     cases pass; checking only names without a namespace, the `:as-alias`
-    case passes; flagging every required name that has no namespace fails
+    case passes; skipping the names registered before the program, the
+    `user.clj` case passes; flagging every required name that has no namespace fails
     the caught-require case. Checking the declared names of the 1,167 libs
     that loading the dag-executor and workflow interfaces registers took
     274 ms, against 33 s for the loads, and found none misnamed;
-  - a namespace that starts a subprocess and then loads, or then throws,
-    leaves no subprocess running: the subprocess would create a marker
-    file 5 s later, and none exists 7 s after the check. Mutation checks:
-    without the kill before the halt, the loading case fails; without the
-    shutdown hook, the throwing case fails;
+  - a namespace that starts a subprocess and then loads, throws or calls
+    `System/exit` leaves no subprocess running: the subprocess would
+    create a marker file 5 s later, and none exists 7 s after the check.
+    Nor does a namespace whose shutdown hook waits 1 s, starts that
+    subprocess, and which then throws; at the prior head, clojure.main's
+    exit ran the hook and the marker appeared. Mutation checks: without
+    the kill before the halt, the loading and throwing cases fail;
+    without the shutdown hook, the `System/exit` case fails; with
+    `System/exit` in place of the failure halt, the hook case fails;
   - a compiled `demo.caller` class newer than the broken written source
     does not stand in for it: the gate fails. Nor does a compiled
     `demo.target` class that defines `old-fn` and that a written
@@ -296,10 +312,12 @@ rationale are in the PR description.
   - a namespace whose load outlives the JVM's bound stops its own JVM,
     with the timed-out message;
   - a loadable namespace whose shutdown hook blocks exits 0 and passes. A
-    namespace that registers that hook and then fails stops its JVM at
-    the bound, and the gate fails with its error. Mutation checks: with
-    `System/exit` in place of the halt, the first case fails; without the
-    watchdog, the second runs to the outer bound and fails;
+    namespace that registers that hook and then fails halts with status
+    1, and the gate fails with its error. One that registers it and then
+    calls `System/exit` stops its JVM at the bound, and the gate reports a
+    timeout. Mutation checks: with `System/exit` in place of the halt, the
+    first case fails; with `System/exit` in place of the failure halt,
+    the second fails;
   - a classpath `user.clj` that blocks is killed by `timeout(1)` before
     the run's bound, and the gate reports a timeout. The test runs where
     `timeout(1)` is installed; it passes under GNU coreutils 9.4 (137)

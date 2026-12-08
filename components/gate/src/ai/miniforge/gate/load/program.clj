@@ -44,10 +44,11 @@
    `timeout-exit-codes` is timeout(1)'s."
   75)
 
-(def ^{:stratum 0} halt-grace-ms
-  "How long past its bound the load JVM's watchdog waits before it halts
-   the JVM, so that the timed-out report is printed first."
-  5000)
+(def ^{:stratum 0} kill-grace-ms
+  "How long past the load JVM's bound timeout(1) lets the JVM run: the
+   bound starts once the JVM has started and run a classpath user.clj, and
+   at its bound the JVM prints its timed-out report before it halts."
+  10000)
 
 (def ^{:stratum 0} timeout-exit-codes
   "The load script's statuses when timeout(1) kills the JVM with SIGKILL:
@@ -100,19 +101,11 @@
      :path    path
      :message message}))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} kill-after-seconds
-  "Whole seconds after which timeout(1) kills the load JVM: past BOUND-MS
-   and past the JVM's own watchdog."
-  [bound-ms]
-  (long (Math/ceil (/ (+ bound-ms (* 2 halt-grace-ms)) 1000.0))))
-
-(def ^{:stratum 1} load-program
+(def ^{:stratum 0} load-program
   "Evaluated with `targets` bound to written file paths, `bound-ms` to the
-   gate's time bound, `halt-grace-ms`, `self-stop-exit` to
-   `self-stop-exit-code` and `misnamed-message` to :load/misnamed: loads
-   each one under a classpath directory whose first form is an ns form,
+   gate's time bound, `self-stop-exit` to `self-stop-exit-code` and
+   `misnamed-message` to :load/misnamed: loads each one under a classpath
+   directory whose first form is an ns form, plain or clojure.core/ns,
    with load-file, so each written source is compiled: `require` skips a
    name an earlier ns form registered. First come the files whose
    namespace name the classpath resolves to them, each after the written
@@ -129,10 +122,11 @@
    would be refused is unloaded first, so a require compiles it from
    source too. The other files come last, so a written namespace is
    compiled against the file its required names resolve to.
-   A namespace required here whose file declares another fails the load:
-   the declared name is registered as loaded, so a later require skips the
-   declared namespace's own file, and loading that file into the reused
-   namespace keeps the vars the misnamed file defined. The files load in a
+   A loaded namespace whose file declares another fails the load, whether
+   it loaded here or before the program: the declared name is registered
+   as loaded, so a later require skips the declared namespace's own file,
+   and loading that file into the reused namespace keeps the vars the
+   misnamed file defined. The files load in a
    thread that rebinds the vars clojure.main binds, so a file can set! one
    as in clojure.main's own thread. What they print to stdout, through
    *out* or System/out, is discarded: the report the gate reads, printed
@@ -142,11 +136,11 @@
    with status 0. Halting runs no shutdown hook and waits for no thread a
    loaded namespace started. Past `bound-ms` it reports
    :gate.load/timed-out and halts instead: in a capsule the executor's
-   bound stops only the runtime CLI, not this JVM. A file that does not
-   read or require exits 1 through clojure.main, which prints the error to
-   stderr and runs shutdown hooks. A watchdog thread halts the JVM
-   `halt-grace-ms` past `bound-ms`, so no hook outlives the bound. Before
-   each halt, and in a shutdown hook for that exit, it kills each process
+   bound stops only the runtime CLI, not this JVM. When a file does not
+   read or load, or anything else fails, the JVM prints the error to
+   stderr as clojure.main would and halts with status 1, so no hook starts
+   a process once the JVM has killed its own. Before each halt, and in a shutdown
+   hook for an exit a loaded namespace makes, it kills each process
    descended from the JVM, so no process a load started outlives it."
   '(let [roots  (map (fn [entry]
                        (str (.getCanonicalPath (java.io.File. entry)) java.io.File/separator))
@@ -157,7 +151,7 @@
          ns-form (fn [path]
                    (with-open [r (java.io.PushbackReader. (clojure.java.io/reader path))]
                      (let [form (read {:eof nil :read-cond :allow} r)]
-                       (when (and (seq? form) (= 'ns (first form))) form))))
+                       (when (and (seq? form) (#{'ns 'clojure.core/ns} (first form))) form))))
          resource-of (fn [ns-sym]
                        (let [root (-> (name ns-sym) (.replace \- \_) (.replace \. \/))]
                          (or (clojure.java.io/resource (str root ".clj"))
@@ -197,9 +191,8 @@
                                                   [done seen] (reduce visit [done (conj seen path)] deps)]
                                               [(conj done path) seen])))]
                               (first (reduce visit [[] #{}] paths))))
-         misnamed (fn [before]
+         misnamed (fn []
                     (into {} (for [lib (loaded-libs)
-                                   :when (not (before lib))
                                    :let [declared (some-> (resource-of lib) ns-form second)]
                                    :when (and (symbol? declared) (not= lib declared))]
                                [lib declared])))
@@ -221,39 +214,49 @@
                          (run! (fn [child] (.destroyForcibly child))
                                (.toArray (.descendants (java.lang.ProcessHandle/current)))))
          halt   (fn [status] (stop-children) (.halt (Runtime/getRuntime) status))
+         plain  (fn [f] (binding [*print-length* nil *print-level* nil *print-meta* false
+                                  *print-readably* true *print-dup* false
+                                  *print-namespace-maps* false]
+                          (f)))
          report-out System/out
+         report-err System/err
          quiet  (java.io.PrintStream. (java.io.OutputStream/nullOutputStream))]
      (.addShutdownHook (Runtime/getRuntime) (Thread. stop-children))
-     (doto (Thread. (fn [] (Thread/sleep (+ bound-ms halt-grace-ms)) (halt self-stop-exit)))
-       (.setDaemon true)
-       (.start))
-     (System/setOut quiet)
-     (alter-var-root #'*out* (constantly (java.io.PrintWriter. quiet)))
-     (run! (fn [lib] (dosync (alter @#'clojure.core/*loaded-libs* disj lib)) (remove-ns lib))
-           (filter (fn [lib] (compiled-over-source? (clojure.lang.RT/baseLoader) (str (.replace (name lib) \- \_) "__init")))
-                   (loaded-libs)))
-     (let [before  (loaded-libs)
-           loading (future (with-bindings (assoc (get-thread-bindings) clojure.lang.Compiler/LOADER (source-loader))
-                             (let [paths (filter ns-form (filter on-cp? targets))]
-                               (run! (fn [path] (remove-ns (named-here path)) (load-file path))
-                                     (dependency-order (filter named-here paths)))
-                               (run! load-file (remove named-here paths))
-                               (when-let [pairs (not-empty (misnamed before))]
-                                 (throw (ex-info (str misnamed-message pairs) {})))))
-                           true)
-           loaded? (try (deref loading bound-ms false)
-                        (catch java.util.concurrent.ExecutionException e
-                          (throw (.getCause e))))
-           report  (if loaded?
-                     {:gate.load/not-on-classpath (vec (remove on-cp? targets))}
-                     {:gate.load/timed-out true})]
-       (.print report-out (str "\n" (binding [*print-length* nil *print-level* nil *print-meta* false
-                                              *print-readably* true *print-dup* false
-                                              *print-namespace-maps* false]
-                                      (pr-str report))
-                               "\n"))
-       (.flush report-out)
-       (halt (if loaded? 0 self-stop-exit)))))
+     (try
+       (System/setOut quiet)
+       (alter-var-root #'*out* (constantly (java.io.PrintWriter. quiet)))
+       (run! (fn [lib] (dosync (alter @#'clojure.core/*loaded-libs* disj lib)) (remove-ns lib))
+             (filter (fn [lib] (compiled-over-source? (clojure.lang.RT/baseLoader) (str (.replace (name lib) \- \_) "__init")))
+                     (loaded-libs)))
+       (let [loading (future (with-bindings (assoc (get-thread-bindings) clojure.lang.Compiler/LOADER (source-loader))
+                               (let [paths (filter ns-form (filter on-cp? targets))]
+                                 (run! (fn [path] (remove-ns (named-here path)) (load-file path))
+                                       (dependency-order (filter named-here paths)))
+                                 (run! load-file (remove named-here paths))
+                                 (when-let [pairs (not-empty (misnamed))]
+                                   (throw (ex-info (str misnamed-message pairs) {})))))
+                             true)
+             loaded? (try (deref loading bound-ms false)
+                          (catch java.util.concurrent.ExecutionException e
+                            (throw (.getCause e))))
+             report  (if loaded?
+                       {:gate.load/not-on-classpath (vec (remove on-cp? targets))}
+                       {:gate.load/timed-out true})]
+         (.print report-out (str "\n" (plain (fn [] (pr-str report))) "\n"))
+         (.flush report-out)
+         (halt (if loaded? 0 self-stop-exit)))
+       (catch Throwable t
+         (.print report-err (plain (fn [] (clojure.main/err->msg t))))
+         (.flush report-err)
+         (halt 1)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} kill-after-seconds
+  "Whole seconds after which timeout(1) kills the load JVM:
+   `kill-grace-ms` past BOUND-MS."
+  [bound-ms]
+  (long (Math/ceil (/ (+ bound-ms kill-grace-ms) 1000.0))))
 
 (defn ^{:stratum 1} load-target
   "The path of a written file the gate loads: a .clj/.cljc file the change
@@ -280,7 +283,7 @@
    -Spath writes is removed unless the checkout already had one, so a
    release's `git add -A` cannot stage it. Where timeout(1) is installed,
    it kills the JVM `kill-after-seconds` after its start: clojure.main
-   loads a classpath user.clj before the program's watchdog starts."
+   loads a classpath user.clj before the program's bound starts."
   [aliases targets bound-ms]
   (let [alias-flag (str "-A" (str/join (map str aliases)))
         no-deps    (str "{ echo " (gate-shell/shell-quote (readable-str no-deps-report))
@@ -294,7 +297,7 @@
                         (kill-after-seconds bound-ms) "\"\n"
                         "exec $run java -cp \"$cp\" clojure.main -e \"$1\"")
         bindings   ['targets (list 'quote targets) 'bound-ms bound-ms
-                    'halt-grace-ms halt-grace-ms 'self-stop-exit self-stop-exit-code
+                    'self-stop-exit self-stop-exit-code
                     'misnamed-message (messages/t :load/misnamed)]
         program    (readable-str (list 'let bindings load-program))]
     ["sh" "-c" script "sh" program]))

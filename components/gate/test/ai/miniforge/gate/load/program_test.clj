@@ -64,7 +64,7 @@
       (is (= (messages/t :load/timed-out {:timeout-ms any-bound-ms})
              (-> (sut/outcome->result {:exit exit :out "" :err "stderr"} aliases any-bound-ms)
                  :errors first :message)))))
-  (testing "given the JVM's watchdog status without a report → fails with the JVM's error"
+  (testing "given the JVM's self-stop status without a report → fails with the JVM's error"
     (is (= (messages/t :load/failed {:output "boom"})
            (-> (sut/outcome->result {:exit sut/self-stop-exit-code :out "" :err "boom"} aliases any-bound-ms)
                :errors first :message))))

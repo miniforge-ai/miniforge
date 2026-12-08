@@ -46,6 +46,10 @@
    precedes its ns form, as in this workspace's sources."
   ";; Licensed under the Apache License, Version 2.0.\n(ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/absent))\n")
 
+(def ^{:stratum 0} ^:private qualified-ns-caller
+  "unloadable-caller declared with the qualified clojure.core/ns."
+  "(clojure.core/ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/absent))\n")
+
 (def ^{:stratum 0} ^:private loadable-caller
   "The same namespace calling the var demo.dep defines."
   "(ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/present))\n")
@@ -174,6 +178,11 @@
    demo.bridge."
   "(require 'demo.bridge)\n")
 
+(def ^{:stratum 0} ^:private preloading-shadow-user-source
+  "A classpath user.clj, which runs before the program starts, requiring
+   demo.dep-shadow, whose file declares demo.dep."
+  "(require 'demo.dep-shadow)\n")
+
 (def ^{:stratum 0} ^:private bridge-source
   "An unwritten namespace that requires demo.target."
   "(ns demo.bridge\n  (:require [demo.target]))\n")
@@ -196,11 +205,20 @@
 
 (defn- ^{:stratum 0} spawning-source
   "A namespace whose load starts a subprocess that creates MARKER after
-   5 s unless it is stopped. With THROW?, the load then throws."
-  [marker throw?]
+   5 s unless it is stopped, and then evaluates the forms in THEN."
+  [marker then]
   (str "(ns demo.spawn)\n"
        "(.start (ProcessBuilder. [\"sh\" \"-c\" \"sleep 5; touch " marker "\"]))\n"
-       (when throw? "(throw (ex-info \"spawn then fail\" {}))\n")))
+       then))
+
+(defn- ^{:stratum 0} hook-spawning-source
+  "A namespace that registers a shutdown hook, which starts a subprocess
+   creating MARKER after 5 s, and then fails to load. The hook waits 1 s
+   first, past any cleanup that runs beside it."
+  [marker]
+  (str "(ns demo.spawn)\n"
+       "(.addShutdownHook (Runtime/getRuntime) (Thread. #(do (Thread/sleep 1000) (.start (ProcessBuilder. [\"sh\" \"-c\" \"sleep 5; touch " marker "\"])))))\n"
+       "(throw (ex-info \"hook spawn then fail\" {}))\n"))
 
 (defn- ^{:stratum 0} written-file
   "A :code/files entry as the implement artifact collector writes it."
@@ -329,11 +347,16 @@
     (let [outcome (bounded-run! {hook-path hook-source} hook-path)]
       (is (= 0 (:exit outcome)))
       (is (true? (-> outcome :result :passed?)))))
-  (testing "given that hook and then a failing form → the JVM stops itself at its bound and the gate fails with the error"
+  (testing "given that hook and then a failing form → the JVM halts with status 1 without running the hook, and the gate fails with the error"
     (let [outcome (bounded-run! {hook-path (str hook-source "(throw (ex-info \"hook then fail\" {}))\n")} hook-path)]
+      (is (= 1 (:exit outcome)))
+      (is (str/includes? (-> outcome :result :errors first :message) "hook then fail"))))
+  (testing "given that hook and then System/exit, which waits on the hook → the JVM stops itself at its bound and the gate fails as timed out"
+    (let [outcome (bounded-run! {hook-path (str hook-source "(System/exit 3)\n")} hook-path)]
       (is (false? (:timed-out? outcome)))
       (is (= program/self-stop-exit-code (:exit outcome)))
-      (is (str/includes? (-> outcome :result :errors first :message) "hook then fail")))))
+      (is (= (messages/t :load/timed-out {:timeout-ms inner-bound-ms})
+             (-> outcome :result :errors first :message))))))
 
 (deftest ^{:stratum 2} a-namespace-that-does-not-load-fails-test
   (testing "given a written namespace calling a var its dependency lacks → the gate fails with the JVM's error"
@@ -341,6 +364,11 @@
                             [(written-file caller-path unloadable-caller :create)])]
       (is (false? (:passed? result)))
       (is (= :load-failed (-> result :errors first :type)))
+      (is (str/includes? (-> result :errors first :message) "No such var: dep/absent"))))
+  (testing "given the same namespace declared with clojure.core/ns → the gate fails with the JVM's error"
+    (let [result (check-in! (project-with-caller qualified-ns-caller)
+                            [(written-file caller-path qualified-ns-caller :create)])]
+      (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
 
 (deftest ^{:stratum 2} the-written-file-is-loaded-not-its-namespace-name-test
@@ -386,27 +414,45 @@
       (let [result (check-in! (assoc project client-path alias-first-client-source)
                               [(written-file client-path alias-first-client-source :create) caller])]
         (is (false? (:passed? result)))
+        (is (str/includes? (-> result :errors first :message) "{demo.dep-shadow demo.dep}"))))
+    (testing "given a user.clj that requires demo.dep-shadow before the program, and a written demo.caller → the gate fails, naming both"
+      (let [result (check-in! (assoc project "src/user.clj" preloading-shadow-user-source) [caller])]
+        (is (false? (:passed? result)))
         (is (str/includes? (-> result :errors first :message) "{demo.dep-shadow demo.dep}"))))))
 
 (deftest ^{:stratum 2} a-loaded-namespace-leaves-no-subprocess-test
-  (doseq [[outcome throw?] [["loads" false] ["throws" true]]]
+  (doseq [[outcome then passed?] [["loads" "" true]
+                                  ["throws" "(throw (ex-info \"spawn then fail\" {}))\n" false]
+                                  ["exits" "(System/exit 0)\n" false]]]
     (testing (str "given a namespace that starts a subprocess and then " outcome " → the subprocess stops with the JVM")
       (let [dir    (fs/create-temp-dir {:prefix "mf-load-gate-spawn-"})
             marker (str (fs/path dir "survived"))
-            source (spawning-source marker throw?)
+            source (spawning-source marker then)
             result (check-in! {"deps.edn" clojure-version-deps spawn-path source}
                               [(written-file spawn-path source :create)])]
-        (is (= (not throw?) (:passed? result)))
+        (is (= passed? (:passed? result)))
         (Thread/sleep 7000)
         (is (not (fs/exists? marker)))
-        (fs/delete-tree dir)))))
+        (fs/delete-tree dir))))
+  (testing "given a namespace whose shutdown hook starts a subprocess, and which then throws → no subprocess starts"
+    (let [dir    (fs/create-temp-dir {:prefix "mf-load-gate-spawn-"})
+          marker (str (fs/path dir "survived"))
+          source (hook-spawning-source marker)
+          result (check-in! {"deps.edn" clojure-version-deps spawn-path source}
+                            [(written-file spawn-path source :create)])]
+      (is (false? (:passed? result)))
+      (is (str/includes? (-> result :errors first :message) "hook spawn then fail"))
+      (Thread/sleep 7000)
+      (is (not (fs/exists? marker)))
+      (fs/delete-tree dir))))
 
 (deftest ^{:stratum 2} an-ns-form-without-a-name-fails-test
-  (testing "given a written file whose first form is `(ns)` → the gate fails with the ns spec error"
-    (let [result (check-in! {"deps.edn" clojure-version-deps nameless-ns-path "(ns)\n"}
-                            [(written-file nameless-ns-path "(ns)\n" :create)])]
-      (is (false? (:passed? result)))
-      (is (str/includes? (-> result :errors first :message) "clojure.core/ns")))))
+  (doseq [source ["(ns)\n" "(clojure.core/ns)\n"]]
+    (testing (str "given a written file whose first form is " (str/trim source) " → the gate fails with the ns spec error")
+      (let [result (check-in! {"deps.edn" clojure-version-deps nameless-ns-path source}
+                              [(written-file nameless-ns-path source :create)])]
+        (is (false? (:passed? result)))
+        (is (str/includes? (-> result :errors first :message) "clojure.core/ns"))))))
 
 (deftest ^{:stratum 2} a-written-namespace-another-requires-loads-once-test
   (testing "given a written namespace that another written one requires → it loads once, and the gate passes"
