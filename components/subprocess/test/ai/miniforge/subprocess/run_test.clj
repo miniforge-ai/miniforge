@@ -29,7 +29,8 @@
   (:import
    (java.lang ProcessHandle)
    (java.nio.file Files)
-   (java.nio.file.attribute FileAttribute)))
+   (java.nio.file.attribute FileAttribute)
+   (java.util.concurrent TimeUnit)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -80,10 +81,10 @@
   "Spin until `f` returns a truthy value or `within-ms` passes; its last
    value."
   [within-ms f]
-  (let [until (+ (System/currentTimeMillis) within-ms)]
+  (let [until (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS within-ms))]
     (loop []
       (let [v (f)]
-        (if (or v (> (System/currentTimeMillis) until))
+        (if (or v (pos? (- (System/nanoTime) until)))
           v
           (do (Thread/onSpinWait) (recur)))))))
 

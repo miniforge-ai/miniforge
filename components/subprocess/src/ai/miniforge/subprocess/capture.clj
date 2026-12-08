@@ -22,7 +22,8 @@
    [ai.miniforge.subprocess.config :as config]
    [ai.miniforge.subprocess.messages :as msg])
   (:import
-   (java.io ByteArrayOutputStream IOException InputStream)))
+   (java.io ByteArrayOutputStream IOException InputStream)
+   (java.util.concurrent TimeUnit)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -74,12 +75,15 @@
     (catch IOException _ -1)))
 
 (defn ^{:stratum 0} await-drains!
-  "Wait up to `ms`, one deadline for all, for each of `handles` to end. An
-   interrupt ends the wait and is set again on the calling thread."
+  "Wait up to `ms`, one deadline for all, for each of `handles` to end. The
+   deadline is kept on System/nanoTime, so a change to the wall clock does
+   not stretch it. An interrupt ends the wait and is set again on the
+   calling thread."
   [handles ms]
-  (let [until (+ (System/currentTimeMillis) ms)]
+  (let [until (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS ms))
+        left  #(.toMillis TimeUnit/NANOSECONDS (max 0 (- until (System/nanoTime))))]
     (try
-      (run! #(deref (:future %) (max 0 (- until (System/currentTimeMillis))) nil) handles)
+      (run! #(deref (:future %) (left) nil) handles)
       (catch InterruptedException _ (.interrupt (Thread/currentThread))))))
 
 (defn ^{:stratum 0} drained-bytes
