@@ -92,6 +92,12 @@
     (is (not (cluster/refused? (fx/result 0 ""))))
     (is (not (cluster/refused? fx/not-found)))))
 
+(deftest ^{:stratum 1} test-a-create-that-never-started-failed
+  (testing "given a create refused before kubectl started → failed, nothing was sent"
+    (is (= :outcome/failed (cluster/created-outcome fx/unsent))))
+  (testing "given a create whose answer was lost → uncertain"
+    (is (= :outcome/uncertain (cluster/created-outcome lost)))))
+
 (deftest ^{:stratum 1} test-a-pod-is-ready-only-on-its-ready-condition
   (let [pod-state #(cluster/pod-state (fx/scripted (atom []) [[["get" "pod"] %]]) fx/namespace-name fx/pod)
         running (pod-json "False")
@@ -101,4 +107,8 @@
     (testing "given Ready true → ready"
       (is (true? (:pod/ready? (pod-state (fx/result 0 ready))))))
     (testing "given a pod that cannot be read → not ready"
-      (is (false? (:pod/ready? (pod-state fx/unreachable)))))))
+      (is (false? (:pod/ready? (pod-state fx/unreachable)))))
+    (testing "given container statuses → each container's readiness by name; none for an unread pod"
+      (is (= {"workload" true "db" false}
+             (:pod/containers (pod-state (fx/result 0 (fx/pod-json "shared-kernel" nil "False" {"workload" true "db" false}))))))
+      (is (= {} (:pod/containers (pod-state fx/unreachable)))))))

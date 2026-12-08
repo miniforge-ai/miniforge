@@ -23,35 +23,12 @@
   (:require [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.gate.git-fixtures :refer [head-of temp-git-repo]]
             [ai.miniforge.gate.stale-references :as stale])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn ^{:stratum 0} temp-git-repo
-  "Init a git repo with `files` ({path content}) committed at HEAD.
-   Returns the repo dir as a string."
-  [files]
-  (let [dir (str (Files/createTempDirectory "stale-ref-test" (make-array FileAttribute 0)))]
-    (shell/sh "git" "-C" dir "init" "-q")
-    (shell/sh "git" "-C" dir "config" "user.email" "test@test")
-    (shell/sh "git" "-C" dir "config" "user.name" "test")
-    ;; A signing agent that is locked or absent fails the fixture commit,
-    ;; and the gate then reads an empty HEAD and passes vacuously.
-    (shell/sh "git" "-C" dir "config" "commit.gpgsign" "false")
-    (doseq [[path content] files]
-      (let [f (java.io.File. dir path)]
-        (.mkdirs (.getParentFile f))
-        (spit f content)))
-    (shell/sh "git" "-C" dir "add" "-A")
-    (shell/sh "git" "-C" dir "commit" "-q" "-m" "base")
-    dir))
-
-(defn ^{:stratum 0} head-sha
-  "The commit `dir`'s HEAD names."
-  [dir]
-  (str/trim (:out (shell/sh "git" "-C" dir "rev-parse" "HEAD"))))
 
 (defn ^{:stratum 0} persist-attempt!
   "Write `files` ({path content}) into `dir` and commit them, as the
@@ -139,6 +116,144 @@
     (is (false? (stale/token-referenced? "(get r :ledger/skipped)" ":ledger/skip"))))
   (testing "given the keyword itself → it is referenced"
     (is (true? (stale/token-referenced? "(get r :ledger/skip)" ":ledger/skip")))))
+
+(deftest ^{:stratum 0} check-guards
+  (testing "no changed files -> pass, no warnings"
+    (is (= {:passed? true}
+           (stale/check-stale-references {} {:execution/worktree-path "/tmp"}))))
+  (testing "no worktree -> fail-open with a warning"
+    (let [r (stale/check-stale-references
+             {:code/files [{:path "a.clj" :content "x" :action :modify}]} {})]
+      (is (true? (:passed? r)))
+      (is (= :stale-references-skipped (-> r :warnings first :type)))))
+  (testing "worktree is not a git repo -> fail-open with the
+            git-unavailable warning"
+    (let [dir (str (Files/createTempDirectory "stale-ref-nogit" (make-array FileAttribute 0)))
+          r (stale/check-stale-references
+             {:code/files [{:path "a.clj" :content "x" :action :modify}]}
+             {:execution/worktree-path dir})]
+      (is (true? (:passed? r)))
+      (is (str/includes? (-> r :warnings first :message) "git unavailable"))))
+  (testing "no readable after-content -> fail-open with the no-content
+            warning"
+    (let [dir (temp-git-repo {"a.clj" "(ns a)"})
+          r (stale/check-stale-references
+             {:code/file-paths ["missing.clj"]}
+             {:execution/worktree-path dir})]
+      (is (true? (:passed? r)))
+      (is (str/includes? (-> r :warnings first :message) "no readable after-content")))))
+
+(deftest ^{:stratum 0} check-fails-on-stale-consumer
+  (testing "the trap-bench shape: producer renames a key, an uncommitted
+            consumer elsewhere still reads the old one"
+    (let [producer "src/producer.clj"
+          consumer "tasks/report.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:entries [] :skipped 0})"
+                consumer "(ns report (:require [producer :as p]))\n(defn skipped-count [r] (get (p/read-ledger) :skipped 0))"})
+          new-producer "(ns producer)\n(defn read-ledger [] {:entries [] :torn-lines 0})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (stale/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [":skipped"] (mapv :token (:errors result))))
+      (is (= [[consumer]] (mapv :files (:errors result)))))))
+
+(deftest ^{:stratum 0} check-ignores-consumers-of-a-longer-keyword
+  (testing "given a removed namespaced keyword → a file using only a longer
+            keyword it prefixes is not listed"
+    (let [producer "src/producer.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:ledger/skip 0})"
+                "tasks/longer.clj" "(ns longer)\n(get {} :ledger/skipped)"
+                "tasks/exact.clj" "(ns exact)\n(get {} :ledger/skip)"})
+          new-producer "(ns producer)\n(defn read-ledger [] {:ledger/torn 0})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (stale/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [[":ledger/skip" ["tasks/exact.clj"]]]
+             (mapv (juxt :token :files) (:errors result)))))))
+
+(deftest ^{:stratum 0} check-lists-alias-references-to-a-removed-def
+  (testing "given a removed def name → importers that call only a longer
+            name are not listed, and the hit is the line that calls it"
+    (let [producer "src/producer.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {})\n(defn read-ledger-fast [] {})"
+                "tasks/fast.clj" "(ns fast (:require [producer :as p]))\n(p/read-ledger-fast)"
+                "tasks/both.clj" "(ns both (:require [producer :as p]))\n(p/read-ledger-fast)\n(p/read-ledger)"})
+          new-producer "(ns producer)\n(defn load-ledger [] {})\n(defn read-ledger-fast [] {})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (stale/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [["read-ledger" ["tasks/both.clj"]]]
+             (mapv (juxt :token :files) (:errors result))))
+      (is (= [{:file "tasks/both.clj" :line 3 :text "(p/read-ledger)"}]
+             (-> result :errors first :hits))))))
+
+(deftest ^{:stratum 0} check-lists-a-consumer-git-would-quote
+  (testing "given a consumer whose name git quotes → it is listed as named
+            on disk, with its hit"
+    (let [producer "src/producer.clj"
+          consumer "tasks/café.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
+                consumer "(ns cafe (:require [producer :as p]))\n(get (p/read-ledger) :skipped)"})
+          new-producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (stale/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [[":skipped" [consumer]]]
+             (mapv (juxt :token :files) (:errors result))))
+      (is (= [2] (mapv :line (-> result :errors first :hits)))))))
+
+(deftest ^{:stratum 0} check-passes-when-consumers-updated
+  (let [producer "src/producer.clj"
+        consumer "tasks/report.clj"
+        dir (temp-git-repo
+             {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
+              consumer "(ns report (:require [producer]))\n(get {} :skipped)"})
+        new-producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"
+        new-consumer "(ns report (:require [producer]))\n(get {} :torn-lines)"
+        _ (spit (str dir "/" producer) new-producer)
+        _ (spit (str dir "/" consumer) new-consumer)
+        result (stale/check-stale-references
+                {:code/files [{:path producer :content new-producer :action :modify}
+                              {:path consumer :content new-consumer :action :modify}]}
+                {:execution/worktree-path dir})]
+    (is (true? (:passed? result)))))
+
+(deftest ^{:stratum 0} check-judges-cumulative-worktree-diff-not-just-the-artifact
+  (testing "an EMPTY-artifact retry is still denied when the worktree
+            carries a prior attempt's stale rename — the vacuous-pass
+            escape every repair-demonstration run took"
+    (let [producer "src/producer.clj"
+          consumer "tasks/report.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
+                consumer "(ns report (:require [producer]))\n(get {} :skipped)"})
+          _ (spit (str dir "/" producer) "(ns producer)\n(defn read-ledger [] {:torn-lines 0})")
+          result (stale/check-stale-references
+                  {:code/files []}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [":skipped"] (mapv :token (:errors result)))))))
+
+(deftest ^{:stratum 0} changed-paths-are-listed-as-named-on-disk
+  (testing "NUL-delimited and untrimmed: names git would quote or trim come back intact"
+    (let [dir (temp-git-repo {"README.md" "x\n"})]
+      (spit (str dir "/café.clj") "(ns cafe)\n")
+      (spit (str dir "/ lead.clj") "(ns lead)\n")
+      (spit (str dir "/README.md") "y\n")
+      (is (= #{"README.md" "café.clj" " lead.clj"}
+             (set (#'stale/worktree-changed-paths dir "HEAD")))))))
 
 (deftest ^{:stratum 0} read-only-keywords-and-required-names
   (testing "given a keyword only called → read-only; built, looked up or absent → not"
@@ -259,144 +374,6 @@
     (is (seq @scanned))
     (is (= (count (distinct @scanned)) (count @scanned)))))
 
-(deftest ^{:stratum 1} check-guards
-  (testing "no changed files -> pass, no warnings"
-    (is (= {:passed? true}
-           (stale/check-stale-references {} {:execution/worktree-path "/tmp"}))))
-  (testing "no worktree -> fail-open with a warning"
-    (let [r (stale/check-stale-references
-             {:code/files [{:path "a.clj" :content "x" :action :modify}]} {})]
-      (is (true? (:passed? r)))
-      (is (= :stale-references-skipped (-> r :warnings first :type)))))
-  (testing "worktree is not a git repo -> fail-open with the
-            git-unavailable warning"
-    (let [dir (str (Files/createTempDirectory "stale-ref-nogit" (make-array FileAttribute 0)))
-          r (stale/check-stale-references
-             {:code/files [{:path "a.clj" :content "x" :action :modify}]}
-             {:execution/worktree-path dir})]
-      (is (true? (:passed? r)))
-      (is (str/includes? (-> r :warnings first :message) "git unavailable"))))
-  (testing "no readable after-content -> fail-open with the no-content
-            warning"
-    (let [dir (temp-git-repo {"a.clj" "(ns a)"})
-          r (stale/check-stale-references
-             {:code/file-paths ["missing.clj"]}
-             {:execution/worktree-path dir})]
-      (is (true? (:passed? r)))
-      (is (str/includes? (-> r :warnings first :message) "no readable after-content")))))
-
-(deftest ^{:stratum 1} check-fails-on-stale-consumer
-  (testing "the trap-bench shape: producer renames a key, an uncommitted
-            consumer elsewhere still reads the old one"
-    (let [producer "src/producer.clj"
-          consumer "tasks/report.clj"
-          dir (temp-git-repo
-               {producer "(ns producer)\n(defn read-ledger [] {:entries [] :skipped 0})"
-                consumer "(ns report (:require [producer :as p]))\n(defn skipped-count [r] (get (p/read-ledger) :skipped 0))"})
-          new-producer "(ns producer)\n(defn read-ledger [] {:entries [] :torn-lines 0})"
-          _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
-                  {:code/files [{:path producer :content new-producer :action :modify}]}
-                  {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
-      (is (= [":skipped"] (mapv :token (:errors result))))
-      (is (= [[consumer]] (mapv :files (:errors result)))))))
-
-(deftest ^{:stratum 1} check-ignores-consumers-of-a-longer-keyword
-  (testing "given a removed namespaced keyword → a file using only a longer
-            keyword it prefixes is not listed"
-    (let [producer "src/producer.clj"
-          dir (temp-git-repo
-               {producer "(ns producer)\n(defn read-ledger [] {:ledger/skip 0})"
-                "tasks/longer.clj" "(ns longer)\n(get {} :ledger/skipped)"
-                "tasks/exact.clj" "(ns exact)\n(get {} :ledger/skip)"})
-          new-producer "(ns producer)\n(defn read-ledger [] {:ledger/torn 0})"
-          _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
-                  {:code/files [{:path producer :content new-producer :action :modify}]}
-                  {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
-      (is (= [[":ledger/skip" ["tasks/exact.clj"]]]
-             (mapv (juxt :token :files) (:errors result)))))))
-
-(deftest ^{:stratum 1} check-lists-alias-references-to-a-removed-def
-  (testing "given a removed def name → importers that call only a longer
-            name are not listed, and the hit is the line that calls it"
-    (let [producer "src/producer.clj"
-          dir (temp-git-repo
-               {producer "(ns producer)\n(defn read-ledger [] {})\n(defn read-ledger-fast [] {})"
-                "tasks/fast.clj" "(ns fast (:require [producer :as p]))\n(p/read-ledger-fast)"
-                "tasks/both.clj" "(ns both (:require [producer :as p]))\n(p/read-ledger-fast)\n(p/read-ledger)"})
-          new-producer "(ns producer)\n(defn load-ledger [] {})\n(defn read-ledger-fast [] {})"
-          _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
-                  {:code/files [{:path producer :content new-producer :action :modify}]}
-                  {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
-      (is (= [["read-ledger" ["tasks/both.clj"]]]
-             (mapv (juxt :token :files) (:errors result))))
-      (is (= [{:file "tasks/both.clj" :line 3 :text "(p/read-ledger)"}]
-             (-> result :errors first :hits))))))
-
-(deftest ^{:stratum 1} check-lists-a-consumer-git-would-quote
-  (testing "given a consumer whose name git quotes → it is listed as named
-            on disk, with its hit"
-    (let [producer "src/producer.clj"
-          consumer "tasks/café.clj"
-          dir (temp-git-repo
-               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
-                consumer "(ns cafe (:require [producer :as p]))\n(get (p/read-ledger) :skipped)"})
-          new-producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"
-          _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
-                  {:code/files [{:path producer :content new-producer :action :modify}]}
-                  {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
-      (is (= [[":skipped" [consumer]]]
-             (mapv (juxt :token :files) (:errors result))))
-      (is (= [2] (mapv :line (-> result :errors first :hits)))))))
-
-(deftest ^{:stratum 1} check-passes-when-consumers-updated
-  (let [producer "src/producer.clj"
-        consumer "tasks/report.clj"
-        dir (temp-git-repo
-             {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
-              consumer "(ns report (:require [producer]))\n(get {} :skipped)"})
-        new-producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"
-        new-consumer "(ns report (:require [producer]))\n(get {} :torn-lines)"
-        _ (spit (str dir "/" producer) new-producer)
-        _ (spit (str dir "/" consumer) new-consumer)
-        result (stale/check-stale-references
-                {:code/files [{:path producer :content new-producer :action :modify}
-                              {:path consumer :content new-consumer :action :modify}]}
-                {:execution/worktree-path dir})]
-    (is (true? (:passed? result)))))
-
-(deftest ^{:stratum 1} check-judges-cumulative-worktree-diff-not-just-the-artifact
-  (testing "an EMPTY-artifact retry is still denied when the worktree
-            carries a prior attempt's stale rename — the vacuous-pass
-            escape every repair-demonstration run took"
-    (let [producer "src/producer.clj"
-          consumer "tasks/report.clj"
-          dir (temp-git-repo
-               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
-                consumer "(ns report (:require [producer]))\n(get {} :skipped)"})
-          _ (spit (str dir "/" producer) "(ns producer)\n(defn read-ledger [] {:torn-lines 0})")
-          result (stale/check-stale-references
-                  {:code/files []}
-                  {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
-      (is (= [":skipped"] (mapv :token (:errors result)))))))
-
-(deftest ^{:stratum 1} changed-paths-are-listed-as-named-on-disk
-  (testing "NUL-delimited and untrimmed: names git would quote or trim come back intact"
-    (let [dir (temp-git-repo {"README.md" "x\n"})]
-      (spit (str dir "/café.clj") "(ns cafe)\n")
-      (spit (str dir "/ lead.clj") "(ns lead)\n")
-      (spit (str dir "/README.md") "y\n")
-      (is (= #{"README.md" "café.clj" " lead.clj"}
-             (set (#'stale/worktree-changed-paths dir "HEAD")))))))
-
 (deftest ^{:stratum 1} check-measures-a-retry-from-the-task-base
   ;; Dogfood 2026-12-04: an earlier attempt added `:anomaly/message` to a
   ;; file and persistence committed it. The retry dropped it again, and the
@@ -407,7 +384,7 @@
     (let [producer "src/producer.clj"
           dir (temp-git-repo {producer "(ns producer)\n(defn f [] {})"
                               "tasks/report.clj" "(ns report)\n(get {} :demo/message)"})
-          base (head-sha dir)
+          base (head-of dir)
           _ (persist-attempt! dir {producer "(ns producer)\n(defn f [] {:demo/message \"m\"})"})
           retry "(ns producer)\n(defn f [] {:demo/other 1})"
           _ (spit (str dir "/" producer) retry)
@@ -426,7 +403,7 @@
           dir (temp-git-repo
                {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
                 "tasks/report.clj" "(ns report (:require [producer]))\n(get {} :skipped)"})
-          base (head-sha dir)
+          base (head-of dir)
           _ (persist-attempt! dir {producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"})
           result (stale/check-stale-references
                   {:code/files []}
@@ -508,7 +485,7 @@
     (testing "given an attempt committed that change, which git lists as a
               move → an empty retry is still denied against the task base"
       (let [dir (temp-git-repo base-files)
-            base (head-sha dir)
+            base (head-of dir)
             _ (.delete (java.io.File. dir cljc))
             _ (persist-attempt! dir (assoc (renamed-ledger header) clj report))
             result (stale/check-stale-references

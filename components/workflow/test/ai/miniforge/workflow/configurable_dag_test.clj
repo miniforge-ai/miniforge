@@ -20,7 +20,9 @@
    DAG, what the DAG orchestrator receives, and how its result folds back
    into the run context."
   (:require
+   [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.workflow.configurable-dag :as configurable-dag]
+   [ai.miniforge.workflow.configurable-result :as results]
    [ai.miniforge.workflow.context :as context]
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
@@ -35,6 +37,8 @@
    :workflow/phases [{:phase/id :plan :phase/agent :none :phase/next [{:target :done}]}
                      {:phase/id :done :phase/agent :none :phase/next []}]
    :workflow/entry-phase :plan})
+
+(def ^{:stratum 0} ^:private backend (agent/create-mock-llm {:content "unused"}))
 
 (def ^{:stratum 0} ^:private dag-metrics
   {:total-tokens 7 :total-cost 0.5 :total-duration 30})
@@ -99,7 +103,29 @@
       (is (nil? (configurable-dag/should-parallelize-plan?
                  :plan result {:disable-dag-parallelization true}))))
     (testing "given another phase → nil"
-      (is (nil? (configurable-dag/should-parallelize-plan? :implement result {}))))))
+      (is (nil? (configurable-dag/should-parallelize-plan? :implement result {}))))
+    (testing "given an :llm-backend and no :execution/run-pipeline-fn → nil"
+      (is (nil? (configurable-dag/should-parallelize-plan? :plan result {:llm-backend backend}))))
+    (testing "given an :llm-backend and an :execution/run-pipeline-fn → the plan"
+      (is (= plan (configurable-dag/should-parallelize-plan?
+                   :plan result {:llm-backend backend :execution/run-pipeline-fn (constantly {})}))))))
+
+(deftest ^{:stratum 2} test-agent-plan-artifact-runs-as-dag
+  (testing "given an agent plan phase's result → the plan its :plan artifact holds"
+    (let [plan (two-task-plan)
+          loop-result {:success true :artifact plan :metrics dag-orch/zero-metrics}
+          result (results/build-successful-phase-result loop-result {:phase/id :plan})]
+      (is (= plan (configurable-dag/should-parallelize-plan? :plan result {}))))))
+
+(deftest ^{:stratum 2} test-dag-tasks-run-through-the-callers-pipeline
+  (testing "given an :llm-backend and an :execution/run-pipeline-fn → each DAG task's sub-workflow runs through it"
+    (let [runs (atom #{})
+          run-pipeline (fn [workflow _input _opts] (swap! runs conj (:workflow/id workflow)) {})
+          opts {:llm-backend backend :execution/run-pipeline-fn run-pipeline}
+          plan (two-task-plan)]
+      (configurable-dag/execute-dag-for-plan (run-context opts) plan opts {})
+      (is (= (set (map #(keyword (str "dag-task-" (:task/id %))) (:plan/tasks plan)))
+             @runs)))))
 
 (deftest ^{:stratum 2} test-dag-tasks-reach-the-phase-callbacks
   (let [seen (atom nil)

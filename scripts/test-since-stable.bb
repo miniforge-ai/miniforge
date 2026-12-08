@@ -93,10 +93,7 @@
    records the gap. Remove an entry once a project tests it; the check
    fails while a listed brick is tested. Never add a brick here to pass
    the check."
-  ["bases/cli"
-   "bases/lsp-mcp-bridge"
-   "bases/mcp-context-server"
-   "components/adapter-miniforge"
+  ["components/adapter-miniforge"
    "components/buzzword-bingo"
    "components/datalevin"
    "components/dataset"

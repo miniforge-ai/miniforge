@@ -22,6 +22,7 @@
    SIGTERM. No cluster is involved."
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.boundary.process :as process]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
@@ -147,7 +148,8 @@
 (deftest ^{:stratum 2} test-a-binary-that-cannot-start-is-unavailable
   (let [result (kubectl/run (settings "/nonexistent/kubectl" generous-deadline-ms) ["get" "namespace"] nil)]
     (is (anomaly/anomaly? result))
-    (is (= :unavailable (:anomaly/type result)))))
+    (is (= :unavailable (:anomaly/type result)))
+    (is (= :anomalies.agent-environment-kubernetes/kubectl-unavailable (anomaly/subtype result)))))
 
 (deftest ^{:stratum 2} test-a-call-past-its-deadline-times-out-and-is-stopped
   (let [pids (pid-file)
@@ -190,3 +192,20 @@
         result (kubectl/run (merge (settings (stand-in stubborn-writer) overflow-deadline-ms) limits) ["get" "namespace"] nil)]
     (testing "given output past the limit from a stand-in ignoring SIGTERM, under a deadline shorter than its stop → output-limit-exceeded"
       (is (= :anomalies.agent-environment-kubernetes/output-limit-exceeded (anomaly/subtype result))))))
+
+(deftest ^{:stratum 2} test-a-call-gets-only-what-is-left-of-its-operations-deadline
+  (testing "given the operation's deadline already passed → refused, and kubectl never starts"
+    (let [pids (pid-file)
+          passed (assoc (settings (stand-in (recording pids "true")) generous-deadline-ms) :kubernetes/deadline-nanos (kubectl/deadline-in 0))
+          result (kubectl/run passed ["get" "namespace"] nil)]
+      (is (= :anomalies.agent-environment-kubernetes/operation-deadline-passed (anomaly/subtype result)))
+      (is (str/blank? (slurp pids)))))
+  (testing "given a deadline nearer than the call's timeout → the call is stopped at the deadline, well before its timeout"
+    (let [pids (pid-file)
+          near (assoc (settings (stand-in (recording pids "exec sleep 30")) generous-deadline-ms) :kubernetes/deadline-nanos (kubectl/deadline-in short-deadline-ms))
+          started (System/nanoTime)
+          result (kubectl/run near ["get" "namespace"] nil)
+          elapsed-ms (quot (- (System/nanoTime) started) process/nanos-per-ms)]
+      (is (= :anomalies.agent-environment-kubernetes/kubectl-timeout (anomaly/subtype result)))
+      (is (< elapsed-ms (quot generous-deadline-ms 2)) (str "ended after " elapsed-ms " ms"))
+      (is (not (alive? pids))))))

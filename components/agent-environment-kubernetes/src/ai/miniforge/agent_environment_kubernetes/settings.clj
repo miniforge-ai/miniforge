@@ -17,9 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.settings
   "Provider settings: which cluster context, which pinned image, which
-   RuntimeClass and nodes supply each isolation level, and the ceilings.
-   The context is never taken from the caller's current kubectl context."
+   RuntimeClass and nodes supply each isolation level, which services run
+   beside the workload, and the ceilings. The context is never taken from
+   the caller's current kubectl context."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.edn :as edn]
@@ -48,6 +50,28 @@
    [:limits/memory-mib pos-int?]
    [:limits/ephemeral-storage-mib pos-int?]])
 
+(def ^{:stratum 0} ServiceName
+  "A container name other than the workload's, short enough that `tmp-`
+   before it is still a volume name."
+  [:and [:re #"\A[a-z0-9]([-a-z0-9]{0,57}[a-z0-9])?\z"] [:not= manifests/container-name]])
+
+(def ^{:stratum 0} EnvName
+  "An environment variable name Kubernetes accepts on every supported
+   version: letters, digits, `-`, `.` and `_`, not starting with a digit."
+  [:re #"\A[-._a-zA-Z][-._a-zA-Z0-9]*\z"])
+
+(def ^{:stratum 0} Probe
+  "How a service shows it is ready: a command that exits 0 in its
+   container, or a TCP port that accepts a connection."
+  [:or
+   [:map {:closed true} [:probe/exec [:vector {:min 1} [:string {:min 1}]]]]
+   [:map {:closed true} [:probe/tcp-port [:int {:min 1 :max 65535}]]]])
+
+(defn- ^{:stratum 0} distinct-service-names?
+  [settings]
+  (let [names (map :service/name (:kubernetes/services settings))]
+    (= (count names) (count (set names)))))
+
 (defn- ^{:stratum 0} dedicated-kernel-names-a-class?
   "A dedicated kernel is never mapped to the node default runtime."
   [settings]
@@ -61,7 +85,11 @@
   "`:kubernetes/runtimes` maps each offered isolation level to its
    RuntimeClass (nil for the node default, never for a dedicated kernel)
    and node selector, whose values may be empty as Kubernetes label values
-   may be; an isolation level absent from it is not offered."
+   may be; an isolation level absent from it is not offered.
+   `:kubernetes/services` are containers every environment's pod runs
+   beside the workload, each with a readiness probe run on the probe period
+   and timeout; an acquire waits up to `:kubernetes/ready-timeout-seconds`
+   for all of them."
   [:and
    [:map {:closed true}
     [:kubernetes/kubectl NonBlank]
@@ -76,8 +104,19 @@
     [:kubernetes/command-timeout-ms pos-int?]
     [:kubernetes/max-output-bytes pos-int?]
     [:kubernetes/stop-grace-ms pos-int?]
-    [:kubernetes/delete-timeout-seconds pos-int?]]
-   [:fn dedicated-kernel-names-a-class?]])
+    [:kubernetes/delete-timeout-seconds pos-int?]
+    [:kubernetes/ready-timeout-seconds pos-int?]
+    [:kubernetes/probe-period-seconds pos-int?]
+    [:kubernetes/probe-timeout-seconds pos-int?]
+    [:kubernetes/services {:optional true} [:vector [:map {:closed true}
+                                                     [:service/name ServiceName]
+                                                     [:service/image PinnedImage]
+                                                     [:service/command {:optional true} [:vector {:min 1} NonBlank]]
+                                                     [:service/env {:optional true} [:map-of EnvName :string]]
+                                                     [:service/ready Probe]
+                                                     [:service/limits Limits]]]]]
+   [:fn dedicated-kernel-names-a-class?]
+   [:fn distinct-service-names?]])
 
 (def ^{:stratum 1} defaults
   (delay (:agent-environment-kubernetes/provider (edn/read-string (slurp (io/resource defaults-resource))))))

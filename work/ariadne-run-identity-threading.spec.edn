@@ -6,6 +6,24 @@
 ;; step 3); Ariadne §2-§4. Prior art: thesium-career ADR 008 migration
 ;; M2, which threaded a subject context CLI -> spine -> stores and found
 ;; that the threading, not the schema, was the whole job.
+;;
+;; Already on main — do not re-implement:
+;;   - The closed acting context (tenancy ActingContext: :acting/tenant-id,
+;;     :acting/principal-id, :acting/established-at). The CLI boundary
+;;     (cli.workflow-runner.context/create-workflow-context) resolves it
+;;     once via resolve-acting when the caller passed none;
+;;     workflow.context/create-context carries it as :execution/acting
+;;     beside the execution context, and checkpoints persist it.
+;;   - Absence is loud: tenancy.acting/require-acting returns
+;;     :anomalies.tenancy/no-acting-context. With the opt-in
+;;     [:tenancy :require-operator?], runner-preparation and resume refuse
+;;     an unowned run. A run with no configured operator attaches nothing.
+;;   - tenancy.acting/for-agent and agent-principal derive an
+;;     :agent-instance principal in the spawning tenant (acting_test), but
+;;     nothing in production calls them.
+;;   - Phases and the agents they invoke receive the full run context.
+;;     DAG task sub-workflows do not: dag-sub-workflow/task-sub-opts does
+;;     not carry :acting, so each task runs with no :execution/acting.
 
 {:spec/title "Ariadne step 3b: thread the acting identity through the run hierarchy"
 
@@ -14,59 +32,29 @@
   workflow run -> phase -> task -> agent, so that any code about to
   create a record can answer 'on whose behalf' without guessing.
 
-  WHY THIS IS ITS OWN SLICE, AND THE BIGGEST ONE. The run hierarchy is
-  already threaded with ids — `:task/id` appears in 244 places,
-  `:agent/id` in 115, `:workflow-run/id` in 38. Every one of those is a
-  place that knows WHAT is running and not WHO it is running for. Adding
-  an owner field to a schema is an afternoon; making the identity
-  actually available at the point a record is born is the work.
+  The acting context and its loud absence have landed (see the header).
+  What remains is reaching every scope and every boundary.
 
-  The career migration of exactly this shape (ADR 008 M2) found the same
-  thing: the schema change was small and the context threading was the
-  migration.
-
-  GROUP 1: The acting context
-  A closed `:acting/context` carried alongside the existing execution
-  context: `:acting/tenant-id`, `:acting/principal-id`, and
-  `:acting/established-at`. Not a bare tenant id — the principal is what
-  distinguishes 'the operator asked' from 'an agent instance did it',
-  and both stamp differently.
+  GROUP 1: Task scope
+  A DAG task's sub-workflow carries the parent run's acting context (and
+  the [:tenancy :require-operator?] setting), so a task sees the same
+  :execution/acting as its run.
 
   GROUP 2: One entry point per boundary
-  Every process boundary (CLI command, MCP tool call, daemon start,
-  scheduled trigger) resolves identity ONCE via 3a's resolver and puts
-  it on the context. Downstream code reads; it never re-resolves. A
-  second resolution site is a second answer, and two answers about who
-  acted is worse than none.
+  Every process boundary that starts a run resolves identity ONCE via
+  3a's resolver and puts it on the context. Downstream code reads; it
+  never re-resolves. The CLI boundary does this. No MCP tool starts a
+  run today; when one does, it resolves the same way. A test pins one
+  resolution per run.
 
-  GROUP 3: Absence is loud
-  Code that requires an acting context and does not find one FAILS. It
-  does not substitute a default tenant, and it does not proceed
-  unowned. An unowned record created during the migration is
-  indistinguishable, later, from one that was legitimately anonymous —
-  and there is no such thing as legitimately anonymous here.
-
-  WHEN THAT RULE STARTS BITING. Nothing configures an operator today,
-  so requiring an acting context in THIS slice would fail every run in
-  existence until someone sets `[:tenancy :operator-name]`. The rule as
-  written still holds — code that REQUIRES acting still refuses — but
-  in 3b nothing requires it yet. The boundary attaches the context when
-  an operator is configured and attaches nothing when one is not.
-
-  The hard requirement lands in 3c, where records actually get owners
-  and the gate protects something real. That ordering is the point: the
-  alternative is inventing an identity now to keep runs working, and a
-  fabricated owner stamped onto records is precisely the damage 3a's
-  refusal exists to prevent. Better to carry no answer than a plausible
-  wrong one.
-
-  GROUP 4: Propagation across the agent boundary
+  GROUP 3: Propagation across the agent boundary
   A spawned agent inherits the acting context of the run that spawned
   it, as a principal in its own right (`:principal/kind
   :agent-instance`) whose tenant is the spawning tenant. This is the
   representational half of the fence-not-restrain reframing: the inner
   agent acts under a named identity inside the boundary rather than
-  under the ambient authority of the process.
+  under the ambient authority of the process. The derivation exists
+  (tenancy.acting/for-agent); call it where a phase invokes its agent.
 
   DELIBERATELY NOT HERE: stamping owners onto records (3c). This slice
   makes the answer AVAILABLE; the next one writes it down."
@@ -88,10 +76,8 @@
  :spec/acceptance-criteria
  ["A CLI-initiated run carries an acting context reachable at phase, task, and agent scope"
   "An MCP-initiated run carries the same shape"
-  "Code that requires an acting context and finds none returns an error naming the missing identity"
   "No call site resolves identity a second time - a test asserts the resolver is called once per run"
   "A spawned agent's principal is :agent-instance and its tenant matches the spawning run's tenant"
-  "A run with no configured operator proceeds WITHOUT an acting context and does not invent one"
   "full bb test green"]
 
  :spec/priority

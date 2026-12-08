@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.boundary.kubectl
   "The one place kubectl runs: always with an explicit `--context`, stdin
-   when given, one deadline over the whole call, and at most
+   when given, one deadline over the whole call (cut to what is left of the
+   operation's deadline when the provider set one), and at most
    `:kubernetes/max-output-bytes` kept from each output stream. A call that
    cannot start, outlives its deadline, passes the output limit or is
    interrupted becomes an anomaly, with its process tree stopped; callers
@@ -38,6 +39,24 @@
    :overflowed [:exhausted :anomalies.agent-environment-kubernetes/output-limit-exceeded]
    :interrupted [:unavailable :anomalies.agent-environment-kubernetes/kubectl-interrupted]})
 
+(defn ^{:stratum 0} deadline-in
+  "An operation deadline `ms` from now, for `:kubernetes/deadline-nanos`."
+  [ms]
+  (+ (System/nanoTime) (* ms process/nanos-per-ms)))
+
+(defn- ^{:stratum 0} call-deadline-ms
+  "The command timeout, cut to what is left of `:kubernetes/deadline-nanos` when set."
+  [settings]
+  (let [timeout (:kubernetes/command-timeout-ms settings)
+        end (:kubernetes/deadline-nanos settings)]
+    (if end (min timeout (quot (- end (System/nanoTime)) process/nanos-per-ms)) timeout)))
+
+(defn- ^{:stratum 0} deadline-passed
+  "A call refused before kubectl started, because its operation's deadline had passed."
+  [args]
+  (anomaly/sub-anomaly :timeout :anomalies.agent-environment-kubernetes/operation-deadline-passed
+                       (msg/t :anomalies.agent-environment-kubernetes/operation-deadline-passed) {:kubectl/args args}))
+
 (defn- ^{:stratum 0} argv
   "kubectl's arguments: the configured kubeconfig when set, always the
    configured context, the API server the provider pinned for the operation
@@ -57,8 +76,9 @@
   (try+
     (.start (ProcessBuilder. ^java.util.List command))
     (catch IOException e
-      (anomaly/exception-anomaly :unavailable (msg/t :anomalies.agent-environment-kubernetes/kubectl-unavailable)
-                                 {:kubectl/args args} e))))
+      (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-unavailable
+                           (msg/t :anomalies.agent-environment-kubernetes/kubectl-unavailable)
+                           {:kubectl/args args :exception/message (ex-message e)}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -75,10 +95,15 @@
 (defn ^{:stratum 2} run
   "Run kubectl against the configured context: `{:kubectl/exit :kubectl/out
    :kubectl/err}`, or a timeout, output-limit, interrupted or unavailable
-   anomaly."
+   anomaly. Once the operation's deadline has passed, kubectl is not
+   started and the call is `operation-deadline-passed`."
   [settings args stdin]
-  (let [proc (started (argv settings args) args)
-        limits {:deadline-ms (:kubernetes/command-timeout-ms settings)
+  (let [deadline-ms (call-deadline-ms settings)
+        proc (when (pos? deadline-ms) (started (argv settings args) args))
+        limits {:deadline-ms deadline-ms
                 :max-bytes (:kubernetes/max-output-bytes settings)
                 :grace-ms (:kubernetes/stop-grace-ms settings)}]
-    (if (anomaly/anomaly? proc) proc (translated (process/awaited proc stdin limits) args))))
+    (cond
+      (nil? proc) (deadline-passed args)
+      (anomaly/anomaly? proc) proc
+      :else (translated (process/awaited proc stdin limits) args))))
