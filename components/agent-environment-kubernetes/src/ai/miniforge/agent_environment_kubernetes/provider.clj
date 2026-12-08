@@ -22,6 +22,7 @@
    the cluster and namespace UID the handle names, and the profile for exec
    and file calls; an unreadable namespace is an anomaly, never absent."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.files :as files]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
@@ -80,15 +81,21 @@
   "The kubectl port for one operation, pinned with `--server` to the API
    server the context names at its start, so a kubeconfig retargeted
    mid-operation fails later calls instead of moving them; or
-   `server-unresolved` for every call. A deadline given is carried."
-  [{:keys [settings runner]} timeout-ms]
-  (let [server (cluster/server (partial runner settings))
-        pinned (cond-> (assoc settings :kubernetes/server server)
-                 timeout-ms (assoc :kubernetes/command-timeout-ms timeout-ms))]
-    (if (anomaly/anomaly? server) (constantly server) (partial runner pinned))))
+   `server-unresolved` for every call. A deadline given bounds each call;
+   with `:operation` it bounds the whole operation, every call getting what
+   is left of one deadline."
+  ([provider timeout-ms] (runner-for provider timeout-ms nil))
+  ([{:keys [settings runner]} timeout-ms bound]
+   (let [timed (cond-> settings
+                 (= :operation bound) (assoc :kubernetes/deadline-nanos (kubectl/deadline-in timeout-ms)))
+         server (cluster/server (partial runner timed))
+         pinned (cond-> (assoc timed :kubernetes/server server)
+                  timeout-ms (assoc :kubernetes/command-timeout-ms timeout-ms))]
+     (if (anomaly/anomaly? server) (constantly server) (partial runner pinned)))))
 
 (defn- ^{:stratum 0} deadline-ms
-  "Room for a wait of `seconds` plus one ordinary call on either side."
+  "An operation's budget: a wait of `seconds` plus one ordinary call's
+   timeout for all its other calls, which take well under a second each."
   [settings seconds]
   (+ (* 1000 seconds) (:kubernetes/command-timeout-ms settings)))
 
@@ -221,7 +228,7 @@
    service that never passes its probe fails the acquire. Returns the
    joined UID."
   [{:keys [settings] :as provider} target request]
-  (let [run (runner-for provider (deadline-ms settings (:kubernetes/ready-timeout-seconds settings)))
+  (let [run (runner-for provider (deadline-ms settings (:kubernetes/ready-timeout-seconds settings)) :operation)
         isolation (:environment/isolation request)
         profile (handle/profile-hash settings isolation)
         cluster-uid (:cluster/uid (cluster/namespace-identity run (:target/namespace target)))
@@ -252,7 +259,7 @@
    whose UID names no cluster shows no ownership, so nothing is deleted by
    name and the step fails."
   [{:keys [settings] :as provider} target]
-  (let [run (runner-for provider (deadline-ms settings (:kubernetes/delete-timeout-seconds settings)))
+  (let [run (runner-for provider (deadline-ms settings (:kubernetes/delete-timeout-seconds settings)) :operation)
         bound (handle/parts (:target/uid target))
         outcome (if bound
                   (release/delete-namespace! run (:target/namespace target) bound (:kubernetes/delete-timeout-seconds settings))

@@ -190,3 +190,17 @@
         result (kubectl/run (merge (settings (stand-in stubborn-writer) overflow-deadline-ms) limits) ["get" "namespace"] nil)]
     (testing "given output past the limit from a stand-in ignoring SIGTERM, under a deadline shorter than its stop → output-limit-exceeded"
       (is (= :anomalies.agent-environment-kubernetes/output-limit-exceeded (anomaly/subtype result))))))
+
+(deftest ^{:stratum 2} test-a-call-gets-only-what-is-left-of-its-operations-deadline
+  (testing "given the operation's deadline already passed → refused, and kubectl never starts"
+    (let [pids (pid-file)
+          passed (assoc (settings (stand-in (recording pids "true")) generous-deadline-ms) :kubernetes/deadline-nanos (kubectl/deadline-in 0))
+          result (kubectl/run passed ["get" "namespace"] nil)]
+      (is (= :anomalies.agent-environment-kubernetes/operation-deadline-passed (anomaly/subtype result)))
+      (is (str/blank? (slurp pids)))))
+  (testing "given a deadline nearer than the call's timeout → the call is stopped at the deadline"
+    (let [pids (pid-file)
+          near (assoc (settings (stand-in (recording pids "exec sleep 30")) generous-deadline-ms) :kubernetes/deadline-nanos (kubectl/deadline-in short-deadline-ms))
+          result (kubectl/run near ["get" "namespace"] nil)]
+      (is (= :anomalies.agent-environment-kubernetes/kubectl-timeout (anomaly/subtype result)))
+      (is (not (alive? pids))))))
