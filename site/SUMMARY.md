@@ -8,19 +8,13 @@
 
 Updated 2026-12-03T21:12:16+00:00
 
-17 mechanism cards; 5 suggestions for direct review.
+17 mechanism cards; 4 suggestions for direct review.
 
 ## 1. Rank repository context using symbol-reference graphs
 
 Potentially rank repository context by relevance to an editing task.
 
 On a labeled set of repository questions, compare existing map ordering with symbol-graph ordering under the same token budget; include unsupported languages and ambiguous symbols.
-
-## 2. Turn lint failures into contextual repair feedback
-
-Potentially make repair feedback easier to act on by pairing diagnostics with nearby source.
-
-Feed representative lint diagnostics into a phase prompt fixture and compare repair outcomes with raw diagnostics; test unmatched formats, missing files and tool errors.
 
 ## 3. Surface file-specific lessons before edits
 
