@@ -53,8 +53,15 @@ the namespace alias. Other edits:
   `phase-error`, `execution-error`, `configurable-success?`,
   `merge-phase-metrics`, `loop-exception-result`, the two
   `build-*-phase-result` functions, `execute-agent-loop`,
-  `dag-failure-error` and `should-parallelize-plan?`. Each got a short
-  docstring.
+  `dag-failure-error` and `should-parallelize-plan?`. Two of them gained
+  a docstring, because a caller relies on behavior the name does not
+  show: `should-parallelize-plan?` returns the plan, not a boolean, and
+  `execute-agent-loop` returns a failed result when the loop throws.
+- `execute-agent-loop` keeps its plain `try`. Slingshot 0.12.2's `try+`
+  matches a selector against an `ex-info`'s data map, not the exception,
+  so a `(catch Exception ...)` under `try+` would let an `ex-info` or a
+  `throw+` escape instead of becoming a failed result. Rule 211 lets
+  legacy `try` sites wait.
 - `execute-configurable-phase` stays in `configurable`. It only
   dispatches to the runners and result builders, so it is Layer 0
   there, and its callers (`configurable-test`,
@@ -62,6 +69,7 @@ the namespace alias. Other edits:
 - `continue-after-dag` stays in `configurable`, because it returns the
   run loop's `[:continue ctx]` step value.
 - Each new namespace ends with a short rich comment block.
+- The `configurable` namespace docstring is unchanged.
 - `dag-plan/zero-metrics`'s docstring names `configurable-result`,
   which now holds the alias it described in `configurable`.
 - No existing test file changes. The public functions callers use
@@ -77,7 +85,7 @@ files have none, so keeping them out of the diff also keeps out about
 
 Commits must stay under 200 reportable lines, and a commit that stages
 `configurable.clj` must leave it at three layers or fewer. The split
-alone changes 220 reportable lines in that file, so it lands in steps:
+alone changes 215 reportable lines in that file, so it lands in steps:
 
 1. Add `configurable-result` and `configurable-phase` as copies.
    `configurable.clj` is unchanged.
@@ -90,7 +98,7 @@ alone changes 220 reportable lines in that file, so it lands in steps:
 6. Add tests for the moved paths no test covered.
 
 Each intermediate commit compiles, passes lint, and passes the tests
-listed below. The PR as a whole has 596 reportable lines.
+listed below. The PR as a whole has 578 reportable lines.
 
 ## Testing Plan
 
