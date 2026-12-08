@@ -23,6 +23,13 @@
 #   kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding \
 #     miniforge-agent-environment-provider &&
 #   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=grant
+# The lookup shows that the objects exist, not that the API server enforces
+# them. A few seconds after the install (a new policy loads asynchronously),
+# check that the policy refuses a namespace create made as the account. The
+# dry run below should fail with the policy's message; if it succeeds,
+# delete the objects labelled miniforge.ai/install-step=grant:
+#   kubectl create namespace confinement-probe --dry-run=server \
+#     --as=system:serviceaccount:miniforge-agent-environment:provider
 apiVersion: v1
 kind: Namespace
 metadata:

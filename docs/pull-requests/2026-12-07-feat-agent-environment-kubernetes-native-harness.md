@@ -128,6 +128,11 @@ version, they stopped at the policy step and created no grant, in both shells. A
 the whole file by label (`kubectl get -f … -l`) is no check: it fetches every object in the file
 before filtering, so it fails on a fresh install where the grant does not exist yet.
 
+The lookup shows that the objects exist, not that the API server enforces them, so the header adds a
+check after the install: a server-side dry run of a namespace create as the account must be refused
+by the policy. On kind it was refused with the policy's message, and nothing was created; on a
+renamed copy installed without the policy binding (then deleted), the same dry run was admitted.
+
 ## Related Issues/PRs
 
 Issue #2507; parent tracker issue #2439; builds on #2666.
