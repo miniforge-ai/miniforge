@@ -87,7 +87,7 @@ The card offered three options. This PR combines the mechanical parts of
      tokens some producer still owes, and re-routed entries. Candidates
      keep the order and cap that `removed-per-file` had.
    - `route-carrier` resolves the namespaces a producer requires once per
-     producer, to worktree sources (`source-paths`, `ns-source-path`,
+     producer, to worktree sources (`source-paths`, `ns-source-paths`,
      `carrier-of-ns`), and applies `carries-route?`. Re-routed entries
      join the gate's findings as `:stale-references-rerouted` warnings.
    - Source is read as data with edamame (`source-forms`), not matched as
@@ -101,8 +101,10 @@ The card offered three options. This PR combines the mechanical parts of
      `#_` forms, a namespace quoted as data and a run-time `(require ...)`
      call route nothing. `route-carrier` reads the producer's requires
      once. `carrier-of-ns` takes a carrier's before-content from wherever
-     its namespace was declared at base, so a carrier moved from `.cljc`
-     to `.clj` does not seem to gain its keywords.
+     its namespace was declared in the base tree (`base-source-paths`),
+     so a carrier moved from `.cljc` to `.clj` does not seem to gain its
+     keywords. A staged or committed move lists only its destination in
+     the change, so the base path comes from the tree, not the worktree.
    - `read-only-keywords` walks the producer's forms once
      (`keyword-uses`). A keyword is read-only when every use heads a list
      that is evaluated, in every reader-conditional branch and in
@@ -153,6 +155,11 @@ The card offered three options. This PR combines the mechanical parts of
 - Follow-up, already on `main`: `import-needles` matches a family as a
   prefix, so `[ai.miniforge.workflow` also matches
   `ai.miniforge.workflow-foo`.
+- Follow-up, already on `main`: `worktree-changed-paths` keeps git's
+  rename detection, so a producer that an earlier attempt moved and
+  edited, at 50% similarity or more, lists only its destination. The
+  destination has no before-content, and an empty retry passes a key
+  renamed in the move.
 
 ## Testing Plan
 
@@ -171,7 +178,8 @@ The card offered three options. This PR combines the mechanical parts of
      prefix-list or prefix-vector require rewritten in full:
      `check-denies-a-rename-whose-producer-gains-no-require`
    - the same rename, while a required carrier in another family moves
-     unchanged from `.cljc` to `.clj`:
+     unchanged from `.cljc` to `.clj`, in the worktree and committed by
+     an earlier attempt, judged on an empty retry against the task base:
      `check-denies-a-rename-beside-a-carrier-moved-to-clj`
    - `check-denies-a-renamed-option-a-caller-passes`, with the caller's
      require flat, with commas around `:as`, as a prefix list and as a
@@ -190,7 +198,7 @@ The card offered three options. This PR combines the mechanical parts of
    - Dropping the prefix-list needle failed the prefix-list option-key
      case; dropping the metadata walk failed the metadata case;
      dropping the `case` rule failed both `case` checks.
-4. Both namespaces pass: 39 tests, 166 assertions. clj-kondo reports no
+4. Both namespaces pass: 39 tests, 168 assertions. clj-kondo reports no
    findings. stratum-lint reports only the pre-existing SL003.
 
 ## Deployment Plan

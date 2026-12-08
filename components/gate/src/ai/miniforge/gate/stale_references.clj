@@ -420,6 +420,13 @@
   [worktree paths]
   (into (set paths) (remove empty?) (str/split (str (git worktree "ls-files" "-z")) #"\u0000")))
 
+(defn- ^{:stratum 1} base-source-paths
+  "Paths in `base`'s tree, including those the change has since moved:
+   a staged or committed move lists only its destination in
+   `worktree-changed-paths`."
+  [worktree base]
+  (into #{} (remove empty?) (str/split (str (git worktree "ls-tree" "-r" "-z" "--name-only" base)) #"\u0000")))
+
 (defn- ^{:stratum 1} ns-source-paths
   [sources ns-name]
   (let [suffixes (ns-source-suffixes ns-name)]
@@ -506,19 +513,19 @@
   "{:path :ns :before :after} for the worktree source that declares
    `ns-name`, or nil. A changed path's after-content is `after-of`'s
    (nil when deleted); an unchanged path's is its base content. The
-   before-content is the namespace's at `base`, wherever it was declared,
-   so a carrier moved from .cljc to .clj does not seem to gain its
-   keywords."
-  [{:keys [worktree base changed after-of sources]} ns-name]
-  (let [paths (ns-source-paths @sources ns-name)
-        befores (map #(before-content worktree base %) paths)
+   before-content is the namespace's in `base`'s tree, wherever it was
+   declared, so a carrier moved from .cljc to .clj does not seem to gain
+   its keywords."
+  [{:keys [worktree base changed after-of sources base-sources]} ns-name]
+  (let [base-paths (ns-source-paths @base-sources ns-name)
+        befores (zipmap base-paths (map #(before-content worktree base %) base-paths))
         declares? #(= ns-name (ns-name-of %))
-        before (first (filter declares? befores))]
-    (some (fn [[path path-before]]
-            (let [after (if (contains? changed path) (get after-of path) path-before)]
+        before (first (filter declares? (map befores base-paths)))]
+    (some (fn [path]
+            (let [after (if (contains? changed path) (get after-of path) (get befores path))]
               (when (declares? after)
                 {:path path :ns ns-name :before before :after after})))
-          (map vector paths befores))))
+          (ns-source-paths @sources ns-name))))
 
 (defn ^{:stratum 2} removed-tokens
   "Tokens present in some before-content and absent (as whole tokens)
@@ -644,7 +651,8 @@
                                       [path a])))
                          paths))
         env {:worktree worktree :base base :paths paths :after-of after-of
-             :changed (set paths) :sources (delay (source-paths worktree paths))}
+             :changed (set paths) :sources (delay (source-paths worktree paths))
+             :base-sources (delay (base-source-paths worktree base))}
         findings (for [[family {:keys [befores] producer-paths :paths}] (producer-families paths before-of)
                        ;; A family nobody names any more (renamed out of
                        ;; the worktree) has NO consumers -- an empty set,

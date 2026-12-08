@@ -476,16 +476,26 @@
         (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))))
 
 (deftest ^{:stratum 2} check-denies-a-rename-beside-a-carrier-moved-to-clj
-  (testing "given the trap-bench rename while a required carrier in another
-            family moves unchanged from .cljc to .clj → still denied"
-    (let [header "(ns ai.m.c.ledger (:require [ai.m.r.report :as report]))\n"
-          report "(ns ai.m.r.report)\n(defn header [n] {:skipped n})"
-          result (check-after (assoc (ledger-trap-files header) "components/r/src/ai/m/r/report.cljc" report)
-                              (assoc (renamed-ledger header)
-                                     "components/r/src/ai/m/r/report.cljc" nil
-                                     "components/r/src/ai/m/r/report.clj" report))]
-      (is (false? (:passed? result)))
-      (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+  (let [header "(ns ai.m.c.ledger (:require [ai.m.r.report :as report]))\n"
+        report "(ns ai.m.r.report)\n(defn header [n] {:skipped n})"
+        [cljc clj] (map #(str "components/r/src/ai/m/r/report." %) ["cljc" "clj"])
+        base-files (assoc (ledger-trap-files header) cljc report)]
+    (testing "given the trap-bench rename while a required carrier in another
+              family moves unchanged from .cljc to .clj → still denied"
+      (let [result (check-after base-files (assoc (renamed-ledger header) cljc nil clj report))]
+        (is (false? (:passed? result)))
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
+    (testing "given an attempt committed that change, which git lists as a
+              move → an empty retry is still denied against the task base"
+      (let [dir (temp-git-repo base-files)
+            base (head-sha dir)
+            _ (.delete (java.io.File. dir cljc))
+            _ (persist-attempt! dir (assoc (renamed-ledger header) clj report))
+            result (stale/check-stale-references
+                    {:code/files []}
+                    {:execution/worktree-path dir :execution/environment-metadata {:base-sha base}})]
+        (is (false? (:passed? result)))
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))))
 
 (deftest ^{:stratum 2} check-passes-schema-keys-moved-to-a-newly-required-file
   (testing "given schema keys moved into a file the producer newly
