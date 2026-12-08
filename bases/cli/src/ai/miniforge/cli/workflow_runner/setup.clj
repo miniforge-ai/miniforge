@@ -130,7 +130,7 @@
           {:workflow/id :comment-fix
            :workflow/version "inline"
            :workflow/name "Comment Fix"
-           :workflow/pipeline [{:phase :implement :gates [:syntax :lint :no-secrets]}
+           :workflow/pipeline [{:phase :implement :gates [:syntax :load :lint :no-secrets]}
                                {:phase :done}]
            :workflow/config {:max-tokens 20000 :max-iterations 5}}
 

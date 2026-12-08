@@ -34,7 +34,7 @@
  [{:phase :explore}
   {:phase :plan}
   {:phase :implement
-   :gates [:syntax :lint :no-secrets]
+   :gates [:syntax :load :lint :no-secrets]
    ;; Self-repair on failure: a gate-denied implement re-enters with the
    ;; denial's structured errors in its prompt instead of dying
    ;; :exhausted. Bounded by max-consecutive-phase-retries (3) before
