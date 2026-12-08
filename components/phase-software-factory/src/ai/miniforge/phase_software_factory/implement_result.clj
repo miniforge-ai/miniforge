@@ -27,6 +27,7 @@
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.response.interface :as response]
    [ai.miniforge.schema.interface :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -234,6 +235,14 @@
     (and no-files?
          (pos? duration)
          (< duration suspicious-short-duration-ms))))
+
+(defn ^{:stratum 1} infra-timeout-in-result?
+  "True when an error agent result carries a network drop or a backend
+   timeout (stream-idle, stagnation, hard-limit)."
+  [result]
+  (and (response/error? result)
+       (or (network-drop-in-result? result)
+           (backend-timeout-in-result? result))))
 
 (defn ^{:stratum 1} unverified-already-implemented?
   "Return true when implement claims :already-implemented while responding to

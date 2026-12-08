@@ -198,28 +198,15 @@
                        ;; work was never curated or promoted.
                        turn-cut? (phase/determine-phase-status
                                    effective-status iterations max-iterations)
+                       ;; Network drop or backend timeout: uncurated and retried, as a cut turn.
+                       (and (or network-dropped? backend-timeout?) (not rate-limited?))
+                       (phase/determine-phase-status
+                         effective-status iterations max-iterations)
                        gate-failed? :failed
                        invalid-already-implemented? :failed
                        (= :already-implemented agent-status) :already-implemented
                        ;; Rate limit: fail immediately, don't burn retry budget
                        rate-limited? :failed
-                       ;; Network drop: retriable from the last persisted
-                       ;; checkpoint. Route through determine-phase-status
-                       ;; so the iteration budget caps the retry count —
-                       ;; after max-iterations consecutive network-drop
-                       ;; failures the verdict below escalates to
-                       ;; :implement/network-dropped (terminal).
-                       network-dropped? (phase/determine-phase-status
-                                          effective-status iterations max-iterations)
-                       ;; Backend timeout (stream-idle / stagnation /
-                       ;; hard-limit): retriable within the iteration
-                       ;; budget — same shape as network-dropped.
-                       ;; Provider may be transiently slow; retry from
-                       ;; the persisted checkpoint. After
-                       ;; max-iterations the verdict below escalates
-                       ;; to `:implement/backend-timeout` terminal.
-                       backend-timeout? (phase/determine-phase-status
-                                          effective-status iterations max-iterations)
                        ;; Curator said no files — terminal, no retry.
                        curator-empty-diff? :failed
                        :else (phase/determine-phase-status
@@ -433,6 +420,8 @@
         ;; partial files and promote them. The implementer's error stands,
         ;; and leave-implement retries the turn within the iteration budget.
         turn-cut? (implement-result/turn-cut-in-result? impl-result)
+        ;; Nor a network drop or backend timeout: its files may be mid-write.
+        infra-timeout? (implement-result/infra-timeout-in-result? impl-result)
         ;; Curator post-processes the implementer's environment writes into a
         ;; structured :code artifact. The environment is the artifact, so we
         ;; invoke the curator regardless of the implementer's self-reported
@@ -441,7 +430,7 @@
         ;; the implementer truly wrote nothing, the curator fast-fails with a
         ;; clear "no files" error instead of silently retrying.
         curator-result
-        (if (or cancelled-turn? turn-cut?)
+        (if (or cancelled-turn? turn-cut? infra-timeout?)
           impl-result
           (try
             (agent/curate-implement-output
@@ -520,9 +509,8 @@
                  ;; gates treat it as RETRIABLE rather than terminal.
                  stalled?
                  (assoc-in impl-result [:error :data :code] :agent-stalled)
-                 ;; Cut turn: not curated (see turn-cut?), so neither the
-                 ;; curator's success nor its no-files verdict replaces it.
-                 turn-cut?
+                 ;; Cut turn or infra timeout: not curated, so the agent's error stands.
+                 (or turn-cut? infra-timeout?)
                  impl-result
                  ;; Curator found files — use its artifact, even if the
                  ;; implementer reported error. Merge implementer metrics through.
