@@ -22,6 +22,7 @@
    a DAG run that failed."
   (:require
    [ai.miniforge.workflow.configurable-result :as results]
+   [ai.miniforge.workflow.dag-finalize :as dag-finalize]
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.messages :as messages]))
 
@@ -69,7 +70,9 @@
 (defn ^{:stratum 1} dag-failure-error
   "The :execution/errors entry for a failed DAG run. An operator cancel is
    recorded as :dashboard-stop with the stop anomaly's message and data, the
-   entry `execution-dag` and the runner write for the same cancel."
+   entry `execution-dag` and the runner write for the same cancel. Any other
+   failure is :dag-execution-failed, with a message naming each failed task
+   the result lists, or the generic DAG-failure message when it lists none."
   [dag-result]
   (if (:cancelled? dag-result)
     (let [stop (:error dag-result)]
@@ -77,7 +80,8 @@
                                (:anomaly/message stop)
                                {:data (:anomaly/data stop)}))
     (results/execution-error :dag-execution-failed
-                             (dag-execution-failed-message))))
+                             (or (dag-finalize/failure-message dag-result)
+                                 (dag-execution-failed-message)))))
 
 (defn- ^{:stratum 1} build-dag-context
   [ctx execution-context callbacks]
