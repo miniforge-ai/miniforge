@@ -16,33 +16,17 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.load.run-test
-  "A gate command runs on the host with its exit status and both streams
-   kept, is stopped past its bound, and in a governed run goes through the
-   executor in the capsule checkout instead."
+  "In a governed run a gate command goes through the executor in the
+   capsule checkout. No process starts here; the host runs are in
+   projects/miniforge's run-integration-test."
   (:require [ai.miniforge.gate.load.run :as sut]
-            [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private both-streams-command
-  "Writes one line to each stream and exits with `both-streams-exit`."
-  ["sh" "-c" "echo to-out; echo to-err >&2; exit 3"])
-
-(def ^{:stratum 0} ^:private both-streams-exit 3)
-
-(def ^{:stratum 0} ^:private outliving-command
-  "Outlives `short-bound-ms` by far."
-  ["sleep" "60"])
-
 (def ^{:stratum 0} ^:private short-bound-ms
-  "Small enough that the stop path, not the command, ends the run."
+  "The bound handed to the executor."
   300)
-
-(def ^{:stratum 0} ^:private stop-budget-ms
-  "Upper bound on a stopped run: the bound plus SIGTERM's grace and output
-   settling, far under the command's 60 s."
-  15000)
 
 (defn- ^{:stratum 0} recording-executor
   "An :execution/execute-fn that records each [command opts] in CALLS and
@@ -53,23 +37,6 @@
     result))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(deftest ^{:stratum 1} host-run-keeps-exit-and-both-streams-test
-  (testing "given a command that writes both streams → its exit and each stream's text"
-    (let [outcome (sut/run-on-host {} both-streams-command short-bound-ms)]
-      (is (= both-streams-exit (:exit outcome)))
-      (is (= "to-out" (str/trim (:out outcome))))
-      (is (= "to-err" (str/trim (:err outcome))))
-      (is (false? (:timed-out? outcome))))))
-
-(deftest ^{:stratum 1} host-run-past-its-bound-is-stopped-test
-  (testing "given a command that outlives the bound → stopped, timed out, no exit status"
-    (let [started (System/currentTimeMillis)
-          outcome (sut/run-on-host {} outliving-command short-bound-ms)
-          elapsed (- (System/currentTimeMillis) started)]
-      (is (:timed-out? outcome))
-      (is (nil? (:exit outcome)))
-      (is (< elapsed stop-budget-ms)))))
 
 (deftest ^{:stratum 1} governed-run-goes-through-the-executor-test
   (testing "given an executor → one quoted command in the capsule checkout, bounded"
