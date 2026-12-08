@@ -53,9 +53,9 @@
    default shared-kernel runtime."
   "MINIFORGE_NATIVE_SETTINGS")
 
-(def ^{:stratum 0} server-query
-  "Reads the context's API server URL from the kubeconfig file; no cluster call."
-  ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}"])
+(def ^{:stratum 0} endpoint-query
+  "Reads only the context's API endpoint and TLS hostname from the kubeconfig."
+  ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}{\"\\n\"}{.clusters[0].cluster.tls-server-name}"])
 
 (defn- ^{:stratum 0} env-value [var-name] (not-empty (str/trim (str (System/getenv var-name)))))
 
@@ -77,14 +77,14 @@
 
 (defn- ^{:stratum 0} overlay [path] (if path (edn/read-string (slurp path)) {}))
 
-(defn- ^{:stratum 0} chosen [settings server] {:cluster/settings settings :cluster/server server})
+(defn- ^{:stratum 0} chosen [settings endpoint] (assoc endpoint :cluster/settings settings))
 
 (defn ^{:stratum 0} pinned-run
-  "Calls `run` with `server`, the API server checked when the cluster was
-   chosen, pinned over whatever the provider resolved, so a kubeconfig
-   retargeted later in the run cannot move a call to another cluster."
-  [run server settings args stdin]
-  (run (assoc settings :kubernetes/server server) args stdin))
+  "Run against the server and TLS hostname checked when the cluster was
+   selected, even when the provider or test later reads a changed kubeconfig."
+  [run {:cluster/keys [server tls-server-name]} settings args stdin]
+  (let [pinned (assoc settings :kubernetes/server server :kubernetes/tls-server-name tls-server-name)]
+    (run pinned args stdin)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -97,30 +97,31 @@
       (assoc :kubernetes/context ctx)
       (assoc :kubernetes/kubeconfig config-file)))
 
-(defn ^{:stratum 1} server-of
-  "The API server URL that `settings`' kubeconfig file names for its
-   context, read from that file alone."
+(defn ^{:stratum 1} endpoint-of
+  "The context's API server address and optional TLS hostname, read from
+   the kubeconfig alone. Nil when that file does not resolve the endpoint."
   [settings]
-  (str/trim (str (:kubectl/out (kubernetes/kubectl-run settings server-query nil)))))
+  (let [{:kubectl/keys [exit out]} (kubernetes/kubectl-run settings endpoint-query nil)
+        [server tls-name] (map str/trim (str/split-lines (str out)))]
+    (when (and (= 0 exit) (not (str/blank? server)))
+      (cond-> {:cluster/server server}
+        (not (str/blank? tls-name)) (assoc :cluster/tls-server-name tls-name)))))
 
 (defn ^{:stratum 1} local-kind
-  "`settings` and the API server their `kind-*` context names in their
-   kubeconfig file, as `read-server` reads it, when that server is on
-   loopback. Nil otherwise; without a context and a file nothing is read."
-  [settings read-server]
+  "Settings and endpoint for a named `kind-*` context on loopback."
+  [settings read-endpoint]
   (let [{:kubernetes/keys [context kubeconfig]} settings
-        server (when (and context kubeconfig (str/starts-with? context "kind-")) (read-server settings))]
-    (when (loopback-server? server)
-      (chosen settings server))))
+        endpoint (when (and context kubeconfig (str/starts-with? context "kind-")) (read-endpoint settings))]
+    (when (loopback-server? (:cluster/server endpoint))
+      (chosen settings endpoint))))
 
 (defn ^{:stratum 1} named-native
-  "`settings` and `server` when the context they name in their kubeconfig
-   file has exactly that API server, as `read-server` reads it. Nil
-   otherwise; without a context, a file and a server nothing is read."
-  [settings server read-server]
-  (let [{:kubernetes/keys [context kubeconfig]} settings]
-    (when (and context kubeconfig server (= server (read-server settings)))
-      (chosen settings server))))
+  "Settings and endpoint for a context with exactly the named API server."
+  [settings server read-endpoint]
+  (let [{:kubernetes/keys [context kubeconfig]} settings
+        endpoint (when (and context kubeconfig server) (read-endpoint settings))]
+    (when (and endpoint (= server (:cluster/server endpoint)))
+      (chosen settings endpoint))))
 
 (defn- ^{:stratum 1} both-named?
   [env]
@@ -131,26 +132,26 @@
 (defn ^{:stratum 2} kind-target
   "The local kind cluster the environment names, as `local-kind` gives it;
    nil when it names none, or names a native cluster too. `env` looks up a
-   variable and `read-server` reads a kubeconfig's server; the process
+   variable and `read-endpoint` reads a kubeconfig's endpoint; the process
    environment and the kubeconfig file when not given."
-  ([] (kind-target env-value server-of))
-  ([env read-server]
+  ([] (kind-target env-value endpoint-of))
+  ([env read-endpoint]
    (when-not (both-named? env)
-     (local-kind (on-context {} (env kind-context-env) (env kind-kubeconfig-env)) read-server))))
+     (local-kind (on-context {} (env kind-context-env) (env kind-kubeconfig-env)) read-endpoint))))
 
 (defn ^{:stratum 2} native-target
   "The native cluster the environment names, as `named-native` gives it,
    with the optional settings file merged under the named context; nil when
-   it names none, or names a kind cluster too. `env` and `read-server` as
+   it names none, or names a kind cluster too. `env` and `read-endpoint` as
    for `kind-target`."
-  ([] (native-target env-value server-of))
-  ([env read-server]
+  ([] (native-target env-value endpoint-of))
+  ([env read-endpoint]
    (when-not (both-named? env)
      (named-native (on-context (overlay (env native-settings-env))
                                (env native-context-env)
                                (env native-kubeconfig-env))
                    (env native-server-env)
-                   read-server))))
+                   read-endpoint))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

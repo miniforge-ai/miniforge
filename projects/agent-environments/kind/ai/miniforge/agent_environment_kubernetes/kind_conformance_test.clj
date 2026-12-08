@@ -131,6 +131,10 @@
   "The API server a native run names, for the target selection tests."
   "https://cluster.example.com:6443")
 
+(def ^{:stratum 0} named-tls-host
+  "The synthetic hostname on an API server certificate for a forwarded context."
+  "api.example.invalid")
+
 (def ^{:stratum 0} named-context "kind-named")
 
 (def ^{:stratum 0} named-kubeconfig
@@ -183,6 +187,14 @@
    :service/limits limits})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} local-endpoint {:cluster/server local-server})
+
+(def ^{:stratum 1} native-endpoint {:cluster/server named-server :cluster/tls-server-name named-tls-host})
+
+(defn- ^{:stratum 1} endpoint-from-result [result]
+  (with-redefs [kubernetes/kubectl-run (constantly result)]
+    (cluster-target/endpoint-of (named-settings named-context named-kubeconfig))))
 
 (def ^{:stratum 1} up-service
   "A service that passes its probe once it has started."
@@ -247,7 +259,7 @@
 
 (def ^{:stratum 1} pinned-kubectl
   "Real kubectl, every call sent to the API server checked when the cluster was chosen."
-  (partial cluster-target/pinned-run kubernetes/kubectl-run (:cluster/server target-cluster)))
+  (partial cluster-target/pinned-run kubernetes/kubectl-run target-cluster))
 
 (defn- ^{:stratum 1} await-observed
   "Poll `observe` until the target is ready or out of attempts."
@@ -267,42 +279,6 @@
     (doseq [[server local?] server-examples]
       (is (= local? (cluster-target/loopback-server? server)) server))))
 
-(deftest ^{:stratum 1} test-a-kind-run-needs-a-kind-context-on-loopback
-  (let [reads-local (constantly local-server)]
-    (testing "given a kind-* context in a named file whose server is on loopback → selected"
-      (is (= local-server (:cluster/server (cluster-target/local-kind (named-settings named-context named-kubeconfig) reads-local)))))
-    (testing "given another context name, no file, or a remote server → none"
-      (is (nil? (cluster-target/local-kind (named-settings (:kubernetes/context elsewhere) named-kubeconfig) reads-local)))
-      (is (nil? (cluster-target/local-kind (named-settings named-context nil) reads-local)))
-      (is (nil? (cluster-target/local-kind (named-settings named-context named-kubeconfig) (constantly named-server)))))))
-
-(deftest ^{:stratum 1} test-a-native-run-goes-only-to-the-named-server
-  (let [settings (named-settings named-context named-kubeconfig)
-        reads-named (constantly named-server)]
-    (testing "given the file names the server the operator named → selected"
-      (is (= {:cluster/settings settings :cluster/server named-server} (cluster-target/named-native settings named-server reads-named))))
-    (testing "given another server, or no server, context or file → none"
-      (is (nil? (cluster-target/named-native settings local-server reads-named)))
-      (is (nil? (cluster-target/named-native settings nil (constantly nil))) "no server named, and the file names none")
-      (is (nil? (cluster-target/named-native (named-settings nil named-kubeconfig) named-server reads-named)))
-      (is (nil? (cluster-target/named-native (named-settings named-context nil) named-server reads-named))))))
-
-(deftest ^{:stratum 1} test-naming-both-clusters-selects-neither
-  (let [kind-env {cluster-target/kind-context-env named-context
-                  cluster-target/kind-kubeconfig-env named-kubeconfig}
-        native-env {cluster-target/native-context-env named-context
-                    cluster-target/native-kubeconfig-env named-kubeconfig
-                    cluster-target/native-server-env named-server}
-        both (merge kind-env native-env)
-        reads-local (constantly local-server)
-        reads-named (constantly named-server)]
-    (testing "given only one cluster named → that one is selected"
-      (is (= local-server (:cluster/server (cluster-target/kind-target kind-env reads-local))))
-      (is (= named-server (:cluster/server (cluster-target/native-target native-env reads-named)))))
-    (testing "given both named → neither, though each would pass its own check"
-      (is (nil? (cluster-target/kind-target both reads-local)))
-      (is (nil? (cluster-target/native-target both reads-named))))))
-
 (deftest ^{:stratum 1} test-a-settings-file-cannot-move-a-run-to-another-cluster
   (let [moved (cluster-target/on-context (assoc elsewhere :kubernetes/image other-image) named-context named-kubeconfig)]
     (is (= named-context (:kubernetes/context moved)))
@@ -317,10 +293,6 @@
     (is (= (get-in (kubernetes/default-settings) [:kubernetes/runtimes :isolation/shared-kernel])
            (:isolation/shared-kernel runtimes)))))
 
-(deftest ^{:stratum 1} test-every-call-goes-to-the-checked-server
-  (let [resolved (assoc (named-settings named-context named-kubeconfig) :kubernetes/server local-server)]
-    (is (= named-server (:kubernetes/server (cluster-target/pinned-run settings-passed named-server resolved [] nil))))))
-
 (deftest ^{:stratum 1} test-a-target-cluster-is-configured
   (is (some? target-cluster)
       (str "set " cluster-target/kind-context-env " and " cluster-target/kind-kubeconfig-env
@@ -329,6 +301,64 @@
            " for a native one; not both")))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-read-the-endpoint-and-its-certificate-hostname-together
+  (testing "a forwarded context keeps the TLS hostname"
+    (let [reported (str named-server "\n" named-tls-host)]
+      (is (= native-endpoint (endpoint-from-result {:kubectl/exit 0 :kubectl/out reported})))))
+  (testing "a direct context can omit the hostname"
+    (let [reported (str local-server "\n")]
+      (is (= local-endpoint (endpoint-from-result {:kubectl/exit 0 :kubectl/out reported})))))
+  (testing "a failed lookup or missing address does not select any endpoint"
+    (is (nil? (endpoint-from-result {:kubectl/exit 1 :kubectl/out named-server})))
+    (is (nil? (endpoint-from-result {:kubectl/exit 0 :kubectl/out (str "\n" named-tls-host)})))))
+
+(deftest ^{:stratum 2} test-a-kind-run-needs-a-kind-context-on-loopback
+  (let [reads-local (constantly local-endpoint)]
+    (testing "given a kind-* context in a named file whose server is on loopback → selected"
+      (is (= local-server (:cluster/server (cluster-target/local-kind (named-settings named-context named-kubeconfig) reads-local)))))
+    (testing "given another context name, no file, or a remote server → none"
+      (is (nil? (cluster-target/local-kind (named-settings (:kubernetes/context elsewhere) named-kubeconfig) reads-local)))
+      (is (nil? (cluster-target/local-kind (named-settings named-context nil) reads-local)))
+      (is (nil? (cluster-target/local-kind (named-settings named-context named-kubeconfig) (constantly native-endpoint)))))))
+
+(deftest ^{:stratum 2} test-a-native-run-goes-only-to-the-named-server
+  (let [settings (named-settings named-context named-kubeconfig)
+        reads-named (constantly native-endpoint)]
+    (testing "given the file names the server the operator named → selected"
+      (is (= (assoc native-endpoint :cluster/settings settings) (cluster-target/named-native settings named-server reads-named))))
+    (testing "given another server, or no server, context or file → none"
+      (is (nil? (cluster-target/named-native settings local-server reads-named)))
+      (is (nil? (cluster-target/named-native settings nil (constantly nil))) "no server named, and the file names none")
+      (is (nil? (cluster-target/named-native (named-settings nil named-kubeconfig) named-server reads-named)))
+      (is (nil? (cluster-target/named-native (named-settings named-context nil) named-server reads-named))))))
+
+(deftest ^{:stratum 2} test-naming-both-clusters-selects-neither
+  (let [kind-env {cluster-target/kind-context-env named-context
+                  cluster-target/kind-kubeconfig-env named-kubeconfig}
+        native-env {cluster-target/native-context-env named-context
+                    cluster-target/native-kubeconfig-env named-kubeconfig
+                    cluster-target/native-server-env named-server}
+        both (merge kind-env native-env)
+        reads-local (constantly local-endpoint)
+        reads-named (constantly native-endpoint)]
+    (testing "given only one cluster named → that one is selected"
+      (is (= local-server (:cluster/server (cluster-target/kind-target kind-env reads-local))))
+      (is (= named-server (:cluster/server (cluster-target/native-target native-env reads-named)))))
+    (testing "given both named → neither, though each would pass its own check"
+      (is (nil? (cluster-target/kind-target both reads-local)))
+      (is (nil? (cluster-target/native-target both reads-named))))))
+
+(deftest ^{:stratum 2} test-every-call-goes-to-the-checked-server
+  (let [settings (named-settings named-context named-kubeconfig)
+        retargeted (assoc settings :kubernetes/server local-server :kubernetes/tls-server-name "other.example.invalid")
+        keys-to-check [:kubernetes/server :kubernetes/tls-server-name]
+        forwarded (cluster-target/pinned-run settings-passed native-endpoint retargeted [] nil)
+        direct (cluster-target/pinned-run settings-passed local-endpoint retargeted [] nil)]
+    (is (= {:kubernetes/server named-server :kubernetes/tls-server-name named-tls-host}
+           (select-keys forwarded keys-to-check)))
+    (is (= {:kubernetes/server local-server :kubernetes/tls-server-name nil}
+           (select-keys direct keys-to-check)))))
 
 (deftest ^{:stratum 2} test-provider-passes-the-contract-suite-on-the-cluster
   (when target-cluster
