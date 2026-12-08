@@ -24,8 +24,8 @@
    keyword with no import of the family."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [ai.miniforge.gate.stale-references :as stale]
-            [ai.miniforge.gate.stale-references-test :as base]))
+            [ai.miniforge.gate.git-fixtures :refer [temp-git-repo]]
+            [ai.miniforge.gate.stale-references :as stale]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -73,7 +73,7 @@
           test-file "components/codex-gap/test/ai/miniforge/codex_gap/interface_test.clj"
           consumer "bb.edn"
           stranger "components/gate/src/ai/miniforge/gate/other.clj"
-          dir (base/temp-git-repo
+          dir (temp-git-repo
                {producer "(ns ai.miniforge.codex-gap.ledger)\n(defn read-ledger [] {:entries [] :skipped 0})"
                 test-file "(ns ai.miniforge.codex-gap.interface-test)\n(is (= {:status :skipped} (pin)))\n(is (= 0 (:skipped (read))))"
                 consumer "{:tasks {report {:requires ([ai.miniforge.codex-gap.interface :as codex-gap])\n :task (:skipped (codex-gap/read-ledger d))}}}"
@@ -102,7 +102,7 @@
           sibling "components/c/src/ai/m/c/classify.clj"
           fixture "components/gate/test/ai/m/gate/scope_test.clj"
           consumer "components/other/src/ai/m/other/report.clj"
-          dir (base/temp-git-repo
+          dir (temp-git-repo
                {producer "(ns ai.m.c.ledger)\n(defn read [] {:skipped 0})"
                 sibling "(ns ai.m.c.classify (:require [ai.m.c.ledger]))\n(def r {:status :skipped})"
                 fixture "(ns ai.m.gate.scope-test)\n(def s \"[ai.m.c.interface :as c] :skipped\")"
@@ -121,7 +121,7 @@
     (let [producer "src/ai/m/c/ledger.clj"
           prose "src/ai/other/gate.clj"
           quoted "src/ai/other/loader.clj"
-          dir (base/temp-git-repo
+          dir (temp-git-repo
                {producer "(ns ai.m.c.ledger)\n(defn read [] {:skipped 0})"
                 prose "(ns ai.other.gate\n  \"Enforces ai.m.c contracts\")\n(def r {:status :skipped})"
                 quoted "(ns ai.other.loader)\n(require 'ai.m.c.ledger)\n(get (read) :skipped)"})
@@ -136,7 +136,7 @@
 (deftest ^{:stratum 0} namespaced-keyword-is-searched-repo-wide
   (let [producer "src/ai/m/c/ledger.clj"
         consumer "src/ai/m/other/reader.clj"
-        dir (base/temp-git-repo
+        dir (temp-git-repo
              {producer "(ns ai.m.c.ledger)\n(defn read [] {:ledger/skipped 0})"
               consumer "(ns ai.m.other.reader)\n(get {} :ledger/skipped)"})
         new-producer "(ns ai.m.c.ledger)\n(defn read [] {:ledger/torn-lines 0})"
@@ -151,7 +151,7 @@
 (deftest ^{:stratum 0} family-without-importers-passes
   (let [producer "src/ai/m/c/ledger.clj"
         stranger "src/ai/m/other/x.clj"
-        dir (base/temp-git-repo
+        dir (temp-git-repo
              {producer "(ns ai.m.c.ledger)\n(defn read [] {:skipped 0})"
               stranger "(ns ai.m.other.x)\n(def r {:status :skipped})"})
         new-producer "(ns ai.m.c.ledger)\n(defn read [] {:torn-lines 0})"
@@ -167,7 +167,7 @@
             is an empty scope, not a repo-wide one"
     (let [producer "src/ai/old/c/ledger.clj"
           stranger "src/ai/other/x.clj"
-          dir (base/temp-git-repo
+          dir (temp-git-repo
                {producer "(ns ai.old.c.ledger)\n(defn read [] {:skipped 0})"
                 stranger "(ns ai.other.x)\n(def r {:status :skipped})"})
           new-producer "(ns ai.new.c.ledger)\n(defn read [] {:torn-lines 0})"
@@ -184,7 +184,7 @@
     (let [ledger "components/c/src/ai/m/c/ledger.clj"
           report "components/c/src/ai/m/c/report.clj"
           consumer "bb.edn"
-          dir (base/temp-git-repo
+          dir (temp-git-repo
                {ledger "(ns ai.m.c.ledger)\n(defn read-ledger [] {:entries [] :skipped 0})"
                 report "(ns ai.m.c.report (:require [ai.m.c.ledger :as l]))\n(defn header [] (t :h {:skipped (:skipped (l/read-ledger))}))"
                 consumer "{:tasks {r {:requires ([ai.m.c.interface :as c]) :task (:skipped (c/read-ledger d))}}}"})

@@ -18,7 +18,8 @@
 (ns ai.miniforge.gate.no-secrets-test
   "The :no-secrets gate scans the files a change writes, names each
    finding by file and line, and never repeats the value."
-  (:require [ai.miniforge.gate.interface :as gate]
+  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-sha temp-git-repo]]
+            [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.schema.interface :as schema]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
@@ -39,23 +40,6 @@
   "A password literal with no recognisable shape."
   "hunter2hunter2")
 
-(defn ^{:stratum 0} temp-git-repo
-  "A git repo with `files` ({path content}) committed at HEAD, in a fresh
-   temp directory. Returns the directory."
-  [files]
-  (let [dir (str (Files/createTempDirectory "no-secrets-test" (make-array FileAttribute 0)))]
-    (shell/sh "git" "-C" dir "init" "-q")
-    (shell/sh "git" "-C" dir "config" "user.email" "test@test")
-    (shell/sh "git" "-C" dir "config" "user.name" "test")
-    (shell/sh "git" "-C" dir "config" "commit.gpgsign" "false")
-    (doseq [[path content] files]
-      (let [f (java.io.File. dir path)]
-        (.mkdirs (.getParentFile f))
-        (spit f content)))
-    (shell/sh "git" "-C" dir "add" "-A")
-    (shell/sh "git" "-C" dir "commit" "-q" "-m" "base")
-    dir))
-
 (defn ^{:stratum 0} check
   "Run the :no-secrets gate on `artifact` with `ctx`."
   ([artifact] (check artifact {}))
@@ -66,21 +50,6 @@
   [dir & args]
   (apply shell/sh "git" "-C" dir args))
 
-(defn ^{:stratum 0} capsule-ctx
-  "A governed-run context: the host path does not exist, and the fake
-   execute-fn runs a command in DIR only when given the capsule's own
-   workdir (/workspace), as a real capsule checkout would."
-  [dir]
-  {:execution/worktree-path "/host/path/not-in-the-capsule"
-   :execution/capsule-workdir "/workspace"
-   :execution/executor ::capsule
-   :execution/environment-id "env-1"
-   :execution/execute-fn (fn [_executor _env-id cmd opts]
-                           (if (= "/workspace" (:workdir opts))
-                             (let [r (shell/sh "sh" "-c" cmd :dir dir)]
-                               {:ok? true :data {:exit-code (:exit r) :stdout (:out r)}})
-                             {:ok? true :data {:exit-code 128 :stdout ""}}))})
-
 (def ^{:stratum 0} pem-body
   "Base64-looking key material; not a key."
   "MIIEpAIBAAKCAQEAvxQ8kZ2mNqR7wTc3d4e5f6g7h8i9j0kLmNoPqRsTuVwX")
@@ -89,11 +58,6 @@
   "A PEM private-key block around BODY."
   [body]
   (str "-----BEGIN RSA PRIVATE KEY-----\n" body "\n-----END RSA PRIVATE KEY-----\n"))
-
-(defn ^{:stratum 0} head-of
-  "HEAD's commit id in DIR."
-  [dir]
-  (str/trim (:out (shell/sh "git" "-C" dir "rev-parse" "HEAD"))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -233,7 +197,7 @@
 (deftest ^{:stratum 1} a-submodule-pointer-update-passes-test
   (testing "a gitlink has no content here: it is skipped, not unreadable"
     (let [dir  (temp-git-repo {"README.md" "x\n"})
-          base (head-of dir)]
+          base (head-sha dir)]
       (sh! dir "update-index" "--add" "--cacheinfo"
            (str "160000," (apply str (repeat 40 "a")) ",standards/miniforge"))
       (sh! dir "commit" "-qm" "pin submodule")
@@ -257,12 +221,12 @@
 (deftest ^{:stratum 1} the-task-base-precedes-the-environment-base-test
   (testing "with no artifact (a persistence-boundary check), the carried task base is used"
     (let [dir       (temp-git-repo {"src/app.py" "import os\n"})
-          task-base (head-of dir)]
+          task-base (head-sha dir)]
       (spit (str dir "/src/app.py") (str "import os\npassword = \"" opaque "\"\n"))
       (sh! dir "commit" "-qam" "restored task work")
       (let [ctx {:execution/worktree-path dir
                  :execution/task-base-refs [task-base]
-                 :execution/environment-metadata {:base-sha (head-of dir)}}]
+                 :execution/environment-metadata {:base-sha (head-sha dir)}}]
         (is (= :secrets-detected (-> (check {} ctx) :errors first :type)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -377,10 +341,10 @@
 (deftest ^{:stratum 2} a-replaced-commit-is-scanned-as-pushed-test
   (testing "refs/replace cannot swap a credential-bearing commit for a clean one: a push sends the original"
     (let [dir  (temp-git-repo {"src/app.py" "import os\n"})
-          base (head-of dir)]
+          base (head-sha dir)]
       (spit (str dir "/src/app.py") (str "import os\napi_key = '" gh-token "'\n"))
       (sh! dir "commit" "-qam" "leaky")
-      (let [leaky (head-of dir)]
+      (let [leaky (head-sha dir)]
         (spit (str dir "/src/app.py") "import os\n")
         (sh! dir "commit" "-qam" "remove")
         (let [clean (str/trim (:out (sh! dir "commit-tree" "-p" base "-m" "clean" (str base "^{tree}"))))]

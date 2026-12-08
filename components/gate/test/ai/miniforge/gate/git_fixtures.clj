@@ -1,0 +1,65 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.git-fixtures
+  "Temporary git repositories, and governed-run contexts over them, for the
+   gate tests that read a checkout."
+  (:require [clojure.java.shell :as shell]
+            [clojure.string :as str])
+  (:import (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} temp-git-repo
+  "A git repo with FILES ({path content}) committed at HEAD, in a fresh
+   temp directory. Returns the directory as a string."
+  [files]
+  (let [dir (str (Files/createTempDirectory "mf-gate-test" (make-array FileAttribute 0)))]
+    (shell/sh "git" "-C" dir "init" "-q")
+    (shell/sh "git" "-C" dir "config" "user.email" "test@test")
+    (shell/sh "git" "-C" dir "config" "user.name" "test")
+    ;; A signing agent that is locked or absent fails the fixture commit,
+    ;; and a gate then reads an empty HEAD and passes vacuously.
+    (shell/sh "git" "-C" dir "config" "commit.gpgsign" "false")
+    (doseq [[path content] files]
+      (let [f (java.io.File. dir path)]
+        (.mkdirs (.getParentFile f))
+        (spit f content)))
+    (shell/sh "git" "-C" dir "add" "-A")
+    (shell/sh "git" "-C" dir "commit" "-q" "-m" "base")
+    dir))
+
+(defn ^{:stratum 0} head-sha
+  "The commit DIR's HEAD names."
+  [dir]
+  (str/trim (:out (shell/sh "git" "-C" dir "rev-parse" "HEAD"))))
+
+(defn ^{:stratum 0} capsule-ctx
+  "A governed-run context: the host path does not exist, and the fake
+   execute-fn runs a command in DIR only when given the capsule's own
+   workdir (/workspace), as a real capsule checkout would."
+  [dir]
+  {:execution/worktree-path   "/host/path/not-in-the-capsule"
+   :execution/capsule-workdir "/workspace"
+   :execution/executor        ::capsule
+   :execution/environment-id  "env-1"
+   :execution/execute-fn      (fn [_executor _env-id cmd opts]
+                                (if (= "/workspace" (:workdir opts))
+                                  (let [r (shell/sh "sh" "-c" cmd :dir dir)]
+                                    {:ok? true :data {:exit-code (:exit r) :stdout (:out r)}})
+                                  {:ok? true :data {:exit-code 128 :stdout ""}}))})
