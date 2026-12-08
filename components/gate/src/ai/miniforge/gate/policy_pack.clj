@@ -52,9 +52,9 @@
    is wired but dormant.
 
    Change scope: the judge sees each changed file whole, but only its
-   findings inside the top-level forms the change edits block. Findings
-   elsewhere in a touched file predate the change; they are recorded as
-   warnings and do not block (`policy-pack.scope`).
+   findings inside the forms the change edits (`gate.edited-forms`) block.
+   Findings elsewhere in a touched file predate the change; they are
+   recorded as warnings and do not block (`policy-pack.scope`).
 
    Fail-safe: a check that throws is converted to a failed gate by
    `gate.interface/check-gate` — never a silent pass."

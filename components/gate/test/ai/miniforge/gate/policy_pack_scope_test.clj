@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.policy-pack-scope-test
-  "The policy gate blocks on judge findings inside the top-level forms a
-   change edits, and records findings elsewhere in the file as warnings."
+  "The policy gate blocks on judge findings inside the forms a change
+   edits, and records findings elsewhere in the file as warnings."
   (:require
    [ai.miniforge.gate.policy-pack :as sut]
    [babashka.fs :as fs]

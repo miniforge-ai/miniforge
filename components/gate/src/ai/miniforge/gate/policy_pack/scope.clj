@@ -16,9 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.policy-pack.scope
-  "Scopes LLM-judge findings to the change: a finding inside the top-level
-   forms the change edits keeps its rule's enforcement; one elsewhere in a
-   touched file predates the change and becomes a non-blocking warning.
+  "Scopes LLM-judge findings to the change: a finding inside the forms the
+   change edits (see `edited-forms`) keeps its rule's enforcement; one
+   elsewhere in a touched file predates the change and becomes a
+   non-blocking warning.
 
    Each finding names its file under `:file` and its line under `:line`, as
    `semantic-analyzer` reports them, and is first moved to the nearby line

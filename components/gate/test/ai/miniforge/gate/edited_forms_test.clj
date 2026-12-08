@@ -16,9 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.edited-forms-test
-  "A change edits whole top-level forms in Clojure files, whole map entries
-   and vector elements in EDN and exact lines elsewhere; forms are found in
-   any source a namespace can hold."
+  "A change edits whole top-level forms or protocol methods in Clojure
+   files, whole map entries and vector elements in EDN and exact lines
+   elsewhere; forms are found in any source a namespace can hold."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.edited-forms :as edited-forms]
             [clojure.string :as str]
@@ -56,6 +56,24 @@
   "[first-line last-line text] of each unit of CONTENT read as EDN data."
   [content]
   (map (juxt :start :end :text) (edited-forms/form-spans content true)))
+
+(def ^{:stratum 0} ^:private record
+  "A record with its head on line 2, protocol P on line 3, method m1 on
+   line 4 and method m2 on lines 5-6."
+  (str "(ns demo.core)\n"
+       "(defrecord R [a b]\n"
+       "  P\n"
+       "  (m1 [this] (:a this))\n"
+       "  (m2 [this]\n"
+       "    (:b this)))\n"))
+
+(def ^{:stratum 0} ^:private extension
+  "One method text under two types: String on lines 2-3, Long on 4-5."
+  (str "(extend-protocol P\n"
+       "  String\n"
+       "  (m [x] x)\n"
+       "  Long\n"
+       "  (m [x] x))\n"))
 
 (def ^{:stratum 0} ^:private two-forms
   "Form a on line 2, form b on lines 3-5."
@@ -245,3 +263,35 @@
 (deftest ^{:stratum 1} a-map-in-clojure-source-is-one-form-test
   (is (= #{1 2 3} (edited-forms/edited-lines path "(def m\n  {:a 1\n   :b 3})\n"
                                              "(def m\n  {:a 1\n   :b 2})\n" #{3}))))
+
+(deftest ^{:stratum 1} form-spans-splits-a-record-into-its-head-and-methods-test
+  (is (= [[1 1 "(ns demo.core)" [nil]]
+          [2 2 "(defrecord R [a b]" [nil]]
+          [3 3 "P" [nil "defrecord" "R"]]
+          [4 4 "(m1 [this] (:a this))" [nil "defrecord" "R" "P"]]
+          [5 6 "(m2 [this]\n    (:b this))" [nil "defrecord" "R" "P"]]]
+         (map (juxt :start :end :text :context) (edited-forms/form-spans record false))))
+  (is (= ["(deftype T [a])"] (map :text (edited-forms/form-spans "(deftype T [a])\n" false)))
+      "a form with nothing after its fields stays one unit"))
+
+(deftest ^{:stratum 1} a-field-added-to-a-record-leaves-its-methods-unedited-test
+  (is (= #{2} (edited-forms/edited-lines path (str/replace record "[a b]" "[a b c]") record #{2}))))
+
+(deftest ^{:stratum 1} an-edited-method-leaves-its-siblings-unedited-test
+  (is (= #{4} (edited-forms/edited-lines path (str/replace record "(:a this)" "(:a this 0)") record #{4})))
+  (is (= #{} (edited-forms/edited-lines path (str/replace record "\n  (m2 [this]\n    (:b this))" "")
+                                        record #{4}))
+      "a removed last method moves the record's closing delimiter onto the method above"))
+
+(deftest ^{:stratum 1} a-method's-context-is-its-record-and-protocol-test
+  (is (= #{2 3 4 5 6} (edited-forms/edited-lines path (str/replace record "R [a b]" "S [a b]") record #{2}))
+      "a renamed record edits every method")
+  (is (= #{5 6 7} (edited-forms/edited-lines path (str/replace record "  (m2" "  Q\n  (m2") record #{5}))
+      "a protocol listed above a method moves it to that protocol"))
+
+(deftest ^{:stratum 1} an-extension's-methods-are-told-apart-by-their-type-test
+  (is (= #{6 7} (edited-forms/edited-lines path (str/replace extension "(m [x] x))" "(m [x] x)\n  Keyword\n  (m [x] x))")
+                                           extension #{5 6 7}))
+      "a third type's copy of the same method text")
+  (is (= #{5} (edited-forms/edited-lines path (str/replace extension "x))" "(str x)))") extension #{5}))
+      "an edited method under the second type"))

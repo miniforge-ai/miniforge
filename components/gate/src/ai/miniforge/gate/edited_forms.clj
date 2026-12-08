@@ -16,20 +16,23 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.edited-forms
-  "The lines of a file a change edits, widened to whole top-level forms in
-   Clojure source and to whole map entries and vector elements in EDN.
+  "The lines of a file a change edits, widened to whole top-level forms or
+   protocol methods in Clojure source and to whole map entries and vector
+   elements in EDN.
 
-   The units are top-level forms, except in EDN, where a map's units are its
-   head (its source before its first entry, from its key or its form's
-   start) and its entries, key to value, and a nested map gives its own head
-   and entries: one edited key of a message catalog leaves the catalog's
-   other keys unedited. A vector's units are likewise its head and its
-   elements, each element whole: one element added to a registry vector
-   leaves the other elements unedited. A unit's context is the source of
-   the heads that enclose it, after its top-level form's position in EDN, so
-   a renamed key, a removed tag or two top-level maps merged into one edit
-   every unit inside (and removing a whole form edits the units of the
-   forms below).
+   The units are top-level forms, except the forms that split. In EDN a
+   map's units are its head (its source before its first entry, from its key
+   or its form's start) and its entries, key to value, and a nested map gives
+   its own head and entries: one edited key of a message catalog leaves the
+   catalog's other keys unedited. A vector's units are likewise its head and
+   its elements, each element whole: one element added to a registry vector
+   leaves the other elements unedited. A defrecord, deftype, extend-type or
+   extend-protocol form's units are its head and each protocol, type and
+   method, with their own context (see `edited-forms.methods`). Any other
+   unit's context is the source of the heads that enclose it, after its
+   top-level form's position in EDN, so a renamed key, a removed tag or two
+   top-level maps merged into one edit every unit inside (and removing a
+   whole form edits the units of the forms below).
    A unit is edited whole when the file at the task base cannot vouch for
    it. A base unit vouches for the units with its context and source text,
    and only when they do not outnumber the base copies of that text. A unit
@@ -53,6 +56,7 @@
    `::alias/kw` does not end the read. Content it cannot read is an
    anomaly: nothing in it can be placed inside or outside an edit."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.gate.edited-forms.methods :as methods]
             [ai.miniforge.gate.messages :as msg]
             [clojure.string :as str]
             [edamame.core :as edamame]
@@ -132,8 +136,11 @@
    element maps have alike heads, so the base could not tell which element
    an entry belongs to. A namespaced or metadata-prefixed map, or a
    metadata-prefixed vector, is read wrapped once more, so it is a map
-   whose keys carry no location, and it stays one unit."
-  ([data? position located] (unit-bounds data? position [] (:loc located) located))
+   whose keys carry no location, and it stays one unit. A top-level
+   method-bearing form gives its `methods/method-units` instead."
+  ([data? position located]
+   (or (methods/method-units position located)
+       (unit-bounds data? position [] (:loc located) located)))
   ([data? position heads from {:keys [loc parts]}]
    (if (and data? (seq parts) (every? (comp map? first) parts))
      (let [first-part (first (sort-by (juxt :row :col) (map first parts)))
@@ -225,9 +232,10 @@
    (both 1-based), its source text, and its context:
    its top-level form's position (in EDN data, nil elsewhere) followed by
    the source texts of the heads enclosing it. A unit is a top-level form,
-   or in EDN data (DATA? true) a map's head or entry or a vector's head or
-   element (see `unit-bounds`). An :invalid-input anomaly when edamame
-   cannot read CONTENT. Every syntax is enabled, aliases stay unresolved but
+   a method-bearing form's head, protocol, type or method, or in EDN data
+   (DATA? true) a map's head or entry or a vector's head or element (see
+   `unit-bounds`). An :invalid-input anomaly when edamame cannot read
+   CONTENT. Every syntax is enabled, aliases stay unresolved but
    distinct, and reader conditionals are kept whole. CONTENT is read once
    with its values and tagged literals kept whole, so an invalid literal (a
    duplicate map key, an `#inst` that is no date) is refused, then again
