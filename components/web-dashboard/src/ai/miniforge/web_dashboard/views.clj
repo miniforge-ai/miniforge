@@ -88,19 +88,12 @@
     "Dashboard" :dashboard
     :task-status))
 
-(defn- ^{:stratum 0} event-item
-  [{:keys [icon text]}]
-  [:div.event-item
-   [:span.event-icon icon]
-   [:span.event-text text]])
-
 (defn- ^{:stratum 0} banner-left
   []
   [:div.banner-left
    [:div.logo-container
     [:img.banner-logo {:src "/img/miniforge_logo.png"
-                       :alt "Miniforge"}]
-    [:div.logo-tagline (messages/t :layout/logo-tagline)]]])
+                       :alt "Miniforge"}]]])
 
 (defn- ^{:stratum 0} share-button
   []
@@ -214,13 +207,6 @@
    [:script {:src htmx-script-path}]
    [:script {:src htmx-ws-script-path}]])
 
-(defn- ^{:stratum 1} event-banner
-  []
-  (let [event-items [{:icon "⚡" :text (messages/t :layout/event-build-passing)}
-                     {:icon "✓" :text (messages/t :layout/event-prs-merged)}]]
-    (into [:div.event-scroll {:id "event-banner"}]
-          (mapv event-item event-items))))
-
 (defn- ^{:stratum 1} theme-picker
   []
   [:div.theme-picker
@@ -257,9 +243,10 @@
 (defn- ^{:stratum 2} banner-right
   []
   [:div.banner-right
+   ;; app.js opens the socket after load; until then it is connecting.
    [:div.ws-status
-    [:span#ws-indicator.status-dot.disconnected]
-    [:span#ws-text.ws-text (messages/t :layout/ws-connected)]]
+    [:span#ws-indicator.status-dot.connecting]
+    [:span#ws-text.ws-text (messages/t :ws/status-connecting)]]
    (share-button)
    (theme-picker)
    (refresh-button)])
@@ -278,7 +265,6 @@
   [:header.top-banner
    [:div.banner-content
     (banner-left)
-    [:div.banner-center (event-banner)]
     (banner-right)]])
 
 ;------------------------------------------------------------------------------ Layer 4

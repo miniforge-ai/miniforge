@@ -189,29 +189,6 @@ body {
   display: block;
 }
 
-.logo-tagline {
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-  line-height: 1.3;
-  font-weight: 400;
-  max-width: 350px;
-  padding-left: var(--space-xs);
-}
-
-.banner-center {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.event-scroll {
-  display: flex;
-  gap: var(--space-lg);
-  overflow-x: auto;
-  padding: var(--space-sm);
-}
-
 .event-item {
   display: flex;
   align-items: center;
@@ -222,10 +199,6 @@ body {
   font-size: 0.85rem;
   white-space: nowrap;
   color: var(--text-secondary);
-}
-
-.event-icon {
-  color: var(--color-status-success);
 }
 
 .banner-right {
@@ -300,14 +273,14 @@ body {
 }
 
 .status-dot.disconnected {
-  background: var(--text-muted);
+  background: var(--color-status-error);
 }
 
 .status-dot.error {
   background: var(--color-status-error);
 }
 
-.status-dot.reconnecting {
+.status-dot.connecting {
   background: var(--color-status-warning);
 }
 
@@ -486,23 +459,6 @@ body {
 .stat-label {
   font-size: 11px;
   color: var(--text-secondary);
-}
-
-.stat-trend {
-  font-size: 14px;
-  margin-top: var(--space-xs);
-}
-
-.stat-trend.up {
-  color: var(--color-status-success);
-}
-
-.stat-trend.down {
-  color: var(--color-status-error);
-}
-
-.stat-trend.neutral {
-  color: var(--text-muted);
 }
 
 /* Tables */
@@ -1354,12 +1310,6 @@ tbody td {
   color: var(--text-secondary);
 }
 
-.empty-icon {
-  font-size: 4rem;
-  margin-bottom: var(--space-md);
-  opacity: 0.5;
-}
-
 .empty-state h3 {
   color: var(--text-primary);
   margin-bottom: var(--space-sm);
@@ -1953,12 +1903,6 @@ tbody td {
 }
 
 /* Responsive */
-@media (max-width: 1400px) {
-  .banner-center {
-    display: none;
-  }
-}
-
 @media (max-width: 1200px) {
   .dashboard-grid {
     grid-template-columns: 1fr;
@@ -1970,10 +1914,6 @@ tbody td {
 
   .banner-logo {
     height: 50px;
-  }
-
-  .logo-tagline {
-    font-size: 0.75rem;
   }
 }
 
@@ -1989,10 +1929,6 @@ tbody td {
 
   .banner-logo {
     height: 40px;
-  }
-
-  .logo-tagline {
-    font-size: 0.7rem;
   }
 
   .dashboard {
@@ -2658,7 +2594,6 @@ tbody td {
   padding: var(--space-xl);
   color: var(--text-muted);
 }
-.cp-empty-state .empty-icon { font-size: 2rem; margin-bottom: var(--space-sm); }
 .cp-empty-state h3 { color: var(--text-secondary); margin-bottom: var(--space-xs); }
 .cp-register-hint code {
   background: var(--bg-tertiary);

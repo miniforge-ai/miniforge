@@ -38,6 +38,25 @@
 (deftest ^{:stratum 0} title->pane-defaults-unknown-to-task-status
   (is (= :task-status (sut/title->pane "Unknown"))))
 
+(deftest ^{:stratum 0} stats-fragment-shows-counts-without-trends
+  (let [result (str (sut/stats-fragment {:workflows {:running 2 :total 5 :completed 3}
+                                         :trains {:active 1}
+                                         :health {:critical 4}}))]
+    (testing "each card shows the measured count"
+      (is (str/includes? result "<div class=\"stat-value\">2</div>"))
+      (is (str/includes? result "<div class=\"stat-value\">5</div>"))
+      (is (str/includes? result "<div class=\"stat-value\">1</div>"))
+      (is (str/includes? result "<div class=\"stat-value\">4</div>")))
+    (testing "no trend arrow: nothing compares the counts with an earlier window"
+      (is (not (str/includes? result "stat-trend")))
+      (is (not (re-find #"[↑↓→]" result))))))
+
+(deftest ^{:stratum 0} risk-panel-title-names-what-it-scores
+  (let [result (str (sut/risk-analysis-fragment {:summary {:high 0 :medium 0 :low 0}
+                                                 :risks []}))]
+    (is (str/includes? result ">PR train risk</h3>"))
+    (is (not (str/includes? result "AI Risk")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} layout-renders-page-shell
@@ -47,7 +66,10 @@
       (is (str/includes? result "data-current-pane=\"dashboard\"")))
     (testing "layout renders the shared shell"
       (is (str/includes? result "Global Filters:"))
-      (is (str/includes? result "event-banner"))
+      ;; The shell shows no sample activity: the ticker of hardcoded
+      ;; events is gone, and live events arrive as toasts and panels.
+      (is (not (str/includes? result "event-banner")))
+      (is (not (str/includes? result "PRs merged")))
       (is (str/includes? result "window.miniforge.filters.shareCurrentView()"))
       ;; Theme picker is now a `<select>` driving `switchTheme(value)`,
       ;; replacing the prior single-button cycleTheme() control.
@@ -65,6 +87,13 @@
     (testing "no Thesium palette id is offered"
       (is (not (re-find #"aurora|warm_|cool_|royal_" result))))))
 
+(deftest ^{:stratum 1} layout-starts-the-connection-status-as-connecting
+  (testing "the page claims no connection until app.js has opened the socket"
+    (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
+      (is (str/includes? result "<span class=\"status-dot connecting\" id=\"ws-indicator\">"))
+      (is (str/includes? result ">Connecting…</span>"))
+      (is (not (str/includes? result ">Connected</span>"))))))
+
 (deftest ^{:stratum 1} layout-marks-active-nav-item
   (let [result (render-str (sut/layout "PR Fleet" [:div "Fleet body"]))]
     (is (str/includes? result "class=\"nav-item active\" href=\"/fleet\""))
@@ -75,3 +104,21 @@
     (is (str/includes? result "/js/app.js"))
     (is (str/includes? result "/js/filters/runtime.js"))
     (is (str/includes? result "/js/filters/init.js"))))
+
+(deftest ^{:stratum 1} layout-banner-carries-no-tagline-or-emoji-labels
+  (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
+    (testing "the logo stands alone, without a slogan"
+      (is (str/includes? result "alt=\"Miniforge\""))
+      (is (not (str/includes? result "logo-tagline"))))
+    (testing "banner controls are labelled in plain sentence-case text"
+      (is (str/includes? result ">Share</button>"))
+      (is (str/includes? result ">Refresh</button>"))
+      (is (str/includes? result ">Save view</button>"))
+      (is (str/includes? result ">Theme</label>"))
+      (is (not (re-find #"[🔗◐↻💾]" result))))))
+
+(deftest ^{:stratum 1} evidence-empty-state-is-text-only
+  (let [result (render-str (sut/layout "Evidence" (sut/evidence-list-fragment {})))]
+    (is (str/includes? result "No Evidence Bundles Yet"))
+    (is (not (str/includes? result "empty-icon")))
+    (is (not (str/includes? result ">§<")))))

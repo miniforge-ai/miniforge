@@ -371,8 +371,9 @@ function fleetDiscoverAndSync() {
     .catch((err) => toastError(err.message));
 }
 
-// Export functions for global use
-window.miniforge = {
+// Export functions for global use. Merge into the object i18n.js created,
+// so window.miniforge.t survives.
+window.miniforge = Object.assign(window.miniforge || {}, {
   switchTheme,
   cycleTheme,
   getCurrentTheme: () => normalizeTheme(document.documentElement.getAttribute('data-theme')),
@@ -431,7 +432,7 @@ window.miniforge = {
       }
     }
   }
-};
+});
 
 // WebSocket connection management
 let ws = null;
@@ -445,6 +446,7 @@ function connectWebSocket() {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${protocol}//${window.location.host}/ws`;
 
+  updateConnectionStatus('connecting');
   try {
     ws = new WebSocket(wsUrl);
 
@@ -466,9 +468,9 @@ function connectWebSocket() {
       scheduleReconnect();
     };
 
+    // A close event always follows an error; onclose sets the status.
     ws.onerror = (error) => {
       console.error('WebSocket error:', error);
-      updateConnectionStatus('error');
     };
 
     ws.onmessage = (event) => {
@@ -481,7 +483,7 @@ function connectWebSocket() {
     };
   } catch (e) {
     console.error('Error creating WebSocket:', e);
-    updateConnectionStatus('error');
+    updateConnectionStatus('disconnected');
     scheduleReconnect();
   }
 }
@@ -492,7 +494,6 @@ function scheduleReconnect() {
   }
 
   reconnectAttempts++;
-  updateConnectionStatus('reconnecting');
   // Exponential backoff capped at MAX_RECONNECT_DELAY, with full jitter
   const expDelay = BASE_RECONNECT_DELAY * Math.pow(2, Math.min(reconnectAttempts, 5));
   const cappedDelay = Math.min(MAX_RECONNECT_DELAY, expDelay);
@@ -501,6 +502,8 @@ function scheduleReconnect() {
   reconnectTimer = setTimeout(connectWebSocket, delay);
 }
 
+// The socket's real state: connecting (an attempt is open), connected, or
+// disconnected (waiting for the next attempt).
 function updateConnectionStatus(status) {
   const statusDot = document.getElementById('ws-indicator');
   if (statusDot) {
@@ -511,10 +514,9 @@ function updateConnectionStatus(status) {
   const statusText = document.getElementById('ws-text');
   if (statusText) {
     const statusKeys = {
+      connecting: 'ws/status-connecting',
       connected: 'ws/status-connected',
-      disconnected: 'ws/status-disconnected',
-      reconnecting: 'ws/status-reconnecting',
-      error: 'ws/status-error'
+      disconnected: 'ws/status-disconnected'
     };
     statusText.textContent = statusKeys[status]
       ? window.miniforge.t(statusKeys[status])
@@ -610,48 +612,6 @@ function normalizeEventType(event) {
 // Stream buffers for accumulating agent chunks per workflow
 var streamBuffers = {};
 
-// Update the live event banner (top-of-page activity ticker)
-function updateEventBanner(eventType, event) {
-  var banner = document.getElementById('event-banner');
-  if (!banner) return;
-
-  var icons = {
-    'workflow/started': '\u{1F680}', 'workflow/phase-started': '\u25B6',
-    'workflow/phase-completed': '\u2713', 'workflow/completed': '\u2705',
-    'workflow/failed': '\u274C', 'agent/started': '\u{1F916}',
-    'agent/completed': '\u{1F916}', 'agent/chunk': '\u{1F4AC}',
-    'gate/passed': '\u{1F513}', 'gate/failed': '\u{1F512}'
-  };
-
-  var icon = icons[eventType] || '\u{1F4E1}';
-  var phase = event['workflow/phase'] || event['phase'] || '';
-  if (typeof phase === 'string' && phase.charAt(0) === ':') {
-    phase = phase.substring(1);
-  }
-  var message = eventType + (phase ? ' \u00B7 ' + phase : '');
-
-  // Build DOM node safely (no innerHTML)
-  var item = document.createElement('div');
-  item.className = 'event-banner-item';
-
-  var iconSpan = document.createElement('span');
-  iconSpan.className = 'event-icon';
-  iconSpan.textContent = icon;
-
-  var textSpan = document.createElement('span');
-  textSpan.className = 'event-text';
-  textSpan.textContent = message;
-
-  item.appendChild(iconSpan);
-  item.appendChild(textSpan);
-
-  // Keep last 5 items
-  while (banner.children.length >= 5) {
-    banner.removeChild(banner.firstChild);
-  }
-  banner.appendChild(item);
-}
-
 // Update streaming preview panel with latest agent chunk
 function updateStreamingPreview(workflowId, chunk) {
   if (!workflowId || !chunk) return;
@@ -686,11 +646,6 @@ function handleWorkflowEvent(event) {
 
   var eventType = normalizeEventType(event);
   var workflowId = normalizeWorkflowId(event);
-
-  // Update the live event banner for all event types
-  if (eventType) {
-    updateEventBanner(eventType, event);
-  }
 
   switch (eventType) {
     case 'workflow/started': {
