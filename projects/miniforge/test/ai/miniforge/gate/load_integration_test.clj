@@ -24,6 +24,7 @@
   (:require [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.gate.load.program :as program]
             [ai.miniforge.gate.load.run :as run]
+            [ai.miniforge.gate.messages :as messages]
             [babashka.fs :as fs]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
@@ -54,6 +55,12 @@
   "(ns demo.slow)\n(Thread/sleep 60000)\n")
 
 (def ^{:stratum 0} ^:private slow-path "src/demo/slow.clj")
+
+(def ^{:stratum 0} ^:private hook-source
+  "A loadable namespace whose shutdown hook blocks far past `inner-bound-ms`."
+  "(ns demo.hook)\n(.addShutdownHook (Runtime/getRuntime) (Thread. #(Thread/sleep 60000)))\n")
+
+(def ^{:stratum 0} ^:private hook-path "src/demo/hook.clj")
 
 (def ^{:stratum 0} ^:private inner-bound-ms
   "The load JVM's own bound: short, so the JVM stops itself."
@@ -114,20 +121,38 @@
    "src/demo/dep.clj" dep-source
    caller-path        caller-source})
 
-(deftest ^{:stratum 1} a-load-past-its-bound-stops-its-own-jvm-test
-  (testing "given a namespace whose load outlives the JVM's bound → the JVM stops itself and reports a timeout"
-    (let [dir (temp-project! {"deps.edn" clojure-version-deps slow-path slow-source})]
-      (try
-        (let [command (program/load-command [:dev :test] [slow-path] inner-bound-ms)
-              outcome (run/run-on-host {:execution/worktree-path dir} command outer-bound-ms)
-              result  (program/outcome->result outcome [:dev :test] inner-bound-ms)]
-          (is (false? (:timed-out? outcome)))
-          (is (= program/self-stop-exit-code (:exit outcome)))
-          (is (false? (:passed? result)))
-          (is (= :load-failed (-> result :errors first :type))))
-        (finally (fs/delete-tree dir))))))
+(defn- ^{:stratum 1} bounded-run!
+  "Run the load command on SOURCE written at PATH of a temp project,
+   bounded by `inner-bound-ms` in the JVM and `outer-bound-ms` around it.
+   Returns the run's outcome, with its gate result under :result."
+  [path source]
+  (let [dir (temp-project! {"deps.edn" clojure-version-deps path source})]
+    (try
+      (let [command (program/load-command [:dev :test] [path] inner-bound-ms)
+            outcome (run/run-on-host {:execution/worktree-path dir} command outer-bound-ms)]
+        (assoc outcome :result (program/outcome->result outcome [:dev :test] inner-bound-ms)))
+      (finally (fs/delete-tree dir)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-load-past-its-bound-stops-its-own-jvm-test
+  (testing "given a namespace whose load outlives the JVM's bound → the JVM stops itself and reports a timeout"
+    (let [outcome (bounded-run! slow-path slow-source)]
+      (is (false? (:timed-out? outcome)))
+      (is (= program/self-stop-exit-code (:exit outcome)))
+      (is (= (messages/t :load/timed-out {:timeout-ms inner-bound-ms})
+             (-> outcome :result :errors first :message))))))
+
+(deftest ^{:stratum 2} a-shutdown-hook-does-not-hold-the-jvm-test
+  (testing "given a loadable namespace whose shutdown hook blocks → the JVM exits 0 without running the hook"
+    (let [outcome (bounded-run! hook-path hook-source)]
+      (is (= 0 (:exit outcome)))
+      (is (true? (-> outcome :result :passed?)))))
+  (testing "given that hook and then a failing form → the JVM stops itself at its bound and the gate fails with the error"
+    (let [outcome (bounded-run! hook-path (str hook-source "(throw (ex-info \"hook then fail\" {}))\n"))]
+      (is (false? (:timed-out? outcome)))
+      (is (= program/self-stop-exit-code (:exit outcome)))
+      (is (str/includes? (-> outcome :result :errors first :message) "hook then fail")))))
 
 (deftest ^{:stratum 2} a-namespace-that-does-not-load-fails-test
   (testing "given a written namespace calling a var its dependency lacks → the gate fails with the JVM's error"

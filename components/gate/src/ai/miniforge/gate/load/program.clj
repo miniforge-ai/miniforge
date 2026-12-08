@@ -42,40 +42,10 @@
   "The load JVM's status when it stops itself at its bound, as timeout(1)'s."
   124)
 
-(def ^{:stratum 0} load-program
-  "Evaluated with `targets` bound to written file paths, `bound-ms` to the
-   gate's time bound and `self-stop-exit` to `self-stop-exit-code`:
-   loads each one under a classpath directory whose first form is an ns
-   form, with load-file, so the written file is compiled and not whichever
-   file the classpath resolves its namespace name to. Then it prints the
-   report the gate reads on a line of its own. :gate.load/not-on-classpath lists the paths off it, and the JVM
-   exits 0 even when a loaded namespace left a thread running. Past
-   `bound-ms` it reports :gate.load/timed-out and exits instead: in a
-   capsule the executor's bound stops only the runtime CLI, not this JVM.
-   A file that does not read or require exits 1 through clojure.main,
-   which prints the error to stderr."
-  '(let [roots  (map (fn [entry]
-                       (str (.getCanonicalPath (java.io.File. entry)) java.io.File/separator))
-                     (.split (System/getProperty "java.class.path") java.io.File/pathSeparator))
-         on-cp? (fn [path]
-                  (let [file (.getCanonicalPath (java.io.File. path))]
-                    (some (fn [root] (.startsWith file root)) roots)))
-         ns-file? (fn [path]
-                    (with-open [r (java.io.PushbackReader. (clojure.java.io/reader path))]
-                      (let [form (read {:eof nil :read-cond :allow} r)]
-                        (and (seq? form) (= 'ns (first form))))))]
-     (let [loading (future (doseq [path (filter ns-file? (filter on-cp? targets))]
-                             (load-file path))
-                           true)
-           loaded? (try (deref loading bound-ms false)
-                        (catch java.util.concurrent.ExecutionException e
-                          (throw (.getCause e))))]
-       (newline)
-       (prn (if loaded?
-              {:gate.load/not-on-classpath (vec (remove on-cp? targets))}
-              {:gate.load/timed-out true}))
-       (flush)
-       (System/exit (if loaded? 0 self-stop-exit)))))
+(def ^{:stratum 0} halt-grace-ms
+  "How long past its bound the load JVM's watchdog waits before it halts
+   the JVM, so that the timed-out report is printed first."
+  5000)
 
 (defn ^{:stratum 0} readable-str
   "X printed readably and in full, whatever printer bindings the caller
@@ -122,6 +92,48 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} load-program
+  "Evaluated with `targets` bound to written file paths, `bound-ms` to the
+   gate's time bound, `halt-grace-ms` and `self-stop-exit` to
+   `self-stop-exit-code`: loads each one under a classpath directory whose
+   first form is an ns form, with load-file, so the written file is
+   compiled and not whichever file the classpath resolves its namespace
+   name to. Then it prints the report the gate reads on a line of its own.
+   :gate.load/not-on-classpath lists the paths off it, and the JVM halts
+   with status 0. Halting runs no shutdown hook and waits for no thread a
+   loaded namespace started. Past `bound-ms` it reports
+   :gate.load/timed-out and halts instead: in a capsule the executor's
+   bound stops only the runtime CLI, not this JVM. A file that does not
+   read or require exits 1 through clojure.main, which prints the error to
+   stderr and runs shutdown hooks. A watchdog thread halts the JVM
+   `halt-grace-ms` past `bound-ms`, so no hook outlives the bound."
+  '(let [roots  (map (fn [entry]
+                       (str (.getCanonicalPath (java.io.File. entry)) java.io.File/separator))
+                     (.split (System/getProperty "java.class.path") java.io.File/pathSeparator))
+         on-cp? (fn [path]
+                  (let [file (.getCanonicalPath (java.io.File. path))]
+                    (some (fn [root] (.startsWith file root)) roots)))
+         ns-file? (fn [path]
+                    (with-open [r (java.io.PushbackReader. (clojure.java.io/reader path))]
+                      (let [form (read {:eof nil :read-cond :allow} r)]
+                        (and (seq? form) (= 'ns (first form))))))
+         halt   (fn [status] (.halt (Runtime/getRuntime) status))]
+     (doto (Thread. (fn [] (Thread/sleep (+ bound-ms halt-grace-ms)) (halt self-stop-exit)))
+       (.setDaemon true)
+       (.start))
+     (let [loading (future (doseq [path (filter ns-file? (filter on-cp? targets))]
+                             (load-file path))
+                           true)
+           loaded? (try (deref loading bound-ms false)
+                        (catch java.util.concurrent.ExecutionException e
+                          (throw (.getCause e))))]
+       (newline)
+       (prn (if loaded?
+              {:gate.load/not-on-classpath (vec (remove on-cp? targets))}
+              {:gate.load/timed-out true}))
+       (flush)
+       (halt (if loaded? 0 self-stop-exit)))))
+
 (defn ^{:stratum 1} load-target
   "The path of a written file the gate loads: a .clj/.cljc file the change
    keeps. nil for any other written file."
@@ -129,7 +141,16 @@
   (when (and (not= :delete action) (clojure-source? path))
     path))
 
-(defn ^{:stratum 1} load-command
+(defn ^{:stratum 1} loaded-result
+  "A pass for a completed load REPORT, warning of each path it lists off
+   the classpath of ALIASES."
+  [report aliases]
+  {:passed?  true
+   :warnings (mapv (partial off-classpath-warning aliases) (:gate.load/not-on-classpath report))})
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} load-command
   "argv for a POSIX sh script that prints `no-deps-report` and exits
    `no-deps-exit-code` without deps.edn, else evaluates `load-program`
    over TARGETS, bounded by BOUND-MS, in java on the
@@ -148,18 +169,9 @@
                         "[ \"$status\" -eq 0 ] || exit \"$status\"\n"
                         "exec java -cp \"$cp\" clojure.main -e \"$1\"")
         bindings   ['targets (list 'quote targets) 'bound-ms bound-ms
-                    'self-stop-exit self-stop-exit-code]
+                    'halt-grace-ms halt-grace-ms 'self-stop-exit self-stop-exit-code]
         program    (readable-str (list 'let bindings load-program))]
     ["sh" "-c" script "sh" program]))
-
-(defn ^{:stratum 1} loaded-result
-  "A pass for a completed load REPORT, warning of each path it lists off
-   the classpath of ALIASES."
-  [report aliases]
-  {:passed?  true
-   :warnings (mapv (partial off-classpath-warning aliases) (:gate.load/not-on-classpath report))})
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} outcome->result
   "The gate result for a run OUTCOME of `load-command`. The JVM's stderr is

@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 625 reportable lines, over the 600-line budget; the override and its
+is 657 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -102,7 +102,10 @@ rationale are in the PR description.
   not hide the report. The report lists the files that are not on the
   classpath, or says the load timed out. The JVM stops itself because, in
   a capsule, the executor's bound stops only the runtime CLI, not the
-  command inside the container. The module also maps each outcome to a
+  command inside the container. It halts rather than exits, so a shutdown
+  hook that a loaded namespace registered does not run. A watchdog thread
+  halts the JVM 5 s past its bound, because clojure.main's exit after a
+  failed load still runs the hooks. The module also maps each outcome to a
   gate result.
 - `gate/load/execution.clj` and `config/gate/load.edn`: `check-load`. Its
   settings live in EDN with a Malli schema: a 10-minute bound and the
@@ -166,7 +169,13 @@ rationale are in the PR description.
   - a written file whose first form is `(ns)` fails with the `ns` spec
     error. Mutation check: when `ns-file?` skips an `ns` form without a
     name, this test fails;
-  - a namespace whose load outlives the JVM's bound stops its own JVM;
+  - a namespace whose load outlives the JVM's bound stops its own JVM,
+    with the timed-out message;
+  - a loadable namespace whose shutdown hook blocks exits 0 and passes. A
+    namespace that registers that hook and then fails stops its JVM at
+    the bound, and the gate fails with its error. Mutation checks: with
+    `System/exit` in place of the halt, the first case fails; without the
+    watchdog, the second runs to the outer bound and fails;
   - no `.cpcache` is left;
   - a checkout without `deps.edn` is skipped.
 
