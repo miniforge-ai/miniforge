@@ -71,6 +71,11 @@
   (is (= :anomalies.agent-environment-kubernetes/invalid-settings
          (reason (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/class] nil)))))
 
+(deftest ^{:stratum 1} test-the-new-timing-settings-are-required
+  (testing "given settings without the ready timeout or either probe timing → invalid"
+    (doseq [k [:kubernetes/ready-timeout-seconds :kubernetes/probe-period-seconds :kubernetes/probe-timeout-seconds]]
+      (is (= :anomalies.agent-environment-kubernetes/invalid-settings (reason (dissoc (fx/settings) k))) (str k)))))
+
 (deftest ^{:stratum 1} test-declared-services-are-pinned-probed-and-distinct
   (let [with-services #(kubernetes/settings-failure (assoc (fx/settings) :kubernetes/services %))
         db (first fx/services)]
@@ -80,6 +85,9 @@
       (is (some? (with-services [(assoc db :service/name "workload")])))
       (is (some? (with-services [db db])))
       (is (some? (with-services [(assoc db :service/name (apply str (repeat 60 "a")))]))))
+    (testing "given an environment variable name Kubernetes refuses → invalid before any cluster call"
+      (doseq [bad ["1STARTS_WITH_DIGIT" "HAS SPACE" "HAS=EQUALS"]]
+        (is (some? (with-services [(assoc db :service/env {bad "x"})])) bad)))
     (testing "given an unpinned image, no probe, or a probe naming both a command and a port → invalid"
       (is (some? (with-services [(assoc db :service/image unpinned-image)])))
       (is (some? (with-services [(dissoc db :service/ready)])))

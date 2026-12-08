@@ -30,8 +30,9 @@ never became healthy could not fail the acquire.
 
 1. Settings:
    1. `:kubernetes/services`, optional: each service has a name, a digest-pinned image, an optional
-      command and environment variables, limits, and a required readiness probe (`:probe/exec`, a
-      command, or `:probe/tcp-port`). A name must differ from the workload container's, fit its
+      command and environment variables (names Kubernetes accepts on every version), limits, and a
+      required readiness probe (`:probe/exec`, a command, or `:probe/tcp-port`). A name must differ from the workload
+      container's, fit its
       `/tmp` volume's name, and be unique.
    2. `:kubernetes/ready-timeout-seconds`, default 180: how long an acquire waits.
    3. `:kubernetes/probe-period-seconds` (default 2) and `:kubernetes/probe-timeout-seconds`
@@ -53,7 +54,10 @@ never became healthy could not fail the acquire.
    the same on the delete timeout. The kubectl boundary refuses a call whose operation deadline
    has passed (`operation-deadline-passed`) without starting kubectl. `observe` requires every
    declared service ready.
-6. `profile-hash` covers the declared services, in name order, and the probe timing, when services
+6. A call that never started (deadline passed, or kubectl could not start) counts as failed, not
+   uncertain, for a create, the release delete and cancel: nothing reached the API server. The
+   boundary now tags a start failure `kubectl-unavailable`, as the tests already assumed.
+7. `profile-hash` covers the declared services, in name order, and the probe timing, when services
    are declared.
 
 ## Design Notes
@@ -90,6 +94,9 @@ extended timeout, so the acquire as a whole could outlast the claim TTL; it now 
 and so does a release. And `ready?` did not require the workload container, so a pod holding only
 the services could pass as ready; it now does.
 
+Copilot's third review flagged that a create refused at the deadline would leave the reservation
+`cleanup-uncertain` although nothing was sent; such calls now count as failed.
+
 Limits of this change:
 
 1. A service whose container exits is found only at the bound: the pod's restart policy is `Never`,
@@ -112,13 +119,15 @@ Limits of this change:
       the pod Ready.
 2. `manifests_test`: service containers in order, both probe kinds, command and sorted environment
    variables, the workload's security context, a `/tmp` per service.
-3. `settings_test`: names (the workload's, duplicates, too long), an unpinned image, a missing probe,
-   and a probe naming both a command and a port are invalid.
+3. `settings_test`: names (the workload's, duplicates, too long), environment variable names
+   Kubernetes refuses, an unpinned image, a missing probe,
+   and a probe naming both a command and a port are invalid; so are settings missing the ready
+   timeout or either probe timing.
 4. `handle_test`: the hash is unchanged with no services or an empty list, ignores service order, and
    changes with a service added or its image, probe or variable changed, and with the probe timing
    only when services are declared.
 5. `cluster_test`: container readiness by name, and none for an unread pod.
-6. Component suite: 54 tests, 281 assertions; the kubectl boundary test: 10 tests, 23 assertions.
+6. Component suite: 57 tests, 293 assertions; the kubectl boundary test: 10 tests, 25 assertions.
    Mutations, each caught by the tests named:
    1. `observe` ignoring services: `test-observe-requires-every-declared-service`;
    2. a service step always applied, or the workload step ignoring placement, or no readiness
@@ -135,7 +144,9 @@ Limits of this change:
       `test-the-profile-hash-covers-what-shapes-the-pod`;
    9. no operation deadline: `test-an-acquire-and-a-release-each-end-within-one-deadline`; the
       boundary ignoring it: `test-a-call-gets-only-what-is-left-of-its-operations-deadline`;
-      `ready?` ignoring the workload: `test-observe-requires-every-declared-service`.
+      `ready?` ignoring the workload: `test-observe-requires-every-declared-service`;
+   10. a never-started create, delete or cancel counted uncertain: `test-a-create-that-never-started-failed`,
+       `test-a-delete-that-never-started-is-failed`, `test-cancel-is-applied-only-when-nothing-is-left-running`.
 7. `bb test:kind` on a local kind cluster (Kubernetes v1.37.0, kubectl v1.35.0, podman provider):
    9 tests, 71 assertions, no namespaces left. The new test acquires with a service whose probe
    passes once it starts, and sees every step applied, the environment ready, the service's `/tmp`
@@ -148,8 +159,10 @@ Limits of this change:
 ## Deployment Plan
 
 Nothing deploys. The component is opt-in. An acquire now takes as long as the pod takes to become
-ready, up to the ready timeout. Settings written in full rather than over `default-settings` need
-`:kubernetes/ready-timeout-seconds`.
+ready, up to the ready timeout. Settings built over `default-settings` get the three new keys from
+the shipped defaults. Settings written in full must add `:kubernetes/ready-timeout-seconds`,
+`:kubernetes/probe-period-seconds` and `:kubernetes/probe-timeout-seconds`; without any one of them
+`create-provider` returns `invalid-settings` (`test-the-new-timing-settings-are-required`).
 
 ## Related Issues/PRs
 
@@ -163,5 +176,8 @@ Issue #2507; parent tracker issue #2439; builds on #2631.
 - [x] Unit tests, mutations and a kind test
 - [x] Copilot round 1: pod Ready condition at acquire; probe timing in the hash
 - [x] Copilot round 2: one deadline per acquire and release; `ready?` requires the workload
+- [x] Copilot round 3: a call that never started counts as failed
+- [x] Copilot round 4: environment variable names checked in settings; the near-deadline test
+      shows the cut
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged

@@ -20,6 +20,7 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -59,6 +60,11 @@
    :environment/task-id #uuid "00000000-0000-0000-0000-00000000000c"
    :environment/isolation :isolation/dedicated-kernel
    :environment/limits {:limits/cpu-millicores 500 :limits/memory-mib 512 :limits/ephemeral-storage-mib 1024}})
+
+(def ^{:stratum 0} unsent
+  "What the boundary returns for a call it refused before starting kubectl,
+   its operation's deadline having passed: nothing reached the API server."
+  (anomaly/sub-anomaly :timeout :anomalies.agent-environment-kubernetes/operation-deadline-passed "deadline passed" {}))
 
 (defn ^{:stratum 0} result [exit out] {:kubectl/exit exit :kubectl/out out :kubectl/err ""})
 
