@@ -74,7 +74,10 @@
     runs should not re-fetch the same docs N times).
   - Planner + every other role that currently has WebSearch/WebFetch
     (implementer, reviewer) picks up the cached MCP tools in its
-    allowlist and gets WebSearch/WebFetch disallowed the same way.
+    allowlist and gets WebSearch/WebFetch disallowed the same way. The
+    allowlist is agent config/agent/tool-policy.edn: tool-supervisor
+    evaluate-tool-use denies any tool absent from its :common and role
+    sets, so both cached tools go there as well as in the MCP config.
   - Disallow WebSearch/WebFetch for the planner in the same change —
     disabling the native web tools without the cached replacement
     regresses capability.
@@ -133,6 +136,7 @@
  {:type :feature
   :scope ["components/agent/src"
           "components/agent/resources/prompts/planner.edn"
+          "components/agent/resources/config/agent/tool-policy.edn"
           "components/llm/src"
           "components/agent/test"
           "components/event-stream/src"

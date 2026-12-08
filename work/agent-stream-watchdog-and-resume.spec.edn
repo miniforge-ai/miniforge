@@ -28,31 +28,42 @@
 ;;     and passes it as :resume on the next turn.
 ;;   - No run path puts the :self-healing config block on the phase context
 ;;     today, so the watchdog runs on default-gap-threshold-ms.
+;;   - A silent stream usually ends at the llm client's 420 s idle timeout,
+;;     before the watchdog fires: the turn fails as a :stream-idle backend
+;;     timeout. The error response carries the session id the stream
+;;     reported, the implementer checkpoints it, and the implement phase
+;;     retries on the same backend with :resume, within its iteration
+;;     budget (implement-result/backend-timeout-in-result?). It never fails
+;;     over.
 
-{:spec/title "Resume a watchdog-killed agent session, and fail over after a second hang"
+{:spec/title "Resume a stalled agent session, and fail over after a second stall"
 
  :spec/description
- "Make a stall kill recoverable without paying for the killed turn twice:
-  resume the killed session on the first hang, and fail over to another
-  backend on the second.
+ "Make a stalled turn recoverable without paying for it twice: resume the
+  stalled session on the first stall, and fail over to another backend on
+  the second. A stall is either a watchdog kill or a :stream-idle backend
+  timeout; the idle timeout fires first by default, so it is the common
+  case. An idle-timed-out turn already resumes (see the header); a
+  watchdog-killed turn does not, and neither kind fails over.
 
   GROUP 1: Session id captured before the first tool call
-  The session checkpoint is written only after llm/chat-stream returns.
-  A watchdog kill unwinds the call with an InterruptedException, so the
-  killed turn's session id is never recorded, and
+  The session checkpoint is written only after llm/chat-stream returns
+  with a :session-id. A watchdog kill unwinds the call with an
+  InterruptedException, so the killed turn's session id is never
+  recorded, and
   stream-watchdog/capture-session-id! and :agent/session-captured have
   no production caller. Capture the session id from the stream's first
   event that carries one, persist it to the session checkpoint at once,
   and publish :agent/session-captured with the phase and backend.
 
-  GROUP 2: Resume-on-kill and failover in the stall path
-  After a watchdog kill, the implement phase consults
-  evaluate-stall-recovery with the phase's hang count and backend
-  health. First hang on a healthy backend: the retried turn resumes the
-  killed session. Second hang on the same phase: mark the backend
-  unhealthy and retry on the next backend in
-  :allowed-failover-backends. No candidate: fail the phase with the
-  :abort reason.
+  GROUP 2: Resume and failover in the stall path
+  After a stall (a watchdog kill or a :stream-idle backend timeout), the
+  implement phase consults evaluate-stall-recovery with the phase's stall
+  count and backend health, instead of retrying in place. First stall on
+  a healthy backend: the retried turn resumes the stalled session.
+  Second stall in the same phase: mark the backend unhealthy and retry on
+  the next backend in :allowed-failover-backends. No candidate: fail the
+  phase with the :abort reason.
 
   Reading the :self-healing config block for this also picks up
   default-user-config.edn's :agent/stream-gap-threshold-ms 90000, below
@@ -63,6 +74,7 @@
                :scope ["components/agent/src/ai/miniforge/agent/implementer/"
                        "components/agent/src/ai/miniforge/agent/stream_watchdog.clj"
                        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj"
+                       "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement_result.clj"
                        "components/self-healing/src/ai/miniforge/self_healing/stream_recovery.clj"
                        "components/llm/src"
                        "components/event-stream/src"
@@ -79,14 +91,14 @@
  [":agent/session-captured is published for an implement turn before its first tool call, carrying the backend session id"
   "A watchdog-killed implement turn's session id is in the session checkpoint after the kill"
   "After a first watchdog kill on a healthy backend, the retried turn launches with :resume set to the killed turn's session id"
-  "A second watchdog kill in the same phase retries on the next backend in :allowed-failover-backends and publishes the failover"
+  "A second stall in the same phase retries on the next backend in :allowed-failover-backends and publishes the failover, for both stall kinds"
   "With no failover candidate left, the phase fails with the :abort reason instead of retrying"]
 
  :spec/priority
  {:tier :blocker
   :axes #{:dogfood-enabler :token-conservation}
   :theme :dogfood-resilience
-  :rationale "Stalls are detected and killed today, but the retried turn restarts without the killed session and a persistently stalling backend is retried in place; resume and failover recover that spend."
+  :rationale "Stalls are detected today, but a watchdog-killed turn restarts without its session and a persistently stalling backend is retried in place; resume and failover recover that spend."
   :blocks []
   :blocked-by ["event-log-tool-visibility.spec.edn"]}
 

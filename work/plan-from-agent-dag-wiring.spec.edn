@@ -38,6 +38,9 @@
   plan-from-agent's validation (validate-dag-readiness) fails a :success
   plan whose :task/dependencies form a cycle of any length, with an
   :anomalies.dag/* error whose :data names the task ids on the cycle.
+  traverse-levels is not on the workflow interface; export the shared
+  detector there (phase-software-factory already depends on it) rather
+  than requiring workflow.dag-plan directly.
 
   GROUP 2: End-to-end activation test
   A test runs plan-from-agent with a stubbed planner that returns a
@@ -52,6 +55,7 @@
   :scope ["components/phase-software-factory/src/ai/miniforge/phase_software_factory/plan.clj"
           "components/phase-software-factory/test/ai/miniforge/phase_software_factory/"
           "components/workflow/src/ai/miniforge/workflow/dag_plan.clj"
+          "components/workflow/src/ai/miniforge/workflow/interface.clj"
           "components/workflow/src/ai/miniforge/workflow/execution_dag.clj"
           "components/workflow/test/ai/miniforge/workflow/"]}
 

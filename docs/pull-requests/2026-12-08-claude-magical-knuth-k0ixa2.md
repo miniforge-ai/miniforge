@@ -34,7 +34,7 @@ work invisible behind the landed parts.
 |---|---|---|
 | `release-opens-real-pr` | Done | Nothing. Moved to `work/done/`. |
 | `plan-from-agent-dag-wiring` | Partly | Plan-time rejection of multi-task cycles; an end-to-end activation test |
-| `agent-stream-watchdog-and-resume` | Partly | Session id captured before the first tool call; resume-on-kill and failover |
+| `agent-stream-watchdog-and-resume` | Partly | Session id captured before the first tool call; resume after a watchdog kill; failover after a second stall of either kind (watchdog kill or `:stream-idle` timeout) |
 | `planner-convergence-and-artifact-submission` | Partly | Cached `web_fetch`/`web_search`; all four diagnostics on the planner result; stop reason in `events show`; plan.edn tests |
 | `policy-gate-compiler` | Partly | `:lint`/`:format` capabilities bound to clj-kondo/cljfmt; capability rules in the pack |
 | `tui-phase-loader-classpath` | Partly | Optional phase namespaces reported as skipped; load-failure tests |
@@ -80,7 +80,11 @@ No `mf/` PR has been opened since that fix. No spec lists this spec in
 - Watchdog: `self-healing.stream-recovery/evaluate-stall-recovery` and
   `execute-resume!` are tested but have no production caller. The
   implementer writes its session checkpoint only after the LLM call
-  returns, so a killed turn's session id is lost.
+  returns, so a killed turn's session id is lost. The llm client's 420 s
+  idle timeout fires before the 480 s watchdog, so most stalls end as a
+  `:stream-idle` backend timeout. That error response carries the session
+  id, so the same-backend retry already resumes it, but it never fails
+  over. The spec's failover covers both stall kinds.
 - `resources/config/default-user-config.edn` sets
   `:agent/stream-gap-threshold-ms 90000` under `:self-healing`, below the
   llm client's 420 s line timeout. Nothing reads that block on the phase
