@@ -38,9 +38,16 @@
    simultaneously."
   (Object.))
 
+(defn- ^{:stratum 0} initialize-submodules [data]
+  (let [initialized (worktree/run-git "-C" (:worktree-path data)
+                                     "submodule" "update" "--init" "--recursive")]
+    (if (zero? (:exit initialized))
+      (result/ok data)
+      (result/err :worktree-submodule-init-failed (:err initialized)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} create-worktree
+(defn- ^{:stratum 1} create-empty-worktree
   "Create a git worktree for the task.
 
    Serializes creation through worktree-lock to prevent concurrent git
@@ -92,3 +99,12 @@
                                 :base-sha base-sha
                                 :base-ref branch})
                     (result/err :worktree-create-failed (:err result3))))))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-worktree
+  "Create the task worktree and populate its pinned recursive submodules.
+   Initialization failures return an error before the executor hands it to an agent."
+  [base-path repo-path worktree-name branch]
+  (-> (create-empty-worktree base-path repo-path worktree-name branch)
+      (result/and-then initialize-submodules)))

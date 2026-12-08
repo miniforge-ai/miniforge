@@ -53,6 +53,27 @@
         (is (result/ok? r))
         (is (= "/tmp/base/task-abc" (:worktree-path (:data r))))))))
 
+(deftest ^{:stratum 0} test-pinned-submodules-are-ready-before-acquisition-succeeds
+  (let [calls (atom [])]
+    (with-redefs [worktree/run-git (fn [& args] (swap! calls conj (vec args)) {:exit 0 :out "" :err ""})
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      (is (result/ok? (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")))
+      (is (= ["-C" "/tmp/base/task-abc" "submodule" "update" "--init" "--recursive"] (last @calls)))
+      (is (= ["worktree" "add"] (take 2 (git-mock/subcommand (last (butlast @calls)))))))))
+
+(deftest ^{:stratum 0} test-submodule-initialization-failure-is-not-a-ready-worktree
+  (with-redefs [worktree/run-git (fn [& args]
+                                 (if (= "submodule" (first (git-mock/subcommand args)))
+                                   {:exit 1 :out "" :err "pinned revision unavailable"}
+                                   {:exit 0 :out "" :err ""}))
+                worktree-paths/ensure-directory (fn [_] nil)
+                worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+    (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
+      (is (result/err? r))
+      (is (= :worktree-submodule-init-failed (get-in r [:error :code])))
+      (is (= "pinned revision unavailable" (get-in r [:error :message]))))))
+
 (deftest ^{:stratum 0} create-worktree-resolves-branch-to-sha-before-add-test
   (testing "the parent branch is resolved to its sha before `worktree add -b` so the
             command works even when that branch is already checked out elsewhere"
