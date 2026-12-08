@@ -71,7 +71,6 @@ PR.
 - A missing program and a missing directory are each `:not-started`.
 - No `:dir` runs in the JVM's directory.
 - No `:timeout-ms` throws, and the `touch` command never ran.
-
 - A worker that floods stdout after its parent exited is `:overflowed`.
 - An interrupt during the process wait, and one during the stream wait,
   each return `:interrupted`. Each keeps the interrupt flag set, and the
@@ -85,6 +84,8 @@ Several cases failed before their fixes:
   orphaned `sleep 30` during the probe.
 - The late flood returned `:exited` under the first version of `ending`.
 
+`clj-kondo` and stratum-lint are clean on the changed files.
+
 ## Known Limit
 
 The stopped tree is the process plus the processes `stop-tree!` can list as
@@ -94,8 +95,6 @@ SIGPIPE to such a worker when it writes. A worker that never writes
 outlives the call. Owning the whole group would need a process group or
 session per call. The JVM has no portable API for that, and `stop-tree!`
 already has the same limit for its other callers.
-
-`clj-kondo` and stratum-lint are clean on the changed files.
 
 ## Deployment Plan
 
