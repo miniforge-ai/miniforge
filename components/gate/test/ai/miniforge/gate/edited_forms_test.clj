@@ -148,7 +148,22 @@
   (is (= #{2} (edited-forms/edited-lines path (str/replace record "[a b]" "[a b c]") record #{2}))
       "an added field leaves the unchanged methods unedited")
   (is (= #{2} (edited-forms/edited-lines path (str/replace record "R [a" "S [a") record #{2}))
-      "a renamed record"))
+      "a renamed record")
+  (is (= #{2 3} (edited-forms/edited-lines path (-> record
+                                                    (str/replace "[a b]" "[a b c]")
+                                                    (str/replace "(defrecord" "(defn h [] 1)\n(defrecord"))
+                                           record #{2 3}))
+      "a field added beside a function inserted above the record"))
+
+(deftest ^{:stratum 1} a-method-swapped-to-another-record-or-type-is-edited-test
+  (let [base    (twin-records ":unsafe")
+        swapped (str/replace base #"\{:ok c\}|:unsafe" {"{:ok c}" ":unsafe" ":unsafe" "{:ok c}"})]
+    (is (= #{4 5 8 9} (edited-forms/edited-lines path swapped base #{5 9}))
+        "bodies swapped between two records"))
+  (let [base    "(extend-protocol P\n  String\n  (m [x] :safe)\n  Long\n  (m [x] :unsafe))\n"
+        swapped (str/replace base #":safe|:unsafe" {":safe" ":unsafe" ":unsafe" ":safe"})]
+    (is (= #{3 5} (edited-forms/edited-lines path swapped base #{3 5}))
+        "methods swapped between two types of one extension")))
 
 (deftest ^{:stratum 1} an-edited-method-is-edited-whole-test
   (is (= #{4 5} (edited-forms/edited-lines path (str/replace record "{:ok a}" "{:ok b}") record #{5}))
@@ -165,10 +180,12 @@
   (is (= #{8 9} (edited-forms/edited-lines path (twin-records "{:ok c}") (twin-records "(log)" "{:ok c}") #{}))
       "a method a deleted line made like the one in another record leaves that one unedited"))
 
-(deftest ^{:stratum 1} a-namespace-clause-edit-leaves-its-docstring-unedited-test
+(deftest ^{:stratum 1} a-namespace's-clause-and-docstring-are-edited-apart-test
   (is (= #{4 5 6} (edited-forms/edited-lines path (str/replace namespace-source "b]))"
                                                                "b]\n            [demo.c :as c]))")
-                                             namespace-source #{5 6}))))
+                                             namespace-source #{5 6})))
+  (is (= #{2 3} (edited-forms/edited-lines path (str/replace namespace-source "prose" "text") namespace-source #{3}))
+      "a docstring edit leaves the clauses after it unedited"))
 
 (deftest ^{:stratum 1} a-changed-form-is-edited-whole-test
   (is (= #{2} (edited-forms/edited-lines path (str/replace two-forms "(def a 1)" "(def a 2)") two-forms #{2}))
