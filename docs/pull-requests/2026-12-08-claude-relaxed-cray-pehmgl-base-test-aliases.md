@@ -81,8 +81,8 @@ Running the bases' tests also breaks two suites that were passing:
   retention hold and restores the registered ones after.
   `sinks-test` and `retention-hold-test` use it, so their cleanup results
   no longer depend on which namespaces the JVM loaded first.
-- `.github/workflows/ci.yml`: the Test job installs ripgrep before the
-  tests run.
+- `bb.edn`: `install:ripgrep:apt` installs ripgrep with apt.
+  `.github/workflows/ci.yml`'s Test job runs it before the tests.
 
 ## Known limit
 
