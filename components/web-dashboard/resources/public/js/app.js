@@ -582,10 +582,12 @@ function showToast(message, type = 'info', duration = 5000) {
 
   const toast = document.createElement('div');
   toast.className = `toast toast-${type}`;
-  toast.style.cssText = 'padding:10px 16px;border-radius:6px;font-size:13px;color:#fff;opacity:0;transition:opacity 0.3s;max-width:360px;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
-
-  const colors = { info: '#2196F3', success: '#4CAF50', error: '#f44336', warning: '#ff9800' };
-  toast.style.background = colors[type] || colors.info;
+  // Theme tokens: a raised surface with the status color as a side mark.
+  const status = ['success', 'warning', 'error'].includes(type) ? type : 'info';
+  toast.style.cssText = 'padding:10px 16px;border-radius:6px;font-size:13px;color:var(--text-primary);'
+    + 'background:var(--bg-secondary);border:1px solid var(--border-color);'
+    + `border-left:4px solid var(--color-status-${status});`
+    + 'opacity:0;transition:opacity 0.3s;max-width:360px;box-shadow:var(--shadow-md);';
   toast.textContent = message;
 
   container.appendChild(toast);

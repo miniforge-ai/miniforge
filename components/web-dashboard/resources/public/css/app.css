@@ -9,9 +9,9 @@
 /*============================================================================*/
 
 /* Each light-dark() pair is light / dark. Auto (no stored theme) follows the
- * OS through color-scheme; Light and Dark pin it. Forge orange is only for
- * primary-action fills and selection marks (under 3:1 on light surfaces);
- * accent text and focus rings use --color-brand-secondary. Status colors are
+ * OS through color-scheme; Light and Dark pin it. Forge orange only fills
+ * primary actions (it is under 3:1 on light surfaces); accent text, focus
+ * rings and selection marks use --color-brand-secondary. Status colors are
  * a separate set from the brand. */
 :root {
   color-scheme: light dark;
@@ -27,6 +27,7 @@
 
   --color-brand-primary: #ff5e1a;
   --color-brand-secondary: light-dark(#b3410b, #ff8a50);
+  --text-on-brand: #1b1d20;
 
   --color-status-success: light-dark(#2a702e, #4ade80);
   --color-status-warning: light-dark(#8c5606, #facc15);
@@ -138,6 +139,11 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
   }
+}
+
+:focus-visible {
+  outline: 2px solid var(--border-active);
+  outline-offset: 2px;
 }
 
 body {
@@ -370,13 +376,13 @@ body {
 
 .nav-item.active {
   background: var(--bg-tertiary);
-  color: var(--color-brand-primary);
-  border-left: 3px solid var(--color-brand-primary);
+  color: var(--color-brand-secondary);
+  border-left: 3px solid var(--color-brand-secondary);
 }
 
 .nav-item .icon {
   font-size: 10px;
-  color: var(--color-brand-primary);
+  color: var(--text-muted);
 }
 
 .main {
@@ -454,7 +460,7 @@ body {
 
 .stat-card:hover {
   background: var(--bg-hover);
-  border-color: var(--color-brand-primary);
+  border-color: var(--color-brand-secondary);
   transform: translateY(-2px);
   box-shadow: var(--shadow-md);
 }
@@ -677,7 +683,7 @@ tbody td {
 }
 
 .activity-link {
-  color: var(--color-brand-primary);
+  color: var(--color-brand-secondary);
   text-decoration: none;
 }
 
@@ -732,7 +738,7 @@ tbody td {
 }
 
 .train-card:hover {
-  border-color: var(--color-brand-primary);
+  border-color: var(--color-brand-secondary);
   transform: translateY(-2px);
   box-shadow: var(--shadow-md);
 }
@@ -782,7 +788,7 @@ tbody td {
 
 .progress-fill {
   height: 100%;
-  background: var(--color-brand-primary);
+  background: var(--color-status-info);
   transition: width 0.3s ease;
 }
 
@@ -801,7 +807,7 @@ tbody td {
   border-radius: 4px;
   background: var(--bg-tertiary);
   color: var(--text-primary);
-  font-family: var(--font-mono);
+  font-family: var(--font-primary);
   font-size: 12px;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -809,17 +815,17 @@ tbody td {
 
 .btn:hover {
   background: var(--bg-hover);
-  border-color: var(--color-brand-primary);
+  border-color: var(--color-brand-secondary);
 }
 
 .btn-primary {
   background: var(--color-brand-primary);
   border-color: var(--color-brand-primary);
-  color: var(--bg-primary);
+  color: var(--text-on-brand);
 }
 
 .btn-primary:hover {
-  background: var(--color-brand-secondary);
+  background: color-mix(in srgb, var(--color-brand-primary) 85%, white);
 }
 
 .btn-ghost {
@@ -830,7 +836,7 @@ tbody td {
 
 .btn-ghost:hover {
   background: var(--bg-hover);
-  border-color: var(--color-brand-primary);
+  border-color: var(--color-brand-secondary);
   color: var(--text-primary);
 }
 
@@ -928,7 +934,7 @@ tbody td {
 
 .filter-chip:hover {
   background: var(--bg-hover);
-  border-color: var(--color-brand-primary);
+  border-color: var(--color-brand-secondary);
 }
 
 .filter-label {
@@ -954,7 +960,7 @@ tbody td {
 
 .filter-remove:hover {
   background: var(--color-status-error);
-  color: white;
+  color: var(--bg-secondary);
 }
 
 .filter-actions {
@@ -968,8 +974,8 @@ tbody td {
 
 /* Global vs local filter styling */
 .filter-chip-global {
-  background: color-mix(in srgb, var(--color-brand-primary) 15%, var(--bg-tertiary));
-  border-color: var(--color-brand-primary);
+  background: color-mix(in srgb, var(--color-brand-secondary) 15%, var(--bg-tertiary));
+  border-color: var(--color-brand-secondary);
 }
 
 .filter-chip-local {
@@ -1292,7 +1298,7 @@ tbody td {
 }
 
 .kanban-card:hover {
-  border-color: var(--color-brand-primary);
+  border-color: var(--color-brand-secondary);
   transform: translateX(4px);
 }
 
@@ -1319,7 +1325,7 @@ tbody td {
 
 .card-link {
   font-size: 10px;
-  color: var(--color-brand-primary);
+  color: var(--color-brand-secondary);
   text-decoration: none;
 }
 
@@ -1530,7 +1536,7 @@ tbody td {
 }
 
 .wf-summary-name:hover {
-  color: var(--color-brand-primary);
+  color: var(--color-brand-secondary);
 }
 
 .wf-summary-badge {
@@ -1566,7 +1572,7 @@ tbody td {
 }
 
 .workflow-card[open] {
-  border-left-color: var(--color-brand-primary);
+  border-left-color: var(--color-brand-secondary);
 }
 
 .workflow-card-summary {
@@ -1830,7 +1836,7 @@ tbody td {
 }
 
 .back-link:hover {
-  color: var(--color-brand-primary);
+  color: var(--color-brand-secondary);
 }
 
 .workflow-timeline {
@@ -1923,7 +1929,7 @@ tbody td {
 }
 
 .evidence-item:hover {
-  border-color: var(--color-brand-primary);
+  border-color: var(--color-brand-secondary);
 }
 
 .evidence-info h4 {
@@ -2154,7 +2160,7 @@ tbody td {
 }
 
 .filter-option-cloud:hover {
-  border-color: var(--color-brand-primary);
+  border-color: var(--color-brand-secondary);
   background: var(--bg-hover);
 }
 
@@ -2179,8 +2185,8 @@ tbody td {
 .filter-section-global-compact {
   padding: var(--space-sm);
   margin-bottom: var(--space-sm);
-  border-left: 2px solid var(--color-brand-primary);
-  background: color-mix(in srgb, var(--color-brand-primary) 6%, transparent);
+  border-left: 2px solid var(--color-brand-secondary);
+  background: color-mix(in srgb, var(--color-brand-secondary) 6%, transparent);
 }
 
 .filter-section-local-compact {
@@ -2193,7 +2199,7 @@ tbody td {
 }
 
 .column-filter-label:hover {
-  color: var(--color-brand-primary);
+  color: var(--color-brand-secondary);
 }
 
 .card-meta-filter {
@@ -2208,7 +2214,7 @@ tbody td {
 }
 
 .card-meta-filter:hover {
-  color: var(--color-brand-primary);
+  color: var(--color-brand-secondary);
   text-decoration: underline;
 }
 
@@ -2326,13 +2332,14 @@ tbody td {
 }
 
 .filter-option-cloud-btn:hover {
-  border-color: var(--color-brand-primary);
+  border-color: var(--color-brand-secondary);
   background: var(--bg-hover);
 }
 
 .filter-option-cloud-btn.active {
-  border-color: var(--color-brand-primary);
-  background: color-mix(in srgb, var(--color-brand-primary) 15%, var(--bg-tertiary));
+  border-color: var(--color-brand-secondary);
+  box-shadow: inset 0 0 0 1px var(--color-brand-secondary);
+  background: color-mix(in srgb, var(--color-brand-secondary) 15%, var(--bg-tertiary));
   color: var(--text-primary);
 }
 
@@ -2647,10 +2654,6 @@ tbody td {
   color: var(--text-primary);
   font-size: 0.8rem;
   font-family: var(--font-mono);
-}
-.cp-input:focus {
-  outline: none;
-  border-color: var(--color-status-info);
 }
 
 .cp-empty-state, .cp-empty-decisions {
