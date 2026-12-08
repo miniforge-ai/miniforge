@@ -17,19 +17,27 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.policy-pack.demotion
   "Moves LLM-judge findings that should not block to a :warn copy of their
-   entry, whose message says why and names their sites: findings outside the
-   change (`policy-pack.scope`) and findings the judge graded :minor
-   (`demote-minor`). Demoted findings stay in the gate result as warnings."
+   entry, whose message says why and gives each one's site and the judge's
+   rationale: findings outside the change (`policy-pack.scope`) and findings
+   the judge graded :minor (`demote-minor`). Demoted findings stay in the
+   gate result as warnings."
   (:require
    [ai.miniforge.gate.messages :as msg]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} site
+  "FINDING as `file:line — rationale`, without a line the judge left 0 or a
+   blank rationale."
+  [{:keys [file line rationale]}]
+  (str file
+       (when (pos-int? line) (str ":" line))
+       (when-not (str/blank? rationale) (str " — " rationale))))
+
 (defn- ^{:stratum 0} warning-entry
-  [{:keys [violation] :as entry} findings message-key]
-  (let [sites   (str/join ", " (map #(str (:file %) ":" (:line %)) findings))
-        message (msg/t message-key {:message (:message violation) :sites sites})]
+  [{:keys [violation] :as entry} findings sites message-key]
+  (let [message (msg/t message-key {:message (:message violation) :sites sites})]
     (-> entry
         (assoc-in [:rule :rule/enforcement :action] :warn)
         (update :violation assoc :violations (vec findings) :message message))))
@@ -50,14 +58,14 @@
 (defn ^{:stratum 1} demote
   "ENTRY, a judge violation entry, as entries: the findings DEMOTED? holds
    for move to a copy of ENTRY at :warn, its message MESSAGE-KEY over ENTRY's
-   message and their sites; the rest stay in ENTRY, dropped when none do.
-   ENTRY comes last, as `checks/classify-rules` keeps a rule's last entry as
-   its evidence."
+   message and their sites and rationales; the rest stay in ENTRY, dropped
+   when none do. ENTRY comes last, as `checks/classify-rules` keeps a rule's
+   last entry as its evidence."
   [{:keys [violation] :as entry} demoted? message-key]
   (let [{moved true kept false} (group-by (comp boolean demoted?) (:violations violation))]
     (if (empty? moved)
       [entry]
-      (cond-> [(warning-entry entry moved message-key)]
+      (cond-> [(warning-entry entry moved (str/join "; " (map site moved)) message-key)]
         (seq kept) (conj (assoc-in entry [:violation :violations] (vec kept)))))))
 
 ;------------------------------------------------------------------------------ Layer 2

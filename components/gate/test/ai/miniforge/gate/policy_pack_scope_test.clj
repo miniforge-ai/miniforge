@@ -70,7 +70,7 @@
   (fn [_llm-client _complete-fn _repo-path rule]
     {:rule/id    (:rule/id rule)
      :status     :completed
-     :violations (mapv #(cond-> {:file file :message "finding"} (int? %) (assoc :line %) (map? %) (merge %))
+     :violations (mapv #(cond-> {:file file :rationale "finding"} (int? %) (assoc :line %) (map? %) (merge %))
                        lines)}))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -116,7 +116,7 @@
     (is (:passed? result))
     (is (empty? (:errors result)))
     (is (= [:test/judge] (map :code (:warnings result))))
-    (is (str/includes? (-> result :warnings first :message) (str path ":9")))))
+    (is (str/includes? (-> result :warnings first :message) (str path ":9 — finding")))))
 
 (deftest ^{:stratum 2} finding-inside-the-edited-form-blocks-test
   (let [result (check (base-worktree base-content) {:content edit-a} 4 9)]
@@ -132,10 +132,16 @@
       (is (str/starts-with? (-> result :warnings first :message) "Graded minor by the judge"))))
   (testing "beside one graded major, only the major one blocks"
     (let [result (check (base-worktree base-content) {:content edit-a}
-                        {:line 4 :semantic/grade :minor} {:line 5 :semantic/grade :major})]
+                        {:line 4 :semantic/grade :minor :rationale "shadows a core fn"}
+                        {:line 5 :semantic/grade :major})]
       (is (not (:passed? result)))
       (is (= [5] (map :line (-> result :errors first :location :matches))))
-      (is (= [(str path ":4")] (re-seq #"src\S+:\d+" (-> result :warnings first :message))))))
+      (is (= [(str path ":4")] (re-seq #"src\S+:\d+" (-> result :warnings first :message))))
+      (is (str/includes? (-> result :warnings first :message) "shadows a core fn"))))
+  (testing "with no line, the judge's 0, it is warned of by its file"
+    (let [result (check (base-worktree base-content) {:content edit-a} {:line 0 :semantic/grade :minor})]
+      (is (:passed? result))
+      (is (str/includes? (-> result :warnings first :message) (str "(" path " — finding)")))))
   (testing "outside the edit, it is warned of once, as outside the change"
     (let [result (check (base-worktree base-content) {:content edit-a} {:line 9 :semantic/grade :minor})]
       (is (:passed? result))

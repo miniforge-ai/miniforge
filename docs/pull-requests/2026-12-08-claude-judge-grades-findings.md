@@ -67,15 +67,18 @@ instability this addresses. A grade is a property of the finding alone.
    to 2.
 3. `components/gate/src/ai/miniforge/gate/policy_pack/demotion.clj` (new):
    `demote` splits a judge entry, moving the findings a predicate holds for
-   to a `:warn` copy whose message says why and names their sites.
+   to a `:warn` copy whose message says why and gives each finding's site
+   and the judge's rationale (`site`), as a blocking error's message does.
+   A finding with no line (the judge's 0) is named by its file alone.
    `demote-minor` applies it to findings graded `:minor` in every judge
    entry that still acts. The judge runs only for `:hard-halt` and
    `:require-approval` rules (`rules/semantic-judge-applies?`), so no
    `:audit` finding is raised to a warning.
 4. `components/gate/src/ai/miniforge/gate/policy_pack/scope.clj`:
    `scope-entry` demotes findings outside the change through `demote`,
-   replacing its own copy of that split and its message helper. No
-   behavior change.
+   replacing its own copy of that split and its message helper. Its
+   warnings now carry each finding's rationale (item 3); nothing else
+   changes, as a finding with no line is never outside the change.
 5. `components/gate/src/ai/miniforge/gate/policy_pack/evaluation.clj`:
    `compiled-check-result` runs `demote-minor` after change scoping. A
    minor finding outside the change is warned of once, as outside it.
@@ -95,10 +98,13 @@ instability this addresses. A grade is a property of the finding alone.
    inside the edit passes with a "Graded minor" warning; beside a major
    one, only the major one blocks and the warning names only the minor
    one; a minor finding outside the edit is one warning, as outside the
-   change. The existing tests keep an ungraded finding inside the edit
-   blocking. With main's `evaluation.clj`, the new test fails 2
-   assertions and errors on 2.
-3. Every gate and semantic-analyzer test namespace: 313 tests, 1166
+   change. The warning carries the judge's rationale, for a minor finding
+   and for one outside the change; a minor finding at line 0 is named by
+   its file. The existing tests keep an ungraded finding inside the edit
+   blocking. With main's `evaluation.clj`, the new test fails 3
+   assertions and errors on 4. Without the rationale in the message, 3
+   assertions fail; printing line 0 as `:0` fails 1.
+3. Every gate and semantic-analyzer test namespace: 313 tests, 1169
    assertions, 0 failures.
 4. `clj-kondo --lint` on the changed Clojure files: 0 errors, 0 warnings.
    Stratum lint passes.
