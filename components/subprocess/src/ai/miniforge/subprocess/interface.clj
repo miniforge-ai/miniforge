@@ -17,11 +17,13 @@
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.interface
   "Bounded capture of a child process's stdout and stderr, so no stream a
-   child writes can grow the JVM heap without limit, and stopping a child
-   with every process it started."
+   child writes can grow the JVM heap without limit, stopping a child
+   with every process it started, and running one command to its end
+   under a deadline with both."
   (:require
    [ai.miniforge.subprocess.capture :as capture]
    [ai.miniforge.subprocess.config :as config]
+   [ai.miniforge.subprocess.run :as run]
    [ai.miniforge.subprocess.termination :as termination]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -101,6 +103,17 @@
    return."
   [process grace-ms]
   (termination/stop-tree! process grace-ms))
+
+(defn ^{:stratum 0} run-bounded
+  "Run `argv` in `:dir` (default: this process's directory) to its end
+   within `:timeout-ms` (required), keeping at most `:max-bytes` of each
+   stream (default `max-captured-bytes`).
+   Returns `{:outcome :exited :exit n :out s :err s}`; `{:outcome o :out s
+   :err s}` for `:timed-out`, `:overflowed` or `:interrupted`, each having
+   stopped the process tree with `:grace-ms` per signal; or `{:outcome
+   :not-started}` when the command cannot start."
+  [argv opts]
+  (run/run-bounded argv opts))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
