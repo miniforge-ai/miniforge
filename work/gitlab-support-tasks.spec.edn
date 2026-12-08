@@ -15,4 +15,4 @@
                             "pr-lifecycle updated to use git-provider abstraction"
                             "task-executor accepts :git-provider config"
                             "Integration tests verify full GitLab workflow"]
- :workflow/type :lean-sdlc}
+ :workflow/type :canonical-sdlc}

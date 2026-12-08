@@ -17,4 +17,4 @@
                             "pr-lifecycle accepts provider parameter (:github or :gitlab)"
                             "task-executor config accepts :git-provider and auto-detects from repo URL"
                             "Integration test verifies full GitLab workflow end-to-end"]
- :workflow/type :lean-sdlc}
+ :workflow/type :canonical-sdlc}
