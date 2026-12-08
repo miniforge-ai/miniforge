@@ -160,7 +160,10 @@ contract.
     spec reads the planner's `:task/dependencies`; canon's spelling is
     question 2.
   - Commands are N5 §2.3.2's `mf workflow list` and
-    `mf workflow execute`.
+    `mf workflow execute`. Its scope named a nonexistent
+    `components/workflow-runner`; it now names the CLI's
+    `workflow_runner/` and `main.clj`, where those commands and their
+    flags live. `--status` is not implemented yet, so the spec adds it.
   - The dangling `spec-decomposition-into-dag-workflows` ref is gone.
 - `phase-transition-graph-validator`: the graph is the compiled execution
   machine or the definition it compiles from (N2 §2.1, §3.1). Terminals

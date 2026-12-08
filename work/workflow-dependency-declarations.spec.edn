@@ -65,7 +65,9 @@
 
   GROUP 3: Clear blocked-on status in UI
   `mf workflow list` (N5 §2.3.2; `--status :blocked` filters to them)
-  shows blocked workflows with their unsatisfied deps:
+  shows blocked workflows with their unsatisfied deps. The `--status`
+  flag does not exist yet: workflow-list-flag-spec accepts only the help
+  flag and workflow-list-cmd drops its options, so this group adds both.
     blocked  polylith-workflow-gates-and-scope  blocked-by: polylith-compliance-remediation (:merged-to-main not yet satisfied)
 
   GROUP 4: CLI override
@@ -85,9 +87,10 @@
 
  :spec/intent {:type :feature
                :scope ["components/spec-parser/src"
-                       "components/workflow-runner/src"
                        "components/orchestrator/src"
+                       "bases/cli/src/ai/miniforge/cli/main.clj"
                        "bases/cli/src/ai/miniforge/cli/main/commands/"
+                       "bases/cli/src/ai/miniforge/cli/workflow_runner/"
                        "components/schema/src"]}
 
  :spec/constraints
