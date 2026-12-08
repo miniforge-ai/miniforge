@@ -74,8 +74,8 @@
 
 (defn- ^{:stratum 1} ending
   "How the call ended by `deadline`. Decided after both waits, so a limit
-   passed at any point reads as `:overflowed` (its drain stopped the
-   tree); else `:exited` once the process exited and both streams were
+   passed at any point reads as `:overflowed` (its drain began the stop);
+   else `:exited` once the process exited and both streams were
    read to their end, `:timed-out` when the process or a stream is still
    open then, `:interrupted` when the calling thread was."
   [^Process process drains deadline]
@@ -90,12 +90,17 @@
     (catch InterruptedException _ :interrupted)))
 
 (defn- ^{:stratum 1} outcome
-  "The call's result for how it `ended`. Every ending but `:exited` stops
-   the process tree and its drains first; an interrupt is set again on the
-   calling thread, since catching it cleared the flag."
-  [^Process process drains grace-ms ended]
+  "The call's result for how it `ended`. Every ending but `:exited` forces
+   `stop`, the one stop of the process tree the call shares with its
+   drains, then cancels the drains. A stop a drain began on passing its
+   limit is waited out, not run again: once the process has died its
+   descendants can no longer be listed, so a second stop would find
+   nothing to signal while the first is still waiting on a descendant that
+   ignores SIGTERM. An interrupt is set again on the calling thread, since
+   catching it cleared the flag."
+  [^Process process drains stop ended]
   (when-not (= :exited ended)
-    (termination/stop-tree! process grace-ms)
+    (force stop)
     (run! capture/cancel-drain! drains))
   (when (= :interrupted ended)
     (.interrupt (Thread/currentThread)))
@@ -112,21 +117,23 @@
    Returns `{:outcome :exited :exit n :out s :err s}`, or `{:outcome o
    :out s :err s}` with what was read before `o` — `:timed-out`,
    `:overflowed` or `:interrupted` — having stopped the process tree with
-   `:grace-ms` per signal. The tree is the process and the processes it
-   started that are still its descendants (see `stop-tree!`): a worker
-   left running after the process exited is no longer reachable. A
-   command that cannot start returns `{:outcome :not-started}`."
+   `:grace-ms` per signal and returned only once that stop ended. The tree is
+   the process and the processes it started that are still its
+   descendants (see `stop-tree!`): a worker left running after the process
+   exited is no longer reachable. A command that cannot start returns
+   `{:outcome :not-started}`."
   [argv {:keys [dir timeout-ms max-bytes grace-ms]}]
   ;; The deadline comes first: a call without :timeout-ms throws before
   ;; there is a process to leave running.
   (let [deadline (+ (System/nanoTime) (* nanos-per-ms timeout-ms))
         grace-ms (or grace-ms default-grace-ms)]
     (if-let [process (started argv dir)]
-      (let [limits (cond-> {:on-overflow #(termination/stop-tree! process grace-ms)}
+      (let [stop   (delay (termination/stop-tree! process grace-ms))
+            limits (cond-> {:on-overflow #(force stop)}
                      max-bytes (assoc :max-bytes max-bytes))
             drains [(capture/drain-stream (.getInputStream process) limits)
                     (capture/drain-stream (.getErrorStream process) limits)]]
-        (outcome process drains grace-ms (ending process drains deadline)))
+        (outcome process drains stop (ending process drains deadline)))
       {:outcome :not-started})))
 
 ;------------------------------------------------------------------------------ Rich Comment

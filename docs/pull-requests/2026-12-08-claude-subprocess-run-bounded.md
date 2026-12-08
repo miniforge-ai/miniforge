@@ -53,29 +53,46 @@ PR.
      then decides. A limit passed at any point reads as `:overflowed`, even
      when it was passed after the exit by a worker the process left, or
      when the overflow stop outlived the deadline.
-   - `outcome` stops the tree and cancels the drains for every ending but
-     `:exited`. It sets the interrupt flag again on `:interrupted`.
+   - `outcome` forces the call's one stop of the tree and cancels the
+     drains, for every ending but `:exited`. It sets the interrupt flag
+     again on `:interrupted`.
    - `run-bounded` computes the deadline before starting anything, so a call
      without `:timeout-ms` throws before there is a process to leave
-     running.
+     running. It holds the stop as a `delay` that an overflowing drain and
+     `outcome` share. A stop a drain began is waited out, not run a second
+     time. Once the process has died, its descendants can no longer be
+     listed, so a second stop would signal nothing while the first is
+     still waiting on a descendant that ignores SIGTERM. The call returns
+     only once the stop has ended.
 2. `subprocess/interface.clj`: `run-bounded` pass-through and docstring.
 
 ## Testing Plan
 
-`run_test.clj` runs real child processes:
+Both test files run real child processes. They are split by runtime, as
+`frameworks/polylith` (dewey 310) requires: under 100 ms in the component,
+100 ms or more in the `miniforge` project's integration suite.
+
+`components/subprocess/test/.../run_test.clj` (each case under 30 ms):
 
 - exit 3 with text on both streams reaches `:exited` with both texts.
 - `cat` ends on the closed stdin.
-- `sleep 600` with a 300 ms deadline is `:timed-out` well within 10 s.
 - `yes` with a 64-byte limit is `:overflowed`, with the head kept.
 - A missing program and a missing directory are each `:not-started`.
 - No `:dir` runs in the JVM's directory.
-- No `:timeout-ms` throws, and the `touch` command never ran.
-- A worker that floods stdout after its parent exited is `:overflowed`.
+- No `:timeout-ms` throws, and no `sleep 6011` is among the JVM's live
+  children afterwards. Starting the process before the deadline fails it.
 - An interrupt during the process wait, and one during the stream wait,
   each return `:interrupted`. Each keeps the interrupt flag set, and the
   first stops the child. Both are synchronized on a pid file that the child
   writes.
+
+`projects/miniforge/test/.../run_bounded_integration_test.clj` (`bb
+test:integration`):
+
+- `sleep 600` with a 300 ms deadline is `:timed-out` well within 10 s.
+- A worker that floods stdout after its parent exited is `:overflowed`.
+- A worker that passes the limit and ignores SIGTERM, under a 1 s deadline
+  and a 2 s grace, is `:overflowed` and dead when the call returns.
 
 Several cases failed before their fixes:
 
@@ -83,6 +100,9 @@ Several cases failed before their fixes:
 - No `:timeout-ms` started the process before throwing, which left an
   orphaned `sleep 30` during the probe.
 - The late flood returned `:exited` under the first version of `ending`.
+- The SIGTERM-ignoring worker was still alive when the call returned, while
+  `outcome` ran a second stop of its own instead of waiting out the
+  overflow's.
 
 `clj-kondo` and stratum-lint are clean on the changed files.
 
@@ -95,6 +115,12 @@ SIGPIPE to such a worker when it writes. A worker that never writes
 outlives the call. Owning the whole group would need a process group or
 session per call. The JVM has no portable API for that, and `stop-tree!`
 already has the same limit for its other callers.
+
+`stop-tree!` lists the descendants once, when the stop begins. A child the
+process starts during the SIGTERM grace is not signalled. Before the stop
+was shared, a second stop at the deadline could reach such a child, but
+only when the deadline fell inside that grace. Re-listing before SIGKILL
+would be a change to `stop-tree!` for every caller, not to this function.
 
 ## Deployment Plan
 
