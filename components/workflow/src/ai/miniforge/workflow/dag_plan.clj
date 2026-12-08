@@ -37,7 +37,7 @@
 (def ^{:stratum 0} zero-metrics
   "Canonical zeroed metrics for DAG / inner-workflow results. Used as
    the default when no per-task metrics flow through. Single source
-   of truth — configurable.clj aliases this so the workflow stack
+   of truth — configurable-result aliases this so the workflow stack
    doesn't drift on what an empty metrics map looks like."
   {:tokens 0 :cost-usd 0.0 :duration-ms 0})
 
