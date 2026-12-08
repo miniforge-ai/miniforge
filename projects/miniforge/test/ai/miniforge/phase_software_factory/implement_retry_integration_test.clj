@@ -54,11 +54,14 @@
   (get-in (phase/phase-defaults :implement) [:budget :iterations]))
 
 (defn ^{:stratum 0} timeout-error
-  "The implementer error for a timeout of `type`, in the shape the agent
-   boundary returns it."
+  "The implementer error for a timeout of `type`, its message as the llm
+   client's `format-timeout-error` writes it."
   [type]
-  (response/error (str "Adaptive timeout: cut off (type: " (name type) ")")
-                  {:data {:timeout {:type type}}}))
+  (let [elapsed-ms 1000
+        reason {:type type :message "no output" :elapsed-ms elapsed-ms}
+        message (format "Adaptive timeout: no output (type: %s, elapsed: %dms)"
+                        (name type) elapsed-ms)]
+    (response/error message {:data {:timeout reason}})))
 
 (defn ^{:stratum 0} write-nothing!
   [_worktree])

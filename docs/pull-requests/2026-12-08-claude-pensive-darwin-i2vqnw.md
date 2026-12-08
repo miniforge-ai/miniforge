@@ -64,7 +64,8 @@ promotion, then the runner's cap, with partial files).
     own arm. The two later arms are removed (now unreachable).
 - `phase_software_factory/implement_result.clj`: `infra-timeout-in-result?`,
   an error result (`response/error?`) carrying a network drop or a
-  stream-idle, stagnation or hard-limit timeout.
+  stream-idle, stagnation or hard-limit timeout. `rate-limit-pattern`
+  matches 429 and 503 only as whole numbers.
 - `phase/defaults.edn`: implement `:budget :iterations` 8 → 3, the runner's
   `max-consecutive-phase-retries`. A larger budget never binds: the runner
   aborts before a fourth consecutive attempt.
@@ -92,6 +93,10 @@ promotion, then the runner's cap, with partial files).
   `:implement/rate-limited` (`suspicious-short-termination?` read the
   curator's no-files code); it is now retried as a drop.
 - A gate denial of any other result stays terminal.
+- A 429 or 503 reads as a rate limit only as a whole number. A timeout
+  whose message held those digits in its elapsed time
+  (`elapsed: 360429ms`) failed at once as `:implement/rate-limited`; it is
+  now retried.
 - A resumed run whose implement result is `:retrying` continues that count.
 - A failure result outside the `:status :error` shape (a thrown
   exception's, or the legacy `:status :failed`) that carries a timeout
@@ -123,8 +128,10 @@ retry the verdict once and the runner's cap would replace it.
   attempt numbering, `with-prior-retry-state`, the count carried through
   enter and leave to `:failed` at the budget, `infra-timeout-in-result?`,
   each timeout type with partial files and with none retried uncurated, a
-  rate-limited drop failing at once, and gate-denied timeouts retried within
-  budget and failed with their verdict at it.
+  rate-limited drop failing at once, a timeout whose elapsed time holds 429
+  or 503 retried, and gate-denied timeouts retried within budget and failed
+  with their verdict at it. Timeout fixtures carry the llm client's
+  `format-timeout-error` message.
 - `ai.miniforge.phase-software-factory.implement-retry-integration-test`
   (`projects/miniforge`, `bb test:integration`): a network drop and a
   stream-idle timeout on every attempt, with no files and with a partial

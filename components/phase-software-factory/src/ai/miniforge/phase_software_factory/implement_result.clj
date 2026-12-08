@@ -41,7 +41,7 @@
    failure) that the prior narrow regex missed. Added: HTTP 503, 'too
    many requests', 'overloaded', 'try again', 'capacity', 'throttled',
    and a broader apostrophe class for 'you've'."
-  #"(?i)you['\u2019]ve hit your (usage |)limit|rate.?limit|429|503|quota.?exceeded|resets? \d+[ap]m|too many requests|overloaded|try again (?:later|in)|at capacity|throttled")
+  #"(?i)you['\u2019]ve hit your (usage |)limit|rate.?limit|\b429\b|\b503\b|quota.?exceeded|resets? \d+[ap]m|too many requests|overloaded|try again (?:later|in)|at capacity|throttled")
 
 (def ^{:stratum 0} ^:private suspicious-short-duration-ms
   "Threshold below which an implement phase is too fast to have done real

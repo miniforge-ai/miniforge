@@ -57,12 +57,18 @@
   [_ _ _]
   (response/error "Agent returned an unparseable answer"))
 
+(def ^{:stratum 0} short-elapsed-ms
+  "An elapsed time whose digits hold no HTTP status code."
+  1000)
+
 (defn ^{:stratum 0} timeout-error
-  "The implementer error for a timeout of `type`, in the shape the agent
-   boundary returns it."
-  [type]
-  (response/error (str "Adaptive timeout: cut off (type: " (name type) ")")
-                  {:data {:timeout {:type type}}}))
+  "The implementer error for a timeout of `type` after `elapsed-ms`, its
+   message as the llm client's `format-timeout-error` writes it."
+  [type elapsed-ms]
+  (let [reason {:type type :message "no output" :elapsed-ms elapsed-ms}
+        message (format "Adaptive timeout: no output (type: %s, elapsed: %dms)"
+                        (name type) elapsed-ms)]
+    (response/error message {:data {:timeout reason}})))
 
 (defn ^{:stratum 0} echo-curator
   [{:keys [implementer-result]}]
@@ -97,10 +103,10 @@
 
 (def ^{:stratum 1} infra-timeouts
   "Implementer errors for a network drop and each backend timeout type."
-  {:network-drop (timeout-error :network-drop)
-   :stream-idle (timeout-error :stream-idle)
-   :stagnation (timeout-error :stagnation)
-   :hard-limit (timeout-error :hard-limit)})
+  {:network-drop (timeout-error :network-drop short-elapsed-ms)
+   :stream-idle (timeout-error :stream-idle short-elapsed-ms)
+   :stagnation (timeout-error :stagnation short-elapsed-ms)
+   :hard-limit (timeout-error :hard-limit short-elapsed-ms)})
 
 (def ^{:stratum 1} curators-by-disk
   "The curator's answer with partial files on disk, and with none."
@@ -218,6 +224,14 @@
           left (implement/leave-implement (at-leave result 1 {}))]
       (is (= :failed (get-in left [:phase :status])))
       (is (= :implement/rate-limited (get-in left [:phase :verdict]))))))
+
+(deftest ^{:stratum 2} an-elapsed-time-is-not-read-as-a-rate-limit-code-test
+  (doseq [elapsed-ms [360429 1503000]]
+    (testing (str "given a timeout after " elapsed-ms "ms → :retrying, not rate-limited")
+      (let [left (implement/leave-implement
+                  (at-leave (timeout-error :stream-idle elapsed-ms) 1 {}))]
+        (is (= :retrying (get-in left [:phase :status])))
+        (is (nil? (get-in left [:phase :verdict])))))))
 
 (deftest ^{:stratum 2} a-gate-denied-infra-timeout-is-retried-within-budget-test
   (doseq [[type verdict] {:network-drop :implement/network-dropped
