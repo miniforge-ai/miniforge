@@ -93,6 +93,15 @@
     (is (false? (sut/verdict-infra-retriable? {:_state :p :infra-retry-count 3}
                                               {:phase/verdict :phase/timeout}))
         "phase/timeout also falls to terminal once budget is spent"))
+  (testing "an infra verdict its phase already retried in place is never
+            infra-retriable, regardless of budget"
+    (is (false? (sut/verdict-infra-retriable? {:_state :p :infra-retry-count 0}
+                                              {:phase/verdict :implement/network-dropped})))
+    (is (false? (sut/verdict-infra-retriable? {:_state :p}
+                                              {:phase/verdict :implement/backend-timeout})))
+    (is (= :infrastructure (sut/verdict-class :implement/network-dropped))
+        "still classified as infrastructure")
+    (is (set/subset? sut/phase-retried-verdicts sut/infrastructure-verdicts)))
   (testing "non-infra verdict is never infra-retriable, regardless of budget"
     (is (false? (sut/verdict-infra-retriable? {:_state :p :infra-retry-count 0}
                                               {:phase/verdict :stagnated})))
