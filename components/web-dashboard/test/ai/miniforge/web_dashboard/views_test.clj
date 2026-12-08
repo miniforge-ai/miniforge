@@ -51,6 +51,12 @@
       (is (not (str/includes? result "stat-trend")))
       (is (not (re-find #"[↑↓→]" result))))))
 
+(deftest ^{:stratum 0} risk-panel-title-names-what-it-scores
+  (let [result (str (sut/risk-analysis-fragment {:summary {:high 0 :medium 0 :low 0}
+                                                 :risks []}))]
+    (is (str/includes? result ">PR train risk</h3>"))
+    (is (not (str/includes? result "AI Risk")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} layout-renders-page-shell
@@ -98,3 +104,21 @@
     (is (str/includes? result "/js/app.js"))
     (is (str/includes? result "/js/filters/runtime.js"))
     (is (str/includes? result "/js/filters/init.js"))))
+
+(deftest ^{:stratum 1} layout-banner-carries-no-tagline-or-emoji-labels
+  (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
+    (testing "the logo stands alone, without a slogan"
+      (is (str/includes? result "alt=\"Miniforge\""))
+      (is (not (str/includes? result "logo-tagline"))))
+    (testing "banner controls are labelled in plain sentence-case text"
+      (is (str/includes? result ">Share</button>"))
+      (is (str/includes? result ">Refresh</button>"))
+      (is (str/includes? result ">Save view</button>"))
+      (is (str/includes? result ">Theme</label>"))
+      (is (not (re-find #"[🔗◐↻💾]" result))))))
+
+(deftest ^{:stratum 1} evidence-empty-state-is-text-only
+  (let [result (render-str (sut/layout "Evidence" (sut/evidence-list-fragment {})))]
+    (is (str/includes? result "No Evidence Bundles Yet"))
+    (is (not (str/includes? result "empty-icon")))
+    (is (not (str/includes? result ">§<")))))

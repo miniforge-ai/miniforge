@@ -189,15 +189,6 @@ body {
   display: block;
 }
 
-.logo-tagline {
-  font-size: 0.8rem;
-  color: var(--text-secondary);
-  line-height: 1.3;
-  font-weight: 400;
-  max-width: 350px;
-  padding-left: var(--space-xs);
-}
-
 .event-item {
   display: flex;
   align-items: center;
@@ -1319,12 +1310,6 @@ tbody td {
   color: var(--text-secondary);
 }
 
-.empty-icon {
-  font-size: 4rem;
-  margin-bottom: var(--space-md);
-  opacity: 0.5;
-}
-
 .empty-state h3 {
   color: var(--text-primary);
   margin-bottom: var(--space-sm);
@@ -1930,10 +1915,6 @@ tbody td {
   .banner-logo {
     height: 50px;
   }
-
-  .logo-tagline {
-    font-size: 0.75rem;
-  }
 }
 
 @media (max-width: 768px) {
@@ -1948,10 +1929,6 @@ tbody td {
 
   .banner-logo {
     height: 40px;
-  }
-
-  .logo-tagline {
-    font-size: 0.7rem;
   }
 
   .dashboard {
@@ -2617,7 +2594,6 @@ tbody td {
   padding: var(--space-xl);
   color: var(--text-muted);
 }
-.cp-empty-state .empty-icon { font-size: 2rem; margin-bottom: var(--space-sm); }
 .cp-empty-state h3 { color: var(--text-secondary); margin-bottom: var(--space-xs); }
 .cp-register-hint code {
   background: var(--bg-tertiary);

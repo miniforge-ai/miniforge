@@ -166,7 +166,6 @@
   (html
    (if (empty? trains)
      [:div.empty-state
-      [:div.empty-icon "🚂"]
       [:h3 (messages/t :fleet/no-trains-heading)]
       [:p (messages/t :fleet/no-trains-body)]
       [:div.empty-actions

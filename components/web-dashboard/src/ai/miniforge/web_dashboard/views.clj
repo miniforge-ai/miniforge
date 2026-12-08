@@ -93,8 +93,7 @@
   [:div.banner-left
    [:div.logo-container
     [:img.banner-logo {:src "/img/miniforge_logo.png"
-                       :alt "Miniforge"}]
-    [:div.logo-tagline (messages/t :layout/logo-tagline)]]])
+                       :alt "Miniforge"}]]])
 
 (defn- ^{:stratum 0} share-button
   []

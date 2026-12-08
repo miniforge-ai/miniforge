@@ -163,9 +163,11 @@
 ;; ---------------------------------------------------------------------------
 (deftest ^{:stratum 1} agents-grid-fragment-empty
   (let [out (str (sut/agents-grid-fragment []))]
-    (testing "Empty state shows robot emoji and register hint"
+    (testing "Empty state shows its heading and register hint, no emoji icon"
       (is (contains-substr? out "No Agents Registered"))
-      (is (contains-substr? out "POST /api/control-plane/agents/register")))))
+      (is (contains-substr? out "POST /api/control-plane/agents/register"))
+      (is (not (contains-substr? out "\uD83E\uDD16")))
+      (is (not (contains-substr? out "empty-icon"))))))
 
 (deftest ^{:stratum 1} agents-grid-fragment-renders-all-agents
   (let [agents [(make-agent {:agent/name "A1"})

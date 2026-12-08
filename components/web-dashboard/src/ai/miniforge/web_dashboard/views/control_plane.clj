@@ -197,7 +197,6 @@
   (html
    (if (empty? agents)
      [:div.cp-empty-state
-      [:div.empty-icon "\uD83E\uDD16"]
       [:h3 (messages/t :cp/no-agents-heading)]
       [:p (messages/t :cp/no-agents-body)]
       [:div.cp-register-hint
