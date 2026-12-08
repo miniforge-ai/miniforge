@@ -39,6 +39,10 @@
   :stale-references/hit
   "  - {file}:{line}: {text}"
 
+  ;; Stale-references gate — a keyword the change re-routed through a namespace the producer requires
+  :stale-references/rerouted
+  "'{token}' left {producer} for {carrier}, which it requires and which this change gave the keyword or the require; its consumers were not searched"
+
   ;; Stale-references gate — a keyword the producer only called, mentioned by importers on no line that calls into the family
   :stale-references/read-only
   "'{token}' was only read in {family}, as ({token} ...); {files} mention it, but on no line that calls into {family}, so they were not counted"

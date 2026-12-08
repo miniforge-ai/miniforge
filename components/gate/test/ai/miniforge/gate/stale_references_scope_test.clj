@@ -204,10 +204,12 @@
       (is (str/includes? (:message err) "still appears in")))))
 
 (defn ^{:stratum 0} candidate-tokens
-  "The candidate tokens `judged-removals` keeps from `producer-removals`."
+  "The candidate tokens `judged-removals` keeps from `producer-removals`
+   with no route taken."
   [befores paths after-of]
-  (->> (stale/producer-removals befores paths after-of)
+  (->> (stale/producer-removals befores paths after-of (constantly (constantly nil)))
        stale/judged-removals
+       :candidates
        (mapv :token)))
 
 ;------------------------------------------------------------------------------ Layer 1

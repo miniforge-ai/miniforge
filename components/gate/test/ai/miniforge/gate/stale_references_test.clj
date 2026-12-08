@@ -140,14 +140,18 @@
   (testing "given the keyword itself → it is referenced"
     (is (true? (stale/token-referenced? "(get r :ledger/skip)" ":ledger/skip")))))
 
-(deftest ^{:stratum 0} read-only-keywords
+(deftest ^{:stratum 0} read-only-keywords-and-exact-requires
   (testing "given a keyword only called → read-only; built, looked up or absent → not"
     (is (true? (stale/read-only-keyword? "(:branch (:data r))" ":data")))
     (is (true? (stale/read-only-keyword? "#(:data %)" ":data")))
     (is (false? (stale/read-only-keyword? "(:data r) {:data 1}" ":data")))
     (is (false? (stale/read-only-keyword? "(get r :data)" ":data")))
     (is (false? (stale/read-only-keyword? "(:data-x r)" ":data")))
-    (is (false? (stale/read-only-keyword? "(read-ledger)" "read-ledger")))))
+    (is (false? (stale/read-only-keyword? "(read-ledger)" "read-ledger"))))
+  (testing "given a require of a longer namespace → it does not require the shorter"
+    (is (true? (stale/requires-ns? "(:require [a.b :as c])" "a.b")))
+    (is (true? (stale/requires-ns? "(require 'a.b)" "a.b")))
+    (is (false? (stale/requires-ns? "(:require [a.b.c :as c])" "a.b")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -386,6 +390,53 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(deftest ^{:stratum 2} check-passes-a-key-moved-into-a-required-constructor
+  (testing "given a key moved from a hand-built map into a constructor the
+            producer requires → its importer is not stale, and the route
+            is reported"
+    (let [producer "components/phase/src/ai/miniforge/phase/interface.clj"
+          carrier "components/phase/src/ai/miniforge/phase/phase_result.clj"
+          header "(ns ai.miniforge.phase.interface (:require [ai.miniforge.phase.phase-result :as phase-result]))\n"
+          result-ns "(ns ai.miniforge.phase.phase-result)\n(defn success [r] {:status :success})"
+          result (check-after
+                  {producer (str header "(defn retry [ctx e] (assoc-in ctx [:phase :last-error] e))")
+                   carrier result-ns
+                   "components/psf/src/ai/miniforge/psf/implement.clj"
+                   "(ns ai.miniforge.psf.implement (:require [ai.miniforge.phase.interface :as phase]))\n(defn last-error [ctx] (get-in ctx [:phase :last-error]))"}
+                  {producer (str header "(defn retry [ctx e] (phase-result/retry-phase ctx e))")
+                   carrier (str result-ns "\n(defn retry-phase [ctx e] (assoc-in ctx [:phase :last-error] e))")})]
+      (is (true? (:passed? result)))
+      (is (= #{[":last-error" producer carrier] [":phase" producer carrier]}
+             (set (map (juxt :token :producer :carrier) (:warnings result))))))))
+
+(deftest ^{:stratum 2} check-denies-a-rename-a-required-namespace-already-carried
+  (testing "given a rename where the producer already required a sibling
+            that used the old key in another sense → still denied"
+    (let [ledger "components/c/src/ai/m/c/ledger.clj"
+          header "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"
+          result (check-after
+                  {ledger (str header "(defn read-ledger [] {:entries [] :skipped 0})")
+                   "components/c/src/ai/m/c/report.clj" "(ns ai.m.c.report)\n(defn header [n] {:skipped n})"
+                   "bb.edn" "{:tasks {r {:requires ([ai.m.c.interface :as c]) :task (:skipped (c/read-ledger))}}}"}
+                  {ledger (str header "(defn read-ledger [] {:entries [] :torn-lines 0})")})]
+      (is (false? (:passed? result)))
+      (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+
+(deftest ^{:stratum 2} check-passes-schema-keys-moved-to-a-newly-required-file
+  (testing "given schema keys moved into a file the producer newly
+            requires → pass, each route reported"
+    (let [producer "components/tui-views/src/ai/miniforge/tui_views/update/events.clj"
+          result (check-after
+                  {producer "(ns ai.miniforge.tui-views.update.events)\n(defn escalated [pr] {:attention/severity :critical :attention/source-id pr})"
+                   "components/tui-views/src/ai/miniforge/tui_views/view/supervisory.clj"
+                   "(ns ai.miniforge.tui-views.view.supervisory)\n(defn escalation [pr] {:attention/severity :critical :attention/source-id pr})"
+                   "components/schema/src/ai/miniforge/schema/supervisory.clj"
+                   "(ns ai.miniforge.schema.supervisory)\n(def Attention [:map [:attention/severity :keyword] [:attention/source-id :any]])"}
+                  {producer "(ns ai.miniforge.tui-views.update.events (:require [ai.miniforge.tui-views.view.supervisory :as sup]))\n(defn escalated [pr] (sup/escalation pr))"})]
+      (is (true? (:passed? result)))
+      (is (= #{":attention/severity" ":attention/source-id" ":critical"}
+             (set (map :token (:warnings result))))))))
+
 (deftest ^{:stratum 2} check-passes-a-file-that-stops-reading-another-components-key
   (testing "given a file that stops reading another component's key → an
             importer using that key on no line that calls into the family
@@ -414,3 +465,16 @@
                   {producer "(ns ai.m.fetch.core)\n(defn fetch [opts] (:timeout-ms opts))"})]
       (is (false? (:passed? result)))
       (is (= [[":timeout" [caller]]] (mapv (juxt :token :files) (:errors result)))))))
+
+(deftest ^{:stratum 2} check-denies-a-def-moved-to-a-required-namespace
+  (testing "given a def moved into a namespace the producer requires → the
+            callers naming the old namespace are stale"
+    (let [ledger "components/c/src/ai/m/c/ledger.clj"
+          consumer "components/r/src/ai/m/r/report.clj"
+          result (check-after
+                  {ledger "(ns ai.m.c.ledger)\n(defn read-ledger [] {})"
+                   consumer "(ns ai.m.r.report (:require [ai.m.c.ledger :as l]))\n(l/read-ledger)"}
+                  {ledger "(ns ai.m.c.ledger (:require [ai.m.c.ledger-io :as io]))\n(defn summary [] (io/read-ledger))"
+                   "components/c/src/ai/m/c/ledger_io.clj" "(ns ai.m.c.ledger-io)\n(defn read-ledger [] {})"})]
+      (is (false? (:passed? result)))
+      (is (= [["read-ledger" [consumer]]] (mapv (juxt :token :files) (:errors result)))))))

@@ -75,10 +75,13 @@
    noise the implementer cannot act on. Tests are not producers and
    not a token's new home; consumers are the files that import you.
 
-   A keyword the file only called, as `(:data r)` (`read-only-keyword?`),
-   counts on an importer's line only when that line also calls into the
-   family through an alias; the files set aside are reported as a
-   warning.
+   Two removals are judged more narrowly, each reported as a warning. A
+   keyword this change re-routed (`carries-route?`) is not searched: it
+   is now in a namespace the file requires, and the change gave that
+   namespace the keyword or gave the file the require. A def'd name is
+   never re-routed. A keyword the file only called, as `(:data r)`
+   (`read-only-keyword?`), counts on an importer's line only when that
+   line also calls into the family through an alias.
 
    Fail-open guards, each surfaced as a warning: no worktree path, no
    changed-file content, git unavailable. The gate never guesses."
@@ -163,6 +166,26 @@
   (let [s (str token)]
     (and (str/starts-with? s ":") (str/includes? s "/"))))
 
+(defn ^{:stratum 0} requires-ns?
+  "Whether `content` requires exactly `ns-name`: the name opened by a
+   require vector's bracket or quoted, then a delimiter, so
+   `[a.b.c :as c]` does not require `a.b`. Public for tests."
+  [content ns-name]
+  (boolean (re-find (re-pattern (str "[\\[']" (java.util.regex.Pattern/quote ns-name) "(?=[\\s\\])])"))
+                    (str content))))
+
+(defn- ^{:stratum 0} required-names
+  "Every namespace `content` requires, plus any vector that merely opens
+   with a dotted symbol, which resolves to no source."
+  [content]
+  (into #{} (map second) (re-seq #"[\['](\w[\w*+!?<>=-]*(?:\.[\w*+!?<>=-]+)+)(?=[\s\])])"
+                                 (str content))))
+
+(defn- ^{:stratum 0} ns-source-suffixes
+  [ns-name]
+  (let [stem (-> ns-name (str/replace "-" "_") (str/replace "." "/"))]
+    [(str stem ".clj") (str stem ".cljc")]))
+
 (defn- ^{:stratum 0} family-aliases
   [content family]
   (map second (re-seq (re-pattern (str "\\[" (java.util.regex.Pattern/quote family)
@@ -177,10 +200,19 @@
                  aliases)))
 
 (defn- ^{:stratum 0} owed-candidate
-  "One candidate from a token's entries: read-only only when every
-   producer that removed it only read it."
+  "One candidate from a token's unrouted entries: read-only only when
+   every producer that owes it only read it."
   [token entries]
   {:token token :read-only? (every? :read-only? entries)})
+
+(defn- ^{:stratum 0} rerouted-warning
+  [{:keys [token producer carrier]}]
+  {:type :stale-references-rerouted
+   :token token
+   :producer producer
+   :carrier carrier
+   :message (messages/t :stale-references/rerouted
+                        {:token token :producer producer :carrier carrier})})
 
 (defn- ^{:stratum 0} read-only-warning
   [token family hits]
@@ -310,6 +342,30 @@
          (token-present? s token)
          (not (token-present? (str/replace s (str "(" token) "(") token)))))
 
+(defn- ^{:stratum 1} carries-route?
+  "Whether this change routed `token` through `carrier` ({:ns :before
+   :after}), a namespace the producer now requires: the carrier has the
+   token now and either gained it or was not required before. A carrier
+   that already had it on a require that already existed is coincidence."
+  [token producer-before {:keys [ns before after]}]
+  (and (token-present? after token)
+       (or (not (token-present? before token))
+           (not (requires-ns? producer-before ns)))))
+
+(defn- ^{:stratum 1} source-paths
+  "Tracked paths and the change's own, new files included."
+  [worktree paths]
+  (into (set paths) (remove empty?) (str/split (str (git worktree "ls-files" "-z")) #"\u0000")))
+
+(defn- ^{:stratum 1} ns-source-path
+  [sources ns-name]
+  (let [suffixes (ns-source-suffixes ns-name)]
+    (->> sources
+         (filter (fn [path] (some #(or (= path %) (str/ends-with? path (str "/" %))) suffixes)))
+         (remove test-path?)
+         sort
+         first)))
+
 (defn- ^{:stratum 1} stale-error
   "The denial for `token`, with each consumer's first hit and where the
    token survives among the changed non-test files."
@@ -336,15 +392,18 @@
                    (str/join "" (map #(str "\n" (messages/t :stale-references/hit %)) hits)))}))
 
 (defn ^{:stratum 1} judged-removals
-  "The candidates in `producer-removals` entries -- each token some
-   producer removed, {:token :read-only?}, longest first. Public for
-   tests."
+  "`producer-removals` entries split into :candidates -- each token some
+   producer removed without a route, {:token :read-only?}, longest
+   first -- and :rerouted, the routed entries of tokens no producer
+   still owes. Public for tests."
   [entries]
-  (let [by-token (group-by :token entries)]
-    (->> (distinct (map :token entries))
-         (sort-by (comp - count))
-         (take max-tokens)
-         (mapv #(owed-candidate % (by-token %))))))
+  (let [owed (group-by :token (remove :carrier entries))]
+    {:candidates (->> (distinct (map :token entries))
+                      (filter owed)
+                      (sort-by (comp - count))
+                      (take max-tokens)
+                      (mapv #(owed-candidate % (owed %))))
+     :rerouted (into [] (filter #(and (:carrier %) (not (contains? owed (:token %))))) entries)}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -369,6 +428,17 @@
   [worktree base family path]
   (let [aliases (family-aliases (before-content worktree base path) family)]
     #(names-family? % aliases)))
+
+(defn- ^{:stratum 2} carrier-of-ns
+  "{:path :ns :before :after} for the worktree source that declares
+   `ns-name`, or nil. A changed path's after-content is `after-of`'s
+   (nil when deleted); an unchanged path's is its base content."
+  [{:keys [worktree base changed after-of sources]} ns-name]
+  (when-let [path (ns-source-path @sources ns-name)]
+    (let [before (before-content worktree base path)
+          after (if (contains? changed path) (get after-of path) before)]
+      (when (= ns-name (ns-name-of after))
+        {:path path :ns ns-name :before before :after after}))))
 
 (defn ^{:stratum 2} removed-tokens
   "Tokens present in some before-content and absent (as whole tokens)
@@ -407,13 +477,31 @@
   "One entry per token removed from a single producer -- present in its
    before and absent from its own after; a producer with no
    after-content (deleted, or unreadable) has lost every token -- as
-   {:token :producer :read-only?}. Public for tests."
-  [befores paths after-of]
+   {:token :producer :read-only? :carrier}. `route-of` takes the
+   producer's path, before and after and returns a function from a token
+   to the carrier the change routed it through, or nil. Public for
+   tests."
+  [befores paths after-of route-of]
   (for [[before path] (map vector befores paths)
-        token (removed-tokens [before] [(get after-of path "")])]
+        :let [after (get after-of path "")
+              carrier-of (route-of path before after)]
+        token (removed-tokens [before] [after])]
     {:token token
      :producer path
-     :read-only? (read-only-keyword? before token)}))
+     :read-only? (read-only-keyword? before token)
+     :carrier (carrier-of token)}))
+
+(defn- ^{:stratum 3} route-carrier
+  "A function from a removed token to the carrier path this change routed
+   it through (`carries-route?`), or nil -- never for a def'd name, whose
+   callers name the old namespace."
+  [env producer-path before after]
+  (let [carriers (delay (into [] (comp (keep #(carrier-of-ns env %))
+                                       (remove #(= producer-path (:path %))))
+                              (required-names after)))]
+    (fn [token]
+      (when (str/starts-with? token ":")
+        (some #(when (carries-route? token before %) (:path %)) @carriers)))))
 
 (defn- ^{:stratum 3} token-finding
   "For one candidate {:token :read-only?} of `family`: the stale-reference
@@ -473,7 +561,8 @@
                                                           (catch Exception _ nil)))]
                                       [path a])))
                          paths))
-        env {:worktree worktree :base base :paths paths :after-of after-of}
+        env {:worktree worktree :base base :paths paths :after-of after-of
+             :changed (set paths) :sources (delay (source-paths worktree paths))}
         findings (for [[family {:keys [befores] producer-paths :paths}] (producer-families paths before-of)
                        ;; A family nobody names any more (renamed out of
                        ;; the worktree) has NO consumers -- an empty set,
@@ -484,10 +573,12 @@
                                                           (remove test-path?)
                                                           (remove #(and own-component
                                                                         (str/starts-with? % own-component))))
-                                                    (import-needles family)))]
-                       candidate (judged-removals (producer-removals befores producer-paths after-of))
-                       :let [finding (token-finding env family consumers candidate)]
-                       :when finding]
+                                                    (import-needles family)))
+                             {:keys [candidates rerouted]}
+                             (judged-removals (producer-removals befores producer-paths after-of
+                                                                 (partial route-carrier env)))]
+                       finding (concat (map rerouted-warning rerouted)
+                                       (keep #(token-finding env family consumers %) candidates))]
                    finding)
         {stale true warnings false} (group-by #(= :stale-reference (:type %)) findings)]
     (cond
