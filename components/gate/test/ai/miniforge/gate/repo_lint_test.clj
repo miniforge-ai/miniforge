@@ -19,7 +19,8 @@
   "The :repo-lint gate against real temp git repos. The repo's declared
    linter is a stand-in script that prints, for each over-budget file it is
    given, the exact SL003 line stratum-lint emits, and exits 1 as
-   stratum-lint does on a finding."
+   stratum-lint does on a finding. A linter past its deadline is in the
+   miniforge project's repo-lint-integration-test: it takes real time."
   (:require [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.gate.stale-references-test :as git-fixture]
             [clojure.java.shell :as shell]
@@ -44,15 +45,6 @@
 (def ^{:stratum 0} wide-src
   "A namespace the stand-in reports over budget (by its name)."
   "(ns wide)\n")
-
-(def ^{:stratum 0} short-timeout-ms
-  "A deadline the outliving command below cannot meet."
-  300)
-
-(def ^{:stratum 0} outliving-command
-  "A linter that outlives `short-timeout-ms` by far. The changed paths the
-   gate appends land in the shell's positional parameters, unused."
-  ["sh" "-c" "sleep 600"])
 
 (defn ^{:stratum 0} write!
   "Write `files` ({path content}) into the worktree DIR without committing."
@@ -112,14 +104,7 @@
     (let [dir (git-fixture/temp-git-repo {".miniforge/config.edn" "{:repo-lint/linters"})]
       (is (false? (:passed? (check dir (git-fixture/head-sha dir))))))))
 
-(deftest ^{:stratum 1} test-a-linter-that-cannot-finish-denies
-  (testing "given a command past its :timeout-ms → denied with the deadline"
-    (let [dir  (git-fixture/temp-git-repo
-                {".miniforge/config.edn" (declaration-edn outliving-command :timeout-ms short-timeout-ms)})
-          base (git-fixture/head-sha dir)
-          _    (write! dir {"src/wide.clj" wide-src})
-          message (-> (check dir base) :errors first :message)]
-      (is (str/includes? message (str short-timeout-ms " ms")))))
+(deftest ^{:stratum 1} test-a-linter-that-cannot-start-denies
   (testing "given a command that cannot start → denied"
     (let [dir  (git-fixture/temp-git-repo
                 {".miniforge/config.edn" (declaration-edn ["miniforge-no-such-linter"])})

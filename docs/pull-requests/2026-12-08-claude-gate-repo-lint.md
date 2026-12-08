@@ -104,10 +104,15 @@ The hook-free commit is unchanged.
 - `gate/deps.edn`: depends on `subprocess`. Every project that contains
   `gate` already contains `subprocess`.
 - Messages: `:repo-lint/*` in the gate catalog.
+- `projects/miniforge/deps.edn`: the `:integration` alias adds
+  `components/gate/test`, for the integration test's fixtures.
+  `development/test/test_runner_test.clj` pins that alias's roots, so it
+  lists the new one.
 
 ## Testing Plan
 
-`repo_lint_test.clj` runs against real temporary git repositories. The
+`repo_lint_test.clj` runs against real temporary git repositories, as the
+gate's `stale_references_test.clj` does; each case takes under 100 ms. The
 declared linter is a stand-in shell script that prints stratum-lint's exact
 SL003 line for over-budget files:
 
@@ -119,8 +124,7 @@ SL003 line for over-budget files:
 - Rewriting the declaration in the worktree to `["true"]` still denies.
 - No declaration, or an empty config file, passes silently.
 - A schema-invalid or non-EDN declaration denies.
-- A linter past `:timeout-ms` denies and names the deadline. A command that
-  cannot start denies.
+- A command that cannot start denies.
 - With no context, the gate passes with a warning.
 - A governed run goes through the executor with the quoted command and the
   capsule workdir.
@@ -130,6 +134,13 @@ SL003 line for over-budget files:
   - `ls-tree` fails: skipped with a warning.
   - `cat-file` fails: denied.
   - `diff` fails: denied.
+
+`projects/miniforge/test/.../gate/repo_lint_integration_test.clj` holds
+the one case that waits out a deadline, as `frameworks/polylith` (dewey 310)
+requires for tests of 100 ms or more: a linter past `:timeout-ms` denies and
+names the deadline. It reuses the component test's fixtures, so the
+project's `:integration` alias adds `components/gate/test`, as it already
+does for `dag-executor`.
 
 Mutation checks: removing the `./` prefix fails the option-name test.
 Returning `[]` instead of nil for unlisted changes fails the git-failure
