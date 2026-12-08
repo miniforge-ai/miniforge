@@ -101,7 +101,7 @@
    is judged whole: so is every file when there is no checkout or no base
    resolves."
   [artifact ctx]
-  (let [base (when (or (get ctx :execution/execute-fn) (get ctx :execution/worktree-path))
+  (let [base (when (git-change/checkout? ctx)
                (git-change/resolve-base ctx (git-change/base-candidates artifact ctx)))]
     (if-not base
       {}

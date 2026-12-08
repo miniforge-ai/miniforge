@@ -330,6 +330,11 @@
      (catch [:type :edamame/error] _
        (anomaly/exception-anomaly :invalid-input (msg/t :edited-forms/unreadable)
                                   (:throwable &throw-context)))
+     ;; tools.reader, which edamame reads strings and character literals
+     ;; with, refuses a bad escape or character name with its own ex-info.
+     (catch [:type :reader-exception] _
+       (anomaly/exception-anomaly :invalid-input (msg/t :edited-forms/unreadable)
+                                  (:throwable &throw-context)))
      ;; A built-in tag reader refuses an invalid literal with a plain
      ;; RuntimeException rather than an edamame error.
      (catch RuntimeException e
