@@ -25,57 +25,23 @@
    [ai.miniforge.agent.context-budget :as context-budget]
    [ai.miniforge.agent.model :as model]
    [ai.miniforge.agent.result-boundary :as result-boundary]
+   [ai.miniforge.agent.reviewer.addendum :as addendum]
    [ai.miniforge.agent.reviewer.artifact :as artifact]
+   [ai.miniforge.agent.reviewer.combine :as combine]
    [ai.miniforge.agent.reviewer.gates :as gates]
    [ai.miniforge.agent.reviewer.issues :as issues]
    [ai.miniforge.agent.reviewer.llm-response :as llm-response]
    [ai.miniforge.agent.reviewer.prompts :as reviewer-prompts]
    [ai.miniforge.agent.reviewer.scope :as scope]
+   [ai.miniforge.agent.reviewer.session :as session]
    [ai.miniforge.agent.role-config :as role-config]
    [ai.miniforge.agent.specialized :as specialized]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.llm.interface :as llm]
-   [ai.miniforge.loop.interface :as loop]
-   [clojure.string :as str]))
+   [ai.miniforge.loop.interface :as loop]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-;; Schemas (GateFeedback, ReviewIssue, ReviewArtifact) moved to
-;; ai.miniforge.agent.reviewer.issues (PR-C decomposition).
-;; Prompt loading, progress monitor, and per-call prompt assembly
-;; (build-review-prompt, format-artifact-for-review, enumeration-retry-prompt)
-;; moved to ai.miniforge.agent.reviewer.prompts (PR-E decomposition).
-;; Gate plumbing, error classification, deterministic decision, summary,
-;; and gate counts moved to ai.miniforge.agent.reviewer.gates (PR-D
-;; decomposition). reviewer.clj orchestrates them via the `gates/` alias.
-;; LLM review: response parsing
-;; build-review-prompt + format-artifact-for-review moved to
-;; ai.miniforge.agent.reviewer.prompts (PR-E decomposition).
-;; Scope resolution + partitioning moved to ai.miniforge.agent.reviewer.scope
-;; (PR #1039 decomposition).
-;; Issue-shape validation / sanitization / decision normalization / issue-text
-;; extraction moved to ai.miniforge.agent.reviewer.issues (PR-C decomposition).
-;; LLM-response parsing, failure-message resolution, backend-timeout
-;; detection, and enumeration-retry validator/recovery moved to
-;; ai.miniforge.agent.reviewer.llm-response (PR-F decomposition).
-;; llm-issues->recommendations moved to reviewer.issues (PR-F) — same
-;; shape as its blocking/warning siblings already there.
-;; Artifact extraction, builders, validators, lifecycle telemetry, and the
-;; backend-timeout-only error exit moved to ai.miniforge.agent.reviewer.artifact
-;; (PR-G decomposition).
-;; Agent creation
-;; Enumeration-retry validator + well-formed-recovery? +
-;; recover-review-enumeration moved to ai.miniforge.agent.reviewer.llm-response
-;; (PR-F decomposition).
-(def ^{:stratum 0} ^:private reviewer-disallowed-tools
-  "Native tools the reviewer MUST NOT call. Forces reads onto the MCP context
-   cache (context_read/grep/glob) — same mechanism as planner/implementer/
-   tester — and blocks ALL mutation: the reviewer inspects, it never writes.
-   Read/Grep/Glob/LS/Agent → use the cached read tools; Write/Edit/MultiEdit/
-   Bash → off entirely. With cached reads it can check reachability (callers,
-   related files) without native exploration or modifying anything."
-  ["Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"])
 
 (def ^{:stratum 0} ^:private default-context-window-reserve-tokens
   "Fallback when reviewer.edn omits :prompt/context-window-reserve-tokens.
@@ -108,41 +74,6 @@
       :build-shed       #(reviewer-prompts/build-review-prompt
                           input reviewer-prompts/format-artifact-manifest)
       :shed-count       (count (:code/files artifact))})))
-
-(defn- ^{:stratum 0} estimated-input-tokens
-  [system user-prompt]
-  (:estimated-input-tokens (llm/prompt-size-telemetry system user-prompt)))
-
-(defn- ^{:stratum 0} addendum-units
-  "Split a policy/knowledge addendum at natural markdown paragraph
-   boundaries. The greedy packer below preserves these units whenever
-   possible and only falls back to character chunks for a single oversized
-   paragraph."
-  [addendum]
-  (->> (str/split (or addendum "") #"\n{2,}")
-       (remove str/blank?)
-       vec))
-
-(def ^{:stratum 0} ^:private review-decision-rank
-  {:approved 0
-   :conditionally-approved 1
-   :changes-requested 2
-   :rejected 3})
-
-(defn- ^{:stratum 0} aggregate-cost-usd
-  [normalized-results]
-  (when-let [costs (seq (keep :cost-usd normalized-results))]
-    (reduce + 0M costs)))
-
-(defn- ^{:stratum 0} combined-review-content
-  [review]
-  (str "```clojure\n" (pr-str review) "\n```"))
-
-(defn- ^{:stratum 0} normalized-response
-  "Return the failed session response when it is a map; otherwise return an empty map."
-  [failed]
-  (let [response (get failed :response)]
-    (if (map? response) response {})))
 
 (defn- ^{:stratum 0} emit-prompt-size!
   "Emit an :agent/prompt-size workflow event recording the reviewer's
@@ -181,173 +112,9 @@
       (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
       (llm/chat llm-client retry-prompt retry-opts))))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} fits-effective-window?
-  [system user-prompt effective-window]
-  (or (nil? effective-window)
-      (< (estimated-input-tokens system user-prompt) effective-window)))
-
-(defn- ^{:stratum 1} strongest-review-decision
-  [reviews]
-  (->> reviews
-       (map #(issues/normalize-llm-decision (:review/decision %)))
-       (apply max-key #(get review-decision-rank % 0))))
-
-(defn- ^{:stratum 1} invoke-reviewer-session
-  "Read-only session body for the reviewer: force the MCP-read tools, build the
-   chat opts (base-opts + session MCP opts + the disallow-list + worktree cwd),
-   and call the LLM. Returns the LLM response. Run via `with-readonly-session`
-   so reads go through the context cache and nothing is written."
-  [session llm-client user-prompt on-chunk base-opts budget-usd max-turns]
-  (artifact-session/write-cursor-permissions-for-session! session reviewer-disallowed-tools)
-  (let [opts (cond-> (merge base-opts
-                            (assoc (artifact-session/session->mcp-opts session budget-usd max-turns)
-                                   :disallowed-tools reviewer-disallowed-tools))
-               ;; Thread the worktree cwd like the other roles — CWD-dependent
-               ;; backends (e.g. Cursor's project-scoped .cursor/*) need it to
-               ;; read the session's permission allowlist and the right repo root.
-               (:workdir session) (assoc :workdir (:workdir session)))]
-    (if on-chunk
-      (llm/chat-stream llm-client user-prompt on-chunk opts)
-      (llm/chat llm-client user-prompt opts))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} max-fitting-prefix-length
-  [base-system text user-prompt effective-window]
-  (loop [lo 1
-         hi (count text)
-         best 0]
-    (if (> lo hi)
-      best
-      (let [mid (quot (+ lo hi) 2)
-            prefix (subs text 0 mid)]
-        (if (fits-effective-window? (str base-system prefix) user-prompt effective-window)
-          (recur (inc mid) hi mid)
-          (recur lo (dec mid) best))))))
-
-(defn- ^{:stratum 2} combine-parsed-reviews
-  [reviews]
-  (let [multiple? (> (count reviews) 1)
-        summaries (seq (keep :review/summary reviews))]
-    (cond-> {:review/decision (strongest-review-decision reviews)
-             :review/issues (vec (mapcat #(get % :review/issues []) reviews))
-             :review/out-of-scope-observations
-             (vec (mapcat #(get % :review/out-of-scope-observations []) reviews))
-             :review/strengths (vec (mapcat #(get % :review/strengths []) reviews))
-             :review/summary (if multiple?
-                               (if summaries
-                                 (str "Split reviewer sessions:\n"
-                                      (str/join "\n"
-                                                (map-indexed
-                                                 (fn [idx summary]
-                                                   (str "- Session " (inc idx) ": " summary))
-                                                 summaries)))
-                                 "Split reviewer sessions completed.")
-                               (or (first summaries) "Review completed."))}
-      (not multiple?) (assoc :review/summary (or (first summaries)
-                                                 "Review completed.")))))
-
-(defn- ^{:stratum 2} invoke-reviewer-with-system
-  [context llm-client user-prompt on-chunk system-prompt monitor
-   budget-usd max-turns]
-  (let [base-opts (cond-> {:system system-prompt
-                           :max-turns max-turns}
-                    monitor (assoc :progress-monitor monitor))]
-    (artifact-session/with-readonly-session
-     context
-     #(invoke-reviewer-session % llm-client user-prompt on-chunk
-                               base-opts budget-usd max-turns))))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn- ^{:stratum 3} split-oversized-addendum-unit
-  [base-system unit user-prompt effective-window]
-  (loop [remaining unit
-         chunks []]
-    (cond
-      (str/blank? remaining)
-      chunks
-
-      (fits-effective-window? (str base-system remaining) user-prompt effective-window)
-      (conj chunks remaining)
-
-      :else
-      (let [n (max-fitting-prefix-length base-system remaining user-prompt effective-window)]
-        (when (pos? n)
-          (recur (subs remaining n)
-                 (conj chunks (subs remaining 0 n))))))))
-
-(defn- ^{:stratum 3} combine-normalized-review-results
-  "Combine split reviewer calls into one normalized result. Any split session
-   that fails to parse or times out keeps the combined result failed; only an
-   all-parseable set is merged into a ReviewArtifact."
-  [normalized-results]
-  (let [tokens (reduce + 0 (map #(or (:tokens %) 0) normalized-results))
-        cost-usd (aggregate-cost-usd normalized-results)
-        joined-content (str/join "\n\n--- split reviewer session ---\n\n"
-                                 (map :content normalized-results))
-        failed (first (remove :parsed-content normalized-results))]
-    (if failed
-      (assoc failed
-             :content joined-content
-             :tokens tokens
-             :cost-usd cost-usd
-             :response (cond-> (assoc (normalized-response failed)
-                                      :tokens tokens)
-                         cost-usd (assoc :cost-usd cost-usd)))
-      (let [review (combine-parsed-reviews (mapv :parsed-content normalized-results))
-            content (combined-review-content review)
-            response (cond-> {:success true
-                              :success? true
-                              :content content
-                              :tokens tokens}
-                       cost-usd (assoc :cost-usd cost-usd))]
-        {:response response
-         :content content
-         :response-success? true
-         :llm-error nil
-         :parsed-content review
-         :tokens tokens
-         :cost-usd cost-usd
-         :usable? true}))))
-
-;------------------------------------------------------------------------------ Layer 4
-
-(defn- ^{:stratum 4} split-addendum-into-fitting-chunks
-  "Return addendum chunks that each fit with the base system and user prompt,
-   or nil when even the base system plus user prompt is over budget."
-  [base-system addendum user-prompt effective-window]
-  (when (and (not (str/blank? addendum))
-             (fits-effective-window? base-system user-prompt effective-window))
-    (loop [remaining (addendum-units addendum)
-           current ""
-           chunks []]
-      (if (empty? remaining)
-        (cond-> chunks
-          (not (str/blank? current)) (conj current))
-        (let [unit (first remaining)
-              more (rest remaining)
-              candidate (if (str/blank? current)
-                          unit
-                          (str current "\n\n" unit))]
-          (cond
-            (fits-effective-window? (str base-system candidate) user-prompt effective-window)
-            (recur more candidate chunks)
-
-            (not (str/blank? current))
-            (recur remaining "" (conj chunks current))
-
-            :else
-            (when-let [oversized-chunks
-                       (seq (split-oversized-addendum-unit
-                             base-system unit user-prompt effective-window))]
-              (recur more "" (into chunks oversized-chunks)))))))))
-
-(defn- ^{:stratum 4} invoke-reviewer-sessions
+(defn- ^{:stratum 0} invoke-reviewer-sessions
   [context llm-client user-prompt on-chunk systems monitor budget-usd max-turns]
-  (let [sessions (mapv #(invoke-reviewer-with-system
+  (let [sessions (mapv #(session/invoke-reviewer-with-system
                          context llm-client user-prompt on-chunk %
                          monitor budget-usd max-turns)
                        systems)
@@ -364,7 +131,7 @@
                      (result-boundary/normalize-llm-result
                       {:response (first responses)
                        :parse-response llm-response/parse-review-response})
-                     (combine-normalized-review-results
+                     (combine/combine-normalized-review-results
                       (mapv #(result-boundary/normalize-llm-result
                               {:response %
                                :parse-response llm-response/parse-review-response})
@@ -373,7 +140,9 @@
            :codex-answers codex-answers
            :codex-answer-log answer-log)))
 
-(defn- ^{:stratum 4} recover-review-enumeration-across-sessions
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} recover-review-enumeration-across-sessions
   [llm-client systems monitor on-chunk user-prompt prior-content]
   (if (= 1 (count systems))
     (llm-response/recover-review-enumeration
@@ -386,7 +155,7 @@
      on-chunk user-prompt prior-content)
     (let [retry-prompt (reviewer-prompts/enumeration-retry-prompt
                         user-prompt prior-content)
-          normalized (combine-normalized-review-results
+          normalized (combine/combine-normalized-review-results
                       (mapv #(result-boundary/normalize-llm-result
                               {:response (invoke-enumeration-retry-session
                                           llm-client retry-prompt on-chunk %
@@ -397,24 +166,9 @@
       (when (and re-review (llm-response/well-formed-recovery? re-review))
         re-review))))
 
-;------------------------------------------------------------------------------ Layer 5
+;------------------------------------------------------------------------------ Layer 2
 
-(defn- ^{:stratum 5} review-session-systems
-  "Resolve the system prompts to use for the review. Most reviews use one
-   system prompt. If the compiled policy/knowledge addendum pushes the shed
-   prompt over budget, split that addendum across multiple LLM sessions so
-   every compiled rule is still applied."
-  [base-system behavior-addendum user-prompt prompt-budget]
-  (if-not (:over-after-shed? prompt-budget)
-    [(str base-system behavior-addendum)]
-    (when-let [chunks (seq (split-addendum-into-fitting-chunks
-                            base-system behavior-addendum user-prompt
-                            (:effective-window prompt-budget)))]
-      (mapv #(str base-system %) chunks))))
-
-;------------------------------------------------------------------------------ Layer 6
-
-(defn ^{:stratum 6} create-reviewer
+(defn ^{:stratum 2} create-reviewer
   "Create a Reviewer agent with optional configuration overrides.
 
    The Reviewer performs LLM-backed semantic code review plus deterministic
@@ -507,7 +261,7 @@
                                         :window (:window prompt-budget)
                                         :estimated-tokens-before (:est-full prompt-budget)
                                         :estimated-tokens-after (:est-final prompt-budget)}}))
-                  session-systems (review-session-systems
+                  session-systems (addendum/review-session-systems
                                    base-system behavior-addendum
                                    user-prompt prompt-budget)
                   split-session? (> (count session-systems) 1)
@@ -811,11 +565,6 @@
 
       :repair-fn artifact/repair-review-artifact})))
 
-;; Public-API accessors (review-summary, approved?, rejected?,
-;; conditionally-approved?, changes-requested?, get-blocking-issues,
-;; get-warnings, get-recommendations, get-issues, get-strengths) moved to
-;; ai.miniforge.agent.reviewer.artifact (PR-G decomposition).
-;; Downstream consumers reach them via agent.interface.specialized.
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   ;; Create a reviewer with default gates (gate-only mode)
