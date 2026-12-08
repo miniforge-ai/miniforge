@@ -65,6 +65,11 @@
 
 (def ^{:stratum 0} ^:private caller-path "src/demo/caller.clj")
 
+(def ^{:stratum 0} ^:private shadow-path
+  "A written file declaring demo.caller, which caller-path already holds:
+   requiring the name loads caller-path, not this file."
+  "src/demo/shadow.clj")
+
 (def ^{:stratum 0} ^:private no-ns-path
   "A file on the classpath that declares no namespace, as data_readers.clj."
   "src/data_readers.clj")
@@ -126,6 +131,13 @@
                             [(written-file caller-path unloadable-caller :create)])]
       (is (false? (:passed? result)))
       (is (= :load-failed (-> result :errors first :type)))
+      (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
+
+(deftest ^{:stratum 2} the-written-file-is-loaded-not-its-namespace-name-test
+  (testing "given a written file whose namespace another, loadable file already holds → the written file fails the gate"
+    (let [result (check-in! (assoc (project-with-caller loadable-caller) shadow-path unloadable-caller)
+                            [(written-file shadow-path unloadable-caller :create)])]
+      (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
 
 (deftest ^{:stratum 2} a-namespace-that-loads-passes-test

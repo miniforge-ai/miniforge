@@ -79,7 +79,8 @@ budget and covers one concern.
   `load/run` can reuse it.
 - `gate/load/run.clj`: runs a command where the checkout is.
   `run-in-capsule` uses `:execution/execute-fn` in
-  `:execution/capsule-workdir`. `run-on-host` uses babashka.process in
+  `:execution/capsule-workdir`. An executor error that carries no output
+  streams keeps its message as the failure output. `run-on-host` uses babashka.process in
   `:execution/worktree-path`, with the output cap of
   `subprocess/drain-stream`, and stops the process tree after the bound.
 - `gate/load/program.clj`: picks the kept `.clj`/`.cljc` files. It builds
@@ -89,9 +90,13 @@ budget and covers one concern.
   status, because a loaded namespace can exit 78 too. The script removes
   the `.cpcache` that `-Spath` writes unless the checkout already had one,
   so a later `git add -A` cannot stage it.
-- The JVM program requires the namespace in the first form of each written
-  file under a classpath directory. It runs the requires in a future
-  bounded by the gate's time bound. Before it exits, it prints its report
+- The JVM program `load-file`s each written file under a classpath
+  directory whose first form is an `ns` form. `load-file` compiles that
+  exact file. `require` would load whichever file the classpath resolves
+  the namespace name to, so a written file that declares an existing
+  namespace would go unchecked. The program runs the loads in a future
+  bounded by the gate's time bound. The command is printed with readable,
+  unbounded printer settings, whatever the caller has bound. Before it exits, it prints its report
   on a line of its own, so a namespace that prints without a newline does
   not hide the report. The report lists the files that are not on the
   classpath, or says the load timed out. The JVM stops itself because, in
@@ -155,6 +160,8 @@ budget and covers one concern.
   tested:
   - a loadable namespace that prints without a newline passes, with an
     off-classpath warning;
+  - a broken written file that declares a namespace a loadable file
+    already holds fails;
   - a namespace whose load outlives the JVM's bound stops its own JVM;
   - no `.cpcache` is left;
   - a checkout without `deps.edn` is skipped.

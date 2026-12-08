@@ -45,9 +45,10 @@
 (def ^{:stratum 0} load-program
   "Evaluated with `targets` bound to written file paths, `bound-ms` to the
    gate's time bound and `self-stop-exit` to `self-stop-exit-code`:
-   requires the namespace each one under a classpath directory declares in
-   its first form, then prints the report the gate reads on a line of its
-   own. :gate.load/not-on-classpath lists the paths off it, and the JVM
+   loads each one under a classpath directory whose first form is an ns
+   form, with load-file, so the written file is compiled and not whichever
+   file the classpath resolves its namespace name to. Then it prints the
+   report the gate reads on a line of its own. :gate.load/not-on-classpath lists the paths off it, and the JVM
    exits 0 even when a loaded namespace left a thread running. Past
    `bound-ms` it reports :gate.load/timed-out and exits instead: in a
    capsule the executor's bound stops only the runtime CLI, not this JVM.
@@ -59,13 +60,12 @@
          on-cp? (fn [path]
                   (let [file (.getCanonicalPath (java.io.File. path))]
                     (some (fn [root] (.startsWith file root)) roots)))
-         ns-of  (fn [path]
-                  (with-open [r (java.io.PushbackReader. (clojure.java.io/reader path))]
-                    (let [form (read {:eof nil :read-cond :allow} r)]
-                      (when (and (seq? form) (= 'ns (first form)))
-                        (second form)))))]
-     (let [loading (future (doseq [ns-sym (keep ns-of (filter on-cp? targets))]
-                             (require ns-sym))
+         ns-file? (fn [path]
+                    (with-open [r (java.io.PushbackReader. (clojure.java.io/reader path))]
+                      (let [form (read {:eof nil :read-cond :allow} r)]
+                        (and (seq? form) (= 'ns (first form))))))]
+     (let [loading (future (doseq [path (filter ns-file? (filter on-cp? targets))]
+                             (load-file path))
                            true)
            loaded? (try (deref loading bound-ms false)
                         (catch java.util.concurrent.ExecutionException e
@@ -76,6 +76,14 @@
               {:gate.load/timed-out true}))
        (flush)
        (System/exit (if loaded? 0 self-stop-exit)))))
+
+(defn ^{:stratum 0} readable-str
+  "X printed readably and in full, whatever printer bindings the caller
+   has: the load command evaluates what this prints."
+  [x]
+  (binding [*print-length* nil *print-level* nil *print-readably* true
+            *print-meta* false *print-dup* false]
+    (pr-str x)))
 
 (defn ^{:stratum 0} clojure-source?
   "True for a path a JVM can require."
@@ -131,7 +139,7 @@
    release's `git add -A` cannot stage it."
   [aliases targets bound-ms]
   (let [alias-flag (str "-A" (str/join (map str aliases)))
-        no-deps    (str "{ echo " (gate-shell/shell-quote (pr-str no-deps-report))
+        no-deps    (str "{ echo " (gate-shell/shell-quote (readable-str no-deps-report))
                         "; exit " no-deps-exit-code "; }")
         script     (str "[ -f deps.edn ] || " no-deps "\n"
                         "kept=; [ -e .cpcache ] && kept=1\n"
@@ -141,7 +149,7 @@
                         "exec java -cp \"$cp\" clojure.main -e \"$1\"")
         bindings   ['targets (list 'quote targets) 'bound-ms bound-ms
                     'self-stop-exit self-stop-exit-code]
-        program    (pr-str (list 'let bindings load-program))]
+        program    (readable-str (list 'let bindings load-program))]
     ["sh" "-c" script "sh" program]))
 
 (defn ^{:stratum 1} loaded-result

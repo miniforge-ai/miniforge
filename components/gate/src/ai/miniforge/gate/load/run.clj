@@ -56,7 +56,8 @@
       (when (.isAlive java-process) (stop!)))))
 
 (defn ^{:stratum 0} run-in-capsule
-  "Run ARGV through CTX's executor, which bounds it by TIMEOUT-MS."
+  "Run ARGV through CTX's executor, which bounds it by TIMEOUT-MS. An
+   executor error with no streams keeps its message as :err."
   [ctx argv timeout-ms]
   (let [exec!     (get ctx :execution/execute-fn)
         workdir   (get ctx :execution/capsule-workdir)
@@ -68,7 +69,7 @@
         timed-out (boolean (or (:timed-out? r) (get-in r [:data :timed-out?])))]
     {:exit       exit
      :out        (str (get-in r [:data :stdout] ""))
-     :err        (str (get-in r [:data :stderr] ""))
+     :err        (str (get-in r [:data :stderr] (get-in r [:error :message] "")))
      :timed-out? timed-out}))
 
 ;------------------------------------------------------------------------------ Layer 1

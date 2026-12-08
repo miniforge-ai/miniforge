@@ -88,6 +88,12 @@
            (-> (sut/outcome->result {:exit 1 :out "only out" :err ""} aliases any-bound-ms)
                :errors first :message)))))
 
+(deftest ^{:stratum 1} load-command-ignores-the-callers-printer-test
+  (testing "given bounded, unreadable printer bindings → the same command as with the defaults"
+    (is (= (sut/load-command aliases [clojure-path] any-bound-ms)
+           (binding [*print-length* 1 *print-level* 1 *print-readably* false]
+             (sut/load-command aliases [clojure-path] any-bound-ms))))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (sut/outcome->result {:exit 0 :out (report-line {:gate.load/not-on-classpath []}) :err ""}

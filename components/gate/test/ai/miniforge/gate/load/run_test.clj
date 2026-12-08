@@ -48,6 +48,11 @@
       (is (= [["'sh' '-c' 'echo it'\"'\"'s'" {:timeout-ms short-bound-ms :workdir "/workspace"}]]
              @calls))
       (is (= {:exit 1 :out "" :err "it's broken" :timed-out? false} outcome))))
+  (testing "given an executor error with no streams → its message as stderr"
+    (let [answer {:ok? false :error {:code :exec-failed :message "container is gone"}}
+          ctx    {:execution/execute-fn (recording-executor (atom []) answer)}]
+      (is (= {:exit 1 :out "" :err "container is gone" :timed-out? false}
+             (sut/run-in-capsule ctx ["true"] short-bound-ms)))))
   (testing "given the executor reports a timeout → timed out"
     (let [ctx {:execution/execute-fn (recording-executor (atom []) {:ok? false :timed-out? true})}]
       (is (:timed-out? (sut/run-in-capsule ctx ["true"] short-bound-ms))))))
