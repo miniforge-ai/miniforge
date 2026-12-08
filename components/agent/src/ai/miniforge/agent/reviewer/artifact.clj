@@ -31,8 +31,10 @@
      observations and wrap it with metrics.
    - `validate-review-artifact` / `repair-review-artifact` — malli
      schema check + minimal self-repair for the loop validator.
-   - `enter-review` / `leave-review` / `timeout-only-error-result` —
-     phase-lifecycle telemetry + the backend-timeout-only error exit.
+   - `enter-review` / `leave-review` — phase-lifecycle telemetry.
+   - `no-verdict-error-result` and its exits `timeout-only-error-result`
+     and `context-overflow-error-result` — error results for an LLM that
+     produced no review verdict.
    - Public-API accessors (`approved?`, `rejected?`, `get-issues`, …)
      used by phase-software-factory and downstream consumers through
      `agent.interface.specialized`.
@@ -249,7 +251,44 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} timeout-only-error-result
+(defn ^{:stratum 1} no-verdict-error-result
+  "Reviewer exit when the LLM produced no review verdict. Emits the
+   phase-completed telemetry with `code` as its error code, and returns an
+   error response whose `:data` is the LLM error's data with `code` and
+   `data` merged over it. The response has no `:output`, so the review
+   phase reads no review decision. `:metrics` still reports the
+   deterministic gate outcome, the tokens and cost the LLM calls spent, and
+   whether the backend left usage or cost unreported."
+  [logger normalized gate-result counts duration
+   {:keys [code message data tokens cost-usd]}]
+  (leave-review logger {:review/decision (:decision gate-result)
+                        :duration-ms duration
+                        :gates-passed (:passed counts)
+                        :gates-failed (:failed counts)
+                        :llm? true
+                        :status :error
+                        :error-code code})
+  (assoc
+   (result-boundary/error-response
+    normalized
+    message
+    {:data (merge (or (some-> normalized :llm-error :data) {})
+                  {:code code}
+                  data)})
+   :metrics
+   (cond-> {:decision (:decision gate-result)
+            :gates-passed (:passed counts)
+            :gates-failed (:failed counts)
+            :gates-total (:total counts)
+            :duration-ms duration
+            :tokens tokens}
+     cost-usd (assoc :cost-usd cost-usd)
+     (:usage-unavailable? normalized) (assoc :usage-unavailable? true)
+     (:cost-unavailable? normalized) (assoc :cost-unavailable? true))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} timeout-only-error-result
   "Normalize the reviewer exit path when the LLM only reports its own timeout.
 
    This preserves backend timeout metadata, emits the standard phase-completed
@@ -269,32 +308,14 @@
                       :gate-decision (:decision gate-result)
                       :blocking-issues blocking-issues
                       :duration-ms duration}})
-    (leave-review logger {:review/decision (:decision gate-result)
-                          :duration-ms duration
-                          :gates-passed (:passed counts)
-                          :gates-failed (:failed counts)
-                          :llm? true
-                          :status :error
-                          :error-code :reviewer/backend-timeout})
-    (assoc
-     (result-boundary/error-response
-      normalized
-      timeout-failure-message
-      {:data (merge (or (some-> normalized :llm-error :data) {})
-                    {:code :reviewer/backend-timeout
-                     :blocking-issues blocking-issues})})
-     :metrics
-     (cond-> {:decision (:decision gate-result)
-              :gates-passed (:passed counts)
-              :gates-failed (:failed counts)
-              :gates-total (:total counts)
-              :duration-ms duration
-              :tokens tokens}
-       cost-usd (assoc :cost-usd cost-usd)
-       (:usage-unavailable? normalized) (assoc :usage-unavailable? true)
-       (:cost-unavailable? normalized) (assoc :cost-unavailable? true)))))
+    (no-verdict-error-result logger normalized gate-result counts duration
+                             {:code :reviewer/backend-timeout
+                              :message timeout-failure-message
+                              :data {:blocking-issues blocking-issues}
+                              :tokens tokens
+                              :cost-usd cost-usd})))
 
-(defn ^{:stratum 1} context-overflow-error-result
+(defn ^{:stratum 2} context-overflow-error-result
   "Reviewer exit when the assembled prompt exceeds the model's context window
    after every faithful reduction has been tried: artifact bodies shed to a
    manifest and compiled policy/knowledge addenda split across multiple LLM
@@ -308,23 +329,7 @@
                     :gates-passed (:passed counts)
                     :gates-failed (:failed counts)
                     :duration-ms duration}})
-  (leave-review logger {:review/decision (:decision gate-result)
-                        :duration-ms duration
-                        :gates-passed (:passed counts)
-                        :gates-failed (:failed counts)
-                        :llm? true
-                        :status :error
-                        :error-code :reviewer/context-overflow})
-  (assoc
-   (result-boundary/error-response
-    normalized
-    overflow-message
-    {:data (merge (or (some-> normalized :llm-error :data) {})
-                  {:code :reviewer/context-overflow})})
-   :metrics
-   {:decision (:decision gate-result)
-    :gates-passed (:passed counts)
-    :gates-failed (:failed counts)
-    :gates-total (:total counts)
-    :duration-ms duration
-    :tokens 0}))
+  (no-verdict-error-result logger normalized gate-result counts duration
+                           {:code :reviewer/context-overflow
+                            :message overflow-message
+                            :tokens 0}))
