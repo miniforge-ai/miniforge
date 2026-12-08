@@ -25,6 +25,9 @@
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.tenancy.interface :as tenancy]
+   [ai.miniforge.workflow.context :as workflow-context]
+   [ai.miniforge.workflow.execution-dag :as execution-dag]
+   [ai.miniforge.phase-software-factory.release-publish :as release-publish]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -51,8 +54,24 @@
                       :execution-opts {:worktree-path "/tmp/execution-worktree"}})]
         (is (= "/tmp/execution-worktree" (:worktree-path context)))
         (is (= "/tmp/repo-root" (:source-root context)))
-        (is (= {:worktree-path "/tmp/execution-worktree"}
-               (:execution/opts context)))))))
+        (is (not (contains? context :execution/opts)))))))
+
+(deftest ^{:stratum 0} prepare-only-options-reach-release-and-disable-child-publication-test
+  (with-redefs [worktree/worktree-root (constantly "/tmp/repo-root")
+                es/create-streaming-callback (fn [& _] nil)
+                es/workflow-started (fn [& _] {})
+                es/publish! (fn [& _] nil)]
+    (let [options (sut/create-workflow-context
+                   {:callbacks {} :event-stream :stream :workflow-id (random-uuid)
+                    :workflow-type :canonical-sdlc :workflow-version "1.0.0"
+                    :execution-opts {:create-pr? false :disable-dag-execution true
+                                     :release/base-branch "main"}})
+          context (workflow-context/create-context
+                    {:workflow/id :test :workflow/pipeline []} {} options)
+          publication (release-publish/build-publish-context context {} nil)]
+      (is (false? (:create-pr? publication)))
+      (is (= "main" (:base-branch publication)))
+      (is (= :disabled (execution-dag/dag-skip-reason :plan {} context))))))
 
 (deftest ^{:stratum 0} create-workflow-context-falls-back-to-discovered-worktree-test
   (testing "repo root is used only when no explicit execution worktree is present"
@@ -119,6 +138,26 @@
   (testing "llm.backend written as a symbol by an older `config set` still selects that backend"
     (with-redefs [config/load-config (constantly {:llm {:backend 'opencode}})]
       (is (= :opencode (llm/client-backend (sut/create-llm-client nil nil true)))))))
+
+(deftest ^{:stratum 0} configured-model-reaches-the-backend-preflight-client-test
+  (let [model "openrouter/openai/gpt-6.1-terra"]
+    (with-redefs [config/load-config (constantly {:llm {:backend :opencode :model model}})]
+      (let [client (sut/create-llm-client nil nil true)
+            args ((get-in llm/backends [:opencode :args-fn]) {:prompt "OK" :model (llm/client-model client)})]
+        (is (= model (llm/client-model client)))
+        (is (some #{["--model" model]} (partition 2 1 args)))))))
+
+(deftest ^{:stratum 0} explicit-session-identity-survives-runtime-decoration-test
+  (let [id (random-uuid)]
+    (with-redefs [worktree/worktree-root (constantly "/tmp/repo-root")
+                  context-git/get-git-info (constantly nil)]
+      (is (= id (get-in (sut/decorate-spec-with-runtime-context {} {:session-id id})
+                         [:spec/metadata :session-id])))
+      (is (uuid? (get-in (sut/decorate-spec-with-runtime-context {} {:session-id nil})
+                         [:spec/metadata :session-id])))
+      (is (= {:id "attempt"} (get-in (sut/decorate-spec-with-runtime-context
+                                      {:spec/metadata {:catalog/attempt {:id "attempt"}}} {:session-id id})
+                                     [:spec/metadata :catalog/attempt]))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

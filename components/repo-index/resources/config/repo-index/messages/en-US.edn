@@ -29,6 +29,13 @@
   :prompt/gate-failures-intro
   "Your previous attempt was DENIED by deterministic gates. The same change resubmitted unchanged will be denied again. Fix every item below (search the whole repo when a stale reference is named), then resubmit:"
 
+  ;; Implementer prompt — denials from rounds before the latest one
+  :prompt/earlier-gate-failures-header
+  "Earlier gate denials — keep these fixed"
+
+  :prompt/earlier-gate-failures-intro
+  "Gates denied the items below in earlier rounds of this task. The current code may already fix them. Your change this round must keep every one of them fixed; do not reintroduce any of them:"
+
   ;; task->text section headers
   :prompt/plan-header             "Plan"
   :prompt/intent-header           "Intent"

@@ -119,6 +119,14 @@
           (and (string? msg)
                (re-find #"(?i)type:\s*(stream-idle|stagnation|hard-limit)" msg))))))
 
+(defn ^{:stratum 0} turn-cut-in-result?
+  "True when the implementer refused a turn that was cut before the agent
+   finished: the CLI's --max-turns budget or the client's `:max-total`
+   ceiling (`:implementer/cut-by`). The files on disk are the cut turn's
+   partial work, so the curator must not promote them."
+  [result]
+  (some? (get-in result [:error :data :implementer/cut-by])))
+
 (defn ^{:stratum 0} extract-error-message
   "Extract the most relevant error message from an agent result."
   [result default-msg]
@@ -141,13 +149,15 @@
       (:output result)))
 
 (defn ^{:stratum 0} with-implementer-spend
-  "Put the implementer turn's `:tokens` and `:cost-usd` back on `result`'s
+  "Put the implementer turn's `:tokens` and `:cost-usd`, and its
+   `:usage-unavailable?` and `:cost-unavailable?` marks, back on `result`'s
    metrics. The curator spends no implementer tokens, but its response
    builder fills `:tokens 0`; wherever its result or metrics stand in for
-   the implementer's, the turn's measured spend must survive, on success
-   and on failure alike."
+   the implementer's, the turn's measured spend, and whether part of it is
+   unknown, must survive, on success and on failure alike."
   [result impl-result]
-  (let [spend (select-keys (:metrics impl-result) [:tokens :cost-usd])]
+  (let [spend (select-keys (:metrics impl-result)
+                           [:tokens :cost-usd :usage-unavailable? :cost-unavailable?])]
     (cond-> result
       (seq spend) (update :metrics merge spend))))
 

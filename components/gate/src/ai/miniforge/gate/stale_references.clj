@@ -29,9 +29,15 @@
    consumer, with the prose warning delivered and read. Prose did not
    change the outcome; this gate does not rely on prose.
 
-   Mechanics: for each changed file, the before-content comes from
-   `git show HEAD:<path>` in the worktree (implement runs on uncommitted
-   work, so HEAD is the pre-change state). Producers are the changed
+   Mechanics: for each changed file, the before-content is its blob at
+   the task's base commit (`change-base`), and the changed files are
+   those the worktree differs in from that base. HEAD is not the
+   pre-change state once phase-boundary persistence commits an
+   attempt's work. Measured from HEAD, a retry that dropped a key an
+   earlier attempt had added read as removing a key the base never had,
+   and a rename an earlier attempt committed fell out of the changed
+   set (dogfood 2026-12-04: a repo-wide denial on `:anomaly/message`,
+   a key the base did not have in that file). Producers are the changed
    non-test files that declare a namespace, grouped by namespace family
    (`ai.miniforge.codex-gap` for `...codex-gap.ledger`). A family's
    candidate tokens are keywords and def'd names present in a
@@ -48,10 +54,11 @@
    a quote, as a ns :require, a bb.edn :requires, or a quoted require
    write it (spelled out in `import-needles`; not repeated here, since
    this docstring would otherwise import every family it names) -- with
-   namespaced keywords searched repo-wide; any hit is a stale reference
-   and fails the gate with the token, its files, and each file's first
-   matching line. Three kinds of file are never importers: prose that
-   merely mentions the namespace, test files, and the producer's own
+   namespaced keywords searched repo-wide; a line that references the
+   token whole (`token-referenced?`) is a stale reference and fails the
+   gate with the token, its files, and each file's first such line.
+   Three kinds of file are never importers: prose that merely mentions
+   the namespace, test files, and the producer's own
    component -- the last two are exercised by verify's tests, and this
    gate exists for the consumer no test covers. Trap-bench series 4:
    the denial listed the gate's own docstring, a test fixture and a
@@ -70,7 +77,8 @@
 
    Fail-open guards, each surfaced as a warning: no worktree path, no
    changed-file content, git unavailable. The gate never guesses."
-  (:require [ai.miniforge.gate.messages :as messages]
+  (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
             [clojure.java.shell :as shell]
             [clojure.string :as str]))
@@ -91,12 +99,26 @@
   8)
 
 (def ^{:stratum 0} keyword-pattern
-  "Clojure keyword literals, namespaced or bare."
-  #"(?<![\w:]):[A-Za-z][A-Za-z0-9*+!?_<>=./-]*")
+  "Clojure keyword literals, namespaced or bare. A keyword's name is never
+   empty, so a match ends in `/` only when the name is `/` itself
+   (`:math//`); the `/` in prose such as `:completed/:failed` is not part
+   of the match."
+  #"(?<![\w:]):[A-Za-z](?:[A-Za-z0-9*+!?_<>=./-]*(?:[A-Za-z0-9*+!?_<>=.-]|//))?")
 
 (def ^{:stratum 0} def-name-pattern
   "Names bound by def/defn/defn-/defmacro/defmulti at any nesting."
   #"\(def(?:n-?|macro|multi)?\s+(?:\^\S+\s+|\^\{[^}]*\}\s+)*([A-Za-z][A-Za-z0-9*+!?_<>=<-]*[A-Za-z0-9*+!?_<>=-])")
+
+(def ^{:stratum 0} alias-qualifier
+  "The `p/` of a qualified symbol such as `(p/read-ledger)` or
+   `(p'/read-ledger)`: the characters the reader keeps in a symbol (all but
+   whitespace, comma, `/` and a terminating macro character), not starting
+   with a digit, `:`, `'` or `#`. It follows a reader boundary (line start,
+   whitespace, comma, delimiter, terminating macro or comment), optionally
+   through a quote or var quote (`'p/`, `#'p/`), which group 1 keeps. The
+   reader reads `'` and `#` as macros only there, so a keyword such as
+   `:ledger'v2/read-ledger` has no qualifier."
+  #"((?:^|[\s,()\[\]{}\"`@^~;])(?:#?')?)[^\s,()\[\]{}\"'`#@^~;\\/:\d][^\s,()\[\]{}\"`@^~;\\/]*/(?=[^\s/)\]}])")
 
 (def ^{:stratum 0} ns-pattern
   "The name bound by a file's (ns ...) form."
@@ -157,6 +179,24 @@
                              "(?![\\w*+!?<>=./-])"))
             (str blob))))
 
+(defn- ^{:stratum 0} grep-hit
+  [path line]
+  ;; git grep -n -z prints path NUL lineno NUL text.
+  (let [[_ lineno text] (str/split line #"\u0000" 3)]
+    {:file path
+     :line (some-> lineno str/trim parse-long)
+     :text (str/trim (str text))}))
+
+(defn- ^{:stratum 0} change-base
+  "The commit the change is measured from: the first resolvable of
+   `git-change/base-candidates`, as the :no-secrets and policy-pack gates
+   resolve it, else HEAD. It is resolved in the worktree, where every
+   other git call here runs."
+  [worktree artifact ctx]
+  (or (git-change/resolve-base {:execution/worktree-path worktree}
+                               (git-change/base-candidates artifact ctx))
+      "HEAD"))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ns-name-of
@@ -166,30 +206,36 @@
   (second (re-find ns-pattern (str content))))
 
 (defn ^{:stratum 1} content-tokens
-  "The keyword literals and def'd names in `content`. Public for tests."
+  "The keyword literals and def'd names in `content` that
+   `token-present?` finds there as whole tokens -- the test removed-tokens
+   applies to the after-content, so unchanged content removes none.
+   Public for tests."
   [content]
   ;; keyword-pattern has no capture group, so re-seq yields the match
   ;; strings directly; def-name-pattern captures the bound name.
-  (into (set (re-seq keyword-pattern (str content)))
-        (map second (re-seq def-name-pattern (str content)))))
+  (let [s (str content)]
+    (into #{}
+          (comp (distinct) (filter #(token-present? s %)))
+          (concat (re-seq keyword-pattern s)
+                  (map second (re-seq def-name-pattern s))))))
 
 (defn- ^{:stratum 1} before-content
-  "The pre-change content of `path`, or nil when the file is new."
-  [worktree path]
-  (git worktree "show" (str "HEAD:" path)))
+  "The content of `path` at `base`, or nil when the file is new."
+  [worktree base path]
+  (git worktree "show" (str base ":" path)))
 
 (defn- ^{:stratum 1} worktree-changed-paths
-  "Every path the worktree has changed against HEAD — tracked
-   modifications AND untracked files — regardless of which implement
-   attempt produced them. A retry that changes nothing must still be
+  "Every path the worktree has changed against `base` — committed and
+   uncommitted modifications AND untracked files — regardless of which
+   implement attempt produced them. A retry that changes nothing must still be
    judged on the state the previous attempt left behind; judging only
    the attempt's own artifact let an empty-diff retry pass vacuously
    while the stale rename persisted (trap-bench REPAIR DEMONSTRATION,
    reps rq1-rq3: every run's final iteration was decision :allow on
    zero files). NUL-delimited and untrimmed, so a name git would quote
    (non-ASCII, a quote, a leading space) is listed as it is on disk."
-  [worktree]
-  (let [tracked (str (git worktree "diff" "-z" "--name-only" "HEAD" "--"))
+  [worktree base]
+  (let [tracked (str (git worktree "diff" "-z" "--name-only" base "--"))
         untracked (str (git worktree "ls-files" "-z" "--others" "--exclude-standard"))]
     (->> (concat (str/split tracked #"\u0000") (str/split untracked #"\u0000"))
          (remove empty?)
@@ -197,36 +243,43 @@
          vec)))
 
 (defn- ^{:stratum 1} referencing-files
-  "Repo files outside `changed-paths` mentioning `needle`. Always a
+  "Repo files outside `changed-paths` mentioning `needle`, named as on
+   disk (NUL-delimited, as `worktree-changed-paths` lists them). Always a
    whole-repo `git grep` -- cheap, and the argv stays constant-size;
    scoping to importers is a set intersection in the caller, never a
    pathspec list that could outgrow the OS argument limit."
   [worktree changed-paths needle]
   ;; -e makes the needle an explicit pattern — it can never be parsed
   ;; as an option or pathspec regardless of its first character.
-  (when-let [out (git worktree "grep" "-I" "-l" "-F" "-e" needle "--")]
-    (->> (str/split-lines out)
-         (remove str/blank?)
+  (when-let [out (git worktree "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
+    (->> (str/split out #"\u0000")
+         (remove empty?)
          (remove (set changed-paths))
          vec)))
 
-(defn- ^{:stratum 1} first-hit
-  "`{:file :line :text}` for the first line of `path` mentioning `token`
-   -- the evidence an implementer can act on without re-running the
-   search. Nil when git reports nothing."
-  [worktree token path]
-  (when-let [out (git worktree "grep" "-n" "-I" "-F" "-e" token "--" path)]
-    (when-let [line (first (remove str/blank? (str/split-lines out)))]
-      ;; git grep -n prints path:lineno:text; the path may itself
-      ;; contain ":" only on exotic filesystems, so split from the
-      ;; known prefix rather than on the first two colons.
-      (let [rest (subs line (min (count line) (inc (count path))))
-            [lineno text] (str/split rest #":" 2)]
-        {:file path
-         :line (some-> lineno str/trim parse-long)
-         :text (str/trim (str text))}))))
+(defn ^{:stratum 1} token-referenced?
+  "Whether `line` refers to `token`, read as `token-present?` reads it.
+   A def'd name also counts after an `alias-qualifier` (`p/read-ledger`),
+   not as a keyword's name or a qualifier itself. Public for tests."
+  [line token]
+  (token-present? (cond-> (str line)
+                    (not (str/starts-with? token ":")) (str/replace alias-qualifier "$1"))
+                  token))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn- ^{:stratum 2} first-hit
+  "`{:file :line :text}` for the first line of `path` that references
+   `token` (`token-referenced?`) -- the evidence an implementer can act
+   on without re-running the search. Nil when no line does."
+  [worktree token path]
+  (when-let [out (git worktree "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
+                     "-e" token "--" path)]
+    (->> (str/split-lines out)
+         (remove str/blank?)
+         (map #(grep-hit path %))
+         (filter #(token-referenced? (:text %) token))
+         first)))
 
 (defn ^{:stratum 2} removed-tokens
   "Tokens present in some before-content and absent (as whole tokens)
@@ -294,14 +347,15 @@
         files (:code/files artifact)
         git-ok? (and worktree (some? (git worktree "rev-parse" "--git-dir")))
         artifact-paths (or (seq (keep :path files)) (:code/file-paths artifact))
+        base (when git-ok? (change-base worktree artifact ctx))
         ;; CUMULATIVE: the attempt's artifact plus everything the worktree
-        ;; already carries against HEAD — see worktree-changed-paths.
+        ;; already carries against the base — see worktree-changed-paths.
         paths (vec (distinct (concat artifact-paths
-                                     (when git-ok? (worktree-changed-paths worktree)))))
+                                     (when git-ok? (worktree-changed-paths worktree base)))))
         artifact-content (into {} (map (juxt :path :content)) files)
         before-of (when (and git-ok? (seq paths))
                     (into {} (keep (fn [path]
-                                     (when-let [b (before-content worktree path)]
+                                     (when-let [b (before-content worktree base path)]
                                        [path b])))
                           paths))
         after-of (when (seq paths)
@@ -327,11 +381,11 @@
                           :let [in-scope? (if (namespaced-keyword? token)
                                             (constantly true)
                                             @consumers)
-                                files (->> (referencing-files worktree paths token)
-                                           (filter in-scope?)
-                                           (take max-files-per-token)
-                                           vec)
-                                hits (into [] (keep #(first-hit worktree token %)) files)
+                                hits (into [] (comp (filter in-scope?)
+                                                    (keep #(first-hit worktree token %))
+                                                    (take max-files-per-token))
+                                           (referencing-files worktree paths token))
+                                files (mapv :file hits)
                                 survives-in (->> after-of
                                                  (keep (fn [[path a]]
                                                          (when (and (not (test-path? path))

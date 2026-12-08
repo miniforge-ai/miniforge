@@ -1,0 +1,28 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; Defaults for the Kubernetes environment provider. No context is set: an
+;; operator must name the cluster context explicitly. Only the node-default
+;; runtime is offered until an operator maps :isolation/dedicated-kernel to
+;; an installed RuntimeClass and its nodes.
+{:agent-environment-kubernetes/provider
+ {:kubernetes/kubectl "kubectl"
+  :kubernetes/image "docker.io/library/busybox@sha256:73aaf090f3d85aa34ee199857f03fa3a95c8ede2ffd4cc2cdb5b94e566b11662"
+  ;; PID 1 of the workload container: one process that starts no children,
+  ;; so cancel can stop every other process without guessing which is which.
+  :kubernetes/keep-alive ["tail" "-f" "/dev/null"]
+  :kubernetes/runtimes {:isolation/shared-kernel {:runtime/class nil :runtime/node-selector {}}}
+  :kubernetes/max-limits {:limits/cpu-millicores 4000
+                          :limits/memory-mib 8192
+                          :limits/ephemeral-storage-mib 20480}
+  :kubernetes/command-timeout-ms 120000
+  ;; Most bytes kept from one kubectl output stream (16 MiB). A file read,
+  ;; exec output or artifact larger than this fails rather than filling the
+  ;; controller's heap; raise it for larger artifacts.
+  :kubernetes/max-output-bytes 16777216
+  ;; How long a stopped kubectl gets on SIGTERM before SIGKILL, and again
+  ;; after it. kubectl and its credential plugins exit at once on SIGTERM;
+  ;; raise it for a wrapper that needs time to clean up.
+  :kubernetes/stop-grace-ms 2000
+  :kubernetes/delete-timeout-seconds 120}}

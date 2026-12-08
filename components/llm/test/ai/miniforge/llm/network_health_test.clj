@@ -23,7 +23,13 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.llm.network-health :as nh]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
-   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]))
+   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings])
+  (:import
+   (java.io EOFException)
+   (java.net SocketTimeoutException)
+   (java.security.cert CertPathBuilderException CertPathValidatorException
+                       CertificateException)
+   (javax.net.ssl SSLHandshakeException)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -42,6 +48,23 @@
   "The probe of `url` reports `:unreachable`."
   [url opts]
   (= :unreachable (nh/probe-network url opts)))
+
+(defn- ^{:stratum 0} untrusted?
+  "The probe of `url` reports `:probe-untrusted`."
+  [url opts]
+  (= :probe-untrusted (nh/probe-network url opts)))
+
+(def ^{:stratum 0} ^:private no-trust-anchor-message
+  "What the JDK says when no certificate in its trust store anchors the
+   server's chain: a TLS-inspecting proxy's CA missing from the store."
+  "PKIX path building failed: unable to find valid certification path to requested target")
+
+(defn- ^{:stratum 0} tls-failure
+  "The SSLHandshakeException http-kit surfaces for a handshake that failed
+   with `cause`."
+  [^Throwable cause]
+  (doto (SSLHandshakeException. (ex-message cause))
+    (.initCause cause)))
 
 (defn- ^{:stratum 0} stub-http-client
   "Build an http-client stub matching `org.httpkit.client/request`'s
@@ -100,6 +123,35 @@
           "nil backend key still resolves to the generic fallback"))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} certificate-failures
+  "The certificate failures a TLS client raises, keyed by what its trust
+   store objected to. The JDK's own no-trust-anchor chain is
+   ValidatorException caused by SunCertPathBuilderException; java.base
+   does not export those sun.* classes, so their public parents stand in."
+  []
+  (let [no-path (CertPathBuilderException. no-trust-anchor-message)
+        no-trust-anchor (CertificateException. no-trust-anchor-message no-path)]
+    {:no-trust-anchor no-trust-anchor
+     :expired (CertPathValidatorException. "validity check failed")
+     :hostname-mismatch (CertificateException.
+                         "No subject alternative DNS name matching api.example.com found.")}))
+
+(defn- ^{:stratum 1} handshake-drops
+  "TLS handshakes cut short by the network, not refused by the trust store:
+   they must stay `:unreachable`."
+  []
+  {:peer-closed (tls-failure (EOFException. "SSL peer shut down incorrectly"))
+   :read-timeout (tls-failure (SocketTimeoutException. "Read timed out"))})
+
+(defn- ^{:stratum 1} cyclic-failure
+  "An SSLHandshakeException whose cause chain loops back on itself and
+   never reaches a certificate failure."
+  []
+  (let [inner (Exception. "inner")
+        outer (tls-failure inner)]
+    (.initCause inner outer)
+    outer))
 
 ;------------------------------------------------------------------------------ probe-network (URL-driven)
 (deftest ^{:stratum 1} probe-network-treats-any-http-response-as-up-test
@@ -224,3 +276,45 @@
         {:timeout-ms  500
          :http-client (stub-http-client {:status 200} :capture capture)})
       (is (= 500 (get-in @capture [:last-request :timeout]))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+;------------------------------------------------------------------------------ TLS trust failures
+(deftest ^{:stratum 2} probe-network-reports-trust-failure-as-untrusted-test
+  (let [test-url "https://api.example.com/"]
+    (doseq [[kind failure] (certificate-failures)
+            :let [refused (tls-failure failure)]]
+      (testing (str "TLS handshake refused for " (name kind) " in :error → :probe-untrusted")
+        (is (untrusted?
+              test-url
+              {:env no-proxy-env :http-client (stub-http-client {:error refused})})))
+
+      (testing (str "TLS handshake refused for " (name kind) ", thrown → :probe-untrusted")
+        (is (untrusted?
+              test-url
+              {:env no-proxy-env :http-client (throwing-http-client refused)}))
+        (is (untrusted?
+              test-url
+              {:env no-proxy-env :http-client (throwing-on-deref-http-client refused)}))))
+
+    (testing "a certificate failure outside a TLS handshake is not a trust failure"
+      (let [bare (:no-trust-anchor (certificate-failures))]
+        (is (unreachable?
+              test-url
+              {:env no-proxy-env :http-client (stub-http-client {:error bare})}))))))
+
+(deftest ^{:stratum 2} probe-network-keeps-handshake-drops-unreachable-test
+  (let [test-url "https://api.example.com/"]
+    (doseq [[kind failure] (handshake-drops)]
+      (testing (str "TLS handshake cut short by " (name kind) " → :unreachable")
+        (is (unreachable?
+              test-url
+              {:env no-proxy-env :http-client (stub-http-client {:error failure})}))
+        (is (unreachable?
+              test-url
+              {:env no-proxy-env :http-client (throwing-http-client failure)}))))
+
+    (testing "a cause chain that loops back on itself ends → :unreachable"
+      (is (unreachable?
+            test-url
+            {:env no-proxy-env :http-client (stub-http-client {:error (cyclic-failure)})})))))

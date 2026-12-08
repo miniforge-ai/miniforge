@@ -1,0 +1,72 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.settings-test
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+   [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} unpinned-image "docker.io/library/busybox:latest")
+
+(def ^{:stratum 0} trailing-newline
+  "A pinned reference followed by a newline, which a `$`-anchored pattern accepts."
+  "\n")
+
+(def ^{:stratum 0} digest
+  "A well-formed sha256 digest suffix."
+  (str "@sha256:" (apply str (repeat 64 "0"))))
+
+(defn- ^{:stratum 0} reason [settings] (anomaly/subtype (kubernetes/settings-failure settings)))
+
+(deftest ^{:stratum 0} test-node-selector-values-may-be-empty
+  (let [role-only {"node-role.kubernetes.io/worker" ""}]
+    (is (nil? (kubernetes/settings-failure (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/node-selector] role-only))))
+    (is (some? (kubernetes/settings-failure (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/node-selector] {"" "x"}))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-settings-name-a-context-and-a-pinned-image
+  (testing "given a context and the shipped pinned image → valid"
+    (is (nil? (kubernetes/settings-failure (fx/settings)))))
+  (testing "given the shipped defaults, which name no context → invalid"
+    (is (= :anomalies.agent-environment-kubernetes/invalid-settings (reason (kubernetes/default-settings)))))
+  (testing "given an image not pinned to a digest → invalid"
+    (is (= :anomalies.agent-environment-kubernetes/invalid-settings
+           (reason (assoc (fx/settings) :kubernetes/image unpinned-image)))))
+  (testing "given a pinned image followed by a newline → invalid"
+    (is (= :anomalies.agent-environment-kubernetes/invalid-settings
+           (reason (update (fx/settings) :kubernetes/image str trailing-newline))))))
+
+(deftest ^{:stratum 1} test-an-image-names-its-registry
+  (let [with-image #(kubernetes/settings-failure (assoc (fx/settings) :kubernetes/image (str % digest)))]
+    (testing "given no registry, only a repository namespace → invalid"
+      (is (some? (with-image "library/busybox"))))
+    (testing "given a registry host with a dot, a port, or localhost → valid"
+      (is (nil? (with-image "registry.example.com/team/tool")))
+      (is (nil? (with-image "registry:5000/tool")))
+      (is (nil? (with-image "localhost/tool"))))
+    (testing "given a tag before the digest → valid; a malformed tag → invalid"
+      (is (nil? (with-image "docker.io/library/busybox:1.37")))
+      (is (some? (with-image "docker.io/library/busybox:-bad"))))))
+
+(deftest ^{:stratum 1} test-a-dedicated-kernel-always-names-a-runtime-class
+  (is (= :anomalies.agent-environment-kubernetes/invalid-settings
+         (reason (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/class] nil)))))

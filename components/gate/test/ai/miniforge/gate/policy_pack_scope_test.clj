@@ -63,12 +63,14 @@
 
 (defn- ^{:stratum 0} findings-at
   "An analyze fn whose judge reports one finding in FILE per entry of
-   LINES (nil for a finding with no line)."
+   LINES: a line, a map of the finding's other keys (its :line and
+   :current quote), or nil for a finding with no line."
   [file lines]
   (fn [_llm-client _complete-fn _repo-path rule]
     {:rule/id    (:rule/id rule)
      :status     :completed
-     :violations (mapv #(cond-> {:file file :message "finding"} % (assoc :line %)) lines)}))
+     :violations (mapv #(cond-> {:file file :message "finding"} (int? %) (assoc :line %) (map? %) (merge %))
+                       lines)}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -159,6 +161,17 @@
 
 (deftest ^{:stratum 2} a-finding-on-an-unchanged-trailing-blank-line-warns-test
   (is (:passed? (check (base-worktree (str base-content "\n\n")) {:content (str edit-a "\n\n")} 12))))
+
+(deftest ^{:stratum 2} a-finding-is-scoped-on-the-line-it-quotes-test
+  (let [content (str base-content "\n(defn c\n  []\n  3)\n")]
+    (testing "cited on the added blank line after form b, quoting form b"
+      (let [result (check (base-worktree base-content) {:content content} {:line 11 :current "  2)"})]
+        (is (:passed? result))
+        (is (str/includes? (-> result :warnings first :message) (str path ":10")))))
+    (testing "cited on the same line, quoting the new form below it"
+      (let [result (check (base-worktree base-content) {:content content} {:line 11 :current "(defn c"})]
+        (is (not (:passed? result)))
+        (is (= [12] (map :line (-> result :errors first :location :matches))))))))
 
 (deftest ^{:stratum 2} duplicate-literal-content-blocks-test
   (let [content (str/replace edit-a "  10)" "  {:k 1 :k 2})")]
