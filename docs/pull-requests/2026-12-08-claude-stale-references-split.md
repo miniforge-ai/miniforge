@@ -66,18 +66,21 @@ follow-up PR.
    syntax gate uses) on `worktree/path`, so a path that is not a regular
    file is never opened. The path is still joined to the worktree as
    before, so a path the artifact names absolute is read under the
-   worktree. The read now runs only when git can read the worktree; when
+   worktree, and the joined path is read from the process directory as
+   `slurp` read it, so a relative worktree resolves once, as `git -C`
+   resolves it. The read now runs only when git can read the worktree; when
    it cannot, the check had already returned its git-unavailable warning
    before looking at the content, and with no base content nothing could
    be stale, so no result changes.
 
-Five commits and a merge of main, each commit under the 200-line commit
+Six commits and a merge of main, each commit under the 200-line commit
 budget and each passing the pre-commit hooks in their default modes.
 Commits 1 and 2 add the new namespaces beside the old code, and commit 2
 moves the interface and the tests to them; commit 3 deletes the old copies
 from `stale_references.clj`; commit 4 cuts the docstrings. The merge takes
 main's stale-references tests and points them at the new namespaces.
-Commit 5 is item 6.
+Commits 5 and 6 are item 6; commit 6 stops `after-content` running
+`file-text` in the worktree, which applied a relative worktree twice.
 No stratum warn mode or budget override is used.
 
 ## Testing Plan
@@ -85,7 +88,7 @@ No stratum warn mode or budget override is used.
 1. Moved code compared with the original after removing the `refs/` and
    `repo/` qualifiers, `defn-` and stratum numbers, on commit 3's tree:
    identical apart from the `git` docstring.
-2. Every gate test namespace on the head: 303 tests, 1110 assertions,
+2. Every gate test namespace on the head: 303 tests, 1111 assertions,
    0 failures. Before the merge of main, commit 2's tree had 1065
    assertions and commit 3's 1058: `messages-test` asserts once per
    `messages/t` call it finds in the gate's sources, and the seven calls
@@ -97,7 +100,8 @@ No stratum warn mode or budget override is used.
    With the `slurp` read restored, it fails on its 5-second blocking
    deadline. `after-content-reads-under-the-worktree` fails when
    `after-content` passes `path` to `file-text` unjoined, which reads an
-   absolute path from the host's root.
+   absolute path from the host's root, and when it runs `file-text` in the
+   worktree, which reads nothing under a relative worktree.
 5. `clj-kondo --lint` on the changed Clojure files: 0 errors, 0 warnings.
    Stratum lint passes on all changed files.
 

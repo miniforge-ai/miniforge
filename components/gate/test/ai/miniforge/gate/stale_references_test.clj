@@ -23,8 +23,8 @@
   (:require [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [ai.miniforge.gate.git-fixtures :refer [fifo-link! head-of temp-git-repo
-                                                    without-blocking]]
+            [ai.miniforge.gate.git-fixtures :refer [fifo-link! head-of relative-to-cwd
+                                                    temp-git-repo without-blocking]]
             [ai.miniforge.gate.stale-references :as stale]
             [ai.miniforge.gate.stale-references.check :as check]
             [ai.miniforge.gate.stale-references.repo :as repo])
@@ -273,7 +273,12 @@
     (let [outside (temp-git-repo {"x.clj" "(ns outside)"})
           dir     (temp-git-repo {"README.md" "x\n"})]
       (is (= "x\n" (repo/after-content dir "README.md")))
-      (is (nil? (repo/after-content dir (str outside "/x.clj")))))))
+      (is (nil? (repo/after-content dir (str outside "/x.clj"))))))
+  (testing "given a relative worktree → it is resolved from the process
+            directory once, as git resolves it"
+    (let [dir      (temp-git-repo {"README.md" "x\n"})
+          relative (relative-to-cwd dir)]
+      (is (= "x\n" (repo/after-content relative "README.md"))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

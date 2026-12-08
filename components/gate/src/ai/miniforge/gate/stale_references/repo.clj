@@ -47,11 +47,13 @@
      :text (str/trim (str text))}))
 
 (defn ^{:stratum 0} after-content
-  "The content of `worktree`/`path` (an absolute `path` too is read under
-   the worktree), or nil when it is not a regular file (following links)
-   or cannot be read: a FIFO or a device is never opened."
+  "The content of `worktree`/`path`, a relative `worktree` resolved from
+   the process directory as `git` resolves it (an absolute `path` too is
+   read under the worktree), or nil when it is not a regular file
+   (following links) or cannot be read: a FIFO or a device is never
+   opened."
   [worktree path]
-  (git-change/file-text {:execution/worktree-path worktree} (str worktree "/" path)))
+  (git-change/file-text {} (str worktree "/" path)))
 
 (defn ^{:stratum 0} change-base
   "The commit the change is measured from: the first resolvable of
