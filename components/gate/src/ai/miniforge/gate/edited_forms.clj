@@ -17,9 +17,25 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.edited-forms
   "The lines of a file a change edits, widened to whole top-level forms in
-   Clojure source and to whole map entries and vector elements in EDN.
+   Clojure source, or to a namespace's or record's parts, and to whole map
+   entries and vector elements in EDN.
 
-   The units are top-level forms, except in EDN, where a map's units are its
+   The units are top-level forms, except that an `ns`, `defrecord`,
+   `deftype`, `extend-type` or `extend-protocol` form gives its head (its
+   opening symbol, the name, type or protocol after it, and a record's or
+   type's fields) and each later element whole: a namespace's docstring
+   and each clause, a record's protocols and each method implementation.
+   They sit beside the head, not inside it, so a field added to a record
+   edits its head alone and leaves its unchanged methods unedited. A part
+   is placed by its form's opening symbol and how many forms before it that
+   symbol opens, and a method is enclosed by the protocol, interface or
+   type it implements, so a method swapped between two records, or between
+   two types one extension covers, is edited. These parts only narrow the
+   form: a line is edited only when it is also edited with every form
+   whole, so nothing inside a form the base vouches for whole is edited,
+   neither a comment between the methods of a record the diff reports as
+   moved nor a method that an edit elsewhere copied.
+   In EDN, a map's units are its
    head (its source before its first entry, from its key or its form's
    start) and its entries, key to value, and a nested map gives its own head
    and entries: one edited key of a message catalog leaves the catalog's
@@ -54,6 +70,7 @@
    anomaly: nothing in it can be placed inside or outside an edit."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.messages :as msg]
+            [clojure.set :as set]
             [clojure.string :as str]
             [edamame.core :as edamame]
             [slingshot.slingshot :refer [try+]]))
@@ -68,6 +85,22 @@
   "Extension of EDN data files, whose map entries and vector elements are
    independent units."
   "edn")
+
+(def ^{:stratum 0} ^:private split-forms
+  "Top-level Clojure forms split into their head and parts, by the symbol
+   that opens them: :head, how many of the form's elements, that symbol
+   included, make up its head, and :grouped?, true when each method belongs
+   to the latest element before it that is not a list (its protocol,
+   interface or type), as `clojure.core` groups them. Each element after
+   the head is a part: a record's or type's protocols and method
+   implementations, an extension's types or protocols and methods, a
+   namespace's docstring, attribute map and clauses. Any other form, such
+   as a `defn`, stays whole."
+  '{ns              {:head 2}
+    defrecord       {:head 3 :grouped? true}
+    deftype         {:head 3 :grouped? true}
+    extend-type     {:head 2 :grouped? true}
+    extend-protocol {:head 2 :grouped? true}})
 
 (def ^{:stratum 0} ^:private structural-residue
   "What a line may hold outside the units on it without being an edit of
@@ -118,30 +151,65 @@
                               (vector? obj) (map (fn [e] [(:loc e) e false]) obj))))
 
 (defn- ^{:stratum 0} unit-bounds
-  "[position heads from to] for each unit of LOCATED, a top-level form read
-   with `{:obj :loc :parts}` at every level (see `with-parts`): POSITION as
-   given (the form's index in EDN data, nil elsewhere), the [from to]
+  "[position heads from to] for each unit of LOCATED, a top-level form of
+   EDN data read with `{:obj :loc :parts}` at every level (see
+   `with-parts`): POSITION as given (the form's index), the [from to]
    locations of the heads enclosing the unit (HEADS), and the unit's
    edamame start and end locations. Its unit starts at FROM (its own start,
-   or its key's in a map entry). The form is one unit, except in EDN data
-   (DATA? true), where a non-empty map whose keys all carry a location, or a
-   non-empty vector, gives its head, from FROM to its first key's or
-   element's start, and its parts' units instead. A map entry is a unit
-   from its key to its value's end, and a map or vector value gives its own
-   head and parts. A vector element is one unit, never split: sibling
-   element maps have alike heads, so the base could not tell which element
-   an entry belongs to. A namespaced or metadata-prefixed map, or a
-   metadata-prefixed vector, is read wrapped once more, so it is a map
-   whose keys carry no location, and it stays one unit."
-  ([data? position located] (unit-bounds data? position [] (:loc located) located))
-  ([data? position heads from {:keys [loc parts]}]
-   (if (and data? (seq parts) (every? (comp map? first) parts))
+   or its key's in a map entry). A value is one unit, except where SPLIT?
+   is true, as it is for the form and a map entry's value: there a
+   non-empty map whose keys all carry a location, or a non-empty vector,
+   gives its head, from FROM to its first key's or element's start, and its
+   parts' units instead. A map entry is a unit from its key to its value's
+   end, and a map or vector value gives its own head and parts. A vector
+   element is one unit, never split: sibling element maps have alike heads,
+   so the base could not tell which element an entry belongs to. A
+   namespaced or metadata-prefixed map, or a metadata-prefixed vector, is
+   read wrapped once more, so it is a map whose keys carry no location, and
+   it stays one unit."
+  ([position located] (unit-bounds true position [] (:loc located) located))
+  ([split? position heads from {:keys [loc parts]}]
+   (if (and split? (seq parts) (every? (comp map? first) parts))
      (let [first-part (first (sort-by (juxt :row :col) (map first parts)))
            head       [from {:end-row (:row first-part) :end-col (:col first-part)}]
            inner      (conj heads head)]
        (cons (into [position heads] head)
              (mapcat (fn [[start v split?]] (unit-bounds split? position inner start v)) parts)))
      [[position heads from loc]])))
+
+(defn- ^{:stratum 0} kind-positions
+  "The position the parts of each of FORMS, top-level forms read as
+   `{:obj :loc}`, carry: the symbol opening the form (nil when none does)
+   and how many earlier FORMS that symbol opens. A method of a file's
+   second record is thus told apart from the first record's, while a
+   renamed record, retagged metadata on its name, or a form of another kind
+   inserted above leaves its parts' position unchanged."
+  [forms]
+  (let [kinds (map (fn [{:keys [obj]}] (when (seq? obj) (:obj (first obj)))) forms)]
+    (map (fn [kind seen] [kind (get seen kind 0)])
+         kinds
+         (reductions (fn [seen kind] (update seen kind (fnil inc 0))) {} kinds))))
+
+(defn- ^{:stratum 0} code-unit-bounds
+  "[position heads from to] for each unit of LOCATED, a top-level form of
+   Clojure source read as `unit-bounds` reads one. The form is one unit
+   with no position, unless it is a list opened by a symbol SPLITS maps to
+   a :head of N with elements after its first N: its head, from its start
+   to its Nth element's end, is then a unit with no position, and each
+   later element is a part, whole, at POSITION (see `kind-positions`). No
+   head text encloses a part, so a changed field vector edits its record's
+   head alone. In a form SPLITS marks :grouped?, a part's one head is the
+   latest part at or before it that is not a list: the protocol, interface
+   or type a method implements."
+  [splits position {:keys [obj loc]}]
+  (let [{:keys [head grouped?] :or {head 0}} (when (seq? obj) (get splits (:obj (first obj))))
+        [opening parts] (split-at head obj)
+        group-of        (fn [latest {part :obj at :loc}] (if (seq? part) latest at))
+        groups          (if grouped? (rest (reductions group-of nil parts)) (repeat nil))]
+    (if (and (pos? head) (seq parts))
+      (cons [nil [] loc (:loc (last opening))]
+            (map (fn [{at :loc} group] [position (if group [[group group]] []) at at]) parts groups))
+      [[nil [] loc loc]])))
 
 (defn- ^{:stratum 0} span-lines
   "Every line number of FORM, from its :start to its :end."
@@ -186,9 +254,9 @@
   "FORMS the base cannot vouch for: every form whose :context and :text
    more FORMS share than BASE-FORMS hold, or whose :text and context
    without its position do. Which of such copies is the new one cannot be
-   told apart, so none is vouched for: a position tells top-level maps
-   apart, yet a copy activated at another position (a deleted `#_` line)
-   still outnumbers the base."
+   told apart, so none is vouched for: a position tells top-level maps, or
+   the parts of two records, apart, yet a copy activated at another
+   position (a deleted `#_` line) still outnumbers the base."
   [forms base-forms]
   (let [placed   (outnumbered (juxt :context :text) forms base-forms)
         unplaced (outnumbered (juxt (comp rest :context) :text) forms base-forms)]
@@ -222,45 +290,50 @@
   "{:start :end :start-col :end-col :text :context} for each unit of
    CONTENT, in order of its first line: its first and last line, the column
    it starts at on its first line and the one it ends before on its last
-   (both 1-based), its source text, and its context:
-   its top-level form's position (in EDN data, nil elsewhere) followed by
-   the source texts of the heads enclosing it. A unit is a top-level form,
-   or in EDN data (DATA? true) a map's head or entry or a vector's head or
-   element (see `unit-bounds`). An :invalid-input anomaly when edamame
-   cannot read CONTENT. Every syntax is enabled, aliases stay unresolved but
-   distinct, and reader conditionals are kept whole. CONTENT is read once
-   with its values and tagged literals kept whole, so an invalid literal (a
-   duplicate map key, an `#inst` that is no date) is refused, then again
-   with every value read with its location and parts (`with-parts`):
-   locations alone would hide duplicates. In that read a tag's reader unwraps its value, so a tagged
-   literal is wrapped once."
-  [content data?]
-  (try+
-    (let [opts      {:all          true
-                     :read-cond    :preserve
-                     :auto-resolve alias-namespace}
-          lines     (vec (str/split-lines content))
-          text      (partial span-text lines)
-          positions (if data? (range) (repeat nil))
-          span      (fn [[position heads from to]]
-                      {:start (:row from) :end (:end-row to)
-                       :start-col (:col from) :end-col (:end-col to)
-                       :text (text [from to]) :context (into [position] (map text heads))})]
-      (edamame/parse-string-all content (assoc opts :readers tagged-reader))
-      (->> (edamame/parse-string-all content (assoc opts
-                                                    :readers     (constantly :obj)
-                                                    :postprocess with-parts))
-           (mapcat (partial unit-bounds data?) positions)
-           (map span)
-           (sort-by :start)
-           vec))
-    (catch [:type :edamame/error] _
-      (anomaly/exception-anomaly :invalid-input (msg/t :edited-forms/unreadable)
-                                 (:throwable &throw-context)))
-    ;; A built-in tag reader refuses an invalid literal with a plain
-    ;; RuntimeException rather than an edamame error.
-    (catch RuntimeException e
-      (anomaly/exception-anomaly :invalid-input (msg/t :edited-forms/unreadable) e))))
+   (both 1-based), its source text, and its context: its top-level form's
+   position (in EDN data its index; in Clojure source a part's form's
+   symbol and count, see `kind-positions`; nil elsewhere) followed by the
+   source texts of the heads enclosing it. A unit is a top-level form, or
+   the head or a part of one SPLITS names (`split-forms` unless given; see
+   `code-unit-bounds`); in EDN data (DATA? true), a map's head or entry or
+   a vector's head or element (see `unit-bounds`). An :invalid-input
+   anomaly when edamame cannot read CONTENT. Every syntax is enabled,
+   aliases stay unresolved but distinct, and reader conditionals are kept
+   whole. CONTENT is read once with its values and tagged literals kept
+   whole, so an invalid literal (a duplicate map key, an `#inst` that is no
+   date) is refused, then again with every value read with its location
+   and parts (`with-parts`): locations alone would hide duplicates. In that
+   read a tag's reader unwraps its value, so a tagged literal is wrapped
+   once."
+  ([content data?] (form-spans content data? split-forms))
+  ([content data? splits]
+   (try+
+     (let [opts   {:all          true
+                   :read-cond    :preserve
+                   :auto-resolve alias-namespace}
+           lines  (vec (str/split-lines content))
+           text   (partial span-text lines)
+           bounds (if data? unit-bounds (partial code-unit-bounds splits))
+           span   (fn [[position heads from to]]
+                    {:start (:row from) :end (:end-row to)
+                     :start-col (:col from) :end-col (:end-col to)
+                     :text (text [from to]) :context (into [position] (map text heads))})]
+       (edamame/parse-string-all content (assoc opts :readers tagged-reader))
+       (let [located (edamame/parse-string-all content (assoc opts
+                                                              :readers     (constantly :obj)
+                                                              :postprocess with-parts))]
+         (->> located
+              (mapcat bounds (if data? (range) (kind-positions located)))
+              (map span)
+              (sort-by :start)
+              vec)))
+     (catch [:type :edamame/error] _
+       (anomaly/exception-anomaly :invalid-input (msg/t :edited-forms/unreadable)
+                                  (:throwable &throw-context)))
+     ;; A built-in tag reader refuses an invalid literal with a plain
+     ;; RuntimeException rather than an edamame error.
+     (catch RuntimeException e
+       (anomaly/exception-anomaly :invalid-input (msg/t :edited-forms/unreadable) e)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -270,23 +343,32 @@
    lines the change ADDED. In a form file, the lines of every edited unit
    (see the namespace docstring), the added lines outside every unit and
    the added lines that hold more than structural residue beside their
-   units; an anomaly when CONTENT or BASE cannot be read. In any other
-   file, the added lines."
-  [path content base added]
-  (if-not (form-file? path)
-    (set added)
-    (let [data?      (data-file? path)
-          forms      (form-spans content data?)
-          base-forms (if base (form-spans base data?) [])]
-      (cond
-        (anomaly/anomaly? forms)      forms
-        (anomaly/anomaly? base-forms) base-forms
-        :else (let [{touched true untouched false} (group-by #(holds-added? added %) forms)
-                    {inside true outside false}    (group-by #(within-form? forms %) added)
-                    unvouched                      (set (unmatched-forms forms base-forms))
-                    edited-units                   (concat (filter unvouched touched)
-                                                           (unmatched-forms untouched base-forms))
-                    line-texts                     (vec (str/split-lines content))]
-                (-> (set outside)
-                    (into (filter (partial foreign-text? line-texts forms)) inside)
-                    (into (mapcat span-lines) edited-units)))))))
+   units; an anomaly when CONTENT or BASE cannot be read. In Clojure
+   source, the units split the forms SPLITS names into head and parts
+   (`split-forms` unless given; see `form-spans`), and without SPLITS a
+   line is edited only when the reading with every form whole edits it
+   too, so the parts only narrow that reading. In any other file, the added
+   lines."
+  ([path content base added]
+   (let [split (edited-lines path content base added split-forms)]
+     (if (or (data-file? path) (anomaly/anomaly? split))
+       split
+       (set/intersection split (edited-lines path content base added {})))))
+  ([path content base added splits]
+   (if-not (form-file? path)
+     (set added)
+     (let [data?      (data-file? path)
+           forms      (form-spans content data? splits)
+           base-forms (if base (form-spans base data? splits) [])]
+       (cond
+         (anomaly/anomaly? forms)      forms
+         (anomaly/anomaly? base-forms) base-forms
+         :else (let [{touched true untouched false} (group-by #(holds-added? added %) forms)
+                     {inside true outside false}    (group-by #(within-form? forms %) added)
+                     unvouched                      (set (unmatched-forms forms base-forms))
+                     edited-units                   (concat (filter unvouched touched)
+                                                            (unmatched-forms untouched base-forms))
+                     line-texts                     (vec (str/split-lines content))]
+                 (-> (set outside)
+                     (into (filter (partial foreign-text? line-texts forms)) inside)
+                     (into (mapcat span-lines) edited-units))))))))

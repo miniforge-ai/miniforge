@@ -8,8 +8,9 @@
    ;; :no-secrets blocks a credential the implementer writes into a
    ;; file before it is committed and pushed.
    :gates [:syntax :load :format :lint :no-secrets :codex-consultation :stale-references]
+   ;; :iterations caps in-place retries; keep it <= the runner's max-consecutive-phase-retries.
    :budget {:tokens 30000
-            :iterations 8
+            :iterations 3
             :time-seconds 600}
    :model-hint :sonnet}
 
