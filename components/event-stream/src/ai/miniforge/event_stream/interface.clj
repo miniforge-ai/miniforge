@@ -258,6 +258,11 @@
    in any grammar the sink has used; nil for any other name."
   naming/event-file-ms)
 
+(def ^{:stratum 0} manifest-filename
+  "The per-workflow manifest's file name. The manifest sits beside the
+   event files in a workflow's events directory but is not an event."
+  cleanup/manifest-filename)
+
 (def ^{:stratum 0} serialize-event
   "Serialize an event map to the canonical Transit-JSON wire string —
    the exact encoding the file sink writes to disk (verbose mode: no
