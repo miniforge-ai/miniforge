@@ -61,6 +61,9 @@ root, some of them fail on main:
 
   `miniforge` and `miniforge-tui` test cli; core still tests the other
   two bases.
+- `scripts/test-since-stable.bb`: the three bases leave
+  `known-untested-bricks`. `bb test` fails while a listed brick is
+  tested.
 
 ## Known limit
 
