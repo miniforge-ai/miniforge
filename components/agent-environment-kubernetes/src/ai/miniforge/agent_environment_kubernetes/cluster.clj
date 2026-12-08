@@ -44,6 +44,18 @@
 (defn ^{:stratum 0} ready? [pod]
   (boolean (some #(and (= "Ready" (:type %)) (= "True" (:status %))) (get-in pod [:status :conditions]))))
 
+(defn ^{:stratum 0} containers-ready
+  "Each container's readiness by name from a pod's status; a container
+   with no status yet is absent."
+  [pod]
+  (into {} (map (juxt :name (comp true? :ready))) (get-in pod [:status :containerStatuses])))
+
+(defn ^{:stratum 0} await-ready!
+  "Wait up to `timeout-seconds` for `pod`'s Ready condition. Its exit is not
+   trusted: readiness comes from reading the pod afterwards."
+  [run namespace pod timeout-seconds]
+  (run ["wait" "--for=condition=Ready" (str "pod/" pod) "-n" namespace (str "--timeout=" timeout-seconds "s")] nil))
+
 (def ^{:stratum 0} remote-exit-line
   "What kubectl exec appends to stderr when the remote command exited
    nonzero: the only report that the exit is the command's own. It follows
@@ -59,6 +71,12 @@
   (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/exec-status-unknown
                        (msg/t :anomalies.agent-environment-kubernetes/exec-status-unknown)
                        {:kubectl/exit (:kubectl/exit result) :kubectl/err (:kubectl/err result)}))
+
+(def ^{:stratum 0} unsent-reasons
+  "Boundary failures before kubectl started, so nothing reached the API
+   server: the operation's deadline had passed, or kubectl could not start."
+  #{:anomalies.agent-environment-kubernetes/operation-deadline-passed
+    :anomalies.agent-environment-kubernetes/kubectl-unavailable})
 
 (def ^{:stratum 0} unseen-endings
   "Boundary failures after kubectl started whose end it did not see: the
@@ -129,6 +147,8 @@
     (assoc-in result [:anomaly/data :call/may-still-run?] true)
     result))
 
+(defn ^{:stratum 1} unsent? [result] (contains? unsent-reasons (anomaly/subtype result)))
+
 (defn ^{:stratum 1} refused?
   "The API server answered and refused. A timeout, a lost answer or an
    unconfirmed wait is not a refusal."
@@ -157,6 +177,15 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} created-outcome
+  "Applied when the API answered with the object, failed when it refused
+   or the call never started, uncertain when the answer was lost."
+  [result]
+  (cond
+    (ok? result) :outcome/applied
+    (or (refused? result) (unsent? result)) :outcome/failed
+    :else :outcome/uncertain))
+
 (defn ^{:stratum 2} exec
   "Run `argv` in `pod`'s workload container with `stdin`: the command's own
    exit and output, kubectl's closing line removed; the runner's anomaly;
@@ -183,10 +212,12 @@
       (unreadable result))))
 
 (defn ^{:stratum 2} pod-state
-  "`{:pod/ready? bool :pod/runtime-class s-or-nil :pod/isolation s-or-nil}`
-   for `pod`; a pod that cannot be read is not ready."
+  "`{:pod/ready? bool :pod/runtime-class s-or-nil :pod/isolation s-or-nil
+   :pod/containers {name bool}}` for `pod`; a pod that cannot be read is
+   not ready and lists no containers."
   [run namespace pod]
   (let [pod (parsed (run ["get" "pod" pod "-n" namespace "-o" "json"] nil))]
     {:pod/ready? (ready? pod)
+     :pod/containers (containers-ready pod)
      :pod/runtime-class (get-in pod [:spec :runtimeClassName])
      :pod/isolation (get-in pod [:metadata :labels :miniforge.ai/isolation])}))

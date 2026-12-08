@@ -16,11 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.manifests
-  "The namespace and pod one environment is made of. The pod names the
-   RuntimeClass its isolation level maps to, so a missing RuntimeClass
-   fails admission instead of running on the node default; it mounts no
-   host path and no service-account token, and runs non-root. `:target/uid`
-   here is the namespace's own UID, not the environment UID."
+  "The namespace and pod one environment is made of: the workload and each
+   declared service, non-root, with no host path or service-account token,
+   on the RuntimeClass its isolation level maps to, so a missing one fails
+   admission instead of running on the node default. `:target/uid` here is
+   the namespace's own UID, not the environment UID."
   (:require
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]))
 
@@ -74,6 +74,24 @@
     (:runtime/class runtime) (assoc :runtimeClassName (:runtime/class runtime))
     (seq (:runtime/node-selector runtime)) (assoc :nodeSelector (:runtime/node-selector runtime))))
 
+(defn ^{:stratum 0} service-volume
+  "`base` renamed for one service, so no two containers share it."
+  [base service]
+  (assoc base :volume/name (str (:volume/name base) "-" (:service/name service))))
+
+(defn ^{:stratum 0} readiness-probe
+  "A service's readiness probe on the settings' period and timeout. Until
+   it passes the container is not ready, however long it has been running."
+  [settings ready]
+  (let [check (if-let [argv (:probe/exec ready)]
+                {:exec {:command argv}}
+                {:tcpSocket {:port (:probe/tcp-port ready)}})]
+    (assoc check
+           :periodSeconds (:kubernetes/probe-period-seconds settings)
+           :timeoutSeconds (:kubernetes/probe-timeout-seconds settings))))
+
+(defn ^{:stratum 0} env-var [[var-name value]] {:name var-name :value value})
+
 (defn ^{:stratum 0} namespace-owner
   "An owner reference from the pod to the namespace it was made for. If
    that namespace is gone, or was recreated under its name before the pod
@@ -116,6 +134,23 @@
      :securityContext container-security
      :volumeMounts mounts}))
 
+(defn ^{:stratum 1} service-container
+  "A declared service's container: its image and command, its environment
+   variables in name order, its own /tmp, and its readiness probe."
+  [settings service]
+  (let [resources (quantities (:service/limits service))
+        env (mapv env-var (sort (:service/env service)))
+        probe (readiness-probe settings (:service/ready service))
+        scratch (mount (service-volume tmp-volume service))]
+    (cond-> {:name (:service/name service)
+             :image (:service/image service)
+             :resources {:requests resources :limits resources}
+             :securityContext container-security
+             :readinessProbe probe
+             :volumeMounts [scratch]}
+      (:service/command service) (assoc :command (:service/command service))
+      (seq env) (assoc :env env))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} namespace-manifest
@@ -128,18 +163,20 @@
      :metadata metadata}))
 
 (defn ^{:stratum 2} pod-manifest
-  "The environment's single long-lived pod. `runtime` is the isolation
-   level's `{:runtime/class :runtime/node-selector}`."
+  "The environment's single long-lived pod: the workload, then each declared
+   service. `runtime` is the isolation level's `{:runtime/class
+   :runtime/node-selector}`."
   [settings runtime target request]
-  (let [workload (container settings request (mapv mount scratch-volumes))
-        volumes (mapv volume scratch-volumes)
+  (let [services (:kubernetes/services settings)
+        workload (container settings request (mapv mount scratch-volumes))
+        volumes (into (mapv volume scratch-volumes) (map #(volume (service-volume tmp-volume %))) services)
         owner (labels target request)
         owned-by (namespace-owner (:target/namespace target) (:target/uid target))
         base {:restartPolicy "Never"
               :automountServiceAccountToken false
               :enableServiceLinks false
               :securityContext pod-security
-              :containers [workload]
+              :containers (into [workload] (map #(service-container settings %)) services)
               :volumes volumes}
         spec (merge base (placement runtime))]
     {:apiVersion "v1"
