@@ -16,9 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.edited-forms-test
-  "A change edits whole top-level forms in Clojure files, whole map entries
-   and vector elements in EDN and exact lines elsewhere; forms are found in
-   any source a namespace can hold."
+  "A change edits whole top-level forms in Clojure files, or a namespace's
+   or record's parts, whole map entries and vector elements in EDN and
+   exact lines elsewhere; forms are found in any source a namespace can
+   hold."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.edited-forms :as edited-forms]
             [clojure.string :as str]
@@ -61,6 +62,36 @@
   "Form a on line 2, form b on lines 3-5."
   "(ns demo.core)\n(def a 1)\n(defn b\n  []\n  2)\n")
 
+(def ^{:stratum 0} ^:private record
+  "A record whose head is on line 2, its protocol on line 3 and its methods
+   on lines 4-5 and 6-7."
+  (str "(ns demo.core)\n"
+       "(defrecord R [a b]\n"
+       "  P\n"
+       "  (m [_]\n"
+       "    {:ok a})\n"
+       "  (n [_ x]\n"
+       "    (str \"raw \" x)))\n"))
+
+(defn- ^{:stratum 0} twin-records
+  "Records S and T, each with a method on lines 4-5 and from line 8: S's
+   body is `{:ok c}`, T's is BODY's lines."
+  [& body]
+  (str "(ns demo.core)\n"
+       "(defrecord S [c]\n  P\n  (m [_]\n    {:ok c}))\n"
+       "(defrecord T [c]\n  P\n  (m [_]\n"
+       (str/join "\n" (map #(str "    " %) body))
+       "))\n"))
+
+(def ^{:stratum 0} ^:private namespace-source
+  "A namespace whose head is on line 1, its docstring on lines 2-3 and its
+   :require clause on lines 4-5."
+  (str "(ns demo.core\n"
+       "  \"Stage 1 framework.\n"
+       "   Judged prose.\"\n"
+       "  (:require [demo.a :as a]\n"
+       "            [demo.b :as b]))\n"))
+
 (deftest ^{:stratum 0} form-spans-of-unreadable-content-is-an-anomaly-test
   (is (anomaly/anomaly? (edited-forms/form-spans "(defn f\n  [x]\n" false)))
   (is (anomaly/anomaly? (edited-forms/form-spans "(def m {:a 1 :a 2})\n" false))
@@ -98,7 +129,63 @@
       "a catalog's last entry ends before its map's closing delimiters"))
 
 (deftest ^{:stratum 1} form-spans-reads-past-unresolvable-syntax-test
-  (is (= [[1 1] [3 5] [7 7] [8 8]] (map (juxt :start :end) (edited-forms/form-spans source false)))))
+  (is (= [[1 1] [1 1] [3 5] [7 7] [8 8]] (map (juxt :start :end) (edited-forms/form-spans source false)))))
+
+(deftest ^{:stratum 1} namespace-and-record-forms-give-their-head-and-parts-test
+  (is (= [[1 1 "(ns demo.core"] [2 3 "\"Stage 1 framework.\n   Judged prose.\""]
+          [4 5 "(:require [demo.a :as a]\n            [demo.b :as b])"]]
+         (map (juxt :start :end :text) (edited-forms/form-spans namespace-source false)))
+      "a namespace's head, docstring and clause")
+  (is (= [[1 1] [2 2] [3 3] [4 5] [6 7]] (map (juxt :start :end) (edited-forms/form-spans record false)))
+      "a record's head, protocol and methods")
+  (is (= ["(extend-protocol P" "String" "(m [s] s)"]
+         (map :text (edited-forms/form-spans "(extend-protocol P\n  String\n  (m [s] s))\n" false)))
+      "a protocol extension's head, type and method")
+  (is (= [[1 3]] (map (juxt :start :end) (edited-forms/form-spans "(defn f\n  [x]\n  (m x))\n" false)))
+      "a defn stays whole"))
+
+(deftest ^{:stratum 1} a-record-field-edits-its-head-alone-test
+  (is (= #{2} (edited-forms/edited-lines path (str/replace record "[a b]" "[a b c]") record #{2}))
+      "an added field leaves the unchanged methods unedited")
+  (is (= #{2} (edited-forms/edited-lines path (str/replace record "R [a" "S [a") record #{2}))
+      "a renamed record")
+  (is (= #{2 3} (edited-forms/edited-lines path (-> record
+                                                    (str/replace "[a b]" "[a b c]")
+                                                    (str/replace "(defrecord" "(defn h [] 1)\n(defrecord"))
+                                           record #{2 3}))
+      "a field added beside a function inserted above the record"))
+
+(deftest ^{:stratum 1} a-method-swapped-to-another-record-or-type-is-edited-test
+  (let [base    (twin-records ":unsafe")
+        swapped (str/replace base #"\{:ok c\}|:unsafe" {"{:ok c}" ":unsafe" ":unsafe" "{:ok c}"})]
+    (is (= #{4 5 8 9} (edited-forms/edited-lines path swapped base #{5 9}))
+        "bodies swapped between two records"))
+  (let [base    "(extend-protocol P\n  String\n  (m [x] :safe)\n  Long\n  (m [x] :unsafe))\n"
+        swapped (str/replace base #":safe|:unsafe" {":safe" ":unsafe" ":unsafe" ":safe"})]
+    (is (= #{3 5} (edited-forms/edited-lines path swapped base #{3 5}))
+        "methods swapped between two types of one extension")))
+
+(deftest ^{:stratum 1} an-edited-method-is-edited-whole-test
+  (is (= #{4 5} (edited-forms/edited-lines path (str/replace record "{:ok a}" "{:ok b}") record #{5}))
+      "its sibling method and the record's head stay unedited")
+  (is (= #{8} (edited-forms/edited-lines path (str/replace record "x)))" "x))\n  (o [_] 1))")
+                                         record #{7 8}))
+      "an appended method, whose record's closing delimiter moves off the method above"))
+
+(deftest ^{:stratum 1} nothing-inside-a-form-the-base-vouches-for-is-edited-test
+  (let [commented (str/replace record "  (n [_ x]" "  ;; why\n  (n [_ x]")
+        moved     (str/replace commented "(ns demo.core)\n" "(ns demo.core)\n(def a 1)\n")]
+    (is (= #{} (edited-forms/edited-lines path moved (str commented "(def a 1)\n") #{3 4 5 6 7 8 9}))
+        "a comment between the methods of a record the diff reports as moved"))
+  (is (= #{8 9} (edited-forms/edited-lines path (twin-records "{:ok c}") (twin-records "(log)" "{:ok c}") #{}))
+      "a method a deleted line made like the one in another record leaves that one unedited"))
+
+(deftest ^{:stratum 1} a-namespace's-clause-and-docstring-are-edited-apart-test
+  (is (= #{4 5 6} (edited-forms/edited-lines path (str/replace namespace-source "b]))"
+                                                               "b]\n            [demo.c :as c]))")
+                                             namespace-source #{5 6})))
+  (is (= #{2 3} (edited-forms/edited-lines path (str/replace namespace-source "prose" "text") namespace-source #{3}))
+      "a docstring edit leaves the clauses after it unedited"))
 
 (deftest ^{:stratum 1} a-changed-form-is-edited-whole-test
   (is (= #{2} (edited-forms/edited-lines path (str/replace two-forms "(def a 1)" "(def a 2)") two-forms #{2}))
