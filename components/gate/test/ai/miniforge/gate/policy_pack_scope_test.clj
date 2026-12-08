@@ -20,6 +20,7 @@
    change edits, and records findings elsewhere in the file, and findings
    the judge graded :minor, as warnings."
   (:require
+   [ai.miniforge.event-stream.interface :as event-stream]
    [ai.miniforge.gate.policy-pack :as sut]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
@@ -97,14 +98,15 @@
 (defn- ^{:stratum 1} check
   "The verify policy gate on CONTENT as the change to `path` in REPO
    ([dir base-sha] from `base-worktree`, deleted afterwards), with the
-   judge reporting at LINES."
-  [[dir sha] {:keys [content worktree?] :or {worktree? true}} & lines]
+   judge reporting at LINES and rule evidence published to STREAM, if any."
+  [[dir sha] {:keys [content worktree? stream] :or {worktree? true}} & lines]
   (let [artifact {:code/files     [{:path path :content content :action :modify}]
                   :code/base-refs [sha]}
         ctx      (cond-> {:policy-packs        [{:pack/id "scope-test" :pack/rules [judge-rule]}]
                           :llm-backend         :fake-client
                           :semantic-analyze-fn (findings-at path lines)}
-                   worktree? (assoc :execution/worktree-path (str dir)))]
+                   worktree? (assoc :execution/worktree-path (str dir))
+                   stream    (assoc :event-stream stream :workflow/id "wf-scope"))]
     (try
       (sut/check-policy-verify artifact ctx)
       (finally (fs/delete-tree dir)))))
@@ -136,17 +138,29 @@
                         {:line 5 :semantic/grade :major})]
       (is (not (:passed? result)))
       (is (= [5] (map :line (-> result :errors first :location :matches))))
-      (is (= [(str path ":4")] (re-seq #"src\S+:\d+" (-> result :warnings first :message))))
+      (is (= #{(str path ":4")} (set (re-seq #"src\S+:\d+" (-> result :warnings first :message)))))
       (is (str/includes? (-> result :warnings first :message) "shadows a core fn"))))
   (testing "with no line, the judge's 0, it is warned of by its file"
     (let [result (check (base-worktree base-content) {:content edit-a} {:line 0 :semantic/grade :minor})]
       (is (:passed? result))
-      (is (str/includes? (-> result :warnings first :message) (str "(" path " — finding)")))))
+      (is (str/includes? (-> result :warnings first :message) (str "(" path ")")))))
   (testing "outside the edit, it is warned of once, as outside the change"
     (let [result (check (base-worktree base-content) {:content edit-a} {:line 9 :semantic/grade :minor})]
       (is (:passed? result))
       (is (= 1 (count (:warnings result))))
       (is (str/starts-with? (-> result :warnings first :message) "Outside the forms")))))
+
+(deftest ^{:stratum 2} demoted-finding-evidence-holds-no-judge-prose-test
+  (testing "rule evidence names a demoted finding's site, while only the warning gives its rationale and quote"
+    (let [stream   (event-stream/create-event-stream {:sinks []})
+          captured (atom [])
+          _        (event-stream/subscribe! stream :collector #(swap! captured conj %))
+          result   (check (base-worktree base-content) {:content edit-a :stream stream}
+                          {:line 9 :semantic/grade :minor :rationale "names s3cr3t" :current "  2)"})
+          evidence (pr-str (filterv #(= :gate/rule-applied (:event/type %)) @captured))]
+      (is (str/includes? (-> result :warnings first :message) "names s3cr3t  [  2)]"))
+      (is (str/includes? evidence (str path ":10")))
+      (is (not (str/includes? evidence "s3cr3t"))))))
 
 (deftest ^{:stratum 2} finding-on-an-added-line-between-forms-blocks-test
   (let [content (str/replace base-content "\n\n(defn b" "\n;; added\n\n(defn b")]

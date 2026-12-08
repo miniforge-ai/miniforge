@@ -67,9 +67,12 @@ instability this addresses. A grade is a property of the finding alone.
    to 2.
 3. `components/gate/src/ai/miniforge/gate/policy_pack/demotion.clj` (new):
    `demote` splits a judge entry, moving the findings a predicate holds for
-   to a `:warn` copy whose message says why and gives each finding's site
-   and the judge's rationale (`site`), as a blocking error's message does.
-   A finding with no line (the judge's 0) is named by its file alone.
+   to a `:warn` copy whose message says why and names their sites
+   (`site`); a finding with no line (the judge's 0) is named by its file
+   alone. The findings stay in the copy, so the gate's warning gives each
+   one's rationale and quote (item 8), while the entry's message, which
+   rule evidence records (`checks/violation-summary`), holds no judge
+   prose.
    `demote-minor` applies it to findings graded `:minor` in every judge
    entry that still acts. The judge runs only for `:hard-halt` and
    `:require-approval` rules (`rules/semantic-judge-applies?`), so no
@@ -77,8 +80,8 @@ instability this addresses. A grade is a property of the finding alone.
 4. `components/gate/src/ai/miniforge/gate/policy_pack/scope.clj`:
    `scope-entry` demotes findings outside the change through `demote`,
    replacing its own copy of that split and its message helper. Its
-   warnings now carry each finding's rationale (item 3); nothing else
-   changes, as a finding with no line is never outside the change.
+   warnings now give each finding's rationale (item 8); its evidence is
+   unchanged, and a finding with no line is never outside the change.
 5. `components/gate/src/ai/miniforge/gate/policy_pack/evaluation.clj`:
    `compiled-check-result` runs `demote-minor` after change scoping. A
    minor finding outside the change is warned of once, as outside it.
@@ -86,6 +89,17 @@ instability this addresses. A grade is a property of the finding alone.
    `:policy-pack/graded-minor` warning.
 7. `components/gate/src/ai/miniforge/gate/policy_pack.clj`: the namespace
    docstring describes grading.
+8. `components/policy-pack/src/ai/miniforge/policy_pack/detection.clj`:
+   `violation->warning` renders its message with `violation-message`, as
+   `violation->error` does: an entry carrying judge findings lists each
+   as `file:line — rationale [quote]`; any other entry's message is its
+   own, as before. In the gate, judge findings reach a warning only by
+   demotion, as `rules/semantic-judge-applies?` runs the judge only for
+   acting rules. Through `policy-pack.core/check-artifact`, which judges a
+   `:custom` rule whatever its action, a `:warn` or `:audit` judge rule's
+   warning now lists its findings too. This changes the output of a
+   `policy-pack` interface function; its callers are the gate's
+   `compiled-check-result` and `policy-pack.core`.
 
 ## Testing Plan
 
@@ -98,14 +112,18 @@ instability this addresses. A grade is a property of the finding alone.
    inside the edit passes with a "Graded minor" warning; beside a major
    one, only the major one blocks and the warning names only the minor
    one; a minor finding outside the edit is one warning, as outside the
-   change. The warning carries the judge's rationale, for a minor finding
+   change. The warning gives the judge's rationale, for a minor finding
    and for one outside the change; a minor finding at line 0 is named by
-   its file. The existing tests keep an ungraded finding inside the edit
-   blocking. With main's `evaluation.clj`, the new test fails 3
-   assertions and errors on 4. Without the rationale in the message, 3
-   assertions fail; printing line 0 as `:0` fails 1.
-3. Every gate and semantic-analyzer test namespace: 313 tests, 1169
-   assertions, 0 failures.
+   its file. With an event stream, the `:gate/rule-applied` evidence of a
+   rule whose finding is demoted names its site but holds neither the
+   judge's rationale nor its quote, which the returned warning gives. The
+   existing tests keep an ungraded finding inside the edit blocking. With
+   main's `evaluation.clj`, the new test fails 3 assertions and errors on
+   4. With main's `violation->warning`, 3 assertions fail here and 1 in
+   `detection-test`; with the rationale in the entry's message, 2
+   assertions fail, the evidence test's among them; printing line 0 as `:0` fails 1.
+3. Every gate, semantic-analyzer and policy-pack test namespace: 628
+   tests, 4000 assertions, 0 failures.
 4. `clj-kondo --lint` on the changed Clojure files: 0 errors, 0 warnings.
    Stratum lint passes.
 

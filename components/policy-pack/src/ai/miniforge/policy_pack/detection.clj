@@ -25,7 +25,7 @@
      same-file dependents yet
    Layer 1: violation location/message builders, detect-custom,
      detect-violation (unified per-type dispatcher) (over Layer 0)
-   Layer 2: violation->error, check-rules (over Layer 1)
+   Layer 2: violation->error, violation->warning, check-rules (over Layer 1)
 
    3 real strata — at the rule 210 budget. Pattern-matching and
    terraform-plan-parsing primitives live in the sibling
@@ -260,12 +260,6 @@
    agent/tooling at an impossible location."
   [line]
   (when (and (integer? line) (pos? line)) line))
-
-(defn ^{:stratum 0} violation->warning
-  [{:keys [rule violation]}]
-  {:code (:rule/id rule)
-   :message (:message violation)
-   :severity (:rule/severity rule)})
 
 ;; AST analysis detection (tree-sitter CLI)
 (defn ^{:stratum 0} detect-ast-analysis
@@ -552,6 +546,12 @@
    :severity (:rule/severity rule)
    :location (violation-location violation)
    :remediation (get-in rule [:rule/enforcement :remediation])})
+
+(defn ^{:stratum 2} violation->warning
+  [{:keys [rule violation]}]
+  {:code (:rule/id rule)
+   :message (violation-message violation)
+   :severity (:rule/severity rule)})
 
 (defn ^{:stratum 2} check-rules
   "Check multiple rules against an artifact.
