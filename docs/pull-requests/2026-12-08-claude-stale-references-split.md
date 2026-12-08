@@ -10,7 +10,8 @@
 
 `components/gate/src/ai/miniforge/gate/stale_references.clj` (6 strata) is
 split into three namespaces of at most three strata each. The code is moved,
-not rewritten, and behavior is unchanged.
+not rewritten, and behavior is unchanged. The docstrings the move touches are
+cut to the current contract; the rationale they carried is recorded below.
 
 | Namespace | Holds | Strata |
 |---|---|---|
@@ -37,8 +38,12 @@ follow-up PR.
 ## Changes in Detail
 
 1. The namespaces above, under `components/gate/src/ai/miniforge/gate/`.
-   `stale-references` keeps its docstring, which describes the gate's
-   mechanics; it now names the two new namespaces.
+   The `stale-references` namespace docstring (about 60 lines of mechanics,
+   history and rationale) is now five lines on the token analysis. The
+   gate's contract is the `stale-references.check` namespace docstring,
+   and `check-stale-references` states its inputs and its fail-open
+   warnings. `worktree-changed-paths` loses its trap-bench history. See
+   "Rationale moved out of the docstrings".
 2. Made public because their caller is now in another namespace: `git`,
    `change-base`, `before-content`, `worktree-changed-paths`,
    `referencing-files` and `first-hit`. `grep-hit` stays private in
@@ -56,7 +61,8 @@ follow-up PR.
 Three commits, each under the 200-line commit budget and each passing the
 pre-commit hooks in their default modes. Commits 1 and 2 add the new
 namespaces beside the old code, and commit 2 moves the interface and the
-tests to them; commit 3 deletes the old copies from `stale_references.clj`.
+tests to them; commit 3 deletes the old copies from `stale_references.clj`;
+commit 4 cuts the docstrings.
 No stratum warn mode or budget override is used.
 
 ## Testing Plan
@@ -74,6 +80,50 @@ No stratum warn mode or budget override is used.
 4. `clj-kondo --lint` on the changed Clojure files: 0 errors, 0 warnings.
    Stratum lint passes on all three files.
 
+## Rationale moved out of the docstrings
+
+Rule 600 keeps source documentation to the current contract and sends
+rationale and history to the PR doc. What the docstrings carried:
+
+- Why a gate and not a prompt: the gate is a codex peg made a mechanism
+  (SPEC §4.4.2.a, §4.5), for the problem node `contract-drift-is-silent`
+  (situation changing-one-side-of-a-boundary; scars
+  knight-capital-flag-reuse, round-format-drift). The trap bench measured
+  eight of eight implementer runs renaming a producer and missing an
+  untested consumer, with the prose warning delivered and read.
+- Why the base commit, not HEAD: once phase-boundary persistence commits an
+  attempt's work, HEAD is not the pre-change state. Measured from HEAD, a
+  retry that dropped a key an earlier attempt had added read as removing a
+  key the base never had, and a rename an earlier attempt committed fell
+  out of the changed set (dogfood 2026-12-04: a repo-wide denial on
+  `:anomaly/message`, a key the base did not have in that file).
+- Why every worktree change, not only the attempt's files: judging only the
+  attempt's artifact let a retry with an empty diff pass while the stale
+  rename persisted (trap-bench repair demonstration, reps rq1 to rq3: each
+  run's last iteration allowed zero files).
+- Why per file and on code alone: a docstring or comment that names a key
+  neither provides it nor keeps it.
+- Why a token kept by another changed file is still a candidate: in
+  trap-bench rep ru3d, `report.clj` kept `:skipped` as a message-template
+  key while `ledger.clj` renamed its result key; a family-wide rule read
+  that as a move and passed. The error names where the token survives so
+  the implementer can tell a same-name key from a reference to update.
+- Why importers only, and never tests or the producer's component: in
+  trap-bench series 4 the denial listed the gate's own docstring, a test
+  fixture and a same-component use of the keyword next to the real
+  consumer; the implementer fixed the wrong files in rt1 and rt2, and in
+  rt3 fixed the right one and was still denied on the others. Tests and
+  the producer's component are exercised by verify's tests; the gate is
+  for the consumer no test covers. The import forms are in
+  `import-needles` and not in prose, which the gate would read as an
+  import of every family it names.
+- Why per family and consumer-scoped: in trap-bench repair series 3, rep
+  rs1, the implementer renamed the ledger's `:skipped` while a changed test
+  kept `{:status :skipped}` in another sense, so a rule requiring absence
+  from every changed file never saw a removal and allowed five iterations.
+  An unscoped search for a bare keyword like `:skipped` returns dozens of
+  unrelated files.
+
 ## Deployment Plan
 
 None. The gate keeps its keyword (`:stale-references`), its messages and its
@@ -82,7 +132,7 @@ results.
 ## Related Issues/PRs
 
 Findings 83 and 70b (dogfood runs 30 and 45). Follows the pattern of the
-reviewer split (#2685).
+reviewer split (miniforge-ai/miniforge#2685).
 
 Base branch: `main`. Depends on: none.
 

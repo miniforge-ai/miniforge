@@ -65,14 +65,10 @@
   (git worktree "show" (str base ":" path)))
 
 (defn ^{:stratum 1} worktree-changed-paths
-  "Every path the worktree has changed against `base` — committed and
-   uncommitted modifications AND untracked files — regardless of which
-   implement attempt produced them. A retry that changes nothing must still be
-   judged on the state the previous attempt left behind; judging only
-   the attempt's own artifact let an empty-diff retry pass vacuously
-   while the stale rename persisted (trap-bench REPAIR DEMONSTRATION,
-   reps rq1-rq3: every run's final iteration was decision :allow on
-   zero files). NUL-delimited and untrimmed, so a name git would quote
+  "Every path the worktree has changed against `base`: committed and
+   uncommitted changes and untracked files, whichever attempt made them,
+   so a retry that changes nothing is still judged on what an earlier
+   attempt left. NUL-delimited and untrimmed, so a name git would quote
    (non-ASCII, a quote, a leading space) is listed as it is on disk."
   [worktree base]
   (let [tracked (str (git worktree "diff" "-z" "--name-only" base "--"))

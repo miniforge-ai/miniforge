@@ -16,9 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references.check
-  "The :stale-references gate's check and its registration. What the gate
-   checks, and why, is in the `ai.miniforge.gate.stale-references`
-   docstring; the git queries it runs are in `stale-references.repo`."
+  "The :stale-references gate: a keyword or def'd name a change removes
+   from a non-test producer's code, measured from the task's base commit,
+   fails it where a file outside the change still references it -- any
+   file for a namespaced keyword, else one importing the producer's family
+   that is neither a test nor in the producer's component."
   (:require [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references :as refs]
@@ -46,15 +48,11 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} check-stale-references
-  "Gate check (see ns docstring). `artifact` is the implement phase
-   output; changed files ride on :code/files ({:path :content :action})
-   with :code/file-paths as the path fallback.
-
-   `before-of`/`after-of`, their code texts and `stale` are computed up
-   front, unconditionally -- each is nil-safe on its own (a nil
-   `worktree` or empty `paths` just flows through as empty results) and
-   the work is cheap, so guarding each behind its own nesting level
-   bought nothing but extra conditional depth."
+  "The gate's check of `artifact`, the implement phase output: its changed
+   files are :code/files ({:path :content :action}), else :code/file-paths,
+   and every path the worktree has changed against the base. Passes with a
+   warning when there is no worktree, git cannot read it, or no changed
+   file has content."
   [artifact ctx]
   (let [worktree (get ctx :execution/worktree-path)
         files (:code/files artifact)

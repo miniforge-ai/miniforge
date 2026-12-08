@@ -16,74 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references
-  "Deterministic contract-drift gate: when a change removes a keyword or
-   a def'd name from a file, every remaining reference to it elsewhere
-   in the repo is a silently-broken consumer.
-
-   This gate is a Thesium Codex peg migrated into a mechanism (SPEC
-   §4.4.2.a/§4.5 — the best outcome a peg can have). It enforces the
-   problem node `contract-drift-is-silent` (situation
-   changing-one-side-of-a-boundary; scars knight-capital-flag-reuse,
-   round-format-drift): the trap bench measured eight of eight
-   implementer runs renaming a producer and missing an untested
-   consumer, with the prose warning delivered and read. Prose did not
-   change the outcome; this gate does not rely on prose.
-
-   Mechanics: for each changed file, the before-content is its blob at
-   the task's base commit (`change-base`), and the changed files are
-   those the worktree differs in from that base. HEAD is not the
-   pre-change state once phase-boundary persistence commits an
-   attempt's work. Measured from HEAD, a retry that dropped a key an
-   earlier attempt had added read as removing a key the base never had,
-   and a rename an earlier attempt committed fell out of the changed
-   set (dogfood 2026-12-04: a repo-wide denial on `:anomaly/message`,
-   a key the base did not have in that file). Producers are the changed
-   non-test files that declare a namespace, grouped by namespace family
-   (`ai.miniforge.codex-gap` for `...codex-gap.ledger`). A family's
-   candidate tokens are keywords and def'd names present in a
-   producer's before and absent from THAT producer's after -- judged
-   per file, on code alone (`code-text`): a docstring or comment that
-   names a key neither provides it nor keeps it. A token that survives
-   in another changed non-test file (of any family) is still a
-   candidate (trap-bench rep ru3d: report.clj kept
-   `:skipped` as a message-template key while ledger.clj renamed its
-   result key, and a family-wide rule read that as a move and passed
-   the sprung tree); the error names where it survives so the
-   implementer can tell a same-name key from a reference to update.
-   Each candidate is then searched in the family's
-   importers -- files outside the changed set that require the family:
-   the family name opened by a require vector's bracket or preceded by
-   a quote, as a ns :require, a bb.edn :requires, or a quoted require
-   write it (spelled out in `import-needles`; not repeated here, since
-   this docstring would otherwise import every family it names) -- with
-   namespaced keywords searched repo-wide; a line that references the
-   token whole (`token-referenced?`) is a stale reference and fails the
-   gate with the token, its files, and each file's first such line.
-   Three kinds of file are never importers: prose that merely mentions
-   the namespace, test files, and the producer's own
-   component -- the last two are exercised by verify's tests, and this
-   gate exists for the consumer no test covers. Trap-bench series 4:
-   the denial listed the gate's own docstring, a test fixture and a
-   same-component enum use of the keyword next to the real consumer;
-   the implementer fixed the wrong files in rt1/rt2, and in rt3 fixed
-   the right one and was still denied on the spurious ones.
-
-   Why per-family and consumer-scoped (trap-bench repair series 3,
-   rep rs1): the implementer renamed the ledger's :skipped but a changed
-   TEST kept `{:status :skipped}` in another sense, so a global
-   absent-from-every-changed-file rule never saw a removal -- allow, five
-   iterations running. And an unscoped repo-wide search for a bare
-   keyword like :skipped returns dozens of unrelated files, which is
-   noise the implementer cannot act on. Tests are not producers and
-   not a token's new home; consumers are the files that import you.
-
-   Fail-open guards, each surfaced as a warning: no worktree path, no
-   changed-file content, git unavailable. The gate never guesses.
-
-   This namespace is the token analysis and runs no git. The gate's git
-   queries (`change-base` among them) are in `stale-references.repo`;
-   `check-stale-references` and the gate's registration are in
-   `stale-references.check`."
+  "The :stale-references gate's token analysis, with no I/O: the keywords
+   and def'd names a producer's code (`code-text`) loses (`removed-tokens`),
+   the namespace families of the changed producers (`producer-families`),
+   the strings that find a family's importers (`import-needles`), and
+   whether a line references a token whole (`token-referenced?`)."
   (:require [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
