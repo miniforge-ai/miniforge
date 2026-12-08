@@ -33,7 +33,7 @@ work invisible behind the landed parts.
 | Spec | Verdict | What remains |
 |---|---|---|
 | `release-opens-real-pr` | Done | Nothing. Moved to `work/done/`. |
-| `plan-from-agent-dag-wiring` | Partly | Plan-time rejection of multi-task cycles; an end-to-end activation test |
+| `plan-from-agent-dag-wiring` | Partly | Plan-time schema validation; plan-time rejection of cycles; an end-to-end activation test |
 | `agent-stream-watchdog-and-resume` | Partly | Session id captured before the first tool call; resume after a watchdog kill; failover after a second stall of either kind (watchdog kill or `:stream-idle` timeout) |
 | `planner-convergence-and-artifact-submission` | Partly | Cached `web_fetch`/`web_search`; all four diagnostics on the planner result; stop reason in `events show`; plan.edn tests |
 | `policy-gate-compiler` | Partly | `:lint`/`:format` capabilities bound to clj-kondo/cljfmt; capability rules in the pack |
@@ -72,11 +72,15 @@ No `mf/` PR has been opened since that fix. No spec lists this spec in
 
 ### Gaps found while checking
 
-- DAG: a cycle of two or more tasks passes every plan-time check.
-  `workflow.dag-plan/traverse-levels` detects it, but only
-  `estimate-parallel-speedup` and `parallelizable-plan?` reach it, and they
-  read a cycle as "not parallelizable". `try-dag-execution` activates the
-  DAG and the run fails late with an unreached count.
+- DAG: `planner/validate-plan` (malli `Plan` schema, unknown deps,
+  self-dependencies) is wired only as the planner's `:validate-fn`, which
+  `agent/invoke` does not run, so `plan-from-agent` never calls it. Plan
+  time checks only that tasks exist and dependency ids are known, so a task
+  with no description or a self-dependency reaches the DAG. A cycle of two
+  or more tasks passes too. `workflow.dag-plan/traverse-levels` detects
+  it, but only `estimate-parallel-speedup` and `parallelizable-plan?` reach
+  it, and they read a cycle as "not parallelizable". `try-dag-execution`
+  activates the DAG and the run fails late with an unreached count.
 - Watchdog: `self-healing.stream-recovery/evaluate-stall-recovery` and
   `execute-resume!` are tested but have no production caller. The
   implementer writes its session checkpoint only after the LLM call

@@ -1,5 +1,5 @@
 ;; =============================================================================
-;; Spec: Reject cyclic LLM plans before the DAG orchestrator activates
+;; Spec: Validate LLM plans at plan time before the DAG orchestrator activates
 ;; =============================================================================
 ;;
 ;; Already on main — do not re-implement:
@@ -8,8 +8,13 @@
 ;;   - plan-from-agent (ai.miniforge.phase-software-factory.plan) runs
 ;;     validate-dag-readiness: a zero-task plan fails with
 ;;     :anomalies.dag/no-tasks, an unknown dependency id with
-;;     :anomalies.dag/unknown-deps. planner/validate-plan rejects a task
-;;     that depends on itself.
+;;     :anomalies.dag/unknown-deps.
+;;   - planner/validate-plan (agent/validate-plan on the agent interface)
+;;     checks a plan against the malli Plan schema (each task needs a uuid
+;;     :task/id, a non-empty :task/description and a :task/type) and rejects
+;;     unknown dependencies and self-dependencies. It is wired only as the
+;;     planner's :validate-fn, which agent/invoke does not run, so
+;;     plan-from-agent never calls it.
 ;;   - execution-dag/try-dag-execution activates the DAG for a plan-phase
 ;;     output with :plan/id and tasks, and publishes
 ;;     :workflow/dag-considered, :workflow/dag-activated and
@@ -17,32 +22,44 @@
 ;;   - Dogfood runs open one PR per DAG task, each chained on its parent
 ;;     task's mf/ branch.
 ;;
-;; What remains: a dependency cycle of two or more tasks passes every
-;; plan-time check. try-dag-execution activates the DAG, the acyclic tasks
-;; run and spend tokens, the cycle's tasks never become ready, and
-;; finalize-dag ends the run :dag-execution-failed with only an unreached
-;; count. workflow.dag-plan/traverse-levels already recognizes this shape
+;; What remains: plan time checks only that a :success plan has tasks and
+;; known dependency ids. finalize-plan fills in ids and a timestamp, and the
+;; :plan-complete gate checks only that tasks exist, so a task with no
+;; description or type, or one that depends on itself, reaches the DAG.
+;; A dependency cycle of two or more tasks passes too: try-dag-execution
+;; activates the DAG, the acyclic tasks run and spend tokens, the cycle's
+;; tasks never become ready, and finalize-dag ends the run
+;; :dag-execution-failed with only an unreached count.
+;; workflow.dag-plan/traverse-levels already recognizes this shape
 ;; (:anomalies/dag-unschedulable), but it is reached only through
 ;; estimate-parallel-speedup and parallelizable-plan?, which read a cycle
 ;; as "not parallelizable"; try-dag-execution calls neither. No test drives
 ;; a plan-from-agent result through dag-skip-reason and try-dag-execution.
 
-{:spec/title "Reject cyclic LLM plans at plan time and test DAG activation end to end"
+{:spec/title "Validate LLM plans and reject cycles at plan time; test DAG activation end to end"
 
  :spec/description
- "A cyclic plan must fail the plan phase with an error that names the
-  cycle, before the DAG orchestrator runs any task. Today it activates the
-  DAG and fails late, after spending tokens on the tasks outside the cycle.
+ "A schema-invalid or cyclic plan must fail the plan phase with an error
+  that names the problem, before the DAG orchestrator runs any task. Today
+  both reach the DAG; a cyclic plan fails late, after spending tokens on
+  the tasks outside the cycle.
 
-  GROUP 1: Reject multi-task cycles at plan time
-  plan-from-agent's validation (validate-dag-readiness) fails a :success
-  plan whose :task/dependencies form a cycle of any length, with an
-  :anomalies.dag/* error whose :data names the task ids on the cycle.
-  traverse-levels is not on the workflow interface; export the shared
-  detector there (phase-software-factory already depends on it) rather
-  than requiring workflow.dag-plan directly.
+  GROUP 1: Validate the plan schema at plan time
+  plan-from-agent's validation (validate-dag-readiness) runs
+  agent/validate-plan on a :success plan and fails the phase with an
+  :anomalies.dag/* error carrying its :errors when the plan is invalid: a
+  task missing :task/description or :task/type, a :task/id that is not a
+  uuid, or a task that depends on itself.
 
-  GROUP 2: End-to-end activation test
+  GROUP 2: Reject multi-task cycles at plan time
+  The same validation fails a plan whose :task/dependencies form a cycle
+  of two or more tasks, with an :anomalies.dag/* error whose :data names
+  the task ids on the cycle. traverse-levels is not on the workflow
+  interface; export the shared detector there (phase-software-factory
+  already depends on it) rather than requiring workflow.dag-plan
+  directly.
+
+  GROUP 3: End-to-end activation test
   A test runs plan-from-agent with a stubbed planner that returns a
   multi-task plan for a spec without pre-declared tasks, passes the phase
   result through dag-skip-reason and try-dag-execution, and asserts that
@@ -54,6 +71,7 @@
  {:type :bugfix
   :scope ["components/phase-software-factory/src/ai/miniforge/phase_software_factory/plan.clj"
           "components/phase-software-factory/test/ai/miniforge/phase_software_factory/"
+          "components/agent/src/ai/miniforge/agent/planner.clj"
           "components/workflow/src/ai/miniforge/workflow/dag_plan.clj"
           "components/workflow/src/ai/miniforge/workflow/interface.clj"
           "components/workflow/src/ai/miniforge/workflow/execution_dag.clj"
@@ -61,14 +79,18 @@
 
  :spec/constraints
  ["Preserve the plan-from-spec-tasks fast path — specs that pre-declare tasks keep working"
+  "Plan schema must be malli-validated; invalid plans fail fast with an anomaly, never silently and never as a fallback to one implement phase"
+  "Validate against planner/validate-plan's Plan schema; do not add a second plan schema"
+  "Before failing on the schema, check it against recent dogfood plans; if planner output routinely omits a field the schema requires, fill it in finalize-plan or relax the schema in the same change"
   "Do not add a second cycle detector beside workflow.dag-plan/traverse-levels; share one"
-  "Do not change the DAG orchestrator's execution of valid plans — the fix is upstream of it"
-  "Invalid plans fail fast with an anomaly, never a silent fallback to one implement phase"]
+  "Do not change the DAG orchestrator's execution of valid plans — the fix is upstream of it"]
 
  :spec/acceptance-criteria
- ["plan-from-agent fails a plan with a two-task cycle (A depends on B, B on A) with an :anomalies.dag/* error naming both task ids"
+ ["plan-from-agent fails a plan with a task that has no :task/description with an :anomalies.dag/* error carrying validate-plan's errors"
+  "plan-from-agent fails a plan with a task that depends on itself the same way"
+  "plan-from-agent fails a plan with a two-task cycle (A depends on B, B on A) with an :anomalies.dag/* error naming both task ids"
   "A plan with a three-task cycle fails the same way"
-  "A cyclic plan publishes no :workflow/dag-activated and runs no DAG task"
+  "A schema-invalid or cyclic plan publishes no :workflow/dag-activated and runs no DAG task"
   "An integration test drives a stubbed planner's multi-task plan through dag-skip-reason and try-dag-execution and asserts :workflow/dag-activated carries the plan's :plan/id and task count"
   "Existing plan-from-spec-tasks and validate-dag-readiness tests still pass"]
 
@@ -76,7 +98,7 @@
  {:tier :high
   :axes #{:correctness :token-conservation :observation}
   :theme :dag-orchestration
-  :rationale "DAG activation for LLM plans has landed; a cyclic plan is the remaining shape that activates the DAG, spends tokens on its acyclic tasks, and then fails with no named cause."
+  :rationale "DAG activation for LLM plans has landed; a schema-invalid or cyclic plan still passes plan time, and a cyclic one activates the DAG, spends tokens on its acyclic tasks, and then fails with no named cause."
   :blocks []
   :blocked-by []}
 

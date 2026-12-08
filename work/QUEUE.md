@@ -80,7 +80,7 @@ The DAG executor fires for LLM-generated plans: planner output
 
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
-| high | ● | dag-orchestration | `plan-from-agent-dag-wiring.spec.edn` — Reject cyclic LLM plans at plan time and test DAG activation end to end | correctness+observation+tokenconservation |
+| high | ● | dag-orchestration | `plan-from-agent-dag-wiring.spec.edn` — Validate LLM plans and reject cycles at plan time; test DAG activation end to end | correctness+observation+tokenconservation |
 
 ## Theme — Operational Policy Synthesis (OPSV) (`operational-policy-synthesis`, status: planned)
 
