@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.policy-pack-scope-test
   "The policy gate blocks on judge findings inside the top-level forms a
-   change edits, and records findings elsewhere in the file as warnings."
+   change edits, and records findings elsewhere in the file, and findings
+   the judge graded :minor, as warnings."
   (:require
    [ai.miniforge.gate.policy-pack :as sut]
    [babashka.fs :as fs]
@@ -123,6 +124,23 @@
     (is (= [:test/judge] (map :code (:errors result))))
     (testing "the blocking error names only the finding inside the edit"
       (is (= [4] (map :line (-> result :errors first :location :matches)))))))
+
+(deftest ^{:stratum 2} a-finding-graded-minor-warns-test
+  (testing "inside the edit, a finding the judge graded minor does not block"
+    (let [result (check (base-worktree base-content) {:content edit-a} {:line 4 :semantic/grade :minor})]
+      (is (:passed? result))
+      (is (str/starts-with? (-> result :warnings first :message) "Graded minor by the judge"))))
+  (testing "beside one graded major, only the major one blocks"
+    (let [result (check (base-worktree base-content) {:content edit-a}
+                        {:line 4 :semantic/grade :minor} {:line 5 :semantic/grade :major})]
+      (is (not (:passed? result)))
+      (is (= [5] (map :line (-> result :errors first :location :matches))))
+      (is (= [(str path ":4")] (re-seq #"src\S+:\d+" (-> result :warnings first :message))))))
+  (testing "outside the edit, it is warned of once, as outside the change"
+    (let [result (check (base-worktree base-content) {:content edit-a} {:line 9 :semantic/grade :minor})]
+      (is (:passed? result))
+      (is (= 1 (count (:warnings result))))
+      (is (str/starts-with? (-> result :warnings first :message) "Outside the forms")))))
 
 (deftest ^{:stratum 2} finding-on-an-added-line-between-forms-blocks-test
   (let [content (str/replace base-content "\n\n(defn b" "\n;; added\n\n(defn b")]
