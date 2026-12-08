@@ -1,0 +1,83 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.load.program-test
+  "The load gate picks the kept .clj/.cljc files of a change and maps each
+   outcome of its load command to a gate result. No command runs here."
+  (:require [ai.miniforge.gate.load.program :as sut]
+            [ai.miniforge.gate.messages :as messages]
+            [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private clojure-path "src/demo/caller.clj")
+
+(def ^{:stratum 0} ^:private off-classpath-path "scripts/tool.clj")
+
+(def ^{:stratum 0} ^:private aliases [:dev :test])
+
+(def ^{:stratum 0} ^:private any-bound-ms
+  "A time bound for result mapping; no command runs against it."
+  1000)
+
+(defn- ^{:stratum 0} written-file
+  "A :code/files entry as the implement artifact collector writes it."
+  [path action]
+  {:path path :content "(ns demo.caller)\n" :action action})
+
+(defn- ^{:stratum 0} report-line
+  "The stdout of a completed load whose report lists OFF-CLASSPATH."
+  [off-classpath]
+  (str "loading...\n" (pr-str {:gate.load/not-on-classpath off-classpath}) "\n"))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} load-target-picks-kept-clojure-files-test
+  (testing "given a kept .clj/.cljc file → its path"
+    (is (= clojure-path (sut/load-target (written-file clojure-path :create))))
+    (is (= "src/demo/caller.cljc" (sut/load-target (written-file "src/demo/caller.cljc" :modify)))))
+  (testing "given a deleted file or a file a JVM does not require → nil"
+    (is (nil? (sut/load-target (written-file clojure-path :delete))))
+    (is (nil? (sut/load-target (written-file "src/demo/caller.cljs" :create))))
+    (is (nil? (sut/load-target (written-file "deps.edn" :modify))))))
+
+(deftest ^{:stratum 1} outcome-maps-to-a-gate-result-test
+  (testing "given a run past its bound → fails as timed out"
+    (is (= (messages/t :load/timed-out {:timeout-ms any-bound-ms})
+           (-> (sut/outcome->result {:timed-out? true} aliases any-bound-ms) :errors first :message))))
+  (testing "given the no-deps.edn exit → passes, warning that nothing loaded"
+    (is (= sut/skipped-result
+           (sut/outcome->result {:exit sut/no-deps-exit-code :out "" :err ""} aliases any-bound-ms))))
+  (testing "given exit 0 and a report → passes, warning of each path off the classpath"
+    (let [result (sut/outcome->result {:exit 0 :out (report-line [off-classpath-path]) :err ""}
+                                      aliases any-bound-ms)]
+      (is (true? (:passed? result)))
+      (is (= [off-classpath-path] (mapv :path (:warnings result))))))
+  (testing "given exit 0 with no report → a loaded namespace ended the JVM, so it fails"
+    (is (false? (:passed? (sut/outcome->result {:exit 0 :out "" :err ""} aliases any-bound-ms)))))
+  (testing "given a failed run → fails with its stderr, or its stdout when stderr is empty"
+    (is (= (messages/t :load/failed {:output "Syntax error"})
+           (-> (sut/outcome->result {:exit 1 :out "noise" :err "Syntax error\n"} aliases any-bound-ms)
+               :errors first :message)))
+    (is (= (messages/t :load/failed {:output "only out"})
+           (-> (sut/outcome->result {:exit 1 :out "only out" :err ""} aliases any-bound-ms)
+               :errors first :message)))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (sut/outcome->result {:exit 0 :out (report-line []) :err ""} aliases any-bound-ms)
+  :leave-this-here)

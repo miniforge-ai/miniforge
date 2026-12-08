@@ -215,6 +215,30 @@
   :lint/description
   "Validates code passes linting rules (clj-kondo)"
 
+  ;; Load gate — registry description
+  :load/description
+  "Requires the Clojure namespaces a change wrote, so code that does not load fails the phase"
+
+  ;; Load gate — a written namespace failed to load; {output} is the JVM's error
+  :load/failed
+  "The written Clojure namespaces do not load:\n{output}"
+
+  ;; Load gate — the load check ran past its time bound and was stopped
+  :load/timed-out
+  "Loading the written Clojure namespaces did not finish within {timeout-ms} ms; the load check was stopped."
+
+  ;; Load gate — the JVM exited 0 before reporting, so a loaded namespace ended it
+  :load/cut-short
+  "The load check ended before it finished; a written namespace may exit the JVM when loaded:\n{output}"
+
+  ;; Load gate — the worktree is not a deps.edn project, so nothing was loaded
+  :load/no-deps
+  "The worktree has no deps.edn, so the written Clojure namespaces were not loaded."
+
+  ;; Load gate — a written file sits outside the classpath, so it was not loaded
+  :load/not-on-classpath
+  "{path} is not on the {aliases} classpath, so it was not loaded."
+
   ;; Plan gate — no plan in the artifact
   :plan/no-plan
   "No plan found in artifact"
