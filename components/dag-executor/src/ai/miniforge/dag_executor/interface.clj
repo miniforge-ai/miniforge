@@ -634,27 +634,6 @@
    from a merge of its parents' branches, so nothing is rejected."
   branch-registry/fan-in-tasks)
 
-(def ^{:stratum 0} validate-dag-forest
-  "Plan-time validator: nil when every task has ≤1 dependency,
-   `:anomalies/dag-non-forest` map otherwise.
-
-   v1 uses this as a hard plan-time gate (the orchestrator's
-   `execute-plan-as-dag` rejects non-forest plans up front). v2
-   (per I-DAG-MULTI-PARENT-MERGE.md) drops the gate — multi-parent
-   DAGs become the normal path. The drop happens in Stage 1B
-   alongside the orchestrator wiring that consumes the new
-   multi-parent helpers; in Stage 1A this validator still gates,
-   so v1 behavior is preserved.
-
-   After 1B this becomes an informational helper for plan-quality
-   reporting."
-  branch-registry/validate-forest)
-
-(def ^{:stratum 0} dag-forest?
-  "Predicate form of `validate-dag-forest`. See [[validate-dag-forest]]
-   for the Stage 1A vs 1B status."
-  branch-registry/forest?)
-
 ;; Multi-parent base resolution primitives (v2)
 ;; Pure-data inputs to the orchestrator's git-using `merge-parent-branches!`.
 ;; See I-DAG-MULTI-PARENT-MERGE.md §3.2.
