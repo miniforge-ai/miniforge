@@ -16,10 +16,12 @@
 #
 # Needs Kubernetes 1.30 or later (ValidatingAdmissionPolicy v1). kubectl
 # apply goes on past an object it cannot create, so one apply on an older
-# cluster would bind the role with nothing confining it. Apply the policy
-# first, check that it exists, then apply the grant:
-#   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=policy
-#   kubectl get validatingadmissionpolicy miniforge-agent-environment-provider
+# cluster would bind the role with nothing confining it. Apply the policy,
+# check that it and its binding exist, and apply the grant only if both
+# steps succeed:
+#   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=policy &&
+#   kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding \
+#     miniforge-agent-environment-provider &&
 #   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=grant
 apiVersion: v1
 kind: Namespace

@@ -117,10 +117,16 @@ uses a message catalog yet. This PR rewords three of those lines and adds none.
 
 Nothing deploys. The suite stays out of CI.
 
-To install the access manifest, apply it in two steps, as its header says: the `policy` step, then
-check the ValidatingAdmissionPolicy exists, then the `grant` step. `kubectl apply` goes on past an
-object it cannot create (checked on kind: objects on both sides of an unmappable kind were created,
-exit 1), so one apply on a cluster before 1.30 would bind the role with nothing confining it.
+To install the access manifest, run the commands in its header: the `policy` step, then a lookup
+of the ValidatingAdmissionPolicy and its binding by name, then the `grant` step, joined with `&&`
+so the grant runs only if both succeed. `kubectl apply` goes on past an object it cannot create
+(checked on kind: objects on both sides of an unmappable kind were created, exit 1), so one apply on
+a cluster before 1.30 would bind the role with nothing confining it. The header's commands, run as
+written on kind, created all six objects on a fresh install (a renamed copy, then deleted) and
+re-applied over the existing install in bash and zsh; from a copy whose policy names an unserved API
+version, they stopped at the policy step and created no grant, in both shells. A lookup of
+the whole file by label (`kubectl get -f … -l`) is no check: it fetches every object in the file
+before filtering, so it fails on a fresh install where the grant does not exist yet.
 
 ## Related Issues/PRs
 
