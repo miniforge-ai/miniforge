@@ -41,7 +41,8 @@
     (is (= :canonical-sdlc (:spec/workflow-type spec)))
     (is (= :opencode (:spec/llm-backend spec)))
     (is (= "main" (:spec/branch spec)))
-    (is (= ["components/example/core.clj"] (get-in spec [:spec/intent :scope])))
+    (is (not (contains? (:spec/intent spec) :scope))
+        "A cited assessment file cannot confine planning to a path without the required inputs.")
     (is (= (:experiment (f/assessment)) (last (:spec/acceptance-criteria spec))))))
 
 (deftest ^{:stratum 0} test-selection-prefers-eligible-explicit-intent-and-bounds-effort

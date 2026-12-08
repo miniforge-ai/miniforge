@@ -1,0 +1,43 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix: Let catalog planning trace beyond assessment anchors
+
+## Overview
+
+Assessment citations identify evidence, not the complete set of files a change needs.
+Catalog requests now let the planner discover that set within the existing publication policy.
+
+## Motivation
+
+Hosted attempt `6d9b21cd-d871-45ae-87fb-59ed8fe019aa` found a lint feedback gap beyond its single assessment anchor.
+The generated intent treated that anchor as the exclusive edit scope, preventing implementation.
+
+## Changes in Detail
+
+Remove the inferred intent scope and explain the role of assessment paths in the request constraints.
+Keep the original assessment, citations, baseline, experiment, and publication restrictions.
+The CLI base owns this translation; no component interface or dependency changes.
+
+## Testing Plan
+
+Run catalog plan tests and normal commit hooks.
+The regression asserts that an assessment citation does not become an exclusive intent scope.
+
+## Deployment Plan
+
+Merge after current-head CI and Copilot review.
+Keep recurring implementation disabled until a hosted end-to-end outcome is verified.
+
+## Related Issues/PRs
+
+Base branch: `main`. Depends on: none.
+Separate worktree provisioning work makes pinned standards available to hosted agents.
+
+## Checklist
+
+- [x] Preserve publication restrictions and evidence.
+- [ ] Verify tests and current-head review.

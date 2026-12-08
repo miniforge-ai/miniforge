@@ -38,12 +38,11 @@
 (defn ^{:stratum 0} work-spec [template candidate record evidence]
   (let [{:keys [card assessment]} candidate
         description (str (:description template) "\n\n" evidence)
-        scope (mapv :path (:evidence assessment))
         criteria (conj (:acceptance-criteria template) (:experiment assessment))]
     {:spec/title (:title card)
      :spec/description description
      :spec/workflow-type :canonical-sdlc
-     :spec/intent {:type :feature :scope scope}
+     :spec/intent {:type :feature}
      :spec/repo-url (:repo-url template)
      :spec/branch (:source-branch template)
      :spec/llm-backend :opencode
