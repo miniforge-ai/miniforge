@@ -31,6 +31,7 @@ or the TUI saw neither rule.
 | `components/policy-pack/.../mdc_compiler.clj`, `schema_types.clj` | The compiler reads `excludeGlobs` into `:rule/applies-to :exclude-globs`, a new optional `RuleApplicability` field. |
 | `policy-pack` `registry/support.clj`, `applicability.clj` | `artifact-matches-globs?` takes the exclude globs: a path is in scope when it matches a file glob (or there are none) and no exclude glob. Both gate paths, `rule-applies-to-artifact?` and `rule-applies?`, pass them. |
 | `compliance-scanner` `scan_pack_config.clj`, `semantic-analyzer` `selection.clj`, `changed_files.clj` | The scanner's file predicate and the semantic analyzer's file selection skip excluded paths too. |
+| `policy-pack` `external/diff.clj`, `detection.clj` | `parse-pr-diff` marks a file that existed `:artifact/partial-content?`, because its content is only the added lines. `detect-content-scan` skips a `:multiline?` scan on such an artifact. |
 | `components/phase/resources/packs/miniforge-standards.pack.edn` | Regenerated with `bb standards:pack`. It gains `:std/ui-restraint`, `:std/ruby-rails`, `:std/ruby-stratified-files` and `:std/pr-merge-gate`, and 740 gains `:exclude-globs`. |
 | `agents.md` | The PR Merge Gate section said the pinned standards lack `workflows/pr-merge-gate.mdc`. After this bump they include it, so the section now points to that file and keeps its summary. The quick-reference table gains a row for UI changes. |
 
@@ -55,6 +56,17 @@ include paths, so #154 adds `excludeGlobs` to 740: the demo polyglot repo,
 rule's globs are checked, so the gate no longer halts on those fixtures.
 The rest of `examples/` is still in scope.
 
+External PR evaluation (`evaluate-external-pr`, which the operator's
+re-evaluate runs on `gh pr diff`) sees only a file's added lines. A
+shim edit that changes the shebang and leaves `exec bb` as context
+would read as a script with no `bb` and halt. A whole-file scan now
+skips an existing file's added lines and still runs on a new file, whose
+added lines are the whole file. This also stops the kubernetes pack's
+negative `require-resource-limits` scan firing on every edit to an
+existing manifest that leaves its limits unchanged. In exchange, an
+edit to an existing manifest or script is not judged by a whole-file
+rule on this path.
+
 The compliance scanner still matches per line and ignores `:multiline?`,
 so it reports shims as 740 findings. It reports, it does not block; that
 fix is separate.
@@ -73,6 +85,11 @@ fix is separate.
 - New exclusion tests: `mdc_compiler_test` (the key compiles),
   `applicability_paths_test` (both gate paths), `scan_pack_config_test`
   (the scanner) and `selection_test` (the semantic analyzer).
+- `standard_packs_test` runs the shipped 740 rule through
+  `evaluate-external-pr`: a shebang-only shim edit passes and a new
+  script with no `bb` is blocked. It and a partial-content case in the
+  resource-limits test fail without the `detection.clj` change.
+  `external_test` checks which files `parse-pr-diff` marks partial.
 - The policy-pack, compliance-scanner and semantic-analyzer suites pass
   with no failures.
 - The pack entries were checked by id. The merge-gate summary in

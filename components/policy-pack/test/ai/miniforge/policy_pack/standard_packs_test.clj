@@ -28,7 +28,9 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [ai.miniforge.policy-pack.applicability :as applicability]
-   [ai.miniforge.policy-pack.detection :as detection]))
+   [ai.miniforge.policy-pack.builders :as builders]
+   [ai.miniforge.policy-pack.detection :as detection]
+   [ai.miniforge.policy-pack.external :as external]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -87,6 +89,18 @@
           (is (pos? (count (:pack/rules pack))) "compiled pack has rules")
           (is (not (re-find #"/Users/[A-Za-z0-9._-]+/" content))
               "no real local /Users/<name>/ path leaked (doc placeholders like /Users/$USER are fine)"))))))
+
+(def ^{:stratum 0} ^:private shim-shebang-edit-diff
+  "A PR diff that changes only a bb shim's shebang; `exec bb` stays context."
+  (str "diff --git a/scripts/run.sh b/scripts/run.sh\n"
+       "--- a/scripts/run.sh\n+++ b/scripts/run.sh\n"
+       "@@ -1,2 +1,2 @@\n-#!/bin/sh\n+#!/usr/bin/env bash\n exec bb run \"$@\"\n"))
+
+(def ^{:stratum 0} ^:private new-script-diff
+  "A PR diff that adds a shell script that never calls bb."
+  (str "diff --git a/scripts/build.sh b/scripts/build.sh\n"
+       "new file mode 100755\n--- /dev/null\n+++ b/scripts/build.sh\n"
+       "@@ -0,0 +1,2 @@\n+#!/usr/bin/env bash\n+make build\n"))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -170,6 +184,15 @@
       (is (applies? "examples/demo/run-demo.sh"))
       (is (applies? "scripts/build.sh")))))
 
+(deftest ^{:stratum 1} bundled-bb-over-shell-external-pr-test
+  (let [pack    (builders/create-pack "standards" "Standards" "desc" "author"
+                                      :rules [(standards-pack-rule :std/bb-over-shell)])
+        passed? (fn [d] (:evaluation/passed? (external/evaluate-external-pr pack {:diff d})))]
+    (testing "a shebang-only edit of a bb shim passes"
+      (is (true? (passed? shim-shebang-edit-diff))))
+    (testing "a new shell script without bb is blocked"
+      (is (false? (passed? new-script-diff))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} no-hardcoded-secrets-detection-test
@@ -252,4 +275,8 @@
     (is (not (fires? "spec:\n  containers:\n  - name: app\n    resources:\n      limits:\n        cpu: 500m"))
         "a manifest WITH resource limits must pass (was firing pre-fix)")
     (is (fires? "spec:\n  containers:\n  - name: app")
-        "a manifest WITHOUT resource limits fires")))
+        "a manifest WITHOUT resource limits fires")
+    (is (nil? (detection/detect-content-scan
+               rule {:artifact/content "spec:\n  containers:\n  - name: app"
+                     :artifact/partial-content? true} {}))
+        "an existing manifest's added lines are not judged as the whole file")))
