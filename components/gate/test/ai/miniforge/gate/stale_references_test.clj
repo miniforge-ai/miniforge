@@ -154,7 +154,7 @@
     (doseq [content ["(defn read-ledger [] '(:skipped))" "(defn f [] `(:skipped))"
                      "(defn f [s] (case s (:skipped :ignored) :ok :err))"
                      "^{:skipped true} (defn f [r] (:skipped r))" "#?(:bb (:skipped r) :clj {:skipped 1})"
-                     "(:skipped r) (hash-map #?@(:clj [:skipped 0]))" "(:skipped r) {#?@(:clj [:skipped 0])}"]]
+                     "(:skipped r) (hash-map #?@(:clj (:skipped 0)))" "(:skipped r) {#?@(:clj [:skipped 0])}"]]
       (is (not (contains? (stale/read-only-keywords content) ":skipped")) content)))
   (testing "given a keyword auto-resolved through the ns form → one keyword with its explicit spelling"
     (is (= #{":require" ":p/w"} (stale/read-only-keywords "(ns p (:require [a.s :as s]))\n[::s/t (:a.s/t o) ::u (:p/u o) (:p/w o)]")))
@@ -442,7 +442,7 @@
             is reported"
     (let [producer "components/phase/src/ai/miniforge/phase/interface.clj"
           carrier "components/phase/src/ai/miniforge/phase/phase_result.clj"
-          header "(ns ai.miniforge.phase.interface (:require [ai.miniforge.phase.phase-result :as phase-result]))\n"
+          header "(ns ai.miniforge.phase.interface (:require [ai.miniforge.phase.phase-result :as phase-result]))\n(def states #{\"open\" \"merged\"})\n"
           result-ns "(ns ai.miniforge.phase.phase-result)\n(defn success [r] {:status :success})"
           result (check-after
                   {producer (str header "(defn retry [ctx e] (assoc-in ctx [:phase :last-error] e))")
@@ -523,7 +523,7 @@
             is set aside and reported"
     (let [producer "components/workflow/src/ai/miniforge/workflow/dag_sub_workflow.clj"
           importer "bases/cli/src/ai/miniforge/cli/workflow_runner.clj"
-          header "(ns ai.miniforge.workflow.dag-sub-workflow (:require [ai.miniforge.dag-executor.interface :as dag]))\n"
+          header "(ns ai.miniforge.workflow.dag-sub-workflow (:require [ai.miniforge.dag-executor.interface :as dag]))\n(def states #{\"open\" \"merged\"})\n"
           result (check-after
                   {producer (str header "(defn base-branch [r] (when (dag/ok? r) (:branch (:data r))))")
                    "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj"

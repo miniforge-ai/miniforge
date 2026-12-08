@@ -250,7 +250,7 @@
     (concat (uses (meta form))
             (cond
               (keyword? form) [[form :data]]
-              (reader-conditional? form) (uses (:form form))
+              (reader-conditional? form) (uses (cond->> (:form form) (:splicing? form) (mapcat #(if (sequential? %) % [%]))))
               (not (seq? form)) (when (coll? form) (uses form))
               (= 'quote (first form)) (as-data (rest form))
               (#{'case 'clojure.core/case} (first form))

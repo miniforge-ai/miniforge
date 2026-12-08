@@ -94,6 +94,12 @@ The card offered three options. This PR combines the mechanical parts of
      text. All 3999 `.clj` and `.cljc` files under `components`,
      `bases`, `projects` and `development` read whole, with either
      reader-conditional setting below.
+   - Removed tokens, survives-in and carriers compare code text
+     (`code-text`, from #2680), so a docstring that names a key neither
+     provides, keeps nor carries it. `read-only-keywords` and
+     `required-names` read the raw source instead: `code-text` blanks
+     every string to `""`, so a set or map of string literals would read
+     as duplicate keys and edamame would reject the whole file.
    - `required-names` takes the ns form's `:clj` branch and expands its
      `(:require ...)` clauses the way `clojure.core/load-libs` does
      (`ns-libspecs`): a vector is a libspec only when its second element
@@ -108,8 +114,10 @@ The card offered three options. This PR combines the mechanical parts of
    - `read-only-keywords` walks the producer's forms once
      (`keyword-uses`). A keyword is read-only when every use heads a list
      that is evaluated, in every reader-conditional branch and in
-     metadata. A quoted or syntax-quoted keyword and a `case` test
-     constant are data. An auto-resolved keyword resolves through the ns
+     metadata. A `#?@` splice walks each branch's elements, so a
+     list-valued branch, `#?@(:clj (:k 0))`, is data, not a call. A
+     quoted or syntax-quoted keyword and a `case` test constant are
+     data. An auto-resolved keyword resolves through the ns
      form's name and aliases, so `::s/timeout` and `:ai.m.schema/timeout`
      are one keyword. None of the 744 files that use `::` keywords
      changes its read-only set, and none becomes unreadable. Compared with the text match it replaces, across
@@ -154,8 +162,6 @@ The card offered three options. This PR combines the mechanical parts of
   or at run time cannot be read, so it has no read-only keywords. An
   alias that names a different namespace in another branch resolves as
   in `:clj`.
-- Prose in a carrier counts as carrying the keyword, the same way prose
-  in an after-content already counts as keeping it.
 - Only the ns form's `:clj` requires route. A run-time `(require ...)`
   call, bb.edn's `:requires`, a require in a `:bb` or `:cljs` branch,
   and every require of a file edamame cannot read whole route nothing,
@@ -177,7 +183,9 @@ The card offered three options. This PR combines the mechanical parts of
    auto-resolved keyword beside its explicit spelling), and nine
    end-to-end checks
    on a temp git repo:
-   - run 30: `check-passes-a-key-moved-into-a-required-constructor`
+   - run 30: `check-passes-a-key-moved-into-a-required-constructor`.
+     Its producer, like run 45's, also holds a set of string literals,
+     which `code-text` would turn into duplicate keys.
    - run 39: `check-passes-schema-keys-moved-to-a-newly-required-file`
    - run 45: `check-passes-a-file-that-stops-reading-another-components-key`
    - the trap-bench rename, where the producer already required a sibling
@@ -208,7 +216,8 @@ The card offered three options. This PR combines the mechanical parts of
    - Dropping the prefix-list needle failed the prefix-list option-key
      case; dropping the metadata walk failed the metadata case;
      dropping the `case` rule failed both `case` checks.
-4. Both namespaces pass: 39 tests, 173 assertions. clj-kondo reports no
+4. Both namespaces pass: 39 tests, 173 assertions, and `main`'s
+   `stale_references_prose_test.clj` passes beside them. clj-kondo reports no
    findings. stratum-lint reports only the pre-existing SL003.
 
 ## Deployment Plan
@@ -218,6 +227,8 @@ Ships with the next build. No configuration or data migration.
 ## Related Issues/PRs
 
 - Supersedes the "Decide how stale-references treats a key move" card.
+- Merged with #2680 (stale-references reads a producer's code, not its
+  docstrings and comments).
 - Earlier fixes to this gate: #2609, #2613, and the task-base fix
   (`docs/pull-requests/2026-12-04-claude-stale-refs-task-base-1796409981.md`).
 
