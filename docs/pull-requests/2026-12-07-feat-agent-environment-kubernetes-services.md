@@ -34,14 +34,17 @@ never became healthy could not fail the acquire.
       command, or `:probe/tcp-port`). A name must differ from the workload container's, fit its
       `/tmp` volume's name, and be unique.
    2. `:kubernetes/ready-timeout-seconds`, default 180: how long an acquire waits.
+   3. `:kubernetes/probe-period-seconds` (default 2) and `:kubernetes/probe-timeout-seconds`
+      (default 5): every service probe's timing.
 2. Manifests: each service is a container after the workload, with the workload's security context,
-   its own emptyDir at `/tmp`, its limits, and a readiness probe run every 2 seconds.
+   its own emptyDir at `/tmp`, its limits, and its readiness probe.
 3. New namespace `readiness`, pure:
    1. `steps`: `:step/workload-ready` (the workload container ready, on the isolation level's
       RuntimeClass with its label), then one `:service-ready/<name>` step per declared service.
    2. `ready?`: the pod's Ready condition, its placement, and every declared service's container ready.
 4. `cluster`: `pod-state` also returns each container's readiness by name; `await-ready!` runs
-   `kubectl wait --for=condition=Ready` with the timeout.
+   `kubectl wait --for=condition=Ready` with the timeout; `created-outcome` moves here from the
+   provider. New namespace `step` owns the step map that the provider and `readiness` build.
 5. `provision!`: once the pod is created, waits up to the ready timeout, reads the pod, and appends
    the readiness steps. Every call of the acquire gets a deadline covering the wait. `observe`
    requires every declared service ready.
@@ -97,12 +100,25 @@ Limits of this change:
 4. `handle_test`: the hash is unchanged with no services or an empty list, ignores service order, and
    changes with a service added or its image, probe or variable changed.
 5. `cluster_test`: container readiness by name, and none for an unread pod.
-6. Component suite: MUTATIONS_AND_COUNTS
-7. `bb test:kind` on a local kind cluster (kubectl v1.35.0): KIND_COUNTS. The new test acquires with
-   a service whose probe passes once it starts, and sees every step applied and the environment
-   ready. It then acquires with a second service whose probe never passes and a 15-second bound, and
-   sees: that service's step failed, the acquire returned after the whole bound, the container
-   running, the environment not ready, and the release applied.
+6. Component suite: 54 tests, 272 assertions. Mutations, each caught by the tests named:
+   1. `observe` ignoring services: `test-observe-requires-every-declared-service`;
+   2. a service step always applied, or the workload step ignoring placement, or no readiness
+      steps: `test-an-acquire-waits-for-every-declared-service`;
+   3. no wait before the read, or a deadline not covering it:
+      `test-the-acquire-wait-is-bounded-by-the-ready-timeout`;
+   4. the hash ignoring services or keeping declared order: `test-the-profile-hash-covers-what-shapes-the-pod`;
+   5. no readiness probe, probe timing not from settings, or services sharing one `/tmp`:
+      `test-each-declared-service-is-a-probed-container-with-its-own-tmp`;
+   6. container readiness ignoring `ready`: `test-a-pod-is-ready-only-on-its-ready-condition` and
+      two provider tests;
+   7. duplicate names allowed: `test-declared-services-are-pinned-probed-and-distinct`.
+7. `bb test:kind` on a local kind cluster (Kubernetes v1.37.0, kubectl v1.35.0, podman provider):
+   9 tests, 71 assertions, no namespaces left. The new test acquires with a service whose probe
+   passes once it starts, and sees every step applied, the environment ready, the service's `/tmp`
+   absent from the workload, and the environment still ready after a cancel. It then acquires with
+   a second service whose probe never passes and a 15-second bound, and sees: that service's step
+   failed, the acquire returned after the whole bound, the container running, the environment not
+   ready, and the release applied.
 8. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
