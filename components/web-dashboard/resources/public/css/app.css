@@ -23,7 +23,7 @@
 
   --text-primary: light-dark(#1b1d20, #dad9d9);
   --text-secondary: light-dark(#5d646d, #9aa2ab);
-  --text-muted: light-dark(#62686f, #8f97a0);
+  --text-muted: light-dark(#5f656c, #8f97a0);
 
   --color-brand-primary: #ff5e1a;
   --color-brand-primary-hover: color-mix(in srgb, var(--color-brand-primary) 85%, #ffffff);
@@ -977,6 +977,7 @@ tbody td {
 .filter-chip-global {
   background: color-mix(in srgb, var(--color-brand-secondary) 15%, var(--bg-tertiary));
   border-color: var(--color-brand-secondary);
+  color: var(--text-primary);
 }
 
 .filter-chip-local {
@@ -1593,6 +1594,11 @@ tbody td {
 
 .workflow-card-summary:hover {
   background: var(--bg-hover);
+}
+
+/* The collapsed card clips overflow, so the ring sits inside the summary. */
+.workflow-card-summary:focus-visible {
+  outline-offset: -2px;
 }
 
 .workflow-card[open] > .workflow-card-summary {
@@ -2351,6 +2357,10 @@ tbody td {
 .filter-option-cloud-count {
   font-size: 0.75rem;
   color: var(--text-secondary);
+}
+
+.filter-option-cloud-btn.active .filter-option-cloud-count {
+  color: var(--text-primary);
 }
 
 /* Archived workflows section */

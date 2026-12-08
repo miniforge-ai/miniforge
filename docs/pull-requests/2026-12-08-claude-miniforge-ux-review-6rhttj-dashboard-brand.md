@@ -42,7 +42,8 @@ trend arrows, a connection label that never updates) is the follow-up PR,
      inset `#f2f1ef` / `#24292e`, hover `#e6e4e0` / `#2a3036`, border
      `#d8d6d3` / `#2e343b`.
    - Text `#1b1d20` / `#dad9d9`, secondary `#5d646d` / `#9aa2ab`, and muted
-     `#62686f` / `#8f97a0`. Muted is 4.7:1 and 6.2:1 on the page.
+     `#5f656c` / `#8f97a0`. Muted reaches 4.5:1 on every neutral surface,
+     hover included, so the stale and unknown badges pass.
    - Forge `#ff5e1a` (`--color-brand-primary`) fills primary actions only.
      Text on it is `--text-on-brand` `#1b1d20` (5.5:1).
    - `--color-brand-secondary` `#b3410b` / `#ff8a50` colors accent text,
@@ -84,10 +85,13 @@ trend arrows, a connection label that never updates) is the follow-up PR,
    and `chip-fade-out` animation. Control-plane badge tints now use status
    tokens instead of a hardcoded orange. `app.css` has no gradient left.
 5. **Accent use.** Links, hover borders, the active nav item, the open
-   workflow card and global filter chips use the accent text color. A single
-   `:focus-visible` ring (2px, offset 2px over the surface) covers every
-   focusable element, and the control-plane input no longer removes its
-   outline. Buttons use the UI font, and the primary button's hover color
+   workflow card's side mark and the global filter chips' border use the
+   accent text color. Global chip labels and the count in an active filter
+   option use primary text, because secondary text is under 4.5:1 on that
+   tinted fill. A single `:focus-visible` ring (2px, offset 2px over the
+   surface) covers every focusable element. Workflow card summaries draw it
+   inset, because the collapsed card clips its overflow. The control-plane
+   input no longer removes its outline. Buttons use the UI font, and the primary button's hover color
    is the `--color-brand-primary-hover` token. Toasts are a raised token
    surface with a status side mark instead of Material fills with white
    text.
