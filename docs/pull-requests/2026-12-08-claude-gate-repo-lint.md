@@ -9,8 +9,8 @@
 ## Layer
 
 Domain (gate component). Second of three stacked PRs for dogfood finding
-56. It depends on `subprocess/run-bounded` (the first PR). The third PR
-wires the gate into the implement phase.
+56. It depends on `subprocess/run-bounded` (the first PR, merged). The
+third PR wires the gate into the implement phase.
 
 ## Overview
 
@@ -146,7 +146,7 @@ Mutation checks: removing the `./` prefix fails the option-name test.
 Returning `[]` instead of nil for unlisted changes fails the git-failure
 test.
 
-All 28 gate test files pass: 298 tests, 0 failures. Each commit passes
+All 29 gate test files pass: 303 tests, 0 failures. Each commit passes
 `bb commit-budget`, `bb lint:clj`, and `bb lint:stratum`. Full `bb
 pre-commit` passes on the last commit.
 
@@ -171,7 +171,7 @@ Repositories without a declaration are unaffected even then.
 ## Related Issues/PRs
 
 - Depends on: `feat(subprocess): run one command to its end under a deadline`
-  (miniforge-ai/miniforge#2687).
+  (miniforge-ai/miniforge#2687, merged).
 - Next: wiring into the implement gates, the acceptance test (an SL003 file
   denied before verify, with the output in the implementer's redirect
   prompt), and the work spec for this repository's own declaration.
