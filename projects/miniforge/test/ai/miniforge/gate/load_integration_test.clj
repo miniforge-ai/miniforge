@@ -182,6 +182,12 @@
     (let [result (check-in! (assoc (project-with-caller loadable-caller) shadow-path unloadable-caller)
                             [(written-file shadow-path unloadable-caller :create)])]
       (is (false? (:passed? result)))
+      (is (str/includes? (-> result :errors first :message) "No such var: dep/absent"))))
+  (testing "given a loadable written file declaring a namespace whose broken file is written after it → the broken file fails the gate"
+    (let [result (check-in! (assoc (project-with-caller unloadable-caller) shadow-path loadable-caller)
+                            [(written-file shadow-path loadable-caller :create)
+                             (written-file caller-path unloadable-caller :modify)])]
+      (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
 
 (deftest ^{:stratum 2} an-ns-form-without-a-name-fails-test

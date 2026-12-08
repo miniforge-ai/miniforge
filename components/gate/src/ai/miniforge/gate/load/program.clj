@@ -96,12 +96,14 @@
   "Evaluated with `targets` bound to written file paths, `bound-ms` to the
    gate's time bound, `halt-grace-ms` and `self-stop-exit` to
    `self-stop-exit-code`: loads each one under a classpath directory whose
-   first form is an ns form. When the classpath resolves the form's
-   namespace name to that file, it requires the name, so a namespace that
-   another written one requires loads once. Otherwise it load-files the
-   file, so the written file is compiled and not whichever file the
-   classpath resolves the name to. Then it prints the report the gate
-   reads on a line of its own.
+   first form is an ns form. First it requires each namespace name the
+   classpath resolves to its written file, so a namespace that another
+   written one requires loads once. Then it load-files the other files, so
+   each is compiled and not whichever file the classpath resolves its
+   name to. Requiring first matters: an ns form registers its name as
+   loaded, so a file load-filed before would let `require` skip the file
+   the name resolves to. Then it prints the report the gate reads on a
+   line of its own.
    :gate.load/not-on-classpath lists the paths off it, and the JVM halts
    with status 0. Halting runs no shutdown hook and waits for no thread a
    loaded namespace started. Past `bound-ms` it reports
@@ -127,17 +129,17 @@
                           (and url (= "file" (.getProtocol url))
                                (= (.getCanonicalPath (java.io.File. (.toURI url)))
                                   (.getCanonicalPath (java.io.File. path))))))
-         load-one (fn [path]
-                    (let [ns-sym (second (ns-form path))]
-                      (if (and (symbol? ns-sym) (resolves-to? ns-sym path))
-                        (require ns-sym)
-                        (load-file path))))
+         named-here (fn [path]
+                      (let [ns-sym (second (ns-form path))]
+                        (when (and (symbol? ns-sym) (resolves-to? ns-sym path))
+                          ns-sym)))
          halt   (fn [status] (.halt (Runtime/getRuntime) status))]
      (doto (Thread. (fn [] (Thread/sleep (+ bound-ms halt-grace-ms)) (halt self-stop-exit)))
        (.setDaemon true)
        (.start))
-     (let [loading (future (doseq [path (filter ns-form (filter on-cp? targets))]
-                             (load-one path))
+     (let [loading (future (let [paths (filter ns-form (filter on-cp? targets))]
+                             (run! require (keep named-here paths))
+                             (run! load-file (remove named-here paths)))
                            true)
            loaded? (try (deref loading bound-ms false)
                         (catch java.util.concurrent.ExecutionException e

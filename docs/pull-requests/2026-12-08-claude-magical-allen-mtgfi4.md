@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 689 reportable lines, over the 600-line budget; the override and its
+is 697 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -93,12 +93,15 @@ rationale are in the PR description.
   so a later `git add -A` cannot stage it.
 - The JVM program loads each written file under a classpath directory
   whose first form is an `ns` form; the reader skips comments before it.
-  When the classpath resolves that form's namespace name to the written
-  file, the program `require`s the name, so a written namespace that
-  another written one requires loads once. Otherwise it `load-file`s the
-  file, which compiles that exact file: `require` would load whichever
-  file the classpath resolves the name to, so a written file that
-  declares an existing namespace would go unchecked. The program runs the loads in a future
+  First it `require`s each namespace name that the classpath resolves to
+  its written file, so a written namespace that another written one
+  requires loads once. Then it `load-file`s the other written files, which
+  compiles each exact file: `require` would load whichever file the
+  classpath resolves the name to, so a written file that declares an
+  existing namespace would go unchecked. The `require`s go first because
+  an `ns` form registers its name as loaded: a file that declares a name
+  and is loaded first would make `require` skip the file the name
+  resolves to. The program runs the loads in a future
   bounded by the gate's time bound. The command is printed with readable,
   unbounded printer settings, whatever the caller has bound. Before it exits, it prints its report
   on a line of its own, so a namespace that prints without a newline does
@@ -180,6 +183,10 @@ rationale are in the PR description.
     the gate passes. Mutation checks: with `load-file` for every file, it
     loads twice and fails; with `require` for every named file, the test
     of a written file that declares a held namespace fails;
+  - a loadable written file that declares a namespace, listed before the
+    broken file that namespace resolves to, does not hide it: the gate
+    fails. Mutation checks: loading the files in the order given, or
+    `load-file`s before `require`s, fails this test;
   - a namespace whose load outlives the JVM's bound stops its own JVM,
     with the timed-out message;
   - a loadable namespace whose shutdown hook blocks exits 0 and passes. A
