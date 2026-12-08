@@ -169,6 +169,11 @@
    old-fn, which only the compiled demo.target defines."
   "(ns demo.client\n  (:require [demo.bridge]))\n(defn call [] (demo.target/old-fn))\n")
 
+(def ^{:stratum 0} ^:private preloading-user-source
+  "A classpath user.clj, which runs before the program starts, requiring
+   demo.bridge."
+  "(require 'demo.bridge)\n")
+
 (def ^{:stratum 0} ^:private bridge-source
   "An unwritten namespace that requires demo.target."
   "(ns demo.bridge\n  (:require [demo.target]))\n")
@@ -289,16 +294,18 @@
           (is (false? (:passed? result)))
           (is (str/includes? (-> result :errors first :message) "old-fn")))
         (finally (fs/delete-tree dir)))))
-  (testing "given that class, a written demo.target that drops old-fn, and a written client calling old-fn through the unwritten bridge → the client fails the gate"
-    (let [dir (compiled-project! {target-path compiled-target-source "src/demo/bridge.clj" bridge-source}
-                                 'demo.bridge {target-path dropped-target-source client-path bridge-caller-source})]
-      (try
-        (let [result (gate/check-gate :load {:code/files [(written-file client-path bridge-caller-source :create)
-                                                          (written-file target-path dropped-target-source :modify)]}
-                                      {:execution/worktree-path dir})]
-          (is (false? (:passed? result)))
-          (is (str/includes? (-> result :errors first :message) "No such var: demo.target/old-fn")))
-        (finally (fs/delete-tree dir))))))
+  (doseq [[preload user-files] [["" {}] [", with a user.clj that preloads the bridge," {"src/user.clj" preloading-user-source}]]]
+    (testing (str "given that class, a written demo.target that drops old-fn, and a written client calling old-fn through the unwritten bridge" preload " → the client fails the gate")
+      (let [dir (compiled-project! {target-path compiled-target-source "src/demo/bridge.clj" bridge-source}
+                                   'demo.bridge (merge {target-path dropped-target-source client-path bridge-caller-source}
+                                                       user-files))]
+        (try
+          (let [result (gate/check-gate :load {:code/files [(written-file client-path bridge-caller-source :create)
+                                                            (written-file target-path dropped-target-source :modify)]}
+                                        {:execution/worktree-path dir})]
+            (is (false? (:passed? result)))
+            (is (str/includes? (-> result :errors first :message) "No such var: demo.target/old-fn")))
+          (finally (fs/delete-tree dir)))))))
 
 (deftest ^{:stratum 2} a-load-past-its-bound-stops-its-own-jvm-test
   (testing "given a namespace whose load outlives the JVM's bound → the JVM stops itself and reports a timeout"

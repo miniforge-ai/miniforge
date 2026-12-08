@@ -124,9 +124,11 @@
    namespace's compiled class in a classpath directory does not load when
    the namespace has a source, so each namespace they reach compiles from
    source, as in a fresh build. That covers unwritten namespaces too: a
-   compiled class requires through its own class loader. The other files
-   come last, so a written namespace is compiled against the file its
-   required names resolve to.
+   compiled class requires through its own class loader. A namespace
+   loaded before the program, as by a classpath user.clj, whose class
+   would be refused is unloaded first, so a require compiles it from
+   source too. The other files come last, so a written namespace is
+   compiled against the file its required names resolve to.
    A namespace required here whose file declares another fails the load:
    the declared name is registered as loaded, so a later require skips the
    declared namespace's own file, and loading that file into the reused
@@ -201,18 +203,18 @@
                                    :let [declared (some-> (resource-of lib) ns-form second)]
                                    :when (and (symbol? declared) (not= lib declared))]
                                [lib declared])))
+         compiled-over-source? (fn [loader class-name]
+                                 (when (.endsWith class-name "__init")
+                                   (let [base (.replace (subs class-name 0 (- (count class-name) (count "__init"))) \. \/)
+                                         url  (.getResource loader (str base "__init.class"))]
+                                     (and url (= "file" (.getProtocol url))
+                                          (or (.getResource loader (str base ".clj"))
+                                              (.getResource loader (str base ".cljc")))))))
          source-loader (fn []
-                         (let [parent  (clojure.lang.RT/baseLoader)
-                               hidden? (fn [class-name]
-                                         (when (.endsWith class-name "__init")
-                                           (let [base (.replace (subs class-name 0 (- (count class-name) (count "__init"))) \. \/)
-                                                 url  (.getResource parent (str base "__init.class"))]
-                                             (and url (= "file" (.getProtocol url))
-                                                  (or (.getResource parent (str base ".clj"))
-                                                      (.getResource parent (str base ".cljc")))))))]
+                         (let [parent (clojure.lang.RT/baseLoader)]
                            (proxy [ClassLoader] [parent]
                              (loadClass [class-name & _]
-                               (if (hidden? class-name)
+                               (if (compiled-over-source? parent class-name)
                                  (throw (ClassNotFoundException. class-name))
                                  (.loadClass parent class-name))))))
          stop-children (fn []
@@ -227,6 +229,9 @@
        (.start))
      (System/setOut quiet)
      (alter-var-root #'*out* (constantly (java.io.PrintWriter. quiet)))
+     (run! (fn [lib] (dosync (alter @#'clojure.core/*loaded-libs* disj lib)) (remove-ns lib))
+           (filter (fn [lib] (compiled-over-source? (clojure.lang.RT/baseLoader) (str (.replace (name lib) \- \_) "__init")))
+                   (loaded-libs)))
      (let [before  (loaded-libs)
            loading (future (with-bindings (assoc (get-thread-bindings) clojure.lang.Compiler/LOADER (source-loader))
                              (let [paths (filter ns-form (filter on-cp? targets))]
