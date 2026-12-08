@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 697 reportable lines, over the 600-line budget; the override and its
+is 753 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -91,17 +91,17 @@ rationale are in the PR description.
   status, because a loaded namespace can exit 78 too. The script removes
   the `.cpcache` that `-Spath` writes unless the checkout already had one,
   so a later `git add -A` cannot stage it.
-- The JVM program loads each written file under a classpath directory
-  whose first form is an `ns` form; the reader skips comments before it.
-  First it `require`s each namespace name that the classpath resolves to
-  its written file, so a written namespace that another written one
-  requires loads once. Then it `load-file`s the other written files, which
-  compiles each exact file: `require` would load whichever file the
-  classpath resolves the name to, so a written file that declares an
-  existing namespace would go unchecked. The `require`s go first because
-  an `ns` form registers its name as loaded: a file that declares a name
-  and is loaded first would make `require` skip the file the name
-  resolves to. The program runs the loads in a future
+- The JVM program `load-file`s each written file under a classpath
+  directory whose first form is an `ns` form; the reader skips comments
+  before it. `load-file` compiles each exact written source. `require`
+  would not: it loads whichever file the classpath resolves the name to,
+  skips a name that an earlier `ns` form registered, and loads a compiled
+  class that is newer than the source. Files whose namespace name the
+  classpath resolves to them go first, each after the written namespaces
+  that its `ns` form requires. A dependency's `ns` form registers its
+  name, so the dependent's `require` does not load it again. Files that
+  declare a name resolving elsewhere go last, so a written namespace is
+  compiled against the file its required names resolve to. The program runs the loads in a future
   bounded by the gate's time bound. The command is printed with readable,
   unbounded printer settings, whatever the caller has bound. Before it exits, it prints its report
   on a line of its own, so a namespace that prints without a newline does
@@ -141,6 +141,9 @@ rationale are in the PR description.
 
 - Namespaces that require a written namespace are not loaded. Verify's
   tests reach them.
+- A written namespace that another written namespace reaches only
+  through an unwritten one, or through a `require` outside its `ns` form,
+  loads twice: once through the `require` and once through `load-file`.
 - A written file whose first form is not an `ns` form is not loaded, even
   when an `ns` form follows. This covers files such as
   `data_readers.clj` and the `in-ns` parts of a namespace.
@@ -180,13 +183,19 @@ rationale are in the PR description.
     error. Mutation check: when an `ns` form without a name is skipped,
     this test fails;
   - a written namespace that another written one requires loads once, and
-    the gate passes. Mutation checks: with `load-file` for every file, it
+    the gate passes. Mutation checks: without the dependency order, it
     loads twice and fails; with `require` for every named file, the test
     of a written file that declares a held namespace fails;
-  - a loadable written file that declares a namespace, listed before the
-    broken file that namespace resolves to, does not hide it: the gate
-    fails. Mutation checks: loading the files in the order given, or
-    `load-file`s before `require`s, fails this test;
+  - a file that declares `demo.caller` does not hide the broken
+    `demo.caller` file, whether it is written and listed first or required
+    by a written namespace: the gate fails with the broken file's error. A
+    written file that declares `demo.dep` and is listed first does not
+    stand in for `demo.dep` when `demo.caller` compiles;
+  - a compiled `demo.caller` class newer than the broken written source
+    does not stand in for it: the gate fails. Mutation checks: with
+    `require` for the files whose names resolve to them, the
+    required-declaring-file case and the compiled-class case fail; with
+    one pass in the given order, the `demo.dep` case fails;
   - a namespace whose load outlives the JVM's bound stops its own JVM,
     with the timed-out message;
   - a loadable namespace whose shutdown hook blocks exits 0 and passes. A

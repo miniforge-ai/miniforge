@@ -96,14 +96,15 @@
   "Evaluated with `targets` bound to written file paths, `bound-ms` to the
    gate's time bound, `halt-grace-ms` and `self-stop-exit` to
    `self-stop-exit-code`: loads each one under a classpath directory whose
-   first form is an ns form. First it requires each namespace name the
-   classpath resolves to its written file, so a namespace that another
-   written one requires loads once. Then it load-files the other files, so
-   each is compiled and not whichever file the classpath resolves its
-   name to. Requiring first matters: an ns form registers its name as
-   loaded, so a file load-filed before would let `require` skip the file
-   the name resolves to. Then it prints the report the gate reads on a
-   line of its own.
+   first form is an ns form, with load-file, so each written source is
+   compiled: `require` skips a name an earlier ns form registered, and
+   loads a newer compiled class in place of the source. First come the
+   files whose namespace name the classpath resolves to them, each after
+   the written namespaces its ns form requires: its dependencies' ns forms
+   register their names, so its require does not load them again. The
+   other files come last, so a written namespace is compiled against the
+   file its required names resolve to. Then it prints the report the gate
+   reads on a line of its own.
    :gate.load/not-on-classpath lists the paths off it, and the JVM halts
    with status 0. Halting runs no shutdown hook and waits for no thread a
    loaded namespace started. Past `bound-ms` it reports
@@ -133,12 +134,26 @@
                       (let [ns-sym (second (ns-form path))]
                         (when (and (symbol? ns-sym) (resolves-to? ns-sym path))
                           ns-sym)))
+         lib-names (fn [form]
+                     (set (mapcat (fn [clause]
+                                    (when (and (seq? clause) (#{:require :use} (first clause)))
+                                      (filter symbol? (tree-seq coll? seq clause))))
+                                  form)))
+         dependency-order (fn [paths]
+                            (let [path-of (zipmap (map named-here paths) paths)
+                                  visit (fn visit [[done seen] path]
+                                          (if (seen path)
+                                            [done seen]
+                                            (let [deps (keep path-of (lib-names (ns-form path)))
+                                                  [done seen] (reduce visit [done (conj seen path)] deps)]
+                                              [(conj done path) seen])))]
+                              (first (reduce visit [[] #{}] paths))))
          halt   (fn [status] (.halt (Runtime/getRuntime) status))]
      (doto (Thread. (fn [] (Thread/sleep (+ bound-ms halt-grace-ms)) (halt self-stop-exit)))
        (.setDaemon true)
        (.start))
      (let [loading (future (let [paths (filter ns-form (filter on-cp? targets))]
-                             (run! require (keep named-here paths))
+                             (run! load-file (dependency-order (filter named-here paths)))
                              (run! load-file (remove named-here paths)))
                            true)
            loaded? (try (deref loading bound-ms false)

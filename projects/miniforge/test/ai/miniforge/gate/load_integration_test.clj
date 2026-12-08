@@ -92,6 +92,24 @@
    requiring the name loads caller-path, not this file."
   "src/demo/shadow.clj")
 
+(def ^{:stratum 0} ^:private shadow-client-source
+  "A namespace that requires demo.shadow, whose file declares demo.caller."
+  "(ns demo.client\n  (:require [demo.shadow]))\n")
+
+(def ^{:stratum 0} ^:private dep-shadow-source
+  "A written file declaring demo.dep with the `absent` that demo.dep lacks."
+  "(ns demo.dep)\n(defn present [] :present)\n(defn absent [] :absent)\n")
+
+(def ^{:stratum 0} ^:private dep-shadow-path "src/demo/dep_shadow.clj")
+
+(def ^{:stratum 0} ^:private aot-deps
+  "deps.edn of a temp project whose classpath also holds compiled classes."
+  "{:paths [\"src\" \"classes\"] :deps {org.clojure/clojure {:mvn/version \"1.12.0\"}}}")
+
+(def ^{:stratum 0} ^:private compile-caller
+  "Compiles demo.caller and what it requires into classes/."
+  "(binding [*compile-path* \"classes\"] (compile 'demo.caller))")
+
 (def ^{:stratum 0} ^:private nameless-ns-path
   "A written file whose ns form names no namespace."
   "src/demo/nameless.clj")
@@ -148,6 +166,22 @@
         (assoc outcome :result (program/outcome->result outcome [:dev :test] inner-bound-ms)))
       (finally (fs/delete-tree dir)))))
 
+(deftest ^{:stratum 1} a-newer-compiled-class-does-not-stand-in-for-the-source-test
+  (testing "given demo.caller compiled while loadable, then a broken source older than its class → the source fails the gate"
+    (let [dir (temp-project! {"deps.edn" aot-deps "src/demo/dep.clj" dep-source caller-path loadable-caller
+                              "classes/.keep" ""})]
+      (try
+        (run/run-on-host {:execution/worktree-path dir} ["clojure" "-M" "-e" compile-caller] outer-bound-ms)
+        (spit (str (fs/path dir caller-path)) unloadable-caller)
+        (doseq [class (fs/glob dir "classes/**.class")]
+          (fs/set-last-modified-time class (.plusSeconds (java.time.Instant/now) 3600)))
+        (let [result (gate/check-gate :load {:code/files [(written-file caller-path unloadable-caller :modify)]}
+                                      {:execution/worktree-path dir})]
+          (is (seq (fs/glob dir "classes/demo/caller__init.class")))
+          (is (false? (:passed? result)))
+          (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))
+        (finally (fs/delete-tree dir))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} a-load-past-its-bound-stops-its-own-jvm-test
@@ -186,6 +220,19 @@
   (testing "given a loadable written file declaring a namespace whose broken file is written after it → the broken file fails the gate"
     (let [result (check-in! (assoc (project-with-caller unloadable-caller) shadow-path loadable-caller)
                             [(written-file shadow-path loadable-caller :create)
+                             (written-file caller-path unloadable-caller :modify)])]
+      (is (false? (:passed? result)))
+      (is (str/includes? (-> result :errors first :message) "No such var: dep/absent"))))
+  (testing "given a written namespace that requires the file declaring demo.caller → the broken demo.caller file fails the gate"
+    (let [result (check-in! (assoc (project-with-caller unloadable-caller)
+                                   shadow-path loadable-caller client-path shadow-client-source)
+                            [(written-file client-path shadow-client-source :create)
+                             (written-file caller-path unloadable-caller :modify)])]
+      (is (false? (:passed? result)))
+      (is (str/includes? (-> result :errors first :message) "No such var: dep/absent"))))
+  (testing "given a written file declaring demo.dep listed first → demo.caller compiles against the demo.dep file and fails"
+    (let [result (check-in! (assoc (project-with-caller unloadable-caller) dep-shadow-path dep-shadow-source)
+                            [(written-file dep-shadow-path dep-shadow-source :create)
                              (written-file caller-path unloadable-caller :modify)])]
       (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
