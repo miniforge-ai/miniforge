@@ -80,9 +80,11 @@
 
 ;; Summary bar
 (defn ^{:stratum 0} summary-bar
-  "Top-level stats bar."
+  "Top-level stats bar. The attention and decision counts take their
+   status color only while above zero, so an empty queue is not an alert."
   [stats]
-  (let [{:keys [total-agents by-status pending-decisions]} stats]
+  (let [{:keys [total-agents by-status pending-decisions]} stats
+        attention (+ (get by-status :blocked 0) (get by-status :unreachable 0))]
     [:div.cp-summary-bar
      [:div.cp-stat
       [:span.cp-stat-value (str total-agents)]
@@ -90,11 +92,10 @@
      [:div.cp-stat
       [:span.cp-stat-value (str (get by-status :running 0))]
       [:span.cp-stat-label (messages/t :cp/stat-running)]]
-     [:div.cp-stat.stat-attention
-      [:span.cp-stat-value (str (+ (get by-status :blocked 0)
-                                    (get by-status :unreachable 0)))]
+     [:div.cp-stat {:class (when (pos? attention) "stat-attention")}
+      [:span.cp-stat-value (str attention)]
       [:span.cp-stat-label (messages/t :cp/stat-attention)]]
-     [:div.cp-stat.stat-decisions
+     [:div.cp-stat {:class (when (pos? pending-decisions) "stat-decisions")}
       [:span.cp-stat-value (str pending-decisions)]
       [:span.cp-stat-label (messages/t :cp/stat-decisions)]]]))
 
