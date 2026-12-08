@@ -25,10 +25,10 @@
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger-faults :as faults :refer [outage-world]]
    [ai.miniforge.agent-environment.ledger.disk :as disk]
-   [ai.miniforge.agent-environment.ledger.printing :as printing]
    [ai.miniforge.agent-environment.ledger.transfer :as transfer]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.nio.file Files]
@@ -58,7 +58,7 @@
 
 (defn- ^{:stratum 0} redigested
   [doc]
-  (assoc doc :ledger-export/digest (printing/plain-content-hash (:ledger-export/records doc))))
+  (assoc doc :ledger-export/digest (transfer/digest-of (:ledger-export/records doc))))
 
 (def ^{:stratum 0} bare-key
   "A key no request names: only the store under test ever sees it."
@@ -79,10 +79,16 @@
    `java.sql.Date`'s does."
   (proxy [Date] [0] (toInstant [] (throw (UnsupportedOperationException.)))))
 
-(def ^{:stratum 0} one-moment-twice
-  "A Date and an Instant for one moment. They are unequal, so one set holds
-   both, but they share one canonical form, so the content hash refuses it."
-  (hash-set (Date. 0) Instant/EPOCH))
+(def ^{:stratum 0} exportable-marks
+  "Marks an export must digest as restore reads them. The content hash
+   throws for a Date and an Instant for one moment, unequal so one set
+   holds both, and for `Instant/MAX`, and reads a set of 1 and 1.0 like
+   one of 1.0. A sorted set reads back as a hash set printed in another order."
+  [(hash-set (Date. 0) Instant/EPOCH) #{Instant/MAX} #{1 1.0} (sorted-set "e" "b" "a" "d" "c" "f")])
+
+(def ^{:stratum 0} unpaired-surrogate
+  "A string with no UTF-8 form."
+  (str (char 0xD800)))
 
 (defn- ^{:stratum 0} unacknowledged
   "`inner`, whose next `losses` writes land but report the store unavailable."
@@ -94,6 +100,12 @@
         (let [written (store/write-entry! inner k revision entry)]
           (if (pos? (first (swap-vals! left dec))) faults/down written)))
       (entries [_] (store/entries inner)))))
+
+(defn- ^{:stratum 0} with-escaped-surrogate
+  "Export `text` with its first entry marked by an escaped unpaired
+   surrogate, which EDN reads but no UTF-8 can hold."
+  [text]
+  (str/replace-first text ":entry/request " ":entry/marks \"\\uD800\" :entry/request "))
 
 (defn- ^{:stratum 0} marked
   [marks doc]
@@ -112,7 +124,7 @@
 (defn- ^{:stratum 0} record-doubled
   [doc]
   (let [records (into (:ledger-export/records doc) (:ledger-export/records doc))]
-    (assoc doc :ledger-export/records records :ledger-export/digest (printing/plain-content-hash records))))
+    (assoc doc :ledger-export/records records :ledger-export/digest (transfer/digest-of records))))
 
 (defn- ^{:stratum 0} later-format
   [doc]
@@ -150,10 +162,11 @@
 
 (def ^{:stratum 1} unexportable-entries
   "Each entry export refuses, with the detail it refuses it under: one
-   restore would refuse as misplaced, one with no canonical form, and one
-   that would not read back as written."
+   restore would refuse as misplaced, one with no UTF-8 form, one EDN
+   cannot read, and one that would not read back as written."
   [[{:entry/state :state/released} :ledger/misplaced-entry]
-   [(assoc (keyed-entry bare-key) :entry/marks one-moment-twice) :ledger/no-canonical-form]
+   [(assoc (keyed-entry bare-key) :entry/marks unpaired-surrogate) :ledger/unencodable]
+   [(assoc (keyed-entry bare-key) :entry/marks (Object.)) :ledger/unencodable]
    [(assoc (keyed-entry bare-key) :entry/requested-at (java.sql.Timestamp. 0)) :ledger/round-trip-mismatch]])
 
 (defn- ^{:stratum 1} untrusted-exports
@@ -163,7 +176,6 @@
      [:ledger-export/misplaced-entry (comp redigested (partial moved-to tenant-b #{:lease}))]
      [:ledger-export/misplaced-entry (comp redigested (partial moved-to tenant-b #{:request}))]
      [:ledger-export/duplicate-key record-doubled]
-     [:ledger-export/no-canonical-form (partial marked one-moment-twice)]
      [:ledger-export/unsupported-format later-format]
      [:ledger-export/malformed digest-dropped]]))
 
@@ -313,4 +325,30 @@
         (is (= :ledger-export/unreadable (detail (env/restore-ledger! (env/memory-ledger) file))))
         (env/export-ledger! (ledger-of w) file)
         (spit file " {}" :append true)
-        (is (= :ledger-export/unreadable (detail (env/restore-ledger! (env/memory-ledger) file))))))))
+        (is (= :ledger-export/unreadable (detail (env/restore-ledger! (env/memory-ledger) file))))))
+    (testing "given an escaped string with no UTF-8 form → unencodable, nothing written"
+      (let [file (export-path)
+            target (env/memory-ledger)]
+        (env/export-ledger! (ledger-of w) file)
+        (spit file (with-escaped-surrogate (slurp file)))
+        (is (= :ledger-export/unencodable (detail (env/restore-ledger! target file))))
+        (is (empty? (store/entries target)))))))
+
+(deftest ^{:stratum 2} test-marks-export-and-restore-as-written
+  (doseq [marks exportable-marks]
+    (let [s (env/memory-ledger)
+          file (export-path)
+          target (env/memory-ledger)
+          entry (assoc (keyed-entry bare-key) :entry/marks marks)]
+      (store/write-entry! s bare-key nil entry)
+      (is (= 1 (:ledger-export/count (env/export-ledger! s file))) (pr-str marks))
+      (is (= {:ledger-restore/written [bare-key] :ledger-restore/unchanged []} (env/restore-ledger! target file)))
+      (is (= entry (:ledger/entry (store/read-entry target bare-key)))))))
+
+(deftest ^{:stratum 2} test-a-set-of-1-and-1-0-cut-to-1-0-is-refused
+  (let [s (env/memory-ledger)
+        file (export-path)]
+    (store/write-entry! s bare-key nil (assoc (keyed-entry bare-key) :entry/marks #{1 1.0}))
+    (env/export-ledger! s file)
+    (rewritten! file (partial marked #{1.0}))
+    (is (= :ledger-export/digest-mismatch (detail (env/restore-ledger! (env/memory-ledger) file))))))
