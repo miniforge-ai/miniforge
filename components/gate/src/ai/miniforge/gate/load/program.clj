@@ -96,9 +96,12 @@
   "Evaluated with `targets` bound to written file paths, `bound-ms` to the
    gate's time bound, `halt-grace-ms` and `self-stop-exit` to
    `self-stop-exit-code`: loads each one under a classpath directory whose
-   first form is an ns form, with load-file, so the written file is
-   compiled and not whichever file the classpath resolves its namespace
-   name to. Then it prints the report the gate reads on a line of its own.
+   first form is an ns form. When the classpath resolves the form's
+   namespace name to that file, it requires the name, so a namespace that
+   another written one requires loads once. Otherwise it load-files the
+   file, so the written file is compiled and not whichever file the
+   classpath resolves the name to. Then it prints the report the gate
+   reads on a line of its own.
    :gate.load/not-on-classpath lists the paths off it, and the JVM halts
    with status 0. Halting runs no shutdown hook and waits for no thread a
    loaded namespace started. Past `bound-ms` it reports
@@ -113,16 +116,28 @@
          on-cp? (fn [path]
                   (let [file (.getCanonicalPath (java.io.File. path))]
                     (some (fn [root] (.startsWith file root)) roots)))
-         ns-file? (fn [path]
-                    (with-open [r (java.io.PushbackReader. (clojure.java.io/reader path))]
-                      (let [form (read {:eof nil :read-cond :allow} r)]
-                        (and (seq? form) (= 'ns (first form))))))
+         ns-form (fn [path]
+                   (with-open [r (java.io.PushbackReader. (clojure.java.io/reader path))]
+                     (let [form (read {:eof nil :read-cond :allow} r)]
+                       (when (and (seq? form) (= 'ns (first form))) form))))
+         resolves-to? (fn [ns-sym path]
+                        (let [root (-> (name ns-sym) (.replace \- \_) (.replace \. \/))
+                              url  (or (clojure.java.io/resource (str root ".clj"))
+                                       (clojure.java.io/resource (str root ".cljc")))]
+                          (and url (= "file" (.getProtocol url))
+                               (= (.getCanonicalPath (java.io.File. (.toURI url)))
+                                  (.getCanonicalPath (java.io.File. path))))))
+         load-one (fn [path]
+                    (let [ns-sym (second (ns-form path))]
+                      (if (and (symbol? ns-sym) (resolves-to? ns-sym path))
+                        (require ns-sym)
+                        (load-file path))))
          halt   (fn [status] (.halt (Runtime/getRuntime) status))]
      (doto (Thread. (fn [] (Thread/sleep (+ bound-ms halt-grace-ms)) (halt self-stop-exit)))
        (.setDaemon true)
        (.start))
-     (let [loading (future (doseq [path (filter ns-file? (filter on-cp? targets))]
-                             (load-file path))
+     (let [loading (future (doseq [path (filter ns-form (filter on-cp? targets))]
+                             (load-one path))
                            true)
            loaded? (try (deref loading bound-ms false)
                         (catch java.util.concurrent.ExecutionException e

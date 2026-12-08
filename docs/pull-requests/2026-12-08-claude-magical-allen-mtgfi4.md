@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 657 reportable lines, over the 600-line budget; the override and its
+is 689 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -91,11 +91,14 @@ rationale are in the PR description.
   status, because a loaded namespace can exit 78 too. The script removes
   the `.cpcache` that `-Spath` writes unless the checkout already had one,
   so a later `git add -A` cannot stage it.
-- The JVM program `load-file`s each written file under a classpath
-  directory whose first form is an `ns` form. `load-file` compiles that
-  exact file. `require` would load whichever file the classpath resolves
-  the namespace name to, so a written file that declares an existing
-  namespace would go unchecked. The program runs the loads in a future
+- The JVM program loads each written file under a classpath directory
+  whose first form is an `ns` form; the reader skips comments before it.
+  When the classpath resolves that form's namespace name to the written
+  file, the program `require`s the name, so a written namespace that
+  another written one requires loads once. Otherwise it `load-file`s the
+  file, which compiles that exact file: `require` would load whichever
+  file the classpath resolves the name to, so a written file that
+  declares an existing namespace would go unchecked. The program runs the loads in a future
   bounded by the gate's time bound. The command is printed with readable,
   unbounded printer settings, whatever the caller has bound. Before it exits, it prints its report
   on a line of its own, so a namespace that prints without a newline does
@@ -135,6 +138,9 @@ rationale are in the PR description.
 
 - Namespaces that require a written namespace are not loaded. Verify's
   tests reach them.
+- A written file whose first form is not an `ns` form is not loaded, even
+  when an `ns` form follows. This covers files such as
+  `data_readers.clj` and the `in-ns` parts of a namespace.
 - A namespace that needs an alias other than `:dev`/`:test` fails. A sweep
   of the workspace's 3,759 dev/test namespaces found one:
   `development/test/build_test.clj`, which needs `:build`.
@@ -160,15 +166,20 @@ rationale are in the PR description.
 - `projects/miniforge` `load_integration_test.clj`: the run-12
   reproduction. A written namespace that calls a var its dependency lacks
   fails `:load` with `No such var: dep/absent` from a real `clojure` run.
-  Mutation check: with `load-target` returning nil, this test fails. Also
+  Its file starts with a comment header. Mutation check: with
+  `load-target` returning nil, this test fails. Also
   tested:
   - a loadable namespace that prints without a newline passes, with an
     off-classpath warning;
   - a broken written file that declares a namespace a loadable file
     already holds fails;
   - a written file whose first form is `(ns)` fails with the `ns` spec
-    error. Mutation check: when `ns-file?` skips an `ns` form without a
-    name, this test fails;
+    error. Mutation check: when an `ns` form without a name is skipped,
+    this test fails;
+  - a written namespace that another written one requires loads once, and
+    the gate passes. Mutation checks: with `load-file` for every file, it
+    loads twice and fails; with `require` for every named file, the test
+    of a written file that declares a held namespace fails;
   - a namespace whose load outlives the JVM's bound stops its own JVM,
     with the timed-out message;
   - a loadable namespace whose shutdown hook blocks exits 0 and passes. A

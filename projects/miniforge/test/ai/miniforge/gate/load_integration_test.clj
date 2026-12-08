@@ -42,8 +42,9 @@
 
 (def ^{:stratum 0} ^:private unloadable-caller
   "Calls a var demo.dep does not define: the reader and the formatter
-   accept it, and only compiling the namespace fails."
-  "(ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/absent))\n")
+   accept it, and only compiling the namespace fails. A comment header
+   precedes its ns form, as in this workspace's sources."
+  ";; Licensed under the Apache License, Version 2.0.\n(ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/absent))\n")
 
 (def ^{:stratum 0} ^:private loadable-caller
   "The same namespace calling the var demo.dep defines. Loading it prints
@@ -61,6 +62,20 @@
   "(ns demo.hook)\n(.addShutdownHook (Runtime/getRuntime) (Thread. #(Thread/sleep 60000)))\n")
 
 (def ^{:stratum 0} ^:private hook-path "src/demo/hook.clj")
+
+(def ^{:stratum 0} ^:private once-source
+  "A namespace that throws when it loads a second time in one JVM."
+  (str "(ns demo.once)\n"
+       "(when (System/getProperty \"demo.once\") (throw (ex-info \"loaded twice\" {})))\n"
+       "(System/setProperty \"demo.once\" \"loaded\")\n"))
+
+(def ^{:stratum 0} ^:private once-path "src/demo/once.clj")
+
+(def ^{:stratum 0} ^:private client-source
+  "A namespace that requires demo.once."
+  "(ns demo.client\n  (:require [demo.once]))\n")
+
+(def ^{:stratum 0} ^:private client-path "src/demo/client.clj")
 
 (def ^{:stratum 0} ^:private inner-bound-ms
   "The load JVM's own bound: short, so the JVM stops itself."
@@ -175,6 +190,13 @@
                             [(written-file nameless-ns-path "(ns)\n" :create)])]
       (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) "clojure.core/ns")))))
+
+(deftest ^{:stratum 2} a-written-namespace-another-requires-loads-once-test
+  (testing "given a written namespace that another written one requires → it loads once, and the gate passes"
+    (let [result (check-in! {"deps.edn" clojure-version-deps once-path once-source client-path client-source}
+                            [(written-file client-path client-source :create)
+                             (written-file once-path once-source :create)])]
+      (is (true? (:passed? result))))))
 
 (deftest ^{:stratum 2} a-namespace-that-loads-passes-test
   (testing "given a loadable namespace, a file with no ns form, and one off the classpath → passes, warning of the last"
