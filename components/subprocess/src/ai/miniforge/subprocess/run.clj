@@ -73,17 +73,20 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} ending
-  "How the call ended by `deadline`: `:exited` once the process exited and
-   both streams were read to their end, `:overflowed` when a stream passed
-   its limit (its drain stopped the tree), `:timed-out` when the process or
-   a stream is still open then, `:interrupted` when the calling thread was."
+  "How the call ended by `deadline`. Decided after both waits, so a limit
+   passed at any point reads as `:overflowed` (its drain stopped the
+   tree); else `:exited` once the process exited and both streams were
+   read to their end, `:timed-out` when the process or a stream is still
+   open then, `:interrupted` when the calling thread was."
   [^Process process drains deadline]
   (try
-    (cond
-      (not (.waitFor process (left-ns deadline) TimeUnit/NANOSECONDS)) :timed-out
-      (some capture/overflowed? drains) :overflowed
-      (every? #(drained-within? % (quot (left-ns deadline) nanos-per-ms)) drains) :exited
-      :else :timed-out)
+    (let [exited?  (.waitFor process (left-ns deadline) TimeUnit/NANOSECONDS)
+          drained? (and exited?
+                        (every? #(drained-within? % (quot (left-ns deadline) nanos-per-ms)) drains))]
+      (cond
+        (some capture/overflowed? drains) :overflowed
+        drained?                          :exited
+        :else                             :timed-out))
     (catch InterruptedException _ :interrupted)))
 
 (defn- ^{:stratum 1} outcome
@@ -109,8 +112,10 @@
    Returns `{:outcome :exited :exit n :out s :err s}`, or `{:outcome o
    :out s :err s}` with what was read before `o` — `:timed-out`,
    `:overflowed` or `:interrupted` — having stopped the process tree with
-   `:grace-ms` per signal. A command that cannot start returns
-   `{:outcome :not-started}`."
+   `:grace-ms` per signal. The tree is the process and the processes it
+   started that are still its descendants (see `stop-tree!`): a worker
+   left running after the process exited is no longer reachable. A
+   command that cannot start returns `{:outcome :not-started}`."
   [argv {:keys [dir timeout-ms max-bytes grace-ms]}]
   ;; The deadline comes first: a call without :timeout-ms throws before
   ;; there is a process to leave running.

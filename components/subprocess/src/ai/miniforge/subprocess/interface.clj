@@ -110,8 +110,8 @@
    stream (default `max-captured-bytes`).
    Returns `{:outcome :exited :exit n :out s :err s}`; `{:outcome o :out s
    :err s}` for `:timed-out`, `:overflowed` or `:interrupted`, each having
-   stopped the process tree with `:grace-ms` per signal; or `{:outcome
-   :not-started}` when the command cannot start."
+   stopped the process and its live descendants with `:grace-ms` per
+   signal; or `{:outcome :not-started}` when the command cannot start."
   [argv opts]
   (run/run-bounded argv opts))
 

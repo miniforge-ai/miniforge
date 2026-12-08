@@ -24,6 +24,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
+   (java.lang ProcessHandle)
    (java.nio.file Files)
    (java.nio.file.attribute FileAttribute)))
 
@@ -56,12 +57,46 @@
   "How long a started `touch` would need, many times over, to leave its file."
   500)
 
+(def ^{:stratum 0} ^:private poll-ms
+  "How often a test polls for what a child did."
+  20)
+
+(def ^{:stratum 0} ^:private late-flood-cmd
+  "A command that exits at once, leaving a worker that writes past
+   `small-limit-bytes` a moment later: the limit is passed while the call
+   waits on the streams, after the exit."
+  ["sh" "-c" "(sleep 0.3; head -c 4096 /dev/zero) & exit 0"])
+
+(defn- ^{:stratum 0} alive?
+  [pid]
+  (let [handle (ProcessHandle/of pid)]
+    (and (.isPresent handle) (.isAlive ^ProcessHandle (.get handle)))))
+
+(defn- ^{:stratum 0} written-pid
+  "The pid a child wrote to FILE, once it has written all of it."
+  [^java.io.File file]
+  (when (.exists file)
+    (some-> (slurp file) str/trim not-empty parse-long)))
+
+(defn- ^{:stratum 0} temp-dir []
+  (str (Files/createTempDirectory "run-test" (make-array FileAttribute 0))))
+
 (defn- ^{:stratum 0} elapsed-ms
   "Milliseconds `f` takes, with its result: [ms result]."
   [f]
   (let [start  (System/nanoTime)
         result (f)]
     [(quot (- (System/nanoTime) start) 1000000) result]))
+
+(defn- ^{:stratum 0} eventually
+  "Poll `f` every `every-ms` until it returns a truthy value or `within-ms`
+   passes; its last value."
+  [within-ms every-ms f]
+  (loop [waited 0]
+    (let [v (f)]
+      (if (or v (>= waited within-ms))
+        v
+        (do (Thread/sleep (long every-ms)) (recur (+ waited every-ms)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -81,12 +116,28 @@
 
 (deftest ^{:stratum 1} test-a-call-without-a-deadline-starts-nothing
   (testing "given no :timeout-ms → it throws before a process exists to leave running"
-    (let [dir (str (Files/createTempDirectory "run-test" (make-array FileAttribute 0)))]
+    (let [dir (temp-dir)]
       (is (thrown? NullPointerException
                    #_{:clj-kondo/ignore [:type-mismatch]}
                    (sut/run-bounded ["touch" "started"] {:dir dir})))
       (Thread/sleep (long settle-ms))
       (is (not (.exists (io/file dir "started")))))))
+
+(defn- ^{:stratum 1} interrupted-run
+  "Run SCRIPT with sh in a temp dir on another thread, and interrupt that
+   thread once the pid the script writes to ./ready satisfies `ready?`.
+   Returns [result interrupt-flag-after-the-call pid]."
+  [script ready?]
+  (let [dir    (temp-dir)
+        caller (promise)
+        call   (future
+                 (deliver caller (Thread/currentThread))
+                 (let [result (sut/run-bounded ["sh" "-c" script] {:dir dir :timeout-ms ample-timeout-ms})]
+                   [result (Thread/interrupted)]))
+        pid    (eventually ample-timeout-ms poll-ms #(written-pid (io/file dir "ready")))]
+    (eventually ample-timeout-ms poll-ms #(ready? pid))
+    (.interrupt ^Thread @caller)
+    (conj (deref call ample-timeout-ms [{:outcome ::hung} false]) pid)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -124,3 +175,21 @@
   (testing "given no such directory → :not-started"
     (is (= {:outcome :not-started}
            (run-in-tmp ["true"] {:dir "/miniforge-no-such-dir-for-run-test"})))))
+
+(deftest ^{:stratum 2} test-output-past-the-limit-is-overflowed-even-after-the-exit
+  (testing "given output past :max-bytes after the process exited → :overflowed, not :exited"
+    (is (= :overflowed (:outcome (run-in-tmp late-flood-cmd {:max-bytes small-limit-bytes}))))))
+
+(deftest ^{:stratum 2} test-an-interrupt-while-the-process-runs-stops-it
+  (testing "given the caller is interrupted while the child runs → :interrupted, flag kept, child stopped"
+    (let [[result flag pid] (interrupted-run "echo started; echo $$ > ready; exec sleep 600" (constantly true))]
+      (is (= :interrupted (:outcome result)))
+      (is (str/includes? (:out result) "started"))
+      (is (true? flag))
+      (is (eventually ample-timeout-ms poll-ms #(not (alive? pid)))))))
+
+(deftest ^{:stratum 2} test-an-interrupt-while-the-streams-drain-ends-the-call
+  (testing "given the child exited but a worker holds its stdout → the interrupt still ends the call"
+    (let [[result flag] (interrupted-run "sleep 2 & echo $$ > ready" #(not (alive? %)))]
+      (is (= :interrupted (:outcome result)))
+      (is (true? flag)))))
