@@ -17,9 +17,17 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.edited-forms
   "The lines of a file a change edits, widened to whole top-level forms in
-   Clojure source and to whole map entries and vector elements in EDN.
+   Clojure source, or to a namespace's or record's parts, and to whole map
+   entries and vector elements in EDN.
 
-   The units are top-level forms, except in EDN, where a map's units are its
+   The units are top-level forms, except that an `ns`, `defrecord`,
+   `deftype`, `extend-type` or `extend-protocol` form gives its head (its
+   opening symbol, the name, type or protocol after it, and a record's or
+   type's fields) and each later element whole: a namespace's docstring
+   and each clause, a record's protocols and each method implementation.
+   They sit beside the head, not inside it, so a field added to a record
+   edits its head alone and leaves its unchanged methods unedited. In EDN,
+   a map's units are its
    head (its source before its first entry, from its key or its form's
    start) and its entries, key to value, and a nested map gives its own head
    and entries: one edited key of a message catalog leaves the catalog's
@@ -68,6 +76,15 @@
   "Extension of EDN data files, whose map entries and vector elements are
    independent units."
   "edn")
+
+(def ^{:stratum 0} ^:private head-sizes
+  "Top-level Clojure forms split into their head and parts, by the symbol
+   that opens them: how many of the form's elements, that symbol included,
+   make up its head. Each element after them is a part: a record's or
+   type's protocols and method implementations, an extension's types or
+   protocols and methods, a namespace's docstring, attribute map and
+   clauses. Any other form, such as a `defn`, stays whole."
+  '{ns 2 defrecord 3 deftype 3 extend-type 2 extend-protocol 2})
 
 (def ^{:stratum 0} ^:private structural-residue
   "What a line may hold outside the units on it without being an edit of
@@ -118,30 +135,47 @@
                               (vector? obj) (map (fn [e] [(:loc e) e false]) obj))))
 
 (defn- ^{:stratum 0} unit-bounds
-  "[position heads from to] for each unit of LOCATED, a top-level form read
-   with `{:obj :loc :parts}` at every level (see `with-parts`): POSITION as
-   given (the form's index in EDN data, nil elsewhere), the [from to]
+  "[position heads from to] for each unit of LOCATED, a top-level form of
+   EDN data read with `{:obj :loc :parts}` at every level (see
+   `with-parts`): POSITION as given (the form's index), the [from to]
    locations of the heads enclosing the unit (HEADS), and the unit's
    edamame start and end locations. Its unit starts at FROM (its own start,
-   or its key's in a map entry). The form is one unit, except in EDN data
-   (DATA? true), where a non-empty map whose keys all carry a location, or a
-   non-empty vector, gives its head, from FROM to its first key's or
-   element's start, and its parts' units instead. A map entry is a unit
-   from its key to its value's end, and a map or vector value gives its own
-   head and parts. A vector element is one unit, never split: sibling
-   element maps have alike heads, so the base could not tell which element
-   an entry belongs to. A namespaced or metadata-prefixed map, or a
-   metadata-prefixed vector, is read wrapped once more, so it is a map
-   whose keys carry no location, and it stays one unit."
-  ([data? position located] (unit-bounds data? position [] (:loc located) located))
-  ([data? position heads from {:keys [loc parts]}]
-   (if (and data? (seq parts) (every? (comp map? first) parts))
+   or its key's in a map entry). A value is one unit, except where SPLIT?
+   is true, as it is for the form and a map entry's value: there a
+   non-empty map whose keys all carry a location, or a non-empty vector,
+   gives its head, from FROM to its first key's or element's start, and its
+   parts' units instead. A map entry is a unit from its key to its value's
+   end, and a map or vector value gives its own head and parts. A vector
+   element is one unit, never split: sibling element maps have alike heads,
+   so the base could not tell which element an entry belongs to. A
+   namespaced or metadata-prefixed map, or a metadata-prefixed vector, is
+   read wrapped once more, so it is a map whose keys carry no location, and
+   it stays one unit."
+  ([position located] (unit-bounds true position [] (:loc located) located))
+  ([split? position heads from {:keys [loc parts]}]
+   (if (and split? (seq parts) (every? (comp map? first) parts))
      (let [first-part (first (sort-by (juxt :row :col) (map first parts)))
            head       [from {:end-row (:row first-part) :end-col (:col first-part)}]
            inner      (conj heads head)]
        (cons (into [position heads] head)
              (mapcat (fn [[start v split?]] (unit-bounds split? position inner start v)) parts)))
      [[position heads from loc]])))
+
+(defn- ^{:stratum 0} code-unit-bounds
+  "[position heads from to] for each unit of LOCATED, a top-level form of
+   Clojure source read as `unit-bounds` reads one. The form is one unit,
+   unless it is a list opened by a symbol SIZES maps to a count N with
+   elements after its first N: its head, from its start to its Nth
+   element's end, is then a unit, and each later element is another, whole.
+   The elements sit beside the head, not inside it: no head encloses them,
+   so a changed field vector edits its record's head alone."
+  [sizes position {:keys [obj loc]}]
+  (let [size         (if (seq? obj) (get sizes (:obj (first obj)) 0) 0)
+        [head parts] (split-at size obj)]
+    (if (and (pos? size) (seq parts))
+      (cons [position [] loc (:loc (last head))]
+            (map (fn [{part :loc}] [position [] part part]) parts))
+      [[position [] loc loc]])))
 
 (defn- ^{:stratum 0} span-lines
   "Every line number of FORM, from its :start to its :end."
@@ -225,15 +259,17 @@
    (both 1-based), its source text, and its context:
    its top-level form's position (in EDN data, nil elsewhere) followed by
    the source texts of the heads enclosing it. A unit is a top-level form,
-   or in EDN data (DATA? true) a map's head or entry or a vector's head or
-   element (see `unit-bounds`). An :invalid-input anomaly when edamame
-   cannot read CONTENT. Every syntax is enabled, aliases stay unresolved but
-   distinct, and reader conditionals are kept whole. CONTENT is read once
-   with its values and tagged literals kept whole, so an invalid literal (a
-   duplicate map key, an `#inst` that is no date) is refused, then again
-   with every value read with its location and parts (`with-parts`):
-   locations alone would hide duplicates. In that read a tag's reader unwraps its value, so a tagged
-   literal is wrapped once."
+   or the head or a part of one `head-sizes` names (see
+   `code-unit-bounds`); in EDN data (DATA? true), a map's head or entry or
+   a vector's head or element (see `unit-bounds`). An :invalid-input
+   anomaly when edamame cannot read CONTENT. Every syntax is enabled,
+   aliases stay unresolved but distinct, and reader conditionals are kept
+   whole. CONTENT is read once with its values and tagged literals kept
+   whole, so an invalid literal (a duplicate map key, an `#inst` that is no
+   date) is refused, then again with every value read with its location
+   and parts (`with-parts`): locations alone would hide duplicates. In that
+   read a tag's reader unwraps its value, so a tagged literal is wrapped
+   once."
   [content data?]
   (try+
     (let [opts      {:all          true
@@ -242,6 +278,7 @@
           lines     (vec (str/split-lines content))
           text      (partial span-text lines)
           positions (if data? (range) (repeat nil))
+          bounds    (if data? unit-bounds (partial code-unit-bounds head-sizes))
           span      (fn [[position heads from to]]
                       {:start (:row from) :end (:end-row to)
                        :start-col (:col from) :end-col (:end-col to)
@@ -250,7 +287,7 @@
       (->> (edamame/parse-string-all content (assoc opts
                                                     :readers     (constantly :obj)
                                                     :postprocess with-parts))
-           (mapcat (partial unit-bounds data?) positions)
+           (mapcat bounds positions)
            (map span)
            (sort-by :start)
            vec))
