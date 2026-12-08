@@ -1,0 +1,125 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.load-test
+  "The load gate requires the namespaces a change wrote and fails when one
+   does not load. The integration tests run the real `clojure` CLI on a
+   temp deps.edn project; the fixture mirrors Linux dogfood run 12, whose
+   written namespace called a var its required namespace does not define,
+   which no static gate caught."
+  (:require [ai.miniforge.gate.interface :as gate]
+            [babashka.fs :as fs]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private clojure-version-deps
+  "deps.edn of the temp project: the Clojure release the workspace pins,
+   so `clojure -Spath` resolves it from the local Maven cache."
+  "{:paths [\"src\"] :deps {org.clojure/clojure {:mvn/version \"1.12.0\"}}}")
+
+(def ^{:stratum 0} ^:private dep-source
+  "A namespace the written one requires. It defines `present`, not `absent`."
+  "(ns demo.dep)\n(defn present [] :present)\n")
+
+(def ^{:stratum 0} ^:private unloadable-caller
+  "Calls a var demo.dep does not define: the reader and the formatter
+   accept it, and only compiling the namespace fails."
+  "(ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/absent))\n")
+
+(def ^{:stratum 0} ^:private loadable-caller
+  "The same namespace calling the var demo.dep defines."
+  "(ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/present))\n")
+
+(def ^{:stratum 0} ^:private caller-path "src/demo/caller.clj")
+
+(def ^{:stratum 0} ^:private no-ns-path
+  "A file on the classpath that declares no namespace, as data_readers.clj."
+  "src/data_readers.clj")
+
+(def ^{:stratum 0} ^:private off-classpath-path
+  "A namespace outside the project's :paths, as a build script is."
+  "scripts/tool.clj")
+
+(defn- ^{:stratum 0} written-file
+  "A :code/files entry as the implement artifact collector writes it."
+  [path content action]
+  {:path path :content content :action action})
+
+(defn- ^{:stratum 0} temp-project!
+  "A temp dir holding FILES ({path content}). Returns its path string."
+  [files]
+  (let [dir (fs/create-temp-dir {:prefix "mf-load-gate-test-"})]
+    (doseq [[path content] files]
+      (fs/create-dirs (fs/parent (fs/path dir path)))
+      (spit (str (fs/path dir path)) content))
+    (str dir)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} check-in!
+  "Run the :load gate on FILES written into a temp project holding
+   PROJECT-FILES, and delete the project after."
+  [project-files written]
+  (let [dir (temp-project! project-files)]
+    (try
+      (gate/check-gate :load {:code/files written} {:execution/worktree-path dir})
+      (finally (fs/delete-tree dir)))))
+
+(defn- ^{:stratum 1} project-with-caller
+  "deps.edn, demo.dep, and CALLER-SOURCE as demo.caller."
+  [caller-source]
+  {"deps.edn"         clojure-version-deps
+   "src/demo/dep.clj" dep-source
+   caller-path        caller-source})
+
+(deftest ^{:stratum 1} no-clojure-file-runs-nothing-test
+  (testing "given a change with no .clj/.cljc file → passes without running a JVM"
+    (let [refuse (fn [& _] (throw (ex-info "the load check ran" {})))
+          result (gate/check-gate :load
+                                  {:code/files [(written-file "README.md" "x" :modify)]}
+                                  {:execution/execute-fn refuse})]
+      (is (true? (:passed? result))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-namespace-that-does-not-load-fails-test
+  (testing "given a written namespace calling a var its dependency lacks → the gate fails with the JVM's error"
+    (let [result (check-in! (project-with-caller unloadable-caller)
+                            [(written-file caller-path unloadable-caller :create)])]
+      (is (false? (:passed? result)))
+      (is (= :load-failed (-> result :errors first :type)))
+      (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
+
+(deftest ^{:stratum 2} a-namespace-that-loads-passes-test
+  (testing "given a loadable namespace, a file with no ns form, and one off the classpath → passes, warning of the last"
+    (let [result (check-in! (assoc (project-with-caller loadable-caller)
+                                   no-ns-path        "{}\n"
+                                   off-classpath-path "(ns tool)\n")
+                            [(written-file caller-path loadable-caller :create)
+                             (written-file no-ns-path "{}\n" :create)
+                             (written-file off-classpath-path "(ns tool)\n" :create)])]
+      (is (true? (:passed? result)))
+      (is (= [off-classpath-path] (mapv :path (:warnings result)))))))
+
+(deftest ^{:stratum 2} a-worktree-without-deps-edn-is-not-checked-test
+  (testing "given no deps.edn → passes with a warning that nothing was loaded"
+    (let [result (check-in! {caller-path unloadable-caller}
+                            [(written-file caller-path unloadable-caller :create)])]
+      (is (true? (:passed? result)))
+      (is (= [:load-skipped] (mapv :type (:warnings result)))))))

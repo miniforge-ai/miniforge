@@ -34,6 +34,7 @@
    ;; Require implementations for side effects
    [ai.miniforge.gate.syntax]
    [ai.miniforge.gate.lint]
+   [ai.miniforge.gate.load]
    [ai.miniforge.gate.format]
    [ai.miniforge.gate.pre-verify-lint]
    [ai.miniforge.gate.test]
