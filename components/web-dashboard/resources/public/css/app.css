@@ -972,19 +972,9 @@ tbody td {
   border-color: var(--color-brand-primary);
 }
 
-.filter-chip-global .filter-label::before {
-  content: "🌐 ";
-  opacity: 0.7;
-}
-
 .filter-chip-local {
   background: var(--bg-tertiary);
   border-color: var(--border-color);
-}
-
-.filter-chip-local .filter-label::before {
-  content: "📍 ";
-  opacity: 0.5;
 }
 
 /* Filter chip menu */
@@ -2041,12 +2031,7 @@ tbody td {
    Filter System Enhancements - Visual Hierarchy & State
    ========================================================================= */
 
-/* Scope indicators in modal header */
-.scope-icon {
-  font-size: 1.2em;
-  margin-right: 0.25rem;
-}
-
+/* Scope indicator in the filter modal header; its text names the scope. */
 .scope-badge {
   display: inline-block;
   font-size: 0.7rem;
@@ -2057,15 +2042,13 @@ tbody td {
 }
 
 .scope-badge-global {
-  background: #c8e6c9;
-  color: #2e7d32;
-  border: 1px solid #4CAF50;
+  color: var(--color-brand-secondary);
+  border: 1px solid var(--color-brand-secondary);
 }
 
 .scope-badge-local {
-  background: #bbdefb;
-  color: #1565c0;
-  border: 1px solid #2196F3;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-color);
 }
 
 /* Filter chips - improved visual hierarchy */
@@ -2080,30 +2063,6 @@ tbody td {
   transition: all 0.2s ease;
   cursor: pointer;
   font-weight: 500;
-}
-
-/* Global filter chips - green theme */
-.filter-chip-global {
-  background: #c8e6c9;
-  color: #1b5e20;
-  border: 1.5px solid #4CAF50;
-}
-
-.filter-chip-global:hover {
-  background: #a5d6a7;
-  box-shadow: 0 2px 4px rgba(76, 175, 80, 0.3);
-}
-
-/* Local/pane filter chips - blue theme */
-.filter-chip-local {
-  background: #bbdefb;
-  color: #0d47a1;
-  border: 1.5px solid #2196F3;
-}
-
-.filter-chip-local:hover {
-  background: #90caf9;
-  box-shadow: 0 2px 4px rgba(33, 150, 243, 0.3);
 }
 
 /* Filter chip remove button */
@@ -2122,44 +2081,12 @@ tbody td {
   opacity: 1;
 }
 
-/* Filter chip animation */
-.chip-removing {
-  animation: chip-fade-out 0.3s ease forwards;
-}
-
-@keyframes chip-fade-out {
-  to {
-    opacity: 0;
-    transform: scale(0.8);
-    margin: 0;
-    padding: 0;
-  }
-}
-
-/* Global filter bar styling */
-.global-filter-bar {
-  background: linear-gradient(135deg, #f5f5f5 0%, #ffffff 100%);
-  border-bottom: 2px solid #4CAF50;
-  padding: var(--space-md) var(--space-lg);
-  margin-bottom: var(--space-md);
-}
-
 /* Filter section visual hierarchy */
 .filter-section {
   padding: var(--space-md);
   margin-bottom: var(--space-md);
   border-radius: var(--radius-md);
   border-left: 4px solid transparent;
-}
-
-.filter-section-global {
-  border-left-color: #4CAF50;
-  background: linear-gradient(90deg, rgba(200, 230, 201, 0.15) 0%, transparent 100%);
-}
-
-.filter-section-local {
-  border-left-color: #2196F3;
-  background: linear-gradient(90deg, rgba(187, 222, 251, 0.15) 0%, transparent 100%);
 }
 
 /* Filter modal improvements */
@@ -2617,7 +2544,7 @@ tbody td {
   background: var(--bg-tertiary);
 }
 .cp-status-badge.status-running   { color: var(--color-status-info); }
-.cp-status-badge.status-blocked   { color: var(--color-status-warning); background: rgba(245, 124, 0, 0.15); }
+.cp-status-badge.status-blocked   { color: var(--color-status-warning); background: color-mix(in srgb, var(--color-status-warning) 15%, transparent); }
 .cp-status-badge.status-failed    { color: var(--color-status-error); }
 .cp-status-badge.status-unreachable { color: var(--color-status-error); }
 
@@ -2670,8 +2597,8 @@ tbody td {
   padding: 1px 5px;
   border-radius: var(--radius-sm);
 }
-.cp-priority-badge.priority-critical { color: var(--color-status-error); background: rgba(198, 40, 40, 0.15); }
-.cp-priority-badge.priority-high     { color: var(--color-status-warning); background: rgba(245, 124, 0, 0.15); }
+.cp-priority-badge.priority-critical { color: var(--color-status-error); background: color-mix(in srgb, var(--color-status-error) 15%, transparent); }
+.cp-priority-badge.priority-high     { color: var(--color-status-warning); background: color-mix(in srgb, var(--color-status-warning) 15%, transparent); }
 .cp-priority-badge.priority-medium   { color: var(--color-status-info); }
 .cp-priority-badge.priority-low      { color: var(--text-muted); }
 
