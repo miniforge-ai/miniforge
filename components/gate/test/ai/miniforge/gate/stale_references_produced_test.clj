@@ -37,12 +37,14 @@
   "components/workflow/src/workflow/sub.clj")
 
 (def ^{:stratum 0} sub-workflow-src
-  "`sub-workflow-path`'s content at the base: one read of `:data`."
-  "(ns workflow.sub)\n(defn branch-of [result] (:branch (:data result)))")
+  "`sub-workflow-path`'s content at the base: one read of `:data`, beside
+   a set of strings that blanked strings (`code-text`) would make a set
+   with a duplicate."
+  "(ns workflow.sub)\n(def exts #{\"clj\" \"cljs\"})\n(defn branch-of [result] (:branch (:data result)))")
 
 (def ^{:stratum 0} sub-workflow-after
   "`sub-workflow-path` once it reads the result through an accessor."
-  "(ns workflow.sub)\n(defn branch-of [result] (dag/branch result))")
+  "(ns workflow.sub)\n(def exts #{\"clj\" \"cljs\"})\n(defn branch-of [result] (dag/branch result))")
 
 (def ^{:stratum 0} importer-src
   "A file importing the producer's family that builds its own `:data` map."
@@ -68,7 +70,7 @@
 
 (deftest ^{:stratum 1} read-keywords-are-not-produced
   (testing "given keywords only read or passed to a function → none is produced"
-    (is (= #{"branch-of"} (produced-in sub-workflow-src)))
+    (is (= #{"branch-of" "exts"} (produced-in sub-workflow-src)))
     (is (= #{} (produced-in "(defn f [r] (get-in r [:alpha :beta]))")))
     (is (= #{} (produced-in "(let [{d :data} r] d)")))
     (is (= #{} (produced-in "(response/throw-anomaly! :anomalies/fault \"x\")")))

@@ -171,11 +171,13 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} removed-tokens
-  "Tokens some before-content produces (`produced/tokens`) and absent (as
-   whole tokens) from every after-content, longest first (a rename's long
-   form is the real contract; its fragments are noise). Public for tests."
+  "Tokens in the code (`code-text`) of some before-content that it
+   produces (`produced/tokens`, which reads the content itself), absent
+   (as whole tokens) from every after-content, longest first (a rename's
+   long form is the real contract; its fragments are noise). Public for
+   tests."
   [befores afters]
-  (let [before-tokens (reduce into #{} (map #(produced/tokens % (content-tokens %)) befores))
+  (let [before-tokens (reduce into #{} (map #(produced/tokens % (content-tokens (code-text %))) befores))
         after-blob (str/join "\n" (map str afters))]
     (->> before-tokens
          (remove #(< (count %) min-token-length))
