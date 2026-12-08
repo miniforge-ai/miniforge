@@ -39,7 +39,8 @@
  ["The original exception propagates unchanged; filing the spec must not replace or swallow it"
   "A failure to move the spec is reported on stderr and does not mask the run's exception"
   "Tests use a temp directory as the working tree; they never move files under the repository's work/"
-  "Tests pass an explicit temp checkpoint root; nothing reads or writes under ~/.miniforge"]
+  "Tests pass an explicit temp checkpoint root; nothing reads or writes under ~/.miniforge"
+  "Repoint the manifest only through workflow/record-spec-path!, which keeps :workflow/spec-hash and holds the run's checkpoint lock (N2-delta §1, §2); never write the manifest directly"]
 
  :spec/acceptance-criteria
  ["A run that throws after start-spec! leaves its spec in work/failed/, not work/in-progress/"

@@ -45,7 +45,7 @@ Make miniforge capable of running miniforge without paying for
 | high | ● | dogfood-resilience | `workflow-resume-emits-resumed-event.spec.edn` — Workflow resume — emit :workflow/resumed naming the phase it resumes from and the phases it skips | observation+dogfoodenabler |
 | blocker | ○ | dogfood-resilience | `workflow-phase-checkpoint-and-resume.spec.edn` — Workflow phase checkpoint + resume | tokenconservation+dogfoodenabler |
 | blocker | ○ | dogfood-resilience | `workflow-resume-fsm-advance-investigation.spec.edn` — Workflow resume — make FSM advance from production checkpoints, not just synthetic ones | observation+tokenconservation+dogfoodenabler |
-| high | ○ | dogfood-resilience | `phase-boundary-contracts.spec.edn` — Phase boundary contracts — declare + enforce :phase/input/:output (Ixi pattern, re-derived) | correctness+observation+dogfoodenabler |
+| high | ○ | dogfood-resilience | `phase-boundary-contracts.spec.edn` — Phase boundary contracts — declare + enforce :phase/input-schema/:phase/output-schema (Ixi pattern, re-derived) | correctness+observation+dogfoodenabler |
 
 ## Theme — Policy enforcement (applied + guaranteed) (`policy-enforcement`, status: planned)
 

@@ -14,7 +14,9 @@
   "Do not treat a recovered artifact as clean success without preserving the degraded handoff signal"
   "Keep task-level phase checkpoints and persisted bundles available for debugging"
   "Keep redirect/repair behavior for genuinely repairable review failures"
-  "Do not increase the default redirect limit to hide the loop"]
+  "Do not increase the default redirect limit to hide the loop"
+  "The execution machine decides termination (N2 §2.1, §3.1.3): review reports a non-repairable outcome and the machine's transition fails the run; no phase or ad hoc redirect logic short-circuits the loop"
+  "The failure follows N2 §4.3: phase-failed and machine-transition events with the reason, and partial evidence recorded"]
 
  :spec/acceptance-criteria
  ["A degraded implement handoff that is rejected for scope drift terminates with one clear workflow failure instead of redirecting until `max-redirects-exceeded`"
