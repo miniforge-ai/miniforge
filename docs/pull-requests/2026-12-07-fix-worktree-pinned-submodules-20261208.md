@@ -21,6 +21,8 @@ The outer Actions checkout had initialized them in a different directory.
 Initialize recursive submodules after worktree creation and before returning success.
 Use the revision in each gitlink; do not update remote branches.
 Force checkout mode so a configured submodule skip cannot report an empty worktree as ready.
+Select all submodule paths explicitly and verify recursive status before reporting readiness.
+Uninitialized, mismatched, or conflicted submodules fail acquisition even when Git exits successfully.
 Bound the Git process tree with a two-minute configurable deadline and roll back failed initialization.
 Propagate explicit acquisition refusals through the workflow boundary, including local mode.
 The DAG executor owns provisioning; workflow owns refusal propagation. No public interface changes or new dependencies.

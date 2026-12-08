@@ -35,6 +35,11 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} submodule-status-result [marker & args]
+  (let [status? (= ["submodule" "status"] (take 2 (git-mock/subcommand args)))
+        stdout (if status? (str marker "a0123456789012345678901234567890123456789 standards/miniforge\n") "")]
+    {:exit 0 :err "" :out stdout}))
+
 (deftest ^{:stratum 0} test-bounded-git-delegates-the-deadline-and-argv-to-the-owned-process-runner
   (let [seen (atom nil)
         timeout-ms (get (config/load-config-resource settings/resource-path) :submodule-timeout-ms)]
@@ -68,9 +73,11 @@
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
       (is (result/ok? (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")))
-      (is (= ["-C" "/tmp/base/task-abc" "submodule" "update" "--init" "--recursive" "--checkout"] (rest (last @calls))))
-      (is (pos-int? (get-in (last @calls) [0 :timeout-ms])))
-      (is (= ["worktree" "add"] (take 2 (git-mock/subcommand (last (butlast @calls)))))))))
+      (let [[updated status] (take-last 2 @calls)]
+        (is (= ["-C" "/tmp/base/task-abc" "submodule" "update" "--init" "--recursive" "--checkout" "--" "."] (rest updated)))
+        (is (= ["submodule" "status" "--recursive" "--" "."] (git-mock/subcommand status)))
+        (is (<= 1 (get-in status [0 :timeout-ms]) (get-in updated [0 :timeout-ms])))
+        (is (= ["worktree" "add"] (take 2 (git-mock/subcommand (last (drop-last 2 @calls))))))))))
 
 (deftest ^{:stratum 0} test-submodule-initialization-failure-is-not-a-ready-worktree
   (let [rolled-back (atom nil)]
@@ -760,3 +767,16 @@
                 "creation must succeed — the warning is advisory, not an error")
             (is @warned?
                 "warning was emitted before creation proceeded")))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-successful-git-exit-does-not-hide-uninitialized-or-mismatched-submodules
+  (doseq [marker [" " "-" "+" "U"]]
+    (let [rolled-back (atom nil)]
+      (with-redefs [worktree/run-git (partial submodule-status-result marker)
+                    worktree/remove-worktree (fn [path] (reset! rolled-back path) (result/ok {}))
+                    worktree-paths/ensure-directory (fn [_] nil)
+                    worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+        (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
+          (is (= (= " " marker) (result/ok? r)))
+          (is (= (when (not= " " marker) "/tmp/base/task-abc") @rolled-back)))))))

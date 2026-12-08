@@ -22,7 +22,7 @@
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
    [ai.miniforge.dag-executor.protocols.impl.worktree.paths :as paths]
    [ai.miniforge.dag-executor.result :as result]
-   [ai.miniforge.dag-executor.protocols.impl.worktree.config :as settings]))
+   [ai.miniforge.dag-executor.protocols.impl.worktree.submodules :as submodules]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -38,15 +38,6 @@
    in high-parallelism scenarios where all default concurrent slots start
    simultaneously."
   (Object.))
-
-(defn- ^{:stratum 0} initialize-submodules [repo-path data]
-  (let [initialized (worktree/run-git {:timeout-ms (settings/submodule-timeout-ms)} "-C" (:worktree-path data)
-                                     "submodule" "update" "--init" "--recursive" "--checkout")]
-    (if (zero? (:exit initialized))
-      (result/ok data)
-      (do (worktree/remove-worktree (:worktree-path data))
-          (worktree/run-git "-C" repo-path "worktree" "prune")
-          (result/err :worktree-submodule-init-failed (:err initialized))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -111,4 +102,4 @@
   [base-path repo-path worktree-name branch]
   (locking worktree-lock
     (-> (create-empty-worktree base-path repo-path worktree-name branch)
-        (result/and-then (partial initialize-submodules repo-path)))))
+        (result/and-then (partial submodules/initialize! repo-path)))))
