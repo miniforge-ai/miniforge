@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1205 reportable lines, over the 600-line budget; the override and its
+is 1213 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -118,8 +118,9 @@ rationale are in the PR description.
   would not: it loads whichever file the classpath resolves the name to,
   and skips a name that an earlier `ns` form registered. Files whose namespace name the
   classpath resolves to them go first, each after the written namespaces
-  that its `ns` form loads. An `:as-alias` alone loads none, so a cycle
-  through one does not load a file twice. A dependency's `ns` form registers its
+  that its `ns` form loads. An `:as-alias` alone in `:require` loads none,
+  so a cycle through one does not load a file twice; in `:use` it loads
+  the lib, as `clojure.core/load-lib` does. A dependency's `ns` form registers its
   name, so the dependent's `require` does not load it again. While the files
   load, a namespace's compiled class in a classpath directory does not
   load when the namespace has a source, so each namespace they reach,
@@ -289,7 +290,11 @@ rationale are in the PR description.
     once when `demo.once`, written first, names `demo.client` with
     `:as-alias`, in a vector or in a prefix list, and `demo.client`
     requires `demo.once`. Mutation checks: counting the alias as a
-    dependency, in either form, loads `demo.once` twice and fails;
+    dependency, in either form, loads `demo.once` twice and fails. It
+    loads once, too, when `demo.client`, written first, names `demo.once`
+    in `(:use [demo.once :as-alias once])`, which loads it; at the prior
+    head it loaded twice. Mutation check: treating that `:use` as a
+    `:require`, it loads twice and fails;
   - a namespace whose thread writes 1 MiB lines through `*out*` and
     `System/out` without end passes, as does one that sets the roots of
     `*print-dup*` and `*print-readably*` and `set!`s `*assert*`. At the

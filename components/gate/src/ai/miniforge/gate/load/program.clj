@@ -128,7 +128,8 @@
    unlike its target; for this, a file the reader cannot read is off the
    classpath. First come the files whose
    namespace name the classpath resolves to them, each after the written
-   namespaces its ns form loads (an :as-alias alone loads none): its
+   namespaces its ns form loads (an :as-alias alone in :require loads
+   none, while :use loads each lib it names): its
    dependencies' ns forms register their names, so its require does not
    load them again. While they load, a
    namespace's compiled class in a classpath directory does not load when
@@ -202,18 +203,19 @@
                      (let [libspec? (fn [x] (or (symbol? x)
                                                 (and (vector? x) (or (nil? (second x)) (keyword? (second x))))))
                            lib-of   (fn [spec] (if (symbol? spec) spec (first spec)))
-                           loads?   (fn [spec]
-                                      (or (symbol? spec)
+                           loads?   (fn [use? spec]
+                                      (or use? (symbol? spec)
                                           (let [opts (set (take-nth 2 (rest spec)))]
                                             (or (opts :as) (not (opts :as-alias))))))
-                           names    (fn [arg]
+                           names    (fn [use? arg]
                                       (if (libspec? arg)
-                                        (when (loads? arg) [(lib-of arg)])
-                                        (keep (fn [spec] (when (loads? spec) (symbol (str (first arg) "." (lib-of spec)))))
+                                        (when (loads? use? arg) [(lib-of arg)])
+                                        (keep (fn [spec] (when (loads? use? spec) (symbol (str (first arg) "." (lib-of spec)))))
                                               (rest arg))))]
                        (set (mapcat (fn [clause]
                                       (when (and (seq? clause) (#{:require :use} (first clause)))
-                                        (mapcat names (filter (some-fn symbol? sequential?) (rest clause)))))
+                                        (mapcat (partial names (= :use (first clause)))
+                                                (filter (some-fn symbol? sequential?) (rest clause)))))
                                     form))))
          dependency-order (fn [paths]
                             (let [path-of (zipmap (map named-here paths) paths)

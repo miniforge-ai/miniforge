@@ -506,6 +506,12 @@
                             [(written-file client-path prefix-client-source :create)
                              (written-file once-path once-source :create)])]
       (is (true? (:passed? result)))))
+  (testing "given demo.client written first, naming demo.once in :use with :as-alias, which loads it → it loads once, and the gate passes"
+    (let [client "(ns demo.client\n  (:use [demo.once :as-alias once]))\n"
+          result (check-in! {"deps.edn" clojure-version-deps once-path once-source client-path client}
+                            [(written-file client-path client :create)
+                             (written-file once-path once-source :create)])]
+      (is (true? (:passed? result)) (-> result :errors first :message))))
   (doseq [[shape source] [["a vector" alias-once-source] ["a prefix list" prefix-alias-once-source]]]
     (testing (str "given demo.once written first, naming demo.client with :as-alias in " shape ", and demo.client requiring it → it loads once, and the gate passes")
       (let [result (check-in! {"deps.edn" clojure-version-deps once-path source client-path client-source}
