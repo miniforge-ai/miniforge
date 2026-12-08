@@ -1,93 +1,70 @@
 /* Miniforge Web Dashboard - Production Styles
- * Mid-century modern industrial aesthetic
- * Themeable design system (dark, light, high-contrast)
+ * Miniforge brand: the miniforge.ai website tokens.
+ * Themes: Auto (follows the OS), Light, Dark and High contrast.
  * No build step required
  */
 
-@import url('https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Roboto+Condensed:wght@400;700&family=Roboto+Mono:wght@400;500&display=swap');
-
 /*============================================================================*/
-/* THEME SYSTEM - Mid-Century Modern Industrial Aesthetic                    */
+/* THEME SYSTEM                                                               */
 /*============================================================================*/
 
-/* Default theme: Aurora Dark */
-:root,
-[data-theme="aurora_dark"],
-[data-theme="dark"] {
-  --bg-primary: #1e1b4b;
-  --bg-secondary: #3d005b;
-  --bg-tertiary: rgba(102, 0, 153, 0.55);
-  --bg-hover: #312d81;
+/* Each light-dark() pair is light / dark. Auto (no stored theme) follows the
+ * OS through color-scheme; Light and Dark pin it. Forge orange is only for
+ * primary-action fills and selection marks (under 3:1 on light surfaces);
+ * accent text and focus rings use --color-brand-secondary. Status colors are
+ * a separate set from the brand. */
+:root {
+  color-scheme: light dark;
 
-  --text-primary: #fffbf1;
-  --text-secondary: #d1b2e0;
-  --text-muted: #b0a0d6;
+  --bg-primary: light-dark(#edebe8, #131518);
+  --bg-secondary: light-dark(#ffffff, #1c2024);
+  --bg-tertiary: light-dark(#f2f1ef, #24292e);
+  --bg-hover: light-dark(#e6e4e0, #2a3036);
 
-  --color-brand-primary: #ffc721;
-  --color-brand-secondary: #ffb12e;
+  --text-primary: light-dark(#1b1d20, #dad9d9);
+  --text-secondary: light-dark(#5d646d, #9aa2ab);
+  --text-muted: light-dark(#62686f, #8f97a0);
 
-  --color-risk-critical: #f75680;
-  --color-pr-ready: #82d99e;
-  --color-pr-blocked: #ff8c2e;
-  --color-train-active: #49d5e0;
+  --color-brand-primary: #ff5e1a;
+  --color-brand-secondary: light-dark(#b3410b, #ff8a50);
 
-  --color-status-success: #82d99e;
-  --color-status-warning: #ff8c2e;
-  --color-status-error: #f75680;
-  --color-status-info: #49d5e0;
+  --color-status-success: light-dark(#2a702e, #4ade80);
+  --color-status-warning: light-dark(#8c5606, #facc15);
+  --color-status-error: light-dark(#b42424, #f87171);
+  --color-status-info: light-dark(#1b64a8, #60a5fa);
+  --color-status-running: light-dark(#0e6a83, #22d3ee);
 
-  --color-kanban-blocked: #ff8c2e;
-  --color-kanban-ready: #49d5e0;
-  --color-kanban-running: #ffc780;
-  --color-kanban-done: #82d99e;
+  --color-risk-critical: var(--color-status-error);
+  --color-pr-ready: var(--color-status-info);
+  --color-pr-blocked: var(--color-status-warning);
+  --color-train-active: var(--color-status-running);
 
-  --border-color: rgba(143, 96, 194, 0.46);
-  --border-active: var(--color-brand-primary);
+  --color-kanban-blocked: var(--color-status-warning);
+  --color-kanban-ready: var(--color-status-info);
+  --color-kanban-running: var(--color-status-running);
+  --color-kanban-done: var(--color-status-success);
 
-  --shadow-sm: 0 1px 3px rgba(40, 28, 92, 0.28);
-  --shadow-md: 0 4px 6px rgba(40, 28, 92, 0.34);
-  --shadow-lg: 0 10px 20px rgba(40, 28, 92, 0.42);
+  --border-color: light-dark(#d8d6d3, #2e343b);
+  --border-active: var(--color-brand-secondary);
+
+  /* Light mode lifts with faint shadows; dark mode layers surfaces instead. */
+  --shadow-sm: 0 1px 2px light-dark(rgb(27 29 32 / 0.06), transparent);
+  --shadow-md: 0 2px 6px light-dark(rgb(27 29 32 / 0.08), transparent);
+  --shadow-lg: 0 8px 24px light-dark(rgb(27 29 32 / 0.12), transparent);
 }
 
-[data-theme="aurora_light"],
 [data-theme="light"] {
-  --bg-primary: #f4f4ff;
-  --bg-secondary: #f8f1fe;
-  --bg-tertiary: rgba(255, 228, 131, 0.22);
-  --bg-hover: #e6e2fb;
+  color-scheme: light;
+}
 
-  --text-primary: #252164;
-  --text-secondary: #7466a6;
-  --text-muted: #8b7dc1;
-
-  --color-brand-primary: #f6ab1d;
-  --color-brand-secondary: #e38e10;
-
-  --color-risk-critical: #e25481;
-  --color-pr-ready: #49ab81;
-  --color-pr-blocked: #e06b14;
-  --color-train-active: #148eb5;
-
-  --color-status-success: #49ab81;
-  --color-status-warning: #e06b14;
-  --color-status-error: #e25481;
-  --color-status-info: #148eb5;
-
-  --color-kanban-blocked: #e06b14;
-  --color-kanban-ready: #148eb5;
-  --color-kanban-running: #d19440;
-  --color-kanban-done: #49ab81;
-
-  --border-color: #a497e0;
-  --border-active: var(--color-brand-primary);
-
-  --shadow-sm: 0 1px 3px rgba(66, 58, 120, 0.08);
-  --shadow-md: 0 4px 6px rgba(66, 58, 120, 0.12);
-  --shadow-lg: 0 10px 20px rgba(66, 58, 120, 0.16);
+[data-theme="dark"] {
+  color-scheme: dark;
 }
 
 /* High contrast theme: Maximum accessibility */
 [data-theme="high-contrast"] {
+  color-scheme: dark;
+
   --bg-primary: #000000;
   --bg-secondary: #1a1a1a;
   --bg-tertiary: #2a2a2a;
@@ -97,30 +74,30 @@
   --text-secondary: #e0e0e0;
   --text-muted: #b0b0b0;
 
-  --color-brand-primary: #ff6d00;
-  --color-brand-secondary: #dd2c00;
+  --color-brand-primary: #ff5e1a;
+  --color-brand-secondary: #ff8a50;
 
   --color-risk-critical: #ff1744;
   --color-pr-ready: #00e676;
-  --color-pr-blocked: #ff9100;
+  --color-pr-blocked: #ffd600;
   --color-train-active: #2979ff;
 
   --color-status-success: #00e676;
-  --color-status-warning: #ff9100;
+  --color-status-warning: #ffd600;
   --color-status-error: #ff1744;
   --color-status-info: #2979ff;
 
-  --color-kanban-blocked: #ff9100;
+  --color-kanban-blocked: #ffd600;
   --color-kanban-ready: #2979ff;
-  --color-kanban-running: #ffd600;
+  --color-kanban-running: #00e5ff;
   --color-kanban-done: #00e676;
 
   --border-color: #4a4a4a;
   --border-active: #ffffff;
 
-  --shadow-sm: 0 1px 3px rgba(255,255,255,0.2);
-  --shadow-md: 0 4px 6px rgba(255,255,255,0.3);
-  --shadow-lg: 0 10px 20px rgba(255,255,255,0.4);
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
 }
 
 /*============================================================================*/
@@ -135,10 +112,14 @@
   --space-lg: 24px;
   --space-xl: 32px;
 
-  /* Typography - Industrial aesthetic */
-  --font-primary: 'Roboto Condensed', 'Oswald', 'Bebas Neue', 'Impact', sans-serif;
-  --font-mono: 'Roboto Mono', 'Courier New', monospace;
-  --font-display: 'Bebas Neue', 'Oswald', 'Impact', sans-serif;
+  /* Corner radius scale */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+
+  /* Typography: IBM Plex where installed, else the system UI font. No CDN. */
+  --font-primary: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-display: var(--font-primary);
 }
 
 * {
@@ -155,7 +136,7 @@ body {
   color: var(--text-primary);
   overflow-x: hidden;
   font-weight: 400;
-  letter-spacing: 0.3px;
+  letter-spacing: normal;
 }
 
 /* Top Banner Layout */
