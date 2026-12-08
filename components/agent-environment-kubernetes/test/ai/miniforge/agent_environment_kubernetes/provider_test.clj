@@ -132,17 +132,21 @@
   (kubernetes/create-provider serviced-settings (fx/provider-runner (atom []) answers)))
 
 (defn- ^{:stratum 1} retargeting-runner
-  "kubectl whose context names `fx/server` until the first namespace read,
-   then `fx/other-server`; a call reaches its pinned server, else the
-   context's. Records `[server verb]` for each cluster call in `calls`."
+  "kubectl whose context changes endpoint after the first namespace read.
+   Record the server and TLS hostname used for each cluster call."
   [calls]
-  (let [current (atom fx/server)]
+  (let [current (atom [fx/server "a.cluster.example"])]
     (fn [settings args _stdin]
-      (let [reached (get settings :kubernetes/server @current)
-            config? (= ["config" "view"] (take 2 args))]
-        (when-not config? (swap! calls conj [reached (first args)]))
-        (when (= ["get" "namespace"] (take 2 args)) (reset! current fx/other-server))
-        (if config? (fx/result 0 @current) (answered-at reached args))))))
+      (let [[server tls-name] @current
+            reached (get settings :kubernetes/server server)
+            verified (get settings :kubernetes/tls-server-name tls-name)
+            config? (= ["config" "view"] (take 2 args))
+            names-tls? (and config? (str/includes? (last args) "tls-server-name"))
+            configured (cond-> server names-tls? (str "\n" tls-name))]
+        (when-not config? (swap! calls conj [reached verified (first args)]))
+        (when (= ["get" "namespace"] (take 2 args))
+          (reset! current [fx/other-server "b.cluster.example"]))
+        (if config? (fx/result 0 configured) (answered-at reached args))))))
 
 (defn- ^{:stratum 1} file-calls
   "Exec, write and read through `p` on the fixture target."
@@ -392,7 +396,8 @@
     (let [calls (atom [])
           provisioned (protocol/provision! (kubernetes/create-provider (fx/settings) (retargeting-runner calls)) fx/target fx/request)]
       (is (= (:target/uid fx/target) (:provision/uid provisioned)))
-      (is (= [[fx/server "get"] [fx/server "create"] [fx/server "create"] [fx/server "wait"] [fx/server "get"]] @calls))))
+      (is (= (mapv #(vector fx/server "a.cluster.example" %) ["get" "create" "create" "wait" "get"])
+             @calls))))
   (testing "given a kubeconfig naming no server → refused before any cluster call"
     (let [calls (atom [])
           unresolved (provider calls (into [[["config" "view"] (fx/result 0 "")]] healthy))]

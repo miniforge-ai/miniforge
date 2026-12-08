@@ -78,9 +78,9 @@
     {:exec/exit (:kubectl/exit result) :exec/stdout (:kubectl/out result) :exec/stderr (:kubectl/err result)}))
 
 (defn- ^{:stratum 0} runner-for
-  "The kubectl port for one operation, pinned with `--server` to the API
-   server the context names at its start, so a kubeconfig retargeted
-   mid-operation fails later calls instead of moving them; or
+  "The kubectl port for one operation, pinned to the API server and TLS
+   hostname the context names at its start, so a kubeconfig retargeted
+   mid-operation cannot redirect later calls; or
    `server-unresolved` for every call. A deadline given bounds each call;
    with `:operation` it bounds the whole operation, every call getting what
    is left of one deadline."
@@ -88,10 +88,10 @@
   ([{:keys [settings runner]} timeout-ms bound]
    (let [timed (cond-> settings
                  (= :operation bound) (assoc :kubernetes/deadline-nanos (kubectl/deadline-in timeout-ms)))
-         server (cluster/server (partial runner timed))
-         pinned (cond-> (assoc timed :kubernetes/server server)
+         endpoint (cluster/endpoint (partial runner timed))
+         pinned (cond-> (merge timed endpoint)
                   timeout-ms (assoc :kubernetes/command-timeout-ms timeout-ms))]
-     (if (anomaly/anomaly? server) (constantly server) (partial runner pinned)))))
+     (if (anomaly/anomaly? endpoint) (constantly endpoint) (partial runner pinned)))))
 
 (defn- ^{:stratum 0} deadline-ms
   "An operation's budget: a wait of `seconds` plus one ordinary call's
