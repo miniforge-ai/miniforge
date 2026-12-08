@@ -23,6 +23,7 @@
             [ai.miniforge.llm.messages :as msg]
             [ai.miniforge.llm.protocols.records.llm-client]
             [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+            [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
             [ai.miniforge.llm.protocols.impl.llm-client.stream-exec :as stream-exec]
             [ai.miniforge.llm.progress-monitor :as pm]
             [ai.miniforge.logging.interface :as log]
@@ -941,9 +942,10 @@
                   {:backend :claude
                    :stream-exec-fn (fn [_cmd _on-line _opts]
                                      {:out "" :err "stream stderr" :exit 0})
-                   :exec-fn (fn
-                              ([_cmd]      {:out "fallback answer" :err "" :exit 0})
-                              ([_cmd _opts] {:out "fallback answer" :err "" :exit 0}))})
+                   :exec-fn (let [result (completion/mock-claude-output "fallback answer" 0)]
+                              (fn
+                                ([_cmd]      {:out result :err "" :exit 0})
+                                ([_cmd _opts] {:out result :err "" :exit 0})))})
           resp (llm/complete-stream client {:prompt "test"} #(swap! chunks conj %))]
       (is (:success resp))
       (is (= "fallback answer" (:content resp)))
@@ -1172,7 +1174,7 @@
     (let [seen (atom nil)
           legacy-1-arity (fn [cmd]
                            (reset! seen cmd)
-                           {:out "ok" :err "" :exit 0})
+                           {:out (completion/mock-claude-output "ok" 0) :err "" :exit 0})
           client (ai.miniforge.llm.protocols.records.llm-client/create-client
                   {:backend :claude :exec-fn legacy-1-arity})
           resp (llm/complete client {:prompt "hello"})]
