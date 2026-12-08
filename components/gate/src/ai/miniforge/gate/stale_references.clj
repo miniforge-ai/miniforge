@@ -75,6 +75,11 @@
    noise the implementer cannot act on. Tests are not producers and
    not a token's new home; consumers are the files that import you.
 
+   A keyword the file only called, as `(:data r)` (`read-only-keyword?`),
+   counts on an importer's line only when that line also calls into the
+   family through an alias; the files set aside are reported as a
+   warning.
+
    Fail-open guards, each surfaced as a warning: no worktree path, no
    changed-file content, git unavailable. The gate never guesses."
   (:require [ai.miniforge.gate.git-change :as git-change]
@@ -157,6 +162,35 @@
   [token]
   (let [s (str token)]
     (and (str/starts-with? s ":") (str/includes? s "/"))))
+
+(defn- ^{:stratum 0} family-aliases
+  [content family]
+  (map second (re-seq (re-pattern (str "\\[" (java.util.regex.Pattern/quote family)
+                                       "(?:\\.[^\\s\\]]*)?\\s+:as(?:-alias)?\\s+([^\\s\\])]+)"))
+                      (str content))))
+
+(defn- ^{:stratum 0} names-family?
+  [line aliases]
+  (boolean (some #(re-find (re-pattern (str "(?:^|[\\s,(\\[{'@#~^])"
+                                            (java.util.regex.Pattern/quote %) "/"))
+                           line)
+                 aliases)))
+
+(defn- ^{:stratum 0} owed-candidate
+  "One candidate from a token's entries: read-only only when every
+   producer that removed it only read it."
+  [token entries]
+  {:token token :read-only? (every? :read-only? entries)})
+
+(defn- ^{:stratum 0} read-only-warning
+  [token family hits]
+  (let [files (mapv :file hits)]
+    {:type :stale-references-read-only
+     :token token
+     :family family
+     :files files
+     :message (messages/t :stale-references/read-only
+                          {:token token :family family :files (str/join ", " files)})}))
 
 (defn- ^{:stratum 0} git
   "Trimmed stdout of a git command in `dir`, or nil on any failure."
@@ -266,6 +300,16 @@
                     (not (str/starts-with? token ":")) (str/replace alias-qualifier "$1"))
                   token))
 
+(defn ^{:stratum 1} read-only-keyword?
+  "Whether keyword `token` occurs in `content` only called, as in
+   `(:data r)` -- the file read it and never built or named it. Public
+   for tests."
+  [content token]
+  (let [s (str content)]
+    (and (str/starts-with? token ":")
+         (token-present? s token)
+         (not (token-present? (str/replace s (str "(" token) "(") token)))))
+
 (defn- ^{:stratum 1} stale-error
   "The denial for `token`, with each consumer's first hit and where the
    token survives among the changed non-test files."
@@ -293,27 +337,38 @@
 
 (defn ^{:stratum 1} judged-removals
   "The candidates in `producer-removals` entries -- each token some
-   producer removed, {:token}, longest first. Public for tests."
+   producer removed, {:token :read-only?}, longest first. Public for
+   tests."
   [entries]
-  (->> (distinct (map :token entries))
-       (sort-by (comp - count))
-       (take max-tokens)
-       (mapv (fn [token] {:token token}))))
+  (let [by-token (group-by :token entries)]
+    (->> (distinct (map :token entries))
+         (sort-by (comp - count))
+         (take max-tokens)
+         (mapv #(owed-candidate % (by-token %))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn- ^{:stratum 2} first-hit
   "`{:file :line :text}` for the first line of `path` that references
-   `token` (`token-referenced?`) -- the evidence an implementer can act
-   on without re-running the search. Nil when no line does."
-  [worktree token path]
+   `token` (`token-referenced?`) and passes `keep-line?` -- the evidence
+   an implementer can act on without re-running the search. Nil when no
+   line does."
+  [worktree token path keep-line?]
   (when-let [out (git worktree "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
                      "-e" token "--" path)]
     (->> (str/split-lines out)
          (remove str/blank?)
          (map #(grep-hit path %))
          (filter #(token-referenced? (:text %) token))
+         (filter #(keep-line? (:text %)))
          first)))
+
+(defn- ^{:stratum 2} family-line-pred
+  "The predicate a line of unchanged file `path` passes when it calls
+   into `family` through an alias the file binds."
+  [worktree base family path]
+  (let [aliases (family-aliases (before-content worktree base path) family)]
+    #(names-family? % aliases)))
 
 (defn ^{:stratum 2} removed-tokens
   "Tokens present in some before-content and absent (as whole tokens)
@@ -352,23 +407,36 @@
   "One entry per token removed from a single producer -- present in its
    before and absent from its own after; a producer with no
    after-content (deleted, or unreadable) has lost every token -- as
-   {:token :producer}. Public for tests."
+   {:token :producer :read-only?}. Public for tests."
   [befores paths after-of]
   (for [[before path] (map vector befores paths)
         token (removed-tokens [before] [(get after-of path "")])]
-    {:token token :producer path}))
+    {:token token
+     :producer path
+     :read-only? (read-only-keyword? before token)}))
 
 (defn- ^{:stratum 3} token-finding
-  "For one candidate {:token} of `family`: the stale-reference error when
-   an in-scope consumer still references it, else nil."
-  [{:keys [worktree paths after-of]} family consumers {:keys [token]}]
+  "For one candidate {:token :read-only?} of `family`: the stale-reference
+   error when an in-scope consumer still references it; for a read-only
+   keyword, only a line that calls into the family counts, and the
+   lines set aside come back as a warning. Nil when nothing references
+   it."
+  [{:keys [worktree base paths after-of]} family consumers {:keys [token read-only?]}]
   (let [in-scope? (if (namespaced-keyword? token) (constantly true) @consumers)
-        hits (into [] (comp (filter in-scope?)
-                            (keep #(first-hit worktree token %))
-                            (take max-files-per-token))
-                   (referencing-files worktree paths token))]
-    (when (seq hits)
-      (stale-error token family hits after-of))))
+        scoped (filterv in-scope? (referencing-files worktree paths token))
+        hits-where (fn [line-pred-of]
+                     (into [] (comp (keep #(first-hit worktree token % (line-pred-of %)))
+                                    (take max-files-per-token))
+                           scoped))
+        any-line (constantly (constantly true))
+        hits (hits-where (if read-only?
+                           #(family-line-pred worktree base family %)
+                           any-line))
+        set-aside (when (and read-only? (empty? hits))
+                    (hits-where any-line))]
+    (cond
+      (seq hits) (stale-error token family hits after-of)
+      (seq set-aside) (read-only-warning token family set-aside))))
 
 ;------------------------------------------------------------------------------ Layer 4
 
@@ -405,22 +473,23 @@
                                                           (catch Exception _ nil)))]
                                       [path a])))
                          paths))
-        env {:worktree worktree :paths paths :after-of after-of}
-        stale (vec (for [[family {:keys [befores] producer-paths :paths}] (producer-families paths before-of)
-                         ;; A family nobody names any more (renamed out of
-                         ;; the worktree) has NO consumers -- an empty set,
-                         ;; so its bare tokens match nothing.
-                         :let [own-component (some component-dir producer-paths)
-                               consumers (delay (into #{}
-                                                      (comp (mapcat #(referencing-files worktree paths %))
-                                                            (remove test-path?)
-                                                            (remove #(and own-component
-                                                                          (str/starts-with? % own-component))))
-                                                      (import-needles family)))]
-                         candidate (judged-removals (producer-removals befores producer-paths after-of))
-                         :let [finding (token-finding env family consumers candidate)]
-                         :when finding]
-                     finding))]
+        env {:worktree worktree :base base :paths paths :after-of after-of}
+        findings (for [[family {:keys [befores] producer-paths :paths}] (producer-families paths before-of)
+                       ;; A family nobody names any more (renamed out of
+                       ;; the worktree) has NO consumers -- an empty set,
+                       ;; so its bare tokens match nothing.
+                       :let [own-component (some component-dir producer-paths)
+                             consumers (delay (into #{}
+                                                    (comp (mapcat #(referencing-files worktree paths %))
+                                                          (remove test-path?)
+                                                          (remove #(and own-component
+                                                                        (str/starts-with? % own-component))))
+                                                    (import-needles family)))]
+                       candidate (judged-removals (producer-removals befores producer-paths after-of))
+                       :let [finding (token-finding env family consumers candidate)]
+                       :when finding]
+                   finding)
+        {stale true warnings false} (group-by #(= :stale-reference (:type %)) findings)]
     (cond
       (empty? paths)
       {:passed? true}
@@ -440,11 +509,10 @@
        :warnings [{:type :stale-references-skipped
                    :message (messages/t :stale-references/no-content)}]}
 
-      (seq stale)
-      {:passed? false :errors stale}
-
       :else
-      {:passed? true})))
+      (cond-> {:passed? (empty? stale)}
+        (seq stale) (assoc :errors stale)
+        (seq warnings) (assoc :warnings warnings)))))
 
 ;------------------------------------------------------------------------------ Layer 5
 

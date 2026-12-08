@@ -39,6 +39,10 @@
   :stale-references/hit
   "  - {file}:{line}: {text}"
 
+  ;; Stale-references gate — a keyword the producer only called, mentioned by importers on no line that calls into the family
+  :stale-references/read-only
+  "'{token}' was only read in {family}, as ({token} ...); {files} mention it, but on no line that calls into {family}, so they were not counted"
+
   ;; Stale-references gate — no worktree available
   :stale-references/no-worktree
   "No worktree path on the execution context — stale-references check skipped"

@@ -140,7 +140,32 @@
   (testing "given the keyword itself → it is referenced"
     (is (true? (stale/token-referenced? "(get r :ledger/skip)" ":ledger/skip")))))
 
+(deftest ^{:stratum 0} read-only-keywords
+  (testing "given a keyword only called → read-only; built, looked up or absent → not"
+    (is (true? (stale/read-only-keyword? "(:branch (:data r))" ":data")))
+    (is (true? (stale/read-only-keyword? "#(:data %)" ":data")))
+    (is (false? (stale/read-only-keyword? "(:data r) {:data 1}" ":data")))
+    (is (false? (stale/read-only-keyword? "(get r :data)" ":data")))
+    (is (false? (stale/read-only-keyword? "(:data-x r)" ":data")))
+    (is (false? (stale/read-only-keyword? "(read-ledger)" "read-ledger")))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} check-after
+  "Commit `base-files` ({path content}) to a temp repo, write `changed`
+   over them, and run the gate on that change."
+  [base-files changed]
+  (let [dir (temp-git-repo base-files)]
+    (doseq [[path content] changed]
+      (let [f (java.io.File. dir path)]
+        (.mkdirs (.getParentFile f))
+        (spit f content)))
+    (stale/check-stale-references
+     {:code/files (mapv (fn [[path content]]
+                          {:path path :content content
+                           :action (if (contains? base-files path) :modify :create)})
+                        changed)}
+     {:execution/worktree-path dir})))
 
 (deftest ^{:stratum 1} removed-tokens-semantics
   (testing "a token absent from every after-content is removed"
@@ -358,3 +383,34 @@
                    :execution/environment-metadata {:base-sha base}})]
       (is (false? (:passed? result)))
       (is (= [":skipped"] (mapv :token (:errors result)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} check-passes-a-file-that-stops-reading-another-components-key
+  (testing "given a file that stops reading another component's key → an
+            importer using that key on no line that calls into the family
+            is set aside and reported"
+    (let [producer "components/workflow/src/ai/miniforge/workflow/dag_sub_workflow.clj"
+          importer "bases/cli/src/ai/miniforge/cli/workflow_runner.clj"
+          header "(ns ai.miniforge.workflow.dag-sub-workflow (:require [ai.miniforge.dag-executor.interface :as dag]))\n"
+          result (check-after
+                  {producer (str header "(defn base-branch [r] (when (dag/ok? r) (:branch (:data r))))")
+                   "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj"
+                   "(ns ai.miniforge.dag-executor.interface)\n(defn ok? [r] (:ok? r))\n(defn unwrap [r] (:data r))"
+                   importer "(ns ai.miniforge.cli.workflow-runner (:require [ai.miniforge.workflow.interface :as workflow]))\n(defn failed [e] {:data (ex-data e)})\n(defn run [spec] (workflow/run spec))"}
+                  {producer (str header "(defn base-branch [r] (when (dag/ok? r) (:branch (dag/unwrap r))))")})]
+      (is (true? (:passed? result)))
+      (is (= [[:stale-references-read-only ":data" [importer]]]
+             (mapv (juxt :type :token :files) (:warnings result)))))))
+
+(deftest ^{:stratum 2} check-denies-a-renamed-option-a-caller-passes
+  (testing "given a renamed read-only option → a caller passing it on the
+            line that calls into the family is stale"
+    (let [producer "components/fetch/src/ai/m/fetch/core.clj"
+          caller "components/app/src/ai/m/app/main.clj"
+          result (check-after
+                  {producer "(ns ai.m.fetch.core)\n(defn fetch [opts] (:timeout opts))"
+                   caller "(ns ai.m.app.main (:require [ai.m.fetch.interface :as fetch]))\n(defn go [] (fetch/fetch {:timeout 5}))"}
+                  {producer "(ns ai.m.fetch.core)\n(defn fetch [opts] (:timeout-ms opts))"})]
+      (is (false? (:passed? result)))
+      (is (= [[":timeout" [caller]]] (mapv (juxt :token :files) (:errors result)))))))
