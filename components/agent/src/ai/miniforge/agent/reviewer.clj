@@ -27,6 +27,7 @@
    [ai.miniforge.agent.result-boundary :as result-boundary]
    [ai.miniforge.agent.reviewer.addendum :as addendum]
    [ai.miniforge.agent.reviewer.artifact :as artifact]
+   [ai.miniforge.agent.reviewer.decision :as decision]
    [ai.miniforge.agent.reviewer.gates :as gates]
    [ai.miniforge.agent.reviewer.issues :as issues]
    [ai.miniforge.agent.reviewer.llm-response :as llm-response]
@@ -74,12 +75,6 @@
       :build-shed       #(reviewer-prompts/build-review-prompt
                           input reviewer-prompts/format-artifact-manifest)
       :shed-count       (count (:code/files artifact))})))
-
-(def ^{:stratum 0} ^:private review-decision-rank
-  {:approved 0
-   :conditionally-approved 1
-   :changes-requested 2
-   :rejected 3})
 
 (defn- ^{:stratum 0} aggregate-cost-usd
   [normalized-results]
@@ -133,21 +128,11 @@
       (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
       (llm/chat llm-client retry-prompt retry-opts))))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} strongest-review-decision
-  [reviews]
-  (->> reviews
-       (map #(issues/normalize-llm-decision (:review/decision %)))
-       (apply max-key #(get review-decision-rank % 0))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} combine-parsed-reviews
+(defn- ^{:stratum 0} combine-parsed-reviews
   [reviews]
   (let [multiple? (> (count reviews) 1)
         summaries (seq (keep :review/summary reviews))]
-    (cond-> {:review/decision (strongest-review-decision reviews)
+    (cond-> {:review/decision (decision/strongest-review-decision reviews)
              :review/issues (vec (mapcat #(get % :review/issues []) reviews))
              :review/out-of-scope-observations
              (vec (mapcat #(get % :review/out-of-scope-observations []) reviews))
@@ -165,9 +150,9 @@
       (not multiple?) (assoc :review/summary (or (first summaries)
                                                  "Review completed.")))))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 3} combine-normalized-review-results
+(defn- ^{:stratum 1} combine-normalized-review-results
   "Combine split reviewer calls into one normalized result. Any split session
    that fails to parse or times out keeps the combined result failed; only an
    all-parseable set is merged into a ReviewArtifact."
@@ -201,9 +186,9 @@
          :cost-usd cost-usd
          :usable? true}))))
 
-;------------------------------------------------------------------------------ Layer 4
+;------------------------------------------------------------------------------ Layer 2
 
-(defn- ^{:stratum 4} invoke-reviewer-sessions
+(defn- ^{:stratum 2} invoke-reviewer-sessions
   [context llm-client user-prompt on-chunk systems monitor budget-usd max-turns]
   (let [sessions (mapv #(session/invoke-reviewer-with-system
                          context llm-client user-prompt on-chunk %
@@ -231,7 +216,7 @@
            :codex-answers codex-answers
            :codex-answer-log answer-log)))
 
-(defn- ^{:stratum 4} recover-review-enumeration-across-sessions
+(defn- ^{:stratum 2} recover-review-enumeration-across-sessions
   [llm-client systems monitor on-chunk user-prompt prior-content]
   (if (= 1 (count systems))
     (llm-response/recover-review-enumeration
@@ -255,9 +240,9 @@
       (when (and re-review (llm-response/well-formed-recovery? re-review))
         re-review))))
 
-;------------------------------------------------------------------------------ Layer 5
+;------------------------------------------------------------------------------ Layer 3
 
-(defn ^{:stratum 5} create-reviewer
+(defn ^{:stratum 3} create-reviewer
   "Create a Reviewer agent with optional configuration overrides.
 
    The Reviewer performs LLM-backed semantic code review plus deterministic
