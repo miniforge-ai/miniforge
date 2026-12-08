@@ -110,15 +110,12 @@
    (messages/t :layout/share-label)])
 
 (def ^{:stratum 0} ^:private theme-options
-  [["warm_light"    "Warm Light"]
-   ["cool_light"    "Cool Light"]
-   ["royal_light"   "Royal Light"]
-   ["aurora_light"  "Aurora Light"]
-   ["warm_dark"     "Warm Dark"]
-   ["cool_dark"     "Cool Dark"]
-   ["royal_dark"    "Royal Dark"]
-   ["aurora_dark"   "Aurora Dark"]
-   ["high-contrast" "High Contrast"]])
+  "Theme ids app.js accepts, in picker order, with their label keys. The
+   first is the default: auto follows the OS color scheme."
+  [["auto"          :layout/theme-auto]
+   ["light"         :layout/theme-light]
+   ["dark"          :layout/theme-dark]
+   ["high-contrast" :layout/theme-high-contrast]])
 
 (defn- ^{:stratum 0} refresh-button
   []
@@ -231,8 +228,8 @@
    [:select#theme-select.theme-select
     {:onchange "window.miniforge.switchTheme(this.value)"
      :title    (messages/t :layout/theme-title)}
-    (for [[value label] theme-options]
-      [:option {:value value} label])]])
+    (for [[value label-key] theme-options]
+      [:option {:value value} (messages/t label-key)])]])
 
 (defn- ^{:stratum 1} global-filter-bar
   []
