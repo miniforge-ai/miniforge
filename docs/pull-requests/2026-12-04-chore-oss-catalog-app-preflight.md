@@ -19,8 +19,13 @@ The role permits contents and pull-request writes, plus reads of Actions, checks
 Limit the token to miniforge. Then read repository, pull-request, check-run, status, and Actions metadata.
 Missing installation access or permissions must stop token creation before any work.
 
-This experiment grants no new App access and performs no repository write, checkout or model call.
+The App job grants no new access and performs no repository write or model call.
 The action revokes issued tokens at job completion. Credential values stay inside Actions.
+
+A separate provider job uses the production OpenCode version and selected model for one tiny, tool-free response.
+It receives only the OpenRouter credential and a read-only checkout token. App credentials never enter that runner.
+The response must contain exactly OK, with no error event. A 150-second timeout bounds the call.
+The diagnostic artifact replaces the injected credential value before saving stdout and stderr.
 
 ## Validation
 

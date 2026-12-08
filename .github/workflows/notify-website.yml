@@ -34,3 +34,63 @@ jobs:
           gh api "repos/miniforge-ai/miniforge/commits/$catalog_head/check-runs" --jq .total_count
           gh api "repos/miniforge-ai/miniforge/commits/$catalog_head/status" --jq .state
           gh api 'repos/miniforge-ai/miniforge/actions/runs?per_page=1' --jq .total_count
+
+  provider:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fb266cc085a48153a2fc5d3e879505a018be38eb
+          path: source
+          submodules: true
+          persist-credentials: false
+      - uses: ./source/.github/actions/setup-catalog-runtime
+        with:
+          factory: 'true'
+      - name: Verify one tiny response with the production provider
+        working-directory: source
+        env:
+          PROBE_MODEL: openrouter/${{ vars.OSS_DISCOVERY_MODEL || 'openai/gpt-6.1-terra' }}
+          OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
+          OPENCODE_PURE: '1'
+          OPENCODE_DISABLE_PROJECT_CONFIG: '1'
+          OPENCODE_CONFIG_CONTENT: '{"permission":{"*":"deny"},"agent":{"miniforge-probe":{"mode":"primary","description":"Provider availability probe","permission":{"*":"deny"}}}}'
+        run: |
+          if timeout 150s opencode run --pure --agent miniforge-probe --model "$PROBE_MODEL" --format json 'Reply with exactly OK. Do not use tools.' > provider-stdout.log 2> provider-stderr.log; then
+            export PROBE_EXIT=0
+          else
+            export PROBE_EXIT=$?
+          fi
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          secret = os.environ.get("OPENROUTER_API_KEY", "")
+          def read_log(path):
+              text = Path(path).read_text(errors="replace")
+              return text.replace(secret, "[REDACTED]") if secret else text
+          stdout = read_log("provider-stdout.log")
+          stderr = read_log("provider-stderr.log")
+          events = []
+          for line in stdout.splitlines():
+              try:
+                  event = json.loads(line)
+                  if isinstance(event, dict):
+                      events.append(event)
+              except ValueError:
+                  pass
+          text = "".join(e.get("part", {}).get("text", "") for e in events if e.get("type") == "text")
+          valid = int(os.environ["PROBE_EXIT"]) == 0 and text.strip() == "OK" and not any(e.get("type") == "error" for e in events)
+          result = {"model": os.environ["PROBE_MODEL"], "exit_code": int(os.environ["PROBE_EXIT"]), "valid": valid, "stdout": stdout[:8000], "stderr": stderr[:8000]}
+          Path("provider-probe.json").write_text(json.dumps(result, indent=2))
+          print(json.dumps(result, indent=2))
+          raise SystemExit(0 if valid else 1)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: catalog-provider-probe
+          path: source/provider-probe.json
+          if-no-files-found: warn
