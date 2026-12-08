@@ -92,7 +92,7 @@ Discover scaling + budget signals via governed experiments, synthesize
 
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
-| high | ● | operational-policy-synthesis | `n07-opsv-governed-actuation.spec.edn` — Implement governed OPSV PR, Kubernetes apply, and rollback effects | correctness+scale |
+| high | ● | operational-policy-synthesis | `n07-opsv-governed-actuation.spec.edn` — Implement governed OPSV direct apply, rollback, and the production actuation host | correctness+scale |
 | high | ○ | operational-policy-synthesis | `n07-opsv-agent-budgets.spec.edn` — Dogfood OPSV on agent invocation and phase budgets | correctness+observation+tokenconservation+dogfoodenabler |
 | high | ○ | operational-policy-synthesis | `n07-opsv-cli-tui-drift.spec.edn` — Implement OPSV CLI, TUI drill-down, and drift detection | observation+ux+dogfoodenabler |
 | medium | ○ | operational-policy-synthesis | `workflow-policy-convergence.spec.edn` — Converge workflow-selection policy from governed outcomes | governance+workfloworchestration+reliability |
