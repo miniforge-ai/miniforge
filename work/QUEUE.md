@@ -31,7 +31,7 @@ Make miniforge capable of running miniforge without paying for
 
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
-| blocker | ● | dogfood-resilience | `agent-stream-watchdog-and-resume.spec.edn` — Agent stream watchdog + session-resume for hang recovery | tokenconservation+dogfoodenabler |
+| blocker | ● | dogfood-resilience | `agent-stream-watchdog-and-resume.spec.edn` — Resume a watchdog-killed agent session, and fail over after a second hang | tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `dogfood-handoff-redirect-loop.spec.edn` — Dogfood: stop degraded handoff redirect loops | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `workflow-resume-restore-failure-escalates.spec.edn` — Workflow resume — a failed local workspace restore stops the run instead of continuing without an environment | correctness+tokenconservation+dogfoodenabler |
 | blocker | ● | dogfood-resilience | `workflow-resume-status-handling.spec.edn` — Workflow resume — fail loud when the resumed run never enters a terminal status | observation+tokenconservation+dogfoodenabler |
@@ -64,7 +64,7 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
 
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
-| blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Compile policy-pack rules into executable check-fns | correctness+observation+dogfoodenabler |
+| blocker | ● | policy-enforcement | `policy-gate-compiler.spec.edn` — Bind policy-pack :lint and :format capabilities to clj-kondo and cljfmt | correctness+observation+dogfoodenabler |
 
 ## Theme — DAG orchestration (`dag-orchestration`, status: in-flight)
 

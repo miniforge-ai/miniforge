@@ -3,89 +3,89 @@
 ;; =============================================================================
 ;;
 ;; Observed failure mode (remediation run 2026-04-17, workflow b86fdfba):
-;;   :implement phase started at 16:46:47
-;;   86 read-tool calls fired in 98 seconds (steady ~1/sec cadence)
-;;   Last tool call at 16:48:51
-;;   THEN 11 MINUTES of total event silence
-;;   Curator finally terminated at 16:59:52 with "no files written"
-;;   Terminal event: :rate-limited? false, :iterations 1, :phase/tokens 0
+;;   86 read-tool calls in 98 seconds, then 11 minutes of event silence
+;;   until the curator terminated the implement phase with "no files
+;;   written". The backend stream stalled without a usable error.
 ;;
-;; Cause (per user): Anthropic was silently rate-limiting / slow today.
-;; The backend HTTP stream stalled without returning a usable error. The
-;; agent was blocked waiting on its next response for 11 minutes. Miniforge
-;; had no detector for this — it kept the phase alive until some much-longer
-;; timeout fired and the curator grabbed the failure flag.
-;;
-;; We can't shim between the agent and its LLM. We CAN detect at the event
-;; boundary: every tool call emits a status event. A gap in that stream
-;; beyond a threshold IS the signal.
+;; Already on main — do not re-implement:
+;;   - ai.miniforge.agent.stream-watchdog: a per-phase event-gap timer on its
+;;     own scheduler thread. The implement phase arms it around the agent
+;;     call (enter-implement), pings it on every chunk, and interrupts the
+;;     phase thread on a gap. The default gap is 480 s, deliberately above
+;;     the llm client's 420 s stream idle timeout (see
+;;     default-gap-threshold-ms): the idle timeout is the primary stall
+;;     detector in every phase and the watchdog is its backstop. Per-backend
+;;     overrides come from :agent/per-backend-gap-thresholds.
+;;   - A kill publishes :agent/stream-stalled with the measured gap, and the
+;;     phase's terminal event carries :phase/termination-reason
+;;     :agent-stalled (phase-terminal/derive-termination-reason).
+;;   - self-healing stream-recovery/evaluate-stall-recovery decides
+;;     :resume / :failover / :abort, and execute-resume! relaunches with
+;;     the backend's resume flag. Both are tested, but no production code
+;;     calls them.
+;;   - The implementer writes the backend session id to its .miniforge/
+;;     session checkpoint (implementer.session/write-session-checkpoint!)
+;;     and passes it as :resume on the next turn.
+;;   - No run path puts the :self-healing config block on the phase context
+;;     today, so the watchdog runs on default-gap-threshold-ms.
 
-{:spec/title "Agent stream watchdog + session-resume for hang recovery"
+{:spec/title "Resume a watchdog-killed agent session, and fail over after a second hang"
 
  :spec/description
- "Detect agent-stream hangs via event-emission gap, kill the agent, and
-  resume on the same backend (via session-resume) or fail over to another
-  backend. Integrate with the existing self-healing/backend-auto-switch
-  machinery.
+ "Make a stall kill recoverable without paying for the killed turn twice:
+  resume the killed session on the first hang, and fail over to another
+  backend on the second.
 
-  GROUP 1: Per-phase event-gap watchdog
-  A background timer runs during each agent-driven phase. Every time the
-  agent emits any event (tool-calling, chunk, status, etc.), the timer
-  resets. If the timer exceeds :agent/stream-gap-threshold-ms (default
-  90000 = 90s, configurable per backend), send a kill signal to the agent
-  subprocess and emit :agent/stream-stalled event with the gap duration.
+  GROUP 1: Session id captured before the first tool call
+  The session checkpoint is written only after llm/chat-stream returns.
+  A watchdog kill unwinds the call with an InterruptedException, so the
+  killed turn's session id is never recorded, and
+  stream-watchdog/capture-session-id! and :agent/session-captured have
+  no production caller. Capture the session id from the stream's first
+  event that carries one, persist it to the session checkpoint at once,
+  and publish :agent/session-captured with the phase and backend.
 
-  GROUP 2: Session ID persistence
-  When a Claude Code or Codex agent starts, capture its session ID from
-  the initial handshake (both backends expose this). Persist as part of
-  the phase state in /events and in the workflow run table. This is the
-  payload for resume.
+  GROUP 2: Resume-on-kill and failover in the stall path
+  After a watchdog kill, the implement phase consults
+  evaluate-stall-recovery with the phase's hang count and backend
+  health. First hang on a healthy backend: the retried turn resumes the
+  killed session. Second hang on the same phase: mark the backend
+  unhealthy and retry on the next backend in
+  :allowed-failover-backends. No candidate: fail the phase with the
+  :abort reason.
 
-  GROUP 3: Resume-on-kill
-  After a watchdog-kill, consult self-healing policy. If this is the first
-  hang for this phase and the backend is still healthy, restart the agent
-  with backend's `--resume <session-id>` equivalent. The resumed session
-  preserves context and tool-call history; the agent picks up where it
-  stopped. If resume also hangs (second watchdog fire), escalate to
-  backend-auto-switch: mark the current backend unhealthy and retry on
-  the next backend in :allowed-failover-backends.
+  Reading the :self-healing config block for this also picks up
+  default-user-config.edn's :agent/stream-gap-threshold-ms 90000, below
+  the llm client's stream idle timeout. Raise or drop that default in the
+  same change, or the watchdog starts killing legitimate silent turns."
 
-  GROUP 4: Emit richer terminal events
-  Current terminal event on hang shows :rate-limited? false, :iterations 1,
-  :phase/tokens 0 — misleading because all three are true but don't surface
-  the real cause. Add :phase/termination-reason (one of :agent-stalled,
-  :curator-rejected, :tool-error, :normal). On watchdog kills,
-  termination-reason is :agent-stalled with the gap duration embedded."
-
- :spec/intent {:type :refactor
-               :scope ["components/agent/src"
-                       "components/workflow-runner/src"
-                       "components/self-healing/src"
-                       "components/event-stream/src"
-                       "resources/config/default-user-config.edn"]}
+ :spec/intent {:type :feature
+               :scope ["components/agent/src/ai/miniforge/agent/implementer/"
+                       "components/agent/src/ai/miniforge/agent/stream_watchdog.clj"
+                       "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj"
+                       "components/self-healing/src/ai/miniforge/self_healing/stream_recovery.clj"
+                       "components/llm/src"
+                       "components/event-stream/src"]}
 
  :spec/constraints
- ["Watchdog must not block event emission — run on a separate scheduler"
-  "Default gap threshold 90s; per-backend override in config"
-  "Session IDs must be persisted synchronously before the first tool call, otherwise resume is impossible"
-  "Failover must respect :allowed-failover-backends config — no silent backend switches"
-  "All watchdog actions MUST emit events; no silent retries"
-  "Tests must include a simulated-hang backend that ignores messages for >90s"]
+ ["Session ids MUST be persisted before the first tool call, otherwise resume is impossible"
+  "Failover MUST respect :allowed-failover-backends config — no silent backend switches"
+  "Every resume, failover, and abort decision MUST publish an event; no silent retries"
+  "Keep the watchdog default at or above the llm client's stream idle timeout"
+  "Tests MUST include a simulated-hang backend that stops emitting events"]
 
  :spec/acceptance-criteria
- ["A synthetic backend that stops responding triggers a watchdog kill within 90s of the last event"
-  "Kill emits :agent/stream-stalled with accurate gap duration"
-  "Session ID is persisted per phase and visible in the event log"
-  "Resume path restarts the agent with the correct session ID"
-  "Second hang on the same phase triggers backend failover per self-healing config"
-  "Terminal :workflow/phase-completed on hang carries :phase/termination-reason :agent-stalled"
-  "Existing passing workflows do not regress (watchdog is observe-only when no hang)"]
+ [":agent/session-captured is published for an implement turn before its first tool call, carrying the backend session id"
+  "A watchdog-killed implement turn's session id is in the session checkpoint after the kill"
+  "After a first watchdog kill on a healthy backend, the retried turn launches with :resume set to the killed turn's session id"
+  "A second watchdog kill in the same phase retries on the next backend in :allowed-failover-backends and publishes the failover"
+  "With no failover candidate left, the phase fails with the :abort reason instead of retrying"]
 
  :spec/priority
  {:tier :blocker
   :axes #{:dogfood-enabler :token-conservation}
   :theme :dogfood-resilience
-  :rationale "Without this, a provider stall costs us the full phase budget (observed 11-minute silent hangs on 2026-04-17). Kills hung agents fast + retries via session-resume = minutes saved per interrupt."
+  :rationale "Stalls are detected and killed today, but the retried turn restarts without the killed session and a persistently stalling backend is retried in place; resume and failover recover that spend."
   :blocks []
   :blocked-by ["event-log-tool-visibility.spec.edn"]}
 
