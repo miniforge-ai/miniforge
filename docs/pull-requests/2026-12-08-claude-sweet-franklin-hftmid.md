@@ -198,7 +198,7 @@ The card offered three options. This PR combines the mechanical parts of
    - Dropping the prefix-list needle failed the prefix-list option-key
      case; dropping the metadata walk failed the metadata case;
      dropping the `case` rule failed both `case` checks.
-4. Both namespaces pass: 39 tests, 168 assertions. clj-kondo reports no
+4. Both namespaces pass: 39 tests, 171 assertions. clj-kondo reports no
    findings. stratum-lint reports only the pre-existing SL003.
 
 ## Deployment Plan

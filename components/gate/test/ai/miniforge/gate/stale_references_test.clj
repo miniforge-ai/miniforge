@@ -148,11 +148,13 @@
     (is (= #{} (stale/read-only-keywords "(read-ledger)"))))
   (testing "given a keyword called after reader whitespace, or in any reader branch → still only called"
     (is (= #{":data"} (stale/read-only-keywords "( :data r)\n(,\n :data q)")))
-    (is (= #{":data"} (stale/read-only-keywords "#?(:bb (:data r) :clj (:data q))"))))
-  (testing "given a keyword quoted, syntax-quoted, a case constant, in metadata or another reader branch → not"
+    (is (= #{":data"} (stale/read-only-keywords "#?(:bb (:data r) :clj (:data q))")))
+    (is (= #{":data"} (stale/read-only-keywords "[#?@(:clj [(:data r)])]"))))
+  (testing "given a keyword quoted, syntax-quoted, a case constant, in metadata, another reader branch or a splice → not"
     (doseq [content ["(defn read-ledger [] '(:skipped))" "(defn f [] `(:skipped))"
                      "(defn f [s] (case s (:skipped :ignored) :ok :err))"
-                     "^{:skipped true} (defn f [r] (:skipped r))" "#?(:bb (:skipped r) :clj {:skipped 1})"]]
+                     "^{:skipped true} (defn f [r] (:skipped r))" "#?(:bb (:skipped r) :clj {:skipped 1})"
+                     "(:skipped r) (hash-map #?@(:clj [:skipped 0]))" "(:skipped r) {#?@(:clj [:skipped 0])}"]]
       (is (not (contains? (stale/read-only-keywords content) ":skipped")) content)))
   (testing "given a call in a case expression, result or default → still only called"
     (is (= #{":a" ":b" ":c"} (stale/read-only-keywords "(case (:a r) 1 (:b r) (:c r))"))))
