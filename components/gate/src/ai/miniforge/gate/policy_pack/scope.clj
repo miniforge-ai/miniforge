@@ -30,8 +30,8 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.gate.edited-forms :as edited-forms]
    [ai.miniforge.gate.git-change :as git-change]
-   [ai.miniforge.gate.messages :as msg]
    [ai.miniforge.gate.policy-pack.artifact :as artifact]
+   [ai.miniforge.gate.policy-pack.demotion :as demotion]
    [ai.miniforge.gate.policy-pack.placement :as placement]
    [babashka.fs :as fs]
    [clojure.string :as str]))
@@ -67,13 +67,6 @@
   (if-let [line-texts (get-in scope [(:file finding) :line-texts])]
     (assoc finding :line (placement/placed-line line-texts finding))
     finding))
-
-(defn- ^{:stratum 0} outside-change-message
-  "The warning message for VIOLATION's FINDINGS outside the change."
-  [violation findings]
-  (msg/t :policy-pack/outside-change
-         {:message (:message violation)
-          :sites   (str/join ", " (map #(str (:file %) ":" (:line %)) findings))}))
 
 (defn- ^{:stratum 0} file-scope
   "{:edited lines :line-count n :line-texts texts} for changed FILE ({:path
@@ -116,21 +109,13 @@
 
 (defn- ^{:stratum 1} scope-entry
   "Judge violation ENTRY split by SCOPE, each finding first placed on the
-   line it quotes (`placed`): findings outside the change move to a :warn
-   copy of the entry whose message says so; the rest stay in ENTRY. The
-   blocking part comes last because `checks/classify-rules` keeps a rule's
-   last entry as its evidence summary."
+   line it quotes (`placed`): findings outside the change are demoted to a
+   :warn copy whose message says so (`demotion/demote`)."
   [scope {:keys [violation] :as entry}]
-  (let [findings                    (mapv (partial placed scope) (:violations violation))
-        {outside true inside false} (group-by (partial outside-change? scope) findings)]
-    (if (empty? outside)
-      [(assoc-in entry [:violation :violations] findings)]
-      (cond-> [(-> entry
-                   (assoc-in [:rule :rule/enforcement :action] :warn)
-                   (assoc :violation (assoc violation
-                                            :violations (vec outside)
-                                            :message (outside-change-message violation outside))))]
-        (seq inside) (conj (assoc-in entry [:violation :violations] (vec inside)))))))
+  (demotion/demote (assoc-in entry [:violation :violations]
+                             (mapv (partial placed scope) (:violations violation)))
+                   (partial outside-change? scope)
+                   :policy-pack/outside-change))
 
 ;------------------------------------------------------------------------------ Layer 2
 
