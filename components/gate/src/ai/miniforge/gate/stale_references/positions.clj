@@ -94,19 +94,37 @@
 
 (defn ^{:stratum 0} clause-split
   "ARGS as test/value clause pairs: [tests values], an unpaired last
-   argument being a default value."
-  [args]
-  (let [pairs (partition 2 args)]
-    [(map first pairs) (concat (map second pairs) (when (odd? (count args)) [(last args)]))]))
+   argument being a default value. With TERNARY? (`condp`), a
+   `test :>> f` clause is read whole."
+  [ternary? args]
+  (loop [args args tests [] values []]
+    (cond
+      (and ternary? (= :>> (second args))) (recur (drop 3 args) (into tests (take 3 args)) values)
+      (next args)                          (recur (drop 2 args) (conj tests (first args)) (conj values (second args)))
+      :else                                [tests (into values args)])))
 
-(defn ^{:stratum 0} param-vectors
-  "The parameter vectors of a fn form whose TAIL follows its head, name
-   or dispatch value: its one vector, or one per arity `([params] ...)`."
+(defn ^{:stratum 0} reader-branches
+  "The branch forms of reader conditional RC, without their feature
+   keywords."
+  [rc]
+  (take-nth 2 (rest (:form rc))))
+
+(defn ^{:stratum 0} fn-arities
+  "The arities `([params] body...)` of a fn form whose TAIL follows its
+   head, name or dispatch value: its one arity, or each listed. A name,
+   docstring or attr map before them is metadata, in none."
   [tail]
   (let [tail (drop-while (complement (some-fn vector? seq?)) tail)]
-    (if (vector? (first tail))
-      [(first tail)]
-      (keep #(when (and (seq? %) (vector? (first %))) (first %)) tail))))
+    (if (vector? (first tail)) [tail] (filter seq? tail))))
+
+(defn ^{:stratum 0} arity-forms
+  "The forms of fn arity [PARAMS & BODY]: a condition map that leads a
+   longer body (`{:pre [...] :post [...]}`) gives its conditions, not
+   its keys."
+  [[params & body]]
+  (if (and (map? (first body)) (next body))
+    (concat [params] (vals (first body)) (rest body))
+    (cons params body)))
 
 (defn ^{:stratum 0} marked
   "FORMS, each paired with WRITTEN?."
@@ -126,9 +144,10 @@
    in `{x :k}`, and `:k` or `k` in a `:keys` vector."
   [form]
   (cond
-    (vector? form) (mapcat param-keywords form)
-    (map? form)    (filter keyword? (concat (mapcat entry-keys form) (mapcat param-keywords (keys form))))
-    :else          nil))
+    (vector? form)             (mapcat param-keywords form)
+    (map? form)                (filter keyword? (concat (mapcat entry-keys form) (mapcat param-keywords (keys form))))
+    (reader-conditional? form) (mapcat param-keywords (reader-branches form))
+    :else                      nil))
 
 (defn ^{:stratum 1} branch-split
   "[read value] arguments of a form headed by HEAD whose value is one of
@@ -136,7 +155,7 @@
   [head args]
   (when-let [reads (get branch-reads head)]
     (let [[lead more] (split-at reads args)
-          [tests values] (if (clause-heads head) (clause-split more) [nil more])]
+          [tests values] (if (clause-heads head) (clause-split (= 'condp head) more) [nil more])]
       [(concat lead tests) values])))
 
 (defn ^{:stratum 1} call-children
@@ -148,9 +167,11 @@
 
 (defn ^{:stratum 1} fn-children
   "The marked sub-forms of a fn form headed by HEAD: a `defmethod`
-   dispatch value written, every element read."
+   dispatch value written, and each arity's forms (`arity-forms`) read."
   [head form]
-  (concat (when (= 'defmethod head) [[true (nth form 2 nil)]]) (marked false form)))
+  (let [dispatch (when (= 'defmethod head) [[true (nth form 2 nil)]])
+        arities  (fn-arities (drop (fn-heads head) form))]
+    (concat dispatch (marked false (mapcat arity-forms arities)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -159,18 +180,20 @@
    not a fn form."
   [form]
   (when-let [lead (and (seq? form) (get fn-heads (core-name (first form))))]
-    (mapcat param-keywords (param-vectors (drop lead form)))))
+    (mapcat param-keywords (map first (fn-arities (drop lead form))))))
 
 (defn ^{:stratum 2} children
   "FORM's sub-forms, each paired with whether it is written, DATA? true
    when FORM is: a map literal's keys and values are written unless it
-   destructures, quoted data and a branch's values keep DATA? (its tests
-   are read), and a `def` value or key writer argument is written."
+   destructures, quoted data, a tagged literal's payload and a branch's
+   values keep DATA? (its tests are read), and a `def` value or key
+   writer argument is written."
   [data? form]
   (let [head     (when (seq? form) (core-name (first form)))
         branches (when head (branch-split head (rest form)))]
     (cond
-      (reader-conditional? form)      (marked data? (take-nth 2 (rest (:form form))))
+      (reader-conditional? form)      (marked data? (reader-branches form))
+      (tagged-literal? form)          [[data? (:form form)]]
       (map? form)                     (when (or data? (not-any? binding-entry? form)) (marked true (apply concat form)))
       (or (vector? form) (set? form)) (marked data? form)
       (not (seq? form))               nil

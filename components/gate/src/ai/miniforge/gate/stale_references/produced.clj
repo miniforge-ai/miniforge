@@ -30,11 +30,13 @@
 
 (def ^{:stratum 0} read-opts
   "edamame options that read any Clojure source: every syntax, reader
-   conditionals kept, aliases and tagged literals left unresolved."
+   conditionals kept, aliases and tagged literals left unresolved but
+   distinct (an auto-resolved keyword's namespace is `::` and its alias,
+   which no written keyword's can be)."
   {:all          true
    :read-cond    :preserve
-   :auto-resolve (constantly 'auto-resolved)
-   :readers      (constantly identity)})
+   :auto-resolve #(symbol (str "::" %))
+   :readers      (fn [tag] #(tagged-literal tag %))})
 
 (defn ^{:stratum 0} form-keywords
   "The keywords FORM produces, DATA? true when FORM is written as data:

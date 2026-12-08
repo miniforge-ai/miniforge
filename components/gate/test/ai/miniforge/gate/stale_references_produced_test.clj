@@ -46,6 +46,12 @@
   "`sub-workflow-path` once it reads the result through an accessor."
   "(ns workflow.sub)\n(def exts #{\"clj\" \"cljs\"})\n(defn branch-of [result] (dag/branch result))")
 
+(def ^{:stratum 0} literals-distinct-by-alias-or-tag
+  "Producer heads holding a set whose elements differ only by alias or by
+   tag, which an unresolving read could collapse into duplicates."
+  ["(ns a (:require [x.y :as a] [x.z :as b]))\n(def s #{::a/k ::b/k})"
+   "(ns a)\n(def s #{#inst \"2026-01-01\" \"2026-01-01\"})"])
+
 (def ^{:stratum 0} importer-src
   "A file importing the producer's family that builds its own `:data` map."
   "(ns cli.run (:require [workflow.sub :as sub]))\n(defn failure [e] {:data (ex-data e)})")
@@ -69,19 +75,24 @@
     (is (= #{":status" ":pending" ":done"} (produced-in "(defn f [ok?] {:status (if ok? :pending :done)})")))
     (is (= #{":skipped" ":entries"} (produced-in "(defn f [m ok?] (assoc m (if ok? :skipped :entries) 0))")))
     (is (= #{":size" ":big" ":none"} (produced-in "(defn f [n] {:size (cond (pos? n) :big :else :none)})")))
+    (is (= #{":status" ":ready" ":fallback"} (produced-in "(defn f [x] {:status (condp = x :first :>> identity :second :ready :fallback)})")))
     (is (= #{":v" ":alpha" ":omega"} (produced-in "(defn f [k] {:v (case k :key :alpha :omega)})"))))
   (testing "given a written map whose entries look like destructuring → its keywords are produced"
     (is (= #{":keys" ":skipped" ":status" ":ready" "options"}
            (produced-in "(def options {:keys [:skipped] :status :ready})")))
     (is (= #{":durable" ":fsync" "observers"} (produced-in "(def observers {[:durable :fsync] identity})")))
-    (is (= #{":roles" ":verifier"} (produced-in "(defn f [reader] {:roles {reader :verifier}})")))))
+    (is (= #{":roles" ":verifier"} (produced-in "(defn f [reader] {:roles {reader :verifier}})"))))
+  (testing "given a tagged literal's payload or a map that is a fn's whole body → its keywords are produced"
+    (is (= #{":mode" ":fast" "config"} (produced-in "(def config #my/config {:mode :fast})")))
+    (is (= #{":pre"} (produced-in "(defn f [x] {:pre [(some? x)]})")))))
 
 (deftest ^{:stratum 1} api-keywords-are-produced
   (testing "given keys a fn destructures and a defmethod dispatch value → each is produced"
     (is (= #{":name" ":id"} (produced-in "(defn f [{n :name :keys [:id] :as m}] n)")))
     (is (= #{":status" "check"} (produced-in "(defn check [{:keys [status]}] (get defaults :status status))")))
     (is (= #{":run/id" ":run/kind"} (produced-in "(defn f [{:keys [run/id] :run/keys [kind]}] (get m :run/id (:run/kind m)))")))
-    (is (= #{":skipped"} (produced-in "(defmethod handle :skipped [x] x)"))))
+    (is (= #{":skipped"} (produced-in "(defmethod handle :skipped [x] x)")))
+    (is (= #{":skipped" ":ignored"} (produced-in "(defn f [#?(:clj {x :skipped} :cljs {x :ignored})] x)"))))
   (testing "given a :keys vector holding a string and a number → only its symbol's key is produced"
     (is (= #{":id"} (produced-in "(defn f [{:keys [\"s\" 1 id]}] (get m :id id))")))))
 
@@ -95,7 +106,10 @@
   (testing "given a branch, a case or quoted data that is only read → no keyword is produced"
     (is (= #{} (produced-in "(defn f [m ok?] (get m (if ok? :alpha :beta)))")))
     (is (= #{":v"} (produced-in "(defn f [k] {:v (case k :alpha 1 2)})")))
-    (is (= #{} (produced-in "(defn f [k] (contains? '#{:alpha :beta} k))")))))
+    (is (= #{} (produced-in "(defn f [k] (contains? '#{:alpha :beta} k))"))))
+  (testing "given a fn's attr map and condition map → their keys are not produced"
+    (is (= #{"check"} (produced-in "(defn check {:private true} [x] x)")))
+    (is (= #{"check"} (produced-in "(defn check [x] {:pre [(some? x)]} x)")))))
 
 (deftest ^{:stratum 1} unreadable-content-keeps-every-token
   (testing "given content edamame cannot read → every token counts"
@@ -104,6 +118,9 @@
 (deftest ^{:stratum 1} removed-read-is-not-removed
   (testing "given a producer that stops reading a key → no token is removed"
     (is (= [] (stale/removed-tokens [sub-workflow-src] [sub-workflow-after]))))
+  (testing "given a set distinct only by alias or tag beside a removed read → no token is removed"
+    (doseq [head literals-distinct-by-alias-or-tag]
+      (is (= [] (stale/removed-tokens [(str head "\n(defn g [r] (:data r))")] [(str head "\n(defn g [r] r)")])))))
   (testing "given a producer that renames a key it writes → the old key is removed"
     (is (= [":skipped"] (stale/removed-tokens ["(defn f [] {:skipped 0})"]
                                               ["(defn f [] {:torn-lines 0})"])))))
