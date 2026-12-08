@@ -235,6 +235,11 @@
   :load/no-deps
   "The worktree has no deps.edn, so the written Clojure namespaces were not loaded."
 
+  ;; Load gate — a required namespace's file declares another namespace; the
+  ;; load JVM appends the {required declared} pairs
+  :load/misnamed
+  "Required namespaces whose files declare another namespace, so a later require of that one skips its own file: "
+
   ;; Load gate — a written file sits outside the classpath, so it was not loaded
   :load/not-on-classpath
   "{path} is not on the {aliases} classpath, so it was not loaded."

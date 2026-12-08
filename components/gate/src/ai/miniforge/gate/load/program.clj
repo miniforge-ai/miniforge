@@ -110,9 +110,10 @@
 
 (def ^{:stratum 1} load-program
   "Evaluated with `targets` bound to written file paths, `bound-ms` to the
-   gate's time bound, `halt-grace-ms` and `self-stop-exit` to
-   `self-stop-exit-code`: loads each one under a classpath directory whose
-   first form is an ns form, with load-file, so each written source is
+   gate's time bound, `halt-grace-ms`, `self-stop-exit` to
+   `self-stop-exit-code` and `misnamed-message` to :load/misnamed: loads
+   each one under a classpath directory whose first form is an ns form,
+   with load-file, so each written source is
    compiled: `require` skips a name an earlier ns form registered, and
    loads a newer compiled class in place of the source. First come the
    files whose namespace name the classpath resolves to them, each after
@@ -201,9 +202,7 @@
                                    (dependency-order (filter named-here paths)))
                              (run! load-file (remove named-here paths))
                              (when-let [pairs (not-empty (misnamed before))]
-                               (throw (ex-info (str "Required namespaces whose files declare another namespace,"
-                                                    " so a later require of that one skips its own file: " pairs)
-                                               {}))))
+                               (throw (ex-info (str misnamed-message pairs) {}))))
                            true)
            loaded? (try (deref loading bound-ms false)
                         (catch java.util.concurrent.ExecutionException e
@@ -254,7 +253,8 @@
                         (kill-after-seconds bound-ms) "\"\n"
                         "exec $run java -cp \"$cp\" clojure.main -e \"$1\"")
         bindings   ['targets (list 'quote targets) 'bound-ms bound-ms
-                    'halt-grace-ms halt-grace-ms 'self-stop-exit self-stop-exit-code]
+                    'halt-grace-ms halt-grace-ms 'self-stop-exit self-stop-exit-code
+                    'misnamed-message (messages/t :load/misnamed)]
         program    (readable-str (list 'let bindings load-program))]
     ["sh" "-c" script "sh" program]))
 
