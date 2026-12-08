@@ -32,9 +32,9 @@
    - `validate-review-artifact` / `repair-review-artifact` — malli
      schema check + minimal self-repair for the loop validator.
    - `enter-review` / `leave-review` — phase-lifecycle telemetry.
-   - `no-verdict-error-result` and its exits `timeout-only-error-result`
-     and `context-overflow-error-result` — error results for an LLM that
-     produced no review verdict.
+   - `no-verdict-error-result` and its exits `timeout-only-error-result`,
+     `context-overflow-error-result` and `parse-failure-error-result` —
+     error results for an LLM that produced no review verdict.
    - Public-API accessors (`approved?`, `rejected?`, `get-issues`, …)
      used by phase-software-factory and downstream consumers through
      `agent.interface.specialized`.
@@ -333,3 +333,24 @@
                            {:code :reviewer/context-overflow
                             :message overflow-message
                             :tokens 0}))
+
+(defn ^{:stratum 2} parse-failure-error-result
+  "Reviewer exit when the LLM's output could not be parsed into a review,
+   or the LLM returned no output at all, and the enumeration retry (which
+   runs only when no gate blocks) yielded no usable review either. A
+   usable review parses and either enumerates its blocking findings or
+   does not reject.
+   No review verdict exists, so this reports a reviewer failure (code
+   `:reviewer/parse-failed`) instead of a synthesized rejection with no
+   finding the implementer could act on. It still reports the
+   deterministic gate outcome."
+  [logger normalized gate-result counts duration tokens cost-usd parse-failure-message]
+  (log/warn logger :reviewer :reviewer/parse-failed
+            {:data {:gate-decision (:decision gate-result)
+                    :tokens tokens
+                    :duration-ms duration}})
+  (no-verdict-error-result logger normalized gate-result counts duration
+                           {:code :reviewer/parse-failed
+                            :message parse-failure-message
+                            :tokens tokens
+                            :cost-usd cost-usd}))

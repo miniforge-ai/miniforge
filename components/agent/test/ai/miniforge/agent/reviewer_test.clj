@@ -366,6 +366,26 @@
                :message (str "no progress for " elapsed-ms "ms")
                :elapsed-ms elapsed-ms}}))
 
+(defn- ^{:stratum 1} invoke-reviewer-with-outputs
+  "Invoke a gate-less reviewer on `sample-artifact` whose LLM returns
+   `outputs` in order, one per call. Returns the agent result and the
+   number of LLM calls made."
+  [outputs]
+  (let [remaining (atom outputs)
+        calls (atom 0)]
+    (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                  llm/chat (fn [_client _prompt _opts]
+                             (let [content (first @remaining)]
+                               (swap! calls inc)
+                               (swap! remaining rest)
+                               (mock-llm-response content)))
+                  llm/success? :success?
+                  llm/get-content :content]
+      {:result (core/invoke (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                       :gates []})
+                            {} sample-artifact)
+       :llm-calls @calls})))
+
 ;------------------------------------------------------------------------------ Core functionality tests
 (deftest ^{:stratum 1} test-create-reviewer
   (testing "Create reviewer with default configuration"
@@ -512,24 +532,33 @@
                        {} sample-artifact)
           (is (= [expected] @budget-models)))))))
 
-(deftest ^{:stratum 1} test-reviewer-rejects-unparseable-llm-output
-  (testing "successful LLM calls that cannot be parsed fail closed"
-    (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
-                  llm/chat (fn [_client _prompt _opts]
-                             (mock-llm-response
-                              "not valid edn"
-                              :tokens unparseable-output-token-count))
-                  llm/success? :success?
-                  llm/get-content :content]
-      (let [reviewer (reviewer/create-reviewer {:llm-backend ::mock-backend
-                                                :gates []})
-            result (core/invoke reviewer {} sample-artifact)
-            review (:artifact result)]
-        (is (= :rejected (:review/decision review)))
-        (is (= ["Reviewer LLM output could not be parsed into a review artifact"]
-               (:review/blocking-issues review)))
-        (is (= unparseable-output-token-count
-               (get-in result [:metrics :tokens])))))))
+(deftest ^{:stratum 1} test-reviewer-unparseable-llm-output-is-agent-error
+  (testing "given LLM output that does not parse, even on the enumeration retry → an error result with no review"
+    (let [calls (atom 0)
+          events (atom [])]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                    llm/chat (fn [_client _prompt _opts]
+                               (swap! calls inc)
+                               (mock-llm-response
+                                "not valid edn"
+                                :tokens unparseable-output-token-count))
+                    llm/success? :success?
+                    llm/get-content :content
+                    log/info (fn [_logger _category event payload]
+                               (swap! events conj {:event event :payload payload}))]
+        (let [reviewer (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                  :gates []})
+              result (core/invoke reviewer {} sample-artifact)
+              completed (some #(when (= :reviewer/phase-completed (:event %)) %) @events)]
+          (is (= 2 @calls) "the first call and one enumeration retry")
+          (is (= :error (:status result)))
+          (is (nil? (:output result)))
+          (is (= :reviewer/parse-failed (get-in result [:error :data :code])))
+          (is (= "Reviewer LLM output could not be parsed into a review artifact"
+                 (get-in result [:error :message])))
+          (is (= :reviewer/parse-failed (get-in completed [:payload :data :error-code])))
+          (is (= unparseable-output-token-count
+                 (get-in result [:metrics :tokens]))))))))
 
 ;; ============================================================================
 ;; LLM vs gate disagreement — observability for the 2026-05-18 dogfood
@@ -897,6 +926,25 @@
         (is (some #{valid-review-blocking-description} (:review/blocking-issues review)))
         (is (= parseable-backend-failure-token-count
                (get-in result [:metrics :tokens])))))))
+
+(deftest ^{:stratum 2} test-reviewer-parseable-enumeration-retry-is-the-review
+  (testing "given unparseable output, then a parseable enumeration retry → the retried review"
+    (let [{:keys [result]} (invoke-reviewer-with-outputs
+                            ["not valid edn" valid-review-content])]
+      (is (= :success (:status result)))
+      (is (= :changes-requested (get-in result [:output :review/decision])))
+      (is (some #{valid-review-blocking-description}
+                (get-in result [:output :review/blocking-issues]))))))
+
+(deftest ^{:stratum 2} test-reviewer-unenumerated-enumeration-retry-is-agent-error
+  (testing "given unparseable output, then a retry that rejects without enumerating findings → an error result with no review"
+    (let [unenumerated-rejection (pr-str {:review/decision :rejected :review/issues []})
+          {:keys [result llm-calls]} (invoke-reviewer-with-outputs
+                                      ["not valid edn" unenumerated-rejection])]
+      (is (= 2 llm-calls) "the first call and one enumeration retry")
+      (is (= :error (:status result)))
+      (is (nil? (:output result)))
+      (is (= :reviewer/parse-failed (get-in result [:error :data :code]))))))
 
 ;; parse-review-response tests (incl. malformed-issue, nil-line, all-nil-
 ;; optional) moved to reviewer/llm_response_test.clj (PR-F).
