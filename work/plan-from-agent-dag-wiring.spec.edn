@@ -1,113 +1,78 @@
 ;; =============================================================================
-;; Spec: Wire `plan-from-agent` output into the DAG orchestrator
+;; Spec: Reject cyclic LLM plans before the DAG orchestrator activates
 ;; =============================================================================
 ;;
-;; **This is the biggest single fix of today's dogfood findings.**
+;; Already on main — do not re-implement:
+;;   - The planner agent (ai.miniforge.agent.planner) assigns :plan/id and
+;;     returns a structured :plan/tasks graph through .miniforge/plan.edn.
+;;   - plan-from-agent (ai.miniforge.phase-software-factory.plan) runs
+;;     validate-dag-readiness: a zero-task plan fails with
+;;     :anomalies.dag/no-tasks, an unknown dependency id with
+;;     :anomalies.dag/unknown-deps. planner/validate-plan rejects a task
+;;     that depends on itself.
+;;   - execution-dag/try-dag-execution activates the DAG for a plan-phase
+;;     output with :plan/id and tasks, and publishes
+;;     :workflow/dag-considered, :workflow/dag-activated and
+;;     :workflow/dag-skipped (all three in event-type-registry.edn).
+;;   - Dogfood runs open one PR per DAG task, each chained on its parent
+;;     task's mf/ branch.
 ;;
-;; Investigation of why the polylith-compliance-remediation run collapsed
-;; into one monolithic implement phase (13 min stall, zero files written)
-;; revealed that the DAG decomposition scaffolding is fully built but the
-;; trigger never fires for LLM-generated plans.
-;;
-;; Code paths:
-;;   components/dag-executor/        — full DAG executor, wired
-;;   components/workflow/src/ai/miniforge/workflow/dag_orchestrator.clj
-;;     — sub-workflow spawner, wired
-;;   components/workflow/src/ai/miniforge/workflow/execution.clj
-;;     line 344 — (dag-applicable? phase-name phase-result ctx)
-;;                checks for (get-in phase-result [:result :output :plan/id])
-;;     line 414 — (try-dag-execution ...) invokes the orchestrator
-;;
-;; Plan paths in components/phase-software-factory/src/ai/miniforge/phase/plan.clj:
-;;   plan-from-spec-tasks  line 46+  returns plan wrapped with :plan/id ✓
-;;   plan-from-agent       line 86+  does NOT wrap output with :plan/id ✗
-;;
-;; When a spec doesn't pre-declare tasks (the common case — e.g., today's
-;; remediation spec), plan-from-agent fires, extract-plan-from-phase-result
-;; returns nil, dag-applicable? returns nil, and execution falls back to
-;; one-phase-does-everything. The agent then has to tackle the full spec
-;; in a single implement iteration, which today caused the 13-minute hang.
-;;
-;; Also referenced: specs/normative/N2-workflows.md §13 documents
-;; DAG-based multi-task execution as the intended model.
+;; What remains: a dependency cycle of two or more tasks passes every
+;; plan-time check. try-dag-execution activates the DAG, the acyclic tasks
+;; run and spend tokens, the cycle's tasks never become ready, and
+;; finalize-dag ends the run :dag-execution-failed with only an unreached
+;; count. workflow.dag-plan/traverse-levels already recognizes this shape
+;; (:anomalies/dag-unschedulable), but it is reached only through
+;; estimate-parallel-speedup and parallelizable-plan?, which read a cycle
+;; as "not parallelizable"; try-dag-execution calls neither. No test drives
+;; a plan-from-agent result through dag-skip-reason and try-dag-execution.
 
-{:spec/title "plan-from-agent must emit :plan/id so the DAG orchestrator activates"
+{:spec/title "Reject cyclic LLM plans at plan time and test DAG activation end to end"
 
  :spec/description
- "Make the LLM-generated plan path produce the same output shape as the
-  spec-task plan path so the DAG orchestrator can pick it up. Without
-  this, miniforge's entire parallel-workflow capability is unreachable
-  for any spec that doesn't pre-declare tasks.
+ "A cyclic plan must fail the plan phase with an error that names the
+  cycle, before the DAG orchestrator runs any task. Today it activates the
+  DAG and fails late, after spending tokens on the tasks outside the cycle.
 
-  GROUP 1: Fix plan-from-agent output shape
-  File: components/phase-software-factory/src/ai/miniforge/phase/plan.clj
-  In plan-from-agent (line 86) and enter-plan (the interceptor that calls
-  it), ensure the returned phase result has:
-    {:result {:output {:plan/id <uuid>
-                       :plan/tasks [...]
-                       :plan/edges [...]   ;; DAG edges, may be empty for
-                                            ;; linear plans
-                       ...}}}
-  Match the schema used by plan-from-spec-tasks. :plan/id is a fresh UUID
-  per plan. :plan/tasks is the decomposed task list. :plan/edges encodes
-  dependencies between tasks for the DAG orchestrator.
+  GROUP 1: Reject multi-task cycles at plan time
+  plan-from-agent's validation (validate-dag-readiness) fails a :success
+  plan whose :task/dependencies form a cycle of any length, with an
+  :anomalies.dag/* error whose :data names the task ids on the cycle.
 
-  GROUP 2: Instruct the planner agent to emit tasks, not just a prose plan
-  The planner's system prompt currently elicits a descriptive plan. Update
-  the prompt so the LLM returns a structured task graph:
-    - Each task has: id, title, scope (files/bricks), acceptance criteria
-    - Dependencies between tasks where they exist (e.g., Group 2 requires
-      Group 1)
-  Use tool_use with a plan-producing tool rather than parsing free-form
-  text.
-
-  GROUP 3: Guardrail — validate DAG shape before acceptance
-  extract-plan-from-phase-result should validate the plan against a
-  malli schema. If the planner produces an invalid DAG (cycles, unknown
-  task refs, empty task list), the phase fails with a clear error rather
-  than silently falling back to monolithic execution.
-
-  GROUP 4: Tests covering the DAG activation path
-  Add an integration test: given a spec without pre-declared tasks,
-  plan-from-agent runs, returns a valid plan, dag-applicable? returns
-  non-nil, the orchestrator spawns N sub-workflows. Currently no test
-  exercises this end-to-end.
-
-  GROUP 5: Metric / event for DAG activation
-  Emit :workflow/dag-activated event when the orchestrator takes over,
-  and :workflow/dag-skipped {:reason ...} when it doesn't. Today we have
-  no visibility into which path fired — the diagnosis required grep-
-  reading the code. Make it observable from the event log."
+  GROUP 2: End-to-end activation test
+  A test runs plan-from-agent with a stubbed planner that returns a
+  multi-task plan for a spec without pre-declared tasks, passes the phase
+  result through dag-skip-reason and try-dag-execution, and asserts that
+  :workflow/dag-activated is published with the plan's :plan/id and task
+  count. A second case gives the stub a cyclic plan and asserts the plan
+  phase fails and no :workflow/dag-activated is published."
 
  :spec/intent
  {:type :bugfix
-  :scope ["components/phase-software-factory/src/ai/miniforge/phase/plan.clj"
-          "components/workflow/src/ai/miniforge/workflow/execution.clj"
-          "components/workflow/src/ai/miniforge/workflow/dag_orchestrator.clj"
-          "components/agent/src"
-          "components/schema/src"]}
+  :scope ["components/phase-software-factory/src/ai/miniforge/phase_software_factory/plan.clj"
+          "components/phase-software-factory/test/ai/miniforge/phase_software_factory/"
+          "components/workflow/src/ai/miniforge/workflow/dag_plan.clj"
+          "components/workflow/src/ai/miniforge/workflow/execution_dag.clj"
+          "components/workflow/test/ai/miniforge/workflow/"]}
 
  :spec/constraints
- ["Preserve the plan-from-spec-tasks fast path — specs that pre-declare tasks must continue to work"
-  "Plan schema must be malli-validated; invalid plans fail-fast, not silently"
-  "Planner prompt changes must still produce human-readable output for review in the plan artifact"
-  "Do not change the DAG orchestrator — the fix is upstream of it"
-  "Event types :workflow/dag-activated and :workflow/dag-skipped must be added to the event schema, not overloaded onto existing events"]
+ ["Preserve the plan-from-spec-tasks fast path — specs that pre-declare tasks keep working"
+  "Do not add a second cycle detector beside workflow.dag-plan/traverse-levels; share one"
+  "Do not change the DAG orchestrator's execution of valid plans — the fix is upstream of it"
+  "Invalid plans fail fast with an anomaly, never a silent fallback to one implement phase"]
 
  :spec/acceptance-criteria
- ["plan-from-agent returns a phase result with :plan/id in {:result :output}"
-  "Running a spec without pre-declared tasks (e.g., polylith-compliance-remediation) triggers the DAG orchestrator"
-  "`miniforge events show <workflow-id>` shows :workflow/dag-activated when decomposition fires"
-  "Invalid plans (cycles / empty task lists / unknown refs) fail with a clear error, not silent fallback"
-  "Re-running today's remediation spec produces N child workflows (one per error class group) running in parallel where dependencies allow"
-  "Existing plan-from-spec-tasks tests still pass"
-  "An integration test asserts dag-applicable? fires on an LLM-generated plan"]
+ ["plan-from-agent fails a plan with a two-task cycle (A depends on B, B on A) with an :anomalies.dag/* error naming both task ids"
+  "A plan with a three-task cycle fails the same way"
+  "A cyclic plan publishes no :workflow/dag-activated and runs no DAG task"
+  "An integration test drives a stubbed planner's multi-task plan through dag-skip-reason and try-dag-execution and asserts :workflow/dag-activated carries the plan's :plan/id and task count"
+  "Existing plan-from-spec-tasks and validate-dag-readiness tests still pass"]
 
  :spec/priority
- {:tier :blocker
-  :axes #{:dogfood-enabler :token-conservation :observation}
+ {:tier :high
+  :axes #{:correctness :token-conservation :observation}
   :theme :dag-orchestration
-  :rationale "Unblocks DAG decomposition. Every non-trivial spec currently runs as a monolithic implement phase; fixing this turns each into parallel child workflows, the single biggest leverage point for dogfood efficiency."
+  :rationale "DAG activation for LLM plans has landed; a cyclic plan is the remaining shape that activates the DAG, spends tokens on its acyclic tasks, and then fails with no named cause."
   :blocks []
   :blocked-by []}
 

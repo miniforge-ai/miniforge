@@ -82,11 +82,13 @@
  {:theme/id :dag-orchestration
   :theme/title "DAG orchestration"
   :theme/description
-  "Miniforge's DAG executor exists and is wired but never fires for
-   LLM-generated plans because `plan-from-agent` output doesn't reach
-   the DAG check with a :plan/id. Unlocking this turns every non-trivial
-   spec from a monolithic implement phase into parallel child workflows
-   — the single biggest leverage point for dogfood efficiency."
+  "The DAG executor fires for LLM-generated plans: planner output
+   carries a :plan/id, and every plan with tasks runs through the DAG
+   executor, so independent tasks run as parallel child workflows
+   instead of one monolithic implement phase — the single biggest
+   leverage point for dogfood efficiency. Remaining:
+   reject cyclic plans at plan time and pin activation with an
+   end-to-end test."
   :theme/informative-spec "specs/informative/I-DAG-ORCHESTRATION.md"
   :theme/normative-refs
   [{:doc "specs/normative/N2-workflows.md" :section "§13"
