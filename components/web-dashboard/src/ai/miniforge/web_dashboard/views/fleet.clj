@@ -15,7 +15,6 @@
   "Fleet view (PR train management) components."
   (:require
    [hiccup2.core :refer [html]]
-   [cheshire.core :as json]
    [clojure.string :as str]
    [ai.miniforge.web-dashboard.components :as c]
    [ai.miniforge.web-dashboard.messages :as messages])
@@ -321,14 +320,7 @@
        (c/button (messages/t :fleet/btn-sync-prs)
                  {:variant :secondary
                   :onclick (fleet-action-onclick :sync-prs)
-                  :title (messages/t :fleet/btn-sync-prs-title)})
-       (c/button (messages/t :fleet/btn-review-all)
-                 {:variant :ghost
-                  ;; build the JS in the view; the catalog carries only the
-                  ;; message. JSON-encode it into a valid JS string literal so
-                  ;; any characters (quotes, backslashes, newlines) are escaped
-                  :onclick (str "alert(" (json/generate-string (messages/t :fleet/review-all-alert)) ")")
-                  :title (messages/t :fleet/btn-review-all-title)})]]
+                  :title (messages/t :fleet/btn-sync-prs-title)})]]
      (sync-status-fragment (:last-sync fleet-state))
      [:div.pane-filter-toolbar
       [:div#filter-chips.filter-chips]
