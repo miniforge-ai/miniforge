@@ -117,6 +117,19 @@
   [& changeds]
   (apply merge-with set/union changeds))
 
+(defn- ^{:stratum 0} path-action
+  "The one action for `path`, which both `diff` (the task base against the
+   working tree) and `dirty` (HEAD against the working tree) report. The
+   base decides create: a path the diff adds was not in the base, whatever
+   a later round did to it. The working tree decides delete: a path the
+   snapshot deletes is gone. Any other path was in the base and is still
+   there."
+  [diff dirty path]
+  (cond
+    (contains? (:create diff) path) :create
+    (contains? (:delete dirty) path) :delete
+    :else :modify))
+
 (defn- ^{:stratum 0} has-changed-paths?
   "True when a diff changed-path map contains at least one path."
   [changed]
@@ -196,6 +209,22 @@
                  artifact-manifest-name)
    :modify (disj (:modified snapshot #{}) artifact-manifest-name)
    :delete (disj (:deleted snapshot #{}) artifact-manifest-name)})
+
+(defn- ^{:stratum 1} merge-task-changes
+  "The task's changed paths, each under one action: `diff` (the task base
+   against the working tree) and `dirty` (the current snapshot's changed
+   paths). A path both report goes where `path-action` puts it, so a file
+   created in an earlier round and edited since is one create, not a
+   create and a modify."
+  [diff dirty]
+  (let [in-both (set/intersection (apply set/union (vals diff))
+                                  (apply set/union (vals dirty)))
+        without-both (fn [changed]
+                       (update-vals changed #(set/difference % in-both)))]
+    (reduce (fn [changed path]
+              (update changed (path-action diff dirty path) conj path))
+            (merge-changed (without-both diff) (without-both dirty))
+            in-both)))
 
 (defn- ^{:stratum 1} diff-against-ref
   "Return changed paths between `base-ref` and the current working tree."
@@ -320,7 +349,7 @@
 (defn- ^{:stratum 3} worktree-changed-paths
   "Merge committed task diff and current dirty snapshot paths."
   [working-dir base-refs snapshot]
-  (merge-changed
+  (merge-task-changes
    (or (first-diff-against-ref working-dir (normalize-base-refs base-refs))
        empty-changed-paths)
    (snapshot->changed-paths snapshot)))
@@ -501,7 +530,7 @@
 (defn- ^{:stratum 4} worktree-changed-paths-via-executor
   "Merge committed task diff and current dirty snapshot paths in a capsule."
   [exec! executor env-id working-dir base-refs snapshot]
-  (merge-changed
+  (merge-task-changes
    (or (first-diff-against-ref-via-executor
         exec! executor env-id working-dir (normalize-base-refs base-refs))
        empty-changed-paths)
