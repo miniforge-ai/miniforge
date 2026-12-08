@@ -64,9 +64,13 @@ No stratum warn mode or budget override is used.
 1. Moved code compared with the original after removing the `refs/` and
    `repo/` qualifiers, `defn-` and stratum numbers: identical apart from
    the `git` docstring.
-2. Every gate test namespace passes; counts below.
-3. The tests exercise the moved copies: with commit 3's tree and a
-   mutation in `stale-references.check`, the stale-references tests fail.
+2. Every gate test namespace: 291 tests, 1058 assertions, 0 failures.
+   Commit 2's tree has 1065: `messages-test` asserts once per
+   `messages/t` call it finds in the gate's sources, and the seven calls
+   in the old copy of the check are gone after commit 3.
+3. The tests exercise the moved code: on commit 3's tree, making
+   `check-stale-references` pass when it finds stale references fails 12
+   assertions across the three stale-references test namespaces.
 4. `clj-kondo --lint` on the changed Clojure files: 0 errors, 0 warnings.
    Stratum lint passes on all three files.
 
