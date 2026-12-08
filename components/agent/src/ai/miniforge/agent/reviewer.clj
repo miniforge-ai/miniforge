@@ -344,7 +344,11 @@
                     ;; "initial" = the first-call decision/issues fed into the
                     ;; enumeration validator. Named to contrast with
                     ;; `recovered-review` below; these are already normalized,
-                    ;; not literally "raw".
+                    ;; not literally "raw". A parse failure seeds :rejected
+                    ;; with no findings only so the enumeration validator
+                    ;; re-asks once; if the retry yields no usable review
+                    ;; either, the parse-failure exit below reports a
+                    ;; reviewer failure.
                     initial-llm-decision (cond
                                            (or backend-timeout? context-overflow?) nil
                                            parse-failed? :rejected
@@ -396,10 +400,8 @@
                                         user-prompt content))
                     ;; When recovery succeeds, the first call's parse failure
                     ;; no longer represents the agent's verdict — clearing
-                    ;; this stops `all-blocking` from appending the parse-
-                    ;; failure message on top of an otherwise-clean recovered
-                    ;; review (could even falsely block a recovered
-                    ;; :approved).
+                    ;; this keeps the recovered review off the parse-failure
+                    ;; exit.
                     parse-failed? (and parse-failed? (nil? recovered-review))
                     llm-decision  (if recovered-review
                                     (issues/normalize-llm-decision (:review/decision recovered-review))
@@ -439,20 +441,8 @@
                                      (gates/merge-gate-overrides llm-decision (:decision gate-result) config)
                                      (:decision gate-result))
 
-                    ;; Merge issues from both sources. `parse-failed?`
-                    ;; gates the parse-failure-message append so a
-                    ;; backend-timeout (taking the early exit below)
-                    ;; does NOT carry the timeout text into the
-                    ;; artifact's blocking-issues — it would otherwise
-                    ;; mislead downstream consumers into treating an
-                    ;; infra timeout as a code-review defect, the exact
-                    ;; pathology the 2026-06-05 dogfood revealed.
-                    all-blocking (cond-> (into (vec (:blocking-issues gate-result))
-                                               (issues/llm-issues->blocking-strings llm-issues))
-                                   (and parse-failed? (not backend-timeout?) (not context-overflow?))
-                                   (conj parse-failure-message)
-                                   timeout-only-review?
-                                   (conj timeout-failure-message))
+                    all-blocking (into (vec (:blocking-issues gate-result))
+                                       (issues/llm-issues->blocking-strings llm-issues))
                     all-warnings (into (vec (:warnings gate-result))
                                        (issues/llm-issues->warning-strings llm-issues))
 
@@ -491,6 +481,11 @@
                    logger normalized llm-review gate-result counts duration tokens cost-usd
                    timeout-failure-message)
 
+                  parse-failed?
+                  (artifact/parse-failure-error-result
+                   logger normalized gate-result counts duration tokens cost-usd
+                   parse-failure-message)
+
                   :else
                   (do
                     ;; Observability — when the deterministic gates flip
@@ -509,7 +504,6 @@
                       (log/info logger :reviewer :reviewer/review-complete
                                 {:data {:decision final-decision
                                         :llm-decision llm-decision
-                                        :llm-parse-failed? parse-failed?
                                         :timeout-only-review? timeout-only-review?
                                         :backend-adaptive-timeout? backend-adaptive-timeout?
                                         :gates-passed (:passed counts)
