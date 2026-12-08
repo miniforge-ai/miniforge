@@ -22,15 +22,19 @@
    [ai.miniforge.agent-environment.interface.ledger :as store]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
+   [ai.miniforge.agent-environment.ledger.codec :as codec]
    [ai.miniforge.agent-environment.ledger.disk :as disk]
    [ai.miniforge.agent-environment.ledger.history-transfer :as history-transfer]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.file-durability.interface :as durability]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
+   [java.nio.charset StandardCharsets]
    [java.nio.file Files]
-   [java.nio.file.attribute FileAttribute]))
+   [java.nio.file.attribute FileAttribute]
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -114,6 +118,32 @@
    key's lock fails; returns it."
   [dir k]
   (doto (io/file dir (str (disk/key-name k) disk/lock-suffix)) .mkdirs))
+
+(defn- ^{:stratum 0} linked-then-refused
+  "`publish`, which places each file and then reports it unconfirmed, as a
+   directory sync failing after the link."
+  [publish]
+  (fn [file bytes place!]
+    (publish file bytes place!)
+    faults/down))
+
+(def ^{:stratum 0} unnameable-key
+  "A key the content hash cannot name a directory for."
+  [Instant/MAX :run :task])
+
+(def ^{:stratum 0} stray-name
+  "A file a journal directory does not hold, such as a file ledger's record."
+  "stray-record.edn")
+
+(defn- ^{:stratum 0} hand-made-export!
+  "Write to `file` an export of `k`'s one record, its entry nil, digested
+   as export digests, as no journal could export it."
+  [file k]
+  (let [record {:ledger/key k :ledger/revision 1 :ledger/entry nil :history/previous nil}
+        chains [{:ledger/key k :history/records [(String. ^bytes (codec/encode record) StandardCharsets/UTF_8)]}]]
+    (disk/write-document! (io/file file) {:ledger-history/format history-transfer/history-format
+                                          :ledger-history/chains chains
+                                          :ledger-history/digest (history-transfer/digest-of chains)})))
 
 (defn- ^{:stratum 0} journal-world
   "A world over a counted fake provider whose controller keeps its leases
@@ -295,3 +325,36 @@
     (is (= {:ledger-history/written [second-key] :ledger-history/unchanged [first-key]}
            (env/restore-ledger-history! target file)))
     (is (= (histories source) (histories target)))))
+
+(deftest ^{:stratum 2} test-records-a-failed-restore-left-are-confirmed-before-they-are-reported
+  (let [source (journal-holding)
+        file (export-path)
+        target (temp-dir)
+        publish durability/publish-bytes!]
+    (env/export-ledger-history! source file)
+    (with-redefs [durability/publish-bytes! (linked-then-refused publish)]
+      (is (= :anomalies.agent-environment/ledger-unavailable (reason (env/restore-ledger-history! target file)))))
+    (is (.exists (chain-files/chain-file target first-key 1)) "the record stays linked")
+    (testing "given its sync still failing → the rerun is refused, not reported restored"
+      (with-redefs [durability/confirm! (constantly faults/down)]
+        (is (= :anomalies.agent-environment/ledger-unavailable (reason (env/restore-ledger-history! target file))))))
+    (testing "given the sync working again → the rerun confirms it and finishes"
+      (is (= {:ledger-history/written keys-in-export-order :ledger-history/unchanged []}
+             (env/restore-ledger-history! target file)))
+      (is (= (histories source) (histories target))))))
+
+(deftest ^{:stratum 2} test-a-key-no-directory-can-be-named-for-is-refused
+  (let [file (export-path)]
+    (hand-made-export! file unnameable-key)
+    (is (= [:history/broken-chain unnameable-key 1] (refused-at (env/restore-ledger-history! (temp-dir) file))))))
+
+(deftest ^{:stratum 2} test-a-destination-holding-a-stray-file-is-refused-before-any-write
+  (let [source (journal-holding)
+        file (export-path)
+        target (temp-dir)]
+    (env/export-ledger-history! source file)
+    (spit (io/file target stray-name) "{}")
+    (let [result (env/restore-ledger-history! target file)]
+      (is (= [:anomalies.agent-environment/ledger-unavailable :history/stray-file]
+             [(reason result) (get-in result [:anomaly/data :ledger/detail])])))
+    (is (not (.exists (io/file target (disk/key-name first-key)))))))

@@ -219,9 +219,11 @@
    (`ledger-export-invalid`, naming the key and revision); when `dir`
    holds a record that differs from the export's at its revision, or more
    records than it (`ledger-restore-conflict`, listing each key and
-   revision under `:ledger-history/conflicts`); or when a chain in `dir`
-   does not verify. Records `dir` lacks are appended as the same bytes,
-   so each chain's digests and links are kept. Returns
+   revision under `:ledger-history/conflicts`); or when `dir` holds
+   anything a journal would refuse, such as a stray file or a chain that
+   does not verify. Records `dir` already held are confirmed on stable
+   storage, and records it lacks are appended as the same bytes, so each
+   chain's digests and links are kept. Returns
    `{:ledger-history/written [k] :ledger-history/unchanged [k]}`; a write
    refused returns its anomaly carrying both lists so far, and restoring
    the same export again finishes the job."

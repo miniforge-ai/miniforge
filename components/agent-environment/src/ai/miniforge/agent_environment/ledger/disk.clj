@@ -173,6 +173,16 @@
         (if (anomaly/anomaly? published) (unavailable :write target (:anomaly/message published)) record))
       (finally (.delete tmp)))))
 
+(defn ^{:stratum 1} confirm-file!
+  "Force `file`, already in place, and its directory ancestry to stable
+   storage, as a publish does after placing a file: nil once a file a
+   write left visible but did not confirm is durable, else the store's
+   refusal."
+  [^File file]
+  (let [confirmed (durability/confirm! file)]
+    (when (anomaly/anomaly? confirmed)
+      (unavailable :confirm file (:anomaly/message confirmed)))))
+
 (defn ^{:stratum 1} record-file ^File [dir k] (File. ^File dir (str (key-name k) record-suffix)))
 
 (defn- ^{:stratum 1} lock-file ^File [dir k] (File. ^File dir (str (key-name k) lock-suffix)))

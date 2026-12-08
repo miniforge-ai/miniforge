@@ -49,7 +49,7 @@
     [revision (when (.exists file) (disk/read-digested file))]))
 
 ;; Plain try: this component has no slingshot dependency (rule 211, exemption 1).
-(defn- ^{:stratum 0} name-of
+(defn ^{:stratum 0} name-of
   "The directory name for key `k`, or nil for a damaged record's key that
    the content hash cannot canonicalize."
   [k]

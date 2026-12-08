@@ -151,7 +151,8 @@
 (defn- ^{:stratum 1} replayed
   "Export `chain`, its records read and linked in order as the journal
    reads them, with each record's digest; or the refusal naming its key and
-   the first revision that does not hold: text that is not a chain record,
+   the first revision that does not hold: a key no directory can be named
+   for (at revision 1), text that is not a chain record,
    a record missing or out of order, one not linked to the one before it, or one
    whose entry is filed under a key its request or lease does not name."
   [{k :ledger/key texts :history/records :as chain}]
@@ -162,6 +163,7 @@
         replay (chain/extended k nil {:chain/revisions [] :chain/records (numbered reads)})
         misplaced (when-not (anomaly/anomaly? replay) (misplaced-revision records))]
     (cond
+      (nil? (chain-files/name-of k)) (transfer/invalid :history/broken-chain {:ledger/key k :ledger/revision 1})
       unread (transfer/invalid :history/invalid-record {:ledger/key k :ledger/revision unread})
       gap (transfer/invalid :history/missing-record {:ledger/key k :ledger/revision gap})
       (anomaly/anomaly? replay) (chain-refusal replay)
@@ -186,12 +188,16 @@
         :else (assoc chain :restore/from (count held))))))
 
 (defn- ^{:stratum 1} write-step
-  "Append planned `chain`'s records past `:restore/from` under its key's
-   lock and report the key written, or unchanged when `dir` held them all.
-   A refusal ends the restore, carrying what it restored."
+  "Under planned `chain`'s key lock, confirm the records `dir` already held
+   are on stable storage, since a write that failed after linking one left
+   it visible but unconfirmed, then append the records past
+   `:restore/from`. Reports the key written, or unchanged when `dir` held
+   them all. A refusal ends the restore, carrying what it restored."
   [dir restored {k :ledger/key texts :history/records from :restore/from}]
-  (let [pending (map vector (iterate inc (inc from)) (drop from texts))
-        failure (when (seq pending) (disk/with-lock dir k #(reduce (partial publish-step dir k) nil pending)))]
+  (let [held (map (partial chain-files/chain-file dir k) (range 1 (inc from)))
+        pending (map vector (iterate inc (inc from)) (drop from texts))
+        failure (disk/with-lock dir k #(or (some disk/confirm-file! held)
+                                           (reduce (partial publish-step dir k) nil pending)))]
     (cond
       failure (reduced (update failure :anomaly/data merge restored))
       (seq pending) (update restored :ledger-history/written conj k)
@@ -219,6 +225,7 @@
                      _ (shape-failure doc)
                      chains (first-refusal (mapv replayed (:ledger-history/chains doc)))
                      _ (content-failure doc)
+                     _ (chain-files/chain-keys dir)
                      plan (first-refusal (mapv (partial planned dir) chains))
                      _ (conflict-failure plan)]
       (reduce (partial write-step dir) nothing-restored plan))))

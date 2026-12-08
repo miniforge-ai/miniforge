@@ -57,6 +57,23 @@ newest record is reported as a conflict at its revision, and a deleted one is wr
 Export copies entries as the journal holds them. Restore refuses a misplaced entry, as
 `restore-ledger!` does, so an export of a journal holding one does not restore.
 
+## Review Findings
+
+Copilot's first review found three issues, each reproduced by a test that fails without its fix:
+
+1. A restore that linked a record and then failed to sync its directory left the record visible.
+   The rerun found it matching and reported the key restored without confirming it, so a sync
+   that kept failing still ended in success. Under each key's lock, restore now forces every
+   record the destination already holds, and its directory ancestry, before it reports the key
+   (`disk/confirm-file!`).
+2. A correctly digested export whose key cannot name a directory, such as one holding
+   `Instant/MAX`, made restore throw while reading the destination. Such a chain is refused as
+   `:history/broken-chain` at revision 1, as the journal refuses one on disk.
+3. Restore checked only the exported keys' directories, so a destination holding a stray file
+   took the chains and reported success, and the journal then refused the whole directory.
+   Restore now checks the destination's layout as the journal does (`chain-files/chain-keys`)
+   before any write.
+
 ## Not in This PR
 
 1. Guest paths cannot reach the ledger directory, and the store's API only appends; both were
@@ -82,10 +99,15 @@ Export copies entries as the journal holds them. Restore refuses a misplaced ent
 6. A misplaced entry exports and does not restore; a chain with a deleted record does not export.
 7. A restore whose second key's lock cannot be taken reports the first key written, and the rerun
    finishes with the same histories as the source.
-8. Seven mutants each fail at least one test: no gap check, no misplaced check, no longer-chain
-   conflict, no stop on a refused write, no digest check, no chain check on export, and digests
-   over lossy UTF-8.
-9. Component suite: 182 tests, 0 failures.
+8. A restore whose publish links a record and then reports it unconfirmed is refused; its rerun
+   with the sync still failing is refused too; the rerun after that confirms the record and
+   finishes. A key holding `Instant/MAX` and a destination with a stray file are refused, the
+   latter before any write.
+9. Ten mutants each fail at least one test: no gap check, no misplaced check, no longer-chain
+   conflict, no stop on a refused write, no digest check, no chain check on export, digests over
+   lossy UTF-8, no confirmation of held records, no key-name check, and no destination layout
+   check.
+10. Component suite: 185 tests, 0 failures.
 
 ## Deployment Plan
 
