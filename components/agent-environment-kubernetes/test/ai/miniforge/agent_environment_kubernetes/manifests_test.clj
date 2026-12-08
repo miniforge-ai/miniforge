@@ -32,7 +32,8 @@
     (is (= manifests/managed-by (get labels "app.kubernetes.io/managed-by")))
     (is (= "1" (get labels "miniforge.ai/lease-generation")))
     (is (= (str (:environment/tenant-id fx/request)) (get labels "miniforge.ai/tenant-id")))
-    (is (= "restricted" (get labels "pod-security.kubernetes.io/enforce")))))
+    (is (= "restricted" (get labels "pod-security.kubernetes.io/enforce")))
+    (is (= "latest" (get labels "pod-security.kubernetes.io/enforce-version")))))
 
 (deftest ^{:stratum 0} test-namespace-records-its-profile-hash-when-it-has-one
   (is (= {"miniforge.ai/profile-hash" fx/stale-profile} (get-in (manifests/namespace-manifest fx/placed fx/request fx/stale-profile) [:metadata :annotations])))

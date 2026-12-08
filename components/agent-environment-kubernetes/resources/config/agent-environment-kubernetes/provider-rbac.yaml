@@ -10,8 +10,9 @@
 # cannot scope by namespace label, so the admission policy at the end
 # confines every write and exec to namespaces labelled as the provider's,
 # and requires each namespace it creates, and each one it makes a pod in,
-# to enforce the current restricted pod security standard: no older policy
-# version. Reads of pods stay cluster-wide.
+# to enforce the current restricted pod security standard, version
+# `latest` named outright: an absent version takes the cluster's default,
+# which may be older. Reads of pods stay cluster-wide.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -91,8 +92,8 @@ spec:
          object.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment' &&
          'pod-security.kubernetes.io/enforce' in object.metadata.labels &&
          object.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted' &&
-         (!('pod-security.kubernetes.io/enforce-version' in object.metadata.labels) ||
-          object.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest'))
+         'pod-security.kubernetes.io/enforce-version' in object.metadata.labels &&
+         object.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest')
       message: "the provider may create only namespaces labelled as its own that enforce the current restricted pod security standard"
     - expression: >-
         request.resource.resource != 'namespaces' || request.operation != 'DELETE' ||
@@ -112,8 +113,8 @@ spec:
         (has(namespaceObject.metadata.labels) &&
          'pod-security.kubernetes.io/enforce' in namespaceObject.metadata.labels &&
          namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted' &&
-         (!('pod-security.kubernetes.io/enforce-version' in namespaceObject.metadata.labels) ||
-          namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest'))
+         'pod-security.kubernetes.io/enforce-version' in namespaceObject.metadata.labels &&
+         namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest')
       message: "the provider may create pods only in namespaces that enforce the current restricted pod security standard"
 ---
 apiVersion: admissionregistration.k8s.io/v1

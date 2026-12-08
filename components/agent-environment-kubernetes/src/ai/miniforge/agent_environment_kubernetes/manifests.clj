@@ -54,8 +54,11 @@
 (def ^{:stratum 0} pod-security-labels
   "Pod Security Admission labels on every environment namespace. The
    restricted standard, which the provider's pods meet, is enforced, so a
-   pod made there with host access or privilege is refused."
-  {"pod-security.kubernetes.io/enforce" "restricted"})
+   pod made there with host access or privilege is refused. The version is
+   named, since an absent one takes the cluster's configured default, which
+   may be an older standard."
+  {"pod-security.kubernetes.io/enforce" "restricted"
+   "pod-security.kubernetes.io/enforce-version" "latest"})
 
 (def ^{:stratum 0} container-security
   {:allowPrivilegeEscalation false

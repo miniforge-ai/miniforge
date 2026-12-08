@@ -55,12 +55,13 @@ runs on such clusters, and a guard that still never reaches a cluster nobody nam
    binding for that account. The policy allows pod creates, exec and namespace deletes only in
    namespaces labelled `app.kubernetes.io/managed-by=miniforge-agent-environment`, and namespace
    creates only with that label and `pod-security.kubernetes.io/enforce=restricted`. Pod creates
-   also need the namespace to enforce restricted. Both checks refuse an
-   `enforce-version` other than absent or `latest`: restricted as of v1.21 did not yet require
-   dropping capabilities.
+   also need the namespace to enforce restricted. Both checks require
+   `pod-security.kubernetes.io/enforce-version=latest`: an absent version takes the cluster's
+   configured default, which may be older, and restricted as of v1.21 did not yet require dropping
+   capabilities.
 5. `manifests/namespace-manifest`: every environment namespace carries
-   `pod-security.kubernetes.io/enforce=restricted`, which the provider's pods already meet, so a pod
-   made there with host access or privilege is refused.
+   `pod-security.kubernetes.io/enforce=restricted` and `enforce-version=latest`, which the provider's
+   pods already meet, so a pod made there with host access or privilege is refused.
 
 ## Design Notes
 
@@ -99,9 +100,9 @@ environment namespace, made by the provider; that is a follow-up.
    label, deleting a namespace it does not own, and creating a pod in one. It also denied, as server
    dry runs: a namespace pinned to `enforce-version=v1.21`; a pod in an owned namespace without the
    restricted label; and a pod in an owned namespace pinned to v1.21 that keeps the default
-   capabilities, which Pod Security alone admits at v1.21. It allowed namespaces with the version
-   absent or `latest`.
-4. `manifests_test`: the namespace carries the restricted label.
+   capabilities, which Pod Security alone admits at v1.21; and a namespace with no version label. It
+   allowed a namespace with `enforce-version=latest`.
+4. `manifests_test`: the namespace carries the restricted label and the `latest` version.
 5. `bb test:native` on a K3s cluster: pending, run on that machine.
 6. clj-kondo and stratum-lint are clean.
 
