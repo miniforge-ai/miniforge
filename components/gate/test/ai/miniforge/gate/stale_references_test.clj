@@ -467,6 +467,13 @@
           report "components/c/src/ai/m/c/report.clj"
           result (check-after (assoc (ledger-trap-files header) report "(ns ai.m.c.report)")
                               (assoc (renamed-ledger header) report "(ns ai.m.c.report)\n#_{:skipped 0}"))]
+      (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
+  (testing "given the same rename while a cleanup makes that sibling readable, its base unreadable → still denied"
+    (let [header "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"
+          report "components/c/src/ai/m/c/report.clj"
+          after "(ns ai.m.c.report #?(:cljs (:require [ai.m.s :as s])))\n(defn header [n] {:skipped n})"
+          result (check-after (assoc (ledger-trap-files header) report (str after "\n#?(:cljs (def tag ::s/tag))"))
+                              (assoc (renamed-ledger header) report after))]
       (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
 
 (deftest ^{:stratum 2} check-denies-a-rename-whose-producer-gains-no-require

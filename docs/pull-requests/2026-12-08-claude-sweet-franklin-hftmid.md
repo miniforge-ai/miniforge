@@ -98,7 +98,8 @@ The card offered three options. This PR combines the mechanical parts of
      from #2680), so a docstring that names a key neither provides nor
      keeps it. A carrier compares the keywords its forms use
      (`keyword-use-map`), so a key in a docstring, a comment or a `#_`
-     form does not carry it. `keyword-use-map`, `read-only-keywords` and
+     form does not carry it. A carrier whose base cannot be read gained
+     nothing: making it readable does not make its keys look new. `keyword-use-map`, `read-only-keywords` and
      `required-names` read the raw source: `code-text` blanks every
      string to `""` and every character literal to a space, so a set or
      map of string literals would read as duplicate keys, a map of
@@ -196,8 +197,9 @@ The card offered three options. This PR combines the mechanical parts of
    - run 39: `check-passes-schema-keys-moved-to-a-newly-required-file`
    - run 45: `check-passes-a-file-that-stops-reading-another-components-key`
    - the trap-bench rename, where the producer already required a sibling
-     that uses `:skipped` in another sense, or a sibling that gains
-     `:skipped` only in a `#_` form:
+     that uses `:skipped` in another sense, a sibling that gains
+     `:skipped` only in a `#_` form, or a sibling whose unreadable base a
+     cleanup makes readable:
      `check-denies-a-rename-a-required-namespace-already-carried`
    - the same rename, where the producer gains no real require of the
      sibling: a quoted symbol, a `#_` or commented require, or a
@@ -224,7 +226,7 @@ The card offered three options. This PR combines the mechanical parts of
    - Dropping the prefix-list needle failed the prefix-list option-key
      case; dropping the metadata walk failed the metadata case;
      dropping the `case` rule failed both `case` checks.
-4. Both namespaces pass: 39 tests, 177 assertions, and `main`'s
+4. Both namespaces pass: 39 tests, 178 assertions, and `main`'s
    `stale_references_prose_test.clj` passes beside them. clj-kondo reports no
    findings. stratum-lint reports only the pre-existing SL003.
 
@@ -245,6 +247,6 @@ Ships with the next build. No configuration or data migration.
 - [x] All three dogfood shapes pass, and the trap-bench rename is still denied
 - [x] Fail-open guards and per-file judging unchanged
 - [x] No new layer in an over-budget file; override disclosed
-- [x] Commit budgets checked; the PR is 616 reportable lines, over the
+- [x] Commit budgets checked; the PR is 623 reportable lines, over the
       600 budget by operator decision, with the override and its rationale
       in the PR description

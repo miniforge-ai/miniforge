@@ -347,10 +347,10 @@
    carrier has the token now and either gained it or was not among
    `required-before`, the namespaces the producer required before. A
    carrier that already had it on a require that already existed is
-   coincidence."
+   coincidence. A nil `before`, unreadable, gained nothing."
   [token required-before {:keys [ns before after]}]
   (and (contains? after token)
-       (or (not (contains? before token))
+       (or (and before (not (contains? before token)))
            (not (contains? required-before ns)))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -455,15 +455,15 @@
   "{keyword #{use}} for each keyword `content`'s forms use
    (`keyword-uses`) -- none in a string, a comment or a `#_` form.
    `::s/k` resolves through the ns form's name and aliases, so it and
-   `:a.s/k` are one keyword. Empty when `content` cannot be read or uses
-   an alias the ns form does not bind."
+   `:a.s/k` are one keyword. Nil, not empty, when `content` cannot be
+   read or uses an alias the ns form does not bind."
   [content]
   (let [ns-form (first (source-forms content clj-branch))
         aliases (into {:current (when (and (seq? ns-form) (= 'ns (first ns-form))) (second ns-form))}
                       (for [[lib {:keys [as as-alias]}] (ns-libspecs ns-form) :when (or as as-alias)]
                         [(or as as-alias) (symbol lib)]))]
-    (->> (mapcat keyword-uses (source-forms content (assoc every-branch :auto-resolve aliases)))
-         (reduce (fn [acc [kw use]] (update acc (str kw) (fnil conj #{}) use)) {}))))
+    (when-let [forms (source-forms content (assoc every-branch :auto-resolve aliases))]
+      (reduce (fn [acc [kw use]] (update acc (str kw) (fnil conj #{}) use)) {} (mapcat keyword-uses forms)))))
 
 (defn- ^{:stratum 1} source-paths
   "Tracked paths and the change's own, new files included."
@@ -557,7 +557,7 @@
 (defn- ^{:stratum 2} carrier-of-ns
   "{:path :ns :before :after} for the worktree source that declares
    `ns-name`, or nil; before and after are the keywords its forms use
-   (`keyword-use-map`). A changed path's after is `after-of`'s (nil when
+   (`keyword-use-map`), nil when unreadable. A changed path's after is `after-of`'s (nil when
    deleted); an unchanged path's is its base content. The before is the
    namespace's in `base`'s tree, wherever it was declared, so a carrier
    moved from .cljc to .clj does not seem to gain its keywords."
@@ -566,7 +566,7 @@
         befores (zipmap base-paths (map #(before-content worktree base %) base-paths))
         declares? #(= ns-name (ns-name-of %))
         before (first (filter declares? (map befores base-paths)))
-        keyword-set #(set (keys (keyword-use-map %)))]
+        keyword-set #(when-let [uses (keyword-use-map %)] (set (keys uses)))]
     (some (fn [path]
             (let [after (if (contains? changed path) (get after-of path) (get befores path))]
               (when (declares? after)
