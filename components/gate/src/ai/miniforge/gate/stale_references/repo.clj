@@ -1,0 +1,111 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.stale-references.repo
+  "The git queries the :stale-references gate runs in the task's worktree:
+   the commit the change is measured from, the paths changed against it, a
+   path's content at that commit, the files that mention a string, and the
+   first line of a file that references a token. `git` is nil when the
+   command fails or git is missing; the gate passes with a warning when git
+   cannot read the worktree at all."
+  (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.stale-references :as refs]
+            [clojure.java.shell :as shell]
+            [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} git
+  "Stdout of a git command in `dir`, untrimmed, or nil on any failure."
+  [dir & args]
+  ;; Plain try, class-only catch at an absolute boundary (std 211 ex. a):
+  ;; a missing git binary must degrade to the gate's fail-open warning.
+  (try
+    (let [{:keys [exit out]} (apply shell/sh "git" "-C" (str dir) args)]
+      (when (zero? exit) (str out)))
+    (catch Exception _ nil)))
+
+(defn- ^{:stratum 0} grep-hit
+  [path line]
+  ;; git grep -n -z prints path NUL lineno NUL text.
+  (let [[_ lineno text] (str/split line #"\u0000" 3)]
+    {:file path
+     :line (some-> lineno str/trim parse-long)
+     :text (str/trim (str text))}))
+
+(defn ^{:stratum 0} change-base
+  "The commit the change is measured from: the first resolvable of
+   `git-change/base-candidates`, as the :no-secrets and policy-pack gates
+   resolve it, else HEAD. It is resolved in the worktree, where every
+   other git call here runs."
+  [worktree artifact ctx]
+  (or (git-change/resolve-base {:execution/worktree-path worktree}
+                               (git-change/base-candidates artifact ctx))
+      "HEAD"))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} before-content
+  "The content of `path` at `base`, or nil when the file is new."
+  [worktree base path]
+  (git worktree "show" (str base ":" path)))
+
+(defn ^{:stratum 1} worktree-changed-paths
+  "Every path the worktree has changed against `base` — committed and
+   uncommitted modifications AND untracked files — regardless of which
+   implement attempt produced them. A retry that changes nothing must still be
+   judged on the state the previous attempt left behind; judging only
+   the attempt's own artifact let an empty-diff retry pass vacuously
+   while the stale rename persisted (trap-bench REPAIR DEMONSTRATION,
+   reps rq1-rq3: every run's final iteration was decision :allow on
+   zero files). NUL-delimited and untrimmed, so a name git would quote
+   (non-ASCII, a quote, a leading space) is listed as it is on disk."
+  [worktree base]
+  (let [tracked (str (git worktree "diff" "-z" "--name-only" base "--"))
+        untracked (str (git worktree "ls-files" "-z" "--others" "--exclude-standard"))]
+    (->> (concat (str/split tracked #"\u0000") (str/split untracked #"\u0000"))
+         (remove empty?)
+         distinct
+         vec)))
+
+(defn ^{:stratum 1} referencing-files
+  "Repo files outside `changed-paths` mentioning `needle`, named as on
+   disk (NUL-delimited, as `worktree-changed-paths` lists them). Always a
+   whole-repo `git grep` -- cheap, and the argv stays constant-size;
+   scoping to importers is a set intersection in the caller, never a
+   pathspec list that could outgrow the OS argument limit."
+  [worktree changed-paths needle]
+  ;; -e makes the needle an explicit pattern — it can never be parsed
+  ;; as an option or pathspec regardless of its first character.
+  (when-let [out (git worktree "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
+    (->> (str/split out #"\u0000")
+         (remove empty?)
+         (remove (set changed-paths))
+         vec)))
+
+(defn ^{:stratum 1} first-hit
+  "`{:file :line :text}` for the first line of `path` that references
+   `token` (`refs/token-referenced?`) -- the evidence an implementer can act
+   on without re-running the search. Nil when no line does."
+  [worktree token path]
+  (when-let [out (git worktree "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
+                     "-e" token "--" path)]
+    (->> (str/split-lines out)
+         (remove str/blank?)
+         (map #(grep-hit path %))
+         (filter #(refs/token-referenced? (:text %) token))
+         first)))
