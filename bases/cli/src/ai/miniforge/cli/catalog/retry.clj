@@ -70,6 +70,7 @@
     (state/checked [:= true] (and (= "failed" (:status record)) (nil? (attempt/active-attempt ledger))
                                 (= (:target-repo config) (:target_repo record))
                                 (nil? (:pr_number record)) (nil? (:head_commit record))))
+    (state/checked [:= true] (not (runtime/expired? config record)))
     (state/checked [:= true] (true? (runtime/previous-run-completed? (:source opts) config record)))
     (request-run-id config {:run_url (:run-url opts)})
     (state/checked :nil ((:find-pr effects) record))

@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.catalog.retry-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is use-fixtures]]
             [ai.miniforge.cli.catalog.attempt :as attempt]
             [ai.miniforge.cli.catalog.cycle :as cycle]
             [ai.miniforge.cli.catalog.fixtures :as f]
@@ -41,6 +41,9 @@
 (defn ^{:stratum 0} checkpoint! [seen ledger record candidate] (swap! seen conj [:checkpoint ledger record candidate]))
 
 (defn ^{:stratum 0} enqueue! [seen candidate record] (swap! seen conj [:enqueue candidate record]) record)
+
+(defn ^{:stratum 0} fresh-validation-window [test-fn]
+  (with-redefs [runtime/expired? (constantly false)] (test-fn)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -99,15 +102,19 @@
     (is (= "1" (sut/request-run-id (state/configuration) record)))
     (is (thrown? Exception (sut/request-run-id (state/configuration) (assoc record :run_url "https://github.com/other/repo/actions/runs/1"))))))
 
-(deftest ^{:stratum 2} test-incomplete-run-existing-pr-and-changed-artifact-cannot-claim-recovery
+(deftest ^{:stratum 2} test-incomplete-expired-published-or-changed-request-cannot-claim-recovery
   (let [record (failed-record)
         request {:schema_version 1 :record record :candidate (candidate)}
         opts {:retry-id (:id record) :source "/tmp/source" :run-url retry-run}]
-    (doseq [[complete? pr artifact] [[false nil request] [true (f/pull-request) request]
-                                    [true nil (assoc-in request [:record :baseline_commit] f/source-sha)]]]
+    (doseq [[complete? pr artifact expired?] [[false nil request false] [true (f/pull-request) request false]
+                                            [true nil (assoc-in request [:record :baseline_commit] f/source-sha) false]
+                                            [true nil request true]]]
       (let [seen (atom [])
             effects (assoc (operations seen) :find-pr (constantly pr))]
         (with-redefs [runtime/previous-run-completed? (constantly complete?)
+                      runtime/expired? (constantly expired?)
                       sut/original-request! (constantly artifact)]
           (is (thrown? Exception (sut/retry! effects (state/configuration) {:ledger {:attempts [record]}} opts)))
           (is (empty? @seen)))))))
+
+(use-fixtures :each fresh-validation-window)

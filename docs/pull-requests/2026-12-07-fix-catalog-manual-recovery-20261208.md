@@ -20,6 +20,7 @@ Creating another candidate would lose the original claim and consume another dai
 
 Add an optional retry ID to manual dispatch and the catalog turn command.
 Require a failed attempt, no active lane, and a completed previous run.
+Refuse expired attempts before paid work; recovery does not reset the original validation deadline.
 Confirm no PR exists before replaying the original artifact from the recorded repository run.
 Validate immutable provenance and preserve each failure in retry history before enqueueing paid work.
 Scheduled turns retain their existing selection and daily limit.
