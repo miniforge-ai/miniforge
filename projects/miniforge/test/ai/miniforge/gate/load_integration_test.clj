@@ -323,7 +323,16 @@
                                         {:execution/worktree-path dir})]
             (is (false? (:passed? result)))
             (is (str/includes? (-> result :errors first :message) "No such var: demo.target/old-fn")))
-          (finally (fs/delete-tree dir)))))))
+          (finally (fs/delete-tree dir))))))
+  (testing "given demo.target's class alone, a source-only bridge that a user.clj preloads, and a written client calling old-fn through the bridge → the client passes"
+    (let [dir (compiled-project! {target-path compiled-target-source "src/demo/bridge.clj" bridge-source}
+                                 'demo.target {client-path bridge-caller-source "src/user.clj" preloading-user-source})]
+      (try
+        (let [result (gate/check-gate :load {:code/files [(written-file client-path bridge-caller-source :create)]}
+                                      {:execution/worktree-path dir})]
+          (is (empty? (fs/glob dir "classes/demo/bridge__init.class")))
+          (is (true? (:passed? result)) (-> result :errors first :message)))
+        (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 2} a-load-past-its-bound-stops-its-own-jvm-test
   (testing "given a namespace whose load outlives the JVM's bound → the JVM stops itself and reports a timeout"

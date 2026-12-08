@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1070 reportable lines, over the 600-line budget; the override and its
+is 1088 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -117,7 +117,8 @@ rationale are in the PR description.
   stale class. Classes in jars still load. A namespace that was loaded
   before the program, as by a classpath `user.clj`, and whose class would
   be refused is unloaded first, so a `require` compiles it from source
-  too. Files that
+  too. So is each namespace loaded before the program whose `ns` form
+  loads an unloaded one, so its `require` loads what it loads again. Files that
   declare a name resolving elsewhere go last, so a written namespace is
   compiled against the file its required names resolve to. After the
   loads, a loaded namespace whose file declares another namespace fails
@@ -196,8 +197,9 @@ rationale are in the PR description.
   killed the JVM's processes, and one that blocks holds the JVM until its
   bound, so the gate reports a timeout.
 - A namespace that a classpath `user.clj` loaded from a compiled class
-  in a classpath directory is unloaded and compiled again from source,
-  so its top-level effects run twice.
+  in a classpath directory, or whose `ns` form loads such a namespace, is
+  unloaded and compiled again from source, so its top-level effects run
+  twice. A namespace that loads one outside its `ns` form stays loaded.
 - A namespace that needs an alias other than `:dev`/`:test` fails. A sweep
   of the workspace's 3,759 dev/test namespaces found one:
   `development/test/build_test.clj`, which needs `:build`.
@@ -299,7 +301,12 @@ rationale are in the PR description.
     classpath `user.clj` requires `demo.bridge` before the program
     starts. The client case passed the gate before compiled classes were
     refused, and the `user.clj` case before preloaded namespaces were
-    unloaded. Mutation checks: without the class loader binding, or with
+    unloaded. When only `demo.target` is compiled and the `user.clj`
+    loads the source-only bridge, a written client that calls `old-fn`
+    through the bridge passes; at the prior head it failed, because the
+    bridge stayed loaded while `demo.target` was unloaded. Mutation checks:
+    without unloading the namespaces that load an unloaded one, that case
+    fails; without the class loader binding, or with
     no class refused, the client case passes the gate; without the
     unload, or without its `remove-ns`, the `user.clj` case passes; with
     `remove-ns` but the name left in `*loaded-libs*`, it fails with

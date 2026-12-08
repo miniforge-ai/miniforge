@@ -119,16 +119,17 @@
    source, as in a fresh build. That covers unwritten namespaces too: a
    compiled class requires through its own class loader. A namespace
    loaded before the program, as by a classpath user.clj, whose class
-   would be refused is unloaded first, so a require compiles it from
-   source too. The other files come last, so a written namespace is
-   compiled against the file its required names resolve to.
-   A loaded namespace whose file declares another fails the load, whether
-   it loaded here or before the program: the declared name is registered
-   as loaded, so a later require skips the declared namespace's own file,
-   and loading that file into the reused namespace keeps the vars the
-   misnamed file defined. The files load in a
-   thread that rebinds the vars clojure.main binds, so a file can set! one
-   as in clojure.main's own thread. What they print to stdout, through
+   would be refused is unloaded first, and so is each one loaded before
+   the program whose ns form loads an unloaded one, so a require compiles
+   it from source too and loads what it loads. The other files come last,
+   so a written namespace is compiled against the file its required names
+   resolve to. A loaded namespace whose file declares another fails the
+   load, whether it loaded here or before the program: the declared name
+   is registered as loaded, so a later require skips the declared
+   namespace's own file, and loading that file into the reused namespace
+   keeps the vars the misnamed file defined. The files load in a thread
+   that rebinds the vars clojure.main binds, so a file can set! one as in
+   clojure.main's own thread. What they print to stdout, through
    *out* or System/out, is discarded: the report the gate reads, printed
    with the printer's defaults, is stdout's last line, and no flood of
    output reaches the run's capture limit.
@@ -210,6 +211,15 @@
                                (if (compiled-over-source? parent class-name)
                                  (throw (ClassNotFoundException. class-name))
                                  (.loadClass parent class-name))))))
+         stale-preloads (fn []
+                          (let [libs    (loaded-libs)
+                                deps-of (into {} (for [lib libs] [lib (or (some-> (resource-of lib) ns-form lib-names) #{})]))
+                                grow    (fn [stale] (into stale (filter (fn [lib] (some stale (deps-of lib))) libs)))]
+                            (loop [stale (set (filter (fn [lib] (compiled-over-source? (clojure.lang.RT/baseLoader)
+                                                                                         (str (.replace (name lib) \- \_) "__init")))
+                                                      libs))]
+                              (let [more (grow stale)]
+                                (if (= more stale) stale (recur more))))))
          stop-children (fn []
                          (run! (fn [child] (.destroyForcibly child))
                                (.toArray (.descendants (java.lang.ProcessHandle/current)))))
@@ -226,8 +236,7 @@
        (System/setOut quiet)
        (alter-var-root #'*out* (constantly (java.io.PrintWriter. quiet)))
        (run! (fn [lib] (dosync (alter @#'clojure.core/*loaded-libs* disj lib)) (remove-ns lib))
-             (filter (fn [lib] (compiled-over-source? (clojure.lang.RT/baseLoader) (str (.replace (name lib) \- \_) "__init")))
-                     (loaded-libs)))
+             (stale-preloads))
        (let [loading (future (with-bindings (assoc (get-thread-bindings) clojure.lang.Compiler/LOADER (source-loader))
                                (let [paths (filter ns-form (filter on-cp? targets))]
                                  (run! (fn [path] (remove-ns (named-here path)) (load-file path))
