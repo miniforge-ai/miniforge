@@ -57,6 +57,17 @@
     (testing "given a change to another isolation level or a call timeout → the same hash"
       (is (= (hashed settings) (hashed (assoc-in settings [:kubernetes/runtimes :isolation/shared-kernel :runtime/class] "other"))))
       (is (= (hashed settings) (hashed (assoc settings :kubernetes/command-timeout-ms 1)))))
+    (testing "given no services, an empty list, or the same services in another order → the same hash"
+      (is (= (hashed settings) (hashed (assoc settings :kubernetes/services []))))
+      (is (= (hashed (assoc settings :kubernetes/services fx/services))
+             (hashed (assoc settings :kubernetes/services (vec (reverse fx/services)))))))
+    (testing "given a service added, or one with another image, probe or variable → another hash"
+      (let [with-services (hashed (assoc settings :kubernetes/services fx/services))]
+        (is (not= (hashed settings) with-services))
+        (doseq [changed [(assoc-in fx/services [0 :service/image] other-image)
+                         (assoc-in fx/services [1 :service/ready] {:probe/tcp-port 1})
+                         (assoc-in fx/services [0 :service/env "A_USER"] "other")]]
+          (is (not= with-services (hashed (assoc settings :kubernetes/services changed)))))))
     (testing "given an unmapped level → no hash"
       (is (nil? (handle/profile-hash (update settings :kubernetes/runtimes dissoc :isolation/dedicated-kernel) :isolation/dedicated-kernel))))))
 

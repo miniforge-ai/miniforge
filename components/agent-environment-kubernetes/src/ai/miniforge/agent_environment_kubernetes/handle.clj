@@ -21,7 +21,8 @@
    its namespace's UID, and its namespace records a hash of the provider
    profile."
   (:require
-   [cheshire.core :as json])
+   [cheshire.core :as json]
+   [clojure.walk :as walk])
   (:import
    (java.nio.charset StandardCharsets)
    (java.security MessageDigest)))
@@ -47,6 +48,11 @@
   [cluster-uid namespace-uid]
   (str cluster-uid "/" namespace-uid))
 
+(defn- ^{:stratum 0} sorted-tree
+  "`x` with every map sorted by key, so its JSON has one spelling."
+  [x]
+  (walk/postwalk #(if (map? %) (into (sorted-map) %) %) x))
+
 (defn- ^{:stratum 0} sha256-hex
   [^String s]
   (let [digest (.digest (MessageDigest/getInstance "SHA-256") (.getBytes s StandardCharsets/UTF_8))]
@@ -63,17 +69,19 @@
 
 (defn ^{:stratum 1} profile-hash
   "SHA-256 of what shapes a pod at `isolation` under `settings`: the image,
-   the keep-alive command, and that level's RuntimeClass and node selector,
-   as JSON with sorted keys, so key order in the settings file and the
-   caller's printer settings cannot change it. Nil when the level is not
-   mapped."
+   the keep-alive command, that level's RuntimeClass and node selector, and
+   the declared services in name order when there are any, as JSON with
+   sorted keys, so key order in the settings file and the caller's printer
+   settings cannot change it. Nil when the level is not mapped."
   [settings isolation]
   (when-let [runtime (get-in settings [:kubernetes/runtimes isolation])]
     (let [node-selector (into (sorted-map) (:runtime/node-selector runtime))
-          profile (sorted-map "image" (:kubernetes/image settings)
-                              "keep-alive" (:kubernetes/keep-alive settings)
-                              "runtime-class" (:runtime/class runtime)
-                              "node-selector" node-selector)]
+          services (sort-by :service/name (:kubernetes/services settings))
+          profile (cond-> (sorted-map "image" (:kubernetes/image settings)
+                                      "keep-alive" (:kubernetes/keep-alive settings)
+                                      "runtime-class" (:runtime/class runtime)
+                                      "node-selector" node-selector)
+                    (seq services) (assoc "services" (sorted-tree (vec services))))]
       (sha256-hex (json/generate-string profile)))))
 
 ;------------------------------------------------------------------------------ Layer 2

@@ -101,4 +101,8 @@
     (testing "given Ready true → ready"
       (is (true? (:pod/ready? (pod-state (fx/result 0 ready))))))
     (testing "given a pod that cannot be read → not ready"
-      (is (false? (:pod/ready? (pod-state fx/unreachable)))))))
+      (is (false? (:pod/ready? (pod-state fx/unreachable)))))
+    (testing "given container statuses → each container's readiness by name; none for an unread pod"
+      (is (= {"workload" true "db" false}
+             (:pod/containers (pod-state (fx/result 0 (fx/pod-json "shared-kernel" nil "False" {"workload" true "db" false}))))))
+      (is (= {} (:pod/containers (pod-state fx/unreachable)))))))
