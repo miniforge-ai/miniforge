@@ -111,6 +111,17 @@
     (or (coll? form) (tagged-literal? form)) [(rebuilt form (mapcat #(platform-reads features %) (elements form)))]
     :else                                    [form]))
 
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} platform-forms
+  "FORMS as each platform reads them (`platform-reads`), once for each set
+   of the features their reader conditionals name (`feature-sets`)."
+  [forms]
+  (for [platform (feature-sets (conditional-features forms))
+        form     forms
+        read     (platform-reads platform form)]
+    read))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   ;; The features a file's reader conditionals name
@@ -120,5 +131,9 @@
   ;; A reader conditional reads as the branch a platform picks
   (platform-reads #{:cljs} [:a (reader-conditional '(:clj :b :cljs :c) false)])
   ;; => [[:a :c]]
+
+  ;; A file's forms as each platform reads them
+  (set (platform-forms (read-forms "#?(:clj :b :cljs :c)")))
+  ;; => #{:b :c}
 
   :leave-this-here)

@@ -65,18 +65,26 @@
   "`check-src` once its fn destructures `:state` instead."
   "(ns workflow.sub)\n(def exts #{\"clj\" \"cljs\"})\n(defn check [{:keys [state]}] state)")
 
+(def ^{:stratum 0} keys-behind-conditionals
+  "Fns whose `:keys` vector a reader conditional chooses, or fills, which
+   only each platform's read gives as a vector of symbols."
+  ["(defn check [{:keys #?(:clj [status] :cljs [state])}] nil)"
+   "(defn check [{:keys [#?(:clj status :cljs state)]}] nil)"])
+
 (def ^{:stratum 0} caller-src
   "A file importing the producer's family that passes `:status` to it."
   "(ns cli.run (:require [workflow.sub :as sub]))\n(defn run [] (sub/check {:status 1}))")
 
-(deftest ^{:stratum 0} names-hold-every-keyword-and-destructured-key
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} names-hold-every-keyword-and-destructured-key
   (testing "given keys destructured in a let or behind a reader conditional → each is named"
     (is (= #{":keys" ":class"} (produced/names "(defn render [opts] (let [{:keys [class]} opts] class))")))
-    (is (= #{":clj" ":keys" ":status"} (produced/names "#?(:clj (defn f [{:keys [status]}] status))"))))
+    (is (= #{":clj" ":keys" ":status"} (produced/names "#?(:clj (defn f [{:keys [status]}] status))")))
+    (doseq [src keys-behind-conditionals]
+      (is (= #{":clj" ":cljs" ":keys" ":status" ":state"} (produced/names src)))))
   (testing "given content edamame cannot read → no keyword is named"
     (is (= #{} (produced/names "(defn f [{:keys [status]}] status")))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} check-extended
   "`check-src` with a fn added beside the unchanged one."
@@ -191,7 +199,9 @@
   (testing "given unchanged keys no keyword literal names → none is removed"
     (is (= [] (stale/removed-tokens [check-src] [check-src])))
     (is (= [] (stale/removed-tokens [check-src] [check-extended])))
-    (is (= [] (stale/removed-tokens ["(def defaults #:run{:kind :batch})"] ["(def defaults #:run{:kind :batch})"]))))
+    (is (= [] (stale/removed-tokens ["(def defaults #:run{:kind :batch})"] ["(def defaults #:run{:kind :batch})"])))
+    (doseq [src keys-behind-conditionals]
+      (is (= [] (stale/removed-tokens [src] [src])))))
   (testing "given a destructured key the fn moves from its parameters into a let → it is not removed"
     (is (= [] (stale/removed-tokens ["(defn render [{:keys [class]}] class)"]
                                     ["(defn render [opts] (let [{:keys [class]} opts] class))"])))))

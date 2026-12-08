@@ -50,24 +50,25 @@
   "The tokens CONTENT produces: the def'd names among CANDIDATES (the
    keywords and def'd names found in it), and each keyword
    `form-keywords` finds in CONTENT as some platform reads it
-   (`platform/feature-sets`), named in its text or not
+   (`platform/platform-forms`), named in its text or not
    (`{:keys [status]}`), an auto-resolved one (`::k`), whose namespace
    the read leaves as `::` and its alias, aside. All of CANDIDATES when
    edamame cannot read CONTENT."
   [content candidates]
   (if-let [forms (platform/read-forms content)]
-    (let [platforms (platform/feature-sets (platform/conditional-features forms))
-          read-as   (for [platform platforms form forms read (platform/platform-reads platform form)] read)
-          keywords  (map str (mapcat #(form-keywords false %) read-as))
-          produced  (remove #(str/starts-with? % "::") keywords)]
+    (let [keywords (map str (mapcat #(form-keywords false %) (platform/platform-forms forms)))
+          produced (remove #(str/starts-with? % "::") keywords)]
       (into (set produced) (remove #(str/starts-with? % ":")) candidates))
     candidates))
 
 (defn ^{:stratum 1} names
-  "The keywords CONTENT names (`named-keywords`), none when edamame cannot
-   read it."
+  "The keywords CONTENT names (`named-keywords`), as written and as each
+   platform reads it (`platform/platform-forms`), so a `:keys` vector a
+   reader conditional chooses or fills names its keys; none when edamame
+   cannot read CONTENT."
   [content]
-  (into #{} (comp (mapcat named-keywords) (map str)) (platform/read-forms content)))
+  (let [forms (platform/read-forms content)]
+    (into #{} (comp (mapcat named-keywords) (map str)) (concat forms (platform/platform-forms forms)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
