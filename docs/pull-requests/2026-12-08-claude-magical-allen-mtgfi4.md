@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 885 reportable lines, over the 600-line budget; the override and its
+is 919 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -105,7 +105,11 @@ rationale are in the PR description.
   class that is newer than the source. Files whose namespace name the
   classpath resolves to them go first, each after the written namespaces
   that its `ns` form requires. A dependency's `ns` form registers its
-  name, so the dependent's `require` does not load it again. Files that
+  name, so the dependent's `require` does not load it again. Each of
+  these files goes into a fresh namespace: if an earlier load populated
+  it, for example from a newer compiled class reached through an
+  unwritten namespace, it is removed first, so a var the written source
+  dropped does not stay defined. Files that
   declare a name resolving elsewhere go last, so a written namespace is
   compiled against the file its required names resolve to. After the
   loads, a namespace that was required during them and whose file
@@ -222,9 +226,10 @@ rationale are in the PR description.
     stand in for `demo.dep` when `demo.caller` compiles;
   - a written namespace that requires `demo.dep-shadow`, whose file
     declares `demo.dep` with the `absent` that `demo.dep`'s own file
-    lacks, fails the gate, which names both, whether or not `demo.dep`'s
-    own file is also written, and when `demo.client` names
-    `demo.dep-shadow` with `:as-alias` before it requires it. A written
+    lacks, fails the gate, which names both, also when `demo.client`
+    names `demo.dep-shadow` with `:as-alias` before it requires it. When
+    `demo.dep`'s own file is written too, it loads into a fresh
+    namespace, and `demo.caller` fails with `No such var: dep/absent`. A written
     namespace that catches a failed `require` of a namespace whose file
     declares it passes. Mutation checks: without the check, the failing
     cases pass; checking only names without a namespace, the `:as-alias`
@@ -238,7 +243,13 @@ rationale are in the PR description.
     without the kill before the halt, the loading case fails; without the
     shutdown hook, the throwing case fails;
   - a compiled `demo.caller` class newer than the broken written source
-    does not stand in for it: the gate fails. Mutation checks: with
+    does not stand in for it: the gate fails. Nor does a compiled
+    `demo.target` class that defines `old-fn` and that a written
+    namespace reaches first through an unwritten `demo.bridge`, when the
+    written `demo.target` drops `old-fn` but still calls it. Mutation
+    check: without removing the namespace before its file loads, that
+    case passes the gate, and the written-`demo.dep` case fails on the
+    misnamed file instead of `No such var`. Mutation checks: with
     `require` for the files whose names resolve to them, the
     required-declaring-file case and the compiled-class case fail; with
     one pass in the given order, the `demo.dep` case fails;

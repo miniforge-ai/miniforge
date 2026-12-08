@@ -117,8 +117,10 @@
    loads a newer compiled class in place of the source. First come the
    files whose namespace name the classpath resolves to them, each after
    the written namespaces its ns form requires: its dependencies' ns forms
-   register their names, so its require does not load them again. The
-   other files come last, so a written namespace is compiled against the
+   register their names, so its require does not load them again. Each
+   goes into a fresh namespace: one that an earlier load populated, as
+   from a newer compiled class, is removed first, so no var the written
+   source dropped stays defined. The other files come last, so a written namespace is compiled against the
    file its required names resolve to. A namespace required here whose
    file declares another fails the load: the declared name is registered
    as loaded, so a later require skips the declared namespace's own file,
@@ -195,7 +197,8 @@
        (.start))
      (let [before  (loaded-libs)
            loading (future (let [paths (filter ns-form (filter on-cp? targets))]
-                             (run! load-file (dependency-order (filter named-here paths)))
+                             (run! (fn [path] (remove-ns (named-here path)) (load-file path))
+                                   (dependency-order (filter named-here paths)))
                              (run! load-file (remove named-here paths))
                              (when-let [pairs (not-empty (misnamed before))]
                                (throw (ex-info (str "Required namespaces whose files declare another namespace,"

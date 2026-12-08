@@ -127,9 +127,23 @@
   "deps.edn of a temp project whose classpath also holds compiled classes."
   "{:paths [\"src\" \"classes\"] :deps {org.clojure/clojure {:mvn/version \"1.12.0\"}}}")
 
-(def ^{:stratum 0} ^:private compile-caller
-  "Compiles demo.caller and what it requires into classes/."
-  "(binding [*compile-path* \"classes\"] (compile 'demo.caller))")
+(def ^{:stratum 0} ^:private target-path "src/demo/target.clj")
+
+(def ^{:stratum 0} ^:private compiled-target-source
+  "demo.target as compiled: it defines old-fn."
+  "(ns demo.target)\n(defn old-fn [] :old)\n")
+
+(def ^{:stratum 0} ^:private broken-target-source
+  "demo.target as written: it drops old-fn and still calls it."
+  "(ns demo.target)\n(defn call [] (old-fn))\n")
+
+(def ^{:stratum 0} ^:private bridge-source
+  "An unwritten namespace that requires demo.target."
+  "(ns demo.bridge\n  (:require [demo.target]))\n")
+
+(def ^{:stratum 0} ^:private bridge-client-source
+  "A namespace that requires demo.bridge."
+  "(ns demo.client\n  (:require [demo.bridge]))\n")
 
 (def ^{:stratum 0} ^:private nameless-ns-path
   "A written file whose ns form names no namespace."
@@ -167,6 +181,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} compiled-project!
+  "A temp project holding FILES, with COMPILE-NS and what it requires
+   compiled into classes/, then REWRITES ({path content}) written over its
+   sources, with every class dated an hour ahead of them. Returns its dir."
+  [files compile-ns rewrites]
+  (let [dir (temp-project! (assoc files "deps.edn" aot-deps "classes/.keep" ""))]
+    (run/run-on-host {:execution/worktree-path dir}
+                     ["clojure" "-M" "-e" (str "(binding [*compile-path* \"classes\"] (compile '" compile-ns "))")]
+                     outer-bound-ms)
+    (doseq [[path content] rewrites]
+      (spit (str (fs/path dir path)) content))
+    (doseq [class (fs/glob dir "classes/**.class")]
+      (fs/set-last-modified-time class (.plusSeconds (java.time.Instant/now) 3600)))
+    dir))
+
 (defn- ^{:stratum 1} check-in!
   "Run the :load gate on FILES written into a temp project holding
    PROJECT-FILES, and delete the project after."
@@ -196,23 +225,30 @@
         (assoc outcome :result (program/outcome->result outcome [:dev :test] inner-bound-ms)))
       (finally (fs/delete-tree dir)))))
 
-(deftest ^{:stratum 1} a-newer-compiled-class-does-not-stand-in-for-the-source-test
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-newer-compiled-class-does-not-stand-in-for-the-source-test
   (testing "given demo.caller compiled while loadable, then a broken source older than its class → the source fails the gate"
-    (let [dir (temp-project! {"deps.edn" aot-deps "src/demo/dep.clj" dep-source caller-path loadable-caller
-                              "classes/.keep" ""})]
+    (let [dir (compiled-project! {"src/demo/dep.clj" dep-source caller-path loadable-caller}
+                                 'demo.caller {caller-path unloadable-caller})]
       (try
-        (run/run-on-host {:execution/worktree-path dir} ["clojure" "-M" "-e" compile-caller] outer-bound-ms)
-        (spit (str (fs/path dir caller-path)) unloadable-caller)
-        (doseq [class (fs/glob dir "classes/**.class")]
-          (fs/set-last-modified-time class (.plusSeconds (java.time.Instant/now) 3600)))
         (let [result (gate/check-gate :load {:code/files [(written-file caller-path unloadable-caller :modify)]}
                                       {:execution/worktree-path dir})]
           (is (seq (fs/glob dir "classes/demo/caller__init.class")))
           (is (false? (:passed? result)))
           (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))
+        (finally (fs/delete-tree dir)))))
+  (testing "given demo.target's class defining old-fn, loaded first through an unwritten bridge, and a written source that drops old-fn but calls it → the source fails the gate"
+    (let [dir (compiled-project! {target-path compiled-target-source "src/demo/bridge.clj" bridge-source}
+                                 'demo.bridge {target-path broken-target-source client-path bridge-client-source})]
+      (try
+        (let [result (gate/check-gate :load {:code/files [(written-file client-path bridge-client-source :create)
+                                                          (written-file target-path broken-target-source :modify)]}
+                                      {:execution/worktree-path dir})]
+          (is (seq (fs/glob dir "classes/demo/target__init.class")))
+          (is (false? (:passed? result)))
+          (is (str/includes? (-> result :errors first :message) "old-fn")))
         (finally (fs/delete-tree dir))))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} a-load-past-its-bound-stops-its-own-jvm-test
   (testing "given a namespace whose load outlives the JVM's bound → the JVM stops itself and reports a timeout"
@@ -285,10 +321,10 @@
       (let [result (check-in! project [client caller])]
         (is (false? (:passed? result)))
         (is (str/includes? (-> result :errors first :message) "{demo.dep-shadow demo.dep}"))))
-    (testing "given the same with demo.dep's own file written too → the gate fails, naming both"
+    (testing "given the same with demo.dep's own file written too → it loads into a fresh demo.dep, and demo.caller fails"
       (let [result (check-in! project [client (written-file "src/demo/dep.clj" dep-source :modify) caller])]
         (is (false? (:passed? result)))
-        (is (str/includes? (-> result :errors first :message) "{demo.dep-shadow demo.dep}"))))
+        (is (str/includes? (-> result :errors first :message) "No such var: dep/absent"))))
     (testing "given demo.client naming demo.dep-shadow with :as-alias before it requires it → the gate fails, naming both"
       (let [result (check-in! (assoc project client-path alias-first-client-source)
                               [(written-file client-path alias-first-client-source :create) caller])]
