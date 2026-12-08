@@ -73,6 +73,16 @@
        "  (n [_ x]\n"
        "    (str \"raw \" x)))\n"))
 
+(defn- ^{:stratum 0} twin-records
+  "Records S and T, each with a method on lines 4-5 and from line 8: S's
+   body is `{:ok c}`, T's is BODY's lines."
+  [& body]
+  (str "(ns demo.core)\n"
+       "(defrecord S [c]\n  P\n  (m [_]\n    {:ok c}))\n"
+       "(defrecord T [c]\n  P\n  (m [_]\n"
+       (str/join "\n" (map #(str "    " %) body))
+       "))\n"))
+
 (def ^{:stratum 0} ^:private namespace-source
   "A namespace whose head is on line 1, its docstring on lines 2-3 and its
    :require clause on lines 4-5."
@@ -146,6 +156,14 @@
   (is (= #{8} (edited-forms/edited-lines path (str/replace record "x)))" "x))\n  (o [_] 1))")
                                          record #{7 8}))
       "an appended method, whose record's closing delimiter moves off the method above"))
+
+(deftest ^{:stratum 1} nothing-inside-a-form-the-base-vouches-for-is-edited-test
+  (let [commented (str/replace record "  (n [_ x]" "  ;; why\n  (n [_ x]")
+        moved     (str/replace commented "(ns demo.core)\n" "(ns demo.core)\n(def a 1)\n")]
+    (is (= #{} (edited-forms/edited-lines path moved (str commented "(def a 1)\n") #{3 4 5 6 7 8 9}))
+        "a comment between the methods of a record the diff reports as moved"))
+  (is (= #{8 9} (edited-forms/edited-lines path (twin-records "{:ok c}") (twin-records "(log)" "{:ok c}") #{}))
+      "a method a deleted line made like the one in another record leaves that one unedited"))
 
 (deftest ^{:stratum 1} a-namespace-clause-edit-leaves-its-docstring-unedited-test
   (is (= #{4 5 6} (edited-forms/edited-lines path (str/replace namespace-source "b]))"

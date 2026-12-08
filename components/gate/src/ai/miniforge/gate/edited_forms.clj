@@ -26,8 +26,12 @@
    type's fields) and each later element whole: a namespace's docstring
    and each clause, a record's protocols and each method implementation.
    They sit beside the head, not inside it, so a field added to a record
-   edits its head alone and leaves its unchanged methods unedited. In EDN,
-   a map's units are its
+   edits its head alone and leaves its unchanged methods unedited. These
+   parts only narrow the form: a line is edited only when it is also
+   edited with every form whole, so nothing inside a form the base vouches
+   for whole is edited, neither a comment between the methods of a record
+   the diff reports as moved nor a method that an edit elsewhere copied.
+   In EDN, a map's units are its
    head (its source before its first entry, from its key or its form's
    start) and its entries, key to value, and a nested map gives its own head
    and entries: one edited key of a message catalog leaves the catalog's
@@ -62,6 +66,7 @@
    anomaly: nothing in it can be placed inside or outside an edit."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.messages :as msg]
+            [clojure.set :as set]
             [clojure.string :as str]
             [edamame.core :as edamame]
             [slingshot.slingshot :refer [try+]]))
@@ -259,7 +264,7 @@
    (both 1-based), its source text, and its context:
    its top-level form's position (in EDN data, nil elsewhere) followed by
    the source texts of the heads enclosing it. A unit is a top-level form,
-   or the head or a part of one `head-sizes` names (see
+   or the head or a part of one SIZES names (`head-sizes` unless given; see
    `code-unit-bounds`); in EDN data (DATA? true), a map's head or entry or
    a vector's head or element (see `unit-bounds`). An :invalid-input
    anomaly when edamame cannot read CONTENT. Every syntax is enabled,
@@ -270,34 +275,35 @@
    and parts (`with-parts`): locations alone would hide duplicates. In that
    read a tag's reader unwraps its value, so a tagged literal is wrapped
    once."
-  [content data?]
-  (try+
-    (let [opts      {:all          true
-                     :read-cond    :preserve
-                     :auto-resolve alias-namespace}
-          lines     (vec (str/split-lines content))
-          text      (partial span-text lines)
-          positions (if data? (range) (repeat nil))
-          bounds    (if data? unit-bounds (partial code-unit-bounds head-sizes))
-          span      (fn [[position heads from to]]
-                      {:start (:row from) :end (:end-row to)
-                       :start-col (:col from) :end-col (:end-col to)
-                       :text (text [from to]) :context (into [position] (map text heads))})]
-      (edamame/parse-string-all content (assoc opts :readers tagged-reader))
-      (->> (edamame/parse-string-all content (assoc opts
-                                                    :readers     (constantly :obj)
-                                                    :postprocess with-parts))
-           (mapcat bounds positions)
-           (map span)
-           (sort-by :start)
-           vec))
-    (catch [:type :edamame/error] _
-      (anomaly/exception-anomaly :invalid-input (msg/t :edited-forms/unreadable)
-                                 (:throwable &throw-context)))
-    ;; A built-in tag reader refuses an invalid literal with a plain
-    ;; RuntimeException rather than an edamame error.
-    (catch RuntimeException e
-      (anomaly/exception-anomaly :invalid-input (msg/t :edited-forms/unreadable) e))))
+  ([content data?] (form-spans content data? head-sizes))
+  ([content data? sizes]
+   (try+
+     (let [opts      {:all          true
+                      :read-cond    :preserve
+                      :auto-resolve alias-namespace}
+           lines     (vec (str/split-lines content))
+           text      (partial span-text lines)
+           positions (if data? (range) (repeat nil))
+           bounds    (if data? unit-bounds (partial code-unit-bounds sizes))
+           span      (fn [[position heads from to]]
+                       {:start (:row from) :end (:end-row to)
+                        :start-col (:col from) :end-col (:end-col to)
+                        :text (text [from to]) :context (into [position] (map text heads))})]
+       (edamame/parse-string-all content (assoc opts :readers tagged-reader))
+       (->> (edamame/parse-string-all content (assoc opts
+                                                     :readers     (constantly :obj)
+                                                     :postprocess with-parts))
+            (mapcat bounds positions)
+            (map span)
+            (sort-by :start)
+            vec))
+     (catch [:type :edamame/error] _
+       (anomaly/exception-anomaly :invalid-input (msg/t :edited-forms/unreadable)
+                                  (:throwable &throw-context)))
+     ;; A built-in tag reader refuses an invalid literal with a plain
+     ;; RuntimeException rather than an edamame error.
+     (catch RuntimeException e
+       (anomaly/exception-anomaly :invalid-input (msg/t :edited-forms/unreadable) e)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -307,23 +313,31 @@
    lines the change ADDED. In a form file, the lines of every edited unit
    (see the namespace docstring), the added lines outside every unit and
    the added lines that hold more than structural residue beside their
-   units; an anomaly when CONTENT or BASE cannot be read. In any other
-   file, the added lines."
-  [path content base added]
-  (if-not (form-file? path)
-    (set added)
-    (let [data?      (data-file? path)
-          forms      (form-spans content data?)
-          base-forms (if base (form-spans base data?) [])]
-      (cond
-        (anomaly/anomaly? forms)      forms
-        (anomaly/anomaly? base-forms) base-forms
-        :else (let [{touched true untouched false} (group-by #(holds-added? added %) forms)
-                    {inside true outside false}    (group-by #(within-form? forms %) added)
-                    unvouched                      (set (unmatched-forms forms base-forms))
-                    edited-units                   (concat (filter unvouched touched)
-                                                           (unmatched-forms untouched base-forms))
-                    line-texts                     (vec (str/split-lines content))]
-                (-> (set outside)
-                    (into (filter (partial foreign-text? line-texts forms)) inside)
-                    (into (mapcat span-lines) edited-units)))))))
+   units; an anomaly when CONTENT or BASE cannot be read. In Clojure
+   source, the units split the forms SIZES names into head and parts
+   (`head-sizes` unless given; see `form-spans`), and without SIZES a line
+   is edited only when the reading with every form whole edits it too, so
+   the parts only narrow that reading. In any other file, the added lines."
+  ([path content base added]
+   (let [split (edited-lines path content base added head-sizes)]
+     (if (or (data-file? path) (anomaly/anomaly? split))
+       split
+       (set/intersection split (edited-lines path content base added {})))))
+  ([path content base added sizes]
+   (if-not (form-file? path)
+     (set added)
+     (let [data?      (data-file? path)
+           forms      (form-spans content data? sizes)
+           base-forms (if base (form-spans base data? sizes) [])]
+       (cond
+         (anomaly/anomaly? forms)      forms
+         (anomaly/anomaly? base-forms) base-forms
+         :else (let [{touched true untouched false} (group-by #(holds-added? added %) forms)
+                     {inside true outside false}    (group-by #(within-form? forms %) added)
+                     unvouched                      (set (unmatched-forms forms base-forms))
+                     edited-units                   (concat (filter unvouched touched)
+                                                            (unmatched-forms untouched base-forms))
+                     line-texts                     (vec (str/split-lines content))]
+                 (-> (set outside)
+                     (into (filter (partial foreign-text? line-texts forms)) inside)
+                     (into (mapcat span-lines) edited-units))))))))
