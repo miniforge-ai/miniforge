@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 978 reportable lines, over the 600-line budget; the override and its
+is 1013 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -101,16 +101,20 @@ rationale are in the PR description.
   directory whose first form is an `ns` form; the reader skips comments
   before it. `load-file` compiles each exact written source. `require`
   would not: it loads whichever file the classpath resolves the name to,
-  skips a name that an earlier `ns` form registered, and loads a compiled
-  class that is newer than the source. Files whose namespace name the
+  and skips a name that an earlier `ns` form registered. Files whose namespace name the
   classpath resolves to them go first, each after the written namespaces
   that its `ns` form loads. An `:as-alias` alone loads none, so a cycle
   through one does not load a file twice. A dependency's `ns` form registers its
   name, so the dependent's `require` does not load it again. Each of
   these files goes into a fresh namespace: if an earlier load populated
-  it, for example from a newer compiled class reached through an
-  unwritten namespace, it is removed first, so a var the written source
-  dropped does not stay defined. Files that
+  it, for example a file that declares its name, it is removed first, so
+  it holds only the vars its written source defines. While the files
+  load, a namespace's compiled class in a classpath directory does not
+  load when the namespace has a source, so each namespace they reach,
+  written or not, compiles from source as in a fresh build. Unwritten
+  namespaces are included because a compiled class runs its `require`s
+  through its own class loader, which would load a written namespace's
+  stale class. Classes in jars still load. Files that
   declare a name resolving elsewhere go last, so a written namespace is
   compiled against the file its required names resolve to. After the
   loads, a namespace that was required during them and whose file
@@ -267,14 +271,17 @@ rationale are in the PR description.
   - a compiled `demo.caller` class newer than the broken written source
     does not stand in for it: the gate fails. Nor does a compiled
     `demo.target` class that defines `old-fn` and that a written
-    namespace reaches first through an unwritten `demo.bridge`, when the
-    written `demo.target` drops `old-fn` but still calls it. Mutation
-    check: without removing the namespace before its file loads, that
-    case passes the gate, and the written-`demo.dep` case fails on the
-    misnamed file instead of `No such var`. Mutation checks: with
-    `require` for the files whose names resolve to them, the
-    required-declaring-file case and the compiled-class case fail; with
-    one pass in the given order, the `demo.dep` case fails;
+    namespace reaches first through an unwritten `demo.bridge`, whether
+    the written `demo.target` drops `old-fn` but still calls it, or drops
+    it while a written client calls it through `demo.bridge`. The client
+    case passed the gate before compiled classes were refused. Mutation
+    checks: without the class loader binding, or with no class refused,
+    the client case passes the gate; without removing the namespace
+    before its file loads, the written-`demo.dep` case fails on the
+    misnamed file instead of `No such var`; with `require` for the files
+    whose names resolve to them, the written-`demo.dep` case and the case
+    of a written namespace requiring the file that declares `demo.caller`
+    fail; with one pass in the given order, the `demo.dep` case fails;
   - a namespace whose load outlives the JVM's bound stops its own JVM,
     with the timed-out message;
   - a loadable namespace whose shutdown hook blocks exits 0 and passes. A

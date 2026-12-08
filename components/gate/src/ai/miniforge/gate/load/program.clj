@@ -114,15 +114,19 @@
    `self-stop-exit-code` and `misnamed-message` to :load/misnamed: loads
    each one under a classpath directory whose first form is an ns form,
    with load-file, so each written source is compiled: `require` skips a
-   name an earlier ns form registered, and loads a newer compiled class in
-   place of the source. First come the files whose namespace name the
-   classpath resolves to them, each after the written namespaces its ns
-   form loads (an :as-alias alone loads none): its dependencies' ns forms
-   register their names, so its require does not load them again. Each
-   goes into a fresh namespace: one that an earlier load populated, as
-   from a newer compiled class, is removed first, so no var the written
-   source dropped stays defined. The other files come last, so a written
-   namespace is compiled against the file its required names resolve to.
+   name an earlier ns form registered. First come the files whose
+   namespace name the classpath resolves to them, each after the written
+   namespaces its ns form loads (an :as-alias alone loads none): its
+   dependencies' ns forms register their names, so its require does not
+   load them again. Each goes into a fresh namespace: one that an earlier
+   load populated, as a file declaring its name does, is removed first, so
+   it holds only the vars its written source defines. While they load, a
+   namespace's compiled class in a classpath directory does not load when
+   the namespace has a source, so each namespace they reach compiles from
+   source, as in a fresh build. That covers unwritten namespaces too: a
+   compiled class requires through its own class loader. The other files
+   come last, so a written namespace is compiled against the file its
+   required names resolve to.
    A namespace required here whose file declares another fails the load:
    the declared name is registered as loaded, so a later require skips the
    declared namespace's own file, and loading that file into the reused
@@ -197,6 +201,20 @@
                                    :let [declared (some-> (resource-of lib) ns-form second)]
                                    :when (and (symbol? declared) (not= lib declared))]
                                [lib declared])))
+         source-loader (fn []
+                         (let [parent  (clojure.lang.RT/baseLoader)
+                               hidden? (fn [class-name]
+                                         (when (.endsWith class-name "__init")
+                                           (let [base (.replace (subs class-name 0 (- (count class-name) (count "__init"))) \. \/)
+                                                 url  (.getResource parent (str base "__init.class"))]
+                                             (and url (= "file" (.getProtocol url))
+                                                  (or (.getResource parent (str base ".clj"))
+                                                      (.getResource parent (str base ".cljc")))))))]
+                           (proxy [ClassLoader] [parent]
+                             (loadClass [class-name & _]
+                               (if (hidden? class-name)
+                                 (throw (ClassNotFoundException. class-name))
+                                 (.loadClass parent class-name))))))
          stop-children (fn []
                          (run! (fn [child] (.destroyForcibly child))
                                (.toArray (.descendants (java.lang.ProcessHandle/current)))))
@@ -210,7 +228,7 @@
      (System/setOut quiet)
      (alter-var-root #'*out* (constantly (java.io.PrintWriter. quiet)))
      (let [before  (loaded-libs)
-           loading (future (with-bindings (get-thread-bindings)
+           loading (future (with-bindings (assoc (get-thread-bindings) clojure.lang.Compiler/LOADER (source-loader))
                              (let [paths (filter ns-form (filter on-cp? targets))]
                                (run! (fn [path] (remove-ns (named-here path)) (load-file path))
                                      (dependency-order (filter named-here paths)))

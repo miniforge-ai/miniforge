@@ -160,6 +160,15 @@
   "demo.target as written: it drops old-fn and still calls it."
   "(ns demo.target)\n(defn call [] (old-fn))\n")
 
+(def ^{:stratum 0} ^:private dropped-target-source
+  "demo.target as written: it drops old-fn."
+  "(ns demo.target)\n(defn new-fn [] :new)\n")
+
+(def ^{:stratum 0} ^:private bridge-caller-source
+  "A namespace that reaches demo.target only through demo.bridge and calls
+   old-fn, which only the compiled demo.target defines."
+  "(ns demo.client\n  (:require [demo.bridge]))\n(defn call [] (demo.target/old-fn))\n")
+
 (def ^{:stratum 0} ^:private bridge-source
   "An unwritten namespace that requires demo.target."
   "(ns demo.bridge\n  (:require [demo.target]))\n")
@@ -279,6 +288,16 @@
           (is (seq (fs/glob dir "classes/demo/target__init.class")))
           (is (false? (:passed? result)))
           (is (str/includes? (-> result :errors first :message) "old-fn")))
+        (finally (fs/delete-tree dir)))))
+  (testing "given that class, a written demo.target that drops old-fn, and a written client calling old-fn through the unwritten bridge → the client fails the gate"
+    (let [dir (compiled-project! {target-path compiled-target-source "src/demo/bridge.clj" bridge-source}
+                                 'demo.bridge {target-path dropped-target-source client-path bridge-caller-source})]
+      (try
+        (let [result (gate/check-gate :load {:code/files [(written-file client-path bridge-caller-source :create)
+                                                          (written-file target-path dropped-target-source :modify)]}
+                                      {:execution/worktree-path dir})]
+          (is (false? (:passed? result)))
+          (is (str/includes? (-> result :errors first :message) "No such var: demo.target/old-fn")))
         (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 2} a-load-past-its-bound-stops-its-own-jvm-test
