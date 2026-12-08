@@ -26,7 +26,7 @@
    leading `-C <path>` and any `-c <name>=<value>` options before the
    subcommand, so a mock dispatches on the subcommand alone."
   [args]
-  (loop [tail (drop 2 args)]
+  (loop [tail (drop 2 (if (map? (first args)) (rest args) args))]
     (if (= "-c" (first tail))
       (recur (drop 2 tail))
       tail)))
