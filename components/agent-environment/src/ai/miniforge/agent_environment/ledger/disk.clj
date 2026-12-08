@@ -175,9 +175,7 @@
 
 (defn ^{:stratum 1} confirm-file!
   "Force `file`, already in place, and its directory ancestry to stable
-   storage, as a publish does after placing a file: nil once a file a
-   write left visible but did not confirm is durable, else the store's
-   refusal."
+   storage as a publish does: nil once it is durable, else the refusal."
   [^File file]
   (let [confirmed (durability/confirm! file)]
     (when (anomaly/anomaly? confirmed)
@@ -292,11 +290,8 @@
           :ledger/text text}))))
 
 (defn ^{:stratum 2} publish-text-new!
-  "Write `text` as `file`, which must not exist yet, as `publish-new!`
-   writes a value: forced to stable storage with its directory entry
-   before the SHA-256 of its UTF-8 bytes is returned, and never replacing
-   an existing `file`. Text with no UTF-8 form is refused before anything
-   is written."
+  "Write `text` as new `file` as `publish-new!` writes a value, returning
+   the SHA-256 of its UTF-8 bytes; text with no UTF-8 form is refused."
   [^File file text]
   (let [target (.getAbsoluteFile file)]
     (with-io-failure :write target

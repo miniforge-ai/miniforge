@@ -109,9 +109,8 @@
                                                              conflicts)})))
 
 (defn- ^{:stratum 0} named-apart
-  "Each of `chains` whose key equals one of `held-keys` under another
-   directory name, as a conflict at revision 1: the journal lists equal
-   keys once, so restoring it beside the held one would hide a history."
+  "Each of `chains` whose key equals a held one named apart, as a conflict
+   at revision 1: the journal lists equal keys once, hiding a history."
   [chains held-keys]
   (for [{k :ledger/key :as chain} chains
         :when (some (fn [held] (and (= held k) (not= (chain-files/name-of held) (chain-files/name-of k)))) held-keys)]
