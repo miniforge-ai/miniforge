@@ -71,8 +71,9 @@ The hook-free commit is unchanged.
   rewrite would be a check it could switch off, the same reason commits are
   hook-free. It lists the base tree before it reads the file. A missing file
   means no declaration. A listed file that git cannot read, or that is not
-  one EDN map, is `:unreadable`. The text is read by `config/parse-config`,
-  the config component's strict reader, so a second form after the map is
+  one EDN map, is `:unreadable`. The text is read by
+  `config.interface.file/parse-config`, the config component's strict
+  reader, so a second form after the map is
   an error rather than silently ignored. If git cannot list the base, the
   result is `:unlisted`. Changed paths are the base diff (ACMRT) plus
   untracked unignored files, so an earlier attempt that is already
@@ -107,9 +108,12 @@ The hook-free commit is unchanged.
 - `gate/deps.edn`: depends on `subprocess` and `config`. Every project that
   contains `gate` already contains both, and `config` does not depend on
   `gate`.
-- `config/interface.clj`: exposes the existing `file/parse-config` as
+- `config/interface/file.clj`: exposes the existing `file/parse-config` as
   `parse-config`, so the gate reads the declaration with the same rules as
-  every other miniforge config file.
+  every other miniforge config file. It goes in this sub-interface, not
+  `config.interface`, because bb tasks such as `lsp-mcp-bridge` load
+  `config.interface` on a classpath without `file-durability`; `bb
+  check:bb-classpaths` caught the first placement.
 - Messages: `:repo-lint/*` in the gate catalog.
 - `projects/miniforge/deps.edn`: the `:integration` alias adds
   `components/gate/test`, for the integration test's fixtures.

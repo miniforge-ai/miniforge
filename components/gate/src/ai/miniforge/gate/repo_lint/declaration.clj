@@ -30,7 +30,7 @@
    base, committed or not, plus untracked files git does not ignore: a
    retry's earlier attempts are already committed."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
-            [ai.miniforge.config.interface :as config]
+            [ai.miniforge.config.interface.file :as config-file]
             [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.schema.interface :as schema]
             [clojure.string :as str]))
@@ -94,7 +94,7 @@
    list BASE, `{:status :absent}` when there is no file, the file is blank
    or comment-only, or it declares no `:repo-lint/linters`, `{:status
    :unreadable}` when the file is there but git cannot read it or it is
-   not one EDN map (`config/parse-config`), `{:status :invalid :errors e}`
+   not one EDN map (`config-file/parse-config`), `{:status :invalid :errors e}`
    when the linters fail `Linters`, else `{:status :declared :linters
    [...]}`. Listing first keeps a failed read from passing as no file."
   [ctx base]
@@ -102,7 +102,7 @@
                                                          base "--" config-path))
         listed? (not (str/blank? listing))
         text    (when listed? (git-change/base-text ctx base config-path))
-        data    (some->> text (config/parse-config config-path))
+        data    (some->> text (config-file/parse-config config-path))
         linters (when (map? data) (get data :repo-lint/linters))
         errors  (when (some? linters) (schema/explain Linters linters))]
     (cond
