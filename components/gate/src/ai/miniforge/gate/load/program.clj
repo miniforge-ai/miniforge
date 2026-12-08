@@ -128,14 +128,18 @@
    so a written namespace is compiled against the file its required names
    resolve to. Each file goes into a fresh namespace: one that an earlier
    load populated, as a file declaring its name does, is removed first, so
-   it holds only the vars its written source defines. A loaded namespace whose file declares another fails the
-   load, whether it loaded here or before the program: the declared name
-   is registered as loaded, so a later require skips the declared
-   namespace's own file, and loading that file into the reused namespace
-   keeps the vars the misnamed file defined. The files load in a thread
-   that rebinds the vars clojure.main binds, so a file can set! one as in
-   clojure.main's own thread. What they print to stdout, through
-   *out* or System/out, is discarded: the report the gate reads, printed
+   it holds only the vars its written source defines. When that namespace
+   was loaded, each loaded one whose ns form loads it, directly or through
+   others, is unloaded with it, so a later require loads that one again
+   against the fresh namespace, with the methods it adds. A loaded
+   namespace whose file declares another fails the load, whether it
+   loaded here or before the program: the declared name is registered as
+   loaded, so a later require skips the declared namespace's own file,
+   and loading that file into the reused namespace keeps the vars the
+   misnamed file defined. The files load in a thread that rebinds the vars
+   clojure.main binds, so a file can set! one as in clojure.main's own
+   thread. What they print to stdout, through *out* or System/out, is
+   discarded: the report the gate reads, printed
    with the printer's defaults, is stdout's last line, and no flood of
    output reaches the run's capture limit.
    :gate.load/not-on-classpath lists the paths off it, and the JVM halts
@@ -171,10 +175,6 @@
                       (let [ns-sym (second (ns-form path))]
                         (when (and (symbol? ns-sym) (resolves-to? ns-sym path))
                           ns-sym)))
-         load-fresh (fn [path]
-                      (let [ns-sym (second (ns-form path))]
-                        (when (symbol? ns-sym) (remove-ns ns-sym))
-                        (load-file path)))
          lib-names (fn [form]
                      (let [libspec? (fn [x] (or (symbol? x)
                                                 (and (vector? x) (or (nil? (second x)) (keyword? (second x))))))
@@ -220,15 +220,19 @@
                                (if (compiled-over-source? parent class-name)
                                  (throw (ClassNotFoundException. class-name))
                                  (.loadClass parent class-name))))))
-         stale-preloads (fn []
-                          (let [libs    (loaded-libs)
-                                deps-of (into {} (for [lib libs] [lib (or (some-> (resource-of lib) ns-form lib-names) #{})]))
-                                grow    (fn [stale] (into stale (filter (fn [lib] (some stale (deps-of lib))) libs)))]
-                            (loop [stale (set (filter (fn [lib] (compiled-over-source? (clojure.lang.RT/baseLoader)
-                                                                                         (str (.replace (name lib) \- \_) "__init")))
-                                                      libs))]
-                              (let [more (grow stale)]
-                                (if (= more stale) stale (recur more))))))
+         dependents (fn [roots]
+                      (let [libs    (loaded-libs)
+                            deps-of (into {} (for [lib libs] [lib (or (some-> (resource-of lib) ns-form lib-names) #{})]))
+                            grow    (fn [found] (into found (filter (fn [lib] (some found (deps-of lib))) libs)))]
+                        (loop [found (set roots)]
+                          (let [more (grow found)]
+                            (if (= more found) found (recur more))))))
+         unload (fn [lib] (dosync (alter @#'clojure.core/*loaded-libs* disj lib)) (remove-ns lib))
+         load-fresh (fn [path]
+                      (let [ns-sym (second (ns-form path))]
+                        (when (symbol? ns-sym)
+                          (run! unload (if ((loaded-libs) ns-sym) (dependents #{ns-sym}) [ns-sym])))
+                        (load-file path)))
          stop-children (fn []
                          (run! (fn [child] (.destroyForcibly child))
                                (.toArray (.descendants (java.lang.ProcessHandle/current)))))
@@ -244,8 +248,9 @@
      (try
        (System/setOut quiet)
        (alter-var-root #'*out* (constantly (java.io.PrintWriter. quiet)))
-       (run! (fn [lib] (dosync (alter @#'clojure.core/*loaded-libs* disj lib)) (remove-ns lib))
-             (stale-preloads))
+       (run! unload (dependents (filter (fn [lib] (compiled-over-source? (clojure.lang.RT/baseLoader)
+                                                                         (str (.replace (name lib) \- \_) "__init")))
+                                        (loaded-libs))))
        (let [loading (future (with-bindings (assoc (get-thread-bindings) clojure.lang.Compiler/LOADER (source-loader))
                                (let [paths (filter ns-form (filter on-cp? targets))]
                                  (run! load-fresh (dependency-order (filter named-here paths)))

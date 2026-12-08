@@ -496,6 +496,20 @@
                                (written-file client-path client-source :create)])]
         (is (true? (:passed? result)))))))
 
+(deftest ^{:stratum 2} a-refreshed-namespace-keeps-its-extensions-test
+  (testing "given written demo.first, demo.multi and demo.second, where demo.first loads demo.multi through an unwritten demo.impl that extends its multimethod, and demo.second calls it → passes"
+    (let [files  {"src/demo/first.clj"  "(ns demo.first\n  (:require [demo.impl]))\n"
+                  "src/demo/multi.clj"  "(ns demo.multi)\n(defmulti describe :kind)\n"
+                  "src/demo/second.clj" (str "(ns demo.second\n  (:require [demo.impl] [demo.multi :as multi]))\n"
+                                             "(def described (multi/describe {:kind :thing}))\n")}
+          result (check-in! (assoc files
+                                   "deps.edn" clojure-version-deps
+                                   "src/demo/impl.clj" (str "(ns demo.impl\n  (:require [demo.multi :as multi]))\n"
+                                                            "(defmethod multi/describe :thing [_] :a-thing)\n"))
+                            (mapv (fn [path] (written-file path (files path) :create))
+                                  ["src/demo/first.clj" "src/demo/multi.clj" "src/demo/second.clj"]))]
+      (is (true? (:passed? result)) (-> result :errors first :message)))))
+
 (deftest ^{:stratum 2} what-a-loaded-namespace-prints-does-not-hide-the-report-test
   (testing "given a namespace whose thread floods stdout past the capture limit → passes"
     (let [result (check-in! {"deps.edn" clojure-version-deps noisy-path flooding-source}

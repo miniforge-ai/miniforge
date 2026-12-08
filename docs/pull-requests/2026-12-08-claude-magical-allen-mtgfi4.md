@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1120 reportable lines, over the 600-line budget; the override and its
+is 1138 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -124,7 +124,11 @@ rationale are in the PR description.
   compiled against the file its required names resolve to. Each written
   file goes into a fresh namespace: if an earlier load populated it, for
   example a file that declares its name, it is removed first, so it holds
-  only the vars its written source defines. After the
+  only the vars its written source defines. When that namespace was
+  loaded, each loaded namespace whose `ns` form loads it, directly or
+  through others, is unloaded with it, so a later `require` loads that
+  namespace again against the fresh one, with the methods it adds. After
+  the
   loads, a loaded namespace whose file declares another namespace fails
   the load. Every registered name is checked: one registered before the
   program, as by a classpath `user.clj`, and one that already has a
@@ -273,6 +277,13 @@ rationale are in the PR description.
     without redirecting `*out*`, or without redirecting `System/out`, the
     first fails; without rebinding in the future, or without binding the
     printer for the report, the second fails;
+  - written `demo.first`, `demo.multi` and `demo.second` pass when
+    `demo.first` loads `demo.multi` through an unwritten `demo.impl` that
+    adds a `defmethod` to it, and `demo.second` calls that multimethod at
+    load. At the prior head, the fresh `demo.multi` lost the method while
+    `demo.impl` stayed registered, and the gate failed. Mutation checks:
+    unloading only the refreshed namespace, or not following dependents
+    through others, fails it;
   - a written `.cljc` of `demo.caller` that calls `old-fn` without
     defining it fails, though the written `.clj` of `demo.caller` defines
     it; at the prior head it passed against the `.clj` file's var.
