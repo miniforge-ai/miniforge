@@ -23,7 +23,9 @@
   (:require [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [ai.miniforge.gate.stale-references :as stale])
+            [ai.miniforge.gate.stale-references :as stale]
+            [ai.miniforge.gate.stale-references.check :as check]
+            [ai.miniforge.gate.stale-references.repo :as repo])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -186,16 +188,16 @@
 (deftest ^{:stratum 1} check-guards
   (testing "no changed files -> pass, no warnings"
     (is (= {:passed? true}
-           (stale/check-stale-references {} {:execution/worktree-path "/tmp"}))))
+           (check/check-stale-references {} {:execution/worktree-path "/tmp"}))))
   (testing "no worktree -> fail-open with a warning"
-    (let [r (stale/check-stale-references
+    (let [r (check/check-stale-references
              {:code/files [{:path "a.clj" :content "x" :action :modify}]} {})]
       (is (true? (:passed? r)))
       (is (= :stale-references-skipped (-> r :warnings first :type)))))
   (testing "worktree is not a git repo -> fail-open with the
             git-unavailable warning"
     (let [dir (str (Files/createTempDirectory "stale-ref-nogit" (make-array FileAttribute 0)))
-          r (stale/check-stale-references
+          r (check/check-stale-references
              {:code/files [{:path "a.clj" :content "x" :action :modify}]}
              {:execution/worktree-path dir})]
       (is (true? (:passed? r)))
@@ -203,7 +205,7 @@
   (testing "no readable after-content -> fail-open with the no-content
             warning"
     (let [dir (temp-git-repo {"a.clj" "(ns a)"})
-          r (stale/check-stale-references
+          r (check/check-stale-references
              {:code/file-paths ["missing.clj"]}
              {:execution/worktree-path dir})]
       (is (true? (:passed? r)))
@@ -219,7 +221,7 @@
                 consumer "(ns report (:require [producer :as p]))\n(defn skipped-count [r] (get (p/read-ledger) :skipped 0))"})
           new-producer "(ns producer)\n(defn read-ledger [] {:entries [] :torn-lines 0})"
           _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
+          result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
       (is (false? (:passed? result)))
@@ -236,7 +238,7 @@
                 "tasks/exact.clj" "(ns exact)\n(get {} :ledger/skip)"})
           new-producer "(ns producer)\n(defn read-ledger [] {:ledger/torn 0})"
           _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
+          result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
       (is (false? (:passed? result)))
@@ -253,7 +255,7 @@
                 "tasks/both.clj" "(ns both (:require [producer :as p]))\n(p/read-ledger-fast)\n(p/read-ledger)"})
           new-producer "(ns producer)\n(defn load-ledger [] {})\n(defn read-ledger-fast [] {})"
           _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
+          result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
       (is (false? (:passed? result)))
@@ -272,7 +274,7 @@
                 consumer "(ns cafe (:require [producer :as p]))\n(get (p/read-ledger) :skipped)"})
           new-producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"
           _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
+          result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
       (is (false? (:passed? result)))
@@ -290,7 +292,7 @@
         new-consumer "(ns report (:require [producer]))\n(get {} :torn-lines)"
         _ (spit (str dir "/" producer) new-producer)
         _ (spit (str dir "/" consumer) new-consumer)
-        result (stale/check-stale-references
+        result (check/check-stale-references
                 {:code/files [{:path producer :content new-producer :action :modify}
                               {:path consumer :content new-consumer :action :modify}]}
                 {:execution/worktree-path dir})]
@@ -306,7 +308,7 @@
                {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
                 consumer "(ns report (:require [producer]))\n(get {} :skipped)"})
           _ (spit (str dir "/" producer) "(ns producer)\n(defn read-ledger [] {:torn-lines 0})")
-          result (stale/check-stale-references
+          result (check/check-stale-references
                   {:code/files []}
                   {:execution/worktree-path dir})]
       (is (false? (:passed? result)))
@@ -319,7 +321,7 @@
       (spit (str dir "/ lead.clj") "(ns lead)\n")
       (spit (str dir "/README.md") "y\n")
       (is (= #{"README.md" "café.clj" " lead.clj"}
-             (set (#'stale/worktree-changed-paths dir "HEAD")))))))
+             (set (repo/worktree-changed-paths dir "HEAD")))))))
 
 (deftest ^{:stratum 1} check-measures-a-retry-from-the-task-base
   ;; Dogfood 2026-12-04: an earlier attempt added `:anomaly/message` to a
@@ -336,11 +338,11 @@
           retry "(ns producer)\n(defn f [] {:demo/other 1})"
           _ (spit (str dir "/" producer) retry)
           artifact {:code/files [{:path producer :content retry :action :modify}]}]
-      (is (true? (:passed? (stale/check-stale-references
+      (is (true? (:passed? (check/check-stale-references
                             artifact
                             {:execution/worktree-path dir
                              :execution/environment-metadata {:base-sha base}}))))
-      (is (false? (:passed? (stale/check-stale-references
+      (is (false? (:passed? (check/check-stale-references
                              artifact
                              {:execution/worktree-path dir})))
           "without a base the gate falls back to HEAD, the committed attempt")))
@@ -352,7 +354,7 @@
                 "tasks/report.clj" "(ns report (:require [producer]))\n(get {} :skipped)"})
           base (head-sha dir)
           _ (persist-attempt! dir {producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"})
-          result (stale/check-stale-references
+          result (check/check-stale-references
                   {:code/files []}
                   {:execution/worktree-path dir
                    :execution/environment-metadata {:base-sha base}})]

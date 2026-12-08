@@ -22,6 +22,7 @@
    code to get past the gate."
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.gate.stale-references :as stale]
+            [ai.miniforge.gate.stale-references.check :as check]
             [ai.miniforge.gate.stale-references-test :as base]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -47,7 +48,7 @@
   [before after files]
   (let [dir (base/temp-git-repo (assoc files producer before))]
     (spit (str dir "/" producer) after)
-    (stale/check-stale-references
+    (check/check-stale-references
      {:code/files [{:path producer :content after :action :modify}]}
      {:execution/worktree-path dir})))
 
