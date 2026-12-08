@@ -119,7 +119,10 @@
    `misnamed-message` to :load/misnamed: loads each one under a classpath
    directory whose first form is an ns form, plain or clojure.core/ns,
    with load-file, so each written source is compiled: `require` skips a
-   name an earlier ns form registered. First come the files whose
+   name an earlier ns form registered. A path counts as under a classpath
+   directory either as given or with its links resolved, so a file below
+   a link in a classpath directory counts, as does one written through a
+   link to a classpath directory. First come the files whose
    namespace name the classpath resolves to them, each after the written
    namespaces its ns form loads (an :as-alias alone loads none): its
    dependencies' ns forms register their names, so its require does not
@@ -159,12 +162,13 @@
    a process once the JVM has killed its own. Before each halt, and in a shutdown
    hook for an exit a loaded namespace makes, it kills each process
    descended from the JVM, so no process a load started outlives it."
-  '(let [roots  (map (fn [entry]
-                       (str (.getCanonicalPath (java.io.File. entry)) java.io.File/separator))
-                     (.split (System/getProperty "java.class.path") java.io.File/pathSeparator))
+  '(let [spellings (fn [path]
+                      (let [file (java.io.File. path)]
+                        [(str (.normalize (.toAbsolutePath (.toPath file)))) (.getCanonicalPath file)]))
+         roots  (mapcat (fn [entry] (map (fn [spelling] (str spelling java.io.File/separator)) (spellings entry)))
+                        (.split (System/getProperty "java.class.path") java.io.File/pathSeparator))
          on-cp? (fn [path]
-                  (let [file (.getCanonicalPath (java.io.File. path))]
-                    (some (fn [root] (.startsWith file root)) roots)))
+                  (some (fn [file] (some (fn [root] (.startsWith file root)) roots)) (spellings path)))
          ns-form (fn [path]
                    (with-open [r (java.io.PushbackReader. (clojure.java.io/reader path))]
                      (let [form (read {:eof nil :read-cond :allow} r)]

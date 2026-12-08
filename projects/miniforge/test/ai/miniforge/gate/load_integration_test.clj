@@ -520,6 +520,23 @@
                                   ["src/demo/first.clj" "src/demo/multi.clj" "src/demo/second.clj"]))]
       (is (true? (:passed? result)) (-> result :errors first :message)))))
 
+(deftest ^{:stratum 2} a-namespace-reached-through-a-link-is-loaded-test
+  (doseq [[layout files [link target] path]
+          [["src/demo, a link to a directory outside the classpath, and demo.caller written there"
+            {"src/.keep" "" "shared/demo/dep.clj" dep-source "shared/demo/caller.clj" unloadable-caller}
+            ["src/demo" "shared/demo"] caller-path]
+           ["linked, a link to src, and demo.caller written through it"
+            (project-with-caller unloadable-caller) ["linked" "src"] "linked/demo/caller.clj"]]]
+    (testing (str "given " layout ", calling a var its dependency lacks → the gate fails with the JVM's error")
+      (let [dir (temp-project! (assoc files "deps.edn" clojure-version-deps))]
+        (try
+          (fs/create-sym-link (fs/path dir link) (fs/path dir target))
+          (let [result (gate/check-gate :load {:code/files [(written-file path unloadable-caller :create)]}
+                                        {:execution/worktree-path dir})]
+            (is (false? (:passed? result)))
+            (is (str/includes? (str (-> result :errors first :message)) "No such var: dep/absent")))
+          (finally (fs/delete-tree dir)))))))
+
 (deftest ^{:stratum 2} what-a-loaded-namespace-prints-does-not-hide-the-report-test
   (testing "given a namespace whose thread floods stdout past the capture limit → passes"
     (let [result (check-in! {"deps.edn" clojure-version-deps noisy-path flooding-source}
