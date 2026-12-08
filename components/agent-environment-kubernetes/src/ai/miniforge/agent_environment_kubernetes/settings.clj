@@ -55,6 +55,11 @@
    before it is still a volume name."
   [:and [:re #"\A[a-z0-9]([-a-z0-9]{0,57}[a-z0-9])?\z"] [:not= manifests/container-name]])
 
+(def ^{:stratum 0} EnvName
+  "An environment variable name Kubernetes accepts on every supported
+   version: letters, digits, `-`, `.` and `_`, not starting with a digit."
+  [:re #"\A[-._a-zA-Z][-._a-zA-Z0-9]*\z"])
+
 (def ^{:stratum 0} Probe
   "How a service shows it is ready: a command that exits 0 in its
    container, or a TCP port that accepts a connection."
@@ -107,7 +112,7 @@
                                                      [:service/name ServiceName]
                                                      [:service/image PinnedImage]
                                                      [:service/command {:optional true} [:vector {:min 1} NonBlank]]
-                                                     [:service/env {:optional true} [:map-of NonBlank :string]]
+                                                     [:service/env {:optional true} [:map-of EnvName :string]]
                                                      [:service/ready Probe]
                                                      [:service/limits Limits]]]]]
    [:fn dedicated-kernel-names-a-class?]

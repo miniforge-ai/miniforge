@@ -85,6 +85,9 @@
       (is (some? (with-services [(assoc db :service/name "workload")])))
       (is (some? (with-services [db db])))
       (is (some? (with-services [(assoc db :service/name (apply str (repeat 60 "a")))]))))
+    (testing "given an environment variable name Kubernetes refuses → invalid before any cluster call"
+      (doseq [bad ["1STARTS_WITH_DIGIT" "HAS SPACE" "HAS=EQUALS"]]
+        (is (some? (with-services [(assoc db :service/env {bad "x"})])) bad)))
     (testing "given an unpinned image, no probe, or a probe naming both a command and a port → invalid"
       (is (some? (with-services [(assoc db :service/image unpinned-image)])))
       (is (some? (with-services [(dissoc db :service/ready)])))

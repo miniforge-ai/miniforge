@@ -30,8 +30,9 @@ never became healthy could not fail the acquire.
 
 1. Settings:
    1. `:kubernetes/services`, optional: each service has a name, a digest-pinned image, an optional
-      command and environment variables, limits, and a required readiness probe (`:probe/exec`, a
-      command, or `:probe/tcp-port`). A name must differ from the workload container's, fit its
+      command and environment variables (names Kubernetes accepts on every version), limits, and a
+      required readiness probe (`:probe/exec`, a command, or `:probe/tcp-port`). A name must differ from the workload
+      container's, fit its
       `/tmp` volume's name, and be unique.
    2. `:kubernetes/ready-timeout-seconds`, default 180: how long an acquire waits.
    3. `:kubernetes/probe-period-seconds` (default 2) and `:kubernetes/probe-timeout-seconds`
@@ -118,14 +119,15 @@ Limits of this change:
       the pod Ready.
 2. `manifests_test`: service containers in order, both probe kinds, command and sorted environment
    variables, the workload's security context, a `/tmp` per service.
-3. `settings_test`: names (the workload's, duplicates, too long), an unpinned image, a missing probe,
+3. `settings_test`: names (the workload's, duplicates, too long), environment variable names
+   Kubernetes refuses, an unpinned image, a missing probe,
    and a probe naming both a command and a port are invalid; so are settings missing the ready
    timeout or either probe timing.
 4. `handle_test`: the hash is unchanged with no services or an empty list, ignores service order, and
    changes with a service added or its image, probe or variable changed, and with the probe timing
    only when services are declared.
 5. `cluster_test`: container readiness by name, and none for an unread pod.
-6. Component suite: 57 tests, 290 assertions; the kubectl boundary test: 10 tests, 24 assertions.
+6. Component suite: 57 tests, 293 assertions; the kubectl boundary test: 10 tests, 25 assertions.
    Mutations, each caught by the tests named:
    1. `observe` ignoring services: `test-observe-requires-every-declared-service`;
    2. a service step always applied, or the workload step ignoring placement, or no readiness
@@ -175,5 +177,7 @@ Issue #2507; parent tracker issue #2439; builds on #2631.
 - [x] Copilot round 1: pod Ready condition at acquire; probe timing in the hash
 - [x] Copilot round 2: one deadline per acquire and release; `ready?` requires the workload
 - [x] Copilot round 3: a call that never started counts as failed
+- [x] Copilot round 4: environment variable names checked in settings; the near-deadline test
+      shows the cut
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged
