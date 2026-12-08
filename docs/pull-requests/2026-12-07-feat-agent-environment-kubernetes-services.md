@@ -113,12 +113,13 @@ Limits of this change:
 2. `manifests_test`: service containers in order, both probe kinds, command and sorted environment
    variables, the workload's security context, a `/tmp` per service.
 3. `settings_test`: names (the workload's, duplicates, too long), an unpinned image, a missing probe,
-   and a probe naming both a command and a port are invalid.
+   and a probe naming both a command and a port are invalid; so are settings missing the ready
+   timeout or either probe timing.
 4. `handle_test`: the hash is unchanged with no services or an empty list, ignores service order, and
    changes with a service added or its image, probe or variable changed, and with the probe timing
    only when services are declared.
 5. `cluster_test`: container readiness by name, and none for an unread pod.
-6. Component suite: 54 tests, 281 assertions; the kubectl boundary test: 10 tests, 23 assertions.
+6. Component suite: 55 tests, 284 assertions; the kubectl boundary test: 10 tests, 23 assertions.
    Mutations, each caught by the tests named:
    1. `observe` ignoring services: `test-observe-requires-every-declared-service`;
    2. a service step always applied, or the workload step ignoring placement, or no readiness
@@ -148,8 +149,10 @@ Limits of this change:
 ## Deployment Plan
 
 Nothing deploys. The component is opt-in. An acquire now takes as long as the pod takes to become
-ready, up to the ready timeout. Settings written in full rather than over `default-settings` need
-`:kubernetes/ready-timeout-seconds`.
+ready, up to the ready timeout. Settings built over `default-settings` get the three new keys from
+the shipped defaults. Settings written in full must add `:kubernetes/ready-timeout-seconds`,
+`:kubernetes/probe-period-seconds` and `:kubernetes/probe-timeout-seconds`; without any one of them
+`create-provider` returns `invalid-settings` (`test-the-new-timing-settings-are-required`).
 
 ## Related Issues/PRs
 

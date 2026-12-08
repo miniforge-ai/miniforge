@@ -71,6 +71,11 @@
   (is (= :anomalies.agent-environment-kubernetes/invalid-settings
          (reason (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/class] nil)))))
 
+(deftest ^{:stratum 1} test-the-new-timing-settings-are-required
+  (testing "given settings without the ready timeout or either probe timing → invalid"
+    (doseq [k [:kubernetes/ready-timeout-seconds :kubernetes/probe-period-seconds :kubernetes/probe-timeout-seconds]]
+      (is (= :anomalies.agent-environment-kubernetes/invalid-settings (reason (dissoc (fx/settings) k))) (str k)))))
+
 (deftest ^{:stratum 1} test-declared-services-are-pinned-probed-and-distinct
   (let [with-services #(kubernetes/settings-failure (assoc (fx/settings) :kubernetes/services %))
         db (first fx/services)]
