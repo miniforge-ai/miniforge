@@ -18,8 +18,9 @@ and 70b. Def'd names count as before.
 |---|---|
 | keys and values of a map literal | a keyword invoked, `(:k x)` |
 | keywords given to `assoc`, `assoc-in`, `update` or `update-in`, also when the call passes one (`(swap! a assoc :k v)`) | a keyword passed to any other function: `(get x :k)`, `get-in` paths, `(throw-anomaly! :anomalies/fault ...)` |
-| keywords in a `def` or `defonce` value (a set, a vector, a schema) | a `let`, `loop` or `for` binding's destructuring, and a destructuring default (`:or {severity :error}`) |
-| keys a `defn`, `defn-`, `fn`, `defmacro` or `defmethod` destructures from its arguments (`{x :k}`, `:keys [:k]`) | `case` test values, comparisons |
+| keywords in a `def` or `defonce` value (a set, a vector, a schema, quoted data such as `'[:pending :done]`) | a `let`, `loop` or `for` binding's destructuring, and a destructuring default (`:or {severity :error}`) |
+| a branch value written as any of the above: `{:status (if ok? :pending :done)}`, a `cond`, `case` or `when` result | a branch's test, a `case` or `condp` test constant, `:else` |
+| keys a `defn`, `defn-`, `fn`, `defmacro` or `defmethod` destructures from its arguments (`{x :k}`, `:keys [:k]`, `:keys [k]`, `:ns/keys [k]`) | comparisons |
 | a `defmethod` dispatch value | the `ns` form |
 
 ## Motivation
@@ -49,22 +50,36 @@ untested consumer that still reads it is listed (`check-fails-on-stale-consumer`
 
 1. `components/gate/src/ai/miniforge/gate/stale_references/produced.clj`
    (new). `tokens` keeps, of a producer's tokens, its def'd names and the
-   keywords `form-keywords` finds in produced positions. It reads the code
-   with edamame (already a gate dependency, used by `edited-forms`): every
-   syntax, every branch of a reader conditional walked (not its feature
-   keywords), aliases and tagged literals unresolved. When edamame cannot read the code, every
-   token counts, as before.
-2. `stale_references.clj`: `removed-tokens` takes a before-content's tokens
-   through `produced/tokens`. The after-content side is unchanged: a token
-   still present anywhere in the producer's after-code, read or written, is
-   not removed.
-3. The `stale-references` and `stale-references.check` namespace docstrings
+   keywords `form-keywords` finds in produced positions. It reads the
+   content with edamame (already a gate dependency, used by
+   `edited-forms`): every syntax, every branch of a reader conditional
+   walked (not its feature keywords), aliases and tagged literals
+   unresolved. When edamame cannot read the content, every token counts,
+   as before.
+2. `components/gate/src/ai/miniforge/gate/stale_references/positions.clj`
+   (new). `children` pairs each sub-form of a form with whether it is
+   written, and `param-keywords-of` gives the keys a fn form destructures;
+   `form-keywords` walks the form with them. A branch (`if`, `when`,
+   `cond`, `case`, `condp`, `let` and the like) keeps its own position for
+   its values and reads its tests; quoted data is walked as the literal
+   collections it is.
+3. `stale_references.clj`: `removed-tokens` takes the tokens of a
+   before-content's code (`code-text`) through `produced/tokens`, which
+   reads the content itself. Blanked strings would make `#{"clj" "cljs"}`
+   a set with a duplicate, which edamame refuses, and every token would
+   count again. `check.clj` passes each producer's content to
+   `removed-per-file` for that. The after-content side is unchanged: a
+   token still present anywhere in the producer's after-code, read or
+   written, is not removed.
+4. The `stale-references` and `stale-references.check` namespace docstrings
    say a producer's removed keywords are the produced ones.
 
-A destructuring map is recognised by its entries: a symbol, map or vector
-key, a `:keys`, `:strs` or `:syms` vector, `:as` a symbol, or `:or` a map
-of symbols. Such a map produces nothing outside a fn's parameters, where its
-keyword keys count as the fn's API.
+A map written as data (in a `def` value, a map, a key writer's arguments,
+a branch of any) is data, whatever its keys. Elsewhere a destructuring map
+is recognised by its entries: a symbol, map or vector key, a `:keys`,
+`:strs` or `:syms` vector, `:as` a symbol, or `:or` a map of symbols. Such
+a map produces nothing outside a fn's parameters, where the keys it names
+count as the fn's API.
 
 What the gate no longer counts that it did: keywords in the positions in the
 right-hand column above. Known gaps, each counted before:
@@ -74,32 +89,45 @@ right-hand column above. Known gaps, each counted before:
 - A map built inside a syntax-quote, which edamame expands into calls.
 - A keyword a `defmulti` dispatch function reads: every `defmulti` in the
   repository dispatches through a `fn`, so its keys are reads.
-- A data map with a symbol key, such as `{fixture-reader :verifier}`, reads
-  as destructuring, so its keywords are not counted. Outside binding
-  positions the repository's sources have one, in
-  `deliberation_harness/turn.clj`.
+- A map with a symbol, map or vector key passed straight to a function,
+  `(f {id :pending})`, reads as destructuring. Written as data it counts;
+  the repository's sources have none passed this way.
 
 ## Testing Plan
 
 1. `stale_references_produced_test.clj` (new): written keywords (map
    literal, `assoc` and `update` through threading, `swap!` passing
    `assoc`, a `def`'s set, multi-arity, every reader-conditional branch
-   but not its feature keywords),
-   API keywords (destructured parameters, a `defmethod` dispatch value),
+   but not its feature keywords, quoted vectors and lists, `if`, `cond`
+   and `case` values in a map and as an `assoc` key, written maps whose
+   entries look like destructuring),
+   API keywords (destructured parameters, `:keys` symbols and namespaced
+   `:keys`, a `defmethod` dispatch value, a `:keys` vector holding a
+   string and a number),
    read keywords (finding 83's read, a `get-in` path, a `let`
-   destructuring, a constructor argument, an `ns` form with an attr map),
-   unreadable content, `removed-tokens` on 83's shape and on a rename, and
-   the gate end to end on 83's shape against a temp git repo.
+   destructuring, a constructor argument, an `ns` form with an attr map,
+   a branch passed to `get`, a `case` test constant, quoted data passed to
+   `contains?`), unreadable content, `removed-tokens` on 83's shape and on
+   a rename, and the gate end to end on 83's shape against a temp git
+   repo, its producer holding a set of strings.
 2. With `removed-tokens` counting every token again, the end-to-end test
    fails with finding 83's denial (`:data`, listing the importer that
-   builds `{:data ...}`), and `removed-tokens` on 83's shape fails.
-3. Each `form-keywords` rule has a mutant its tests fail: no key-writer
-   split, key-writer arguments read as code, no destructuring skip, no
-   parameter keys, no `defmethod` value, no `def` value, every keyword
-   produced, no `ns` skip, no reader-conditional walk, a reader
-   conditional's feature keywords produced, and an unreadable file
-   counting no token.
-4. Every gate test namespace: 311 tests, 1143 assertions, 0 failures. The
+   builds `{:data ...}`), and `removed-tokens` on 83's shape fails. Both
+   also fail when `removed-tokens` parses the blanked code instead of the
+   content.
+3. Each rule has a mutant its tests fail, 25 in all: no quote rule,
+   quoted lists left as calls, quoted data always written; no branch
+   rule, branch values read, branch values always written, branch tests
+   written, `cond`, `case` and `condp` clauses not split into tests and
+   values, a trailing default value dropped; a written map with
+   destructuring-like entries read as destructuring, no destructuring
+   skip, a map's entries read where the map is; `:keys` symbols, the
+   `:ns/keys` namespace or the non-symbol guard dropped; no key-writer
+   split, no parameter keys, no `defmethod` value, no `def` value, every
+   keyword produced, no `ns` skip, no reader-conditional walk, a reader
+   conditional's feature keywords produced, an unreadable file counting
+   no token, and the blanked-code parse of item 2.
+4. Every gate test namespace: 311 tests, 1158 assertions, 0 failures. The
    existing stale-references tests pass unchanged, the trap-bench rename
    among them.
 5. `clj-kondo --lint` and stratum lint on the changed Clojure files: clean.

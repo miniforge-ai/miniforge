@@ -18,7 +18,8 @@
 (ns ai.miniforge.gate.stale-references.positions
   "Where the sub-forms of a read Clojure form stand: `children` marks each
    written (as data, so a keyword there is produced) or read, and
-   `param-keywords-of` gives the keys a fn form destructures.")
+   `param-keywords-of` gives the keys a fn form destructures."
+  (:require [clojure.walk :as walk]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,6 +37,33 @@
    'defmacro  2
    'fn        1
    'defmethod 3})
+
+(def ^{:stratum 0} branch-reads
+  "Forms whose value is one of their own arguments, each with how many
+   leading arguments are read: a test, a binding vector, a `case` or
+   `condp` expression."
+  {'if        1
+   'if-not    1
+   'when      1
+   'when-not  1
+   'if-let    1
+   'when-let  1
+   'if-some   1
+   'when-some 1
+   'let       1
+   'loop      1
+   'binding   1
+   'do        0
+   'or        0
+   'and       0
+   'cond      0
+   'case      1
+   'condp     2})
+
+(def ^{:stratum 0} clause-heads
+  "Branch forms whose arguments after the read ones are test/value
+   clause pairs."
+  #{'cond 'case 'condp})
 
 (defn ^{:stratum 0} core-name
   "X's name when X is a symbol that is unqualified or in clojure.core,
@@ -56,12 +84,20 @@
 
 (defn ^{:stratum 0} entry-keys
   "The keys destructuring map entry [K V] names: V for a binding form K,
-   and the elements of a vector V under a keyword K."
+   and for a `:keys` vector K each keyword or symbol in it, a symbol taken
+   in its own namespace or K's. None for another directive."
   [[k v]]
   (cond
-    (not (keyword? k)) [v]
-    (vector? v)        v
-    :else              nil))
+    (not (keyword? k))                    [v]
+    (and (= "keys" (name k)) (vector? v)) (for [x v :when (ident? x)] (keyword (or (namespace x) (namespace k)) (name x)))
+    :else                                 nil))
+
+(defn ^{:stratum 0} clause-split
+  "ARGS as test/value clause pairs: [tests values], an unpaired last
+   argument being a default value."
+  [args]
+  (let [pairs (partition 2 args)]
+    [(map first pairs) (concat (map second pairs) (when (odd? (count args)) [(last args)]))]))
 
 (defn ^{:stratum 0} param-vectors
   "The parameter vectors of a fn form whose TAIL follows its head, name
@@ -77,16 +113,31 @@
   [written? forms]
   (map #(vector written? %) forms))
 
+(defn ^{:stratum 0} literal
+  "Quoted FORM as the data it is: each list in it a vector, so none reads
+   as a call."
+  [form]
+  (walk/prewalk #(if (seq? %) (vec %) %) form))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} param-keywords
   "The keywords parameter FORM destructures as keys, at any depth: `:k`
-   in `{x :k}` and in a `:keys` vector."
+   in `{x :k}`, and `:k` or `k` in a `:keys` vector."
   [form]
   (cond
     (vector? form) (mapcat param-keywords form)
     (map? form)    (filter keyword? (concat (mapcat entry-keys form) (mapcat param-keywords (keys form))))
     :else          nil))
+
+(defn ^{:stratum 1} branch-split
+  "[read value] arguments of a form headed by HEAD whose value is one of
+   its own ARGS (`branch-reads`), or nil for any other head."
+  [head args]
+  (when-let [reads (get branch-reads head)]
+    (let [[lead more] (split-at reads args)
+          [tests values] (if (clause-heads head) (clause-split more) [nil more])]
+      [(concat lead tests) values])))
 
 (defn ^{:stratum 1} call-children
   "The marked sub-forms of call FORM: those from a key writer on written,
@@ -113,15 +164,31 @@
 (defn ^{:stratum 2} children
   "FORM's sub-forms, each paired with whether it is written, DATA? true
    when FORM is: a map literal's keys and values are written unless it
-   destructures, and a `def` value or key writer argument is written."
+   destructures, quoted data and a branch's values keep DATA? (its tests
+   are read), and a `def` value or key writer argument is written."
   [data? form]
-  (let [head (when (seq? form) (core-name (first form)))]
+  (let [head     (when (seq? form) (core-name (first form)))
+        branches (when head (branch-split head (rest form)))]
     (cond
       (reader-conditional? form)      (marked data? (take-nth 2 (rest (:form form))))
-      (map? form)                     (when (not-any? binding-entry? form) (marked true (apply concat form)))
+      (map? form)                     (when (or data? (not-any? binding-entry? form)) (marked true (apply concat form)))
       (or (vector? form) (set? form)) (marked data? form)
       (not (seq? form))               nil
       (= 'ns head)                    nil
+      (= 'quote head)                 [[data? (literal (second form))]]
       (#{'def 'defonce} head)         (marked true (drop 2 form))
       (fn-heads head)                 (fn-children head form)
+      branches                        (concat (marked false (first branches)) (marked data? (second branches)))
       :else                           (call-children form))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  ;; A key writer's arguments are written; a call among them reads its own
+  (children false '(assoc m :status (get m :k)))
+  ;; => ([true assoc] [true m] [true :status] [true (get m :k)])
+
+  ;; The keys a fn destructures
+  (param-keywords-of '(defn f [{:keys [id] n :name}] n))
+  ;; => (:id :name)
+
+  :leave-this-here)

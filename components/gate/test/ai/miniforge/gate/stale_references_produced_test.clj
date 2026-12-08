@@ -61,12 +61,29 @@
     (is (= #{":pending" ":done" "statuses"} (produced-in "(def statuses #{:pending :done})")))
     (is (= #{":one" ":two"} (produced-in "(defn f ([a] {:one a}) ([a b] {:two b}))")))
     (is (= #{":klj" ":kljs"} (produced-in "#?(:clj {:klj 1} :cljs {:kljs 2})")))
-    (is (= #{":kind" ":fast" ":slow"} (produced-in "{:kind #?(:clj :fast :default :slow)}")))))
+    (is (= #{":kind" ":fast" ":slow"} (produced-in "{:kind #?(:clj :fast :default :slow)}"))))
+  (testing "given quoted data written as a value → its keywords are produced"
+    (is (= #{":pending" ":done" "statuses"} (produced-in "(def statuses '[:pending :done])")))
+    (is (= #{":first" ":second" "order"} (produced-in "(def order '(:first :second))"))))
+  (testing "given a branch written as a value → its values are produced, its tests and test constants not"
+    (is (= #{":status" ":pending" ":done"} (produced-in "(defn f [ok?] {:status (if ok? :pending :done)})")))
+    (is (= #{":skipped" ":entries"} (produced-in "(defn f [m ok?] (assoc m (if ok? :skipped :entries) 0))")))
+    (is (= #{":size" ":big" ":none"} (produced-in "(defn f [n] {:size (cond (pos? n) :big :else :none)})")))
+    (is (= #{":v" ":alpha" ":omega"} (produced-in "(defn f [k] {:v (case k :key :alpha :omega)})"))))
+  (testing "given a written map whose entries look like destructuring → its keywords are produced"
+    (is (= #{":keys" ":skipped" ":status" ":ready" "options"}
+           (produced-in "(def options {:keys [:skipped] :status :ready})")))
+    (is (= #{":durable" ":fsync" "observers"} (produced-in "(def observers {[:durable :fsync] identity})")))
+    (is (= #{":roles" ":verifier"} (produced-in "(defn f [reader] {:roles {reader :verifier}})")))))
 
 (deftest ^{:stratum 1} api-keywords-are-produced
   (testing "given keys a fn destructures and a defmethod dispatch value → each is produced"
     (is (= #{":name" ":id"} (produced-in "(defn f [{n :name :keys [:id] :as m}] n)")))
-    (is (= #{":skipped"} (produced-in "(defmethod handle :skipped [x] x)")))))
+    (is (= #{":status" "check"} (produced-in "(defn check [{:keys [status]}] (get defaults :status status))")))
+    (is (= #{":run/id" ":run/kind"} (produced-in "(defn f [{:keys [run/id] :run/keys [kind]}] (get m :run/id (:run/kind m)))")))
+    (is (= #{":skipped"} (produced-in "(defmethod handle :skipped [x] x)"))))
+  (testing "given a :keys vector holding a string and a number → only its symbol's key is produced"
+    (is (= #{":id"} (produced-in "(defn f [{:keys [\"s\" 1 id]}] (get m :id id))")))))
 
 (deftest ^{:stratum 1} read-keywords-are-not-produced
   (testing "given keywords only read or passed to a function → none is produced"
@@ -74,7 +91,11 @@
     (is (= #{} (produced-in "(defn f [r] (get-in r [:alpha :beta]))")))
     (is (= #{} (produced-in "(let [{d :data} r] d)")))
     (is (= #{} (produced-in "(response/throw-anomaly! :anomalies/fault \"x\")")))
-    (is (= #{} (produced-in "(ns a.b {:no-doc true} (:require [c.d :as e]))")))))
+    (is (= #{} (produced-in "(ns a.b {:no-doc true} (:require [c.d :as e]))"))))
+  (testing "given a branch, a case or quoted data that is only read → no keyword is produced"
+    (is (= #{} (produced-in "(defn f [m ok?] (get m (if ok? :alpha :beta)))")))
+    (is (= #{":v"} (produced-in "(defn f [k] {:v (case k :alpha 1 2)})")))
+    (is (= #{} (produced-in "(defn f [k] (contains? '#{:alpha :beta} k))")))))
 
 (deftest ^{:stratum 1} unreadable-content-keeps-every-token
   (testing "given content edamame cannot read → every token counts"

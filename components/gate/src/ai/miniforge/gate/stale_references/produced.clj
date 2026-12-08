@@ -17,9 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references.produced
   "The keywords a Clojure file produces: those it writes as data (in a map
-   literal, as an `assoc` or `update` argument, in a `def`'s value) or
-   takes as its API (the keys its fns destructure, a `defmethod` dispatch
-   value), as against those it only reads or passes to a function."
+   literal, as an `assoc` or `update` argument, in a `def`'s value, or as
+   a branch's value in one of those) or takes as its API (the keys its fns
+   destructure, a `defmethod` dispatch value), as against those it only
+   reads or passes to a function."
   (:require [ai.miniforge.gate.stale-references.positions :as positions]
             [clojure.string :as str]
             [edamame.core :as edamame]
@@ -68,3 +69,19 @@
     (let [produced (into #{} (comp (mapcat #(form-keywords false %)) (map str)) forms)]
       (into #{} (filter #(or (not (str/starts-with? % ":")) (contains? produced %))) candidates))
     candidates))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  ;; A branch's values in a map are written; a key passed to `get` is read
+  (form-keywords false '(defn f [m ok?] {:status (if ok? :pending :done) :v (get m :k)}))
+  ;; => (:status :pending :done :v)
+
+  ;; Of the candidates, the def'd name and the written key
+  (tokens "(defn f [m] {:status (:k m)})" #{":status" ":k" "f"})
+  ;; => #{"f" ":status"}
+
+  ;; Unreadable content keeps every candidate
+  (tokens "(defn f [m] {:status (:k m)" #{":status" ":k"})
+  ;; => #{":k" ":status"}
+
+  :leave-this-here)
