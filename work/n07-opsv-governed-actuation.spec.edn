@@ -1,16 +1,41 @@
-{:spec/title "Implement governed OPSV PR, Kubernetes apply, and rollback effects"
+;; Already on main — do not re-implement:
+;;   - Governed PR creation: phase-opsv actuation/actuate -> pr-emission/emit!
+;;     -> opsv-actuation/commit-pr! commits a correlated :effect/pr-create
+;;     transaction through the opsv-provider-github runtime, and refuses
+;;     missing, expired, revoked, or substituted grants before the provider
+;;     call (pr_emission_test; opsv-actuation execution_test and
+;;     execution_boundary_test).
+;;   - Kubernetes trial-deploy, effect audit, and baseline restoration and
+;;     recovery primitives in phase-opsv (boundary/kubernetes_*) and
+;;     kubernetes-target, over the Kubernetes HTTP API.
+;;   - phase-opsv run-control/stop! closes the fences, requests abort, and
+;;     revokes grants; cli.workflow-runner.control/register-opsv-run-control!
+;;     binds a run to the safe-mode stop domain.
+
+{:spec/title "Implement governed OPSV direct apply, rollback, and the production actuation host"
 
  :spec/description
- "Add provider and Kubernetes adapter protocols plus Ariadne-backed PR creation and
-  direct apply. Direct apply uses the resolved OCI/Kubernetes command surface,
-  verified rollback, postcondition monitoring, and effect reconciliation. N8
-  emergency stop revokes new mutation, stops load at a safe boundary, and invokes
-  the separately authorized recovery path."
+ "PR creation and the stop and revocation machinery exist (see the header);
+  no production host uses them, and direct apply does not exist.
+
+  Host: no production run path builds :opsv/pr-execution or calls
+  register-opsv-run-control!, so governed PR creation runs only in tests.
+
+  Direct apply: actuation-decision/input hard-codes
+  :apply-capability-valid?, :rollback-verified? and
+  :postconditions-configured? to false, so :apply-allowed never takes
+  effect, and actuation records carry empty :apply-refs and
+  :postcondition-artifact-refs. Compose the existing Kubernetes primitives
+  into direct apply with verified rollback, postcondition monitoring, and
+  effect reconciliation. N8 emergency stop revokes new mutation, stops load
+  at a safe boundary, and invokes the separately authorized recovery path."
 
  :spec/intent
  {:type :feature
   :scope ["components/opsv-actuation/**"
-          "components/opsv-adapter-kubernetes/**"
+          "components/phase-opsv/**"
+          "components/kubernetes-target/**"
+          "bases/cli/src/ai/miniforge/cli/workflow_runner/**"
           "projects/miniforge/deps.edn"]}
 
  :normative-refs
@@ -29,7 +54,7 @@
   "All image references used by load adapters MUST be fully qualified"]
 
  :spec/acceptance-criteria
- ["PR-only records a correlated :effect/pr-create transaction and provider result"
+ ["A production run with OPSV PR emission configured records a correlated :effect/pr-create transaction and provider result"
   "Apply refuses missing, expired, revoked, mismatched, or insufficient grants before mutation"
   "A successful apply records postcondition evidence and reconciled :effect/deploy outcome"
   "A failed postcondition triggers the verified rollback and records both outcomes"

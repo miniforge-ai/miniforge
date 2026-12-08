@@ -113,6 +113,13 @@
                (cond-> {:task-id task-id :metrics (:metrics wf-result)}
                  anomaly (assoc :merge/anomaly anomaly))))))
 
+(defn ^{:stratum 0} runs-sub-workflow?
+  "True when a task in CONTEXT runs its sub-workflow through
+   :execution/run-pipeline-fn, which an :llm-backend selects. Without one
+   the task gets a placeholder result."
+  [context]
+  (boolean (:llm-backend context)))
+
 (defn ^{:stratum 0} placeholder-result [task-id description]
   (dag/ok {:task-id task-id
            :description description
@@ -193,7 +200,7 @@
   (let [task-id (:task/id task-def)
         description (:task/description task-def "Implement task")]
     (try
-      (if (:llm-backend context)
+      (if (runs-sub-workflow? context)
         (workflow-result->dag-result task-id description (run-mini-workflow task-def context))
         (placeholder-result task-id description))
       (catch InterruptedException ie

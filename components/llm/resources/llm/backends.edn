@@ -57,6 +57,11 @@
           ;; 200 KB, and Linux refuses to start a program with any one argv
           ;; string over 128 KiB ("Argument list too long").
           :system-prompt-via :file
+          ;; A buffered call runs with `--output-format json`, which writes
+          ;; the run's result object as one JSON line, so it is read with the
+          ;; stream parser: plain text has no stop reason, and a run cut at
+          ;; --max-turns would read as an ordinary CLI error.
+          :buffered-output :jsonl
           :probe-endpoint "https://api.anthropic.com/"
           :probe-endpoint-routes
           [{:when-env "CLAUDE_CODE_USE_BEDROCK"

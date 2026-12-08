@@ -18,11 +18,17 @@
 (ns ai.miniforge.workflow.configurable-dag-stop-test
   "A configurable workflow whose plan runs through the DAG records an
    operator cancel as the same :dashboard-stop entry the runner and
-   `execution-dag` write, not as a generic DAG failure."
+   `execution-dag` write, not as a generic DAG failure, and names a failed
+   DAG's failed tasks as `execution-dag` does. A plan whose DAG could not
+   run its tasks stays off the DAG."
   (:require
+   [ai.miniforge.agent.interface :as agent]
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.event-stream.interface :as es]
+   [ai.miniforge.logging.interface :as log]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.workflow.configurable :as configurable]
+   [ai.miniforge.workflow.dag-finalize :as dag-finalize]
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.messages :as messages]
    [clojure.test :refer [deftest is testing]]))
@@ -60,6 +66,12 @@
    :errors []
    :metrics {:tokens 0 :cost-usd 0.0 :duration-ms 0}})
 
+(def ^{:stratum 0} ^:private dag-tasks
+  {:left  {:task/deps #{}}
+   :right {:task/deps #{:left}}})
+
+(def ^{:stratum 0} ^:private task-error "Exceeded 5 redirects")
+
 (defn- ^{:stratum 0} errors-of-type
   [exec-state error-type]
   (filterv #(= error-type (:type %)) (:execution/errors exec-state)))
@@ -72,6 +84,12 @@
    plan-then-done
    {:task "configurable DAG stop"}
    (assoc execution-context :phase-handlers {:test/plan plan-handler})))
+
+(defn- ^{:stratum 1} finalized-dag
+  "The terminal result `dag-finalize/finalize-dag` builds for `dag-tasks`."
+  [completed failed results]
+  (let [[logger _] (log/collecting-logger)]
+    (dag-finalize/finalize-dag dag-tasks completed failed results [] 1 logger)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -91,11 +109,27 @@
           "a cancel is not reported as a DAG failure"))))
 
 (deftest ^{:stratum 2} failed-dag-still-records-dag-execution-failed-test
-  (testing "a DAG that fails without a cancel keeps :dag-execution-failed"
-    (with-redefs [dag-orch/execute-plan-as-dag (fn [_plan _context]
-                                                 {:success? false
-                                                  :tasks-failed 1})]
-      (let [exec-state (run-with-context {})]
+  (testing "given a DAG that stops with a task unreached and none failed → the generic DAG-failure message"
+    (with-redefs [dag-orch/execute-plan-as-dag (constantly (finalized-dag #{:left} #{} {}))]
+      (let [exec-state (run-with-context {})
+            [failure :as failures] (errors-of-type exec-state :dag-execution-failed)]
         (is (phase/failed? exec-state))
-        (is (= 1 (count (errors-of-type exec-state :dag-execution-failed))))
+        (is (= 1 (count failures)))
+        (is (= (messages/t :configurable/dag-execution-failed) (:message failure)))
         (is (empty? (errors-of-type exec-state :dashboard-stop)))))))
+
+(deftest ^{:stratum 2} failed-dag-names-its-failed-task-test
+  (testing "given a DAG whose task ran and failed → the DAG-failure message names that task"
+    (let [results {:left (dag/err :task-execution-failed task-error {})}
+          reasons (messages/t :dag/task-failure {:task-id :left :message task-error})]
+      (with-redefs [dag-orch/execute-plan-as-dag (constantly (finalized-dag #{} #{:left :right} results))]
+        (let [[failure :as failures] (errors-of-type (run-with-context {}) :dag-execution-failed)]
+          (is (= 1 (count failures)))
+          (is (= (messages/t :dag/tasks-failed {:reasons reasons}) (:message failure))))))))
+
+(deftest ^{:stratum 2} plan-the-dag-cannot-run-stays-off-the-dag-test
+  (testing "given an :llm-backend and no :execution/run-pipeline-fn → the run completes without the DAG"
+    (let [exec-state (run-with-context {:llm-backend (agent/create-mock-llm {:content "unused"})})]
+      (is (phase/succeeded? exec-state))
+      (is (nil? (:execution/dag-result exec-state)))
+      (is (empty? (:execution/errors exec-state))))))

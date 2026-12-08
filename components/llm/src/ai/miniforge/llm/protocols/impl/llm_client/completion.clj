@@ -20,6 +20,7 @@
    logging, and the exec-fn adapters (the arity wrapper, the capsule
    router, the mocks)."
   (:require
+   [cheshire.core :as json]
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client.backend-registry :as backend-registry]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-output :as cli-output]
@@ -165,6 +166,16 @@
    or `normalize-exec-fn`'s wrapper of one."
   [exec-fn]
   (true? (::capsule-exec? (meta exec-fn))))
+
+(defn ^{:stratum 0} mock-claude-output
+  "What a buffered Claude call's CLI writes for a run that ended with
+   `text`: its result object (`--output-format json`), on one line. A
+   non-zero `exit` makes it an error result."
+  [text exit]
+  (json/generate-string {:type "result"
+                         :subtype "success"
+                         :is_error (not (zero? exit))
+                         :result text}))
 
 (defn ^{:stratum 0} mock-exec-fn [output & {:keys [exit] :or {exit 0}}]
   (fn

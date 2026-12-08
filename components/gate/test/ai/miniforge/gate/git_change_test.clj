@@ -19,7 +19,10 @@
   "The shared git helpers read a zero-context diff into added lines and
    base text, and measure from the task base, never HEAD."
   (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.git-fixtures :refer [capsule-ctx fifo-link! head-of temp-git-repo
+                                                    without-blocking]]
             [babashka.fs :as fs]
+            [clojure.java.shell :as shell]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -50,6 +53,57 @@
 
 (deftest ^{:stratum 0} base-text-without-a-base-is-nil-test
   (is (nil? (git-change/base-text {} nil "src/a.clj"))))
+
+(deftest ^{:stratum 0} changed-paths-lists-what-the-checkout-still-holds-test
+  (let [names ["committed.clj" "edited.clj" "moved.clj" "deleted.clj" "same.clj"]
+        dir   (temp-git-repo (zipmap names (repeat "(ns demo)\n")))
+        base  (head-of dir)
+        git   #(apply shell/sh "git" "-C" dir %&)]
+    (spit (str dir "/committed.clj") "(ns demo)\n(def x 1)\n")
+    (git "commit" "-qam" "after the base")
+    (spit (str dir "/edited.clj") "(ns demo)\n(def y 2)\n")
+    (git "mv" "moved.clj" "renamed.clj")
+    (fs/delete (str dir "/deleted.clj"))
+    (spit (str dir "/.gitignore") "ignored.clj\n")
+    (spit (str dir "/ignored.clj") "(ns ignored)\n")
+    (spit (str dir "/new file.clj") "(ns new)\n")
+    (is (= ["committed.clj" "edited.clj" "renamed.clj" ".gitignore" "new file.clj"]
+           (git-change/changed-paths {:execution/worktree-path dir} base))
+        "committed and uncommitted edits, a rename's new path and untracked files; no deleted or ignored path")
+    (is (nil? (git-change/changed-paths {:execution/worktree-path dir} "no-such-ref")))))
+
+(deftest ^{:stratum 0} checkout-is-an-executor-or-a-worktree-test
+  (let [governed {:execution/execute-fn      (constantly nil)
+                  :execution/capsule-workdir "/workspace"
+                  :execution/worktree-path   "/host/worktree"}]
+    (is (true? (git-change/checkout? governed)))
+    (is (true? (git-change/checkout? {:execution/worktree-path "/host/worktree"})))
+    (is (false? (git-change/checkout? {})))
+    (is (= "/workspace" (git-change/checkout-path governed)) "a governed run's path is its capsule's")
+    (is (= "/host/worktree" (git-change/checkout-path {:execution/worktree-path "/host/worktree"})))))
+
+(deftest ^{:stratum 0} file-text-reads-only-regular-files-test
+  (let [dir  (temp-git-repo {"a file.clj" "(ns a)\n"})
+        fifo (fifo-link! dir "pipe.clj")]
+    (fs/create-sym-link (fs/path dir "link.clj") (fs/path dir "a file.clj"))
+    (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
+      (is (= "(ns a)\n" (git-change/file-text ctx "a file.clj")))
+      (is (= "(ns a)\n" (git-change/file-text ctx "link.clj")) "a link to a regular file is read through")
+      (is (nil? (without-blocking fifo #(git-change/file-text ctx "pipe.clj"))) "a link to a FIFO is not opened")
+      (is (nil? (git-change/file-text ctx "missing.clj"))))))
+
+(deftest ^{:stratum 0} base-or-head-prefers-a-resolvable-base-test
+  (let [dir  (temp-git-repo {"a.clj" "(ns a)\n"})
+        base (head-of dir)
+        ctx  {:execution/worktree-path dir}]
+    (spit (str dir "/a.clj") "(ns a)\n(def x 1)\n")
+    (shell/sh "git" "-C" dir "commit" "-qam" "after the base")
+    (is (= base (git-change/base-or-head {:code/base-refs ["no-such-ref" base]} ctx))
+        "the first candidate that resolves, not HEAD")
+    (is (= (head-of dir) (git-change/base-or-head {:code/base-refs ["no-such-ref"]} ctx))
+        "HEAD when no candidate resolves")
+    (is (nil? (git-change/base-or-head {} {:execution/worktree-path (str (fs/create-temp-dir))}))
+        "nil outside a repository")))
 
 ;------------------------------------------------------------------------------ Layer 1
 

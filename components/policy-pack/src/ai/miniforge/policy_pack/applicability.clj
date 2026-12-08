@@ -33,7 +33,8 @@
 
 ;; Rule applicability
 (defn ^{:stratum 0} rule-applies-to-artifact?
-  "Check if a rule applies to an artifact based on file globs.
+  "Check if a rule applies to an artifact based on its file globs and
+   exclude globs.
 
    Arguments:
    - rule - Rule with :rule/applies-to
@@ -43,8 +44,8 @@
    Returns:
    - true if rule applies, false otherwise"
   [rule artifact]
-  (registry-support/artifact-matches-globs?
-   (get-in rule [:rule/applies-to :file-globs]) artifact))
+  (let [{:keys [file-globs exclude-globs]} (:rule/applies-to rule)]
+    (registry-support/artifact-matches-globs? file-globs exclude-globs artifact)))
 
 (defn ^{:stratum 0} rule-applies-to-task?
   "Check if a rule applies to a task type.

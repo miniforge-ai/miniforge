@@ -1,13 +1,22 @@
-{:spec/title "Fix miniforge-tui phase loader classpath drift"
+;; Already on main — do not re-implement:
+;;   - projects/miniforge-tui/deps.edn carries workflow-compliance-scanner
+;;     (listed in workspace.edn as runtime-loaded), so
+;;     `ai.miniforge.phase.done-test` passes on the TUI classpath.
+;;   - The verify phase's test summary agrees with raw output:
+;;     verify.output/parse-clojure sums every namespace, treats the exit
+;;     code as authoritative, and counts an uncounted non-zero exit as an
+;;     error (verify_failure_modes_test).
+
+{:spec/title "Phase loader: report missing optional phase namespaces, and test load failures"
 
  :spec/description
- "Dogfood verification repeatedly surfaced `ai.miniforge.phase.done-test` errors in the `miniforge-tui` project: `FileNotFoundException` for `ai/miniforge/workflow_compliance_scanner/phases`. The broader runner output could still report a green summary while raw test output contained these errors. Fix the TUI project classpath or phase loading boundary so missing optional phase namespaces do not create false failures or false-green summaries."
+ "Dogfood verification once surfaced `ai.miniforge.phase.done-test` errors in the `miniforge-tui` project: `FileNotFoundException` for `ai/miniforge/workflow_compliance_scanner/phases`. Adding the namespace's brick to the TUI project fixed that run. The loader itself is unchanged: phase.loader/load-phase-implementations! requires every namespace listed in phase-software-factory's config/phase/namespaces.edn and has no notion of an optional one, so the next project that omits a listed brick fails the same way. Make missing optional phase namespaces a reported skip, and pin with tests that a present namespace's load error still fails."
 
  :spec/intent {:type :bugfix
                :scope ["projects/miniforge-tui"
                        "components/phase/src"
                        "components/phase/test"
-                       "bases/tui/src"]}
+                       "components/phase-software-factory/resources/config/phase/namespaces.edn"]}
 
  :spec/constraints
  ["Do not add broad project dependencies to miniforge-tui unless the TUI genuinely needs them"
@@ -17,18 +26,16 @@
   "Keep the fix small enough for a sub-200-line PR"]
 
  :spec/acceptance-criteria
- ["`ai.miniforge.phase.done-test` passes when run under the `miniforge-tui` project classpath"
-  "Missing optional phase namespaces are reported as skipped or unavailable without failing unrelated TUI tests"
+ ["Missing optional phase namespaces are reported as skipped or unavailable without failing unrelated TUI tests"
   "Real load errors inside present phase namespaces still fail loudly"
-  "The project test summary reports failure when raw test output contains clojure.test failures or errors"
   "Regression tests cover optional namespace absence and present-namespace load failure"
   "Dogfood verification no longer reports the TUI classpath error as a pre-existing warning"]
 
  :spec/priority
- {:tier :high
+ {:tier :medium
   :axes #{:correctness :dogfood-enabler}
   :theme :polylith-compliance
-  :rationale "Dogfood verification repeatedly reports `miniforge-tui` classpath errors while some summaries still appear green. This undermines test signal quality and can mask TUI regressions."
+  :rationale "The observed TUI failure and the false-green summary are fixed; this hardens the loader so a project that omits a listed phase brick reports a skip instead of failing unrelated tests."
   :blocks []
   :blocked-by []}
 

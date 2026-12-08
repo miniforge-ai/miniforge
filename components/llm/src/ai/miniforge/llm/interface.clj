@@ -23,6 +23,7 @@
    [ai.miniforge.llm.cost :as cost]
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+   [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
    [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [ai.miniforge.llm.protocols.records.llm-client :as records]
@@ -169,13 +170,17 @@
    - :outputs  - Vector of outputs for sequential calls
    - :exit     - Exit code (default 0)
 
+   Each output reaches the client as the Claude CLI's result object, the
+   way a buffered call reads it.
+
    Example:
      (mock-client {:output \"Hello!\"})
      (mock-client {:outputs [\"First\" \"Second\" \"Third\"]})"
   [{:keys [output outputs exit] :or {exit 0}}]
   (let [exec-fn (if outputs
-                  (impl/mock-exec-fn-multi outputs)
-                  (impl/mock-exec-fn (or output "Mock response") :exit exit))]
+                  (impl/mock-exec-fn-multi (mapv #(completion/mock-claude-output % 0) outputs))
+                  (impl/mock-exec-fn (completion/mock-claude-output (or output "Mock response") exit)
+                                     :exit exit))]
     (records/create-client {:backend :claude :exec-fn exec-fn})))
 
 ;; Completion API
