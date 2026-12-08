@@ -191,6 +191,11 @@
    demo.dep-shadow, whose file declares demo.dep."
   "(require 'demo.dep-shadow)\n")
 
+(def ^{:stratum 0} ^:private shadowing-user-source
+  "A classpath user.clj, which runs before the program starts, defining
+   user/read, which reads nothing, over clojure.core's read."
+  "(defn read [& _] nil)\n")
+
 (def ^{:stratum 0} ^:private bridge-source
   "An unwritten namespace that requires demo.target."
   "(ns demo.bridge\n  (:require [demo.target]))\n")
@@ -385,6 +390,11 @@
   (testing "given the same namespace declared with clojure.core/ns → the gate fails with the JVM's error"
     (let [result (check-in! (project-with-caller qualified-ns-caller)
                             [(written-file caller-path qualified-ns-caller :create)])]
+      (is (false? (:passed? result)))
+      (is (str/includes? (-> result :errors first :message) "No such var: dep/absent"))))
+  (testing "given a user.clj that defines user/read, which reads nothing → the gate still reads and fails the namespace"
+    (let [result (check-in! (assoc (project-with-caller unloadable-caller) "src/user.clj" shadowing-user-source)
+                            [(written-file caller-path unloadable-caller :create)])]
       (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
 

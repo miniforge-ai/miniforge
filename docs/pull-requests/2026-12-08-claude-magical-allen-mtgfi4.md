@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1138 reportable lines, over the 600-line budget; the override and its
+is 1157 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -90,8 +90,12 @@ rationale are in the PR description.
   with the configured aliases and then an alias that `-Sdeps` defines with
   empty `:main-opts`. The JVM thus gets the aliases' paths, deps and
   `:jvm-opts`, and `JAVA_OPTS`, as `clojure -M` gives them, but no alias's
-  `:main-opts` runs. The `-Spath` resolves the classpath before the bound
-  starts. A skip needs both the marker and the exit
+  `:main-opts` runs. The `-e` form switches to its own namespace,
+  `miniforge.gate.load.runner`, with `clojure.core` referred, before the
+  program: `-e` starts in `user`, where a classpath `user.clj`'s
+  definitions, such as a `user/read`, would replace the `clojure.core`
+  functions the program calls. The `-Spath` resolves the classpath before
+  the bound starts. A skip needs both the marker and the exit
   status, because a loaded namespace can exit 78 too. The script removes
   the `.cpcache` that `clojure` writes unless the checkout already had one,
   so a later `git add -A` cannot stage it. Where `timeout(1)` is
@@ -243,7 +247,11 @@ rationale are in the PR description.
   reproduction. A written namespace that calls a var its dependency lacks
   fails `:load` with `No such var: dep/absent` from a real `clojure` run.
   Its file starts with a comment header. Mutation check: with
-  `load-target` returning nil, this test fails. Also
+  `load-target` returning nil, this test fails. It also fails with a
+  classpath `user.clj` that defines a `user/read` returning nil; at the
+  prior head that case passed, because no written file read as having an
+  `ns` form. Mutation check: without the switch to the program's own
+  namespace, that case passes again. Also
   tested:
   - a loadable namespace passes, with an off-classpath warning, also when
     a classpath `user.clj` prints and flushes without a newline. So does a

@@ -55,6 +55,13 @@
    that no :main-opts of the configured aliases runs."
   :miniforge.gate.load/no-main-opts)
 
+(def ^{:stratum 0} runner-ns
+  "The namespace `load-program` is evaluated in, with clojure.core referred.
+   clojure.main's -e starts in user, where what a classpath user.clj
+   defines, such as a user/read, would stand in for the clojure.core
+   functions the program calls."
+  'miniforge.gate.load.runner)
+
 (def ^{:stratum 0} timeout-exit-codes
   "The load script's statuses when timeout(1) kills the JVM with SIGKILL:
    124 where timeout(1) exits with its own status, as uutils' does, and
@@ -299,15 +306,16 @@
 (defn ^{:stratum 2} load-command
   "argv for a POSIX sh script that prints `no-deps-report` and exits
    `no-deps-exit-code` without deps.edn, else evaluates `load-program`
-   over TARGETS, bounded by BOUND-MS, through `clojure -M` with ALIASES
-   and then `no-main-alias`, which -Sdeps defines with empty :main-opts:
-   the JVM gets the aliases' paths, deps and :jvm-opts, and JAVA_OPTS, but
-   no alias's :main-opts runs. A -Spath with the same arguments resolves
-   the classpath first, outside the JVM's bound. The .cpcache they write
-   is removed unless the checkout already had one, so a release's
-   `git add -A` cannot stage it. Where timeout(1) is installed, it kills
-   the JVM `kill-after-seconds` after its start: clojure.main loads a
-   classpath user.clj before the program's bound starts."
+   in `runner-ns` over TARGETS, bounded by BOUND-MS, through `clojure -M`
+   with ALIASES and then `no-main-alias`, which -Sdeps defines with empty
+   :main-opts: the JVM gets the aliases' paths, deps and :jvm-opts, and
+   JAVA_OPTS, but no alias's :main-opts runs. A -Spath with the same
+   arguments resolves the classpath first, outside the JVM's bound. The
+   .cpcache they write is removed unless the checkout already had one, so
+   a release's `git add -A` cannot stage it. Where timeout(1) is
+   installed, it kills the JVM `kill-after-seconds` after its start:
+   clojure.main loads a classpath user.clj before the program's bound
+   starts."
   [aliases targets bound-ms]
   (let [cli        (str "clojure -Sdeps " (gate-shell/shell-quote (str "{:aliases {" no-main-alias " {:main-opts []}}}")))
         alias-flag (str "-M" (str/join (map str (conj (vec aliases) no-main-alias))))
@@ -326,7 +334,10 @@
         bindings   ['targets (list 'quote targets) 'bound-ms bound-ms
                     'self-stop-exit self-stop-exit-code
                     'misnamed-message (messages/t :load/misnamed)]
-        program    (readable-str (list 'let bindings load-program))]
+        program    (readable-str (list 'do
+                                           (list 'clojure.core/in-ns (list 'quote runner-ns))
+                                           (list 'clojure.core/refer ''clojure.core)
+                                           (list 'let bindings load-program)))]
     ["sh" "-c" script "sh" program]))
 
 (defn ^{:stratum 2} outcome->result
