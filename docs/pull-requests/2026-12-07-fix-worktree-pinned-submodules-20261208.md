@@ -24,6 +24,7 @@ Force checkout mode so a configured submodule skip cannot report an empty worktr
 Select all submodule paths explicitly and verify recursive status before reporting readiness.
 Uninitialized, mismatched, or conflicted submodules fail acquisition even when Git exits successfully.
 Bound the Git process tree with a two-minute configurable deadline and roll back failed initialization.
+Load and validate that deadline before creating a checkout, so invalid configuration leaves no acquired resources.
 Propagate explicit acquisition refusals through the workflow boundary, including local mode.
 The DAG executor owns provisioning; workflow owns refusal propagation. No public interface changes or new dependencies.
 

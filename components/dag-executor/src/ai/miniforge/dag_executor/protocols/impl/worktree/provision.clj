@@ -20,6 +20,7 @@
    threads, with branch-retry and detached-HEAD fallbacks."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
+   [ai.miniforge.dag-executor.protocols.impl.worktree.config :as settings]
    [ai.miniforge.dag-executor.protocols.impl.worktree.paths :as paths]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.protocols.impl.worktree.submodules :as submodules]))
@@ -101,5 +102,6 @@
    Initialization failures return an error before the executor hands it to an agent."
   [base-path repo-path worktree-name branch]
   (locking worktree-lock
-    (-> (create-empty-worktree base-path repo-path worktree-name branch)
-        (result/and-then (partial submodules/initialize! repo-path)))))
+    (let [timeout-ms (settings/submodule-timeout-ms)]
+      (-> (create-empty-worktree base-path repo-path worktree-name branch)
+          (result/and-then (partial submodules/initialize! repo-path timeout-ms))))))

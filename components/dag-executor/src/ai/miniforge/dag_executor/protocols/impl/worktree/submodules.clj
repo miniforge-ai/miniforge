@@ -18,7 +18,6 @@
 (ns ai.miniforge.dag-executor.protocols.impl.worktree.submodules
   "Bounded checkout and readiness verification for every pinned submodule."
   (:require [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
-            [ai.miniforge.dag-executor.protocols.impl.worktree.config :as settings]
             [ai.miniforge.dag-executor.result :as result]
             [clojure.string :as str])
   (:import [java.util.concurrent TimeUnit]))
@@ -47,9 +46,8 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} initialize! [repo data]
-  (let [timeout-ms (settings/submodule-timeout-ms)
-        started (System/nanoTime)
+(defn ^{:stratum 2} initialize! [repo timeout-ms data]
+  (let [started (System/nanoTime)
         directory (:worktree-path data)
         updated (worktree/run-git {:timeout-ms timeout-ms} "-C" directory
                                   "submodule" "update" "--init" "--recursive" "--checkout" "--" ".")]

@@ -67,6 +67,15 @@
         (is (result/ok? r))
         (is (= "/tmp/base/task-abc" (:worktree-path (:data r))))))))
 
+(deftest ^{:stratum 0} test-invalid-provisioning-config-does-not-create-a-worktree
+  (let [calls (atom [])]
+    (with-redefs [config/load-config-resource (constantly {:submodule-timeout-ms 0})
+                  worktree/run-git (fn [& args] (swap! calls conj args))
+                  worktree-paths/ensure-directory (fn [path] (swap! calls conj path))]
+      (is (thrown? AssertionError
+                   (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")))
+      (is (empty? @calls)))))
+
 (deftest ^{:stratum 0} test-pinned-submodules-are-ready-before-acquisition-succeeds
   (let [calls (atom [])]
     (with-redefs [worktree/run-git (fn [& args] (swap! calls conj (vec args)) {:exit 0 :out "" :err ""})
