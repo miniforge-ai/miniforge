@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.file-artifacts-task-changes-test
   "A worktree artifact lists each changed path once, under one action,
-   when the task diff and the current snapshot both report it. Dogfood
-   run 15: a file created in one round and edited in the next was listed
+   however the task diff and the current snapshot report it. Dogfood run
+   15: a file created in one round and edited in the next was listed
    twice, and the reviewer reported the duplicate."
   (:require
    [ai.miniforge.agent.file-artifacts :as sut]
@@ -108,6 +108,37 @@
       (spit (io/file dir "b.clj") round-2-content)
       (is (= [{:path "b.clj" :content round-2-content :action :modify}]
              (:code/files (sut/collect-worktree-files dir [base])))))))
+
+(deftest ^{:stratum 2} base-file-replaced-before-commit-is-one-modify
+  (testing "given a base file `git rm`ed and re-created with no commit
+            between → one :modify entry with the new content"
+    (let [dir (task-repo {"b.clj" round-1-content})
+          base (commit-round! dir "base")]
+      (git! dir "rm" "-q" "b.clj")
+      (spit (io/file dir "b.clj") round-2-content)
+      (is (= [{:path "b.clj" :content round-2-content :action :modify}]
+             (:code/files (sut/collect-worktree-files dir [base])))))))
+
+(deftest ^{:stratum 2} round-file-replaced-before-commit-is-one-create
+  (testing "given a file an earlier round created and committed, then
+            `git rm`ed and re-created → one :create entry"
+    (let [dir (task-repo {"README.md" "base"})
+          base (commit-round! dir "base")]
+      (spit (io/file dir "c.clj") round-1-content)
+      (commit-round! dir "round 1")
+      (git! dir "rm" "-q" "c.clj")
+      (spit (io/file dir "c.clj") round-2-content)
+      (is (= [{:path "c.clj" :content round-2-content :action :create}]
+             (:code/files (sut/collect-worktree-files dir [base])))))))
+
+(deftest ^{:stratum 2} capsule-base-file-replaced-before-commit-is-one-modify
+  (testing "given a capsule whose diff deletes a base file the snapshot
+            shows deleted and untracked → one :modify entry"
+    (let [exec! (capsule-exec "D\tsrc/b.clj\n" "D  src/b.clj\n?? src/b.clj\n"
+                              {"src/b.clj" round-2-content})]
+      (is (= [{:path "src/b.clj" :content round-2-content :action :modify}]
+             (:code/files (sut/collect-worktree-files-via-executor
+                           exec! :executor :env "/work" ["base-sha"])))))))
 
 (deftest ^{:stratum 2} capsule-committed-then-edited-file-is-one-create
   (testing "given a capsule whose diff adds a file the snapshot shows

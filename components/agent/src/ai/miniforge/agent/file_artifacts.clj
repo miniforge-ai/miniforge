@@ -112,23 +112,25 @@
     (update changed action conj path)
     changed))
 
-(defn- ^{:stratum 0} merge-changed
-  "Union changed path maps."
-  [& changeds]
-  (apply merge-with set/union changeds))
-
 (defn- ^{:stratum 0} path-action
-  "The one action for `path`, which both `diff` (the task base against the
-   working tree) and `dirty` (HEAD against the working tree) report. The
-   base decides create: a path the diff adds was not in the base, whatever
-   a later round did to it. The working tree decides delete: a path the
-   snapshot deletes is gone. Any other path was in the base and is still
-   there."
+  "The one action for `path` among `diff` (the task base against the
+   working tree) and `dirty` (HEAD against the working tree). A path is
+   gone when either deletes it and the snapshot does not re-create it: a
+   staged deletion beside an untracked file of the same name is a
+   replacement. A path was in the base when the diff modifies or deletes
+   it, or when neither creates it. A path still there is a modify if it
+   was in the base and a create if not."
   [diff dirty path]
-  (cond
-    (contains? (:create diff) path) :create
-    (contains? (:delete dirty) path) :delete
-    :else :modify))
+  (let [in? (fn [changed action] (contains? (get changed action) path))
+        gone? (and (or (in? diff :delete) (in? dirty :delete))
+                   (not (in? dirty :create)))
+        in-base? (or (in? diff :modify)
+                     (in? diff :delete)
+                     (not (or (in? diff :create) (in? dirty :create))))]
+    (cond
+      gone? :delete
+      in-base? :modify
+      :else :create)))
 
 (defn- ^{:stratum 0} has-changed-paths?
   "True when a diff changed-path map contains at least one path."
@@ -211,20 +213,15 @@
    :delete (disj (:deleted snapshot #{}) artifact-manifest-name)})
 
 (defn- ^{:stratum 1} merge-task-changes
-  "The task's changed paths, each under one action: `diff` (the task base
-   against the working tree) and `dirty` (the current snapshot's changed
-   paths). A path both report goes where `path-action` puts it, so a file
-   created in an earlier round and edited since is one create, not a
-   create and a modify."
+  "The task's changed paths, each under the one action `path-action` gives
+   it: `diff` (the task base against the working tree) and `dirty` (the
+   current snapshot's changed paths). A file created in an earlier round
+   and edited since is one create, not a create and a modify."
   [diff dirty]
-  (let [in-both (set/intersection (apply set/union (vals diff))
-                                  (apply set/union (vals dirty)))
-        without-both (fn [changed]
-                       (update-vals changed #(set/difference % in-both)))]
-    (reduce (fn [changed path]
-              (update changed (path-action diff dirty path) conj path))
-            (merge-changed (without-both diff) (without-both dirty))
-            in-both)))
+  (reduce (fn [changed path]
+            (update changed (path-action diff dirty path) conj path))
+          empty-changed-paths
+          (apply set/union (concat (vals diff) (vals dirty)))))
 
 (defn- ^{:stratum 1} diff-against-ref
   "Return changed paths between `base-ref` and the current working tree."

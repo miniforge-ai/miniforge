@@ -12,9 +12,9 @@
 implement artifact from two sources: the task diff (`git diff --name-status
 <base>` against the working tree) and the current `git status` snapshot.
 They joined the two with `merge-changed`, a per-action set union. A path
-that the two sources report under different actions was listed under both.
+reported under more than one action was listed under each.
 
-`merge-task-changes` now joins them so that each path has one action.
+`merge-task-changes` now gives every reported path one action.
 
 ## Motivation
 
@@ -27,20 +27,26 @@ Dogfood finding 57, run 15:
   The reviewer reported the duplicate.
 - A base file deleted in a commit and re-created untracked got both
   `:delete` and `:create`.
+- A file `git rm`ed and re-created before a commit is `D` and `??` in the
+  snapshot, so it too got both `:delete` and `:create`.
 
 ## Changes in Detail
 
 1. **`agent/file_artifacts.clj`.**
-   - Layer 0, `path-action`: the one action for a path both sources
-     report. The base decides create: a path the diff adds was not in the
-     base. The working tree decides delete: a path the snapshot deletes is
-     gone. Any other path was in the base and is still there, so it is a
-     modify.
-   - Layer 1, `merge-task-changes`: paths only one source reports keep that
-     source's action (`merge-changed`, as before). Paths both report go
-     where `path-action` puts them.
+   - Layer 0, `path-action`: the one action for a path, from two facts.
+     - Gone: either source deletes it and the snapshot does not re-create
+       it. A staged deletion beside an untracked file of the same name is
+       a replacement, not a removal.
+     - In the base: the diff modifies or deletes it, or neither source
+       creates it.
+     - A gone path is a delete. A path still there is a modify if it was in
+       the base and a create if not.
+   - Layer 1, `merge-task-changes`: puts every path either source reports
+     where `path-action` puts it. A path one source reports once keeps that
+     action.
    - `worktree-changed-paths` and `worktree-changed-paths-via-executor` call
-     `merge-task-changes` in place of `merge-changed`.
+     `merge-task-changes` in place of `merge-changed`, which had no other
+     caller and is removed.
 2. **Stratum budget: option A, warn mode.** `file_artifacts.clj` spans 6
    layers on `main` (SL003, max 3). The commit uses
    `MINIFORGE_STRATUM_BUDGET_MODE=warn` and adds no layer.
@@ -53,6 +59,8 @@ Limits:
 
 - `collect-written-files` (the per-session path, which diffs two
   snapshots) is unchanged. It has no task diff to merge.
+- With no task base, the diff is empty. A file `git rm`ed and re-created
+  is then a create, though HEAD had it.
 
 ## Testing Plan
 
@@ -64,19 +72,40 @@ Limits:
    - `base-file-deleted-then-recreated-is-one-modify`: a round `git rm`s a
      base file and commits, then re-creates it untracked. This gives one
      `:modify` entry.
+   - `base-file-replaced-before-commit-is-one-modify`: a base file removed
+     with `git rm` and re-created with no commit between gives one
+     `:modify` entry with the new content.
+   - `round-file-replaced-before-commit-is-one-create`: a file an earlier
+     round committed, then `git rm`ed and re-created, gives one `:create`.
    - `capsule-committed-then-edited-file-is-one-create`: an executor stub
      whose diff adds `src/a.clj` and whose `git status` shows it modified
      in the worktree gives one `:create` entry.
-   - All three fail on `main`.
+   - `capsule-base-file-replaced-before-commit-is-one-modify`: an executor
+     stub whose diff deletes `src/b.clj` and whose `git status` shows it
+     deleted and untracked gives one `:modify` entry.
+   - All six fail on `main`. The three replaced-before-commit tests fail on
+     this PR's first commit.
 2. **Mutations, each caught.**
-   - Both call sites back to `merge-changed`: 3 failures.
-   - The diff's delete winning over the snapshot's: 1 failure.
-   - Only the executor call site reverted: 1 failure.
-3. The file-artifacts, curator and implementer suites pass: 133 tests, 513
+   - Both call sites back to a per-action union: 6 failures.
+   - Only the executor call site reverted: 2 failures.
+   - Gone ignoring a re-creation: 4 failures.
+   - In the base ignoring the diff's delete: 3 failures.
+   - In the base ignoring the snapshot's create: 1 failure.
+3. The file-artifacts, curator and implementer suites pass: 136 tests, 516
    assertions.
-4. `bb pre-commit` passes with `MINIFORGE_STRATUM_BUDGET_MODE=warn`. Its
-   only finding is SL003 on `file_artifacts.clj`. Commit budget: 117 of 200
-   lines.
+4. `bb pre-commit` passes with `MINIFORGE_STRATUM_BUDGET_MODE=warn` on each
+   commit. Its only finding is SL003 on `file_artifacts.clj`. Commit
+   budgets: 117 and 84 of 200 lines.
+
+## Review
+
+Copilot's first review found that a base file `git rm`ed and re-created
+before a commit (`D` and `??` in the snapshot) became a delete, which
+dropped the new content. On `main` it was a delete and a create. Now
+`path-action` reads a re-created path as still there, and
+`merge-task-changes` resolves every reported path, not only those both
+sources report. That also fixes the same case for a file an earlier round
+created.
 
 ## Deployment Plan
 
