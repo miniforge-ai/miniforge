@@ -16,110 +16,53 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.load-test
-  "The load gate requires the namespaces a change wrote and fails when one
-   does not load. The integration tests run the real `clojure` CLI on a
-   temp deps.edn project; the fixture mirrors Linux dogfood run 12, whose
-   written namespace called a var its required namespace does not define,
-   which no static gate caught."
+  "The registered :load gate runs nothing for a change without Clojure
+   source, and in a governed run hands its load command to the executor
+   and fails with the JVM's error. No process starts here; the real
+   `clojure` runs are in projects/miniforge's load-integration-test."
   (:require [ai.miniforge.gate.interface :as gate]
-            [babashka.fs :as fs]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private clojure-version-deps
-  "deps.edn of the temp project: the Clojure release the workspace pins,
-   so `clojure -Spath` resolves it from the local Maven cache."
-  "{:paths [\"src\"] :deps {org.clojure/clojure {:mvn/version \"1.12.0\"}}}")
-
-(def ^{:stratum 0} ^:private dep-source
-  "A namespace the written one requires. It defines `present`, not `absent`."
-  "(ns demo.dep)\n(defn present [] :present)\n")
-
-(def ^{:stratum 0} ^:private unloadable-caller
-  "Calls a var demo.dep does not define: the reader and the formatter
-   accept it, and only compiling the namespace fails."
-  "(ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/absent))\n")
-
-(def ^{:stratum 0} ^:private loadable-caller
-  "The same namespace calling the var demo.dep defines."
-  "(ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/present))\n")
-
 (def ^{:stratum 0} ^:private caller-path "src/demo/caller.clj")
 
-(def ^{:stratum 0} ^:private no-ns-path
-  "A file on the classpath that declares no namespace, as data_readers.clj."
-  "src/data_readers.clj")
-
-(def ^{:stratum 0} ^:private off-classpath-path
-  "A namespace outside the project's :paths, as a build script is."
-  "scripts/tool.clj")
+(def ^{:stratum 0} ^:private load-error
+  "stderr of a JVM whose required namespace calls a var its dependency lacks."
+  "Syntax error compiling at (demo/caller.clj:3:15).\nNo such var: dep/absent\n")
 
 (defn- ^{:stratum 0} written-file
   "A :code/files entry as the implement artifact collector writes it."
-  [path content action]
-  {:path path :content content :action action})
+  [path action]
+  {:path path :content "(ns demo.caller)\n" :action action})
 
-(defn- ^{:stratum 0} temp-project!
-  "A temp dir holding FILES ({path content}). Returns its path string."
-  [files]
-  (let [dir (fs/create-temp-dir {:prefix "mf-load-gate-test-"})]
-    (doseq [[path content] files]
-      (fs/create-dirs (fs/parent (fs/path dir path)))
-      (spit (str (fs/path dir path)) content))
-    (str dir)))
+(defn- ^{:stratum 0} answering-executor
+  "An :execution/execute-fn that records each command in CALLS and answers
+   with RESULT, shaped as dag-executor's execute! answers."
+  [calls result]
+  (fn [_executor _env-id command _opts]
+    (swap! calls conj command)
+    result))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} check-in!
-  "Run the :load gate on FILES written into a temp project holding
-   PROJECT-FILES, and delete the project after."
-  [project-files written]
-  (let [dir (temp-project! project-files)]
-    (try
-      (gate/check-gate :load {:code/files written} {:execution/worktree-path dir})
-      (finally (fs/delete-tree dir)))))
-
-(defn- ^{:stratum 1} project-with-caller
-  "deps.edn, demo.dep, and CALLER-SOURCE as demo.caller."
-  [caller-source]
-  {"deps.edn"         clojure-version-deps
-   "src/demo/dep.clj" dep-source
-   caller-path        caller-source})
 
 (deftest ^{:stratum 1} no-clojure-file-runs-nothing-test
   (testing "given a change with no .clj/.cljc file → passes without running a JVM"
     (let [refuse (fn [& _] (throw (ex-info "the load check ran" {})))
           result (gate/check-gate :load
-                                  {:code/files [(written-file "README.md" "x" :modify)]}
+                                  {:code/files [(written-file "README.md" :modify)]}
                                   {:execution/execute-fn refuse})]
       (is (true? (:passed? result))))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(deftest ^{:stratum 2} a-namespace-that-does-not-load-fails-test
-  (testing "given a written namespace calling a var its dependency lacks → the gate fails with the JVM's error"
-    (let [result (check-in! (project-with-caller unloadable-caller)
-                            [(written-file caller-path unloadable-caller :create)])]
+(deftest ^{:stratum 1} governed-load-failure-fails-the-gate-test
+  (testing "given an executor whose JVM fails to load the written namespace → one run naming it, and the gate fails"
+    (let [calls  (atom [])
+          answer {:ok? false :data {:exit-code 1 :stdout "" :stderr load-error}}
+          result (gate/check-gate :load
+                                  {:code/files [(written-file caller-path :create)]}
+                                  {:execution/execute-fn (answering-executor calls answer)})]
+      (is (= 1 (count @calls)))
+      (is (str/includes? (first @calls) caller-path))
       (is (false? (:passed? result)))
-      (is (= :load-failed (-> result :errors first :type)))
       (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
-
-(deftest ^{:stratum 2} a-namespace-that-loads-passes-test
-  (testing "given a loadable namespace, a file with no ns form, and one off the classpath → passes, warning of the last"
-    (let [result (check-in! (assoc (project-with-caller loadable-caller)
-                                   no-ns-path        "{}\n"
-                                   off-classpath-path "(ns tool)\n")
-                            [(written-file caller-path loadable-caller :create)
-                             (written-file no-ns-path "{}\n" :create)
-                             (written-file off-classpath-path "(ns tool)\n" :create)])]
-      (is (true? (:passed? result)))
-      (is (= [off-classpath-path] (mapv :path (:warnings result)))))))
-
-(deftest ^{:stratum 2} a-worktree-without-deps-edn-is-not-checked-test
-  (testing "given no deps.edn → passes with a warning that nothing was loaded"
-    (let [result (check-in! {caller-path unloadable-caller}
-                            [(written-file caller-path unloadable-caller :create)])]
-      (is (true? (:passed? result)))
-      (is (= [:load-skipped] (mapv :type (:warnings result)))))))
