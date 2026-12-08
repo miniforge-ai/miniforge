@@ -56,11 +56,12 @@ Miniforge's reason for existence: policy-as-code that is APPLIED and
    is wired solely to :observe — so a normal SDLC run never enforces them.
    Rules reach agents as advisory prompt text; nothing fails a run for a DRY,
    dead-code, lint, or format violation (dogfood PR #979 shipped exactly those
-   with the pack present). Close the binding seam N4-delta deferred: compile
+   with the pack present). Close the binding seam N4 §3.1 requires: compile
    pack rules into N4 §3.1 check-fns, execute the pack-derived gate set in
-   verify/review keyed off :applies-to {:phases} with :error -> block, model
-   the mechanical tool gates (lint/format) as policy capabilities, and emit
-   per-rule evidence per run.
+   verify/review through N4 §5.4 gate bindings, with :critical and :high
+   violations blocking (N4 §2.3.1), model the mechanical tool gates
+   (lint/format) as policy capabilities, and emit per-rule evidence per
+   run.
 
 | tier | r | theme | spec | axes |
 |---|---|---|---|---|
