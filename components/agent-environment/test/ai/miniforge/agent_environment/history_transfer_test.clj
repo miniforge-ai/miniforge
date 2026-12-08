@@ -350,11 +350,6 @@
              (env/restore-ledger-history! target file)))
       (is (= (histories source) (histories target))))))
 
-(deftest ^{:stratum 2} test-a-key-no-directory-can-be-named-for-is-refused
-  (let [file (export-path)]
-    (hand-made-export! file [(one-record-chain unnameable-key)])
-    (is (= [:history/broken-chain unnameable-key 1] (refused-at (env/restore-ledger-history! (temp-dir) file))))))
-
 (deftest ^{:stratum 2} test-a-destination-holding-a-stray-file-is-refused-before-any-write
   (let [source (journal-holding)
         file (export-path)
@@ -366,19 +361,17 @@
              [(reason result) (get-in result [:anomaly/data :ledger/detail])])))
     (is (not (.exists (io/file target (disk/key-name first-key)))))))
 
-(deftest ^{:stratum 2} test-two-chains-for-one-key-or-directory-are-refused
-  (doseq [ks [one-moment-keys equal-keys]]
-    (let [file (export-path)
-          target (temp-dir)]
-      (hand-made-export! file (mapv one-record-chain ks))
-      (is (= [:ledger-export/duplicate-key nil nil] (refused-at (env/restore-ledger-history! target file))))
-      (is (empty? (chain-files/chain-keys target))))))
-
-(deftest ^{:stratum 2} test-a-chain-filed-under-another-directory-than-its-records-is-refused
-  (let [[recorded filed] equal-keys
-        file (export-path)]
-    (hand-made-export! file [(assoc (one-record-chain recorded) :ledger/key filed)])
-    (is (= [:history/misplaced-chain filed 1] (refused-at (env/restore-ledger-history! (temp-dir) file))))))
+(deftest ^{:stratum 2} test-chains-no-journal-could-hold-are-refused-before-any-write
+  (let [[recorded filed] equal-keys]
+    (doseq [[expected chains] [[[:history/broken-chain unnameable-key 1] [(one-record-chain unnameable-key)]]
+                               [[:history/misplaced-chain filed 1] [(assoc (one-record-chain recorded) :ledger/key filed)]]
+                               [[:ledger-export/duplicate-key nil nil] (mapv one-record-chain one-moment-keys)]
+                               [[:ledger-export/duplicate-key nil nil] (mapv one-record-chain equal-keys)]]]
+      (let [file (export-path)
+            target (temp-dir)]
+        (hand-made-export! file chains)
+        (is (= expected (refused-at (env/restore-ledger-history! target file))))
+        (is (empty? (chain-files/chain-keys target)))))))
 
 (deftest ^{:stratum 2} test-a-record-appended-after-planning-is-a-conflict
   (let [source (journal-holding)
@@ -404,3 +397,13 @@
       (is (= [:anomalies.agent-environment/ledger-unavailable :history/missing-record third-key 2]
              [(reason result) (:ledger/detail data) (:ledger/key data) (:ledger/revision data)])))
     (is (not (.exists (io/file target (disk/key-name first-key)))))))
+
+(deftest ^{:stratum 2} test-an-equal-key-the-destination-names-apart-is-a-conflict
+  (let [[exported held] equal-keys
+        file (export-path)
+        target (temp-dir)]
+    (hand-made-export! file [(one-record-chain exported)])
+    (store/write-entry! (env/journal-ledger target) held nil nil)
+    (is (= [{:ledger/key exported :ledger/revision 1}]
+           (get-in (env/restore-ledger-history! target file) [:anomaly/data :ledger-history/conflicts])))
+    (is (not (.exists (io/file target (chain-files/name-of exported)))))))

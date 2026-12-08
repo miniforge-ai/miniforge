@@ -108,6 +108,15 @@
                                                                {:ledger/key k :ledger/revision revision})
                                                              conflicts)})))
 
+(defn- ^{:stratum 0} named-apart
+  "Each of `chains` whose key equals one of `held-keys` under another
+   directory name, as a conflict at revision 1: the journal lists equal
+   keys once, so restoring it beside the held one would hide a history."
+  [chains held-keys]
+  (for [{k :ledger/key :as chain} chains
+        :when (some (fn [held] (and (= held k) (not= (chain-files/name-of held) (chain-files/name-of k)))) held-keys)]
+    (assoc chain :restore/conflict 1)))
+
 (defn- ^{:stratum 0} publish-step
   "Publish `text` as `k`'s record at `revision` under `dir`; a refusal ends the run."
   [dir k _ [revision text]]
@@ -170,13 +179,10 @@
       (transfer/invalid :ledger-export/duplicate-key {}))))
 
 (defn- ^{:stratum 1} replayed
-  "Export `chain`, its records read and linked in order as the journal
-   reads them, with each record's digest; or the refusal naming its key and
-   the first revision that does not hold: a key no directory can be named
-   for, or one naming another directory than its first record's (at
-   revision 1), text that is not a chain record, a record missing or out of
-   order, one not linked to the one before it, or one whose entry is filed
-   under a key its request or lease does not name."
+  "Export `chain` read and linked as the journal reads it, with each
+   record's digest; or the refusal naming its key and first bad revision:
+   an unnameable key, or one naming another directory than its first
+   record's, an unreadable, missing, unlinked or misplaced record."
   [{k :ledger/key texts :history/records :as chain}]
   (let [reads (mapv read-text texts)
         records (map :ledger/document reads)
@@ -234,6 +240,7 @@
                      _ (content-failure doc)
                      held-keys (chain-files/chain-keys dir)
                      _ (first-refusal (mapv (partial exported-chain dir) held-keys))
+                     _ (conflict-failure (named-apart chains held-keys))
                      plan (first-refusal (mapv (partial planned dir) chains))
                      _ (conflict-failure plan)]
       (reduce (fn [restored {k :ledger/key :as chain}]

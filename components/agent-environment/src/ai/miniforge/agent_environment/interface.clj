@@ -211,22 +211,17 @@
   (or (v/check v/LocalPath dir v/LocalPath file) (history-transfer/export! dir file)))
 
 (defn ^{:stratum 0} restore-ledger-history!
-  "Replay the history export in `file` into the journal ledger under `dir`.
-   Every chain is read, linked and compared with the one `dir` holds for
-   its key before the first write, so nothing is written when the export
-   cannot be read, was changed after export, or has a record missing,
-   unlinked, or filed under a key its request or lease does not name
-   (`ledger-export-invalid`, naming the key and revision); when `dir`
-   holds a record that differs from the export's at its revision, or more
-   records than it (`ledger-restore-conflict`, listing each key and
-   revision under `:ledger-history/conflicts`); or when `dir` holds
-   anything a journal would refuse, such as a stray file or a chain that
-   does not verify. Records `dir` already held are confirmed on stable
-   storage, and records it lacks are appended as the same bytes, so each
-   chain's digests and links are kept. Returns
-   `{:ledger-history/written [k] :ledger-history/unchanged [k]}`; a write
-   refused returns its anomaly carrying both lists so far, and restoring
-   the same export again finishes the job."
+  "Replay the history export in `file` into the journal ledger under `dir`:
+   append the records `dir` lacks as the same bytes, keeping each chain's
+   digests and links, after confirming those it held are on stable
+   storage. Nothing is written for an export that cannot be trusted
+   (`ledger-export-invalid`, naming key and revision where one applies),
+   for a `dir` holding a record or key that differs from the export's
+   (`ledger-restore-conflict`, each key and revision under
+   `:ledger-history/conflicts`), or for a `dir` a journal would refuse.
+   Returns `{:ledger-history/written [k] :ledger-history/unchanged [k]}`;
+   a refused write returns its anomaly with both lists so far, and
+   restoring again finishes the job."
   [dir file]
   (or (v/check v/LocalPath dir v/LocalPath file) (history-transfer/restore! dir file)))
 

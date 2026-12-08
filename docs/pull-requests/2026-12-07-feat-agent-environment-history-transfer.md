@@ -96,6 +96,12 @@ as `[1 :run :task]` and `[1N :run :task]`; each is reproduced by a test that fai
    chain's key must now name the same directory as its first record's, or the chain is refused as
    `:history/misplaced-chain` at revision 1.
 
+Its fourth review found the same gap across the export and the destination: a destination holding
+`[1N :run :task]` took an exported `[1 :run :task]` chain in a second directory, and the journal
+then listed one of them. An exported key equal to one the destination holds under another
+directory name is now a `ledger-restore-conflict` at revision 1, before any write, with a test on
+a populated destination that fails without the check.
+
 ## Not in This PR
 
 1. Guest paths cannot reach the ledger directory, and the store's API only appends; both were
@@ -127,12 +133,13 @@ as `[1 :run :task]` and `[1N :run :task]`; each is reproduced by a test that fai
    latter before any write. So are two keys naming one directory, a record appended between
    planning and the lock (a conflict), a destination chain missing a record (before any write),
    two chains for equal keys, and a chain filed under a key its records name apart.
-9. Fifteen mutants each fail at least one test: no gap check, no misplaced check, no longer-chain
+9. Sixteen mutants each fail at least one test: no gap check, no misplaced check, no longer-chain
    conflict, no stop on a refused write, no digest check, no chain check on export, digests over
    lossy UTF-8, no confirmation of held records, no key-name check, no destination layout check,
    duplicates checked by key only, then by name only, no second plan under the lock, no check of
-   the destination's other chains, and no check of the first record's directory name.
-10. Component suite: 189 tests, 0 failures.
+   the destination's other chains, no check of the first record's directory name, and no check of
+   equal keys the destination names apart.
+10. Component suite: 188 tests, 0 failures.
 
 ## Deployment Plan
 
