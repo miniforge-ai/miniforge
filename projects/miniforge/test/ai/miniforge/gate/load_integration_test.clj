@@ -116,6 +116,13 @@
   "A namespace that requires demo.dep-shadow, whose file declares demo.dep."
   "(ns demo.client\n  (:require [demo.dep-shadow]))\n")
 
+(def ^{:stratum 0} ^:private alias-first-client-source
+  "demo.client naming demo.dep-shadow with :as-alias, which creates that
+   namespace, before it requires it."
+  "(ns demo.client\n  (:require [demo.dep-shadow :as-alias shadow]\n            [demo.dep-shadow]))\n")
+
+(def ^{:stratum 0} ^:private spawn-path "src/demo/spawn.clj")
+
 (def ^{:stratum 0} ^:private aot-deps
   "deps.edn of a temp project whose classpath also holds compiled classes."
   "{:paths [\"src\" \"classes\"] :deps {org.clojure/clojure {:mvn/version \"1.12.0\"}}}")
@@ -135,6 +142,14 @@
 (def ^{:stratum 0} ^:private off-classpath-path
   "A namespace outside the project's :paths, as a build script is."
   "scripts/tool.clj")
+
+(defn- ^{:stratum 0} spawning-source
+  "A namespace whose load starts a subprocess that creates MARKER after
+   5 s unless it is stopped. With THROW?, the load then throws."
+  [marker throw?]
+  (str "(ns demo.spawn)\n"
+       "(.start (ProcessBuilder. [\"sh\" \"-c\" \"sleep 5; touch " marker "\"]))\n"
+       (when throw? "(throw (ex-info \"spawn then fail\" {}))\n")))
 
 (defn- ^{:stratum 0} written-file
   "A :code/files entry as the implement artifact collector writes it."
@@ -273,7 +288,25 @@
     (testing "given the same with demo.dep's own file written too → the gate fails, naming both"
       (let [result (check-in! project [client (written-file "src/demo/dep.clj" dep-source :modify) caller])]
         (is (false? (:passed? result)))
+        (is (str/includes? (-> result :errors first :message) "{demo.dep-shadow demo.dep}"))))
+    (testing "given demo.client naming demo.dep-shadow with :as-alias before it requires it → the gate fails, naming both"
+      (let [result (check-in! (assoc project client-path alias-first-client-source)
+                              [(written-file client-path alias-first-client-source :create) caller])]
+        (is (false? (:passed? result)))
         (is (str/includes? (-> result :errors first :message) "{demo.dep-shadow demo.dep}"))))))
+
+(deftest ^{:stratum 2} a-loaded-namespace-leaves-no-subprocess-test
+  (doseq [[outcome throw?] [["loads" false] ["throws" true]]]
+    (testing (str "given a namespace that starts a subprocess and then " outcome " → the subprocess stops with the JVM")
+      (let [dir    (fs/create-temp-dir {:prefix "mf-load-gate-spawn-"})
+            marker (str (fs/path dir "survived"))
+            source (spawning-source marker throw?)
+            result (check-in! {"deps.edn" clojure-version-deps spawn-path source}
+                              [(written-file spawn-path source :create)])]
+        (is (= (not throw?) (:passed? result)))
+        (Thread/sleep 7000)
+        (is (not (fs/exists? marker)))
+        (fs/delete-tree dir)))))
 
 (deftest ^{:stratum 2} an-ns-form-without-a-name-fails-test
   (testing "given a written file whose first form is `(ns)` → the gate fails with the ns spec error"

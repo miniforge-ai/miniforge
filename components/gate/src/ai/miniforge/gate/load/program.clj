@@ -132,7 +132,9 @@
    bound stops only the runtime CLI, not this JVM. A file that does not
    read or require exits 1 through clojure.main, which prints the error to
    stderr and runs shutdown hooks. A watchdog thread halts the JVM
-   `halt-grace-ms` past `bound-ms`, so no hook outlives the bound."
+   `halt-grace-ms` past `bound-ms`, so no hook outlives the bound. Before
+   each halt, and in a shutdown hook for that exit, it kills each process
+   descended from the JVM, so no process a load started outlives it."
   '(let [roots  (map (fn [entry]
                        (str (.getCanonicalPath (java.io.File. entry)) java.io.File/separator))
                      (.split (System/getProperty "java.class.path") java.io.File/pathSeparator))
@@ -179,11 +181,15 @@
                               (first (reduce visit [[] #{}] paths))))
          misnamed (fn [before]
                     (into {} (for [lib (loaded-libs)
-                                   :when (not (or (before lib) (find-ns lib)))
+                                   :when (not (before lib))
                                    :let [declared (some-> (resource-of lib) ns-form second)]
                                    :when (and (symbol? declared) (not= lib declared))]
                                [lib declared])))
-         halt   (fn [status] (.halt (Runtime/getRuntime) status))]
+         stop-children (fn []
+                         (run! (fn [child] (.destroyForcibly child))
+                               (.toArray (.descendants (java.lang.ProcessHandle/current)))))
+         halt   (fn [status] (stop-children) (.halt (Runtime/getRuntime) status))]
+     (.addShutdownHook (Runtime/getRuntime) (Thread. stop-children))
      (doto (Thread. (fn [] (Thread/sleep (+ bound-ms halt-grace-ms)) (halt self-stop-exit)))
        (.setDaemon true)
        (.start))

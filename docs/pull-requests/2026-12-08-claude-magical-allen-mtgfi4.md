@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 850 reportable lines, over the 600-line budget; the override and its
+is 885 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -109,7 +109,9 @@ rationale are in the PR description.
   declare a name resolving elsewhere go last, so a written namespace is
   compiled against the file its required names resolve to. After the
   loads, a namespace that was required during them and whose file
-  declares another namespace fails the load. The declared name is then
+  declares another namespace fails the load. Every name the loads
+  registered is checked, including one that already has a namespace: an
+  `:as-alias` creates an empty one. The declared name is then
   registered as loaded, so a later `require` skips that namespace's own
   file, and `load-file` of that file reuses the namespace with the
   misnamed file's vars still in it. The program runs the loads in a future
@@ -122,7 +124,10 @@ rationale are in the PR description.
   command inside the container. It halts rather than exits, so a shutdown
   hook that a loaded namespace registered does not run. A watchdog thread
   halts the JVM 5 s past its bound, because clojure.main's exit after a
-  failed load still runs the hooks. The module also maps each outcome to a
+  failed load still runs the hooks. Before each halt, and in a shutdown
+  hook for clojure.main's exit, the JVM kills its descendant processes,
+  so a process that a loaded namespace started does not outlive the
+  check. The module also maps each outcome to a
   gate result.
 - `gate/load/execution.clj` and `config/gate/load.edn`: `check-load`. Its
   settings live in EDN with a Malli schema: a 10-minute bound and the
@@ -161,6 +166,9 @@ rationale are in the PR description.
 - A required namespace whose file declares another namespace fails the
   gate, even when nothing uses the declared namespace. A file of that
   kind that is loaded with `load`, not `require`, is not detected.
+- A process that a loaded namespace starts can outlive the check if it
+  leaves the JVM's process tree (a daemon that forks twice), or if
+  `timeout(1)` kills the JVM.
 - A namespace that needs an alias other than `:dev`/`:test` fails. A sweep
   of the workspace's 3,759 dev/test namespaces found one:
   `development/test/build_test.clj`, which needs `:build`.
@@ -215,10 +223,20 @@ rationale are in the PR description.
   - a written namespace that requires `demo.dep-shadow`, whose file
     declares `demo.dep` with the `absent` that `demo.dep`'s own file
     lacks, fails the gate, which names both, whether or not `demo.dep`'s
-    own file is also written. A written namespace that catches a failed
-    `require` of a namespace whose file declares it passes. Mutation
-    checks: without the check, both failing cases pass; flagging every
-    required name that has no namespace fails the caught-require case;
+    own file is also written, and when `demo.client` names
+    `demo.dep-shadow` with `:as-alias` before it requires it. A written
+    namespace that catches a failed `require` of a namespace whose file
+    declares it passes. Mutation checks: without the check, the failing
+    cases pass; checking only names without a namespace, the `:as-alias`
+    case passes; flagging every required name that has no namespace fails
+    the caught-require case. Checking the declared names of the 1,167 libs
+    that loading the dag-executor and workflow interfaces registers took
+    274 ms, against 33 s for the loads, and found none misnamed;
+  - a namespace that starts a subprocess and then loads, or then throws,
+    leaves no subprocess running: the subprocess would create a marker
+    file 5 s later, and none exists 7 s after the check. Mutation checks:
+    without the kill before the halt, the loading case fails; without the
+    shutdown hook, the throwing case fails;
   - a compiled `demo.caller` class newer than the broken written source
     does not stand in for it: the gate fails. Mutation checks: with
     `require` for the files whose names resolve to them, the
