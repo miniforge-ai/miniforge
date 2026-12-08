@@ -106,5 +106,6 @@
   "Create the task worktree and populate its pinned recursive submodules.
    Initialization failures return an error before the executor hands it to an agent."
   [base-path repo-path worktree-name branch]
-  (-> (create-empty-worktree base-path repo-path worktree-name branch)
-      (result/and-then initialize-submodules)))
+  (locking worktree-lock
+    (-> (create-empty-worktree base-path repo-path worktree-name branch)
+        (result/and-then initialize-submodules))))
