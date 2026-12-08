@@ -455,14 +455,16 @@
 ;; behavior is exercised by the integration tests.
 (deftest ^{:stratum 1} execute-plan-as-dag-accepts-forest-test
   (testing "linear chain is a forest — orchestrator runs to completion"
-    (let [[logger _] (log/collecting-logger)
+    (let [[logger entries] (log/collecting-logger)
           plan {:plan/id (random-uuid)
                 :plan/name "linear"
                 :plan/tasks [(make-plan-task id-a "A")
                              (make-plan-task id-b "B" [id-a])]}
           result (dag-orch/execute-plan-as-dag plan {:logger logger})]
       (is (:success? result) "forest plan should run to success")
-      (is (= 2 (:tasks-completed result))))))
+      (is (= 2 (:tasks-completed result)))
+      (is (not-any? #(= :dag/multi-parent-detected (:log/event %)) @entries)
+          "a plan with no fan-in task logs no multi-parent detection"))))
 
 (deftest ^{:stratum 1} execute-plan-as-dag-accepts-diamond-test-v2
   (testing "v2: diamond (multi-parent) plan is no longer rejected at plan

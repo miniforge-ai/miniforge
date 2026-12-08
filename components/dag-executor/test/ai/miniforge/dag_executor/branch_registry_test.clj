@@ -22,6 +22,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+;; Test factories
+(defn- ^{:stratum 0} plan-task
+  "A task map in the shape workflow's `dag-plan/task-defs->forest-shape`
+   hands `fan-in-tasks`: `:task/id` plus a `:task/dependencies` vector."
+  [id & deps]
+  {:task/id id
+   :task/dependencies (vec deps)})
+
 ;; Registry primitives
 (deftest ^{:stratum 0} create-registry-is-empty-test
   (testing "fresh registry is an empty map"
@@ -294,3 +302,37 @@
             (is (= [:b] (:parents-with-nil-sha data))
                 "ex-data names the offending parents so the orchestrator
                  can log/escalate without re-deriving them")))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+;; fan-in-tasks — plan-shape data, not a check
+(deftest ^{:stratum 1} fan-in-tasks-empty-for-forest-test
+  (testing "given a forest → no fan-in tasks"
+    (is (= [] (br/fan-in-tasks []))
+        "empty plan")
+    (is (= [] (br/fan-in-tasks [(plan-task :a) (plan-task :b)]))
+        "roots only")
+    (is (= [] (br/fan-in-tasks [(plan-task :a)
+                                (plan-task :b :a)
+                                (plan-task :c :b)]))
+        "linear chain")
+    (is (= [] (br/fan-in-tasks [(plan-task :a)
+                                (plan-task :b :a)
+                                (plan-task :c :a)]))
+        "fan-out from a single parent is fine — multi-CHILDREN, not multi-PARENTS")))
+
+(deftest ^{:stratum 1} fan-in-tasks-diamond-test
+  (testing "given a diamond → the two-parent task, as a plain data entry"
+    (is (= [{:task/id :d :dep-count 2 :dependencies [:b :c]}]
+           (br/fan-in-tasks [(plan-task :a)
+                             (plan-task :b :a)
+                             (plan-task :c :a)
+                             (plan-task :d :b :c)])))))
+
+(deftest ^{:stratum 1} fan-in-tasks-reports-every-fan-in-test
+  (testing "given several fan-in tasks → every one, in plan order"
+    (is (= [:c :d]
+           (mapv :task/id (br/fan-in-tasks [(plan-task :a)
+                                            (plan-task :b)
+                                            (plan-task :c :a :b)
+                                            (plan-task :d :a :b :c)]))))))

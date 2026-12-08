@@ -194,6 +194,34 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} resolve-base-branch
+  "Decide which branch a task's scratch worktree should be forked from.
+
+   Three cases:
+   - Zero deps: return `default-branch` (the spec branch). Backward-
+     compatible — root tasks behave exactly as before this registry
+     existed.
+   - One dep: return the dep's `:branch` from the registry, or
+     `default-branch` if the dep hasn't completed yet (treat 'not yet
+     persisted' the same as 'no dependency' rather than blocking — the
+     scheduler is responsible for ordering).
+   - Multiple deps: throw IllegalArgumentException. A multi-parent task
+     forks off a merge of its parents' branches, which the orchestrator's
+     `merge-parent-branches!` builds from `resolve-multi-parent-base`;
+     callers check `multi-parent?` first and never reach this case."
+  [registry task-deps default-branch]
+  (let [deps (vec task-deps)]
+    (cond
+      (zero? (count deps))
+      default-branch
+
+      (= 1 (count deps))
+      (or (:branch (lookup-branch registry (first deps)))
+          default-branch)
+
+      :else
+      (throw (multi-parent-base-error deps)))))
+
 (defn ^{:stratum 1} resolve-pr-base-branch
   "Decide which branch a task's RELEASE PR should target (its base).
 
@@ -233,6 +261,14 @@
                            dag-non-forest-anomaly
                            (t :validate/multi-parent)
                            {:multi-parent-tasks violations}))))
+
+(defn- ^{:stratum 1} fan-in-entry
+  [task]
+  (let [deps (vec (:task/dependencies task))]
+    (when (multi-parent? deps)
+      {:task/id (:task/id task)
+       :dep-count (count deps)
+       :dependencies deps})))
 
 (defn ^{:stratum 1} resolve-multi-parent-base
   "Build the ordered, SHA-pinned parent list for a multi-parent task.
@@ -308,40 +344,17 @@
                              (str/join "," (map (comp pr-str :commit-sha) parents))])]
     (subs (hex-digest canonical) 0 16)))
 
-(defn ^{:stratum 1} resolve-base-branch
-  "Decide which branch a task's scratch worktree should be forked from.
-
-   Three cases:
-   - Zero deps: return `default-branch` (the spec branch). Backward-
-     compatible — root tasks behave exactly as before this registry
-     existed.
-   - One dep: return the dep's `:branch` from the registry, or
-     `default-branch` if the dep hasn't completed yet (treat 'not yet
-     persisted' the same as 'no dependency' rather than blocking — the
-     scheduler is responsible for ordering).
-   - Multiple deps: throw IllegalArgumentException. A multi-parent task
-     forks off a merge of its parents' branches, which the orchestrator's
-     `merge-parent-branches!` builds from `resolve-multi-parent-base`;
-     callers check `multi-parent?` first and never reach this case."
-  [registry task-deps default-branch]
-  (let [deps (vec task-deps)]
-    (cond
-      (zero? (count deps))
-      default-branch
-
-      (= 1 (count deps))
-      (or (:branch (lookup-branch registry (first deps)))
-          default-branch)
-
-      :else
-      (throw (multi-parent-base-error deps)))))
-
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} forest?
   "Predicate form of `validate-forest`. True when the DAG is a forest."
   [tasks]
   (nil? (validate-forest tasks)))
+
+;; Plan shape — which tasks take the multi-parent merge path
+(defn ^{:stratum 2} fan-in-tasks
+  [tasks]
+  (into [] (keep fan-in-entry) tasks))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

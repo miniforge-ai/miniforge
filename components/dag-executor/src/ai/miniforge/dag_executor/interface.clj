@@ -626,6 +626,14 @@
    multi-dep tasks. Distinct from resolve-base-branch (local worktree fork)."
   branch-registry/resolve-pr-base-branch)
 
+(def ^{:stratum 0} dag-fan-in-tasks
+  "Plan-shape report over plan task maps (`:task/id`, `:task/dependencies`):
+   every task declaring more than one dependency, as
+   `{:task/id :dep-count :dependencies}` in plan order; empty for a forest.
+   Informational, for plan-quality reporting — a multi-parent task runs
+   from a merge of its parents' branches, so nothing is rejected."
+  branch-registry/fan-in-tasks)
+
 (def ^{:stratum 0} validate-dag-forest
   "Plan-time validator: nil when every task has ≤1 dependency,
    `:anomalies/dag-non-forest` map otherwise.
