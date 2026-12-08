@@ -19,7 +19,7 @@ API surface class 1: in-process EDN (test harness only).
 ## Layer
 
 Adapters: test harness, the provider's access manifest, and one namespace label. Base branch:
-`main`, after #2666.
+`main`; builds on #2666, merged.
 
 ## Motivation
 
@@ -35,8 +35,11 @@ runs on such clusters, and a guard that still never reaches a cluster nobody nam
    2. Native: `MINIFORGE_NATIVE_CONTEXT`, `MINIFORGE_NATIVE_KUBECONFIG`, and `MINIFORGE_NATIVE_SERVER`,
       which must equal the server the kubeconfig names for the context. `MINIFORGE_NATIVE_SETTINGS`
       optionally names an EDN file of provider settings merged over the defaults (a mirrored image,
-      a RuntimeClass mapping).
+      a RuntimeClass mapping). The named context and kubeconfig go on after that file, so a context
+      in it cannot send the run to another cluster.
    3. Neither, or both: no target, and the suite fails.
+   4. The checks are `local-kind` and `named-native`, which take the kubeconfig reader as an argument,
+      so the suite tests every refusal without a cluster.
 2. The kind test namespace uses that target; the dedicated-kernel stand-in is now a RuntimeClass name
    no cluster installs (`kata` may exist on a native cluster). The service test takes the target's
    image. A new test runs only when the settings map the dedicated kernel to a RuntimeClass: preflight
@@ -72,15 +75,24 @@ environment namespace, made by the provider; that is a follow-up.
 
 ## Testing Plan
 
-1. `bb test:native` against the local kind cluster through a token for the service account in
+1. Selection tests in the suite: a kind run needs a `kind-*` context, a named file and a loopback
+   server; a native run needs a context, a named file and the exact named server; a settings file
+   cannot change the context or kubeconfig. Eight mutations of `cluster-target` (each guard removed,
+   the merge order reversed) each failed at least one of them.
+2. `bb test:native` against the local kind cluster through a token for the service account in
    `provider-rbac.yaml`, with the policy active: 10 tests, 71 assertions, no namespaces left. The
    mapped-dedicated-kernel test ran nothing: kind maps no such class.
-2. The policy, probed as that account on kind (Kubernetes v1.37.0), denied exec into a `kube-system`
+3. The policy, probed as that account on kind (Kubernetes v1.37.0), denied exec into a `kube-system`
    pod, creating an unlabelled namespace, creating a labelled namespace without the pod security
    label, deleting a namespace it does not own, and creating a pod in one.
-3. `manifests_test`: the namespace carries the restricted label.
-4. `bb test:native` on a K3s cluster: pending, run on that machine.
-5. clj-kondo and stratum-lint are clean.
+4. `manifests_test`: the namespace carries the restricted label.
+5. `bb test:native` on a K3s cluster: pending, run on that machine.
+6. clj-kondo and stratum-lint are clean.
+
+## Standards Notes
+
+`tasks/test_runner.clj` prints its progress lines as raw English, as every bb task here does; no task
+uses a message catalog yet. This PR rewords three of those lines and adds none.
 
 ## Deployment Plan
 

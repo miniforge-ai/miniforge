@@ -124,6 +124,25 @@
    "https://127.0.0.1.example.com:6443" false
    "https://127.0.0.1:6443@kind-shared.example.com:6443" false})
 
+(def ^{:stratum 0} local-server "https://127.0.0.1:6443")
+
+(def ^{:stratum 0} named-server
+  "The API server a native run names, for the target selection tests."
+  "https://cluster.example.com:6443")
+
+(def ^{:stratum 0} named-context "kind-named")
+
+(def ^{:stratum 0} named-kubeconfig
+  "A kubeconfig path the target selection tests name. Their reads are
+   stubbed, so it is never opened."
+  "/named.kubeconfig")
+
+(def ^{:stratum 0} elsewhere
+  "A context and kubeconfig a settings file might carry, naming another cluster."
+  {:kubernetes/context "elsewhere" :kubernetes/kubeconfig "/elsewhere.kubeconfig"})
+
+(defn- ^{:stratum 0} named-settings [ctx config-file] (cluster-target/on-context {} ctx config-file))
+
 (defn- ^{:stratum 0} cleanup-outcomes
   "Deprovision `target` and return its step outcomes, so a test can require
    that its own cleanup applied rather than leave a namespace behind."
@@ -237,6 +256,32 @@
   (testing "given an API server URL → local only when its host is on loopback"
     (doseq [[server local?] server-examples]
       (is (= local? (cluster-target/loopback-server? server)) server))))
+
+(deftest ^{:stratum 1} test-a-kind-run-needs-a-kind-context-on-loopback
+  (let [reads-local (constantly local-server)]
+    (testing "given a kind-* context in a named file whose server is on loopback → selected"
+      (is (some? (cluster-target/local-kind (named-settings named-context named-kubeconfig) reads-local))))
+    (testing "given another context name, no file, or a remote server → none"
+      (is (nil? (cluster-target/local-kind (named-settings (:kubernetes/context elsewhere) named-kubeconfig) reads-local)))
+      (is (nil? (cluster-target/local-kind (named-settings named-context nil) reads-local)))
+      (is (nil? (cluster-target/local-kind (named-settings named-context named-kubeconfig) (constantly named-server)))))))
+
+(deftest ^{:stratum 1} test-a-native-run-goes-only-to-the-named-server
+  (let [settings (named-settings named-context named-kubeconfig)
+        reads-named (constantly named-server)]
+    (testing "given the file names the server the operator named → selected"
+      (is (= settings (cluster-target/named-native settings named-server reads-named))))
+    (testing "given another server, or no server, context or file → none"
+      (is (nil? (cluster-target/named-native settings local-server reads-named)))
+      (is (nil? (cluster-target/named-native settings nil (constantly nil))) "no server named, and the file names none")
+      (is (nil? (cluster-target/named-native (named-settings nil named-kubeconfig) named-server reads-named)))
+      (is (nil? (cluster-target/named-native (named-settings named-context nil) named-server reads-named))))))
+
+(deftest ^{:stratum 1} test-a-settings-file-cannot-move-a-run-to-another-cluster
+  (let [moved (cluster-target/on-context (assoc elsewhere :kubernetes/image other-image) named-context named-kubeconfig)]
+    (is (= named-context (:kubernetes/context moved)))
+    (is (= named-kubeconfig (:kubernetes/kubeconfig moved)))
+    (is (= other-image (:kubernetes/image moved)) "the file's other settings still apply")))
 
 (deftest ^{:stratum 1} test-a-target-cluster-is-configured
   (is (some? target-settings)
@@ -409,9 +454,11 @@
     (let [provider (kubernetes/create-provider target-settings)
           target (forced-target)
           provisioned (protocol/provision! provider target (dedicated-request))
+          outcomes (mapv :step/outcome (:provision/steps provisioned))
           leased (assoc target :target/uid (:provision/uid provisioned))]
       (try
         (testing (str "given the dedicated kernel mapped to " runtime-class " → preflight passes and the pod is ready on it")
           (is (= [] (protocol/probe provider (dedicated-request))))
-          (is (every? #{:outcome/applied} (map :step/outcome (:provision/steps provisioned)))))
+          (is (seq outcomes) "the acquire reports its steps")
+          (is (every? #{:outcome/applied} outcomes)))
         (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
