@@ -24,6 +24,7 @@
    [ai.miniforge.workflow.configurable-result :as results]
    [ai.miniforge.workflow.dag-finalize :as dag-finalize]
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
+   [ai.miniforge.workflow.dag-task-execution :as dag-task-execution]
    [ai.miniforge.workflow.messages :as messages]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -33,11 +34,14 @@
   (messages/t :configurable/dag-execution-failed))
 
 (defn ^{:stratum 0} extract-plan-from-result
-  "Extract the first plan artifact from a phase result, if present."
+  "The first plan a phase result's artifacts carry, if any: a handler's raw
+   plan as is, or the plan an agent phase's :plan artifact holds as its
+   :artifact/content."
   [phase-result]
-  (some #(when (or (:plan/id %)
-                   (= :plan (:artifact/type %)))
-           %)
+  (some (fn [artifact]
+          (cond
+            (:plan/id artifact) artifact
+            (= :plan (:artifact/type artifact)) (:artifact/content artifact)))
         (:artifacts phase-result)))
 
 (defn- ^{:stratum 0} pre-completed-dag-task-ids
@@ -64,6 +68,11 @@
 (defn- ^{:stratum 0} dag-parallelization-enabled?
   [execution-context]
   (not (:disable-dag-parallelization execution-context)))
+
+(defn- ^{:stratum 0} dag-can-run-tasks?
+  [execution-context]
+  (or (not (dag-task-execution/runs-sub-workflow? execution-context))
+      (some? (:execution/run-pipeline-fn execution-context))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -99,14 +108,17 @@
              (notify-dag-task-complete on-phase-complete ctx task-id result)))))
 
 (defn ^{:stratum 1} should-parallelize-plan?
-  "The plan of a successful :plan phase when it is parallelizable and DAG
-   parallelization is on; nil otherwise."
+  "The plan of a successful :plan phase when it is parallelizable, DAG
+   parallelization is on, and the DAG can run its tasks; nil otherwise.
+   With an :llm-backend, each task runs a sub-workflow through
+   :execution/run-pipeline-fn, which only the caller can supply."
   [phase-id phase-result execution-context]
   (let [plan (when (= :plan phase-id)
                (extract-plan-from-result phase-result))]
     (when (and plan
                (results/configurable-success? phase-result)
                (dag-parallelization-enabled? execution-context)
+               (dag-can-run-tasks? execution-context)
                (dag-orch/parallelizable-plan? plan))
       plan)))
 
