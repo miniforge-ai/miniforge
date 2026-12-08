@@ -10,13 +10,15 @@
 
 `components/gate/src/ai/miniforge/gate/stale_references.clj` (6 strata) is
 split into three namespaces of at most three strata each. The code is moved,
-not rewritten, and behavior is unchanged. The docstrings the move touches are
-cut to the current contract; the rationale they carried is recorded below.
+not rewritten. Behavior is unchanged except for one read the move carried:
+the gate no longer opens a changed path that is not a regular file (item 6).
+The docstrings the move touches are cut to the current contract; the
+rationale they carried is recorded below.
 
 | Namespace | Holds | Strata |
 |---|---|---|
 | `stale-references` | the token analysis: patterns, `code-text`, `content-tokens`, `token-present?`, `token-referenced?`, `removed-tokens`, `producer-families` and the path helpers. It no longer runs git or registers anything. | 3 |
-| `stale-references.repo` | the git queries the gate runs in the worktree: `git`, `change-base`, `before-content`, `worktree-changed-paths`, `referencing-files`, `first-hit` | 2 |
+| `stale-references.repo` | what the gate reads from the worktree: `git`, `after-content`, `change-base`, `before-content`, `worktree-changed-paths`, `referencing-files`, `first-hit` | 2 |
 | `stale-references.check` | `removed-per-file`, `check-stale-references` and the gate's registration | 3 |
 
 ## Motivation
@@ -57,28 +59,47 @@ follow-up PR.
    namespaces. There are no re-export shims.
 5. In the new namespaces the token-analysis namespace is aliased `refs`,
    because `check-stale-references` already binds a local named `stale`.
+6. The check read each changed path's worktree content with `slurp`. A path
+   linked to a FIFO blocked the gate until a writer came, and one linked
+   to a device such as `/dev/zero` never finished. It now reads through
+   `repo/after-content`, which calls `git-change/file-text` (the reader the
+   syntax gate uses) on `worktree/path`, so a path that is not a regular
+   file is never opened. The path is still joined to the worktree as
+   before, so a path the artifact names absolute is read under the
+   worktree. The read now runs only when git can read the worktree; when
+   it cannot, the check had already returned its git-unavailable warning
+   before looking at the content, and with no base content nothing could
+   be stale, so no result changes.
 
-Three commits, each under the 200-line commit budget and each passing the
-pre-commit hooks in their default modes. Commits 1 and 2 add the new
-namespaces beside the old code, and commit 2 moves the interface and the
-tests to them; commit 3 deletes the old copies from `stale_references.clj`;
-commit 4 cuts the docstrings.
+Five commits and a merge of main, each commit under the 200-line commit
+budget and each passing the pre-commit hooks in their default modes.
+Commits 1 and 2 add the new namespaces beside the old code, and commit 2
+moves the interface and the tests to them; commit 3 deletes the old copies
+from `stale_references.clj`; commit 4 cuts the docstrings. The merge takes
+main's stale-references tests and points them at the new namespaces.
+Commit 5 is item 6.
 No stratum warn mode or budget override is used.
 
 ## Testing Plan
 
 1. Moved code compared with the original after removing the `refs/` and
-   `repo/` qualifiers, `defn-` and stratum numbers: identical apart from
-   the `git` docstring.
-2. Every gate test namespace: 291 tests, 1058 assertions, 0 failures.
-   Commit 2's tree has 1065: `messages-test` asserts once per
+   `repo/` qualifiers, `defn-` and stratum numbers, on commit 3's tree:
+   identical apart from the `git` docstring.
+2. Every gate test namespace on the head: 303 tests, 1110 assertions,
+   0 failures. Before the merge of main, commit 2's tree had 1065
+   assertions and commit 3's 1058: `messages-test` asserts once per
    `messages/t` call it finds in the gate's sources, and the seven calls
    in the old copy of the check are gone after commit 3.
 3. The tests exercise the moved code: on commit 3's tree, making
    `check-stale-references` pass when it finds stale references fails 12
    assertions across the three stale-references test namespaces.
-4. `clj-kondo --lint` on the changed Clojure files: 0 errors, 0 warnings.
-   Stratum lint passes on all three files.
+4. Item 6: `check-does-not-open-a-fifo` links a changed path to a FIFO.
+   With the `slurp` read restored, it fails on its 5-second blocking
+   deadline. `after-content-reads-under-the-worktree` fails when
+   `after-content` passes `path` to `file-text` unjoined, which reads an
+   absolute path from the host's root.
+5. `clj-kondo --lint` on the changed Clojure files: 0 errors, 0 warnings.
+   Stratum lint passes on all changed files.
 
 ## Rationale moved out of the docstrings
 
@@ -138,6 +159,6 @@ Base branch: `main`. Depends on: none.
 
 ## Checklist
 
-- [x] Code moved verbatim; behavior unchanged
+- [x] Code moved verbatim apart from the worktree read (item 6)
 - [x] Every file at most three strata
 - [x] Adversarial review and pinned-standards check

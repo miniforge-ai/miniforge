@@ -69,11 +69,10 @@
                                      (when-let [b (repo/before-content worktree base path)]
                                        [path b])))
                           paths))
-        after-of (when (seq paths)
+        after-of (when (and git-ok? (seq paths))
                    (into {} (keep (fn [path]
                                     (when-let [a (or (get artifact-content path)
-                                                     (try (slurp (str worktree "/" path))
-                                                          (catch Exception _ nil)))]
+                                                     (repo/after-content worktree path))]
                                       [path a])))
                          paths))
         before-code (update-vals before-of refs/code-text)

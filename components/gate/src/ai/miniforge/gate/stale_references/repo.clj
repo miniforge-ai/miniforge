@@ -16,12 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references.repo
-  "The git queries the :stale-references gate runs in the task's worktree:
-   the commit the change is measured from, the paths changed against it, a
-   path's content at that commit, the files that mention a string, and the
-   first line of a file that references a token. `git` is nil when the
-   command fails or git is missing; the gate passes with a warning when git
-   cannot read the worktree at all."
+  "What the :stale-references gate reads from the task's worktree: the
+   commit the change is measured from, the paths changed against it, a
+   path's content at that commit and in the worktree, the files that
+   mention a string, and the first line of a file that references a token.
+   `git` is nil when the command fails or git is missing."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.stale-references :as refs]
             [clojure.java.shell :as shell]
@@ -46,6 +45,13 @@
     {:file path
      :line (some-> lineno str/trim parse-long)
      :text (str/trim (str text))}))
+
+(defn ^{:stratum 0} after-content
+  "The content of `worktree`/`path` (an absolute `path` too is read under
+   the worktree), or nil when it is not a regular file (following links)
+   or cannot be read: a FIFO or a device is never opened."
+  [worktree path]
+  (git-change/file-text {:execution/worktree-path worktree} (str worktree "/" path)))
 
 (defn ^{:stratum 0} change-base
   "The commit the change is measured from: the first resolvable of

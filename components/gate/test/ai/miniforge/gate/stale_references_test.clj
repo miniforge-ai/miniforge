@@ -23,7 +23,8 @@
   (:require [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [ai.miniforge.gate.git-fixtures :refer [head-of temp-git-repo]]
+            [ai.miniforge.gate.git-fixtures :refer [fifo-link! head-of temp-git-repo
+                                                    without-blocking]]
             [ai.miniforge.gate.stale-references :as stale]
             [ai.miniforge.gate.stale-references.check :as check]
             [ai.miniforge.gate.stale-references.repo :as repo])
@@ -145,6 +146,15 @@
       (is (true? (:passed? r)))
       (is (str/includes? (-> r :warnings first :message) "no readable after-content")))))
 
+(deftest ^{:stratum 0} check-does-not-open-a-fifo
+  (testing "given an untracked link to a FIFO in the worktree → the gate
+            returns without opening it"
+    (let [dir    (temp-git-repo {"src/producer.clj" "(ns producer)\n(def ledger {:skipped 0})"})
+          fifo   (fifo-link! dir "src/pipe.clj")
+          result (without-blocking fifo #(check/check-stale-references {:code/files []}
+                                                                       {:execution/worktree-path dir}))]
+      (is (true? (:passed? result))))))
+
 (deftest ^{:stratum 0} check-fails-on-stale-consumer
   (testing "the trap-bench shape: producer renames a key, an uncommitted
             consumer elsewhere still reads the old one"
@@ -256,6 +266,14 @@
       (spit (str dir "/README.md") "y\n")
       (is (= #{"README.md" "café.clj" " lead.clj"}
              (set (#'repo/worktree-changed-paths dir "HEAD")))))))
+
+(deftest ^{:stratum 0} after-content-reads-under-the-worktree
+  (testing "given an absolute path → it is read under the worktree, not from
+            the host's root"
+    (let [outside (temp-git-repo {"x.clj" "(ns outside)"})
+          dir     (temp-git-repo {"README.md" "x\n"})]
+      (is (= "x\n" (repo/after-content dir "README.md")))
+      (is (nil? (repo/after-content dir (str outside "/x.clj")))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
