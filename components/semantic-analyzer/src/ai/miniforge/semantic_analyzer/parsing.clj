@@ -9,11 +9,10 @@
    that is not a finding list parses to nil, never to an empty list, so a
    caller cannot mistake it for a clean file.
 
-   Layer 0: code-fence stripping, per-violation canonicalization,
-     rule-id coercion, by-rule indexing, single-form reading, failure
-     message keys
-   Layer 1: whole-response parsing, canonicalization and judge-failure
-     violations (over Layer 0)"
+   Layer 0: code-fence stripping, rule-id coercion, grades, by-rule
+     indexing, single-form reading, failure message keys
+   Layer 1: whole-response parsing, per-violation canonicalization
+   Layer 2: canonicalization of a response and judge-failure violations"
   (:require
    [ai.miniforge.compliance-scanner.interface :as factory]
    [ai.miniforge.semantic-analyzer.messages :as messages]
@@ -29,19 +28,11 @@
     (str/starts-with? s "```") (str/replace #"^```\w*\n?" "")
     (str/ends-with? s "```")   (str/replace #"\n?```$" "")))
 
-(defn ^{:stratum 0} raw->violation
-  "Convert a single raw LLM violation to canonical shape via factory."
-  [rule file-path v]
-  (factory/->violation
-   (get rule :rule/id)
-   (get rule :rule/category "000")
-   (get rule :rule/title)
-   file-path
-   (get v :line 0)
-   (get v :current "")
-   nil
-   false
-   (get v :message "Semantic analysis violation")))
+(def ^{:stratum 0} grades
+  "The grades the judge gives a finding: :critical when the code is wrong or
+   unsafe because of it, :major for a clear breach a reviewer would hold the
+   change for, :minor for one worth noting but not worth holding it for."
+  #{:critical :major :minor})
 
 (defn ^{:stratum 0} ->rule-kw
   "Coerce a model-emitted :rule-id (keyword, \":std/foo\" or \"std/foo\" string)
@@ -95,7 +86,27 @@
         parsed))
     (catch Exception _ nil)))
 
-(defn ^{:stratum 1} judge-failure-violation
+(defn ^{:stratum 1} raw->violation
+  "Convert a single raw LLM violation to canonical shape via factory. The
+   judge's :grade, when one of `grades` as a keyword or its name, with or
+   without the colon, is kept under :semantic/grade; else there is none."
+  [rule file-path v]
+  (let [grade (grades (keyword (str/replace (str/trim (str (get v :grade))) #"^:" "")))]
+    (cond-> (factory/->violation
+             (get rule :rule/id)
+             (get rule :rule/category "000")
+             (get rule :rule/title)
+             file-path
+             (get v :line 0)
+             (get v :current "")
+             nil
+             false
+             (get v :message "Semantic analysis violation"))
+      grade (assoc :semantic/grade grade))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} judge-failure-violation
   "A violation standing in for a judgement the judge did not give on
    `file-path`. `failure` is :call-failed, :unparseable or
    :deadline-exceeded; `detail` fills the message. It blocks `rule` like a
@@ -106,7 +117,7 @@
                                                {:detail detail})})
          :semantic/judge-failure failure))
 
-(defn ^{:stratum 1} judge-response->violations
+(defn ^{:stratum 2} judge-response->violations
   "Convert parsed judge response to canonical violation maps."
   [rule file-path raw-violations]
   (mapv #(raw->violation rule file-path %) raw-violations))
