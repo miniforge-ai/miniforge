@@ -103,6 +103,12 @@
   [text]
   (str/replace-first text ":ledger/entry {" ":ledger/entry {:x \\\"\\uD800\\\" "))
 
+(defn- ^{:stratum 0} newest-count-rewritten!
+  "Rewrite the newest record file of a chain of `revisions-per-key` in
+   place, its entry's count changed."
+  [file]
+  (spit file (str/replace-first (slurp file) ":entry/count 2" ":entry/count 7")))
+
 (defn- ^{:stratum 0} lock-blocked!
   "Put a directory where `k`'s lock file belongs under `dir`, so taking the
    key's lock fails; returns it."
@@ -172,7 +178,8 @@
         file (export-path)
         target (temp-dir)
         exported (env/export-ledger-history! source file)]
-    (is (= [2 6] ((juxt :ledger-history/keys :ledger-history/records) exported)))
+    (is (= [(count keys-in-export-order) (* (count keys-in-export-order) revisions-per-key)]
+           ((juxt :ledger-history/keys :ledger-history/records) exported)))
     (is (= {:ledger-history/written keys-in-export-order :ledger-history/unchanged []}
            (env/restore-ledger-history! target file)))
     (is (= (histories source) (histories target)))
@@ -235,10 +242,9 @@
         (is (= [{:ledger/key second-key :ledger/revision (inc revisions-per-key)}]
                (get-in (env/restore-ledger-history! target file) [:anomaly/data :ledger-history/conflicts])))))
     (testing "given the live journal's newest record rewritten → the export exposes it"
-      (let [tip (tip-file source first-key)]
-        (spit tip (str/replace-first (slurp tip) ":entry/count 2" ":entry/count 7"))
-        (is (= [{:ledger/key first-key :ledger/revision revisions-per-key}]
-               (get-in (env/restore-ledger-history! source file) [:anomaly/data :ledger-history/conflicts])))))))
+      (newest-count-rewritten! (tip-file source first-key))
+      (is (= [{:ledger/key first-key :ledger/revision revisions-per-key}]
+             (get-in (env/restore-ledger-history! source file) [:anomaly/data :ledger-history/conflicts]))))))
 
 (deftest ^{:stratum 2} test-an-export-it-cannot-trust-writes-nothing
   (let [source (journal-holding)]
