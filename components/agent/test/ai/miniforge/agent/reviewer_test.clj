@@ -25,6 +25,7 @@
    [ai.miniforge.agent.model :as model]
    [ai.miniforge.agent.reviewer :as reviewer]
    [ai.miniforge.agent.reviewer.artifact :as r-artifact]
+   [ai.miniforge.agent.reviewer.combine :as r-combine]
    [ai.miniforge.agent.reviewer.session :as r-session]
    [ai.miniforge.agent.core :as core]
    [ai.miniforge.logging.interface :as log]
@@ -130,7 +131,7 @@
 
 (deftest ^{:stratum 0} split-review-failure-normalizes-response-map-test
   (testing "aggregate tokens are added to a valid failed response map"
-    (let [combined (#'reviewer/combine-normalized-review-results
+    (let [combined (r-combine/combine-normalized-review-results
                     [{:parsed-content nil
                       :content "failed"
                       :tokens 3
@@ -139,7 +140,7 @@
              (:response combined)))))
   (testing "absent and malformed failed responses become maps"
     (doseq [response [nil false :not-a-map 42 []]
-            :let [combined (#'reviewer/combine-normalized-review-results
+            :let [combined (r-combine/combine-normalized-review-results
                             [{:parsed-content nil
                               :content "failed"
                               :tokens 3
@@ -294,7 +295,7 @@
 
 (deftest ^{:stratum 0} test-reviewer-split-session-summary-fallback
   (testing "split reviews without per-session summaries still produce a useful summary"
-    (let [combine #'reviewer/combine-parsed-reviews
+    (let [combine #'r-combine/combine-parsed-reviews
           result (combine [{:review/decision :approved
                             :review/issues []}
                            {:review/decision :changes-requested

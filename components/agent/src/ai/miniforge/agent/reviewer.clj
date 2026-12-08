@@ -27,7 +27,7 @@
    [ai.miniforge.agent.result-boundary :as result-boundary]
    [ai.miniforge.agent.reviewer.addendum :as addendum]
    [ai.miniforge.agent.reviewer.artifact :as artifact]
-   [ai.miniforge.agent.reviewer.decision :as decision]
+   [ai.miniforge.agent.reviewer.combine :as combine]
    [ai.miniforge.agent.reviewer.gates :as gates]
    [ai.miniforge.agent.reviewer.issues :as issues]
    [ai.miniforge.agent.reviewer.llm-response :as llm-response]
@@ -39,8 +39,7 @@
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.llm.interface :as llm]
-   [ai.miniforge.loop.interface :as loop]
-   [clojure.string :as str]))
+   [ai.miniforge.loop.interface :as loop]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -75,21 +74,6 @@
       :build-shed       #(reviewer-prompts/build-review-prompt
                           input reviewer-prompts/format-artifact-manifest)
       :shed-count       (count (:code/files artifact))})))
-
-(defn- ^{:stratum 0} aggregate-cost-usd
-  [normalized-results]
-  (when-let [costs (seq (keep :cost-usd normalized-results))]
-    (reduce + 0M costs)))
-
-(defn- ^{:stratum 0} combined-review-content
-  [review]
-  (str "```clojure\n" (pr-str review) "\n```"))
-
-(defn- ^{:stratum 0} normalized-response
-  "Return the failed session response when it is a map; otherwise return an empty map."
-  [failed]
-  (let [response (get failed :response)]
-    (if (map? response) response {})))
 
 (defn- ^{:stratum 0} emit-prompt-size!
   "Emit an :agent/prompt-size workflow event recording the reviewer's
@@ -128,67 +112,7 @@
       (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
       (llm/chat llm-client retry-prompt retry-opts))))
 
-(defn- ^{:stratum 0} combine-parsed-reviews
-  [reviews]
-  (let [multiple? (> (count reviews) 1)
-        summaries (seq (keep :review/summary reviews))]
-    (cond-> {:review/decision (decision/strongest-review-decision reviews)
-             :review/issues (vec (mapcat #(get % :review/issues []) reviews))
-             :review/out-of-scope-observations
-             (vec (mapcat #(get % :review/out-of-scope-observations []) reviews))
-             :review/strengths (vec (mapcat #(get % :review/strengths []) reviews))
-             :review/summary (if multiple?
-                               (if summaries
-                                 (str "Split reviewer sessions:\n"
-                                      (str/join "\n"
-                                                (map-indexed
-                                                 (fn [idx summary]
-                                                   (str "- Session " (inc idx) ": " summary))
-                                                 summaries)))
-                                 "Split reviewer sessions completed.")
-                               (or (first summaries) "Review completed."))}
-      (not multiple?) (assoc :review/summary (or (first summaries)
-                                                 "Review completed.")))))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} combine-normalized-review-results
-  "Combine split reviewer calls into one normalized result. Any split session
-   that fails to parse or times out keeps the combined result failed; only an
-   all-parseable set is merged into a ReviewArtifact."
-  [normalized-results]
-  (let [tokens (reduce + 0 (map #(or (:tokens %) 0) normalized-results))
-        cost-usd (aggregate-cost-usd normalized-results)
-        joined-content (str/join "\n\n--- split reviewer session ---\n\n"
-                                 (map :content normalized-results))
-        failed (first (remove :parsed-content normalized-results))]
-    (if failed
-      (assoc failed
-             :content joined-content
-             :tokens tokens
-             :cost-usd cost-usd
-             :response (cond-> (assoc (normalized-response failed)
-                                      :tokens tokens)
-                         cost-usd (assoc :cost-usd cost-usd)))
-      (let [review (combine-parsed-reviews (mapv :parsed-content normalized-results))
-            content (combined-review-content review)
-            response (cond-> {:success true
-                              :success? true
-                              :content content
-                              :tokens tokens}
-                       cost-usd (assoc :cost-usd cost-usd))]
-        {:response response
-         :content content
-         :response-success? true
-         :llm-error nil
-         :parsed-content review
-         :tokens tokens
-         :cost-usd cost-usd
-         :usable? true}))))
-
-;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} invoke-reviewer-sessions
+(defn- ^{:stratum 0} invoke-reviewer-sessions
   [context llm-client user-prompt on-chunk systems monitor budget-usd max-turns]
   (let [sessions (mapv #(session/invoke-reviewer-with-system
                          context llm-client user-prompt on-chunk %
@@ -207,7 +131,7 @@
                      (result-boundary/normalize-llm-result
                       {:response (first responses)
                        :parse-response llm-response/parse-review-response})
-                     (combine-normalized-review-results
+                     (combine/combine-normalized-review-results
                       (mapv #(result-boundary/normalize-llm-result
                               {:response %
                                :parse-response llm-response/parse-review-response})
@@ -216,7 +140,9 @@
            :codex-answers codex-answers
            :codex-answer-log answer-log)))
 
-(defn- ^{:stratum 2} recover-review-enumeration-across-sessions
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} recover-review-enumeration-across-sessions
   [llm-client systems monitor on-chunk user-prompt prior-content]
   (if (= 1 (count systems))
     (llm-response/recover-review-enumeration
@@ -229,7 +155,7 @@
      on-chunk user-prompt prior-content)
     (let [retry-prompt (reviewer-prompts/enumeration-retry-prompt
                         user-prompt prior-content)
-          normalized (combine-normalized-review-results
+          normalized (combine/combine-normalized-review-results
                       (mapv #(result-boundary/normalize-llm-result
                               {:response (invoke-enumeration-retry-session
                                           llm-client retry-prompt on-chunk %
@@ -240,9 +166,9 @@
       (when (and re-review (llm-response/well-formed-recovery? re-review))
         re-review))))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 3} create-reviewer
+(defn ^{:stratum 2} create-reviewer
   "Create a Reviewer agent with optional configuration overrides.
 
    The Reviewer performs LLM-backed semantic code review plus deterministic
@@ -639,11 +565,6 @@
 
       :repair-fn artifact/repair-review-artifact})))
 
-;; Public-API accessors (review-summary, approved?, rejected?,
-;; conditionally-approved?, changes-requested?, get-blocking-issues,
-;; get-warnings, get-recommendations, get-issues, get-strengths) moved to
-;; ai.miniforge.agent.reviewer.artifact (PR-G decomposition).
-;; Downstream consumers reach them via agent.interface.specialized.
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   ;; Create a reviewer with default gates (gate-only mode)
