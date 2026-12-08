@@ -420,14 +420,13 @@
   [worktree paths]
   (into (set paths) (remove empty?) (str/split (str (git worktree "ls-files" "-z")) #"\u0000")))
 
-(defn- ^{:stratum 1} ns-source-path
+(defn- ^{:stratum 1} ns-source-paths
   [sources ns-name]
   (let [suffixes (ns-source-suffixes ns-name)]
     (->> sources
          (filter (fn [path] (some #(or (= path %) (str/ends-with? path (str "/" %))) suffixes)))
          (remove test-path?)
-         sort
-         first)))
+         sort)))
 
 (defn- ^{:stratum 1} stale-error
   "The denial for `token`, with each consumer's first hit and where the
@@ -506,13 +505,20 @@
 (defn- ^{:stratum 2} carrier-of-ns
   "{:path :ns :before :after} for the worktree source that declares
    `ns-name`, or nil. A changed path's after-content is `after-of`'s
-   (nil when deleted); an unchanged path's is its base content."
+   (nil when deleted); an unchanged path's is its base content. The
+   before-content is the namespace's at `base`, wherever it was declared,
+   so a carrier moved from .cljc to .clj does not seem to gain its
+   keywords."
   [{:keys [worktree base changed after-of sources]} ns-name]
-  (when-let [path (ns-source-path @sources ns-name)]
-    (let [before (before-content worktree base path)
-          after (if (contains? changed path) (get after-of path) before)]
-      (when (= ns-name (ns-name-of after))
-        {:path path :ns ns-name :before before :after after}))))
+  (let [paths (ns-source-paths @sources ns-name)
+        befores (map #(before-content worktree base %) paths)
+        declares? #(= ns-name (ns-name-of %))
+        before (first (filter declares? befores))]
+    (some (fn [[path path-before]]
+            (let [after (if (contains? changed path) (get after-of path) path-before)]
+              (when (declares? after)
+                {:path path :ns ns-name :before before :after after})))
+          (map vector paths befores))))
 
 (defn ^{:stratum 2} removed-tokens
   "Tokens present in some before-content and absent (as whole tokens)

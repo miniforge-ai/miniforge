@@ -100,7 +100,9 @@ The card offered three options. This PR combines the mechanical parts of
      is a keyword or absent; otherwise it is a prefix vector. Comments,
      `#_` forms, a namespace quoted as data and a run-time `(require ...)`
      call route nothing. `route-carrier` reads the producer's requires
-     once.
+     once. `carrier-of-ns` takes a carrier's before-content from wherever
+     its namespace was declared at base, so a carrier moved from `.cljc`
+     to `.clj` does not seem to gain its keywords.
    - `read-only-keywords` walks the producer's forms once
      (`keyword-uses`). A keyword is read-only when every use heads a list
      that is evaluated, in every reader-conditional branch and in
@@ -156,7 +158,7 @@ The card offered three options. This PR combines the mechanical parts of
 
 1. **`stale_references_test.clj`**: one Layer 0 test for
    `read-only-keywords`, `required-names` and `import-needles`
-   (`read-only-keywords-and-required-names`), and eight end-to-end checks
+   (`read-only-keywords-and-required-names`), and nine end-to-end checks
    on a temp git repo:
    - run 30: `check-passes-a-key-moved-into-a-required-constructor`
    - run 39: `check-passes-schema-keys-moved-to-a-newly-required-file`
@@ -168,6 +170,9 @@ The card offered three options. This PR combines the mechanical parts of
      sibling: a quoted symbol, a `#_` or commented require, or a
      prefix-list or prefix-vector require rewritten in full:
      `check-denies-a-rename-whose-producer-gains-no-require`
+   - the same rename, while a required carrier in another family moves
+     unchanged from `.cljc` to `.clj`:
+     `check-denies-a-rename-beside-a-carrier-moved-to-clj`
    - `check-denies-a-renamed-option-a-caller-passes`, with the caller's
      require flat, with commas around `:as`, as a prefix list and as a
      prefix vector
@@ -185,7 +190,7 @@ The card offered three options. This PR combines the mechanical parts of
    - Dropping the prefix-list needle failed the prefix-list option-key
      case; dropping the metadata walk failed the metadata case;
      dropping the `case` rule failed both `case` checks.
-4. Both namespaces pass: 38 tests, 164 assertions. clj-kondo reports no
+4. Both namespaces pass: 39 tests, 166 assertions. clj-kondo reports no
    findings. stratum-lint reports only the pre-existing SL003.
 
 ## Deployment Plan
