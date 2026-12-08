@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1088 reportable lines, over the 600-line budget; the override and its
+is 1120 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -86,10 +86,14 @@ rationale are in the PR description.
   `subprocess/drain-stream`, and stops the process tree after the bound.
 - `gate/load/program.clj`: picks the kept `.clj`/`.cljc` files. It builds
   the `sh` script: without `deps.edn`, print `{:gate.load/no-deps true}`
-  and exit 78; otherwise `clojure -Spath`, then
-  `java ... clojure.main -e`. A skip needs both the marker and the exit
+  and exit 78; otherwise `clojure -Spath`, then `clojure -M ... -e`, both
+  with the configured aliases and then an alias that `-Sdeps` defines with
+  empty `:main-opts`. The JVM thus gets the aliases' paths, deps and
+  `:jvm-opts`, and `JAVA_OPTS`, as `clojure -M` gives them, but no alias's
+  `:main-opts` runs. The `-Spath` resolves the classpath before the bound
+  starts. A skip needs both the marker and the exit
   status, because a loaded namespace can exit 78 too. The script removes
-  the `.cpcache` that `-Spath` writes unless the checkout already had one,
+  the `.cpcache` that `clojure` writes unless the checkout already had one,
   so a later `git add -A` cannot stage it. Where `timeout(1)` is
   installed, the script runs the JVM under `timeout -s KILL`, 10 s past
   the bound: `clojure.main` loads a classpath `user.clj` before the
@@ -212,6 +216,10 @@ rationale are in the PR description.
 - A task image without `timeout(1)` has no bound on a classpath
   `user.clj` that blocks: in a capsule, that JVM outlives the executor's
   bound. Alpine (BusyBox) and Debian images have `timeout(1)`.
+- The gate runs a POSIX `sh` script that calls the `clojure` CLI, on the
+  host as in a capsule. On a host without `sh`, or whose `clojure` is not
+  a command `sh` can run, such as native Windows with the Scoop setup,
+  every implement that writes Clojure fails the gate.
 
 ## Testing Plan
 
@@ -234,7 +242,11 @@ rationale are in the PR description.
   `load-target` returning nil, this test fails. Also
   tested:
   - a loadable namespace passes, with an off-classpath warning, also when
-    a classpath `user.clj` prints and flushes without a newline;
+    a classpath `user.clj` prints and flushes without a newline. So does a
+    namespace that loads only with a property the `:dev` alias's
+    `:jvm-opts` set, where that alias's `:main-opts` would exit 9; at the
+    prior head it failed, because `java -cp` dropped the options. Mutation
+    check: without the alias that empties `:main-opts`, it fails;
   - a broken written file that declares a namespace a loadable file
     already holds fails;
   - a written file whose first form is `(ns)` or `(clojure.core/ns)`

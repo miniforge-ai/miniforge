@@ -50,6 +50,11 @@
    at its bound the JVM prints its timed-out report before it halts."
   10000)
 
+(def ^{:stratum 0} no-main-alias
+  "The alias the load command defines last, with empty :main-opts, so
+   that no :main-opts of the configured aliases runs."
+  :miniforge.gate.load/no-main-opts)
+
 (def ^{:stratum 0} timeout-exit-codes
   "The load script's statuses when timeout(1) kills the JVM with SIGKILL:
    124 where timeout(1) exits with its own status, as uutils' does, and
@@ -289,25 +294,30 @@
 (defn ^{:stratum 2} load-command
   "argv for a POSIX sh script that prints `no-deps-report` and exits
    `no-deps-exit-code` without deps.edn, else evaluates `load-program`
-   over TARGETS, bounded by BOUND-MS, in java on the
-   classpath `clojure -Spath` gives for ALIASES. -Spath reads only the
-   aliases' paths and deps, so no alias's :main-opts runs. The .cpcache
-   -Spath writes is removed unless the checkout already had one, so a
-   release's `git add -A` cannot stage it. Where timeout(1) is installed,
-   it kills the JVM `kill-after-seconds` after its start: clojure.main
-   loads a classpath user.clj before the program's bound starts."
+   over TARGETS, bounded by BOUND-MS, through `clojure -M` with ALIASES
+   and then `no-main-alias`, which -Sdeps defines with empty :main-opts:
+   the JVM gets the aliases' paths, deps and :jvm-opts, and JAVA_OPTS, but
+   no alias's :main-opts runs. A -Spath with the same arguments resolves
+   the classpath first, outside the JVM's bound. The .cpcache they write
+   is removed unless the checkout already had one, so a release's
+   `git add -A` cannot stage it. Where timeout(1) is installed, it kills
+   the JVM `kill-after-seconds` after its start: clojure.main loads a
+   classpath user.clj before the program's bound starts."
   [aliases targets bound-ms]
-  (let [alias-flag (str "-A" (str/join (map str aliases)))
+  (let [cli        (str "clojure -Sdeps " (gate-shell/shell-quote (str "{:aliases {" no-main-alias " {:main-opts []}}}")))
+        alias-flag (str "-M" (str/join (map str (conj (vec aliases) no-main-alias))))
         no-deps    (str "{ echo " (gate-shell/shell-quote (readable-str no-deps-report))
                         "; exit " no-deps-exit-code "; }")
         script     (str "[ -f deps.edn ] || " no-deps "\n"
                         "kept=; [ -e .cpcache ] && kept=1\n"
-                        "cp=$(clojure -Spath " alias-flag "); status=$?\n"
-                        "[ -n \"$kept\" ] || rm -rf .cpcache\n"
-                        "[ \"$status\" -eq 0 ] || exit \"$status\"\n"
-                        "run=; command -v timeout >/dev/null 2>&1 && run=\"timeout -s KILL "
+                        cli " -Spath " alias-flag " >/dev/null; status=$?\n"
+                        "if [ \"$status\" -eq 0 ]; then\n"
+                        "  run=; command -v timeout >/dev/null 2>&1 && run=\"timeout -s KILL "
                         (kill-after-seconds bound-ms) "\"\n"
-                        "exec $run java -cp \"$cp\" clojure.main -e \"$1\"")
+                        "  $run " cli " " alias-flag " -e \"$1\"; status=$?\n"
+                        "fi\n"
+                        "[ -n \"$kept\" ] || rm -rf .cpcache\n"
+                        "exit \"$status\"")
         bindings   ['targets (list 'quote targets) 'bound-ms bound-ms
                     'self-stop-exit self-stop-exit-code
                     'misnamed-message (messages/t :load/misnamed)]

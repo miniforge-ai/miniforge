@@ -523,7 +523,14 @@
                              "src/demo/opt.clj" "(ns demo.opt)\n(throw (ex-info \"broken\" {}))\n"
                              client-path        client}
                             [(written-file client-path client :create)])]
-      (is (true? (:passed? result))))))
+      (is (true? (:passed? result)))))
+  (testing "given a namespace that loads only with the property the :dev alias's :jvm-opts set, and an alias :main-opts that would exit → passes"
+    (let [deps   (str "{:paths [\"src\"] :deps {org.clojure/clojure {:mvn/version \"1.12.0\"}}"
+                      " :aliases {:dev {:jvm-opts [\"-Ddemo.mode=dev\"] :main-opts [\"-e\" \"(System/exit 9)\"]}}}")
+          source "(ns demo.mode)\n(when-not (= \"dev\" (System/getProperty \"demo.mode\")) (throw (ex-info \"demo.mode unset\" {})))\n"
+          result (check-in! {"deps.edn" deps "src/demo/mode.clj" source}
+                            [(written-file "src/demo/mode.clj" source :create)])]
+      (is (true? (:passed? result)) (-> result :errors first :message)))))
 
 (deftest ^{:stratum 2} the-checkout-keeps-no-classpath-cache-test
   (testing "given a checkout without .cpcache → the check leaves none for a release's `git add -A` to stage"
