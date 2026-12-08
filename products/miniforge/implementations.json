@@ -1,0 +1,19 @@
+{
+  "schema_version" : 1,
+  "attempts" : [ {
+    "run_url" : "https://github.com/miniforge-ai/miniforge/actions/runs/47990070890",
+    "source_commit" : "5dc9490bb35f9729ef2c95d00a19ccd30c26339c",
+    "started_at" : "2026-12-08T04:54:33.741586246Z",
+    "source_repo" : "Aider-AI/aider",
+    "title" : "Turn lint failures into contextual repair feedback",
+    "card_key" : "897825f791b8dfc8b71fdc6c",
+    "updated_at" : "2026-12-08T04:54:33.741586246Z",
+    "target_repo" : "miniforge-ai/miniforge",
+    "status" : "running",
+    "id" : "6d9b21cd-d871-45ae-87fb-59ed8fe019aa",
+    "assessment_commit" : "eb9cf145cb70b7c09f6ec4d32698fd78df30c772",
+    "baseline_commit" : "fb266cc085a48153a2fc5d3e879505a018be38eb",
+    "branch" : "mf/implement-one-bounded-oss-inspired-impro-9bd87819",
+    "base_branch" : "main"
+  } ]
+}
