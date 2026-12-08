@@ -16,11 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references.check
-  "The :stale-references gate: a keyword or def'd name a change removes
-   from a non-test producer's code, measured from the task's base commit,
-   fails it where a file outside the change still references it -- any
-   file for a namespaced keyword, else one importing the producer's family
-   that is neither a test nor in the producer's component."
+  "The :stale-references gate: a keyword a non-test producer's code
+   produces, or a name it defs, that a change removes (measured from the
+   task's base commit) fails it where a file outside the change still
+   references it -- any file for a namespaced keyword, else one importing
+   the producer's family that is neither a test nor in its component."
   (:require [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references :as refs]

@@ -1,0 +1,98 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.stale-references-produced-test
+  "The :stale-references gate counts the keywords a producer writes or
+   takes as its API, not the ones it only reads or passes on."
+  (:require [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.gate.git-fixtures :refer [temp-git-repo]]
+            [ai.miniforge.gate.stale-references :as stale]
+            [ai.miniforge.gate.stale-references.check :as check]
+            [ai.miniforge.gate.stale-references.produced :as produced]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} produced-in
+  "The tokens of SRC that SRC produces."
+  [src]
+  (produced/tokens src (stale/content-tokens src)))
+
+(def ^{:stratum 0} sub-workflow-path
+  "A producer that reads another component's result, as finding 83's
+   dag_sub_workflow.clj did."
+  "components/workflow/src/workflow/sub.clj")
+
+(def ^{:stratum 0} sub-workflow-src
+  "`sub-workflow-path`'s content at the base: one read of `:data`."
+  "(ns workflow.sub)\n(defn branch-of [result] (:branch (:data result)))")
+
+(def ^{:stratum 0} sub-workflow-after
+  "`sub-workflow-path` once it reads the result through an accessor."
+  "(ns workflow.sub)\n(defn branch-of [result] (dag/branch result))")
+
+(def ^{:stratum 0} importer-src
+  "A file importing the producer's family that builds its own `:data` map."
+  "(ns cli.run (:require [workflow.sub :as sub]))\n(defn failure [e] {:data (ex-data e)})")
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} written-keywords-are-produced
+  (testing "given keywords written as data → each is produced"
+    (is (= #{":status" ":skipped"} (produced-in "(defn f [] {:status :skipped})")))
+    (is (= #{":skipped" ":count"}
+           (produced-in "(defn f [m] (-> m (assoc :skipped 1) (update :count inc)))")))
+    (is (= #{":handler" "register!"} (produced-in "(defn register! [f] (swap! registry assoc :handler f))")))
+    (is (= #{":pending" ":done" "statuses"} (produced-in "(def statuses #{:pending :done})")))
+    (is (= #{":one" ":two"} (produced-in "(defn f ([a] {:one a}) ([a b] {:two b}))")))
+    (is (= #{":klj" ":kljs"} (produced-in "#?(:clj {:klj 1} :cljs {:kljs 2})")))
+    (is (= #{":kind" ":fast" ":slow"} (produced-in "{:kind #?(:clj :fast :default :slow)}")))))
+
+(deftest ^{:stratum 1} api-keywords-are-produced
+  (testing "given keys a fn destructures and a defmethod dispatch value → each is produced"
+    (is (= #{":name" ":id"} (produced-in "(defn f [{n :name :keys [:id] :as m}] n)")))
+    (is (= #{":skipped"} (produced-in "(defmethod handle :skipped [x] x)")))))
+
+(deftest ^{:stratum 1} read-keywords-are-not-produced
+  (testing "given keywords only read or passed to a function → none is produced"
+    (is (= #{"branch-of"} (produced-in sub-workflow-src)))
+    (is (= #{} (produced-in "(defn f [r] (get-in r [:alpha :beta]))")))
+    (is (= #{} (produced-in "(let [{d :data} r] d)")))
+    (is (= #{} (produced-in "(response/throw-anomaly! :anomalies/fault \"x\")")))
+    (is (= #{} (produced-in "(ns a.b {:no-doc true} (:require [c.d :as e]))")))))
+
+(deftest ^{:stratum 1} unreadable-content-keeps-every-token
+  (testing "given content edamame cannot read → every token counts"
+    (is (= #{":kind" ":data"} (produced-in "(defn g [r] (:kind (:data r)")))))
+
+(deftest ^{:stratum 1} removed-read-is-not-removed
+  (testing "given a producer that stops reading a key → no token is removed"
+    (is (= [] (stale/removed-tokens [sub-workflow-src] [sub-workflow-after]))))
+  (testing "given a producer that renames a key it writes → the old key is removed"
+    (is (= [":skipped"] (stale/removed-tokens ["(defn f [] {:skipped 0})"]
+                                              ["(defn f [] {:torn-lines 0})"])))))
+
+(deftest ^{:stratum 1} check-passes-a-removed-read
+  (testing "given finding 83's shape, a removed read of a key that importers
+            build in their own maps → the gate passes"
+    (let [dir    (temp-git-repo {sub-workflow-path sub-workflow-src
+                                 "components/cli/src/cli/run.clj" importer-src})
+          _      (spit (str dir "/" sub-workflow-path) sub-workflow-after)
+          result (check/check-stale-references
+                  {:code/files [{:path sub-workflow-path :content sub-workflow-after :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (true? (:passed? result)))
+      (is (empty? (:errors result))))))

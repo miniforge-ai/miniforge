@@ -16,12 +16,13 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references
-  "The :stale-references gate's token analysis, with no I/O: the keywords
-   and def'd names a producer's code (`code-text`) loses (`removed-tokens`),
-   the namespace families of the changed producers (`producer-families`),
-   the strings that find a family's importers (`import-needles`), and
-   whether a line references a token whole (`token-referenced?`)."
-  (:require [clojure.string :as str]))
+  "The :stale-references gate's token analysis, with no I/O: the produced
+   keywords and def'd names a producer's code (`code-text`) loses
+   (`removed-tokens`), the namespace families of the changed producers
+   (`producer-families`), the strings that find a family's importers
+   (`import-needles`), and whether a line references a token whole."
+  (:require [ai.miniforge.gate.stale-references.produced :as produced]
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -170,11 +171,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} removed-tokens
-  "Tokens present in some before-content and absent (as whole tokens)
-   from every after-content, longest first (a rename's long form is the
-   real contract; its fragments are noise). Public for tests."
+  "Tokens some before-content produces (`produced/tokens`) and absent (as
+   whole tokens) from every after-content, longest first (a rename's long
+   form is the real contract; its fragments are noise). Public for tests."
   [befores afters]
-  (let [before-tokens (reduce into #{} (map content-tokens befores))
+  (let [before-tokens (reduce into #{} (map #(produced/tokens % (content-tokens %)) befores))
         after-blob (str/join "\n" (map str afters))]
     (->> before-tokens
          (remove #(< (count %) min-token-length))
