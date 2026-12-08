@@ -16,8 +16,9 @@ start PR reviews and only opened an alert. This PR removes or corrects
 each of these. It also removes the banner tagline and emoji labels, and
 deletes two unused files.
 
-It stacks on the brand theme PR,
-`2026-12-08-claude-miniforge-ux-review-6rhttj-dashboard-brand.md`.
+It follows the brand theme PR, miniforge-ai/miniforge#2699
+(`2026-12-08-claude-miniforge-ux-review-6rhttj-dashboard-brand.md`),
+now on `main`.
 
 ## Motivation
 
@@ -51,11 +52,13 @@ It stacks on the brand theme PR,
 2. **Event ticker removed.** It began with two hardcoded items, then
    appended raw event ids such as `agent/chunk · implement` with emoji, and
    CSS hid it below 1400px. Feeding it only real events was the other
-   option. Removal is simpler, and a real-event ticker would add nothing:
-   workflow start, phase, completion and failure events already raise
-   toasts, and the workflow views show the same events in context. Removes `event-item` and `event-banner`
-   (`views.clj`), `updateEventBanner` (`app.js`), their CSS and two catalog
-   keys.
+   option. Removal is simpler, and a real-event ticker would add nothing.
+   Workflow start, phase, completion and failure events already raise
+   toasts. The workflow views show the same events in context. Removes
+   `event-item` and `event-banner`
+   (`views.clj`), `updateEventBanner` (`app.js`), the ticker's CSS and two
+   catalog keys. The `.event-item` rule stays, because the workflow event
+   list uses it.
 3. **Trend arrows removed** (`views/dashboard.clj`,
    `components/primitives.clj`, `app.css`). Each arrow came from whether
    the current count was above zero. No earlier snapshot exists, so there
@@ -97,7 +100,7 @@ It stacks on the brand theme PR,
    - `control-plane-test`: the empty state has no emoji. Zero counts carry
      no status class, and nonzero counts do.
 2. All web-dashboard test namespaces pass on the `:dev:test` classpath:
-   347 tests and 1144 assertions, up from 340 and 1107 on the base PR.
+   347 tests and 1144 assertions, up from 340 and 1107 on `main`.
 3. In Chromium, the status reads Connecting… at load, Connected once the
    socket opens, and "Disconnected, retrying" after the server stops.
 4. Screenshots at 1440×900 of six pages in Light, Dark and High contrast
@@ -110,7 +113,8 @@ None. These are static assets and SSR markup.
 
 ## Related Issues/PRs
 
-1. Base: `2026-12-08-claude-miniforge-ux-review-6rhttj-dashboard-brand.md`.
+1. Follows miniforge-ai/miniforge#2699, the brand theme
+   (`2026-12-08-claude-miniforge-ux-review-6rhttj-dashboard-brand.md`).
 2. Standard: `foundations/ui-restraint.mdc` (dewey 060).
 
 ## Checklist
