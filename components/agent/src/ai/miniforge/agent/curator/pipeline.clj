@@ -90,9 +90,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defmulti ^{:stratum 2} curate
-  "Curator entry point. Dispatches on `:curator/kind` so each agent
-   flow gets its own check pipeline. See namespace docstring for the
-   full method roster."
+  "Dispatch implementation and merge-resolution checks on :curator/kind."
   (fn [input] (or (:curator/kind input) :implement)))
 
 (defmethod ^{:stratum 2} curate :implement
@@ -155,5 +153,3 @@
       ;; for THIS iteration, not the whole loop.
       :else
       (evidence/markers-not-resolved-error worktree-path current-paths))))
-
-;; Backward-compatible entry point

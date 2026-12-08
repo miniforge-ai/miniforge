@@ -53,8 +53,7 @@
    - `:file` blank → true (file-level concern with no path attribution;
      conservatively kept so the LLM can still surface a real concern
      when it didn't name a file).
-   - Otherwise → at least one scope entry matches the file per
-     `entry-matches-file?`."
+   - Otherwise → the shared path matcher accepts an exact file or directory child."
   [scope issue]
   (let [file (some-> (:file issue) str str/trim not-empty)]
     (if (nil? file)

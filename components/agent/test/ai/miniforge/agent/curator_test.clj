@@ -25,7 +25,8 @@
    [babashka.fs :as fs]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -68,6 +69,15 @@
       (throw (ex-info (str "git " (str/join " " args) " failed: " (:err r))
                       {:cwd cwd :args args :result r})))
     r))
+
+(deftest ^{:stratum 0} curator-dispatch-remains-extensible-through-the-original-entry-point
+  (try+
+    (defmethod sut/curate ::extension-probe [input] (response/success (:payload input)))
+    (let [result (sut/curate {:curator/kind ::extension-probe :payload ::accepted})]
+      (is (response/success? result))
+      (is (= ::accepted (:output result))))
+    (finally (remove-method sut/curate ::extension-probe)))
+  (is (not (contains? (methods sut/curate) ::extension-probe))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

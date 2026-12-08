@@ -32,7 +32,8 @@ Run catalog plan tests and normal commit hooks.
 The regression asserts that publication roots, rather than assessment citations, define intent scope.
 Curator regression cases cover child files, trailing slashes, exact file scope, and unrelated sibling prefixes.
 All 44 moved definitions were compared structurally; only scope containment changes behavior.
-Focused curator, merge-resolution, reviewer-scope, and catalog-plan tests pass: 42 tests and 152 assertions.
+Focused curator, merge-resolution, reviewer-scope, and catalog-plan tests pass: 43 tests and 155 assertions.
+The original dispatch entry point remains extensible through registered methods.
 
 MINIFORGE_PR_BUDGET_OVERRIDE: Mechanical curator extraction preserves its public surface while enforcing three-layer
 modules for the scope fix.
