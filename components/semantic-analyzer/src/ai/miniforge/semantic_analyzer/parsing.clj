@@ -9,7 +9,7 @@
    that is not a finding list parses to nil, never to an empty list, so a
    caller cannot mistake it for a clean file.
 
-   Layer 0: code-fence stripping, rule-id coercion, grades, by-rule
+   Layer 0: code-fence stripping, keyword coercion, grades, by-rule
      indexing, single-form reading, failure message keys
    Layer 1: whole-response parsing, per-violation canonicalization
    Layer 2: canonicalization of a response and judge-failure violations"
@@ -34,9 +34,9 @@
    change for, :minor for one worth noting but not worth holding it for."
   #{:critical :major :minor})
 
-(defn ^{:stratum 0} ->rule-kw
-  "Coerce a model-emitted :rule-id (keyword, \":std/foo\" or \"std/foo\" string)
-   to a keyword; nil for anything else."
+(defn ^{:stratum 0} ->model-kw
+  "Coerce a keyword the model emits, its :rule-id or :grade (a keyword, or a
+   \":std/foo\" or \"std/foo\" string), to a keyword; nil for anything else."
   [x]
   (cond
     (keyword? x) x
@@ -88,10 +88,10 @@
 
 (defn ^{:stratum 1} raw->violation
   "Convert a single raw LLM violation to canonical shape via factory. The
-   judge's :grade, when one of `grades` as a keyword or its name, with or
-   without the colon, is kept under :semantic/grade; else there is none."
+   judge's :grade, when one of `grades` (see `->model-kw`), is kept under
+   :semantic/grade; else there is none."
   [rule file-path v]
-  (let [grade (grades (keyword (str/replace (str/trim (str (get v :grade))) #"^:" "")))]
+  (let [grade (grades (->model-kw (get v :grade)))]
     (cond-> (factory/->violation
              (get rule :rule/id)
              (get rule :rule/category "000")

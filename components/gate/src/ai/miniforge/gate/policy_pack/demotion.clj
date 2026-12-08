@@ -16,37 +16,23 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.policy-pack.demotion
-  "Moves LLM-judge findings that should not block to a non-blocking :warn
-   copy of their entry, whose message says why and names their sites.
-   `policy-pack.scope` demotes findings outside the change; `demote-minor`
-   demotes findings the judge graded :minor (see `semantic-analyzer`), so
-   the judge never blocks on one. A minor finding is still recorded as a
-   warning, where other policies and the loops that read gate results see
-   it."
+  "Moves LLM-judge findings that should not block to a :warn copy of their
+   entry, whose message says why and names their sites: findings outside the
+   change (`policy-pack.scope`) and findings the judge graded :minor
+   (`demote-minor`). Demoted findings stay in the gate result as warnings."
   (:require
    [ai.miniforge.gate.messages :as msg]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} demote
-  "ENTRY, a judge violation entry, as entries: its findings DEMOTED? holds
-   for move to a copy whose enforcement is :warn and whose message is
-   MESSAGE-KEY over the entry's message and their sites; the rest stay in
-   ENTRY, dropped when none do. ENTRY comes last, as
-   `checks/classify-rules` keeps a rule's last entry as its evidence."
-  [{:keys [violation] :as entry} demoted? message-key]
-  (let [{moved true kept false} (group-by (comp boolean demoted?) (:violations violation))
-        sites                   (str/join ", " (map #(str (:file %) ":" (:line %)) moved))]
-    (if (empty? moved)
-      [entry]
-      (cond-> [(-> entry
-                   (assoc-in [:rule :rule/enforcement :action] :warn)
-                   (assoc :violation (assoc violation
-                                            :violations (vec moved)
-                                            :message (msg/t message-key {:message (:message violation)
-                                                                         :sites   sites}))))]
-        (seq kept) (conj (assoc-in entry [:violation :violations] (vec kept)))))))
+(defn- ^{:stratum 0} warning-entry
+  [{:keys [violation] :as entry} findings message-key]
+  (let [sites   (str/join ", " (map #(str (:file %) ":" (:line %)) findings))
+        message (msg/t message-key {:message (:message violation) :sites sites})]
+    (-> entry
+        (assoc-in [:rule :rule/enforcement :action] :warn)
+        (update :violation assoc :violations (vec findings) :message message))))
 
 (defn- ^{:stratum 0} acting-judge-entry?
   "True for an entry from the LLM judge that its rule still acts on: one
@@ -61,7 +47,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} demote-minor
+(defn ^{:stratum 1} demote
+  "ENTRY, a judge violation entry, as entries: the findings DEMOTED? holds
+   for move to a copy of ENTRY at :warn, its message MESSAGE-KEY over ENTRY's
+   message and their sites; the rest stay in ENTRY, dropped when none do.
+   ENTRY comes last, as `checks/classify-rules` keeps a rule's last entry as
+   its evidence."
+  [{:keys [violation] :as entry} demoted? message-key]
+  (let [{moved true kept false} (group-by (comp boolean demoted?) (:violations violation))]
+    (if (empty? moved)
+      [entry]
+      (cond-> [(warning-entry entry moved message-key)]
+        (seq kept) (conj (assoc-in entry [:violation :violations] (vec kept)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} demote-minor
   "VIOLATIONS, compiled-rule entries, with each judge finding graded :minor
    demoted (see `demote`). A finding graded :critical or :major, or not
    graded, keeps its rule's enforcement."

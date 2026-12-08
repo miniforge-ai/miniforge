@@ -47,6 +47,11 @@ changed every round also ended tasks at the redirect cap in runs 16, 26,
 the judge grade its findings, and never block on a minor one; other
 policies, and the meta loops, can still act on it.
 
+The alternative considered was blocking on only the most severe share of a
+round's findings, a percentile cut. That ties whether a finding blocks to
+how many other findings the judge reports in the same round, which is the
+instability this addresses. A grade is a property of the finding alone.
+
 ## Changes in Detail
 
 1. `components/semantic-analyzer/resources/semantic_analyzer/judge-prompt.edn`:
@@ -55,16 +60,22 @@ policies, and the meta loops, can still act on it.
 2. `components/semantic-analyzer/src/ai/miniforge/semantic_analyzer/parsing.clj`:
    new `grades`. `raw->violation` keeps the judge's grade under
    `:semantic/grade` when it is one of `grades`, given as the keyword or
-   its name; otherwise the violation has no grade. Its stratum moves from
-   0 to 1, and the two functions that call it from 1 to 2.
+   its name; otherwise the violation has no grade. It reads the grade with
+   the coercion already used for `:rule-id`, renamed from `->rule-kw` to
+   `->model-kw` for both (one caller, in `judge.clj`). `raw->violation`'s
+   stratum moves from 0 to 1, and the two functions that call it from 1
+   to 2.
 3. `components/gate/src/ai/miniforge/gate/policy_pack/demotion.clj` (new):
    `demote` splits a judge entry, moving the findings a predicate holds for
    to a `:warn` copy whose message says why and names their sites.
    `demote-minor` applies it to findings graded `:minor` in every judge
-   entry that still acts.
+   entry that still acts. The judge runs only for `:hard-halt` and
+   `:require-approval` rules (`rules/semantic-judge-applies?`), so no
+   `:audit` finding is raised to a warning.
 4. `components/gate/src/ai/miniforge/gate/policy_pack/scope.clj`:
    `scope-entry` demotes findings outside the change through `demote`,
-   replacing its own copy of that split. No behavior change.
+   replacing its own copy of that split and its message helper. No
+   behavior change.
 5. `components/gate/src/ai/miniforge/gate/policy_pack/evaluation.clj`:
    `compiled-check-result` runs `demote-minor` after change scoping. A
    minor finding outside the change is warned of once, as outside it.
@@ -102,6 +113,8 @@ applies to every finding the judge grades `:critical` or `:major`.
 
 Finding 52 (dogfood runs 16 to 45). The meta loops' handling of minor
 findings is unchanged by this PR.
+
+Base branch: `main`. Depends on: none.
 
 ## Checklist
 
