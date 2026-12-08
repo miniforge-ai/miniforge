@@ -49,7 +49,10 @@ PR.
      input sees end-of-file instead of waiting out the deadline. An
      `IOException` at start (no such program or directory) is
      `:not-started`.
-   - `ending` waits for the process and both drains against one deadline.
+   - `ending` waits for the process and both drains against one deadline,
+     then decides. A limit passed at any point reads as `:overflowed`, even
+     when it was passed after the exit by a worker the process left, or
+     when the overflow stop outlived the deadline.
    - `outcome` stops the tree and cancels the drains for every ending but
      `:exited`. It sets the interrupt flag again on `:interrupted`.
    - `run-bounded` computes the deadline before starting anything, so a call
@@ -69,9 +72,28 @@ PR.
 - No `:dir` runs in the JVM's directory.
 - No `:timeout-ms` throws, and the `touch` command never ran.
 
-The last two cases failed before the fix. The first returned `:not-started`.
-The second started the process before throwing, which left an orphaned
-`sleep 30` during the probe.
+- A worker that floods stdout after its parent exited is `:overflowed`.
+- An interrupt during the process wait, and one during the stream wait,
+  each return `:interrupted`. Each keeps the interrupt flag set, and the
+  first stops the child. Both are synchronized on a pid file that the child
+  writes.
+
+Several cases failed before their fixes:
+
+- No `:dir` returned `:not-started`.
+- No `:timeout-ms` started the process before throwing, which left an
+  orphaned `sleep 30` during the probe.
+- The late flood returned `:exited` under the first version of `ending`.
+
+## Known Limit
+
+The stopped tree is the process plus the processes `stop-tree!` can list as
+its descendants. A worker that the process leaves running after it exits is
+re-parented, so `stop-tree!` cannot reach it. Closing the pipes sends
+SIGPIPE to such a worker when it writes. A worker that never writes
+outlives the call. Owning the whole group would need a process group or
+session per call. The JVM has no portable API for that, and `stop-tree!`
+already has the same limit for its other callers.
 
 `clj-kondo` and stratum-lint are clean on the changed files.
 
