@@ -25,15 +25,37 @@ or the TUI saw neither rule.
 
 | File | Change |
 |------|--------|
-| `standards/miniforge` | `72f451d` → `95f7116`: adds dewey 060 and the web console section (#152), plus the Ruby rules 280 and 281 (#149) |
-| `.claude/rules/ui.md` | New. Its `paths` cover CSS, HTML, JS, ClojureScript, the web dashboard and TUI views, and `messages/*.edn`. It points to dewey 060 and the web console section and summarizes them as a checklist. |
+| `standards/miniforge` | `72f451d` → `c6a9a87`: adds dewey 060 and the web console section (#152), the Ruby rules 280 and 281 (#149), and the 060 dashboard glob and 740 shim fix (#153) |
+| `.claude/rules/ui.md` | New. Its `paths` cover CSS, HTML, JS, ClojureScript, the web dashboard, the TUI engine and views, the CLI's `tui.clj` and web components, and `messages/*.edn`. It points to dewey 060 and the web console section and summarizes them as a checklist. |
+| `components/policy-pack/.../mdc_compiler/rule_config.clj` | `build-detection-config` compiles `detection.multiline: true` to `:multiline? true`, which `detect-content-scan` already honors. |
 | `components/phase/resources/packs/miniforge-standards.pack.edn` | Regenerated with `bb standards:pack`. It gains `:std/ui-restraint`, `:std/ruby-rails`, `:std/ruby-stratified-files` and `:std/pr-merge-gate`. |
 | `agents.md` | The PR Merge Gate section said the pinned standards lack `workflows/pr-merge-gate.mdc`. After this bump they include it, so the section now points to that file and keeps its summary. The quick-reference table gains a row for UI changes. |
+
+## Behavior change: dewey 740 now blocks
+
+At `72f451d`, `bb-over-shell` (740) declared its content scan and
+`hard-halt` in nested YAML. The compiler reads only dotted keys, so the
+pack held it as a `:custom`, `:audit` rule. #149 rewrote the keys in
+dotted form, so after this bump the scan runs and a match fails the gate.
+
+Per line, that scan flagged every shell shebang, including the thin `bb`
+shims the rule permits. #153 makes it a whole-file scan that flags a
+script only when its text never mentions `bb`. This PR teaches the
+compiler the `detection.multiline` key that #153 uses. A plain shell or
+Python script under `scripts/`, `tools/` or a `*.sh` glob now halts the
+gate. A shim or a `bb` bootstrap does not.
+
+The compliance scanner still matches per line and ignores `:multiline?`,
+so it reports shims as 740 findings. It reports, it does not block; that
+fix is separate.
 
 ## Testing
 
 - `bb standards:pack` compiled every rule with no failures.
 - `bb pre-commit` ran on each commit.
+- `rule_config_test` compiles the 740 rule through `mdc->rule` and runs
+  `detect-content-scan`: a bash script with no `bb` is flagged and a
+  `bb` shim passes. Without `detection.multiline`, the shim is flagged.
 - The pack entries were checked by id. The merge-gate summary in
   `agents.md` was compared with the shared rule; it is a subset with no
   conflicting statement.
