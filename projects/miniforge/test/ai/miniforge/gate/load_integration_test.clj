@@ -70,6 +70,10 @@
    requiring the name loads caller-path, not this file."
   "src/demo/shadow.clj")
 
+(def ^{:stratum 0} ^:private nameless-ns-path
+  "A written file whose ns form names no namespace."
+  "src/demo/nameless.clj")
+
 (def ^{:stratum 0} ^:private no-ns-path
   "A file on the classpath that declares no namespace, as data_readers.clj."
   "src/data_readers.clj")
@@ -139,6 +143,13 @@
                             [(written-file shadow-path unloadable-caller :create)])]
       (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
+
+(deftest ^{:stratum 2} an-ns-form-without-a-name-fails-test
+  (testing "given a written file whose first form is `(ns)` → the gate fails with the ns spec error"
+    (let [result (check-in! {"deps.edn" clojure-version-deps nameless-ns-path "(ns)\n"}
+                            [(written-file nameless-ns-path "(ns)\n" :create)])]
+      (is (false? (:passed? result)))
+      (is (str/includes? (-> result :errors first :message) "clojure.core/ns")))))
 
 (deftest ^{:stratum 2} a-namespace-that-loads-passes-test
   (testing "given a loadable namespace, a file with no ns form, and one off the classpath → passes, warning of the last"

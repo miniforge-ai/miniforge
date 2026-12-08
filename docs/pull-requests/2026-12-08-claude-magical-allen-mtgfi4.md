@@ -162,6 +162,9 @@ budget and covers one concern.
     off-classpath warning;
   - a broken written file that declares a namespace a loadable file
     already holds fails;
+  - a written file whose first form is `(ns)` fails with the `ns` spec
+    error. Mutation check: when `ns-file?` skips an `ns` form without a
+    name, this test fails;
   - a namespace whose load outlives the JVM's bound stops its own JVM;
   - no `.cpcache` is left;
   - a checkout without `deps.edn` is skipped.
