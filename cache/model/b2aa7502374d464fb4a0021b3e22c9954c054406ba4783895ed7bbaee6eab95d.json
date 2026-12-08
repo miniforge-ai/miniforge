@@ -1,0 +1,124 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "ringko-harness-session-append-recovery",
+        "repo": "RingKoAI/ringko-harness",
+        "commit": "4b59ebfa19d3a26a89a1d04cb629e512d452736b",
+        "title": "Locked append-only session log with torn-tail recovery",
+        "mechanism": "Buffers sequenced events in memory, lazily creates an exclusive log, and flushes with fsync. A writer reopening an existing log acquires a lock, rereads committed events, and truncates a detected incomplete final line before appending.",
+        "benefit": "Provides a reusable local persistence pattern for resumable workflow histories without rewriting committed events.",
+        "conditions": [
+          "Consumers must flush or close to persist buffered events; reads parse the whole log.",
+          "Writing requires filesystem access and the repository's lock, format, path, and type modules.",
+          "A write failure poisons the handle; recovery requires reopening rather than retrying the buffered prefix."
+        ],
+        "baggage": [
+          "The supplied repository license is Apache-2.0; dependency licenses are not supplied.",
+          "Uses synchronous Node filesystem operations and holds a writer lock while the handle is open."
+        ],
+        "uncertainties": [
+          "The supplied files do not show lock semantics or the parser's torn-tail detection rules.",
+          "Partial-write handling and crash durability beyond the shown fsync calls are not established."
+        ],
+        "evidence": [
+          {
+            "path": "packages/session/src/store.ts",
+            "anchor": "this.lock = acquireLock(sessionLockPath(this.dir));\n    try {\n      this.adoptLog();",
+            "claim": "An existing writer acquires the lock before adopting the log.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/session/src/store.ts",
+            "anchor": "if (parsed.tornTail) {\n      const complete = text.lastIndexOf(\"\\n\") + 1;\n      truncateSync(this.path, Buffer.byteLength(text.slice(0, complete), \"utf8\"));",
+            "claim": "A parser-reported torn tail is truncated to the last complete line.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/session/src/store.ts",
+            "anchor": "for (const line of this.buffer) writeSync(this.fd, line);\n      this.buffer.length = 0;\n      fsyncSync(this.fd);",
+            "claim": "Flush writes buffered lines and invokes fsync.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/session/src/store.ts",
+            "anchor": "if (this.writeFailure !== undefined) throw this.writeFailure;",
+            "claim": "A recorded write failure prevents subsequent operations that assert the handle is open.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "ringko-harness-platform-process-sandbox",
+        "repo": "RingKoAI/ringko-harness",
+        "commit": "4b59ebfa19d3a26a89a1d04cb629e512d452736b",
+        "title": "Platform-aware workspace write sandbox",
+        "mechanism": "Canonicalizes write targets through existing ancestors, checks them against writable roots, and wraps child processes using a platform-specific runner. Restricted process execution fails when no runner is available; an optional approved-write exception is scoped to an exact canonical target.",
+        "benefit": "Offers a reusable boundary for limiting filesystem effects of workflow or SDLC tool execution.",
+        "conditions": [
+          "Direct file operations must call assertWrite; child processes must be launched through the wrapper.",
+          "Restricted process execution requires an available platform runner. Linux detection uses Bun and bubblewrap; macOS uses sandbox-exec; Windows uses repository-specific ACL helpers.",
+          "Danger-full-access bypasses these restrictions. On Windows, writable roots can degrade to read-only when labeling fails."
+        ],
+        "baggage": [
+          "The supplied repository license is Apache-2.0; dependency and platform-runner licenses are not supplied.",
+          "Depends on Bun, platform facilities, and internal sandbox, environment, shell, and Windows helper modules."
+        ],
+        "uncertainties": [
+          "The supplied source labels Windows enforcement partial; the helper implementation and full security properties are not supplied.",
+          "Path checks alone do not establish protection against filesystem changes between checking and use, or network isolation."
+        ],
+        "evidence": [
+          {
+            "path": "packages/tools/src/sandbox.ts",
+            "anchor": "if (this.allowApprovedWrites && approval?.approvalGranted === true && approval.approvedTarget === target) return;",
+            "claim": "An approved-write exception requires the exact canonical target and explicit configuration.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/tools/src/sandbox.ts",
+            "anchor": "if (!this.writable(target)) throw new SandboxDeniedError(`Write outside the workspace is denied:",
+            "claim": "The direct-write check denies targets outside writable roots.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/tools/src/sandbox.ts",
+            "anchor": "if (this.runner === \"none\") {\n      throw new SandboxUnavailableError(",
+            "claim": "Restricted process wrapping fails when no runner is available.",
+            "kind": "implementation"
+          },
+          {
+            "path": "packages/tools/src/sandbox.ts",
+            "anchor": "this.enforcement = mode === \"danger-full-access\" ? \"none\" : this.runner === \"none\" ? \"none\" : this.runner === \"windows-acl\" ? \"partial\" : \"full\";",
+            "claim": "The implementation reports Windows ACL enforcement as partial and unrestricted mode as none.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796765454-oOmMbSyVvNcnJ23ApnwP",
+  "usage": {
+    "input_tokens": 9704,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 9701
+    },
+    "output_tokens": 1477,
+    "output_tokens_details": {
+      "reasoning_tokens": 213
+    },
+    "total_tokens": 11181,
+    "cost": 0.01951425,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01951425,
+      "upstream_inference_input_cost": 0.01212925,
+      "upstream_inference_output_cost": 0.007385
+    }
+  },
+  "request_sha256": "b2aa7502374d464fb4a0021b3e22c9954c054406ba4783895ed7bbaee6eab95d"
+}

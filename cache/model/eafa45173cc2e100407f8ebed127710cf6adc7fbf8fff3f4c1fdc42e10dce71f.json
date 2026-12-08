@@ -1,0 +1,37 @@
+{
+  "result": {
+    "files": [
+      "components/repo-index/src/ai/miniforge/repo_index/factory.clj",
+      "components/dag-primitives/src/ai/miniforge/dag_primitives/graph.clj",
+      "components/agent-environment/src/ai/miniforge/agent_environment/admission.clj",
+      "components/workflow-resume/src/ai/miniforge/workflow_resume/core.clj",
+      "components/pipeline-config/src/ai/miniforge/pipeline_config/connector_registry.clj",
+      "components/evaluation/src/ai/miniforge/evaluation/comparator.clj"
+    ],
+    "why": "Check these paths for existing implementations or integration points, not as evidence of their behavior: repo-index against Aider's symbol-reference ranking (aider/repomap.py; name collisions and mtime caching limit reliability); dag-primitives against Airflow's callback-based iterative cycle detection (shared/dagnode/src/airflow_shared/dagnode/cycle.py); agent-environment admission against RingKo's canonical-target write sandbox (packages/tools/src/sandbox.ts; platform enforcement varies); workflow-resume against RingKo's locked append-only log and torn-tail recovery (packages/session/src/store.ts; lock semantics remain unverified); connector registry against Airflow's installed-provider metadata validation (shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py; provider code runs before validation); and evaluation against DSPy's per-example parallel evaluation (dspy/evaluate/evaluate.py; resubmission can repeat side effects). The supplied Miniforge README claims governed phases, parallel DAG execution and evidence bundles, but no Miniforge source contents were supplied to verify those claims or establish gaps."
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796765484-qKHdxR3VPYMxx7PVXJ6T",
+  "usage": {
+    "input_tokens": 15785,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 15782
+    },
+    "output_tokens": 675,
+    "output_tokens_details": {
+      "reasoning_tokens": 310
+    },
+    "total_tokens": 16460,
+    "cost": 0.0231055,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0231055,
+      "upstream_inference_input_cost": 0.0197305,
+      "upstream_inference_output_cost": 0.003375
+    }
+  },
+  "request_sha256": "eafa45173cc2e100407f8ebed127710cf6adc7fbf8fff3f4c1fdc42e10dce71f"
+}

@@ -6,31 +6,31 @@
 
 # Miniforge improvement catalog
 
-Updated 2026-12-03T21:12:16+00:00
+Updated 2026-12-08T21:32:57+00:00
 
-17 mechanism cards; 4 suggestions for direct review.
+21 mechanism cards; 4 suggestions for direct review.
 
-## 1. Rank repository context using symbol-reference graphs
+## 1. Platform-aware workspace write sandbox
 
-Potentially rank repository context by relevance to an editing task.
+Could limit filesystem effects of agent tool execution in addition to admission-time authorization.
 
-On a labeled set of repository questions, compare existing map ordering with symbol-graph ordering under the same token budget; include unsupported languages and ambiguous symbols.
+Prototype a restricted provider and test direct writes and child processes against allowed roots, traversal, symlinks, exact-target approvals and unavailable runners. Verify revocation still blocks exec while cancellation and release remain possible.
 
-## 3. Surface file-specific lessons before edits
+## 2. Rank repository context using symbol-reference graphs
 
-File-specific prior lessons could reach agents at the point of editing.
+Could improve selection of repository context for an SDLC task under a fixed context budget.
 
-Use fixture edit paths and event histories to test relevant and irrelevant matches, suppression resets, empty histories and malicious lesson text; compare prompt usefulness against the existing addendum.
+On a labeled set of repository tasks, compare relevant-file recall and context size against the existing repo-map selection at the same token budget. Include unsupported languages, ambiguous symbols, empty graphs and changed blobs.
 
-## 4. Parallel dataset evaluation with per-example results
+## 4. Detect workflow cycles without hydrating graph objects
 
-A repeatable workflow regression harness could retain per-example outcomes alongside aggregate scores.
+Could validate large or serialized dependency graphs without recursive traversal or node hydration.
 
-Run a small fixed, side-effect-free workflow fixture sequentially and with bounded parallelism; compare per-example results and aggregates, including failures and an empty dataset.
+Compare the candidate with the current validation path, if one exists, on empty graphs, disconnected components, self-loops, long chains and cycles. Confirm all declared nodes are visited and callback failures remain distinguishable from an acyclic result.
 
-## 5. Configurable freshness warning and failure windows
+## 5. Parallel dataset evaluation with per-example results
 
-Separate freshness warning and failure windows could expose stale dataset artifacts.
+Could give candidate comparisons reproducible per-example evidence rather than aggregate metrics alone.
 
-Evaluate fixture artifacts at times below, at and above both thresholds, including missing timestamps and no artifacts; verify warnings and failures remain distinct and empty collections retain their existing meaning.
+Run the same labeled, side-effect-free cases through baseline and candidate, retain case-level outputs and failures, and feed comparable scores to the comparator. Test empty datasets explicitly without inventing an aggregate, and compare sequential with bounded parallel execution.
 

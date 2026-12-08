@@ -1,13 +1,3 @@
 {
-  "rejections": [
-    {
-      "id": "pantsbuild-pants-incremental-graph-invalidation",
-      "repo": "pantsbuild/pants",
-      "commit": "1c4ee3fdf48a68681672fe4e56ce84e05f502d89",
-      "paths": [
-        "src/rust/graph/src/lib.rs"
-      ],
-      "reason": "Citation needs a unique verbatim anchor of at least 20 characters"
-    }
-  ]
+  "rejections": []
 }

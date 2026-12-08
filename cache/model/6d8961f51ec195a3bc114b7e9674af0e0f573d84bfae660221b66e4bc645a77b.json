@@ -1,0 +1,126 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "kestra-io-kestra-dag-layout-longest-path",
+        "repo": "kestra-io/kestra",
+        "commit": "c1d5d0704780010bbff58537592317fe50417344",
+        "title": "Deterministic dependency graph layout",
+        "mechanism": "Deduplicate node IDs, rank nodes by their ranked predecessors, and order each column by priority and predecessor barycenter. Optional pinned nodes are moved to a leading column; cycles are broken deterministically for ranking.",
+        "benefit": "Provides reusable node coordinates for workflow or ETL dependency views without a separate layout library.",
+        "conditions": [
+          "Supply node IDs, directed edges, column and row spacing, and optional priority and pinning functions.",
+          "The output contains node-center positions; rendering nodes and edges is the caller's responsibility."
+        ],
+        "baggage": [
+          "The supplied repository license is Apache-2.0.",
+          "Edges with unknown endpoints or self-loops are excluded from ranking; duplicate edges are collapsed using a space-separated key.",
+          "Cycle breaking produces a layout rather than reporting invalid graphs; pinned-node cycle edges are also excluded from ranking."
+        ],
+        "uncertainties": [
+          "The supplied files do not show how callers render excluded edges or validate the resulting layout.",
+          "Space-separated edge keys can collide if node IDs contain spaces."
+        ],
+        "evidence": [
+          {
+            "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+            "anchor": "const ids = [...new Set(nodeIDs)].sort()",
+            "claim": "Node IDs are deduplicated and sorted before layout.",
+            "kind": "implementation"
+          },
+          {
+            "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+            "anchor": "const wave = ready.length ? ready : [pending[0]]",
+            "claim": "When no pending node is ready, the first pending node is selected to break a ranking deadlock.",
+            "kind": "implementation"
+          },
+          {
+            "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+            "anchor": "const sorted = index === 0\n            ? [...column].sort((a, b) => byPriority(a, b) || byID(a, b))\n            : [...column].sort((a, b) => byPriority(a, b) || barycenter(a) - barycenter(b) || byID(a, b))",
+            "claim": "Column ordering uses priority, predecessor barycenter for later columns, and ID as a tie-breaker.",
+            "kind": "implementation"
+          },
+          {
+            "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+            "anchor": "positions.set(id, {x: index * columnGap, y: (position - offset) * rowGap})",
+            "claim": "The function computes spaced, vertically centered node positions.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "kestra-io-kestra-mcp-tool-flow-starter",
+        "repo": "kestra-io/kestra",
+        "commit": "c1d5d0704780010bbff58537592317fe50417344",
+        "title": "Seed a workflow as an MCP tool",
+        "mechanism": "Build a starter workflow YAML with an input, output-producing task, output, and MCP tool trigger, then navigate to flow creation with that YAML as a blueprint and the selected server ID in the trigger.",
+        "benefit": "Offers a starting point for exposing a workflow as an MCP tool through the flow-creation UI.",
+        "conditions": [
+          "The flow-creation route must accept the supplied blueprint query parameters.",
+          "The starter references Kestra's OutputValues task and McpToolTrigger types.",
+          "The composable exposes a creation capability flag based on OSS edition or FLOW CREATE permission."
+        ],
+        "baggage": [
+          "The supplied repository license is Apache-2.0.",
+          "The UI code depends on Vue, Vue Router, Kestra stores and models, and the referenced Kestra plugin types.",
+          "The server ID is interpolated directly into YAML; unusual or untrusted values may require escaping or validation.",
+          "The creation function itself does not check the exposed permission flag; callers must use it appropriately."
+        ],
+        "uncertainties": [
+          "The supplied code does not establish whether the backend enforces authorization or validates the generated YAML.",
+          "MCP server registration and tool execution behavior are not shown."
+        ],
+        "evidence": [
+          {
+            "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+            "anchor": "type: io.kestra.plugin.core.trigger.McpToolTrigger\n    toolName: hello_world\n    title: Hello World greeting tool",
+            "claim": "The starter YAML includes an MCP tool trigger with tool metadata.",
+            "kind": "implementation"
+          },
+          {
+            "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+            "anchor": "const serverId = (route.params.id as string | undefined) ?? \"default\"",
+            "claim": "The server ID comes from the route, falling back to default.",
+            "kind": "implementation"
+          },
+          {
+            "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+            "anchor": "blueprintId: \"mcp-tool-trigger\",\n                blueprintSourceYaml: starterFlow(serverId)",
+            "claim": "Navigation passes the generated YAML and blueprint ID to flow creation.",
+            "kind": "implementation"
+          },
+          {
+            "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+            "anchor": "isOSS.value || Boolean(authStore.user?.hasAnyAction?.(resource.FLOW, action.CREATE))",
+            "claim": "The exposed capability flag permits OSS or a user with FLOW CREATE action.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796765436-SXeovwWCK3YKSH8YOU5u",
+  "usage": {
+    "input_tokens": 2986,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 2983
+    },
+    "output_tokens": 1396,
+    "output_tokens_details": {
+      "reasoning_tokens": 101
+    },
+    "total_tokens": 4382,
+    "cost": 0.01071175,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.01071175,
+      "upstream_inference_input_cost": 0.00373175,
+      "upstream_inference_output_cost": 0.00698
+    }
+  },
+  "request_sha256": "6d8961f51ec195a3bc114b7e9674af0e0f573d84bfae660221b66e4bc645a77b"
+}

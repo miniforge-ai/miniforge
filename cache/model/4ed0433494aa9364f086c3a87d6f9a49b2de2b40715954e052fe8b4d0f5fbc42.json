@@ -1,0 +1,115 @@
+{
+  "result": {
+    "cards": [
+      {
+        "id": "apache-airflow-dagnode-callback-cycle-detection",
+        "repo": "apache/airflow",
+        "commit": "dcc90ac9421d4e72479d53e3a09eded6ea68b523",
+        "title": "Detect workflow cycles without hydrating graph objects",
+        "mechanism": "Traverse downstream IDs with an iterative depth-first search and three visitation states. An edge to an in-progress node returns the ID of the node closing the cycle; an acyclic traversal returns None.",
+        "benefit": "Can validate serialized or otherwise callback-accessible workflow graphs without constructing node objects or relying on Python recursion depth.",
+        "conditions": [
+          "Supply all node IDs to cover disconnected components and a callback returning each node's downstream IDs.",
+          "The callback must support repeated calls for a node and provide consistent graph data during traversal."
+        ],
+        "baggage": [
+          "Apache-2.0 licensed; the selected implementation uses Python standard-library collections and typing."
+        ],
+        "uncertainties": [
+          "Callback failures propagate, and the returned ID does not describe the complete cycle.",
+          "Repeated downstream scans may add cost for nodes with many edges; performance is not measured in the supplied evidence."
+        ],
+        "evidence": [
+          {
+            "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+            "anchor": "The graph is described by callbacks rather than by node objects so that callers\n    holding a serialized Dag can answer from raw data without hydrating it.",
+            "claim": "The interface is intended to support cycle checks against serialized graph data.",
+            "kind": "implementation"
+          },
+          {
+            "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+            "anchor": "if visited[downstream_id] == _IN_PROGRESS:\n                    return current_id",
+            "claim": "An edge to an in-progress node causes the traversal to return the current node ID.",
+            "kind": "implementation"
+          },
+          {
+            "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+            "anchor": "# Iterative rather than recursive: Python's stack depth limit is easily\n        # reached by a graph with long chains.",
+            "claim": "The implementation uses an iterative traversal to avoid recursive stack-depth limits.",
+            "kind": "implementation"
+          }
+        ]
+      },
+      {
+        "id": "apache-airflow-schema-validated-provider-discovery",
+        "repo": "apache/airflow",
+        "commit": "dcc90ac9421d4e72479d53e3a09eded6ea68b523",
+        "title": "Discover and validate installed provider metadata",
+        "mechanism": "Scan provider entry points, canonicalize distribution names, optionally skip incompatible distributions, call each provider entry point, and validate its metadata before registration. Invalid metadata and missing package names are logged and skipped; a package-name mismatch raises an error.",
+        "benefit": "Offers an extensibility pattern that isolates schema validation failures for individual providers while retaining a hard check on package identity.",
+        "conditions": [
+          "Providers must be installed with the apache_airflow_provider entry point and return metadata accepted by the supplied runtime schema validator.",
+          "Provider metadata must include a package-name matching the canonicalized distribution name."
+        ],
+        "baggage": [
+          "Apache-2.0 licensed; the implementation depends on packaging, jsonschema, and Airflow's entry_points_with_dist helper.",
+          "Entry-point code executes before its returned metadata is validated, so validation does not sandbox providers."
+        ],
+        "uncertainties": [
+          "Only jsonschema.ValidationError is caught around validation; entry-point loading errors, schema errors, and package-name mismatches can interrupt discovery.",
+          "The supplied files do not establish transactional rollback or isolation for providers registered before an interruption."
+        ],
+        "evidence": [
+          {
+            "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+            "anchor": "for entry_point, dist in entry_points_with_dist(\"apache_airflow_provider\"):",
+            "claim": "Discovery scans the provider entry-point group.",
+            "kind": "implementation"
+          },
+          {
+            "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+            "anchor": "provider_info = entry_point.load()()\n        try:\n            provider_schema_validator.validate(provider_info)",
+            "claim": "Provider entry-point code runs before validation of the returned metadata.",
+            "kind": "implementation"
+          },
+          {
+            "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+            "anchor": "except jsonschema.ValidationError:\n            # One provider's malformed metadata must not stop the others from loading.",
+            "claim": "Schema validation errors are caught so malformed provider metadata can be skipped.",
+            "kind": "implementation"
+          },
+          {
+            "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+            "anchor": "if package_name != provider_info_package_name:\n            raise ValueError(",
+            "claim": "A mismatch between distribution and provider package names raises an error.",
+            "kind": "implementation"
+          }
+        ]
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796765418-043x2v5Vm5xmhTfPqekf",
+  "usage": {
+    "input_tokens": 4953,
+    "input_tokens_details": {
+      "cached_tokens": 0,
+      "cache_write_tokens": 4950
+    },
+    "output_tokens": 1231,
+    "output_tokens_details": {
+      "reasoning_tokens": 80
+    },
+    "total_tokens": 6184,
+    "cost": 0.0123455,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.0123455,
+      "upstream_inference_input_cost": 0.0061905,
+      "upstream_inference_output_cost": 0.006155
+    }
+  },
+  "request_sha256": "4ed0433494aa9364f086c3a87d6f9a49b2de2b40715954e052fe8b4d0f5fbc42"
+}

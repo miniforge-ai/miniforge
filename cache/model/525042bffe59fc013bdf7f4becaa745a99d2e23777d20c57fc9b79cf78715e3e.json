@@ -1,0 +1,39 @@
+{
+  "result": {
+    "matches": [
+      {
+        "id": "ringko-harness-session-append-recovery",
+        "existing_key": "cca02b5d5e24eb1e5e66398e",
+        "reason": "Same sequenced, locked session log with fsync and torn-tail recovery."
+      },
+      {
+        "id": "ringko-harness-platform-process-sandbox",
+        "existing_key": "ce0c4626f333098592dad98b",
+        "reason": "Same host sandbox for canonicalized write targets and platform-specific process confinement; the previous entry also describes a separate risk gate."
+      }
+    ]
+  },
+  "model": "openai/gpt-6.1-terra",
+  "endpoint": "https://openrouter.ai/api/v1/responses",
+  "resolved_model": "openai/gpt-6.1-terra",
+  "response_id": "gen-1796765476-euDFw2qLWKHj7jU5BFC4",
+  "usage": {
+    "input_tokens": 622,
+    "input_tokens_details": {
+      "cached_tokens": 0
+    },
+    "output_tokens": 153,
+    "output_tokens_details": {
+      "reasoning_tokens": 33
+    },
+    "total_tokens": 775,
+    "cost": 0.001387,
+    "is_byok": false,
+    "cost_details": {
+      "upstream_inference_cost": 0.001387,
+      "upstream_inference_input_cost": 0.000622,
+      "upstream_inference_output_cost": 0.000765
+    }
+  },
+  "request_sha256": "525042bffe59fc013bdf7f4becaa745a99d2e23777d20c57fc9b79cf78715e3e"
+}

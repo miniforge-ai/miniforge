@@ -71,7 +71,7 @@
         "aider-ai-aider-repomap-symbol-pagerank"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T21:09:14+00:00"
+      "last_seen": "2026-12-08T21:29:00+00:00"
     },
     {
       "id": "897825f791b8dfc8b71fdc6c",
@@ -143,7 +143,7 @@
         "aider-ai-aider-linter-contextual-diagnostics"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T21:09:14+00:00"
+      "last_seen": "2026-12-08T21:29:00+00:00"
     },
     {
       "id": "22c33b9a504f91aca92fb8da",
@@ -214,7 +214,7 @@
         "microsoft-magentic-ui-quicksand-session-mount-rollback"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T21:09:14+00:00"
+      "last_seen": "2026-12-08T21:29:00+00:00"
     },
     {
       "id": "58bac860822ec3b330f65683",
@@ -285,7 +285,7 @@
         "microsoft-magentic-ui-fara-session-state-checkpoint"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T21:09:14+00:00"
+      "last_seen": "2026-12-08T21:29:00+00:00"
     },
     {
       "id": "bac9fed77abff9e4ce4ef1bf",
@@ -813,7 +813,7 @@
         "josedab-agenttrace-python-checkpoint-metadata"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-08T21:29:00+00:00"
     },
     {
       "id": "b4b02d247360cfd6272b494e",
@@ -885,7 +885,7 @@
         "josedab-agenttrace-typescript-bounded-batch-queue"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-08T21:29:00+00:00"
     },
     {
       "id": "cf8ac220f1fcd0605f9c4d02",
@@ -957,7 +957,7 @@
         "riponcm-projectmem-edit-hook-lessons"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-08T21:29:00+00:00"
     },
     {
       "id": "071108e10faf9641d8012b48",
@@ -1029,153 +1029,424 @@
         "riponcm-projectmem-stale-memory-review"
       ],
       "first_seen": "2026-12-03T19:06:35+00:00",
-      "last_seen": "2026-12-03T19:06:35+00:00"
+      "last_seen": "2026-12-08T21:29:00+00:00"
     },
     {
       "id": "ce0c4626f333098592dad98b",
       "repo": "RingKoAI/ringko-harness",
-      "commit": "f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3",
-      "title": "Risk decisions and platform-specific process confinement",
-      "mechanism": "A risk gate classifies requests by kind, external status and optional risk escalation, returning either permission to proceed or an approval-required decision. Separately, a host sandbox canonicalizes write targets and wraps processes using platform-specific runners. These are complementary components; the supplied files do not show them wired together.",
-      "benefit": "Provides reusable building blocks for approval-aware workflow actions and bounded local execution.",
+      "commit": "4b59ebfa19d3a26a89a1d04cb629e512d452736b",
+      "title": "Platform-aware workspace write sandbox",
+      "mechanism": "Canonicalizes write targets through existing ancestors, checks them against writable roots, and wraps child processes using a platform-specific runner. Restricted process execution fails when no runner is available; an optional approved-write exception is scoped to an exact canonical target.",
+      "benefit": "Offers a reusable boundary for limiting filesystem effects of workflow or SDLC tool execution.",
       "conditions": [
-        "Callers must classify requests, present and resolve approvals, and apply the sandbox to relevant operations.",
-        "Confined processes require an available platform runner; Linux detection uses Bun and bubblewrap.",
-        "Approved external writes require allowApprovedWrites and an exact match to the canonical approved target in assertWrite."
+        "Direct file operations must call assertWrite; child processes must be launched through the wrapper.",
+        "Restricted process execution requires an available platform runner. Linux detection uses Bun and bubblewrap; macOS uses sandbox-exec; Windows uses repository-specific ACL helpers.",
+        "Danger-full-access bypasses these restrictions. On Windows, writable roots can degrade to read-only when labeling fails."
       ],
       "baggage": [
-        "Supplied repository metadata identifies the license as Apache-2.0; license text was not supplied.",
-        "The sandbox depends on platform runners and local Windows helper modules whose implementations were not supplied.",
-        "Windows enforcement is reported as partial; danger-full-access disables sandbox enforcement."
+        "The supplied repository license is Apache-2.0; dependency and platform-runner licenses are not supplied.",
+        "Depends on Bun, platform facilities, and internal sandbox, environment, shell, and Windows helper modules."
       ],
       "uncertainties": [
-        "The gate returns a decision but does not itself prompt a user or enforce it.",
-        "Full access can return a high-risk value despite the proceed branch's low-risk TypeScript assertion.",
-        "The shown Linux and macOS wrappers do not establish network isolation; sandbox effectiveness and path-race resistance are not established by these files.",
-        "Approved-write handling shown in assertWrite does not establish an equivalent exception for wrapped processes."
+        "The supplied source labels Windows enforcement partial; the helper implementation and full security properties are not supplied.",
+        "Path checks alone do not establish protection against filesystem changes between checking and use, or network isolation."
       ],
       "evidence": [
         {
-          "path": "packages/harness/src/access.ts",
-          "anchor": "const inferredRisk = request.isExternal ? \"high\" : DEFAULT_RISK_LEVEL[request.kind];",
-          "claim": "External requests infer high risk, and the following expression permits only upward risk overrides.",
-          "kind": "implementation",
-          "start_line": 132,
-          "end_line": 132,
-          "source_sha256": "1bb7a2f98ed1f85767f23cc16d24fc3eb340c993b77031676da6a2a673d85c75",
-          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/harness/src/access.ts#L132-L132"
-        },
-        {
-          "path": "packages/harness/src/access.ts",
-          "anchor": "mode === \"assist\"\n        ? RISK_LEVELS[riskLevel] >= RISK_LEVELS.medium",
-          "claim": "Assist mode requires approval for medium-or-higher assessed risk.",
-          "kind": "implementation",
-          "start_line": 141,
-          "end_line": 142,
-          "source_sha256": "1bb7a2f98ed1f85767f23cc16d24fc3eb340c993b77031676da6a2a673d85c75",
-          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/harness/src/access.ts#L141-L142"
-        },
-        {
           "path": "packages/tools/src/sandbox.ts",
           "anchor": "if (this.allowApprovedWrites && approval?.approvalGranted === true && approval.approvedTarget === target) return;",
-          "claim": "The in-process write check supports an explicitly enabled, target-matched approval exception.",
+          "claim": "An approved-write exception requires the exact canonical target and explicit configuration.",
           "kind": "implementation",
           "start_line": 167,
           "end_line": 167,
           "source_sha256": "1c868ccd094b30397b2308829666c728ba378c80b92f2097a1a4147052315fa7",
-          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/tools/src/sandbox.ts#L167-L167"
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/tools/src/sandbox.ts#L167-L167"
+        },
+        {
+          "path": "packages/tools/src/sandbox.ts",
+          "anchor": "if (!this.writable(target)) throw new SandboxDeniedError(`Write outside the workspace is denied:",
+          "claim": "The direct-write check denies targets outside writable roots.",
+          "kind": "implementation",
+          "start_line": 172,
+          "end_line": 172,
+          "source_sha256": "1c868ccd094b30397b2308829666c728ba378c80b92f2097a1a4147052315fa7",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/tools/src/sandbox.ts#L172-L172"
         },
         {
           "path": "packages/tools/src/sandbox.ts",
           "anchor": "if (this.runner === \"none\") {\n      throw new SandboxUnavailableError(",
-          "claim": "Process wrapping fails when confinement is requested but no runner is available.",
+          "claim": "Restricted process wrapping fails when no runner is available.",
           "kind": "implementation",
           "start_line": 202,
           "end_line": 203,
           "source_sha256": "1c868ccd094b30397b2308829666c728ba378c80b92f2097a1a4147052315fa7",
-          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/tools/src/sandbox.ts#L202-L203"
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/tools/src/sandbox.ts#L202-L203"
+        },
+        {
+          "path": "packages/tools/src/sandbox.ts",
+          "anchor": "this.enforcement = mode === \"danger-full-access\" ? \"none\" : this.runner === \"none\" ? \"none\" : this.runner === \"windows-acl\" ? \"partial\" : \"full\";",
+          "claim": "The implementation reports Windows ACL enforcement as partial and unrestricted mode as none.",
+          "kind": "implementation",
+          "start_line": 154,
+          "end_line": 154,
+          "source_sha256": "1c868ccd094b30397b2308829666c728ba378c80b92f2097a1a4147052315fa7",
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/tools/src/sandbox.ts#L154-L154"
         }
       ],
       "license": "Apache-2.0",
       "source_id": "RingKoAI/ringko-harness:risk-gate-and-host-sandbox",
       "key": "ce0c4626f333098592dad98b",
       "source_ids": [
-        "RingKoAI/ringko-harness:risk-gate-and-host-sandbox"
+        "RingKoAI/ringko-harness:risk-gate-and-host-sandbox",
+        "ringko-harness-platform-process-sandbox"
       ],
       "first_seen": "2026-12-03T21:09:14+00:00",
-      "last_seen": "2026-12-03T21:09:14+00:00"
+      "last_seen": "2026-12-08T21:29:00+00:00"
     },
     {
       "id": "cca02b5d5e24eb1e5e66398e",
       "repo": "RingKoAI/ringko-harness",
-      "commit": "f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3",
+      "commit": "4b59ebfa19d3a26a89a1d04cb629e512d452736b",
       "title": "Locked append-only session log with torn-tail recovery",
-      "mechanism": "A lazily created session buffers serialized events with assigned sequence numbers. A writer acquires a lock, materializes or reopens the log, writes buffered records and fsyncs. On reopening for writing, it rereads committed events under the lock and truncates an interrupted final line before appending.",
-      "benefit": "Offers a reusable local history and recovery pattern for resumable workflow sessions.",
+      "mechanism": "Buffers sequenced events in memory, lazily creates an exclusive log, and flushes with fsync. A writer reopening an existing log acquires a lock, rereads committed events, and truncates a detected incomplete final line before appending.",
+      "benefit": "Provides a reusable local persistence pattern for resumable workflow histories without rewriting committed events.",
       "conditions": [
-        "Callers must flush or close to persist buffered events and handle write or lock failures.",
-        "Reopening and recovery depend on the supplied parser and lock modules, whose implementations were not provided.",
-        "Reads parse the whole log, so adoption should account for log size."
+        "Consumers must flush or close to persist buffered events; reads parse the whole log.",
+        "Writing requires filesystem access and the repository's lock, format, path, and type modules.",
+        "A write failure poisons the handle; recovery requires reopening rather than retrying the buffered prefix."
       ],
       "baggage": [
-        "Supplied repository metadata identifies the license as Apache-2.0; license text was not supplied.",
-        "The implementation uses synchronous Node filesystem operations and local format, path and lock modules."
+        "The supplied repository license is Apache-2.0; dependency licenses are not supplied.",
+        "Uses synchronous Node filesystem operations and holds a writer lock while the handle is open."
       ],
       "uncertainties": [
-        "Lock semantics, parser corruption handling and crash durability beyond the shown file fsync are not established.",
-        "A write or fsync failure poisons the handle; the durable status of the affected batch may be uncertain.",
-        "The implementation does not establish distributed or multi-host coordination."
+        "The supplied files do not show lock semantics or the parser's torn-tail detection rules.",
+        "Partial-write handling and crash durability beyond the shown fsync calls are not established."
       ],
       "evidence": [
         {
           "path": "packages/session/src/store.ts",
           "anchor": "this.lock = acquireLock(sessionLockPath(this.dir));\n    try {\n      this.adoptLog();",
-          "claim": "An existing writer acquires the session lock before adopting the log.",
+          "claim": "An existing writer acquires the lock before adopting the log.",
           "kind": "implementation",
           "start_line": 250,
           "end_line": 252,
           "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
-          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/session/src/store.ts#L250-L252"
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/session/src/store.ts#L250-L252"
         },
         {
           "path": "packages/session/src/store.ts",
           "anchor": "if (parsed.tornTail) {\n      const complete = text.lastIndexOf(\"\\n\") + 1;\n      truncateSync(this.path, Buffer.byteLength(text.slice(0, complete), \"utf8\"));",
-          "claim": "A detected torn tail is truncated to the last complete line.",
+          "claim": "A parser-reported torn tail is truncated to the last complete line.",
           "kind": "implementation",
           "start_line": 281,
           "end_line": 283,
           "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
-          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/session/src/store.ts#L281-L283"
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/session/src/store.ts#L281-L283"
         },
         {
           "path": "packages/session/src/store.ts",
           "anchor": "for (const line of this.buffer) writeSync(this.fd, line);\n      this.buffer.length = 0;\n      fsyncSync(this.fd);",
-          "claim": "Flush writes buffered lines and fsyncs the log file.",
+          "claim": "Flush writes buffered lines and invokes fsync.",
           "kind": "implementation",
           "start_line": 350,
           "end_line": 352,
           "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
-          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/session/src/store.ts#L350-L352"
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/session/src/store.ts#L350-L352"
         },
         {
           "path": "packages/session/src/store.ts",
           "anchor": "if (this.writeFailure !== undefined) throw this.writeFailure;",
-          "claim": "After a recorded write failure, operations guarded by assertOpen reject the handle.",
+          "claim": "A recorded write failure prevents subsequent operations that assert the handle is open.",
           "kind": "implementation",
           "start_line": 388,
           "end_line": 388,
           "source_sha256": "278fcde50122d9fdd25d9eab93a992e5825a0e4e11a36f1b43fc4ad2caf5674f",
-          "url": "https://github.com/RingKoAI/ringko-harness/blob/f3d4f3f1ce8ba1bb819cd7f012523fae3b86b7d3/packages/session/src/store.ts#L388-L388"
+          "url": "https://github.com/RingKoAI/ringko-harness/blob/4b59ebfa19d3a26a89a1d04cb629e512d452736b/packages/session/src/store.ts#L388-L388"
         }
       ],
       "license": "Apache-2.0",
       "source_id": "RingKoAI/ringko-harness:locked-append-session-log",
       "key": "cca02b5d5e24eb1e5e66398e",
       "source_ids": [
-        "RingKoAI/ringko-harness:locked-append-session-log"
+        "RingKoAI/ringko-harness:locked-append-session-log",
+        "ringko-harness-session-append-recovery"
       ],
       "first_seen": "2026-12-03T21:09:14+00:00",
-      "last_seen": "2026-12-03T21:09:14+00:00"
+      "last_seen": "2026-12-08T21:29:00+00:00"
+    },
+    {
+      "id": "4b821144ed97de539b3e8f54",
+      "repo": "apache/airflow",
+      "commit": "dcc90ac9421d4e72479d53e3a09eded6ea68b523",
+      "title": "Detect workflow cycles without hydrating graph objects",
+      "mechanism": "Traverse downstream IDs with an iterative depth-first search and three visitation states. An edge to an in-progress node returns the ID of the node closing the cycle; an acyclic traversal returns None.",
+      "benefit": "Can validate serialized or otherwise callback-accessible workflow graphs without constructing node objects or relying on Python recursion depth.",
+      "conditions": [
+        "Supply all node IDs to cover disconnected components and a callback returning each node's downstream IDs.",
+        "The callback must support repeated calls for a node and provide consistent graph data during traversal."
+      ],
+      "baggage": [
+        "Apache-2.0 licensed; the selected implementation uses Python standard-library collections and typing."
+      ],
+      "uncertainties": [
+        "Callback failures propagate, and the returned ID does not describe the complete cycle.",
+        "Repeated downstream scans may add cost for nodes with many edges; performance is not measured in the supplied evidence."
+      ],
+      "evidence": [
+        {
+          "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+          "anchor": "The graph is described by callbacks rather than by node objects so that callers\n    holding a serialized Dag can answer from raw data without hydrating it.",
+          "claim": "The interface is intended to support cycle checks against serialized graph data.",
+          "kind": "implementation",
+          "start_line": 38,
+          "end_line": 39,
+          "source_sha256": "7311ac9bf9ff8d640248e480c2d766f7f29fbb883aa40f245c80800bf47f069f",
+          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L38-L39"
+        },
+        {
+          "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+          "anchor": "if visited[downstream_id] == _IN_PROGRESS:\n                    return current_id",
+          "claim": "An edge to an in-progress node causes the traversal to return the current node ID.",
+          "kind": "implementation",
+          "start_line": 61,
+          "end_line": 62,
+          "source_sha256": "7311ac9bf9ff8d640248e480c2d766f7f29fbb883aa40f245c80800bf47f069f",
+          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L61-L62"
+        },
+        {
+          "path": "shared/dagnode/src/airflow_shared/dagnode/cycle.py",
+          "anchor": "# Iterative rather than recursive: Python's stack depth limit is easily\n        # reached by a graph with long chains.",
+          "claim": "The implementation uses an iterative traversal to avoid recursive stack-depth limits.",
+          "kind": "implementation",
+          "start_line": 52,
+          "end_line": 53,
+          "source_sha256": "7311ac9bf9ff8d640248e480c2d766f7f29fbb883aa40f245c80800bf47f069f",
+          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/dagnode/src/airflow_shared/dagnode/cycle.py#L52-L53"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "apache-airflow-dagnode-callback-cycle-detection",
+      "key": "4b821144ed97de539b3e8f54",
+      "source_ids": [
+        "apache-airflow-dagnode-callback-cycle-detection"
+      ],
+      "first_seen": "2026-12-08T21:29:00+00:00",
+      "last_seen": "2026-12-08T21:29:00+00:00"
+    },
+    {
+      "id": "2447eb9013adef972f5801f4",
+      "repo": "apache/airflow",
+      "commit": "dcc90ac9421d4e72479d53e3a09eded6ea68b523",
+      "title": "Discover and validate installed provider metadata",
+      "mechanism": "Scan provider entry points, canonicalize distribution names, optionally skip incompatible distributions, call each provider entry point, and validate its metadata before registration. Invalid metadata and missing package names are logged and skipped; a package-name mismatch raises an error.",
+      "benefit": "Offers an extensibility pattern that isolates schema validation failures for individual providers while retaining a hard check on package identity.",
+      "conditions": [
+        "Providers must be installed with the apache_airflow_provider entry point and return metadata accepted by the supplied runtime schema validator.",
+        "Provider metadata must include a package-name matching the canonicalized distribution name."
+      ],
+      "baggage": [
+        "Apache-2.0 licensed; the implementation depends on packaging, jsonschema, and Airflow's entry_points_with_dist helper.",
+        "Entry-point code executes before its returned metadata is validated, so validation does not sandbox providers."
+      ],
+      "uncertainties": [
+        "Only jsonschema.ValidationError is caught around validation; entry-point loading errors, schema errors, and package-name mismatches can interrupt discovery.",
+        "The supplied files do not establish transactional rollback or isolation for providers registered before an interruption."
+      ],
+      "evidence": [
+        {
+          "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+          "anchor": "for entry_point, dist in entry_points_with_dist(\"apache_airflow_provider\"):",
+          "claim": "Discovery scans the provider entry-point group.",
+          "kind": "implementation",
+          "start_line": 250,
+          "end_line": 250,
+          "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
+          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L250-L250"
+        },
+        {
+          "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+          "anchor": "provider_info = entry_point.load()()\n        try:\n            provider_schema_validator.validate(provider_info)",
+          "claim": "Provider entry-point code runs before validation of the returned metadata.",
+          "kind": "implementation",
+          "start_line": 261,
+          "end_line": 263,
+          "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
+          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L261-L263"
+        },
+        {
+          "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+          "anchor": "except jsonschema.ValidationError:\n            # One provider's malformed metadata must not stop the others from loading.",
+          "claim": "Schema validation errors are caught so malformed provider metadata can be skipped.",
+          "kind": "implementation",
+          "start_line": 264,
+          "end_line": 265,
+          "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
+          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L264-L265"
+        },
+        {
+          "path": "shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py",
+          "anchor": "if package_name != provider_info_package_name:\n            raise ValueError(",
+          "claim": "A mismatch between distribution and provider package names raises an error.",
+          "kind": "implementation",
+          "start_line": 285,
+          "end_line": 286,
+          "source_sha256": "19b9c9a11de2cb9a040da6f2ed87dbe20aa8bf56975d56a0fc195b2a14342278",
+          "url": "https://github.com/apache/airflow/blob/dcc90ac9421d4e72479d53e3a09eded6ea68b523/shared/providers_discovery/src/airflow_shared/providers_discovery/providers_discovery.py#L285-L286"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "apache-airflow-schema-validated-provider-discovery",
+      "key": "2447eb9013adef972f5801f4",
+      "source_ids": [
+        "apache-airflow-schema-validated-provider-discovery"
+      ],
+      "first_seen": "2026-12-08T21:29:00+00:00",
+      "last_seen": "2026-12-08T21:29:00+00:00"
+    },
+    {
+      "id": "a93a04547e03995aebafc35a",
+      "repo": "kestra-io/kestra",
+      "commit": "c1d5d0704780010bbff58537592317fe50417344",
+      "title": "Deterministic dependency graph layout",
+      "mechanism": "Deduplicate node IDs, rank nodes by their ranked predecessors, and order each column by priority and predecessor barycenter. Optional pinned nodes are moved to a leading column; cycles are broken deterministically for ranking.",
+      "benefit": "Provides reusable node coordinates for workflow or ETL dependency views without a separate layout library.",
+      "conditions": [
+        "Supply node IDs, directed edges, column and row spacing, and optional priority and pinning functions.",
+        "The output contains node-center positions; rendering nodes and edges is the caller's responsibility."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0.",
+        "Edges with unknown endpoints or self-loops are excluded from ranking; duplicate edges are collapsed using a space-separated key.",
+        "Cycle breaking produces a layout rather than reporting invalid graphs; pinned-node cycle edges are also excluded from ranking."
+      ],
+      "uncertainties": [
+        "The supplied files do not show how callers render excluded edges or validate the resulting layout.",
+        "Space-separated edge keys can collide if node IDs contain spaces."
+      ],
+      "evidence": [
+        {
+          "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+          "anchor": "const ids = [...new Set(nodeIDs)].sort()",
+          "claim": "Node IDs are deduplicated and sorted before layout.",
+          "kind": "implementation",
+          "start_line": 28,
+          "end_line": 28,
+          "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
+          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/dependencies/utils/dagLayout.ts#L28-L28"
+        },
+        {
+          "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+          "anchor": "const wave = ready.length ? ready : [pending[0]]",
+          "claim": "When no pending node is ready, the first pending node is selected to break a ranking deadlock.",
+          "kind": "implementation",
+          "start_line": 79,
+          "end_line": 79,
+          "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
+          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/dependencies/utils/dagLayout.ts#L79-L79"
+        },
+        {
+          "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+          "anchor": "const sorted = index === 0\n            ? [...column].sort((a, b) => byPriority(a, b) || byID(a, b))\n            : [...column].sort((a, b) => byPriority(a, b) || barycenter(a) - barycenter(b) || byID(a, b))",
+          "claim": "Column ordering uses priority, predecessor barycenter for later columns, and ID as a tie-breaker.",
+          "kind": "implementation",
+          "start_line": 106,
+          "end_line": 108,
+          "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
+          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/dependencies/utils/dagLayout.ts#L106-L108"
+        },
+        {
+          "path": "ui/src/components/dependencies/utils/dagLayout.ts",
+          "anchor": "positions.set(id, {x: index * columnGap, y: (position - offset) * rowGap})",
+          "claim": "The function computes spaced, vertically centered node positions.",
+          "kind": "implementation",
+          "start_line": 124,
+          "end_line": 124,
+          "source_sha256": "d57e9f6877deb3abad1c20ec63f0d8d9218ee5086e21facfd54350bb15b37219",
+          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/dependencies/utils/dagLayout.ts#L124-L124"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "kestra-io-kestra-dag-layout-longest-path",
+      "key": "a93a04547e03995aebafc35a",
+      "source_ids": [
+        "kestra-io-kestra-dag-layout-longest-path"
+      ],
+      "first_seen": "2026-12-08T21:29:00+00:00",
+      "last_seen": "2026-12-08T21:29:00+00:00"
+    },
+    {
+      "id": "d600f27fc9e2111c92d0617b",
+      "repo": "kestra-io/kestra",
+      "commit": "c1d5d0704780010bbff58537592317fe50417344",
+      "title": "Seed a workflow as an MCP tool",
+      "mechanism": "Build a starter workflow YAML with an input, output-producing task, output, and MCP tool trigger, then navigate to flow creation with that YAML as a blueprint and the selected server ID in the trigger.",
+      "benefit": "Offers a starting point for exposing a workflow as an MCP tool through the flow-creation UI.",
+      "conditions": [
+        "The flow-creation route must accept the supplied blueprint query parameters.",
+        "The starter references Kestra's OutputValues task and McpToolTrigger types.",
+        "The composable exposes a creation capability flag based on OSS edition or FLOW CREATE permission."
+      ],
+      "baggage": [
+        "The supplied repository license is Apache-2.0.",
+        "The UI code depends on Vue, Vue Router, Kestra stores and models, and the referenced Kestra plugin types.",
+        "The server ID is interpolated directly into YAML; unusual or untrusted values may require escaping or validation.",
+        "The creation function itself does not check the exposed permission flag; callers must use it appropriately."
+      ],
+      "uncertainties": [
+        "The supplied code does not establish whether the backend enforces authorization or validates the generated YAML.",
+        "MCP server registration and tool execution behavior are not shown."
+      ],
+      "evidence": [
+        {
+          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+          "anchor": "type: io.kestra.plugin.core.trigger.McpToolTrigger\n    toolName: hello_world\n    title: Hello World greeting tool",
+          "claim": "The starter YAML includes an MCP tool trigger with tool metadata.",
+          "kind": "implementation",
+          "start_line": 31,
+          "end_line": 33,
+          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
+          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/admin/mcp/useToolFlowCreation.ts#L31-L33"
+        },
+        {
+          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+          "anchor": "const serverId = (route.params.id as string | undefined) ?? \"default\"",
+          "claim": "The server ID comes from the route, falling back to default.",
+          "kind": "implementation",
+          "start_line": 50,
+          "end_line": 50,
+          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
+          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/admin/mcp/useToolFlowCreation.ts#L50-L50"
+        },
+        {
+          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+          "anchor": "blueprintId: \"mcp-tool-trigger\",\n                blueprintSourceYaml: starterFlow(serverId)",
+          "claim": "Navigation passes the generated YAML and blueprint ID to flow creation.",
+          "kind": "implementation",
+          "start_line": 54,
+          "end_line": 55,
+          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
+          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/admin/mcp/useToolFlowCreation.ts#L54-L55"
+        },
+        {
+          "path": "ui/src/components/admin/mcp/useToolFlowCreation.ts",
+          "anchor": "isOSS.value || Boolean(authStore.user?.hasAnyAction?.(resource.FLOW, action.CREATE))",
+          "claim": "The exposed capability flag permits OSS or a user with FLOW CREATE action.",
+          "kind": "implementation",
+          "start_line": 46,
+          "end_line": 46,
+          "source_sha256": "396d8d4776df1938983e8007a5a72ca730b2bd266b59f412a38ca4e50845ca37",
+          "url": "https://github.com/kestra-io/kestra/blob/c1d5d0704780010bbff58537592317fe50417344/ui/src/components/admin/mcp/useToolFlowCreation.ts#L46-L46"
+        }
+      ],
+      "license": "Apache-2.0",
+      "source_id": "kestra-io-kestra-mcp-tool-flow-starter",
+      "key": "d600f27fc9e2111c92d0617b",
+      "source_ids": [
+        "kestra-io-kestra-mcp-tool-flow-starter"
+      ],
+      "first_seen": "2026-12-08T21:29:00+00:00",
+      "last_seen": "2026-12-08T21:29:00+00:00"
     }
   ]
 }

@@ -1,62 +1,47 @@
 {
-  "query": "topic:developer-tools",
-  "checked_at": 1796332156.1481133,
+  "query": "topic:etl",
+  "checked_at": 1796765342.1868153,
   "screened": 12,
   "eligible": [
     {
-      "repo": "RingKoAI/ringko-harness",
-      "id": 1390860208,
-      "reason": "topic:developer-tools"
+      "repo": "apache/airflow",
+      "id": 33884891,
+      "reason": "topic:etl"
     },
     {
-      "repo": "Widal-Inc/aretuza",
-      "id": 1459979312,
-      "reason": "topic:developer-tools"
+      "repo": "kestra-io/kestra",
+      "id": 204164353,
+      "reason": "topic:etl"
     },
     {
-      "repo": "localixai/localix-studio",
-      "id": 1404872937,
-      "reason": "topic:developer-tools"
+      "repo": "subsquid/squid-sdk",
+      "id": 436957635,
+      "reason": "topic:etl"
     },
     {
-      "repo": "github/squad",
-      "id": 1151205052,
-      "reason": "topic:developer-tools"
+      "repo": "ArteVisualenVivo/fabric-pipeline-express-7",
+      "id": 1448345885,
+      "reason": "topic:etl"
     },
     {
-      "repo": "erickgnclvs/moomux",
-      "id": 1243657794,
-      "reason": "topic:developer-tools"
+      "repo": "mixpanel/mixpanel-headless",
+      "id": 1119960555,
+      "reason": "topic:etl"
     },
     {
-      "repo": "Electron-libre/cardinal",
-      "id": 1432187905,
-      "reason": "topic:developer-tools"
+      "repo": "pavel-v-sobolev/dbmerge",
+      "id": 1131686403,
+      "reason": "topic:etl"
     },
     {
-      "repo": "asodevapp/skills",
-      "id": 1227132676,
-      "reason": "topic:developer-tools"
+      "repo": "koralium/flowtide",
+      "id": 708535366,
+      "reason": "topic:etl"
     },
     {
-      "repo": "Threadlines/threadlines",
-      "id": 1248761022,
-      "reason": "topic:developer-tools"
-    },
-    {
-      "repo": "DeusData/codebase-memory-mcp",
-      "id": 1166102148,
-      "reason": "topic:developer-tools"
-    },
-    {
-      "repo": "happier-dev/happier",
-      "id": 1117388084,
-      "reason": "topic:developer-tools"
-    },
-    {
-      "repo": "henriquesakata/cerne",
-      "id": 1458893395,
-      "reason": "topic:developer-tools"
+      "repo": "KrishivAI/krishiv-engine",
+      "id": 1422194682,
+      "reason": "topic:etl"
     }
   ],
   "policy": "MIT/Apache-2.0, public, active, non-fork; metadata only"

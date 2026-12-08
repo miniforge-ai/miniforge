@@ -1,15 +1,17 @@
 {
-  "round": 2,
+  "round": 3,
   "visits": {
-    "Aider-AI/aider": 1796332156.1485658,
-    "microsoft/magentic-ui": 1796332156.1485658,
+    "Aider-AI/aider": 1796765342.1872413,
+    "microsoft/magentic-ui": 1796765342.1872413,
     "stanfordnlp/dspy": 1796332156.148566,
     "shepherd-agents/shepherd": 1796332156.1485662,
     "pantsbuild/pants": 1796332156.1485665,
     "dagster-io/dagster": 1796332156.1485667,
-    "josedab/agenttrace": 1796324795.7546356,
-    "riponcm/projectmem": 1796324795.7546356,
-    "RingKoAI/ringko-harness": 1796332156.1485646,
-    "Widal-Inc/aretuza": 1796332156.1485655
+    "josedab/agenttrace": 1796765342.1872401,
+    "riponcm/projectmem": 1796765342.1872404,
+    "RingKoAI/ringko-harness": 1796765342.1872404,
+    "Widal-Inc/aretuza": 1796765342.1872406,
+    "apache/airflow": 1796765342.1872392,
+    "kestra-io/kestra": 1796765342.18724
   }
 }
