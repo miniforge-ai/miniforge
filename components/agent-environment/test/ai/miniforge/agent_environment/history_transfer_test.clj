@@ -23,6 +23,7 @@
    [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
    [ai.miniforge.agent-environment.ledger.disk :as disk]
+   [ai.miniforge.agent-environment.ledger.history-transfer :as history-transfer]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.java.io :as io]
    [clojure.string :as str]
@@ -55,6 +56,52 @@
   [[tenant run task] n]
   {:entry/request {:environment/tenant-id tenant :environment/run-id run :environment/task-id task}
    :entry/count n})
+
+(defn- ^{:stratum 0} rewritten!
+  [file f]
+  (disk/write-document! (io/file file) (f (disk/read-document (io/file file)))))
+
+(defn- ^{:stratum 0} redigested
+  [doc]
+  (assoc doc :ledger-history/digest (history-transfer/digest-of (:ledger-history/chains doc))))
+
+(defn- ^{:stratum 0} first-chain-texts
+  "The export with its first chain's record texts changed by `f`."
+  [f doc]
+  (update-in doc [:ledger-history/chains 0 :history/records] f))
+
+(defn- ^{:stratum 0} second-dropped [[one _ & more]] (into [one] more))
+
+(defn- ^{:stratum 0} first-count-changed
+  [[one & more]]
+  (into [(str/replace-first one ":entry/count 0" ":entry/count 9")] more))
+
+(defn- ^{:stratum 0} last-count-changed
+  [texts]
+  (conj (pop texts) (str/replace-first (peek texts) ":entry/count" ":entry/count 9 :entry/was")))
+
+(defn- ^{:stratum 0} first-garbled [[_ & more]] (into ["{:ledger/key"] more))
+
+(defn- ^{:stratum 0} first-emptied [[_ & more]] (into ["{}"] more))
+
+(defn- ^{:stratum 0} filed-under
+  "The export with its first chain filed under key `k`."
+  [k doc]
+  (assoc-in doc [:ledger-history/chains 0 :ledger/key] k))
+
+(defn- ^{:stratum 0} chains-doubled
+  [doc]
+  (update doc :ledger-history/chains #(into % %)))
+
+(defn- ^{:stratum 0} later-format [doc] (update doc :ledger-history/format inc))
+
+(defn- ^{:stratum 0} digest-dropped [doc] (dissoc doc :ledger-history/digest))
+
+(defn- ^{:stratum 0} with-escaped-surrogate
+  "Export `text` with its first record's entry holding an escaped unpaired
+   surrogate, which EDN reads but no UTF-8 can hold."
+  [text]
+  (str/replace-first text ":ledger/entry {" ":ledger/entry {:x \\\"\\uD800\\\" "))
 
 (defn- ^{:stratum 0} lock-blocked!
   "Put a directory where `k`'s lock file belongs under `dir`, so taking the
@@ -103,6 +150,20 @@
   (chain-files/chain-file dir k revisions-per-key))
 
 (defn- ^{:stratum 1} export-path [] (str (io/file (temp-dir) "history-export.edn")))
+
+(defn- ^{:stratum 1} untrusted-exports
+  "Each edit restore refuses, with the detail, key and revision it names,
+   for an export whose chains are `k1`'s then `k2`'s."
+  [k1 k2]
+  [[[:history/missing-record k1 2] (partial first-chain-texts second-dropped)]
+   [[:history/broken-chain k1 2] (partial first-chain-texts first-count-changed)]
+   [[:ledger-export/digest-mismatch nil nil] (partial first-chain-texts last-count-changed)]
+   [[:history/invalid-record k1 1] (partial first-chain-texts first-garbled)]
+   [[:history/invalid-record k1 1] (partial first-chain-texts first-emptied)]
+   [[:history/broken-chain k2 1] (partial filed-under k2)]
+   [[:ledger-export/duplicate-key nil nil] (comp redigested chains-doubled)]
+   [[:ledger-export/unsupported-format nil nil] later-format]
+   [[:ledger-export/malformed nil nil] digest-dropped]])
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -178,6 +239,26 @@
         (spit tip (str/replace-first (slurp tip) ":entry/count 2" ":entry/count 7"))
         (is (= [{:ledger/key first-key :ledger/revision revisions-per-key}]
                (get-in (env/restore-ledger-history! source file) [:anomaly/data :ledger-history/conflicts])))))))
+
+(deftest ^{:stratum 2} test-an-export-it-cannot-trust-writes-nothing
+  (let [source (journal-holding)]
+    (doseq [[expected edit] (untrusted-exports first-key second-key)]
+      (testing (str "given an export refused as " expected " → nothing written")
+        (let [file (export-path)
+              target (temp-dir)]
+          (env/export-ledger-history! source file)
+          (rewritten! file edit)
+          (let [result (env/restore-ledger-history! target file)]
+            (is (= :anomalies.agent-environment/ledger-export-invalid (reason result)))
+            (is (= expected (refused-at result))))
+          (is (empty? (chain-files/chain-keys target))))))
+    (testing "given an escaped string with no UTF-8 form in a record → that record does not read"
+      (let [file (export-path)]
+        (env/export-ledger-history! source file)
+        (spit file (with-escaped-surrogate (slurp file)))
+        (is (= [:history/invalid-record first-key 1] (refused-at (env/restore-ledger-history! (temp-dir) file))))))
+    (testing "given a missing file → unreadable"
+      (is (= [:ledger-export/unreadable nil nil] (refused-at (env/restore-ledger-history! (temp-dir) (export-path))))))))
 
 (deftest ^{:stratum 2} test-an-entry-filed-under-another-key-exports-but-does-not-restore
   (let [source (temp-dir)
