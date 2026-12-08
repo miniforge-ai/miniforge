@@ -71,7 +71,7 @@
            (git-change/changed-paths ctx)
            (filter edited-forms/form-file?)
            (reduce (fn [acc path]
-                     (if-let [text (git-change/run ctx ["cat" "--" path])]
+                     (if-let [text (git-change/file-text ctx path)]
                        (update acc :sources conj [path text])
                        (update acc :unreadable conj path)))
                    {:sources [] :unreadable []})))

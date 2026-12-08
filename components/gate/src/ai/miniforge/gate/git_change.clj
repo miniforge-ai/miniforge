@@ -38,6 +38,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} regular-file-cat
+  "A POSIX sh script printing $1 only when it is a regular file, following
+   links; anything else exits nonzero unopened. A FIFO blocks its reader
+   until a writer comes, and a device such as /dev/zero never ends."
+  "test -f \"$1\" && exec cat -- \"$1\"")
+
 (defn ^{:stratum 0} checkout?
   "True when CTX names a checkout to read: an executor (a governed run) or
    a worktree path (a local run)."
@@ -139,6 +145,12 @@
            (remove empty?)
            distinct
            vec))))
+
+(defn ^{:stratum 1} file-text
+  "PATH's content in CTX's checkout, or nil when PATH is not a regular file
+   (following links) or cannot be read."
+  [ctx path]
+  (run ctx ["sh" "-c" regular-file-cat "sh" path]))
 
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git

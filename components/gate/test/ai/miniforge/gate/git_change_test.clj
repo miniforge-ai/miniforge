@@ -19,7 +19,8 @@
   "The shared git helpers read a zero-context diff into added lines and
    base text, and measure from the task base, never HEAD."
   (:require [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.git-fixtures :refer [head-sha temp-git-repo]]
+            [ai.miniforge.gate.git-fixtures :refer [capsule-ctx fifo-link! head-sha temp-git-repo
+                                                    without-blocking]]
             [babashka.fs :as fs]
             [clojure.java.shell :as shell]
             [clojure.test :refer [deftest is]]))
@@ -80,6 +81,16 @@
     (is (false? (git-change/checkout? {})))
     (is (= "/workspace" (git-change/checkout-path governed)) "a governed run's path is its capsule's")
     (is (= "/host/worktree" (git-change/checkout-path {:execution/worktree-path "/host/worktree"})))))
+
+(deftest ^{:stratum 0} file-text-reads-only-regular-files-test
+  (let [dir  (temp-git-repo {"a file.clj" "(ns a)\n"})
+        fifo (fifo-link! dir "pipe.clj")]
+    (fs/create-sym-link (fs/path dir "link.clj") (fs/path dir "a file.clj"))
+    (doseq [ctx [{:execution/worktree-path dir} (capsule-ctx dir)]]
+      (is (= "(ns a)\n" (git-change/file-text ctx "a file.clj")))
+      (is (= "(ns a)\n" (git-change/file-text ctx "link.clj")) "a link to a regular file is read through")
+      (is (nil? (without-blocking fifo #(git-change/file-text ctx "pipe.clj"))) "a link to a FIFO is not opened")
+      (is (nil? (git-change/file-text ctx "missing.clj"))))))
 
 (deftest ^{:stratum 0} base-or-head-prefers-a-resolvable-base-test
   (let [dir  (temp-git-repo {"a.clj" "(ns a)\n"})

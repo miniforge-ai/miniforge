@@ -23,8 +23,10 @@ now reads every Clojure-family source the change leaves: the `.clj`,
    ignore. Deleted files are left out. The base is
    `git-change/base-or-head`, which the `:no-secrets` gate now shares: the
    first resolvable of `git-change/base-candidates`, then HEAD. Files are
-   read with `cat` through `git-change/run`, so a governed run reads them
-   inside its capsule.
+   read by `git-change/file-text` through `git-change/run`, so a governed
+   run reads them inside its capsule. It opens a path only when it is a
+   regular file, following links: a link to a FIFO would block the reader
+   and a link to a device such as `/dev/zero` would never end.
 
 Each source is read by `edited-forms/form-spans`, the same reader policy
 scoping uses: every syntax enabled, aliases left unresolved, reader
@@ -35,7 +37,8 @@ reader's message.
 
 The gate now fails, where it used to pass, in three cases:
 
-- `:file-unreadable`: a changed file it cannot read.
+- `:file-unreadable`: a changed file it cannot read, including one that is
+  not a regular file.
 - `:worktree-uninspectable`: a checkout whose base or changes it cannot list.
 - `:nothing-to-check`: an artifact with no content and no checkout.
 
@@ -83,7 +86,9 @@ Replayed on those commits in a clone of the dogfood checkout:
    `changed-paths`, the changed paths a checkout still holds:
    `git diff -z --name-only --no-renames --diff-filter=d <base> --` plus
    `git ls-files -z --others --exclude-standard`. It returns nil when git
-   cannot list either. Also new: `base-or-head`, `checkout?` and
+   cannot list either. New `file-text`: a path's content when it is a
+   regular file, following links, else nil, so the gate never opens a
+   FIFO or device. Also new: `base-or-head`, `checkout?` and
    `checkout-path`, which `no_secrets.clj` and `policy_pack/scope.clj`
    spelled out inline. Both now call them, so the gates that read a
    checkout agree on whether there is one, where it is, and its base.
@@ -106,16 +111,19 @@ Replayed on those commits in a clone of the dogfood checkout:
    `:code/files` content; a broken changed file through a paths-only
    artifact on the host, in a capsule, untracked, and committed after the
    base; unchanged, deleted and non-Clojure files left unread; an
-   unreadable changed file, an unreadable worktree, and no content or
-   checkout. `git-change-test` gains `changed-paths`, `base-or-head`,
-   `checkout?` and `checkout-path`; `edited-forms-test` gains the escape
-   and character-name cases.
+   unreadable changed file, a changed link to a FIFO, an unreadable
+   worktree, and no content or checkout. `git-change-test` gains
+   `changed-paths`, `file-text`, `base-or-head`, `checkout?` and
+   `checkout-path`; `edited-forms-test` gains the escape and
+   character-name cases. The FIFO cases run under a deadline and release
+   a blocked reader, so a regression fails the test instead of hanging
+   it; with `file-text` reverted to a plain `cat`, all three fail.
 2. With main's `syntax.clj` and `edited_forms.clj`, the new syntax and
    edited-forms tests give 15 failures and 2 errors.
 3. Mutants, each failing at least one assertion: no Clojure-family filter
    on checkout paths; HEAD as the only base; no failure for an
    uninspectable checkout.
-4. Every gate namespace: 286 tests, 1049 assertions, 0 failures. Every
+4. Every gate namespace: 287 tests, 1058 assertions, 0 failures. Every
    test namespace of workflow, phase-software-factory, orchestrator,
    operator and loop: 1719 tests, 6513 assertions, 0 failures.
 5. The replays in the table above.

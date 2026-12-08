@@ -19,7 +19,8 @@
   "The :syntax gate reads every Clojure-family source a change leaves: the
    artifact's own content and each changed file in its checkout, here a
    temporary git repository."
-  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-sha temp-git-repo]]
+  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx fifo-link! head-sha temp-git-repo
+                                                    without-blocking]]
             [ai.miniforge.gate.interface :as gate]
             [babashka.fs :as fs]
             [clojure.java.shell :as shell]
@@ -105,6 +106,11 @@
       (let [result (check paths-only (worktree-ctx dir))]
         (is (= [:file-unreadable] (error-types result)))
         (is (= "src/demo/link.clj" (-> result :errors first :location :file))))))
+  (testing "a changed file that links to a FIFO, which a reader would wait on"
+    (let [dir  (temp-git-repo core-ns)
+          fifo (fifo-link! dir "src/demo/pipe.clj")]
+      (is (= [:file-unreadable]
+             (error-types (without-blocking fifo #(check paths-only (worktree-ctx dir))))))))
   (testing "a worktree git cannot read"
     (let [dir (str (fs/create-temp-dir {:prefix "mf-syntax-not-git-"}))]
       (is (= [:worktree-uninspectable] (error-types (check paths-only (worktree-ctx dir)))))))

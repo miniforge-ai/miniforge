@@ -44,6 +44,22 @@
     (shell/sh "git" "-C" dir "commit" "-q" "-m" "base")
     dir))
 
+(def ^{:stratum 0} fifo-read-deadline-ms
+  "How long a read near a FIFO may take before a test counts it as blocked:
+   a reader that leaves the FIFO alone returns at once, while one that
+   opens it waits for a writer that never comes."
+  5000)
+
+(defn ^{:stratum 0} fifo-link!
+  "A FIFO named pipe in DIR, and LINK, a path under DIR, linking to it.
+   Returns the FIFO's path."
+  [dir link]
+  (let [fifo (str dir "/pipe")]
+    (shell/sh "mkfifo" fifo)
+    (Files/createSymbolicLink (.toPath (java.io.File. dir link)) (.toPath (java.io.File. fifo))
+                              (make-array FileAttribute 0))
+    fifo))
+
 (defn ^{:stratum 0} head-sha
   "The commit DIR's HEAD names."
   [dir]
@@ -63,3 +79,15 @@
                                   (let [r (shell/sh "sh" "-c" cmd :dir dir)]
                                     {:ok? true :data {:exit-code (:exit r) :stdout (:out r)}})
                                   {:ok? true :data {:exit-code 128 :stdout ""}}))})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} without-blocking
+  "F's result, or ::blocked when it has not returned within
+   `fifo-read-deadline-ms`. A blocked reader of FIFO is then released by
+   opening FIFO for writing, so no thread is left waiting on it."
+  [fifo f]
+  (let [result (deref (future (f)) fifo-read-deadline-ms ::blocked)]
+    (when (= ::blocked result)
+      (spit fifo ""))
+    result))
