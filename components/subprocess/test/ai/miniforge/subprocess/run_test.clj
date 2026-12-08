@@ -41,10 +41,6 @@
   "A capture limit `yes` passes at once."
   64)
 
-(def ^{:stratum 0} ^:private poll-ms
-  "How often a test polls for what a child did."
-  20)
-
 (def ^{:stratum 0} ^:private marker-seconds
   "A `sleep` length no other child of this JVM runs: a live child with
    this argument was started by the test that names it."
@@ -71,14 +67,15 @@
            (iterator-seq (.iterator (.children (ProcessHandle/current))))))
 
 (defn- ^{:stratum 0} eventually
-  "Poll `f` every `every-ms` until it returns a truthy value or `within-ms`
-   passes; its last value."
-  [within-ms every-ms f]
-  (loop [waited 0]
-    (let [v (f)]
-      (if (or v (>= waited within-ms))
-        v
-        (do (Thread/sleep (long every-ms)) (recur (+ waited every-ms)))))))
+  "Spin until `f` returns a truthy value or `within-ms` passes; its last
+   value."
+  [within-ms f]
+  (let [until (+ (System/currentTimeMillis) within-ms)]
+    (loop []
+      (let [v (f)]
+        (if (or v (> (System/currentTimeMillis) until))
+          v
+          (do (Thread/onSpinWait) (recur)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -116,8 +113,8 @@
                  (deliver caller (Thread/currentThread))
                  (let [result (sut/run-bounded ["sh" "-c" script] {:dir dir :timeout-ms ample-timeout-ms})]
                    [result (Thread/interrupted)]))
-        pid    (eventually ample-timeout-ms poll-ms #(written-pid (io/file dir "ready")))]
-    (eventually ample-timeout-ms poll-ms #(ready? pid))
+        pid    (eventually ample-timeout-ms #(written-pid (io/file dir "ready")))]
+    (eventually ample-timeout-ms #(ready? pid))
     (.interrupt ^Thread @caller)
     (conj (deref call ample-timeout-ms [{:outcome ::hung} false]) pid)))
 
@@ -157,7 +154,7 @@
       (is (= :interrupted (:outcome result)))
       (is (str/includes? (:out result) "started"))
       (is (true? flag))
-      (is (eventually ample-timeout-ms poll-ms #(not (alive? pid)))))))
+      (is (not (alive? pid))))))
 
 (deftest ^{:stratum 2} test-an-interrupt-while-the-streams-drain-ends-the-call
   (testing "given the child exited but a worker holds its stdout → the interrupt still ends the call"
