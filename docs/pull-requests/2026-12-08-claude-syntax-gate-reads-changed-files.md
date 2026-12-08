@@ -107,10 +107,12 @@ Replayed on those commits in a clone of the dogfood checkout:
    for the four error types, and a `:syntax/description` that says what
    the gate reads.
 5. `components/gate/test/ai/miniforge/gate/git_fixtures.clj`: new
-   `temp-git-repo`, `head-sha` and `capsule-ctx` test fixtures. The
-   `no-secrets`, `stale-references` and `stale-references-scope` tests
-   each defined or borrowed their own copies; they now share these, and
-   the new syntax and `changed-paths` tests use them too.
+   `temp-git-repo`, `head-of` and `capsule-ctx` test fixtures. The
+   `no-secrets`, `stale-references`, `stale-references-scope` and
+   `stale-references-prose` tests each defined or borrowed their own
+   copies; they now share these, and the new syntax and `changed-paths`
+   tests use them too. `head-of` keeps the no-secrets test's name, which
+   leaves its call sites unchanged.
 
 ## Testing Plan
 
@@ -137,9 +139,10 @@ Replayed on those commits in a clone of the dogfood checkout:
 3. Mutants, each failing at least one assertion: no Clojure-family filter
    on checkout paths; HEAD as the only base; no failure for an
    uninspectable checkout.
-4. Every gate namespace: 288 tests, 1062 assertions, 0 failures. Every
-   test namespace of workflow, phase-software-factory, orchestrator,
-   operator and loop: 1719 tests, 6513 assertions, 0 failures.
+4. Every gate namespace, with main merged in: 301 tests, 1107
+   assertions, 0 failures. Every test namespace of workflow,
+   phase-software-factory, orchestrator, operator and loop, at d4b4f98ad
+   before that merge: 1719 tests, 6513 assertions, 0 failures.
 5. The replays in the table above.
 6. `clj-kondo --lint` on the thirteen changed Clojure files: 0 errors, 0
    warnings. Stratum lint passes.

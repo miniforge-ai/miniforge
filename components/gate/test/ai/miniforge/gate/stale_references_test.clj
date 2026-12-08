@@ -23,7 +23,7 @@
   (:require [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [ai.miniforge.gate.git-fixtures :refer [head-sha temp-git-repo]]
+            [ai.miniforge.gate.git-fixtures :refer [head-of temp-git-repo]]
             [ai.miniforge.gate.stale-references :as stale])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
@@ -308,7 +308,7 @@
     (let [producer "src/producer.clj"
           dir (temp-git-repo {producer "(ns producer)\n(defn f [] {})"
                               "tasks/report.clj" "(ns report)\n(get {} :demo/message)"})
-          base (head-sha dir)
+          base (head-of dir)
           _ (persist-attempt! dir {producer "(ns producer)\n(defn f [] {:demo/message \"m\"})"})
           retry "(ns producer)\n(defn f [] {:demo/other 1})"
           _ (spit (str dir "/" producer) retry)
@@ -327,7 +327,7 @@
           dir (temp-git-repo
                {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
                 "tasks/report.clj" "(ns report (:require [producer]))\n(get {} :skipped)"})
-          base (head-sha dir)
+          base (head-of dir)
           _ (persist-attempt! dir {producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"})
           result (stale/check-stale-references
                   {:code/files []}

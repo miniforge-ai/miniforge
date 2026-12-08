@@ -19,7 +19,7 @@
   "The :syntax gate reads every Clojure-family source a change leaves: the
    artifact's own content and each changed file in its checkout, here a
    temporary git repository."
-  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx fifo-link! head-sha temp-git-repo
+  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx fifo-link! head-of temp-git-repo
                                                     without-blocking]]
             [ai.miniforge.gate.interface :as gate]
             [babashka.fs :as fs]
@@ -79,7 +79,7 @@
         (is (= "src/demo/core.clj" (-> result :errors first :location :file))))))
   (testing "a committed change is measured from the task base, not HEAD"
     (let [dir  (temp-git-repo core-ns)
-          base (head-sha dir)]
+          base (head-of dir)]
       (spit (str dir "/src/demo/core.clj") "(ns demo.core)\n(def c \\foo)\n")
       (shell/sh "git" "-C" dir "commit" "-qam" "implement")
       (is (= [:syntax-error] (error-types (check (assoc paths-only :code/base-refs [base])

@@ -19,7 +19,7 @@
   "The shared git helpers read a zero-context diff into added lines and
    base text, and measure from the task base, never HEAD."
   (:require [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.git-fixtures :refer [capsule-ctx fifo-link! head-sha temp-git-repo
+            [ai.miniforge.gate.git-fixtures :refer [capsule-ctx fifo-link! head-of temp-git-repo
                                                     without-blocking]]
             [babashka.fs :as fs]
             [clojure.java.shell :as shell]
@@ -57,7 +57,7 @@
 (deftest ^{:stratum 0} changed-paths-lists-what-the-checkout-still-holds-test
   (let [names ["committed.clj" "edited.clj" "moved.clj" "deleted.clj" "same.clj"]
         dir   (temp-git-repo (zipmap names (repeat "(ns demo)\n")))
-        base  (head-sha dir)
+        base  (head-of dir)
         git   #(apply shell/sh "git" "-C" dir %&)]
     (spit (str dir "/committed.clj") "(ns demo)\n(def x 1)\n")
     (git "commit" "-qam" "after the base")
@@ -94,13 +94,13 @@
 
 (deftest ^{:stratum 0} base-or-head-prefers-a-resolvable-base-test
   (let [dir  (temp-git-repo {"a.clj" "(ns a)\n"})
-        base (head-sha dir)
+        base (head-of dir)
         ctx  {:execution/worktree-path dir}]
     (spit (str dir "/a.clj") "(ns a)\n(def x 1)\n")
     (shell/sh "git" "-C" dir "commit" "-qam" "after the base")
     (is (= base (git-change/base-or-head {:code/base-refs ["no-such-ref" base]} ctx))
         "the first candidate that resolves, not HEAD")
-    (is (= (head-sha dir) (git-change/base-or-head {:code/base-refs ["no-such-ref"]} ctx))
+    (is (= (head-of dir) (git-change/base-or-head {:code/base-refs ["no-such-ref"]} ctx))
         "HEAD when no candidate resolves")
     (is (nil? (git-change/base-or-head {} {:execution/worktree-path (str (fs/create-temp-dir))}))
         "nil outside a repository")))

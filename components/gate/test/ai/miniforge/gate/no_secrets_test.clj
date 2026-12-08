@@ -18,7 +18,7 @@
 (ns ai.miniforge.gate.no-secrets-test
   "The :no-secrets gate scans the files a change writes, names each
    finding by file and line, and never repeats the value."
-  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-sha temp-git-repo]]
+  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-of temp-git-repo]]
             [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.schema.interface :as schema]
             [clojure.java.shell :as shell]
@@ -197,7 +197,7 @@
 (deftest ^{:stratum 1} a-submodule-pointer-update-passes-test
   (testing "a gitlink has no content here: it is skipped, not unreadable"
     (let [dir  (temp-git-repo {"README.md" "x\n"})
-          base (head-sha dir)]
+          base (head-of dir)]
       (sh! dir "update-index" "--add" "--cacheinfo"
            (str "160000," (apply str (repeat 40 "a")) ",standards/miniforge"))
       (sh! dir "commit" "-qm" "pin submodule")
@@ -221,12 +221,12 @@
 (deftest ^{:stratum 1} the-task-base-precedes-the-environment-base-test
   (testing "with no artifact (a persistence-boundary check), the carried task base is used"
     (let [dir       (temp-git-repo {"src/app.py" "import os\n"})
-          task-base (head-sha dir)]
+          task-base (head-of dir)]
       (spit (str dir "/src/app.py") (str "import os\npassword = \"" opaque "\"\n"))
       (sh! dir "commit" "-qam" "restored task work")
       (let [ctx {:execution/worktree-path dir
                  :execution/task-base-refs [task-base]
-                 :execution/environment-metadata {:base-sha (head-sha dir)}}]
+                 :execution/environment-metadata {:base-sha (head-of dir)}}]
         (is (= :secrets-detected (-> (check {} ctx) :errors first :type)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -341,10 +341,10 @@
 (deftest ^{:stratum 2} a-replaced-commit-is-scanned-as-pushed-test
   (testing "refs/replace cannot swap a credential-bearing commit for a clean one: a push sends the original"
     (let [dir  (temp-git-repo {"src/app.py" "import os\n"})
-          base (head-sha dir)]
+          base (head-of dir)]
       (spit (str dir "/src/app.py") (str "import os\napi_key = '" gh-token "'\n"))
       (sh! dir "commit" "-qam" "leaky")
-      (let [leaky (head-sha dir)]
+      (let [leaky (head-of dir)]
         (spit (str dir "/src/app.py") "import os\n")
         (sh! dir "commit" "-qam" "remove")
         (let [clean (str/trim (:out (sh! dir "commit-tree" "-p" base "-m" "clean" (str base "^{tree}"))))]

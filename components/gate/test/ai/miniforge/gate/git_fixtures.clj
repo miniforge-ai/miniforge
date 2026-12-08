@@ -60,7 +60,7 @@
                               (make-array FileAttribute 0))
     fifo))
 
-(defn ^{:stratum 0} head-sha
+(defn ^{:stratum 0} head-of
   "The commit DIR's HEAD names."
   [dir]
   (str/trim (:out (shell/sh "git" "-C" dir "rev-parse" "HEAD"))))
