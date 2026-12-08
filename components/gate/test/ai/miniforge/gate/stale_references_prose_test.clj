@@ -31,42 +31,25 @@
    pattern overflows the stack on it."
   200000)
 
-(deftest ^{:stratum 0} check-passes-when-a-docstring-naming-a-key-is-deleted
-  (testing "given a deleted function whose docstring names a key another
-            file reads → nothing was removed"
-    (let [producer "src/producer.clj"
-          dir (base/temp-git-repo
-               {producer (str "(ns producer)\n"
-                              "(defn noop\n  \"Ignores :execution/worktree-path in `ctx`.\"\n  [ctx] ctx)\n"
-                              "(defn run [ctx] ctx)")
-                "tasks/runner.clj" "(ns runner)\n(get {} :execution/worktree-path)"})
-          new-producer "(ns producer)\n(defn run [ctx] ctx)"
-          _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
-                  {:code/files [{:path producer :content new-producer :action :modify}]}
-                  {:execution/worktree-path dir})]
-      (is (= {:passed? true} result)))))
+(def ^{:stratum 0} producer
+  "The changed producer file in each gate fixture."
+  "src/producer.clj")
 
-(deftest ^{:stratum 0} check-denies-a-removal-a-comment-still-names
-  (testing "given a renamed key the producer's comment still names → the
-            consumer is listed, and the key survives nowhere"
-    (let [producer "src/producer.clj"
-          consumer "tasks/report.clj"
-          dir (base/temp-git-repo
-               {producer "(ns producer)\n(defn read-ledger [] {:ledger/skipped 0})"
-                consumer "(ns report)\n(get {} :ledger/skipped)"})
-          new-producer (str "(ns producer)\n"
-                            ";; :ledger/skipped is now :ledger/torn\n"
-                            "(defn read-ledger [] {:ledger/torn 0})")
-          _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
-                  {:code/files [{:path producer :content new-producer :action :modify}]}
-                  {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
-      (is (= [[":ledger/skipped" [consumer] []]]
-             (mapv (juxt :token :files :survives-in) (:errors result)))))))
+(def ^{:stratum 0} consumer
+  "A file outside the change that imports or reads the producer."
+  "tasks/runner.clj")
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} check-producer-change
+  "Commit `producer` at `before` beside `files` ({path content}), rewrite
+   it to `after` in the worktree, and run the gate on that change."
+  [before after files]
+  (let [dir (base/temp-git-repo (assoc files producer before))]
+    (spit (str dir "/" producer) after)
+    (stale/check-stale-references
+     {:code/files [{:path producer :content after :action :modify}]}
+     {:execution/worktree-path dir})))
 
 (deftest ^{:stratum 1} code-text-blanks-prose-and-keeps-code
   (testing "given keywords in a docstring, a comment and a regex literal →
@@ -90,9 +73,70 @@
   (testing "given a semicolon character literal → it opens no comment"
     (is (stale/token-present? (stale/code-text "(= c \\;) :kept/semi")
                               ":kept/semi")))
-  (testing "given a long string literal, with or without escapes → it is
-            blanked without overflowing the stack"
+  (testing "given named and unicode character literals → no part of a name
+            is left as a token"
+    (let [code (stale/code-text "[\\space \\newline \\u0041]")]
+      (is (not-any? #(stale/token-present? code %) ["pace" "ewline" "0041"]))))
+  (testing "given a line comment ended by a carriage return → the code
+            after it is kept"
+    (is (stale/token-present? (stale/code-text ";; note\r(f :kept/key)")
+                              ":kept/key")))
+  (testing "given a string type hint → the def it hints is still read"
+    (is (contains? (stale/content-tokens
+                    (stale/code-text "(def ^\"[B\" ledger-bytes (byte-array 0))"))
+                   "ledger-bytes")))
+  (testing "given a long string literal, with or without escapes → it
+            becomes an empty literal without overflowing the stack"
     (doseq [body [(apply str (repeat long-literal-length "a"))
                   (apply str (repeat (quot long-literal-length 2) "\\\""))]]
-      (is (= "  :kept/after"
+      (is (= "\"\" :kept/after"
              (stale/code-text (str "\"" body "\" :kept/after")))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} check-passes-when-a-docstring-naming-a-key-is-deleted
+  (testing "given a deleted function whose docstring names a key another
+            file reads → nothing was removed"
+    (is (= {:passed? true}
+           (check-producer-change
+            (str "(ns producer)\n"
+                 "(defn noop\n  \"Ignores :execution/worktree-path in `ctx`.\"\n  [ctx] ctx)\n"
+                 "(defn run [ctx] ctx)")
+            "(ns producer)\n(defn run [ctx] ctx)"
+            {consumer "(ns runner)\n(get {} :execution/worktree-path)"})))))
+
+(deftest ^{:stratum 2} check-denies-a-removal-a-comment-still-names
+  (testing "given a renamed key the producer's comment still names → the
+            consumer is listed, and the key survives nowhere"
+    (is (= [[":ledger/skipped" [consumer] []]]
+           (->> (check-producer-change
+                 "(ns producer)\n(defn read-ledger [] {:ledger/skipped 0})"
+                 (str "(ns producer)\n"
+                      ";; :ledger/skipped is now :ledger/torn\n"
+                      "(defn read-ledger [] {:ledger/torn 0})")
+                 {consumer "(ns runner)\n(get {} :ledger/skipped)"})
+                :errors
+                (mapv (juxt :token :files :survives-in)))))))
+
+(deftest ^{:stratum 2} check-denies-removing-a-def-a-character-literal-spells
+  (testing "given a removed `pace` in a producer that keeps a `\\space`
+            literal → the importer that calls it is listed"
+    (let [kept "(defn pad [s] (str s \\space))"]
+      (is (= [["pace" [consumer]]]
+             (->> (check-producer-change
+                   (str "(ns producer)\n(defn pace [] 1)\n" kept)
+                   (str "(ns producer)\n" kept)
+                   {consumer "(ns runner (:require [producer :as p]))\n(p/pace)"})
+                  :errors
+                  (mapv (juxt :token :files))))))))
+
+(deftest ^{:stratum 2} check-denies-removing-a-string-hinted-def
+  (testing "given a removed def with a string type hint → the importer that
+            reads it is listed"
+    (is (= [["ledger-bytes" [consumer]]]
+           (->> (check-producer-change
+                 "(ns producer)\n(def ^\"[B\" ledger-bytes (byte-array 0))\n(defn f [] 1)"
+                 "(ns producer)\n(defn f [] 1)"
+                 {consumer "(ns runner (:require [producer :as p]))\n(alength p/ledger-bytes)"})
+                :errors
+                (mapv (juxt :token :files)))))))

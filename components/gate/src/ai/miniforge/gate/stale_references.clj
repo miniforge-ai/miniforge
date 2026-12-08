@@ -128,10 +128,20 @@
 
 (def ^{:stratum 0} prose-pattern
   "The prose in Clojure source: a string literal (docstrings and regex
-   literals included) and a line comment. A character literal is matched
-   too, so a quote or semicolon character opens neither. Possessive, so
-   a long string literal cannot overflow the stack."
-  #"\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|;[^\n]*+|\\.")
+   literals included) and a line comment, which ends at a newline or a
+   carriage return as the reader's does. A character literal is matched
+   whole, as the reader reads it (`\\space`, `\\u0041`), so a quote or
+   semicolon character opens neither and no part of its name is left as
+   a token. Possessive, so a long string literal cannot overflow the
+   stack."
+  #"\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|;[^\r\n]*+|\\.[^\s,;\"@^`~()\[\]{}\\]*+")
+
+(defn- ^{:stratum 0} prose-blank
+  "What `code-text` leaves of a `prose-pattern` match: an empty string
+   literal for a string, so a string type hint such as `^\"[B\"` still
+   reads as metadata, and a space for anything else."
+  [match]
+  (if (str/starts-with? match "\"") "\"\"" " "))
 
 (defn ^{:stratum 0} test-path?
   "Test files are neither producers nor a token's new home. Public for
@@ -215,10 +225,11 @@
   (second (re-find ns-pattern (str content))))
 
 (defn ^{:stratum 1} code-text
-  "`content` with its prose (`prose-pattern`) blanked: the text whose
-   keywords and def'd names a producer provides or reads. Public for tests."
+  "`content` with its prose (`prose-pattern`) blanked (`prose-blank`): the
+   text whose keywords and def'd names a producer provides or reads.
+   Public for tests."
   [content]
-  (str/replace (str content) prose-pattern " "))
+  (str/replace (str content) prose-pattern prose-blank))
 
 (defn ^{:stratum 1} content-tokens
   "The keyword literals and def'd names in `content` that

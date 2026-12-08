@@ -13,9 +13,9 @@ before and after a change. Keywords and def'd names that appeared only in
 docstrings, comments or regex literals counted as the producer's contract.
 
 The gate now compares producers on their code. `code-text` blanks string
-literals (docstrings and regex literals included) and line comments, and
-`check-stale-references` reads producers through it. The consumer side is
-unchanged.
+literals (docstrings and regex literals included), line comments and
+character literals, and `check-stale-references` reads producers through
+it. The consumer side is unchanged.
 
 ## Motivation
 
@@ -36,10 +36,17 @@ gate reads it as kept.
 
 1. **`gate/stale_references.clj`.**
    - Layer 0: `prose-pattern` matches a string literal, a line comment, or a
-     character literal. The character-literal alternative stops `\"` and
-     `\;` from opening a string or comment. The quantifiers are possessive,
-     so a long string literal cannot overflow the stack.
-   - Layer 1: `code-text` replaces each match with a space.
+     character literal, as the reader reads each.
+     - A line comment ends at a newline or a carriage return.
+     - A character literal is matched whole (`\space`, `\u0041`), so `\"`
+       and `\;` open no string or comment, and no part of a name such as
+       `pace` is left behind as a token.
+     - The quantifiers are possessive, so a long string literal cannot
+       overflow the stack.
+   - Layer 0: `prose-blank` turns a string literal into `""` and anything
+     else into a space. A string type hint such as `^"[B"` still reads as
+     metadata, so `def-name-pattern` still finds the def it hints.
+   - Layer 1: `code-text` replaces each match with its `prose-blank`.
    - `check-stale-references` binds `before-code` and `after-code` with
      `update-vals` and passes them to `producer-families`,
      `removed-per-file` and the `survives-in` lookup in place of the raw
@@ -66,24 +73,43 @@ Limits:
 
 ## Testing Plan
 
-1. **New `stale-references-prose-test`.**
+1. **New `stale-references-prose-test`.** `check-producer-change` builds
+   each gate fixture.
    - `code-text-blanks-prose-and-keeps-code` covers docstring, comment and
-     regex keywords; escaped quotes; `\"` and `\;` character literals; and a
-     200,000-character string literal, with and without escapes.
+     regex keywords; escaped quotes; `\"` and `\;` character literals;
+     named and unicode character literals; a comment ended by a carriage
+     return; a string type hint; and a 200,000-character string literal,
+     with and without escapes.
    - `check-passes-when-a-docstring-naming-a-key-is-deleted` reproduces run
      14. It fails on `main`.
    - `check-denies-a-removal-a-comment-still-names` checks that the consumer
      is listed and `:survives-in` is empty. It fails on `main`.
+   - `check-denies-removing-a-def-a-character-literal-spells`: removing
+     `(defn pace ...)` beside a kept `\space` still lists the caller.
+   - `check-denies-removing-a-string-hinted-def`: removing
+     `(def ^"[B" ledger-bytes ...)` still lists the reader.
 2. **Mutations, each caught by the new tests.**
    - Raw text passed to `producer-families`.
    - Raw text passed to `removed-per-file`.
    - Raw text in the `survives-in` lookup.
    - `prose-pattern` without the character-literal alternative.
+   - A two-character character literal (`\.`).
+   - A line comment that runs past a carriage return.
+   - A string literal blanked to a space.
    - A backtracking `prose-pattern`, which throws `StackOverflowError`.
-3. All gate component tests pass: 283 tests, 1036 assertions.
+3. All gate component tests pass: 285 tests, 1040 assertions.
 4. `bb pre-commit` passes with `MINIFORGE_STRATUM_BUDGET_MODE=warn`. Its
-   only finding is SL003 on `stale_references.clj`. Commit budget: 108 of
-   200 lines.
+   only finding is SL003 on `stale_references.clj`. Commit budgets: 108
+   and 133 of 200 lines.
+
+## Review
+
+Copilot's first review found three ways the first version of `code-text`
+lost code that the raw text kept. Each is fixed and has a regression test:
+
+- `\space` left `pace`, which hid the removal of a def named `pace`.
+- `^"[B"` became `^`, so `def-name-pattern` no longer found the hinted def.
+- A comment ended by a bare carriage return ran to the end of the file.
 
 ## Deployment Plan
 
