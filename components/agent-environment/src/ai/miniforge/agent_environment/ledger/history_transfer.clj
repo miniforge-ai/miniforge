@@ -195,13 +195,11 @@
       :else (assoc chain :history/digests (mapv :ledger/digest reads)))))
 
 (defn- ^{:stratum 1} written!
-  "Restore planned `chain` into `dir`; run holding its key's lock. Plans it
-   again against the chain `dir` holds now, since a writer may have
-   appended since the first plan; confirms the records `dir` already held
-   are on stable storage, since a write that failed after linking one left
-   it visible but unconfirmed; then appends the rest. Returns
-   `:ledger-history/written`, or `:ledger-history/unchanged` when `dir`
-   held them all, or the refusal or conflict."
+  "Restore planned `chain` into `dir`, holding its key's lock: plan it
+   again, as a writer may have appended since; confirm the records `dir`
+   held are on stable storage, as a write failing after its link leaves one
+   unconfirmed; append the rest. `:ledger-history/written`, or `unchanged`
+   when `dir` held them all, or the refusal or conflict."
   [dir {k :ledger/key texts :history/records :as chain}]
   (anomaly/let-ok [now (planned dir chain)
                    _ (conflict-failure [now])]
