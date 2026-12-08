@@ -109,6 +109,16 @@
       (is (true? (:passed? result)))
       (is (= [off-classpath-path] (mapv :path (:warnings result)))))))
 
+(deftest ^{:stratum 2} the-checkout-keeps-no-classpath-cache-test
+  (testing "given a checkout without .cpcache → the check leaves none for a release's `git add -A` to stage"
+    (let [dir (temp-project! (project-with-caller loadable-caller))]
+      (try
+        (gate/check-gate :load
+                         {:code/files [(written-file caller-path loadable-caller :create)]}
+                         {:execution/worktree-path dir})
+        (is (not (fs/exists? (fs/path dir ".cpcache"))))
+        (finally (fs/delete-tree dir))))))
+
 (deftest ^{:stratum 2} a-worktree-without-deps-edn-is-not-checked-test
   (testing "given no deps.edn → passes with a warning that nothing was loaded"
     (let [result (check-in! {caller-path unloadable-caller}

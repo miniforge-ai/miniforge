@@ -103,11 +103,16 @@
   "argv for a POSIX sh script that exits `no-deps-exit-code` without
    deps.edn, else evaluates `load-program` over TARGETS in java on the
    classpath `clojure -Spath` gives for ALIASES. -Spath reads only the
-   aliases' paths and deps, so no alias's :main-opts runs."
+   aliases' paths and deps, so no alias's :main-opts runs. The .cpcache
+   -Spath writes is removed unless the checkout already had one, so a
+   release's `git add -A` cannot stage it."
   [aliases targets]
   (let [alias-flag (str "-A" (str/join (map str aliases)))
         script     (str "[ -f deps.edn ] || exit " no-deps-exit-code "\n"
-                        "cp=$(clojure -Spath " alias-flag ") || exit\n"
+                        "kept=; [ -e .cpcache ] && kept=1\n"
+                        "cp=$(clojure -Spath " alias-flag "); status=$?\n"
+                        "[ -n \"$kept\" ] || rm -rf .cpcache\n"
+                        "[ \"$status\" -eq 0 ] || exit \"$status\"\n"
                         "exec java -cp \"$cp\" clojure.main -e \"$1\"")
         program    (pr-str (list 'let ['targets (list 'quote targets)] load-program))]
     ["sh" "-c" script "sh" program]))
