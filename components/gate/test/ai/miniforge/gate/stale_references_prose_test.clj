@@ -23,7 +23,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.gate.stale-references :as stale]
             [ai.miniforge.gate.stale-references.check :as check]
-            [ai.miniforge.gate.stale-references-test :as base]))
+            [ai.miniforge.gate.git-fixtures :refer [temp-git-repo]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,7 +46,7 @@
   "Commit `producer` at `before` beside `files` ({path content}), rewrite
    it to `after` in the worktree, and run the gate on that change."
   [before after files]
-  (let [dir (base/temp-git-repo (assoc files producer before))]
+  (let [dir (temp-git-repo (assoc files producer before))]
     (spit (str dir "/" producer) after)
     (check/check-stale-references
      {:code/files [{:path producer :content after :action :modify}]}

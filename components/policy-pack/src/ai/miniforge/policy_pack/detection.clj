@@ -318,13 +318,16 @@
    Honors `:rule/detection :multiline?`: when true the patterns are matched
    against the whole content instead of line-by-line, so a pattern that spans
    lines (`resources:\\n  limits:`) can match. Line-oriented patterns keep the
-   default per-line behavior.
+   default per-line behavior. A whole-content scan skips an artifact marked
+   `:artifact/partial-content?` (a diff's added lines of an existing file):
+   part of a file cannot show what the whole file holds.
 
    Returns:
    - Violation map if detected, nil otherwise"
   [rule artifact _context]
   (let [detection (:rule/detection rule)
-        content (:artifact/content artifact)
+        content (when-not (and (:multiline? detection) (:artifact/partial-content? artifact))
+                  (:artifact/content artifact))
         patterns (matching/extract-patterns detection)
         context-lines (:context-lines detection 2)
         mode (:mode detection :positive)
