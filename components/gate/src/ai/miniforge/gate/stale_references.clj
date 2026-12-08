@@ -133,11 +133,11 @@
    character after it, a line terminator included (`(?s)`): a regex
    literal may escape a newline. A character literal is matched whole, as
    the reader reads it: the character after the backslash, then every
-   character up to whitespace or a terminating macro (`\\space`,
-   `\\u0041`). So a quote or semicolon character opens neither, and no
-   part of its name is left as a token. Possessive, so a long string
-   literal cannot overflow the stack."
-  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|;[^\r\n]*+|\\.[^\s,;\"@^`~()\[\]{}\\]*+")
+   character up to whitespace (`Character/isWhitespace` or a comma) or a
+   terminating macro (`\\space`, `\\u0041`). So a quote or semicolon
+   character opens neither, and no part of its name is left as a token.
+   Possessive, so a long string literal cannot overflow the stack."
+  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|;[^\r\n]*+|\\.[^\p{javaWhitespace},;\"@^`~()\[\]{}\\]*+")
 
 (defn- ^{:stratum 0} prose-blank
   "What `code-text` leaves of a `prose-pattern` match: an empty string

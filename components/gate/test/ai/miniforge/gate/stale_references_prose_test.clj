@@ -80,6 +80,11 @@
   (testing "given a space character literal → it ends at the next whitespace,
             as the reader's does"
     (is (stale/token-present? (stale/code-text "[\\  :kept/key]") ":kept/key")))
+  (testing "given a character literal before a non-ASCII space → it ends
+            there, as the reader's does"
+    (is (stale/token-present?
+         (stale/code-text (str "[\\a" (char 0x3000) ":kept/key]"))
+         ":kept/key")))
   (testing "given a regex literal that escapes a newline → it ends at its own
             closing quote, and the code before the next string is kept"
     (is (= #{"kept-def" ":kept/key"}

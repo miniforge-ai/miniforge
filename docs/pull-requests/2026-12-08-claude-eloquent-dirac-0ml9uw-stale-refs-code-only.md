@@ -41,7 +41,8 @@ gate reads it as kept.
      - An escape is a backslash and the next character, a line terminator
        included (`(?s)`), since a regex literal may escape a newline.
      - A character literal is matched whole, as the reader's `readToken`
-       reads it: up to whitespace or a terminating macro (`\space`,
+       reads it: up to whitespace (`Character/isWhitespace` or a comma) or
+       a terminating macro (`\space`,
        `\u0041`). So `\"` and `\;` open no string or comment, and no part
        of a name such as `pace` is left behind as a token.
      - The quantifiers are possessive, so a long string literal cannot
@@ -81,7 +82,8 @@ Limits:
    - `code-text-blanks-prose-and-keeps-code` covers docstring, comment and
      regex keywords; escaped quotes; `\"` and `\;` character literals;
      named and unicode character literals; a space character literal
-     before a key; a regex literal that escapes a newline, with code before
+     before a key; a character literal before a non-ASCII space; a regex
+     literal that escapes a newline, with code before
      the next string; a comment ended by a carriage return; a string type
      hint; and a 200,000-character string literal, with and without
      escapes.
@@ -104,10 +106,11 @@ Limits:
    - A backtracking `prose-pattern`, which throws `StackOverflowError`.
    - `prose-pattern` without `(?s)`.
    - A character literal that runs through whitespace.
-3. All gate component tests pass: 285 tests, 1042 assertions.
+   - A character literal that stops only at ASCII whitespace (`\s`).
+3. All gate component tests pass: 285 tests, 1043 assertions.
 4. `bb pre-commit` passes with `MINIFORGE_STRATUM_BUDGET_MODE=warn`. Its
    only finding is SL003 on `stale_references.clj`. Commit budgets: 108,
-   133 and 24 of 200 lines.
+   133, 24 and 15 of 200 lines.
 
 ## Review
 
@@ -129,6 +132,18 @@ Its second review raised two more:
   throws `Unsupported character`, and `prose-pattern` reads it the same
   way. A space literal followed by whitespace stops there, which a new
   test pins.
+
+Its third review opened no issue and asked for a closer look at two
+reader edge cases:
+
+- Unicode whitespace: the character-literal arm stopped at `\s` (ASCII
+  only), where the reader stops at any `Character/isWhitespace`
+  character. It now uses `\p{javaWhitespace}`, with a regression test.
+- `#!` comments: the reader reads `#!` at the start of a token as a line
+  comment, and `prose-pattern` does not. Not changed. In this repository
+  `#!` occurs only in shebang lines, which name no key and hold no quote,
+  so reading one as code changes nothing. Matching only at a token start
+  would need a lookbehind that repeats the token-character class.
 
 ## Deployment Plan
 
