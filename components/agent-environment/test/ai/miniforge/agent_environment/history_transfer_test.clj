@@ -62,23 +62,17 @@
   {:entry/request {:environment/tenant-id tenant :environment/run-id run :environment/task-id task}
    :entry/count n})
 
-(defn- ^{:stratum 0} rewritten!
-  [file f]
-  (disk/write-document! (io/file file) (f (disk/read-document (io/file file)))))
+(defn- ^{:stratum 0} rewritten! [file f] (disk/write-document! (io/file file) (f (disk/read-document (io/file file)))))
 
-(defn- ^{:stratum 0} redigested
-  [doc]
-  (assoc doc :ledger-history/digest (history-transfer/digest-of (:ledger-history/chains doc))))
+(defn- ^{:stratum 0} redigested [doc] (assoc doc :ledger-history/digest (history-transfer/digest-of (:ledger-history/chains doc))))
 
 (defn- ^{:stratum 0} first-chain-texts
   "The export with its first chain's record texts changed by `f`."
-  [f doc]
-  (update-in doc [:ledger-history/chains 0 :history/records] f))
+  [f doc] (update-in doc [:ledger-history/chains 0 :history/records] f))
 
 (defn- ^{:stratum 0} second-dropped [[one _ & more]] (into [one] more))
 
-(defn- ^{:stratum 0} first-count-changed
-  [[one & more]]
+(defn- ^{:stratum 0} first-count-changed [[one & more]]
   (into [(str/replace-first one ":entry/count 0" ":entry/count 9")] more))
 
 (defn- ^{:stratum 0} last-count-changed
@@ -91,38 +85,31 @@
 
 (defn- ^{:stratum 0} filed-under
   "The export with its first chain filed under key `k`."
-  [k doc]
-  (assoc-in doc [:ledger-history/chains 0 :ledger/key] k))
+  [k doc] (assoc-in doc [:ledger-history/chains 0 :ledger/key] k))
 
-(defn- ^{:stratum 0} chains-doubled
-  [doc]
-  (update doc :ledger-history/chains #(into % %)))
+(defn- ^{:stratum 0} chains-doubled [doc] (update doc :ledger-history/chains #(into % %)))
 
 (defn- ^{:stratum 0} later-format [doc] (update doc :ledger-history/format inc))
 
 (defn- ^{:stratum 0} digest-dropped [doc] (dissoc doc :ledger-history/digest))
 
 (defn- ^{:stratum 0} with-escaped-surrogate
-  "Export `text` with its first record's entry holding an escaped unpaired
-   surrogate, which EDN reads but no UTF-8 can hold."
+  "Export `text` with an escaped unpaired surrogate, which no UTF-8 holds, in its first entry."
   [text]
   (str/replace-first text ":ledger/entry {" ":ledger/entry {:x \\\"\\uD800\\\" "))
 
 (defn- ^{:stratum 0} newest-count-rewritten!
-  "Rewrite the newest record file of a chain of `revisions-per-key` in
-   place, its entry's count changed."
+  "Rewrite a chain's newest record `file` in place with another count."
   [file]
   (spit file (str/replace-first (slurp file) ":entry/count 2" ":entry/count 7")))
 
 (defn- ^{:stratum 0} lock-blocked!
-  "Put a directory where `k`'s lock file belongs under `dir`, so taking the
-   key's lock fails; returns it."
+  "A directory put where `k`'s lock file belongs under `dir`, so the lock cannot be taken."
   [dir k]
   (doto (io/file dir (str (disk/key-name k) disk/lock-suffix)) .mkdirs))
 
 (defn- ^{:stratum 0} linked-then-refused
-  "`publish`, which places each file and then reports it unconfirmed, as a
-   directory sync failing after the link."
+  "`publish`, reporting each file it places unconfirmed, as a sync failing after the link."
   [publish]
   (fn [file bytes place!]
     (publish file bytes place!)
@@ -140,9 +127,7 @@
   "Two unequal keys the content hash names alike: a Date and an Instant for one moment."
   [[(Date. 0) :run :task] [Instant/EPOCH :run :task]])
 
-(def ^{:stratum 0} third-key
-  "A key only a destination holds."
-  [:tenant-c :run :task])
+(def ^{:stratum 0} third-key [:tenant-c :run :task])
 
 (defn- ^{:stratum 0} one-record-chain
   "`k`'s chain of one record, its entry nil, as an export holds it."
@@ -151,8 +136,7 @@
     {:ledger/key k :history/records [(String. ^bytes (codec/encode record) StandardCharsets/UTF_8)]}))
 
 (defn- ^{:stratum 0} appending-first
-  "`with-lock`, which before the first lock it takes runs `append!`, as a
-   controller writing while restore runs."
+  "`with-lock`, running `append!` before its first lock, as a writer racing restore."
   [with-lock append!]
   (let [appended? (atom false)]
     (fn [dir k thunk]
@@ -160,8 +144,7 @@
       (with-lock dir k thunk))))
 
 (defn- ^{:stratum 0} journal-world
-  "A world over a counted fake provider whose controller keeps its leases
-   in a journal ledger under `dir`."
+  "A world over a counted fake provider with a journal ledger under `dir`."
   [dir]
   (let [calls (atom {})]
     (assoc (fx/world (faults/counting (env/fake-provider) calls (atom {})) :isolation/shared-kernel (env/journal-ledger dir))
@@ -170,8 +153,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} hand-made-export!
-  "Write to `file` an export of one record for each key in `ks`, digested
-   as export digests, as no journal could export it."
+  "Write to `file` a digested export of one record per key in `ks`, as no journal could."
   [file ks]
   (let [chains (mapv one-record-chain ks)]
     (disk/write-document! (io/file file) {:ledger-history/format history-transfer/history-format
