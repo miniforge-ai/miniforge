@@ -436,7 +436,15 @@
                             [(written-file caller-path defining-caller :create)
                              (written-file "src/demo/caller.cljc" local-calling-caller :create)])]
       (is (false? (:passed? result)))
-      (is (str/includes? (-> result :errors first :message) "Unable to resolve symbol: old-fn")))))
+      (is (str/includes? (-> result :errors first :message) "Unable to resolve symbol: old-fn"))))
+  (testing "given demo.dep and demo.caller .clj files, a written .cljc of demo.dep defining absent, then a written .cljc of demo.caller calling it → the caller's .cljc fails against demo.dep's .clj"
+    (let [dep-cljc (str dep-source "(defn absent [] :absent)\n")
+          result   (check-in! (assoc (project-with-caller loadable-caller)
+                                     "src/demo/dep.cljc" dep-cljc "src/demo/caller.cljc" unloadable-caller)
+                              [(written-file "src/demo/dep.cljc" dep-cljc :create)
+                               (written-file "src/demo/caller.cljc" unloadable-caller :create)])]
+      (is (false? (:passed? result)))
+      (is (str/includes? (str (-> result :errors first :message)) "No such var: dep/absent")))))
 
 (deftest ^{:stratum 2} a-required-file-declaring-another-namespace-fails-test
   (let [project (assoc (project-with-caller unloadable-caller)

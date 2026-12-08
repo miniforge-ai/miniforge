@@ -141,7 +141,10 @@
    the program whose ns form loads an unloaded one, so a require compiles
    it from source too and loads what it loads. The other files come last,
    so a written namespace is compiled against the file its required names
-   resolve to. Each file goes into a fresh namespace: one that an earlier
+   resolve to. Each of them is unloaded once it has loaded, with the
+   loaded namespaces whose ns forms load it, so a later one's require loads
+   the file its name resolves to, not this one. Each file goes into a
+   fresh namespace: one that an earlier
    load populated, as a file declaring its name does, is removed first, so
    it holds only the vars its written source defines. When that namespace
    was loaded, each loaded one whose ns form loads it, directly or through
@@ -253,11 +256,11 @@
                           (let [more (grow found)]
                             (if (= more found) found (recur more))))))
          unload (fn [lib] (dosync (alter @#'clojure.core/*loaded-libs* disj lib)) (remove-ns lib))
-         load-fresh (fn [path]
-                      (let [ns-sym (second (ns-form path))]
-                        (when (symbol? ns-sym)
-                          (run! unload (if ((loaded-libs) ns-sym) (dependents #{ns-sym}) [ns-sym])))
-                        (load-file path)))
+         clear (fn [path]
+                 (let [ns-sym (second (ns-form path))]
+                   (when (symbol? ns-sym)
+                     (run! unload (if ((loaded-libs) ns-sym) (dependents #{ns-sym}) [ns-sym])))))
+         load-fresh (fn [path] (clear path) (load-file path))
          stop-children (fn []
                          (run! (fn [child] (.destroyForcibly child))
                                (.toArray (.descendants (java.lang.ProcessHandle/current)))))
@@ -279,7 +282,7 @@
        (let [loading (future (with-bindings (assoc (get-thread-bindings) clojure.lang.Compiler/LOADER (source-loader))
                                (let [paths (filter ns-form (filter on-cp? targets))]
                                  (run! load-fresh (dependency-order (filter named-here paths)))
-                                 (run! load-fresh (remove named-here paths))
+                                 (run! (fn [path] (load-fresh path) (clear path)) (remove named-here paths))
                                  (when-let [pairs (not-empty (misnamed))]
                                    (throw (ex-info (str misnamed-message pairs) {})))))
                              true)

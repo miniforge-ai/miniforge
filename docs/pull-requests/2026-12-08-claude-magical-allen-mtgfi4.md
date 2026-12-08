@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1213 reportable lines, over the 600-line budget; the override and its
+is 1224 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -133,7 +133,10 @@ rationale are in the PR description.
   too. So is each namespace loaded before the program whose `ns` form
   loads an unloaded one, so its `require` loads what it loads again. Files that
   declare a name resolving elsewhere go last, so a written namespace is
-  compiled against the file its required names resolve to. Each written
+  compiled against the file its required names resolve to. Each of them
+  is unloaded once it has loaded, with the namespaces that load it, so a
+  later one's `require` loads the file the name resolves to, not an
+  earlier written twin. Each written
   file goes into a fresh namespace: if an earlier load populated it, for
   example a file that declares its name, it is removed first, so it holds
   only the vars its written source defines. When that namespace was
@@ -314,7 +317,12 @@ rationale are in the PR description.
     defining it fails, though the written `.clj` of `demo.caller` defines
     it; at the prior head it passed against the `.clj` file's var.
     Mutation check: without the fresh namespace for the files that go
-    last, it passes;
+    last, it passes. With `demo.dep` and `demo.caller` `.clj` files, a
+    written `.cljc` of `demo.dep` that defines `absent`, then a written
+    `.cljc` of `demo.caller` that calls it, the caller's `.cljc` fails
+    with `No such var: dep/absent` against `demo.dep`'s `.clj`; at the
+    prior head it passed against the earlier `.cljc`. Mutation check:
+    without unloading each of those files once it has loaded, it passes;
   - a file that declares `demo.caller` does not hide the broken
     `demo.caller` file, whether it is written and listed first or required
     by a written namespace: the gate fails with the broken file's error. A
