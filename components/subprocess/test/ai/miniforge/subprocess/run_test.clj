@@ -16,8 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.run-test
-  "run-bounded against real child processes: each ending is data, and every
-   ending but a clean exit leaves no child running."
+  "run-bounded against real child processes, in the scenarios that end
+   within milliseconds: each ending is data, and every ending but a clean
+   exit leaves no child running. Scenarios that wait out a deadline or a
+   grace period are in the miniforge project's
+   run-bounded-integration-test."
   (:require
    [ai.miniforge.subprocess.interface :as sut]
    [clojure.java.io :as io]
@@ -31,41 +34,21 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private ample-timeout-ms
-  "A deadline a shell that prints two lines meets with room to spare."
-  10000)
-
-(def ^{:stratum 0} ^:private short-timeout-ms
-  "A deadline the outliving command below cannot meet."
-  300)
-
-(def ^{:stratum 0} ^:private outliving-cmd
-  "A command that outlives `short-timeout-ms` by far; the call must stop it
-   instead of waiting it out."
-  ["sleep" "600"])
-
-(def ^{:stratum 0} ^:private stop-ceiling-ms
-  "Upper bound on a timed-out call: the deadline plus both signal phases of
-   the default grace, plus slack. Waiting out the outliving command would
-   take minutes."
+  "A deadline far past what a command here that is meant to finish needs."
   10000)
 
 (def ^{:stratum 0} ^:private small-limit-bytes
-  "A capture limit the flooding command below passes at once."
+  "A capture limit `yes` passes at once."
   64)
-
-(def ^{:stratum 0} ^:private settle-ms
-  "How long a started `touch` would need, many times over, to leave its file."
-  500)
 
 (def ^{:stratum 0} ^:private poll-ms
   "How often a test polls for what a child did."
   20)
 
-(def ^{:stratum 0} ^:private late-flood-cmd
-  "A command that exits at once, leaving a worker that writes past
-   `small-limit-bytes` a moment later: the limit is passed while the call
-   waits on the streams, after the exit."
-  ["sh" "-c" "(sleep 0.3; head -c 4096 /dev/zero) & exit 0"])
+(def ^{:stratum 0} ^:private marker-seconds
+  "A `sleep` length no other child of this JVM runs: a live child with
+   this argument was started by the test that names it."
+  "6011")
 
 (defn- ^{:stratum 0} alive?
   [pid]
@@ -81,12 +64,11 @@
 (defn- ^{:stratum 0} temp-dir []
   (str (Files/createTempDirectory "run-test" (make-array FileAttribute 0))))
 
-(defn- ^{:stratum 0} elapsed-ms
-  "Milliseconds `f` takes, with its result: [ms result]."
-  [f]
-  (let [start  (System/nanoTime)
-        result (f)]
-    [(quot (- (System/nanoTime) start) 1000000) result]))
+(defn- ^{:stratum 0} children-running
+  "Live children of this JVM with `arg` among their arguments."
+  [arg]
+  (filterv #(some #{arg} (.orElse (.arguments (.info ^ProcessHandle %)) nil))
+           (iterator-seq (.iterator (.children (ProcessHandle/current))))))
 
 (defn- ^{:stratum 0} eventually
   "Poll `f` every `every-ms` until it returns a truthy value or `within-ms`
@@ -116,12 +98,12 @@
 
 (deftest ^{:stratum 1} test-a-call-without-a-deadline-starts-nothing
   (testing "given no :timeout-ms → it throws before a process exists to leave running"
-    (let [dir (temp-dir)]
-      (is (thrown? NullPointerException
-                   #_{:clj-kondo/ignore [:type-mismatch]}
-                   (sut/run-bounded ["touch" "started"] {:dir dir})))
-      (Thread/sleep (long settle-ms))
-      (is (not (.exists (io/file dir "started")))))))
+    (is (thrown? NullPointerException
+                 #_{:clj-kondo/ignore [:type-mismatch]}
+                 (sut/run-bounded ["sleep" marker-seconds] {})))
+    (let [left (children-running marker-seconds)]
+      (run! #(.destroyForcibly ^ProcessHandle %) left)
+      (is (empty? left)))))
 
 (defn- ^{:stratum 1} interrupted-run
   "Run SCRIPT with sh in a temp dir on another thread, and interrupt that
@@ -155,13 +137,6 @@
       (is (= :exited (:outcome result)))
       (is (zero? (:exit result))))))
 
-(deftest ^{:stratum 2} test-a-command-past-its-deadline-is-stopped
-  (testing "given a command that outlives the deadline → :timed-out, without waiting it out"
-    (let [[ms result] (elapsed-ms #(run-in-tmp outliving-cmd {:timeout-ms short-timeout-ms}))]
-      (is (= :timed-out (:outcome result)))
-      (is (not (contains? result :exit)))
-      (is (< ms stop-ceiling-ms)))))
-
 (deftest ^{:stratum 2} test-a-command-past-the-capture-limit-is-stopped
   (testing "given a command that floods stdout past :max-bytes → :overflowed, the head kept"
     (let [result (run-in-tmp ["yes"] {:max-bytes small-limit-bytes})]
@@ -175,10 +150,6 @@
   (testing "given no such directory → :not-started"
     (is (= {:outcome :not-started}
            (run-in-tmp ["true"] {:dir "/miniforge-no-such-dir-for-run-test"})))))
-
-(deftest ^{:stratum 2} test-output-past-the-limit-is-overflowed-even-after-the-exit
-  (testing "given output past :max-bytes after the process exited → :overflowed, not :exited"
-    (is (= :overflowed (:outcome (run-in-tmp late-flood-cmd {:max-bytes small-limit-bytes}))))))
 
 (deftest ^{:stratum 2} test-an-interrupt-while-the-process-runs-stops-it
   (testing "given the caller is interrupted while the child runs → :interrupted, flag kept, child stopped"
