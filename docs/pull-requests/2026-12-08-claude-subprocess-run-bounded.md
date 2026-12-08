@@ -8,7 +8,7 @@
 
 ## Layer
 
-Foundations (infrastructure utility). First of two stacked PRs for dogfood
+Foundations (infrastructure utility). First of three stacked PRs for dogfood
 finding 56.
 
 ## Overview
@@ -104,8 +104,9 @@ No caller in this PR. It ships with the next PR, which adds the
 ## Related Issues/PRs
 
 - Dogfood finding 56 (run 15 of `work/n08-privacy-retention.spec.edn`).
-- Next: `feat(gate): :repo-lint runs the repository's declared linters in the
-  implement gates`.
+- Next: `feat(gate): :repo-lint runs the linters a repository declares` (the
+  gate component), then `feat(implement): gate implement attempts on the
+  repository's declared linters` (wiring, acceptance test, work spec).
 
 ## Checklist
 
