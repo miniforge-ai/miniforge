@@ -538,6 +538,9 @@
 
             ;; Runtime wiring (CLI concern — stays here)
             event-stream (es/create-event-stream)
+            ;; Resumed under its own id, the run continues its sequence
+            ;; (N3 §3.21); a new attempt's id has no saved events yet.
+            _ (es/continue-sequence! event-stream resume-run-id (read-event-file resume-run-id))
             _supervisor (supervisory/attach! event-stream)
             ;; The correlator emits `:supervisory/automation-edge-upserted`
             ;; alongside the supervisory snapshots.

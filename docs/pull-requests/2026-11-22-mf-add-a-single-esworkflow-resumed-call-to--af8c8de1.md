@@ -51,7 +51,15 @@ tests found more. The later commits fix them.
       `:from-phase` keyword, and nothing is left to resume.
    6. The resume phase is looked up once and shared by the printed line
       and the event.
-   7. From the dogfood commit: a second `throw-resume-anomaly!` on the
+   7. The new stream continues the run's sequence numbers from its saved
+      events (`es/continue-sequence!`, from #2599), so a run resumed under
+      its own id does not number its events from 0 again (N3 §3.21). The
+      reset predates this PR and covered every event the resume
+      published; Copilot found it on the new event. A new attempt has no
+      saved events under its id and still starts at 0. The run's events
+      are read a second time for this: `reconstruct-context` reads them
+      but returns only a count.
+   8. From the dogfood commit: a second `throw-resume-anomaly!` on the
       workflow identity is removed. `resolve-resume-workflow` already
       throws on that same value before returning it. The unknown-phase
       print fallback now comes from the message catalog
@@ -68,6 +76,9 @@ tests found more. The later commits fix them.
       Also no event when no phase remains, none when spec drift refuses the
       resume, and one with `--force`. Events are checked against the real
       schema through `es/prepare-current-publication`.
+   4. New: with 7 numbered events saved in the run's directory, a resume
+      under the run's own id numbers its event 7; a new attempt numbers
+      from 0.
 
 Not changed: a restored snapshot without `:execution/current-phase` is
 reported at the pipeline's first phase. The printed line already did this,
@@ -75,10 +86,10 @@ and the spec defines the event's phase as the printed one.
 
 ## Testing Plan
 
-1. The five resume test files: 40 tests, 168 assertions, 0 failures.
+1. The five resume test files: 41 tests, 170 assertions, 0 failures.
 2. With the dogfood commit's `resume.clj`, the new tests fail 7
    assertions: the namespaced phase, the FSM state, and the event with no
-   phase.
+   phase. Without the sequence change, the sequence test fails (0, not 7).
 3. Every `bases/cli` test namespace, run locally: 606 tests, 9 failures.
    The same 9 fail on `main` at `ed0986fe7`, in
    `config-schema-source-scan-test` and `resume-records-test`, which this
@@ -96,6 +107,7 @@ None. Takes effect on the next resume.
 
 1. #2471: `gh pr create --head`, the release fix that blocked this run.
 2. #2459: reviewer prompt overflow fixed before this run.
+3. #2599: `es/continue-sequence!`, which this PR calls.
 
 ## Checklist
 

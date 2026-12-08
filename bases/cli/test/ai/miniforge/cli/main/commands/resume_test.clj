@@ -755,6 +755,27 @@
                                          :phase-results {:plan {} :implement {} :verify {}}}
                                         {}))))))))
 
+(deftest ^{:stratum 1} a-resume-continues-the-runs-sequence-test
+  (let [run-id (random-uuid)
+        events-already-saved 7
+        history {:completed-phases [:plan] :phase-results {:plan {}}
+                 :machine-snapshot {:execution/id run-id}}
+        resumed-number (fn [opts]
+                         ;; The run's numbered events, saved as the stream writes them.
+                         (doseq [n (range events-already-saved)]
+                           (write-event! (io/file sut/events-dir "live" (str run-id))
+                                         (format "20260420T000002Z-%02d.json" n)
+                                         {"~:event/type" "~:workflow/phase-completed"
+                                          "~:workflow/id" (str "~u" run-id)
+                                          "~:event/timestamp" "~t2026-04-20T00:00:02.000Z"
+                                          "~:event/sequence-number" n}))
+                         (->> (resume-with history opts) :stream es/get-events
+                              resumed-events first :event/sequence-number))]
+    (testing "given a resume under the run's own id → numbered after its saved events, not from 0"
+      (with-running-run run-id #(is (= events-already-saved (resumed-number {})))))
+    (testing "given a new attempt → numbered from 0 under its own id, not after the run's events"
+      (with-running-run run-id #(is (zero? (resumed-number {:run-id (str (random-uuid))})))))))
+
 (deftest ^{:stratum 1} a-snapshot-resume-names-its-fsm-state-and-full-phase-test
   (testing "given a snapshot parked in a namespaced phase → the snapshot's state keyword and
             the phase with its namespace, so the phases before it are the ones skipped"
