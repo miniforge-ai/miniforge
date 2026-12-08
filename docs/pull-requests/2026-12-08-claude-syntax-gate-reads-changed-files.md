@@ -122,8 +122,9 @@ Replayed on those commits in a clone of the dogfood checkout:
    content, an unreadable worktree, and no content or checkout.
    `git-change-test` gains `changed-paths`, `file-text`, `base-or-head`,
    `checkout?` and `checkout-path`; `edited-forms-test` gains the escape
-   and character-name cases. The FIFO cases run under a deadline and release
-   a blocked reader, so a regression fails the test instead of hanging
+   and character-name cases. The FIFO cases run under a deadline, then
+   release a blocked reader by opening the FIFO read-write, which does not
+   wait for a reader, so a regression fails the test instead of hanging
    it; with `file-text` reverted to a plain `cat`, all three fail.
    `capabilities-test` gains a `:syntax` rule scoped to `src/**`, run
    through `:policy-verify` beside a broken changed `scratch.clj`: a clean

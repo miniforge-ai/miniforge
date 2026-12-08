@@ -84,10 +84,10 @@
 
 (defn ^{:stratum 1} without-blocking
   "F's result, or ::blocked when it has not returned within
-   `fifo-read-deadline-ms`. A blocked reader of FIFO is then released by
-   opening FIFO for writing, so no thread is left waiting on it."
+   `fifo-read-deadline-ms`. A reader blocked on FIFO is then released by
+   opening FIFO read-write, which does not wait for a reader of its own."
   [fifo f]
   (let [result (deref (future (f)) fifo-read-deadline-ms ::blocked)]
     (when (= ::blocked result)
-      (spit fifo ""))
+      (.close (java.io.RandomAccessFile. ^String fifo "rw")))
     result))
