@@ -65,6 +65,13 @@
     (testing "no Thesium palette id is offered"
       (is (not (re-find #"aurora|warm_|cool_|royal_" result))))))
 
+(deftest ^{:stratum 1} layout-starts-the-connection-status-as-connecting
+  (testing "the page claims no connection until app.js has opened the socket"
+    (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))]
+      (is (str/includes? result "<span class=\"status-dot connecting\" id=\"ws-indicator\">"))
+      (is (str/includes? result ">Connecting…</span>"))
+      (is (not (str/includes? result ">Connected</span>"))))))
+
 (deftest ^{:stratum 1} layout-marks-active-nav-item
   (let [result (render-str (sut/layout "PR Fleet" [:div "Fleet body"]))]
     (is (str/includes? result "class=\"nav-item active\" href=\"/fleet\""))

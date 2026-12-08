@@ -300,14 +300,14 @@ body {
 }
 
 .status-dot.disconnected {
-  background: var(--text-muted);
+  background: var(--color-status-error);
 }
 
 .status-dot.error {
   background: var(--color-status-error);
 }
 
-.status-dot.reconnecting {
+.status-dot.connecting {
   background: var(--color-status-warning);
 }
 

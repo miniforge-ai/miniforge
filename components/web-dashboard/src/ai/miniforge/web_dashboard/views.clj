@@ -257,9 +257,10 @@
 (defn- ^{:stratum 2} banner-right
   []
   [:div.banner-right
+   ;; app.js opens the socket after load; until then it is connecting.
    [:div.ws-status
-    [:span#ws-indicator.status-dot.disconnected]
-    [:span#ws-text.ws-text (messages/t :layout/ws-connected)]]
+    [:span#ws-indicator.status-dot.connecting]
+    [:span#ws-text.ws-text (messages/t :ws/status-connecting)]]
    (share-button)
    (theme-picker)
    (refresh-button)])
