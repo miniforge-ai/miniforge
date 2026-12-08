@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.git-change
-  "What a change does to a file, read from git: the base and diff helpers
-   the :no-secrets and policy-pack gates share.
+  "What a change does to a file, read from git: the base, diff and
+   changed-path helpers the :no-secrets, :syntax and policy-pack gates
+   share.
 
    Every git call is built by `git-argv` (--literal-pathspecs, unquoted
    paths, and for diff --no-textconv --no-ext-diff --text --no-color
@@ -113,6 +114,19 @@
                     str/trim
                     not-empty)))
         (filter #(and (string? %) (not (str/blank? %))) candidates)))
+
+(defn ^{:stratum 1} changed-paths
+  "The paths CTX's checkout changes against BASE and still holds: tracked
+   files whose content differs from BASE's, committed or not, and untracked
+   files git does not ignore, each once. Nil when git cannot list either."
+  [ctx base]
+  (let [tracked   (run ctx (git-argv "diff" "-z" "--name-only" "--no-renames" "--diff-filter=d" base "--"))
+        untracked (run ctx (git-argv "ls-files" "-z" "--others" "--exclude-standard"))]
+    (when (and tracked untracked)
+      (->> (concat (str/split tracked #"\u0000") (str/split untracked #"\u0000"))
+           (remove empty?)
+           distinct
+           vec))))
 
 (defn ^{:stratum 1} base-text
   "PATH's content at BASE, or nil when BASE has no blob at PATH or git

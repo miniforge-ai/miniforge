@@ -1,0 +1,144 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# fix(gate): the syntax gate reads the files a change leaves
+
+## Overview
+
+The `:syntax` gate parsed only the artifact's `:content` or
+`:artifact/content`. The implement phase hands its gates a paths-only
+artifact, so the gate parsed an empty string and passed every change. It
+now reads every Clojure-family source the change leaves: the `.clj`,
+`.cljc`, `.cljs`, `.bb` and `.edn` files `edited-forms/form-file?` names.
+
+1. The artifact's own content: `:content` or `:artifact/content`, and the
+   string `:content` of each `:code/files` entry, when its path is a
+   Clojure-family file or it has no path.
+2. Given a checkout (`:execution/execute-fn` or `:execution/worktree-path`),
+   each changed file in it. That is every tracked file that differs from the
+   task base, committed or not, plus every untracked file git does not
+   ignore. Deleted files are left out. The base is the first resolvable of
+   `git-change/base-candidates`, then HEAD, as the `:no-secrets` gate
+   resolves it. Files are read with `cat` through `git-change/run`, so a
+   governed run reads them inside its capsule.
+
+Each source is read by `edited-forms/form-spans`, the same reader policy
+scoping uses: every syntax enabled, aliases left unresolved, reader
+conditionals kept, built-in tagged literals checked. The previous reader,
+`clojure.core/read`, refuses `::alias/kw` and `#?(...)`, which the compiler
+reads in source files. A reader error names `file:line:column` and gives the
+reader's message.
+
+The gate now fails, where it used to pass, in three cases:
+
+- `:file-unreadable`: a changed file it cannot read.
+- `:worktree-uninspectable`: a checkout whose base or changes it cannot list.
+- `:nothing-to-check`: an artifact with no content and no checkout.
+
+`form-spans` turned edamame errors and plain `RuntimeException`s into its
+`:invalid-input` anomaly. It threw instead on the ex-info tools.reader
+raises for a bad string escape or an unknown character name: slingshot
+matches an ex-info by its data, so neither catch applied. It now also
+catches `[:type :reader-exception]`.
+
+## Motivation
+
+Finding 68: a gate that asserts something about file contents has to read
+those contents. Two dogfood runs shipped files the reader refuses past an
+implement `:syntax` gate that passed:
+
+- Run 35 (`meta-agent-repair-loop-intervention`, base ffee523), task A:
+  `agent/meta/repair_loop_meta_agent.clj` ended with an unclosed form.
+  Verify reported it as "Test output could not be parsed", with the
+  reader error only inside the output.
+- Run 45 (`ariadne-run-identity-threading`, base fb266cc), task 20, round
+  5: a docstring read `"True when \ is a tenancy anomaly"`. Verify's
+  `:tests-pass` failed with an `invalid-project-list` headline. Policy-verify
+  failed with a `:check-error`: `[line 50, col 16] Unsupported escape
+  character`, `:type :reader-exception`. That was `form-spans` throwing.
+  The round spent the task's fifth and last redirect.
+
+Replayed on those commits in a clone of the dogfood checkout:
+
+| Commit | Gate result |
+|--------|-------------|
+| run 45 fe1c06c06 | `tenancy/interface.clj:50:16 does not read as Clojure: ... Unsupported escape character` |
+| run 45 f6f798c88 (the fix) | passes |
+| run 35 68db01655 | `repair_loop_meta_agent.clj:322:1 does not read as Clojure: EOF while reading, expected ) to match ( at [186,1]` |
+| run 35 5173c77b2, 476c29055, 7e35f9b4a, b2d9430af | pass |
+
+## Changes in Detail
+
+1. `components/gate/src/ai/miniforge/gate/syntax.clj`: `check-syntax`
+   reads artifact content (`artifact-sources`) and checkout files
+   (`checkout-sources`). It filters both to Clojure-family paths and reads
+   each with `form-spans` (`read-error`). It reports every failure at once,
+   deduplicated. `parse-clojure` is removed; `check-syntax` was its only
+   caller.
+2. `components/gate/src/ai/miniforge/gate/git_change.clj`: new
+   `changed-paths`, the changed paths a checkout still holds:
+   `git diff -z --name-only --no-renames --diff-filter=d <base> --` plus
+   `git ls-files -z --others --exclude-standard`. It returns nil when git
+   cannot list either.
+3. `components/gate/src/ai/miniforge/gate/edited_forms.clj`: `form-spans`
+   also catches `[:type :reader-exception]`. Policy scoping already treats
+   the anomaly as a file whose edits cannot be placed, so its findings stay
+   errors, not warnings. The policy gate no longer throws on such a file.
+4. `components/gate/resources/config/gate/messages/en-US.edn`: messages
+   for the four error types, and a `:syntax/description` that says what
+   the gate reads.
+5. `components/gate/test/ai/miniforge/gate/git_fixtures.clj`: new
+   `temp-git-repo`, `head-sha` and `capsule-ctx` test fixtures. The
+   `no-secrets`, `stale-references` and `stale-references-scope` tests
+   each defined or borrowed their own copies; they now share these, and
+   the new syntax and `changed-paths` tests use them too.
+
+## Testing Plan
+
+1. New `ai.miniforge.gate.syntax-test`, 5 tests: artifact content and
+   `:code/files` content; a broken changed file through a paths-only
+   artifact on the host, in a capsule, untracked, and committed after the
+   base; unchanged, deleted and non-Clojure files left unread; an
+   unreadable changed file, an unreadable worktree, and no content or
+   checkout. `git-change-test` gains `changed-paths`;
+   `edited-forms-test` gains the escape and character-name cases.
+2. With main's `syntax.clj` and `edited_forms.clj`, the new tests give 15
+   failures and 2 errors.
+3. Mutants, each failing at least one assertion: no Clojure-family filter
+   on checkout paths; HEAD as the only base; no failure for an
+   uninspectable checkout.
+4. Every gate namespace: 284 tests, 1041 assertions, 0 failures. Every
+   test namespace of workflow, phase-software-factory, orchestrator,
+   operator and loop: 1719 tests, 6513 assertions, 0 failures.
+5. The replays in the table above.
+6. `clj-kondo --lint` on the ten changed Clojure files: 0 errors, 0
+   warnings. Stratum lint passes.
+7. `form-spans`, called as the gate calls it, reads all 4742 tracked
+   Clojure-family files in the repository: a change to any of them that
+   leaves it as it reads now passes the gate.
+
+## Deployment Plan
+
+No migration. An implement round that leaves a Clojure-family file the
+reader refuses now fails at implement, naming the file.
+
+The implement phase passes its gates the environment's worktree path
+(local) or executor (governed). One flow has neither: a local run whose
+environment acquisition failed, which `acquire-execution-environment!`
+logs and continues. Persistence already refuses to commit that run's work
+(`:no-worktree`). Its implement phase now also fails at this gate, with
+`:nothing-to-check`.
+
+## Related Issues/PRs
+
+Finding 68 (dogfood run 27). The `:lint` gate's half of that finding (a
+stub without policy packs) is separate work.
+
+## Checklist
+
+- [x] Regression tests fail on the previous code
+- [x] A gate that cannot read what it asserts about fails
+- [x] Adversarial review and pinned-standards check

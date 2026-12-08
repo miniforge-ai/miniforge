@@ -16,8 +16,13 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.syntax-test
-  "The :syntax gate reads every Clojure-family source the artifact carries."
-  (:require [ai.miniforge.gate.interface :as gate]
+  "The :syntax gate reads every Clojure-family source a change leaves: the
+   artifact's own content and each changed file in its checkout, here a
+   temporary git repository."
+  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-sha temp-git-repo]]
+            [ai.miniforge.gate.interface :as gate]
+            [babashka.fs :as fs]
+            [clojure.java.shell :as shell]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
@@ -27,6 +32,19 @@
   "Run the :syntax gate on ARTIFACT with CTX."
   [artifact ctx]
   (gate/check-gate :syntax artifact ctx))
+
+(defn ^{:stratum 0} worktree-ctx
+  "A local run's context: its checkout is the host directory DIR."
+  [dir]
+  {:execution/worktree-path dir})
+
+(def ^{:stratum 0} paths-only
+  "The implement phase's artifact: paths, no content."
+  {:code/files [{:path "src/demo/core.clj" :action :modify}]})
+
+(def ^{:stratum 0} core-ns
+  "The file `paths-only` names, as committed at the base."
+  {"src/demo/core.clj" "(ns demo.core)\n"})
 
 (defn ^{:stratum 0} error-types
   [result]
@@ -50,3 +68,46 @@
                       {})]
     (is (= [:syntax-error] (error-types result)) "the Markdown file is not read as Clojure")
     (is (= "src/a.clj" (-> result :errors first :location :file)))))
+
+(deftest ^{:stratum 1} a-changed-file-that-does-not-read-fails-test
+  (testing "the implement phase's paths-only artifact: the file on disk is read"
+    (let [dir (temp-git-repo core-ns)]
+      (spit (str dir "/src/demo/core.clj") "(ns demo.core)\n\n(defn f [x]\n  (inc x)\n")
+      (let [result (check paths-only (worktree-ctx dir))]
+        (is (= [:syntax-error] (error-types result)))
+        (is (= "src/demo/core.clj" (-> result :errors first :location :file))))))
+  (testing "a committed change is measured from the task base, not HEAD"
+    (let [dir  (temp-git-repo core-ns)
+          base (head-sha dir)]
+      (spit (str dir "/src/demo/core.clj") "(ns demo.core)\n(def c \\foo)\n")
+      (shell/sh "git" "-C" dir "commit" "-qam" "implement")
+      (is (= [:syntax-error] (error-types (check (assoc paths-only :code/base-refs [base])
+                                                 (worktree-ctx dir)))))))
+  (testing "an untracked file, on the host and in a capsule"
+    (let [dir (temp-git-repo core-ns)]
+      (spit (str dir "/src/demo/new.cljc") "(ns demo.new)\n(def m {:a 1 :a 2})\n")
+      (is (= [:syntax-error] (error-types (check paths-only (worktree-ctx dir)))))
+      (is (= [:syntax-error] (error-types (check paths-only (capsule-ctx dir))))))))
+
+(deftest ^{:stratum 1} only-changed-clojure-files-are-read-test
+  (let [dir (temp-git-repo {"src/demo/broken.clj" "(ns demo.broken\n"
+                            "src/demo/gone.clj"   "(ns demo.gone)\n"})]
+    (spit (str dir "/README.md") "(an unbalanced aside\n")
+    (fs/create-sym-link (fs/path dir "docs.md") (fs/path dir "missing.md"))
+    (fs/delete (str dir "/src/demo/gone.clj"))
+    (is (:passed? (check paths-only (worktree-ctx dir)))
+        "an unchanged broken file, a deleted file and Markdown files, readable or not, are not read")))
+
+(deftest ^{:stratum 1} what-cannot-be-read-fails-the-gate-test
+  (testing "a changed file that cannot be read"
+    (let [dir (temp-git-repo core-ns)]
+      (fs/create-sym-link (fs/path dir "src/demo/link.clj") (fs/path dir "src/demo/missing.clj"))
+      (let [result (check paths-only (worktree-ctx dir))]
+        (is (= [:file-unreadable] (error-types result)))
+        (is (= "src/demo/link.clj" (-> result :errors first :location :file))))))
+  (testing "a worktree git cannot read"
+    (let [dir (str (fs/create-temp-dir {:prefix "mf-syntax-not-git-"}))]
+      (is (= [:worktree-uninspectable] (error-types (check paths-only (worktree-ctx dir)))))))
+  (testing "neither content nor a worktree"
+    (is (= [:nothing-to-check] (error-types (check paths-only {}))))
+    (is (= [:nothing-to-check] (error-types (check {} {}))))))

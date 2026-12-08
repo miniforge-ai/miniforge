@@ -19,7 +19,9 @@
   "The shared git helpers read a zero-context diff into added lines and
    base text, and measure from the task base, never HEAD."
   (:require [ai.miniforge.gate.git-change :as git-change]
+            [ai.miniforge.gate.git-fixtures :refer [head-sha temp-git-repo]]
             [babashka.fs :as fs]
+            [clojure.java.shell :as shell]
             [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -50,6 +52,24 @@
 
 (deftest ^{:stratum 0} base-text-without-a-base-is-nil-test
   (is (nil? (git-change/base-text {} nil "src/a.clj"))))
+
+(deftest ^{:stratum 0} changed-paths-lists-what-the-checkout-still-holds-test
+  (let [dir  (temp-git-repo (zipmap ["committed.clj" "edited.clj" "moved.clj" "deleted.clj" "same.clj"]
+                                    (repeat "(ns demo)\n")))
+        base (head-sha dir)
+        git  #(apply shell/sh "git" "-C" dir %&)]
+    (spit (str dir "/committed.clj") "(ns demo)\n(def x 1)\n")
+    (git "commit" "-qam" "after the base")
+    (spit (str dir "/edited.clj") "(ns demo)\n(def y 2)\n")
+    (git "mv" "moved.clj" "renamed.clj")
+    (fs/delete (str dir "/deleted.clj"))
+    (spit (str dir "/.gitignore") "ignored.clj\n")
+    (spit (str dir "/ignored.clj") "(ns ignored)\n")
+    (spit (str dir "/new file.clj") "(ns new)\n")
+    (is (= ["committed.clj" "edited.clj" "renamed.clj" ".gitignore" "new file.clj"]
+           (git-change/changed-paths {:execution/worktree-path dir} base))
+        "committed and uncommitted edits, a rename's new path and untracked files; no deleted or ignored path")
+    (is (nil? (git-change/changed-paths {:execution/worktree-path dir} "no-such-ref")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
