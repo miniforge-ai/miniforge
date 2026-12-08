@@ -19,8 +19,10 @@
   "Syntax gate: every Clojure-family source a change leaves must read, as
    `edited-forms/form-spans` reads it. It reads the artifact's own content
    and, given a checkout, each changed file there (`git-change/changed-paths`
-   against the task base). A checkout it cannot list or a changed file it
-   cannot read fails the gate, as does having neither content nor checkout."
+   against the task base). An artifact naming one file under :artifact/path,
+   as a policy rule's per-file input does, is that file alone: the checkout
+   is not read for it. A checkout it cannot list or a changed file it cannot
+   read fails the gate, as does having neither content nor checkout."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.gate.edited-forms :as edited-forms]
             [ai.miniforge.gate.git-change :as git-change]
@@ -107,15 +109,18 @@
 (defn ^{:stratum 1} check-syntax
   "Gate check (see ns docstring): {:passed? true}, or {:passed? false
    :errors [...]} with every source that does not read, every changed file
-   that cannot be read, and a checkout or artifact that cannot be inspected."
+   that cannot be read or named file without content, and a checkout or
+   artifact that cannot be inspected."
   [artifact ctx]
-  (let [checkout?  (git-change/checkout? ctx)
+  (let [file       (:artifact/path artifact)
+        checkout?  (and (nil? file) (git-change/checkout? ctx))
         carried    (artifact-sources artifact)
         checkout   (when checkout? (checkout-sources artifact ctx))
         sources    (filter clojure-source? (concat carried (:sources checkout)))
-        unreadable (map unreadable-error (:unreadable checkout))
+        textless   (when (and file (empty? carried) (edited-forms/form-file? file)) [file])
+        unreadable (map unreadable-error (concat (:unreadable checkout) textless))
         unlisted   (when (and checkout? (nil? checkout)) [(uninspectable-error ctx)])
-        nothing    (when-not (or checkout? (seq carried)) [(nothing-to-check-error)])
+        nothing    (when-not (or file checkout? (seq carried)) [(nothing-to-check-error)])
         errors     (distinct (concat (keep read-error sources) unreadable unlisted nothing))]
     (if (seq errors)
       {:passed? false :errors (vec errors)}

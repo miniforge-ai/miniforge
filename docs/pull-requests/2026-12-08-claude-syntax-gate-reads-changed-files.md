@@ -27,6 +27,11 @@ now reads every Clojure-family source the change leaves: the `.clj`,
    run reads them inside its capsule. It opens a path only when it is a
    regular file, following links: a link to a FIFO would block the reader
    and a link to a device such as `/dev/zero` would never end.
+3. An artifact naming one file under `:artifact/path` is that file alone:
+   its own content is read and the checkout is not. A policy rule that uses
+   the `:syntax` capability checks each file in its scope as such an
+   artifact, so a rule scoped to `src/**` reads only those files, and does
+   not re-read the checkout once per file.
 
 Each source is read by `edited-forms/form-spans`, the same reader policy
 scoping uses: every syntax enabled, aliases left unresolved, reader
@@ -38,7 +43,8 @@ reader's message.
 The gate now fails, where it used to pass, in three cases:
 
 - `:file-unreadable`: a changed file it cannot read, including one that is
-  not a regular file.
+  not a regular file, and a named Clojure-family file the artifact carries
+  no content for.
 - `:worktree-uninspectable`: a checkout whose base or changes it cannot list.
 - `:nothing-to-check`: an artifact with no content and no checkout.
 
@@ -80,7 +86,8 @@ Replayed on those commits in a clone of the dogfood checkout:
    reads artifact content (`artifact-sources`) and checkout files
    (`checkout-sources`). It filters both to Clojure-family paths and reads
    each with `form-spans` (`read-error`). It reports every failure at once,
-   deduplicated. `parse-clojure` is removed; `check-syntax` was its only
+   deduplicated. It reads no checkout for an artifact with an
+   `:artifact/path`. `parse-clojure` is removed; `check-syntax` was its only
    caller.
 2. `components/gate/src/ai/miniforge/gate/git_change.clj`: new
    `changed-paths`, the changed paths a checkout still holds:
@@ -111,23 +118,29 @@ Replayed on those commits in a clone of the dogfood checkout:
    `:code/files` content; a broken changed file through a paths-only
    artifact on the host, in a capsule, untracked, and committed after the
    base; unchanged, deleted and non-Clojure files left unread; an
-   unreadable changed file, a changed link to a FIFO, an unreadable
-   worktree, and no content or checkout. `git-change-test` gains
-   `changed-paths`, `file-text`, `base-or-head`, `checkout?` and
-   `checkout-path`; `edited-forms-test` gains the escape and
-   character-name cases. The FIFO cases run under a deadline and release
+   unreadable changed file, a changed link to a FIFO, a named file without
+   content, an unreadable worktree, and no content or checkout.
+   `git-change-test` gains `changed-paths`, `file-text`, `base-or-head`,
+   `checkout?` and `checkout-path`; `edited-forms-test` gains the escape
+   and character-name cases. The FIFO cases run under a deadline and release
    a blocked reader, so a regression fails the test instead of hanging
    it; with `file-text` reverted to a plain `cat`, all three fail.
+   `capabilities-test` gains a `:syntax` rule scoped to `src/**`, run
+   through `:policy-verify` beside a broken changed `scratch.clj`: a clean
+   file in scope passes and a broken one fails. With `syntax.clj` at
+   752630fd9, 3 of the 4 assertions this fix adds fail; the fourth, a
+   broken in-scope file failing the rule, holds either way. The scoped
+   rule there reports `scratch.clj`'s reader error against `src/core.clj`.
 2. With main's `syntax.clj` and `edited_forms.clj`, the new syntax and
-   edited-forms tests give 15 failures and 2 errors.
+   edited-forms tests give 17 failures and 2 errors.
 3. Mutants, each failing at least one assertion: no Clojure-family filter
    on checkout paths; HEAD as the only base; no failure for an
    uninspectable checkout.
-4. Every gate namespace: 287 tests, 1058 assertions, 0 failures. Every
+4. Every gate namespace: 288 tests, 1062 assertions, 0 failures. Every
    test namespace of workflow, phase-software-factory, orchestrator,
    operator and loop: 1719 tests, 6513 assertions, 0 failures.
 5. The replays in the table above.
-6. `clj-kondo --lint` on the twelve changed Clojure files: 0 errors, 0
+6. `clj-kondo --lint` on the thirteen changed Clojure files: 0 errors, 0
    warnings. Stratum lint passes.
 7. `form-spans`, called as the gate calls it, reads all 4742 tracked
    Clojure-family files in the repository: a change to any of them that
@@ -148,7 +161,9 @@ logs and continues. Persistence already refuses to commit that run's work
 ## Related Issues/PRs
 
 Finding 68 (dogfood run 27). The `:lint` gate's half of that finding (a
-stub without policy packs) is separate work.
+stub without policy packs) is separate work. The `:no-secrets` capability
+also scans the whole checkout for each file in a rule's scope; it did so on
+main before this change, and is separate work too.
 
 ## Checklist
 

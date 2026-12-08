@@ -114,6 +114,9 @@
   (testing "a worktree git cannot read"
     (let [dir (str (fs/create-temp-dir {:prefix "mf-syntax-not-git-"}))]
       (is (= [:worktree-uninspectable] (error-types (check paths-only (worktree-ctx dir)))))))
+  (testing "a named file the artifact carries no content for"
+    (is (= [:file-unreadable] (error-types (check {:artifact/path "src/a.clj"} {}))))
+    (is (:passed? (check {:artifact/path "README.md"} {})) "Markdown is not read as Clojure"))
   (testing "neither content nor a worktree"
     (is (= [:nothing-to-check] (error-types (check paths-only {}))))
     (is (= [:nothing-to-check] (error-types (check {} {}))))))
