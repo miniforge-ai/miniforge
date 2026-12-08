@@ -196,8 +196,7 @@
 (defn- ^{:stratum 1} export-path [] (str (io/file (temp-dir) "history-export.edn")))
 
 (defn- ^{:stratum 1} untrusted-exports
-  "Each edit restore refuses, with the detail, key and revision it names,
-   for an export whose chains are `k1`'s then `k2`'s."
+  "Each edit restore refuses, and the detail, key and revision it names; chains `k1`'s then `k2`'s."
   [k1 k2]
   [[[:history/missing-record k1 2] (partial first-chain-texts second-dropped)]
    [[:history/broken-chain k1 2] (partial first-chain-texts first-count-changed)]

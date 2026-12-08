@@ -17,16 +17,14 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.ledger.history-transfer
   "API surface class 1: only this component's restore reads a history
-   export. Export copies every key's chain in a journal ledger directory
-   (`ledger.journal`) to one file: each record's stored text in revision
-   order, with a digest over them all. Restore replays each chain, reading
-   and linking every record as the journal does, and compares it with the
-   chain the destination holds before anything is written. It then writes
-   the records the destination lacks as the same bytes, so every digest
-   and link survives the trip. A record missing, changed or out of place,
-   or one the destination holds that differs from the export's, is
-   reported by key and revision. As for the ledger export, the digest
-   finds a damaged or edited file, not a forger who recomputes it."
+   export. Export copies every chain of a journal ledger (`ledger.journal`)
+   to one file as its records' stored text, with a digest. Restore reads
+   and links every record as the journal does and compares each chain with
+   the destination's before any write, then appends what the destination
+   lacks as the same bytes, so digests and links survive. A record
+   missing, changed or out of place, or a destination record that differs,
+   is reported by key and revision. The digest finds damage or edits, not
+   a forger who recomputes it."
   (:require
    [ai.miniforge.agent-environment.ledger.chain :as chain]
    [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
