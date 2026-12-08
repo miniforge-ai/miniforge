@@ -38,7 +38,7 @@
   [x]
   (if (instance? Instant x) (tagged-literal 'mf/instant (str x)) x))
 
-(defn- ^{:stratum 0} utf8-bytes
+(defn ^{:stratum 0} utf8-bytes
   "`text` as UTF-8, throwing rather than writing `?` for a character that
    has no UTF-8 form, such as an unpaired surrogate."
   ^bytes [^String text]
