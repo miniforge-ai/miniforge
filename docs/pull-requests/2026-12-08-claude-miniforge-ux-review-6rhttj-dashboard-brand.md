@@ -87,8 +87,19 @@ trend arrows, a connection label that never updates) is the follow-up PR,
    workflow card and global filter chips use the accent text color. A single
    `:focus-visible` ring (2px, offset 2px over the surface) covers every
    focusable element, and the control-plane input no longer removes its
-   outline. Buttons use the UI font. Toasts are a raised token surface with
-   a status side mark instead of Material fills with white text.
+   outline. Buttons use the UI font, and the primary button's hover color
+   is the `--color-brand-primary-hover` token. Toasts are a raised token
+   surface with a status side mark instead of Material fills with white
+   text.
+
+### Not in this PR
+
+Six tokens the stylesheet reads were never defined on `main`:
+`--accent-color`, `--error-color`, `--hover-bg`, `--primary-color`,
+`--space-xxl` and `--text-tertiary`. The `.filter-count`,
+`.clear-filters-btn` and `.pane-label` rules hold hex and `rgba()`
+literals, and no view or script uses those classes. A follow-up maps the
+tokens and deletes the dead rules.
 
 ## Testing Plan
 

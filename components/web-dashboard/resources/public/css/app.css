@@ -26,6 +26,7 @@
   --text-muted: light-dark(#62686f, #8f97a0);
 
   --color-brand-primary: #ff5e1a;
+  --color-brand-primary-hover: color-mix(in srgb, var(--color-brand-primary) 85%, #ffffff);
   --color-brand-secondary: light-dark(#b3410b, #ff8a50);
   --text-on-brand: #1b1d20;
 
@@ -825,7 +826,7 @@ tbody td {
 }
 
 .btn-primary:hover {
-  background: color-mix(in srgb, var(--color-brand-primary) 85%, white);
+  background: var(--color-brand-primary-hover);
 }
 
 .btn-ghost {
