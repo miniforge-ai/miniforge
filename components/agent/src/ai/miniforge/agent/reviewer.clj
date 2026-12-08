@@ -31,6 +31,7 @@
    [ai.miniforge.agent.reviewer.llm-response :as llm-response]
    [ai.miniforge.agent.reviewer.prompts :as reviewer-prompts]
    [ai.miniforge.agent.reviewer.scope :as scope]
+   [ai.miniforge.agent.reviewer.session :as session]
    [ai.miniforge.agent.role-config :as role-config]
    [ai.miniforge.agent.specialized :as specialized]
    [ai.miniforge.event-stream.interface :as es]
@@ -40,42 +41,6 @@
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-;; Schemas (GateFeedback, ReviewIssue, ReviewArtifact) moved to
-;; ai.miniforge.agent.reviewer.issues (PR-C decomposition).
-;; Prompt loading, progress monitor, and per-call prompt assembly
-;; (build-review-prompt, format-artifact-for-review, enumeration-retry-prompt)
-;; moved to ai.miniforge.agent.reviewer.prompts (PR-E decomposition).
-;; Gate plumbing, error classification, deterministic decision, summary,
-;; and gate counts moved to ai.miniforge.agent.reviewer.gates (PR-D
-;; decomposition). reviewer.clj orchestrates them via the `gates/` alias.
-;; LLM review: response parsing
-;; build-review-prompt + format-artifact-for-review moved to
-;; ai.miniforge.agent.reviewer.prompts (PR-E decomposition).
-;; Scope resolution + partitioning moved to ai.miniforge.agent.reviewer.scope
-;; (PR #1039 decomposition).
-;; Issue-shape validation / sanitization / decision normalization / issue-text
-;; extraction moved to ai.miniforge.agent.reviewer.issues (PR-C decomposition).
-;; LLM-response parsing, failure-message resolution, backend-timeout
-;; detection, and enumeration-retry validator/recovery moved to
-;; ai.miniforge.agent.reviewer.llm-response (PR-F decomposition).
-;; llm-issues->recommendations moved to reviewer.issues (PR-F) — same
-;; shape as its blocking/warning siblings already there.
-;; Artifact extraction, builders, validators, lifecycle telemetry, and the
-;; backend-timeout-only error exit moved to ai.miniforge.agent.reviewer.artifact
-;; (PR-G decomposition).
-;; Agent creation
-;; Enumeration-retry validator + well-formed-recovery? +
-;; recover-review-enumeration moved to ai.miniforge.agent.reviewer.llm-response
-;; (PR-F decomposition).
-(def ^{:stratum 0} ^:private reviewer-disallowed-tools
-  "Native tools the reviewer MUST NOT call. Forces reads onto the MCP context
-   cache (context_read/grep/glob) — same mechanism as planner/implementer/
-   tester — and blocks ALL mutation: the reviewer inspects, it never writes.
-   Read/Grep/Glob/LS/Agent → use the cached read tools; Write/Edit/MultiEdit/
-   Bash → off entirely. With cached reads it can check reachability (callers,
-   related files) without native exploration or modifying anything."
-  ["Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"])
 
 (def ^{:stratum 0} ^:private default-context-window-reserve-tokens
   "Fallback when reviewer.edn omits :prompt/context-window-reserve-tokens.
@@ -194,24 +159,6 @@
        (map #(issues/normalize-llm-decision (:review/decision %)))
        (apply max-key #(get review-decision-rank % 0))))
 
-(defn- ^{:stratum 1} invoke-reviewer-session
-  "Read-only session body for the reviewer: force the MCP-read tools, build the
-   chat opts (base-opts + session MCP opts + the disallow-list + worktree cwd),
-   and call the LLM. Returns the LLM response. Run via `with-readonly-session`
-   so reads go through the context cache and nothing is written."
-  [session llm-client user-prompt on-chunk base-opts budget-usd max-turns]
-  (artifact-session/write-cursor-permissions-for-session! session reviewer-disallowed-tools)
-  (let [opts (cond-> (merge base-opts
-                            (assoc (artifact-session/session->mcp-opts session budget-usd max-turns)
-                                   :disallowed-tools reviewer-disallowed-tools))
-               ;; Thread the worktree cwd like the other roles — CWD-dependent
-               ;; backends (e.g. Cursor's project-scoped .cursor/*) need it to
-               ;; read the session's permission allowlist and the right repo root.
-               (:workdir session) (assoc :workdir (:workdir session)))]
-    (if on-chunk
-      (llm/chat-stream llm-client user-prompt on-chunk opts)
-      (llm/chat llm-client user-prompt opts))))
-
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn- ^{:stratum 2} max-fitting-prefix-length
@@ -248,17 +195,6 @@
                                (or (first summaries) "Review completed."))}
       (not multiple?) (assoc :review/summary (or (first summaries)
                                                  "Review completed.")))))
-
-(defn- ^{:stratum 2} invoke-reviewer-with-system
-  [context llm-client user-prompt on-chunk system-prompt monitor
-   budget-usd max-turns]
-  (let [base-opts (cond-> {:system system-prompt
-                           :max-turns max-turns}
-                    monitor (assoc :progress-monitor monitor))]
-    (artifact-session/with-readonly-session
-     context
-     #(invoke-reviewer-session % llm-client user-prompt on-chunk
-                               base-opts budget-usd max-turns))))
 
 ;------------------------------------------------------------------------------ Layer 3
 
@@ -347,7 +283,7 @@
 
 (defn- ^{:stratum 4} invoke-reviewer-sessions
   [context llm-client user-prompt on-chunk systems monitor budget-usd max-turns]
-  (let [sessions (mapv #(invoke-reviewer-with-system
+  (let [sessions (mapv #(session/invoke-reviewer-with-system
                          context llm-client user-prompt on-chunk %
                          monitor budget-usd max-turns)
                        systems)

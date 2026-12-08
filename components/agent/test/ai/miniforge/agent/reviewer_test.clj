@@ -25,6 +25,7 @@
    [ai.miniforge.agent.model :as model]
    [ai.miniforge.agent.reviewer :as reviewer]
    [ai.miniforge.agent.reviewer.artifact :as r-artifact]
+   [ai.miniforge.agent.reviewer.session :as r-session]
    [ai.miniforge.agent.core :as core]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.llm.interface :as llm]
@@ -260,12 +261,12 @@
 ;; blocked from all mutation (Fable #4 context side, reviewer rewire).
 (deftest ^{:stratum 0} reviewer-disallowed-tools-contents-test
   (testing "names the native read/search tools (forced onto context_*)"
-    (let [dt @#'reviewer/reviewer-disallowed-tools]
+    (let [dt @#'r-session/reviewer-disallowed-tools]
       (doseq [t ["Read" "Grep" "Glob" "LS" "Agent"]]
         (is (some #{t} dt) (str "expected " t " in disallowed-tools")))))
 
   (testing "blocks ALL mutation — the reviewer inspects, never writes"
-    (let [dt @#'reviewer/reviewer-disallowed-tools]
+    (let [dt @#'r-session/reviewer-disallowed-tools]
       (doseq [t ["Write" "Edit" "MultiEdit" "Bash"]]
         (is (some #{t} dt) (str t " must be disallowed for a read-only reviewer")))))
 
@@ -274,7 +275,7 @@
             are never in this native disallow-list, so reads route through the
             cache. Pinned so any change is deliberate."
     (is (= #{"Read" "Grep" "Glob" "LS" "Agent" "Bash" "Write" "Edit" "MultiEdit"}
-           (set @#'reviewer/reviewer-disallowed-tools)))))
+           (set @#'r-session/reviewer-disallowed-tools)))))
 
 ;------------------------------------------------------------------------------ Context-budget shedding (N12 §5)
 (def ^{:stratum 0} ^:private assemble-review-within-budget #'reviewer/assemble-review-within-budget)
