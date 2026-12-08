@@ -70,8 +70,9 @@ The follow-up removes `:lint` from implement's default gates, the
 canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
-clj-kondo. It is a separate PR so that this PR stays under the 600-line
-budget and covers one concern.
+clj-kondo. It is a separate PR so that this PR covers one concern. This PR
+is 625 reportable lines, over the 600-line budget; the override and its
+rationale are in the PR description.
 
 ## Changes in Detail
 
@@ -199,6 +200,7 @@ remove `:load` from the three gate lists.
 
 - [x] Failing-load test: a namespace that does not load fails `:load`
 - [x] `:load` on implement defaults, canonical-sdlc and comment-fix
-- [x] Each commit under 200 reportable lines; PR under 600
+- [x] Each commit under 200 reportable lines
+- [x] PR over 600 reportable lines carries `MINIFORGE_PR_BUDGET_OVERRIDE`
 - [x] Decision on `:lint` recorded
 - [ ] `:lint` removal (follow-up PR)
