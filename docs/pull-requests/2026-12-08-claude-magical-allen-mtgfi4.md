@@ -83,13 +83,21 @@ budget and covers one concern.
   `:execution/worktree-path`, with the output cap of
   `subprocess/drain-stream`, and stops the process tree after the bound.
 - `gate/load/program.clj`: picks the kept `.clj`/`.cljc` files. It builds
-  the `sh` script: exit 78 without `deps.edn`, `clojure -Spath`, then
-  `java ... clojure.main -e`. The script removes the `.cpcache` that
-  `-Spath` writes unless the checkout already had one, so a later
-  `git add -A` cannot stage it. The JVM program requires the namespace in
-  the first form of each written file under a classpath directory. Before
-  it exits 0, it prints a report that lists the files that are not on the
-  classpath. The module also maps each outcome to a gate result.
+  the `sh` script: without `deps.edn`, print `{:gate.load/no-deps true}`
+  and exit 78; otherwise `clojure -Spath`, then
+  `java ... clojure.main -e`. A skip needs both the marker and the exit
+  status, because a loaded namespace can exit 78 too. The script removes
+  the `.cpcache` that `-Spath` writes unless the checkout already had one,
+  so a later `git add -A` cannot stage it.
+- The JVM program requires the namespace in the first form of each written
+  file under a classpath directory. It runs the requires in a future
+  bounded by the gate's time bound. Before it exits, it prints its report
+  on a line of its own, so a namespace that prints without a newline does
+  not hide the report. The report lists the files that are not on the
+  classpath, or says the load timed out. The JVM stops itself because, in
+  a capsule, the executor's bound stops only the runtime CLI, not the
+  command inside the container. The module also maps each outcome to a
+  gate result.
 - `gate/load/execution.clj` and `config/gate/load.edn`: `check-load`. Its
   settings live in EDN with a Malli schema: a 10-minute bound and the
   aliases `[:dev :test]`.
@@ -124,13 +132,17 @@ budget and covers one concern.
 - A worktree without `deps.edn` is not checked. The gate passes with a
   `:load-skipped` warning.
 - A run stopped at its bound while `-Spath` is running can leave
-  `.cpcache` behind.
+  `.cpcache` behind. In a capsule, a `clojure -Spath` that is still
+  resolving dependencies when the executor's bound passes runs until it
+  finishes. Only the load JVM stops itself.
 
 ## Testing Plan
 
 - `gate/load/program_test.clj` (unit): picks targets and maps each outcome:
-  timed out, no `deps.edn`, a report with files off the classpath, exit 0
-  without a report, and a failure through stderr or stdout.
+  timed out (the run's bound or the JVM's own report), no `deps.edn`,
+  exit 78 without the no-deps marker, a report with files off the
+  classpath, exit 0 without a report, and a failure through stderr or
+  stdout.
 - `gate/load_test.clj` (unit): no Clojure file → no run. A governed run
   hands the executor one command that names the file and fails with the
   JVM's "No such var" error.
@@ -140,8 +152,15 @@ budget and covers one concern.
   reproduction. A written namespace that calls a var its dependency lacks
   fails `:load` with `No such var: dep/absent` from a real `clojure` run.
   Mutation check: with `load-target` returning nil, this test fails. Also
-  tested: a loadable namespace passes with an off-classpath warning, no
-  `.cpcache` is left, and a checkout without `deps.edn` is skipped.
+  tested:
+  - a loadable namespace that prints without a newline passes, with an
+    off-classpath warning;
+  - a namespace whose load outlives the JVM's bound stops its own JVM;
+  - no `.cpcache` is left;
+  - a checkout without `deps.edn` is skipped.
+
+  Reverting the newline, the JVM bound or the no-deps marker fails its
+  test.
 - `projects/miniforge` `run_integration_test.clj`: both streams and the
   exit status are kept, and `sleep 60` is stopped at a 300 ms bound.
 - Ran the test namespaces of workflow, phase, phase-software-factory,

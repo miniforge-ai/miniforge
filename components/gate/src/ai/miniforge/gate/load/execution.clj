@@ -63,7 +63,7 @@
         run-fn  (if (get ctx :execution/execute-fn) run/run-in-capsule run/run-on-host)]
     (if (empty? targets)
       {:passed? true}
-      (-> (run-fn ctx (program/load-command aliases targets) timeout-ms)
+      (-> (run-fn ctx (program/load-command aliases targets timeout-ms) timeout-ms)
           (program/outcome->result aliases timeout-ms)))))
 
 ;------------------------------------------------------------------------------ Rich Comment

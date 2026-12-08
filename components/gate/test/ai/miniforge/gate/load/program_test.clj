@@ -40,9 +40,9 @@
   {:path path :content "(ns demo.caller)\n" :action action})
 
 (defn- ^{:stratum 0} report-line
-  "The stdout of a completed load whose report lists OFF-CLASSPATH."
-  [off-classpath]
-  (str "loading...\n" (pr-str {:gate.load/not-on-classpath off-classpath}) "\n"))
+  "Stdout ending in REPORT on a line of its own, after a namespace's output."
+  [report]
+  (str "loading...\n" (pr-str report) "\n"))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,11 +59,22 @@
   (testing "given a run past its bound → fails as timed out"
     (is (= (messages/t :load/timed-out {:timeout-ms any-bound-ms})
            (-> (sut/outcome->result {:timed-out? true} aliases any-bound-ms) :errors first :message))))
-  (testing "given the no-deps.edn exit → passes, warning that nothing loaded"
+  (testing "given the JVM's own timed-out report → fails as timed out"
+    (is (= (messages/t :load/timed-out {:timeout-ms any-bound-ms})
+           (-> (sut/outcome->result {:exit sut/self-stop-exit-code :out (report-line {:gate.load/timed-out true})
+                                     :err ""}
+                                    aliases any-bound-ms)
+               :errors first :message))))
+  (testing "given the no-deps.edn exit and report → passes, warning that nothing loaded"
     (is (= sut/skipped-result
-           (sut/outcome->result {:exit sut/no-deps-exit-code :out "" :err ""} aliases any-bound-ms))))
+           (sut/outcome->result {:exit sut/no-deps-exit-code :out (report-line sut/no-deps-report) :err ""}
+                                aliases any-bound-ms))))
+  (testing "given exit 78 without the no-deps.edn report → a loaded namespace exited 78, so it fails"
+    (is (false? (:passed? (sut/outcome->result {:exit sut/no-deps-exit-code :out "" :err ""}
+                                               aliases any-bound-ms)))))
   (testing "given exit 0 and a report → passes, warning of each path off the classpath"
-    (let [result (sut/outcome->result {:exit 0 :out (report-line [off-classpath-path]) :err ""}
+    (let [result (sut/outcome->result {:exit 0 :err ""
+                                       :out  (report-line {:gate.load/not-on-classpath [off-classpath-path]})}
                                       aliases any-bound-ms)]
       (is (true? (:passed? result)))
       (is (= [off-classpath-path] (mapv :path (:warnings result))))))
@@ -79,5 +90,6 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (sut/outcome->result {:exit 0 :out (report-line []) :err ""} aliases any-bound-ms)
+  (sut/outcome->result {:exit 0 :out (report-line {:gate.load/not-on-classpath []}) :err ""}
+                       aliases any-bound-ms)
   :leave-this-here)

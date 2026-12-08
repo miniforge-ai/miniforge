@@ -21,6 +21,7 @@
    classpath, and the gate result for that command's outcome."
   (:require
    [ai.miniforge.gate.messages :as messages]
+   [ai.miniforge.gate.shell :as gate-shell]
    [clojure.edn :as edn]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -32,13 +33,26 @@
    neither sh nor clojure.main exits with."
   78)
 
+(def ^{:stratum 0} no-deps-report
+  "What the load script prints without deps.edn. A skip needs it and
+   `no-deps-exit-code` both: a loaded namespace can exit 78 too."
+  {:gate.load/no-deps true})
+
+(def ^{:stratum 0} self-stop-exit-code
+  "The load JVM's status when it stops itself at its bound, as timeout(1)'s."
+  124)
+
 (def ^{:stratum 0} load-program
-  "Evaluated with `targets` bound to written file paths: requires the
-   namespace each one under a classpath directory declares in its first
-   form, then prints the report the gate reads, :gate.load/not-on-classpath
-   listing the paths off it, and exits 0 even when a loaded namespace left
-   a thread running. A file that does not read or require exits 1 through
-   clojure.main, which prints the error to stderr."
+  "Evaluated with `targets` bound to written file paths, `bound-ms` to the
+   gate's time bound and `self-stop-exit` to `self-stop-exit-code`:
+   requires the namespace each one under a classpath directory declares in
+   its first form, then prints the report the gate reads on a line of its
+   own. :gate.load/not-on-classpath lists the paths off it, and the JVM
+   exits 0 even when a loaded namespace left a thread running. Past
+   `bound-ms` it reports :gate.load/timed-out and exits instead: in a
+   capsule the executor's bound stops only the runtime CLI, not this JVM.
+   A file that does not read or require exits 1 through clojure.main,
+   which prints the error to stderr."
   '(let [roots  (map (fn [entry]
                        (str (.getCanonicalPath (java.io.File. entry)) java.io.File/separator))
                      (.split (System/getProperty "java.class.path") java.io.File/pathSeparator))
@@ -50,11 +64,18 @@
                     (let [form (read {:eof nil :read-cond :allow} r)]
                       (when (and (seq? form) (= 'ns (first form)))
                         (second form)))))]
-     (doseq [ns-sym (keep ns-of (filter on-cp? targets))]
-       (require ns-sym))
-     (prn {:gate.load/not-on-classpath (vec (remove on-cp? targets))})
-     (flush)
-     (System/exit 0)))
+     (let [loading (future (doseq [ns-sym (keep ns-of (filter on-cp? targets))]
+                             (require ns-sym))
+                           true)
+           loaded? (try (deref loading bound-ms false)
+                        (catch java.util.concurrent.ExecutionException e
+                          (throw (.getCause e))))]
+       (newline)
+       (prn (if loaded?
+              {:gate.load/not-on-classpath (vec (remove on-cp? targets))}
+              {:gate.load/timed-out true}))
+       (flush)
+       (System/exit (if loaded? 0 self-stop-exit)))))
 
 (defn ^{:stratum 0} clojure-source?
   "True for a path a JVM can require."
@@ -62,12 +83,13 @@
   (boolean (re-find #"\.cljc?$" (str path))))
 
 (defn ^{:stratum 0} report-of
-  "The report `load-program` printed as STDOUT's last line, or nil when that
-   line is not one: a loaded namespace ended the JVM before it."
+  "The map the load script or `load-program` printed as STDOUT's last line,
+   or nil when that line is not one: a loaded namespace ended the JVM
+   before the report."
   [stdout]
   (let [line   (last (remove str/blank? (str/split-lines (str stdout))))
         report (try+ (edn/read-string line) (catch Exception _ nil))]
-    (when (and (map? report) (contains? report :gate.load/not-on-classpath))
+    (when (map? report)
       report)))
 
 (defn ^{:stratum 0} failed
@@ -100,21 +122,26 @@
     path))
 
 (defn ^{:stratum 1} load-command
-  "argv for a POSIX sh script that exits `no-deps-exit-code` without
-   deps.edn, else evaluates `load-program` over TARGETS in java on the
+  "argv for a POSIX sh script that prints `no-deps-report` and exits
+   `no-deps-exit-code` without deps.edn, else evaluates `load-program`
+   over TARGETS, bounded by BOUND-MS, in java on the
    classpath `clojure -Spath` gives for ALIASES. -Spath reads only the
    aliases' paths and deps, so no alias's :main-opts runs. The .cpcache
    -Spath writes is removed unless the checkout already had one, so a
    release's `git add -A` cannot stage it."
-  [aliases targets]
+  [aliases targets bound-ms]
   (let [alias-flag (str "-A" (str/join (map str aliases)))
-        script     (str "[ -f deps.edn ] || exit " no-deps-exit-code "\n"
+        no-deps    (str "{ echo " (gate-shell/shell-quote (pr-str no-deps-report))
+                        "; exit " no-deps-exit-code "; }")
+        script     (str "[ -f deps.edn ] || " no-deps "\n"
                         "kept=; [ -e .cpcache ] && kept=1\n"
                         "cp=$(clojure -Spath " alias-flag "); status=$?\n"
                         "[ -n \"$kept\" ] || rm -rf .cpcache\n"
                         "[ \"$status\" -eq 0 ] || exit \"$status\"\n"
                         "exec java -cp \"$cp\" clojure.main -e \"$1\"")
-        program    (pr-str (list 'let ['targets (list 'quote targets)] load-program))]
+        bindings   ['targets (list 'quote targets) 'bound-ms bound-ms
+                    'self-stop-exit self-stop-exit-code]
+        program    (pr-str (list 'let bindings load-program))]
     ["sh" "-c" script "sh" program]))
 
 (defn ^{:stratum 1} loaded-result
@@ -133,13 +160,19 @@
   (let [report (report-of out)
         output (str/trim (if (str/blank? err) (str out) (str err)))]
     (cond
-      timed-out?                 (failed (messages/t :load/timed-out {:timeout-ms timeout-ms}))
-      (= no-deps-exit-code exit) skipped-result
-      (and (zero? exit) report)  (loaded-result report aliases)
-      (zero? exit)               (failed (messages/t :load/cut-short {:output output}))
-      :else                      (failed (messages/t :load/failed {:output output})))))
+      (or timed-out? (:gate.load/timed-out report))
+      (failed (messages/t :load/timed-out {:timeout-ms timeout-ms}))
+
+      (and (= no-deps-exit-code exit) (= no-deps-report report))
+      skipped-result
+
+      (and (zero? exit) (contains? report :gate.load/not-on-classpath))
+      (loaded-result report aliases)
+
+      (zero? exit) (failed (messages/t :load/cut-short {:output output}))
+      :else        (failed (messages/t :load/failed {:output output})))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (load-command [:dev :test] ["components/gate/src/ai/miniforge/gate/load.clj"])
+  (load-command [:dev :test] ["components/gate/src/ai/miniforge/gate/load.clj"] 60000)
   :leave-this-here)

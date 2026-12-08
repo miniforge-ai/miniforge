@@ -22,6 +22,8 @@
    written namespace called a var its required namespace does not define,
    which no static gate caught."
   (:require [ai.miniforge.gate.interface :as gate]
+            [ai.miniforge.gate.load.program :as program]
+            [ai.miniforge.gate.load.run :as run]
             [babashka.fs :as fs]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
@@ -43,8 +45,23 @@
   "(ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/absent))\n")
 
 (def ^{:stratum 0} ^:private loadable-caller
-  "The same namespace calling the var demo.dep defines."
-  "(ns demo.caller\n  (:require [demo.dep :as dep]))\n(defn call [] (dep/present))\n")
+  "The same namespace calling the var demo.dep defines. Loading it prints
+   with no trailing newline, so the gate's report must start a line."
+  "(ns demo.caller\n  (:require [demo.dep :as dep]))\n(print \"loading\")\n(defn call [] (dep/present))\n")
+
+(def ^{:stratum 0} ^:private slow-source
+  "A namespace whose load outlives `inner-bound-ms` by far."
+  "(ns demo.slow)\n(Thread/sleep 60000)\n")
+
+(def ^{:stratum 0} ^:private slow-path "src/demo/slow.clj")
+
+(def ^{:stratum 0} ^:private inner-bound-ms
+  "The load JVM's own bound: short, so the JVM stops itself."
+  2000)
+
+(def ^{:stratum 0} ^:private outer-bound-ms
+  "The run's bound: far past `inner-bound-ms`, so it does not end the run."
+  60000)
 
 (def ^{:stratum 0} ^:private caller-path "src/demo/caller.clj")
 
@@ -87,6 +104,19 @@
   {"deps.edn"         clojure-version-deps
    "src/demo/dep.clj" dep-source
    caller-path        caller-source})
+
+(deftest ^{:stratum 1} a-load-past-its-bound-stops-its-own-jvm-test
+  (testing "given a namespace whose load outlives the JVM's bound → the JVM stops itself and reports a timeout"
+    (let [dir (temp-project! {"deps.edn" clojure-version-deps slow-path slow-source})]
+      (try
+        (let [command (program/load-command [:dev :test] [slow-path] inner-bound-ms)
+              outcome (run/run-on-host {:execution/worktree-path dir} command outer-bound-ms)
+              result  (program/outcome->result outcome [:dev :test] inner-bound-ms)]
+          (is (false? (:timed-out? outcome)))
+          (is (= program/self-stop-exit-code (:exit outcome)))
+          (is (false? (:passed? result)))
+          (is (= :load-failed (-> result :errors first :type))))
+        (finally (fs/delete-tree dir))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
