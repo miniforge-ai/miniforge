@@ -156,6 +156,9 @@
                      "^{:skipped true} (defn f [r] (:skipped r))" "#?(:bb (:skipped r) :clj {:skipped 1})"
                      "(:skipped r) (hash-map #?@(:clj [:skipped 0]))" "(:skipped r) {#?@(:clj [:skipped 0])}"]]
       (is (not (contains? (stale/read-only-keywords content) ":skipped")) content)))
+  (testing "given a keyword auto-resolved through the ns form → one keyword with its explicit spelling"
+    (is (= #{":require" ":p/w"} (stale/read-only-keywords "(ns p (:require [a.s :as s]))\n[::s/t (:a.s/t o) ::u (:p/u o) (:p/w o)]")))
+    (is (= #{} (stale/read-only-keywords "(ns p)\n[::q/t (:data o)]")) "an alias the ns form does not bind"))
   (testing "given a call in a case expression, result or default → still only called"
     (is (= #{":a" ":b" ":c"} (stale/read-only-keywords "(case (:a r) 1 (:b r) (:c r))"))))
   (testing "given content that cannot be read → none"

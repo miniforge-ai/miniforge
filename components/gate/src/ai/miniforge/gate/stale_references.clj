@@ -407,13 +407,19 @@
 
 (defn ^{:stratum 1} read-only-keywords
   "The keywords `content` only calls, as in `(:data r)` -- every use
-   heads a list that is not quoted, so the file read them and never built
-   or named them. None when `content` cannot be read. Public for tests."
+   heads a list that is not quoted. `::s/k` resolves through the ns
+   form's name and aliases, so it and `:a.s/k` are one keyword. None when
+   `content` cannot be read or uses an alias the ns form does not bind.
+   Public for tests."
   [content]
-  (->> (mapcat keyword-uses (source-forms content every-branch))
-       (reduce (fn [acc [kw use]] (update acc (str kw) (fnil conj #{}) use)) {})
-       (keep (fn [[token uses]] (when (= #{:call} uses) token)))
-       set))
+  (let [ns-form (first (source-forms content clj-branch))
+        aliases (into {:current (when (and (seq? ns-form) (= 'ns (first ns-form))) (second ns-form))}
+                      (for [[lib {:keys [as as-alias]}] (ns-libspecs ns-form) :when (or as as-alias)]
+                        [(or as as-alias) (symbol lib)]))]
+    (->> (mapcat keyword-uses (source-forms content (assoc every-branch :auto-resolve aliases)))
+         (reduce (fn [acc [kw use]] (update acc (str kw) (fnil conj #{}) use)) {})
+         (keep (fn [[token uses]] (when (= #{:call} uses) token)))
+         set)))
 
 (defn- ^{:stratum 1} source-paths
   "Tracked paths and the change's own, new files included."

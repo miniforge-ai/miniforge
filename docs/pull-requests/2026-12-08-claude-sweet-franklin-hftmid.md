@@ -109,7 +109,10 @@ The card offered three options. This PR combines the mechanical parts of
      (`keyword-uses`). A keyword is read-only when every use heads a list
      that is evaluated, in every reader-conditional branch and in
      metadata. A quoted or syntax-quoted keyword and a `case` test
-     constant are data. Compared with the text match it replaces, across
+     constant are data. An auto-resolved keyword resolves through the ns
+     form's name and aliases, so `::s/timeout` and `:ai.m.schema/timeout`
+     are one keyword. None of the 744 files that use `::` keywords
+     changes its read-only set, and none becomes unreadable. Compared with the text match it replaces, across
      the repo's source files: 522 keywords become read-only because their
      other occurrences are in docstrings, comments or strings, and 175
      stop being read-only (mentioned only in a docstring, or used as
@@ -146,6 +149,11 @@ The card offered three options. This PR combines the mechanical parts of
   run-time require that writes `:refer` before `:as`.
 - A keyword inside a string is not a use: EDN text read at run time
   that builds a key does not stop that key being read-only.
+- `::alias/k` resolves through the aliases the ns form binds in its
+  `:clj` branch. A file that uses an alias bound only in another branch
+  or at run time cannot be read, so it has no read-only keywords. An
+  alias that names a different namespace in another branch resolves as
+  in `:clj`.
 - Prose in a carrier counts as carrying the keyword, the same way prose
   in an after-content already counts as keeping it.
 - Only the ns form's `:clj` requires route. A run-time `(require ...)`
@@ -165,7 +173,9 @@ The card offered three options. This PR combines the mechanical parts of
 
 1. **`stale_references_test.clj`**: one Layer 0 test for
    `read-only-keywords`, `required-names` and `import-needles`
-   (`read-only-keywords-and-required-names`), and nine end-to-end checks
+   (`read-only-keywords-and-required-names`, which includes an
+   auto-resolved keyword beside its explicit spelling), and nine
+   end-to-end checks
    on a temp git repo:
    - run 30: `check-passes-a-key-moved-into-a-required-constructor`
    - run 39: `check-passes-schema-keys-moved-to-a-newly-required-file`
@@ -198,7 +208,7 @@ The card offered three options. This PR combines the mechanical parts of
    - Dropping the prefix-list needle failed the prefix-list option-key
      case; dropping the metadata walk failed the metadata case;
      dropping the `case` rule failed both `case` checks.
-4. Both namespaces pass: 39 tests, 171 assertions. clj-kondo reports no
+4. Both namespaces pass: 39 tests, 173 assertions. clj-kondo reports no
    findings. stratum-lint reports only the pre-existing SL003.
 
 ## Deployment Plan
