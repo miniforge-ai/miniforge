@@ -51,7 +51,7 @@
   10000)
 
 (def ^{:stratum 0} ^:private small-limit-bytes
-  "A capture limit the flooding commands below pass at once."
+  "A capture limit each flooding command below passes with its first write."
   64)
 
 (def ^{:stratum 0} ^:private lingering-worker-cmd

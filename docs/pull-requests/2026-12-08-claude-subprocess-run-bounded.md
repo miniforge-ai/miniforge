@@ -51,11 +51,11 @@ PR.
      `:not-started`.
    - `ending` waits for the process and both drains against one deadline,
      then decides. A limit passed at any point reads as `:overflowed`, even
-     when it was passed after the exit by a worker the process left, or
      when the overflow stop outlived the deadline.
-   - `outcome` forces the call's one stop of the tree and cancels the
-     drains, for every ending but `:exited`. It sets the interrupt flag
-     again on `:interrupted`.
+   - `outcome` forces the call's one stop of the tree, gives the drains one
+     grace to read what the stopped tree left, and cancels them, for every
+     ending but `:exited`. It sets the interrupt flag again on
+     `:interrupted`.
    - `run-bounded` computes the deadline before starting anything, so a call
      without `:timeout-ms` throws before there is a process to leave
      running. It holds the stop as a `delay` that an overflowing drain and
@@ -64,7 +64,21 @@ PR.
      listed, so a second stop would signal nothing while the first is
      still waiting on a descendant that ignores SIGTERM. The call returns
      only once the stop has ended.
-2. `subprocess/interface.clj`: `run-bounded` pass-through and docstring.
+2. `subprocess/capture.clj`: `drain-until-exit`, a drain that never waits
+   inside a read. It reads what `available()` reports, else pauses 10 ms,
+   and ends once the process has exited with nothing left. A drain blocked
+   in a pipe read cannot be ended: closing the stream and cancelling the
+   future leave it waiting. It also holds the stream's lock, so the JDK's
+   process reaper, which closes the pipe at the exit, blocks behind it. A
+   worker the process left therefore kept two drain threads, the reaper and
+   the capture buffers alive until it exited. With no read waiting, the
+   reaper closes the pipe at the exit: the worker's later output is not
+   read, and the call ends with the process. `await-drains!` waits for
+   drains under one deadline; `outcome` uses it so an interrupted or
+   timed-out call keeps what the stopped tree left in the pipes.
+   `drain-stream` keeps its blocking reads for its other callers (the
+   dag-executor runtimes), which share the blocked-read limit.
+3. `subprocess/interface.clj`: `run-bounded` pass-through and docstring.
 
 ## Testing Plan
 
@@ -72,7 +86,8 @@ Both test files run real child processes. They are split by runtime, as
 `frameworks/polylith` (dewey 310) requires: under 100 ms in the component,
 100 ms or more in the `miniforge` project's integration suite.
 
-`components/subprocess/test/.../run_test.clj` (each case under 30 ms):
+`components/subprocess/test/.../run_test.clj` (each case under 70 ms over
+10 runs):
 
 - exit 3 with text on both streams reaches `:exited` with both texts.
 - `cat` ends on the closed stdin.
@@ -81,16 +96,20 @@ Both test files run real child processes. They are split by runtime, as
 - No `:dir` runs in the JVM's directory.
 - No `:timeout-ms` throws, and no `sleep 6011` is among the JVM's live
   children afterwards. Starting the process before the deadline fails it.
-- An interrupt during the process wait, and one during the stream wait,
-  each return `:interrupted`. Each keeps the interrupt flag set, and the
-  first stops the child. Both are synchronized on a pid file that the child
-  writes.
+- An interrupt while the child runs returns `:interrupted` with what the
+  child printed first, keeps the interrupt flag set, and leaves the child
+  dead. It is synchronized on a pid file the child writes, with a spin
+  wait rather than a sleep (`testing/standards`, dewey 400).
+- A process that exits while a worker it left holds stdout is `:exited`
+  with what the process printed.
 
 `projects/miniforge/test/.../run_bounded_integration_test.clj` (`bb
 test:integration`):
 
 - `sleep 600` with a 300 ms deadline is `:timed-out` well within 10 s.
-- A worker that floods stdout after its parent exited is `:overflowed`.
+- A worker left holding both streams, which writes past the limit 1 s
+  later, gives `:exited` with the process's own output. No drain thread is
+  left waiting in a read after the call.
 - A worker that passes the limit and ignores SIGTERM, under a 1 s deadline
   and a 2 s grace, is `:overflowed` and dead when the call returns.
 
@@ -99,10 +118,12 @@ Several cases failed before their fixes:
 - No `:dir` returned `:not-started`.
 - No `:timeout-ms` started the process before throwing, which left an
   orphaned `sleep 30` during the probe.
-- The late flood returned `:exited` under the first version of `ending`.
 - The SIGTERM-ignoring worker was still alive when the call returned, while
   `outcome` ran a second stop of its own instead of waiting out the
   overflow's.
+- The lingering worker failed all three of its checks on the blocking
+  drain: `:overflowed` at the deadline, the worker's bytes in `:out`, and
+  one more thread waiting in a read after the call.
 
 `clj-kondo` and stratum-lint are clean on the changed files.
 
@@ -110,9 +131,10 @@ Several cases failed before their fixes:
 
 The stopped tree is the process plus the processes `stop-tree!` can list as
 its descendants. A worker that the process leaves running after it exits is
-re-parented, so `stop-tree!` cannot reach it. Closing the pipes sends
-SIGPIPE to such a worker when it writes. A worker that never writes
-outlives the call. Owning the whole group would need a process group or
+re-parented, so `stop-tree!` cannot reach it. The JDK closes the pipes at
+the exit, which sends SIGPIPE to such a worker when it writes. A worker
+that never writes outlives the call, but nothing of the call waits on it. Owning the whole group would need a process
+group or
 session per call. The JVM has no portable API for that, and `stop-tree!`
 already has the same limit for its other callers.
 
