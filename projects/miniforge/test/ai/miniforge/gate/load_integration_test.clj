@@ -77,6 +77,10 @@
 
 (def ^{:stratum 0} ^:private client-path "src/demo/client.clj")
 
+(def ^{:stratum 0} ^:private prefix-client-source
+  "demo.client requiring demo.once through a prefix list."
+  "(ns demo.client\n  (:require (demo once)))\n")
+
 (def ^{:stratum 0} ^:private inner-bound-ms
   "The load JVM's own bound: short, so the JVM stops itself."
   2000)
@@ -248,6 +252,11 @@
   (testing "given a written namespace that another written one requires → it loads once, and the gate passes"
     (let [result (check-in! {"deps.edn" clojure-version-deps once-path once-source client-path client-source}
                             [(written-file client-path client-source :create)
+                             (written-file once-path once-source :create)])]
+      (is (true? (:passed? result)))))
+  (testing "given the same namespaces with the require in a prefix list → it loads once, and the gate passes"
+    (let [result (check-in! {"deps.edn" clojure-version-deps once-path once-source client-path prefix-client-source}
+                            [(written-file client-path prefix-client-source :create)
                              (written-file once-path once-source :create)])]
       (is (true? (:passed? result))))))
 

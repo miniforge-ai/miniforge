@@ -183,8 +183,10 @@ rationale are in the PR description.
     error. Mutation check: when an `ns` form without a name is skipped,
     this test fails;
   - a written namespace that another written one requires loads once, and
-    the gate passes. Mutation checks: without the dependency order, it
-    loads twice and fails; with `require` for every named file, the test
+    the gate passes, also when the require is in a prefix list such as
+    `(:require (demo once))`. Mutation checks: without the dependency
+    order, it loads twice and fails; without joining the prefix to the
+    name, the prefix case loads twice and fails; with `require` for every named file, the test
     of a written file that declares a held namespace fails;
   - a file that declares `demo.caller` does not hide the broken
     `demo.caller` file, whether it is written and listed first or required

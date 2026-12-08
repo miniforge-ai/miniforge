@@ -135,10 +135,17 @@
                         (when (and (symbol? ns-sym) (resolves-to? ns-sym path))
                           ns-sym)))
          lib-names (fn [form]
-                     (set (mapcat (fn [clause]
-                                    (when (and (seq? clause) (#{:require :use} (first clause)))
-                                      (filter symbol? (tree-seq coll? seq clause))))
-                                  form)))
+                     (let [libspec? (fn [x] (or (symbol? x)
+                                                (and (vector? x) (or (nil? (second x)) (keyword? (second x))))))
+                           lib-of   (fn [spec] (if (symbol? spec) spec (first spec)))
+                           names    (fn [arg]
+                                      (if (libspec? arg)
+                                        [(lib-of arg)]
+                                        (map (fn [spec] (symbol (str (first arg) "." (lib-of spec)))) (rest arg))))]
+                       (set (mapcat (fn [clause]
+                                      (when (and (seq? clause) (#{:require :use} (first clause)))
+                                        (mapcat names (filter (some-fn symbol? sequential?) (rest clause)))))
+                                    form))))
          dependency-order (fn [paths]
                             (let [path-of (zipmap (map named-here paths) paths)
                                   visit (fn visit [[done seen] path]
