@@ -198,20 +198,6 @@ body {
   padding-left: var(--space-xs);
 }
 
-.banner-center {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.event-scroll {
-  display: flex;
-  gap: var(--space-lg);
-  overflow-x: auto;
-  padding: var(--space-sm);
-}
-
 .event-item {
   display: flex;
   align-items: center;
@@ -222,10 +208,6 @@ body {
   font-size: 0.85rem;
   white-space: nowrap;
   color: var(--text-secondary);
-}
-
-.event-icon {
-  color: var(--color-status-success);
 }
 
 .banner-right {
@@ -1953,12 +1935,6 @@ tbody td {
 }
 
 /* Responsive */
-@media (max-width: 1400px) {
-  .banner-center {
-    display: none;
-  }
-}
-
 @media (max-width: 1200px) {
   .dashboard-grid {
     grid-template-columns: 1fr;

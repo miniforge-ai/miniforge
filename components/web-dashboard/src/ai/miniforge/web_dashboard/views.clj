@@ -88,12 +88,6 @@
     "Dashboard" :dashboard
     :task-status))
 
-(defn- ^{:stratum 0} event-item
-  [{:keys [icon text]}]
-  [:div.event-item
-   [:span.event-icon icon]
-   [:span.event-text text]])
-
 (defn- ^{:stratum 0} banner-left
   []
   [:div.banner-left
@@ -214,13 +208,6 @@
    [:script {:src htmx-script-path}]
    [:script {:src htmx-ws-script-path}]])
 
-(defn- ^{:stratum 1} event-banner
-  []
-  (let [event-items [{:icon "⚡" :text (messages/t :layout/event-build-passing)}
-                     {:icon "✓" :text (messages/t :layout/event-prs-merged)}]]
-    (into [:div.event-scroll {:id "event-banner"}]
-          (mapv event-item event-items))))
-
 (defn- ^{:stratum 1} theme-picker
   []
   [:div.theme-picker
@@ -279,7 +266,6 @@
   [:header.top-banner
    [:div.banner-content
     (banner-left)
-    [:div.banner-center (event-banner)]
     (banner-right)]])
 
 ;------------------------------------------------------------------------------ Layer 4

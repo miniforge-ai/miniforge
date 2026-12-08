@@ -47,7 +47,10 @@
       (is (str/includes? result "data-current-pane=\"dashboard\"")))
     (testing "layout renders the shared shell"
       (is (str/includes? result "Global Filters:"))
-      (is (str/includes? result "event-banner"))
+      ;; The shell shows no sample activity: the ticker of hardcoded
+      ;; events is gone, and live events arrive as toasts and panels.
+      (is (not (str/includes? result "event-banner")))
+      (is (not (str/includes? result "PRs merged")))
       (is (str/includes? result "window.miniforge.filters.shareCurrentView()"))
       ;; Theme picker is now a `<select>` driving `switchTheme(value)`,
       ;; replacing the prior single-button cycleTheme() control.

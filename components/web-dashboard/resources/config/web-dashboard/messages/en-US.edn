@@ -119,8 +119,6 @@
   ;; shared layout
   :layout/page-title           "Miniforge | {title}"
   :layout/logo-tagline         "an industrial software factory that fits on your desk"
-  :layout/event-build-passing  "Build passing"
-  :layout/event-prs-merged     "3 PRs merged"
   :layout/share-title          "Share or bookmark current view"
   :layout/share-label          "🔗 Share"
   :layout/theme-title          "Cycle theme (Ctrl+Shift+T)"
