@@ -695,7 +695,7 @@
    {:cmds ["artifact" "provenance"] :fn artifact-provenance-cmd :args->opts [:id]}
 
    {:cmds ["catalog" "turn"] :fn catalog/turn! :restrict true
-    :spec {:state {:require true} :source {:require true} :request {:require true}}}
+    :spec {:state {:require true} :source {:require true} :request {:require true} :retry-id {}}}
 
    {:cmds ["catalog" "execute"] :fn catalog-worker/execute! :restrict true
     :spec {:source {:require true} :request {:require true} :output {:require true}}}

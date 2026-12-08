@@ -98,3 +98,16 @@
       (is (not (sut/same-request? record (assoc-in request path "changed")))))
     (is (= "1" (sut/request-run-id (state/configuration) record)))
     (is (thrown? Exception (sut/request-run-id (state/configuration) (assoc record :run_url "https://github.com/other/repo/actions/runs/1"))))))
+
+(deftest ^{:stratum 2} test-incomplete-run-existing-pr-and-changed-artifact-cannot-claim-recovery
+  (let [record (failed-record)
+        request {:schema_version 1 :record record :candidate (candidate)}
+        opts {:retry-id (:id record) :source "/tmp/source" :run-url retry-run}]
+    (doseq [[complete? pr artifact] [[false nil request] [true (f/pull-request) request]
+                                    [true nil (assoc-in request [:record :baseline_commit] f/source-sha)]]]
+      (let [seen (atom [])
+            effects (assoc (operations seen) :find-pr (constantly pr))]
+        (with-redefs [runtime/previous-run-completed? (constantly complete?)
+                      sut/original-request! (constantly artifact)]
+          (is (thrown? Exception (sut/retry! effects (state/configuration) {:ledger {:attempts [record]}} opts)))
+          (is (empty? @seen)))))))

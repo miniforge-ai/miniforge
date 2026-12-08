@@ -18,6 +18,7 @@
 (ns ai.miniforge.cli.catalog.command
   "Command boundary for the catalog implementation loop."
   (:require [cheshire.core :as json]
+            [clojure.string :as str]
             [ai.miniforge.cli.catalog.cycle :as cycle]
             [ai.miniforge.cli.catalog.attempt :as attempt]
             [ai.miniforge.cli.catalog.evidence :as evidence]
@@ -25,6 +26,7 @@
             [ai.miniforge.cli.catalog.github :as github]
             [ai.miniforge.cli.catalog.publisher :as publisher]
             [ai.miniforge.cli.catalog.runtime :as runtime]
+            [ai.miniforge.cli.catalog.retry :as retry]
             [ai.miniforge.cli.catalog.state :as state]
             [ai.miniforge.cli.catalog.worker :as worker]))
 
@@ -108,6 +110,10 @@
         source (:source opts)
         _ (state/verify-source! root config)
         snapshot (state/snapshot root config)
-        record (cycle/turn! (effects root source config (:request opts)) config snapshot)]
+        operations (effects root source config (:request opts))
+        replay-opts (assoc opts :run-url (get (System/getenv) "OSS_RUN_URL" ""))
+        record (if (str/blank? (:retry-id opts))
+                 (cycle/turn! operations config snapshot)
+                 (retry/retry! operations config snapshot replay-opts))]
     (write-outputs! record)
     (println (json/generate-string record))))

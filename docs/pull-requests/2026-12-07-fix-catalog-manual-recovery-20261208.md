@@ -47,4 +47,4 @@ The scope and worktree fixes are operational prerequisites for the first retry.
 ## Checklist
 
 - [x] Preserve identity, provenance, failure history, and publication gates.
-- [ ] Verify recovery and workflow tests.
+- [x] Verify recovery and workflow tests.

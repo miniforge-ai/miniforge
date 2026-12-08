@@ -2,6 +2,11 @@ name: OSS improvement
 
 on:
   workflow_dispatch:
+    inputs:
+      retry_id:
+        description: Replay an unpublished failed attempt after a runtime repair
+        required: false
+        type: string
   schedule:
     - cron: '43 * * * *'
 
@@ -63,9 +68,10 @@ jobs:
         working-directory: source
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          OSS_RETRY_ID: ${{ inputs.retry_id }}
         run: >-
           bb miniforge catalog turn --state "$GITHUB_WORKSPACE/state" --source "$GITHUB_WORKSPACE/source"
-          --request "$GITHUB_WORKSPACE/request.json"
+          --request "$GITHUB_WORKSPACE/request.json" --retry-id "$OSS_RETRY_ID"
       - uses: actions/upload-artifact@v4
         if: steps.turn.outputs.worker_required == 'true'
         with:
