@@ -147,7 +147,8 @@
 (deftest ^{:stratum 2} test-a-binary-that-cannot-start-is-unavailable
   (let [result (kubectl/run (settings "/nonexistent/kubectl" generous-deadline-ms) ["get" "namespace"] nil)]
     (is (anomaly/anomaly? result))
-    (is (= :unavailable (:anomaly/type result)))))
+    (is (= :unavailable (:anomaly/type result)))
+    (is (= :anomalies.agent-environment-kubernetes/kubectl-unavailable (anomaly/subtype result)))))
 
 (deftest ^{:stratum 2} test-a-call-past-its-deadline-times-out-and-is-stopped
   (let [pids (pid-file)

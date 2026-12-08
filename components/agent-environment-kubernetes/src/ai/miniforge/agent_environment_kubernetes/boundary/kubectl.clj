@@ -76,8 +76,9 @@
   (try+
     (.start (ProcessBuilder. ^java.util.List command))
     (catch IOException e
-      (anomaly/exception-anomaly :unavailable (msg/t :anomalies.agent-environment-kubernetes/kubectl-unavailable)
-                                 {:kubectl/args args} e))))
+      (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-unavailable
+                           (msg/t :anomalies.agent-environment-kubernetes/kubectl-unavailable)
+                           {:kubectl/args args :exception/message (ex-message e)}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

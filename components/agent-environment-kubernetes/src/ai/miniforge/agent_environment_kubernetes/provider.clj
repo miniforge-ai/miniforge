@@ -100,14 +100,15 @@
   (+ (* 1000 seconds) (:kubernetes/command-timeout-ms settings)))
 
 (defn- ^{:stratum 0} namespace-outcome
-  "Applied with the created UID, failed when none was sent or it was refused.
+  "Applied with the created UID, failed when none was sent, it never
+   started, or it was refused.
    A create whose answer was lost is uncertain even when the name then
    reads absent, since the request may still commit; the lifecycle
    recovers it by generation and cleans it up."
   [created uid]
   (cond
     uid :outcome/applied
-    (or (nil? created) (cluster/refused? created)) :outcome/failed
+    (or (nil? created) (cluster/refused? created) (cluster/unsent? created)) :outcome/failed
     :else :outcome/uncertain))
 
 (defn- ^{:stratum 0} pod-steps
@@ -183,11 +184,11 @@
    something still runs after the signal, or when the call was sent but its
    answer lost (a timeout or interrupt) or its exit unreported, since the
    signal may have gone out. Failed when the call was refused before
-   dispatch or the script itself exited with another status."
+   dispatch or never started, or the script itself exited with another status."
   [stopped]
   (let [result (:dispatched stopped)]
     (cond
-      (nil? result) :outcome/failed
+      (or (nil? result) (cluster/unsent? result)) :outcome/failed
       (anomaly/anomaly? result) :outcome/uncertain
       (cluster/ok? result) :outcome/applied
       (= still-running-exit (:kubectl/exit result)) :outcome/uncertain

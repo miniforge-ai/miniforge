@@ -206,6 +206,8 @@
       (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with dropped-stream))))))
     (testing "given the call sent but its answer lost → uncertain, the signal may have gone out"
       (is (= [:outcome/uncertain] (outcomes (:cancel/steps (cancel-with lost))))))
+    (testing "given the call never started → failed, nothing was sent"
+      (is (= [:outcome/failed] (outcomes (:cancel/steps (cancel-with fx/unsent))))))
     (testing "given a refusal before dispatch → failed, nothing was sent"
       (is (= [:outcome/failed]
              (outcomes (:cancel/steps (protocol/cancel! (provider (atom []) (into [[["get" "namespace"] (fx/namespace-read fx/other-uid)]] healthy))
@@ -337,8 +339,9 @@
     (testing "given the pod refused, as admission would → a partial provision"
       (is (= [:outcome/applied :outcome/failed]
              (outcomes (:provision/steps (protocol/provision! (pod-create-answered healthy (fx/refusal "Forbidden")) fx/target fx/request))))))
-    (testing "given a refused namespace create → failed"
-      (is (= [:outcome/failed] (steps [[["create"] (fx/refusal "AlreadyExists")]]))))
+    (testing "given a refused namespace create, or one that never started → failed"
+      (is (= [:outcome/failed] (steps [[["create"] (fx/refusal "AlreadyExists")]])))
+      (is (= [:outcome/failed] (steps [[["create"] fx/unsent]]))))
     (testing "given a lost answer → uncertain, even with the name then absent, since the request may still commit"
       (is (= [:outcome/uncertain] (steps [[["create"] lost] [["get" "namespace"] fx/absent-read]])))
       (is (= [:outcome/uncertain] (steps [[["create"] lost]]))))
