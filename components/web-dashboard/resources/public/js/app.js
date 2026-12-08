@@ -2,26 +2,36 @@
  * Theme switching, WebSocket management, and real-time updates
  */
 
-// Theme management
-const THEMES = [
-  'warm_light',
-  'cool_light',
-  'royal_light',
-  'aurora_light',
-  'warm_dark',
-  'cool_dark',
-  'royal_dark',
-  'aurora_dark',
-  'high-contrast'
-];
+// Theme management. 'auto' follows the OS (prefers-color-scheme) and is the
+// state when nothing is stored; any other stored value, such as a retired
+// palette id, falls back to it.
+const THEMES = ['auto', 'light', 'dark', 'high-contrast'];
+const DEFAULT_THEME = 'auto';
+const THEME_STORAGE_KEY = 'miniforge-theme';
 
 function normalizeTheme(theme) {
-  const legacyMap = {
-    dark: 'aurora_dark',
-    light: 'aurora_light'
-  };
-  const normalized = legacyMap[theme] || theme;
-  return THEMES.includes(normalized) ? normalized : 'aurora_dark';
+  return THEMES.includes(theme) ? theme : DEFAULT_THEME;
+}
+
+// localStorage can be unavailable (private windows, blocked site data).
+function readStoredTheme() {
+  try {
+    return localStorage.getItem(THEME_STORAGE_KEY);
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeStoredTheme(theme) {
+  try {
+    if (theme === DEFAULT_THEME) {
+      localStorage.removeItem(THEME_STORAGE_KEY);
+    } else {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    }
+  } catch (e) {
+    // The choice still applies to this page; it just is not remembered.
+  }
 }
 
 function syncThemeControls(theme) {
@@ -32,10 +42,10 @@ function syncThemeControls(theme) {
 }
 
 (function initTheme() {
-  // Load saved theme or default to Aurora Dark.
-  const savedTheme = normalizeTheme(localStorage.getItem('miniforge-theme') || 'aurora_dark');
+  const savedTheme = normalizeTheme(readStoredTheme());
   document.documentElement.setAttribute('data-theme', savedTheme);
-  localStorage.setItem('miniforge-theme', savedTheme);
+  // Rewrites a retired value as the default so it is not read again.
+  writeStoredTheme(savedTheme);
   syncThemeControls(savedTheme);
   document.addEventListener('DOMContentLoaded', () => syncThemeControls(savedTheme), { once: true });
 })();
@@ -48,7 +58,7 @@ function switchTheme(theme) {
   }
 
   document.documentElement.setAttribute('data-theme', normalized);
-  localStorage.setItem('miniforge-theme', normalized);
+  writeStoredTheme(normalized);
   syncThemeControls(normalized);
 
   // Emit custom event for other components to react
@@ -56,7 +66,7 @@ function switchTheme(theme) {
 }
 
 function cycleTheme() {
-  const currentTheme = normalizeTheme(document.documentElement.getAttribute('data-theme') || 'aurora_dark');
+  const currentTheme = normalizeTheme(document.documentElement.getAttribute('data-theme'));
   const currentIndex = THEMES.indexOf(currentTheme);
   const nextTheme = THEMES[(currentIndex + 1) % THEMES.length];
   switchTheme(nextTheme);
@@ -365,7 +375,7 @@ function fleetDiscoverAndSync() {
 window.miniforge = {
   switchTheme,
   cycleTheme,
-  getCurrentTheme: () => normalizeTheme(document.documentElement.getAttribute('data-theme') || 'aurora_dark'),
+  getCurrentTheme: () => normalizeTheme(document.documentElement.getAttribute('data-theme')),
   getAvailableThemes: () => [...THEMES],
   sendWorkflowCommand,
   postWorkflowCommand,

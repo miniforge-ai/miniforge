@@ -56,6 +56,15 @@
     (testing "layout renders supplied body content"
       (is (str/includes? result "Inner body")))))
 
+(deftest ^{:stratum 1} layout-offers-the-four-miniforge-themes
+  (let [result (render-str (sut/layout "Dashboard" [:div "Body"]))
+        values (map second (re-seq #"<option value=\"([^\"]+)\"" result))]
+    (testing "Auto first, then Light, Dark and High contrast, labelled from the catalog"
+      (is (= ["auto" "light" "dark" "high-contrast"] values))
+      (is (str/includes? result "<option value=\"high-contrast\">High contrast</option>")))
+    (testing "no Thesium palette id is offered"
+      (is (not (re-find #"aurora|warm_|cool_|royal_" result))))))
+
 (deftest ^{:stratum 1} layout-marks-active-nav-item
   (let [result (render-str (sut/layout "PR Fleet" [:div "Fleet body"]))]
     (is (str/includes? result "class=\"nav-item active\" href=\"/fleet\""))
