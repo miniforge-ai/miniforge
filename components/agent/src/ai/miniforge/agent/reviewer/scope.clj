@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.reviewer.scope
   "Scope resolution and per-file matching for the reviewer agent's
    scope-bound verdict (PR #1037 + #1039).
@@ -32,12 +31,13 @@
    reintroduce that pathology, so a missing scope is a programmer
    error — `effective-review-scope` raises rather than returning nil."
   (:require [ai.miniforge.agent.messages :as msg]
+            [ai.miniforge.agent.scope-paths :as paths]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Resolution
 
-(defn- clean-scope-paths
+;; Resolution
+(defn- ^{:stratum 0} clean-scope-paths
   "Drop blank and non-string entries, trim whitespace, dedupe."
   [paths]
   (->> paths
@@ -46,7 +46,39 @@
        vec
        not-empty))
 
-(defn effective-review-scope
+;; Per-file matching
+(defn ^{:stratum 0} in-scope-issue?
+  "True when a `ReviewIssue`'s `:file` falls inside `scope`.
+
+   - `:file` blank → true (file-level concern with no path attribution;
+     conservatively kept so the LLM can still surface a real concern
+     when it didn't name a file).
+   - Otherwise → at least one scope entry matches the file per
+     `entry-matches-file?`."
+  [scope issue]
+  (let [file (some-> (:file issue) str str/trim not-empty)]
+    (if (nil? file)
+      true
+      (paths/in-scope? scope file))))
+
+;; Telemetry
+(defn ^{:stratum 0} filter-applied-event
+  "Build the canonical `:reviewer.scope/filter-applied` log payload for a
+   single filter pass. Extracted so the initial-parse and enumeration-
+   retry sites in the reviewer share one shape (rule 006-style factory
+   for a repeated map)."
+  [{:keys [scope filtered-count kept-count retry-path]}]
+  {:data {:scope          scope
+          :filtered-count filtered-count
+          :kept-count     kept-count
+          :retry-path     retry-path
+          :message        (msg/t :reviewer.scope/filter-applied
+                                 {:filtered-count filtered-count
+                                  :kept-count     kept-count})}})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} effective-review-scope
   "Resolve the effective scope vector for a review task.
 
    Strict priority — uses the most specific signal available and ignores
@@ -75,62 +107,10 @@
     (or resolved
         (throw (IllegalArgumentException. (msg/t :reviewer.scope/missing))))))
 
-;------------------------------------------------------------------------------ Layer 1
-;; Per-file matching
-
-(defn- normalize-scope-entry
-  "Strip trailing slashes so a scope entry can be matched without producing
-   `dir//file` when we prepend the boundary `/` in `entry-matches-file?`.
-   The boundary check itself (and therefore the `dir-suffix/x.clj` false-
-   positive prevention) lives in `entry-matches-file?`."
-  [s]
-  (str/replace s #"/+$" ""))
-
-(defn- entry-matches-file?
-  "True when `file` equals `entry` (exact file match) or sits under it as
-   a child path (`entry + \"/\"` is a prefix of `file`). The trailing `/`
-   is the boundary check that prevents `\"components/foo\"` from matching
-   `\"components/foobar/x.clj\"`."
-  [entry file]
-  (let [trimmed (normalize-scope-entry entry)]
-    (or (= file trimmed)
-        (str/starts-with? file (str trimmed "/")))))
-
-(defn in-scope-issue?
-  "True when a `ReviewIssue`'s `:file` falls inside `scope`.
-
-   - `:file` blank → true (file-level concern with no path attribution;
-     conservatively kept so the LLM can still surface a real concern
-     when it didn't name a file).
-   - Otherwise → at least one scope entry matches the file per
-     `entry-matches-file?`."
-  [scope issue]
-  (let [file (some-> (:file issue) str str/trim not-empty)]
-    (if (nil? file)
-      true
-      (boolean (some #(entry-matches-file? % file) scope)))))
-
-(defn partition-issues-by-scope
+(defn ^{:stratum 1} partition-issues-by-scope
   "Split `issues` against `scope` and return
    `{:in-scope [...] :out-of-scope [...]}`."
   [scope issues]
   (let [{in true out false} (group-by #(in-scope-issue? scope %) issues)]
     {:in-scope     (vec in)
      :out-of-scope (vec out)}))
-
-;------------------------------------------------------------------------------ Layer 2
-;; Telemetry
-
-(defn filter-applied-event
-  "Build the canonical `:reviewer.scope/filter-applied` log payload for a
-   single filter pass. Extracted so the initial-parse and enumeration-
-   retry sites in the reviewer share one shape (rule 006-style factory
-   for a repeated map)."
-  [{:keys [scope filtered-count kept-count retry-path]}]
-  {:data {:scope          scope
-          :filtered-count filtered-count
-          :kept-count     kept-count
-          :retry-path     retry-path
-          :message        (msg/t :reviewer.scope/filter-applied
-                                 {:filtered-count filtered-count
-                                  :kept-count     kept-count})}})

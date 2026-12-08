@@ -20,13 +20,22 @@ The generated intent treated that anchor as the exclusive edit scope, preventing
 
 Derive intent scope from the configured publication roots and explain the role of assessment paths in the request constraints.
 The same nonempty scope supports the normal non-DAG review path.
+Curator and reviewer share directory containment semantics, including the boundary before a sibling directory name.
+Separate existing curator evidence helpers from pipeline dispatch to satisfy the enforced three-layer limit.
+Keep the original curator entry points, schemas, dispatch object, and file-collection fallback behavior.
 Keep the original assessment, citations, baseline, experiment, and publication restrictions.
-The CLI base owns this translation; no component interface or dependency changes.
+The CLI base owns translation; agent owns scope matching. No component interface or dependency changes.
 
 ## Testing Plan
 
 Run catalog plan tests and normal commit hooks.
 The regression asserts that publication roots, rather than assessment citations, define intent scope.
+Curator regression cases cover child files, trailing slashes, exact file scope, and unrelated sibling prefixes.
+All 44 moved definitions were compared structurally; only scope containment changes behavior.
+Focused curator, merge-resolution, reviewer-scope, and catalog-plan tests pass: 42 tests and 152 assertions.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: Mechanical curator extraction preserves its public surface while enforcing three-layer
+modules for the scope fix.
 
 ## Deployment Plan
 
