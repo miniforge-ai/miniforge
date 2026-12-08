@@ -76,12 +76,10 @@
   --text-secondary: #e0e0e0;
   --text-muted: #b0b0b0;
 
-  --color-brand-primary: #ff5e1a;
   --color-brand-secondary: #ff8a50;
 
   --color-risk-critical: #ff1744;
   --color-pr-ready: #00e676;
-  --color-pr-blocked: #ffd600;
   --color-train-active: #2979ff;
 
   --color-status-success: #00e676;
@@ -89,7 +87,6 @@
   --color-status-error: #ff1744;
   --color-status-info: #2979ff;
 
-  --color-kanban-blocked: #ffd600;
   --color-kanban-ready: #2979ff;
   --color-kanban-running: #00e5ff;
   --color-kanban-done: #00e676;
@@ -1276,9 +1273,9 @@ tbody td {
   color: var(--text-primary);
 }
 
+/* Inherits --text-primary: muted gray misses 4.5:1 on the status tint. */
 .column-count {
   font-size: 11px;
-  color: var(--text-muted);
 }
 
 .column-content {
@@ -2200,7 +2197,7 @@ tbody td {
 }
 
 .column-filter-label:hover {
-  color: var(--color-brand-secondary);
+  text-decoration: underline;
 }
 
 .card-meta-filter {

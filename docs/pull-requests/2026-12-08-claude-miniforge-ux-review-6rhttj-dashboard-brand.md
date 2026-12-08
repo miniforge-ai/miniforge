@@ -94,7 +94,10 @@ trend arrows, a connection label that never updates) is the follow-up PR,
    inset, because the collapsed card clips its overflow. The control-plane
    input no longer removes its outline. A filter chip's remove button uses
    the chip's own text color at full opacity, so it reaches 4.5:1 on the
-   tinted global chip too. Buttons use the UI font, and the primary button's hover color
+   tinted global chip too. Task Status column counts use primary text on
+   their status-tinted headers. A column heading, which adds a status
+   filter, shows an underline on hover; accent text was under 4.5:1 on
+   the tint. Buttons use the UI font, and the primary button's hover color
    is the `--color-brand-primary-hover` token. Toasts are a raised token
    surface with a status side mark instead of Material fills with white
    text.
