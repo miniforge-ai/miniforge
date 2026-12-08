@@ -18,14 +18,15 @@ The generated intent treated that anchor as the exclusive edit scope, preventing
 
 ## Changes in Detail
 
-Remove the inferred intent scope and explain the role of assessment paths in the request constraints.
+Derive intent scope from the configured publication roots and explain the role of assessment paths in the request constraints.
+The same nonempty scope supports the normal non-DAG review path.
 Keep the original assessment, citations, baseline, experiment, and publication restrictions.
 The CLI base owns this translation; no component interface or dependency changes.
 
 ## Testing Plan
 
 Run catalog plan tests and normal commit hooks.
-The regression asserts that an assessment citation does not become an exclusive intent scope.
+The regression asserts that publication roots, rather than assessment citations, define intent scope.
 
 ## Deployment Plan
 
