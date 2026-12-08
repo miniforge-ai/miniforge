@@ -40,7 +40,8 @@ never became healthy could not fail the acquire.
    its own emptyDir at `/tmp`, its limits, and its readiness probe.
 3. New namespace `readiness`, pure:
    1. `steps`: `:step/workload-ready` (the workload container ready, on the isolation level's
-      RuntimeClass with its label), then one `:service-ready/<name>` step per declared service.
+      RuntimeClass with its label), one `:service-ready/<name>` step per declared service, then
+      `:step/pod-ready` for the pod's Ready condition.
    2. `ready?`: the pod's Ready condition, its placement, and every declared service's container ready.
 4. `cluster`: `pod-state` also returns each container's readiness by name; `await-ready!` runs
    `kubectl wait --for=condition=Ready` with the timeout; `created-outcome` moves here from the
@@ -48,7 +49,8 @@ never became healthy could not fail the acquire.
 5. `provision!`: once the pod is created, waits up to the ready timeout, reads the pod, and appends
    the readiness steps. Every call of the acquire gets a deadline covering the wait. `observe`
    requires every declared service ready.
-6. `profile-hash` covers the declared services, in name order, when there are any.
+6. `profile-hash` covers the declared services, in name order, and the probe timing, when services
+   are declared.
 
 ## Design Notes
 
@@ -74,6 +76,11 @@ acquire gets that deadline, as every call of a release gets the delete timeout's
 timeout well under the controller's claim TTL (15 minutes by default), or the reservation can be
 reconciled while the acquire is still waiting.
 
+Copilot's first review found two gaps, both fixed. An admission-injected readiness gate can hold the
+pod's Ready condition false while every container is ready; the acquire then counted every step
+applied, so `:step/pod-ready` now checks the condition too. And the probe timing shapes the pod but
+was not in the hash; it is now, when services are declared.
+
 Limits of this change:
 
 1. A service whose container exits is found only at the bound: the pod's restart policy is `Never`,
@@ -89,7 +96,8 @@ Limits of this change:
    1. A step per declared service, all applied when every container is ready.
    2. Only the stuck service's step failed when it never passes its probe.
    3. The workload step failed off the mapped RuntimeClass.
-   4. Every readiness step failed for a Running pod with no container statuses or an unreadable pod.
+   4. Every readiness step failed for a Running pod with no container statuses or an unreadable pod;
+      only the pod step failed when a readiness gate holds the pod not Ready.
    5. The wait's arguments and deadline.
    6. `observe` not ready while a declared service's container is not ready or not listed, even with
       the pod Ready.
@@ -98,9 +106,10 @@ Limits of this change:
 3. `settings_test`: names (the workload's, duplicates, too long), an unpinned image, a missing probe,
    and a probe naming both a command and a port are invalid.
 4. `handle_test`: the hash is unchanged with no services or an empty list, ignores service order, and
-   changes with a service added or its image, probe or variable changed.
+   changes with a service added or its image, probe or variable changed, and with the probe timing
+   only when services are declared.
 5. `cluster_test`: container readiness by name, and none for an unread pod.
-6. Component suite: 54 tests, 272 assertions. Mutations, each caught by the tests named:
+6. Component suite: 54 tests, 277 assertions. Mutations, each caught by the tests named:
    1. `observe` ignoring services: `test-observe-requires-every-declared-service`;
    2. a service step always applied, or the workload step ignoring placement, or no readiness
       steps: `test-an-acquire-waits-for-every-declared-service`;
@@ -111,7 +120,9 @@ Limits of this change:
       `test-each-declared-service-is-a-probed-container-with-its-own-tmp`;
    6. container readiness ignoring `ready`: `test-a-pod-is-ready-only-on-its-ready-condition` and
       two provider tests;
-   7. duplicate names allowed: `test-declared-services-are-pinned-probed-and-distinct`.
+   7. duplicate names allowed: `test-declared-services-are-pinned-probed-and-distinct`;
+   8. no pod step: `test-an-acquire-waits-for-every-declared-service`; the hash ignoring probe timing:
+      `test-the-profile-hash-covers-what-shapes-the-pod`.
 7. `bb test:kind` on a local kind cluster (Kubernetes v1.37.0, kubectl v1.35.0, podman provider):
    9 tests, 71 assertions, no namespaces left. The new test acquires with a service whose probe
    passes once it starts, and sees every step applied, the environment ready, the service's `/tmp`
@@ -137,5 +148,6 @@ Issue #2507; parent tracker issue #2439; builds on #2631.
 - [x] Acquire waits up to a bound and fails with a step naming each service that was not ready
 - [x] Observe requires every declared service
 - [x] Unit tests, mutations and a kind test
+- [x] Copilot round 1: pod Ready condition at acquire; probe timing in the hash
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged

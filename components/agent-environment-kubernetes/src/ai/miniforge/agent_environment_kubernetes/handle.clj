@@ -48,6 +48,10 @@
   [cluster-uid namespace-uid]
   (str cluster-uid "/" namespace-uid))
 
+(def ^{:stratum 0} probe-timing
+  "The settings that time every service's readiness probe."
+  [:kubernetes/probe-period-seconds :kubernetes/probe-timeout-seconds])
+
 (defn- ^{:stratum 0} sorted-tree
   "`x` with every map sorted by key, so its JSON has one spelling."
   [x]
@@ -69,10 +73,11 @@
 
 (defn ^{:stratum 1} profile-hash
   "SHA-256 of what shapes a pod at `isolation` under `settings`: the image,
-   the keep-alive command, that level's RuntimeClass and node selector, and
-   the declared services in name order when there are any, as JSON with
-   sorted keys, so key order in the settings file and the caller's printer
-   settings cannot change it. Nil when the level is not mapped."
+   the keep-alive command, that level's RuntimeClass and node selector, and,
+   when services are declared, those services in name order and the probe
+   timing, as JSON with sorted keys, so key order in the settings file and
+   the caller's printer settings cannot change it. Nil when the level is
+   not mapped."
   [settings isolation]
   (when-let [runtime (get-in settings [:kubernetes/runtimes isolation])]
     (let [node-selector (into (sorted-map) (:runtime/node-selector runtime))
@@ -81,7 +86,8 @@
                                       "keep-alive" (:kubernetes/keep-alive settings)
                                       "runtime-class" (:runtime/class runtime)
                                       "node-selector" node-selector)
-                    (seq services) (assoc "services" (sorted-tree (vec services))))]
+                    (seq services) (assoc "services" (sorted-tree (vec services))
+                                          "probe-timing" (sorted-tree (select-keys settings probe-timing))))]
       (sha256-hex (json/generate-string profile)))))
 
 ;------------------------------------------------------------------------------ Layer 2

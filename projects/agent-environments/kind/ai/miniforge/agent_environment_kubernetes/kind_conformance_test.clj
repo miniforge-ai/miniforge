@@ -415,7 +415,8 @@
               provisioned (protocol/provision! serving target (shared-request))
               leased (assoc target :target/uid (:provision/uid provisioned))]
           (try
-            (is (= [:step/namespace :step/workload :step/workload-ready :service-ready/up] (mapv :step/name (:provision/steps provisioned))))
+            (is (= [:step/namespace :step/workload :step/workload-ready :service-ready/up :step/pod-ready]
+                   (mapv :step/name (:provision/steps provisioned))))
             (is (every? #{:outcome/applied} (map :step/outcome (:provision/steps provisioned))))
             (is (true? (:observed/ready? (protocol/observe serving leased))))
             (is (= 1 (:exec/exit (protocol/exec! serving leased {:exec/argv ["test" "-e" up-marker] :exec/timeout-ms probe-timeout-ms})))
@@ -430,7 +431,7 @@
               waited-seconds (/ (- (System/nanoTime) started) 1e9)
               leased (assoc target :target/uid (:provision/uid provisioned))]
           (try
-            (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/failed]
+            (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/failed :outcome/failed]
                    (mapv :step/outcome (:provision/steps provisioned))))
             (is (<= stuck-wait-seconds waited-seconds) "the acquire waited the whole bound")
             (is (container-running? stuck-settings leased (:service/name stuck-service)) "the stuck service is running")

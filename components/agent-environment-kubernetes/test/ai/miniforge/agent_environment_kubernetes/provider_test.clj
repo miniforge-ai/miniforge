@@ -324,8 +324,8 @@
 
 (deftest ^{:stratum 2} test-provision-step-outcomes
   (let [steps #(outcomes (:provision/steps (protocol/provision! (provider (atom []) (into % healthy)) fx/target fx/request)))]
-    (testing "given the namespace and pod created and the pod ready → all three applied"
-      (is (= [:outcome/applied :outcome/applied :outcome/applied] (steps []))))
+    (testing "given the namespace and pod created and the pod ready → every step applied"
+      (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied] (steps []))))
     (testing "given the pod refused, as admission would → a partial provision"
       (is (= [:outcome/applied :outcome/failed]
              (outcomes (:provision/steps (protocol/provision! (pod-create-answered healthy (fx/refusal "Forbidden")) fx/target fx/request))))))
@@ -394,17 +394,19 @@
         applied :outcome/applied
         failed :outcome/failed]
     (testing "given the workload and both services ready → a step per service, every step applied"
-      (is (= [:step/namespace :step/workload :step/workload-ready :service-ready/db :service-ready/cache]
+      (is (= [:step/namespace :step/workload :step/workload-ready :service-ready/db :service-ready/cache :step/pod-ready]
              (mapv :step/name (:provision/steps (provisioned (serviced-pod "True" {"workload" true "db" true "cache" true}))))))
-      (is (= [applied applied applied applied applied] (steps (serviced-pod "True" {"workload" true "db" true "cache" true})))))
-    (testing "given a service that never passes its probe → its step failed, the others applied"
-      (is (= [applied applied applied applied failed] (steps (serviced-pod "False" {"workload" true "db" true "cache" false})))))
+      (is (= [applied applied applied applied applied applied] (steps (serviced-pod "True" {"workload" true "db" true "cache" true})))))
+    (testing "given a service that never passes its probe → its step and the pod's failed, the others applied"
+      (is (= [applied applied applied applied failed failed] (steps (serviced-pod "False" {"workload" true "db" true "cache" false})))))
+    (testing "given every container ready but a readiness gate holding the pod not Ready → the pod step failed"
+      (is (= [applied applied applied applied applied failed] (steps (serviced-pod "False" {"workload" true "db" true "cache" true})))))
     (testing "given every container ready but the pod off the mapped RuntimeClass → the workload step failed"
-      (is (= [applied applied failed applied applied]
+      (is (= [applied applied failed applied applied applied]
              (steps (fx/result 0 (fx/pod-json "dedicated-kernel" nil "True" {"workload" true "db" true "cache" true}))))))
     (testing "given a Running pod whose containers report no status, or a pod that cannot be read → every readiness step failed"
-      (is (= [applied applied failed failed failed] (steps (serviced-pod "False" {}))))
-      (is (= [applied applied failed failed failed] (steps fx/unreachable))))))
+      (is (= [applied applied failed failed failed failed] (steps (serviced-pod "False" {}))))
+      (is (= [applied applied failed failed failed failed] (steps fx/unreachable))))))
 
 (deftest ^{:stratum 2} test-observe-requires-every-declared-service
   (let [read (fx/result 0 (fx/listing fx/cluster-uid (fx/namespace-metadata fx/uid "dedicated-kernel" (handle/profile-hash serviced-settings :isolation/dedicated-kernel))))

@@ -68,6 +68,11 @@
                          (assoc-in fx/services [1 :service/ready] {:probe/tcp-port 1})
                          (assoc-in fx/services [0 :service/env "A_USER"] "other")]]
           (is (not= with-services (hashed (assoc settings :kubernetes/services changed)))))))
+    (testing "given another probe period or timeout → another hash with services declared, the same without"
+      (let [serviced (assoc settings :kubernetes/services fx/services)]
+        (doseq [timing [:kubernetes/probe-period-seconds :kubernetes/probe-timeout-seconds]]
+          (is (not= (hashed serviced) (hashed (update serviced timing inc))) (str timing))
+          (is (= (hashed settings) (hashed (update settings timing inc))) (str timing)))))
     (testing "given an unmapped level → no hash"
       (is (nil? (handle/profile-hash (update settings :kubernetes/runtimes dissoc :isolation/dedicated-kernel) :isolation/dedicated-kernel))))))
 

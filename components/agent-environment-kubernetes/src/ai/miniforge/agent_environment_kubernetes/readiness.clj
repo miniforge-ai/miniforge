@@ -53,15 +53,17 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} steps
-  "What an acquire's wait found: `:step/workload-ready`, then a
-   `:service-ready/<name>` step for each declared service, each applied
-   only when seen ready, so the receipt names the service that was not.
-   A pod that could not be read fails them all."
+  "What an acquire's wait found: `:step/workload-ready`, a
+   `:service-ready/<name>` step for each declared service, then
+   `:step/pod-ready` for the pod's Ready condition, which a readiness gate
+   can hold false with every container ready. Each is applied only when
+   seen, so the receipt names what was not ready; a pod that could not be
+   read fails them all."
   [settings runtime label pod]
   (let [workload? (and (placed? runtime label pod) (container-ready? pod manifests/container-name))]
-    (into [(step/checked :step/workload-ready workload?)]
-          (map #(service-step pod %))
-          (:kubernetes/services settings))))
+    (-> [(step/checked :step/workload-ready workload?)]
+        (into (map #(service-step pod %)) (:kubernetes/services settings))
+        (conj (step/checked :step/pod-ready (:pod/ready? pod))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
