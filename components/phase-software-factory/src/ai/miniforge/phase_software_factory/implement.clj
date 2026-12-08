@@ -102,7 +102,8 @@
                      :task/existing-files existing-files
                      :task/behavior-addendum behavior-addendum}
                     pack-ctx formatted)
-        iteration (get-in ctx [:phase :iterations] 0)
+        ;; 1-based; above 1 only on a retry (see with-prior-retry-state).
+        iteration (get-in ctx [:phase :iterations] 1)
         last-error (get-in ctx [:phase :last-error])
         task (cond-> base-task
                verify-failure
@@ -115,9 +116,9 @@
                (assoc :task/review-feedback review-feedback)
                phase-handoff
                (assoc :task/phase-handoff phase-handoff)
-               (pos? iteration)
+               (> iteration 1)
                (assoc :task/prior-attempts
-                      {:attempt-number (inc iteration)
+                      {:attempt-number iteration
                        :prior-error    (or last-error (messages/t :implement/prior-error-default))
                        :instruction    (messages/t :implement/retry-instruction)}))]
     {:task task
@@ -360,6 +361,8 @@
         logger (or (get-in ctx [:execution/logger])
                    (log/create-logger {:min-level :info :output :human}))
         implementer-agent (agent/create-implementer {:logger logger})
+        ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
+        ctx (impl-context/with-prior-retry-state ctx)
         {:keys [task rules-manifest codex-outcome]} (build-implement-task ctx)
         ;; Cache loaded files and context pack for subsequent retries
         ctx (cond-> ctx
