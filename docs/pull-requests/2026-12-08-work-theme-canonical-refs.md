@@ -10,7 +10,7 @@
 
 `work/themes.edn` anchors each theme to its canonical specs through
 `:theme/normative-refs`. Several refs no longer resolve, or name a section
-that now covers something else, and two themes restate canonical rules in
+that now covers something else, and one theme restates canonical rules in
 wording the canonical specs have since withdrawn. This PR fixes the
 themes; the work specs follow in later PRs.
 
@@ -75,10 +75,6 @@ nothing, or to the wrong contract.
   `:rule/applies-to` as artifact types with a separate `:rule/phase`,
   while N13 §4.1 uses `:rule/applies-to` with `:phases`, so the theme
   should not pick one shape.
-- `:ariadne-tenancy`: the completion criterion claimed contract
-  attestation fully resolves T3 #2. `t3-delta.svg` says the producer half
-  is resolved and the "Rust mirror still drops four keys", pending the
-  miniforge-control v2 consume. The criterion now says so.
 
 ### Not changed
 
@@ -88,6 +84,15 @@ nothing, or to the wrong contract.
   those themes cover no spec in this pass.
 - `specs/informative/I-DOGFOOD-RESILIENCE.md` repeats "N3 §3.17" in its
   header. It is a canonical document, so this PR leaves it alone.
+- The `:ariadne-tenancy` criterion that attestation fully resolves T3 #2
+  stays. miniforge-ai/miniforge#1795 kept #2 half-resolved for one stated
+  reason, that a version integer is an assertion and attestation closes
+  it, and it postdates the miniforge-control v2 consume that
+  `:ariadne-adoption` records. `t3-delta.svg` still says the "Rust mirror
+  still drops four keys" pending that consume. That row text dates from
+  miniforge-ai/miniforge#1560, before the consume was recorded; whether
+  miniforge-control now reads all four keys is outside this repo. The
+  diagram is a canonical document, so this PR leaves it alone.
 
 ## Testing Plan
 

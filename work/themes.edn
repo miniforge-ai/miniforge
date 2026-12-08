@@ -253,7 +253,7 @@
    "no record can be created without an owner - absence fails rather than defaulting"
    "execution artifacts and domain outputs can be owned by different tenants, and a test proves it"
    "commissioning is a relation: two tenants can hold engagements against one target"
-   "a consumer can verify the contract bytes it compiled against, not merely a version integer; T3 #2 resolves fully only when the miniforge-control consumer also stops dropping emitted keys (the t3-delta.svg v2 consume)"]
+   "a consumer can verify the contract bytes it compiled against, not merely a version integer (T3 #2 fully resolved)"]
   :theme/status :in-flight
   :theme/owner :christopher
   :theme/started #inst "2026-08-01"}
