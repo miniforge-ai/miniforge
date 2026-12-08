@@ -63,9 +63,9 @@
     (is (:passed? (check {:content "(ns a (:require [b :as b]))\n(def x ::b/k)\n(def y #?(:clj 1 :cljs 2))\n"} {})))))
 
 (deftest ^{:stratum 1} code-files-content-is-read-test
-  (let [result (check {:code/files [{:path "src/a.clj" :content "(ns a)\n(defn f [x]\n"}
-                                    {:path "README.md" :content "(unbalanced"}]}
-                      {})]
+  (let [artifact {:code/files [{:path "src/a.clj" :content "(ns a)\n(defn f [x]\n"}
+                               {:path "README.md" :content "(unbalanced"}]}
+        result   (check artifact {})]
     (is (= [:syntax-error] (error-types result)) "the Markdown file is not read as Clojure")
     (is (= "src/a.clj" (-> result :errors first :location :file)))))
 

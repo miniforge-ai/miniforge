@@ -54,10 +54,10 @@
   (is (nil? (git-change/base-text {} nil "src/a.clj"))))
 
 (deftest ^{:stratum 0} changed-paths-lists-what-the-checkout-still-holds-test
-  (let [dir  (temp-git-repo (zipmap ["committed.clj" "edited.clj" "moved.clj" "deleted.clj" "same.clj"]
-                                    (repeat "(ns demo)\n")))
-        base (head-sha dir)
-        git  #(apply shell/sh "git" "-C" dir %&)]
+  (let [names ["committed.clj" "edited.clj" "moved.clj" "deleted.clj" "same.clj"]
+        dir   (temp-git-repo (zipmap names (repeat "(ns demo)\n")))
+        base  (head-sha dir)
+        git   #(apply shell/sh "git" "-C" dir %&)]
     (spit (str dir "/committed.clj") "(ns demo)\n(def x 1)\n")
     (git "commit" "-qam" "after the base")
     (spit (str dir "/edited.clj") "(ns demo)\n(def y 2)\n")
@@ -70,6 +70,29 @@
            (git-change/changed-paths {:execution/worktree-path dir} base))
         "committed and uncommitted edits, a rename's new path and untracked files; no deleted or ignored path")
     (is (nil? (git-change/changed-paths {:execution/worktree-path dir} "no-such-ref")))))
+
+(deftest ^{:stratum 0} checkout-is-an-executor-or-a-worktree-test
+  (let [governed {:execution/execute-fn      (constantly nil)
+                  :execution/capsule-workdir "/workspace"
+                  :execution/worktree-path   "/host/worktree"}]
+    (is (true? (git-change/checkout? governed)))
+    (is (true? (git-change/checkout? {:execution/worktree-path "/host/worktree"})))
+    (is (false? (git-change/checkout? {})))
+    (is (= "/workspace" (git-change/checkout-path governed)) "a governed run's path is its capsule's")
+    (is (= "/host/worktree" (git-change/checkout-path {:execution/worktree-path "/host/worktree"})))))
+
+(deftest ^{:stratum 0} base-or-head-prefers-a-resolvable-base-test
+  (let [dir  (temp-git-repo {"a.clj" "(ns a)\n"})
+        base (head-sha dir)
+        ctx  {:execution/worktree-path dir}]
+    (spit (str dir "/a.clj") "(ns a)\n(def x 1)\n")
+    (shell/sh "git" "-C" dir "commit" "-qam" "after the base")
+    (is (= base (git-change/base-or-head {:code/base-refs ["no-such-ref" base]} ctx))
+        "the first candidate that resolves, not HEAD")
+    (is (= (head-sha dir) (git-change/base-or-head {:code/base-refs ["no-such-ref"]} ctx))
+        "HEAD when no candidate resolves")
+    (is (nil? (git-change/base-or-head {} {:execution/worktree-path (str (fs/create-temp-dir))}))
+        "nil outside a repository")))
 
 ;------------------------------------------------------------------------------ Layer 1
 

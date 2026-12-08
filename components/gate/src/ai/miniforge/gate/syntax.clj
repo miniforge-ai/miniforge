@@ -42,13 +42,12 @@
   (let [result (edited-forms/form-spans text false)]
     (when (anomaly/anomaly? result)
       (let [{:anomaly/keys [ex-message ex-data]} (:anomaly/data result)
-            line   (or (:row ex-data) (:line ex-data))
-            column (:col ex-data)
-            where  (or path (messages/t :syntax/artifact-content))]
+            line     (or (:row ex-data) (:line ex-data))
+            column   (:col ex-data)
+            where    (or path (messages/t :syntax/artifact-content))
+            location (str/join ":" (remove nil? [where line column]))]
         {:type     :syntax-error
-         :message  (messages/t :syntax/unreadable
-                               {:location (str/join ":" (remove nil? [where line column]))
-                                :error    ex-message})
+         :message  (messages/t :syntax/unreadable {:location location :error ex-message})
          :location {:file path :line line :column column}}))))
 
 (defn- ^{:stratum 0} artifact-sources
@@ -65,18 +64,17 @@
 
 (defn- ^{:stratum 0} checkout-sources
   "{:sources [[path text] ...] :unreadable [path ...]} for the Clojure-family
-   files CTX's checkout changes against the task base (the first resolvable
-   of `git-change/base-candidates`, then HEAD); nil when the base does not
-   resolve or the changes cannot be listed."
+   files CTX's checkout changes against `git-change/base-or-head`; nil when
+   that does not resolve or the changes cannot be listed."
   [artifact ctx]
-  (when-let [base (git-change/resolve-base ctx (concat (git-change/base-candidates artifact ctx) ["HEAD"]))]
-    (when-let [paths (git-change/changed-paths ctx base)]
-      (reduce (fn [acc path]
-                (if-let [text (git-change/run ctx ["cat" "--" path])]
-                  (update acc :sources conj [path text])
-                  (update acc :unreadable conj path)))
-              {:sources [] :unreadable []}
-              (filter edited-forms/form-file? paths)))))
+  (some->> (git-change/base-or-head artifact ctx)
+           (git-change/changed-paths ctx)
+           (filter edited-forms/form-file?)
+           (reduce (fn [acc path]
+                     (if-let [text (git-change/run ctx ["cat" "--" path])]
+                       (update acc :sources conj [path text])
+                       (update acc :unreadable conj path)))
+                   {:sources [] :unreadable []})))
 
 (defn- ^{:stratum 0} unreadable-error
   [path]
@@ -87,9 +85,12 @@
 (defn- ^{:stratum 0} uninspectable-error
   [ctx]
   {:type    :worktree-uninspectable
-   :message (messages/t :syntax/uninspectable
-                        {:path (str (or (get ctx :execution/capsule-workdir)
-                                        (get ctx :execution/worktree-path)))})})
+   :message (messages/t :syntax/uninspectable {:path (git-change/checkout-path ctx)})})
+
+(defn- ^{:stratum 0} nothing-to-check-error
+  []
+  {:type    :nothing-to-check
+   :message (messages/t :syntax/nothing-to-check)})
 
 (defn ^{:stratum 0} repair-syntax
   "Attempt to repair syntax errors.
@@ -108,16 +109,14 @@
    :errors [...]} with every source that does not read, every changed file
    that cannot be read, and a checkout or artifact that cannot be inspected."
   [artifact ctx]
-  (let [checkout? (or (get ctx :execution/execute-fn) (get ctx :execution/worktree-path))
-        carried   (artifact-sources artifact)
-        checkout  (when checkout? (checkout-sources artifact ctx))
-        errors    (distinct
-                   (concat (keep read-error (filter clojure-source? (concat carried (:sources checkout))))
-                           (map unreadable-error (:unreadable checkout))
-                           (when (and checkout? (nil? checkout)) [(uninspectable-error ctx)])
-                           (when-not (or checkout? (seq carried))
-                             [{:type    :nothing-to-check
-                               :message (messages/t :syntax/nothing-to-check)}])))]
+  (let [checkout?  (git-change/checkout? ctx)
+        carried    (artifact-sources artifact)
+        checkout   (when checkout? (checkout-sources artifact ctx))
+        sources    (filter clojure-source? (concat carried (:sources checkout)))
+        unreadable (map unreadable-error (:unreadable checkout))
+        unlisted   (when (and checkout? (nil? checkout)) [(uninspectable-error ctx)])
+        nothing    (when-not (or checkout? (seq carried)) [(nothing-to-check-error)])
+        errors     (distinct (concat (keep read-error sources) unreadable unlisted nothing))]
     (if (seq errors)
       {:passed? false :errors (vec errors)}
       {:passed? true})))

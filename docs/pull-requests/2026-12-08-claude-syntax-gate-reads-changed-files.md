@@ -20,10 +20,11 @@ now reads every Clojure-family source the change leaves: the `.clj`,
 2. Given a checkout (`:execution/execute-fn` or `:execution/worktree-path`),
    each changed file in it. That is every tracked file that differs from the
    task base, committed or not, plus every untracked file git does not
-   ignore. Deleted files are left out. The base is the first resolvable of
-   `git-change/base-candidates`, then HEAD, as the `:no-secrets` gate
-   resolves it. Files are read with `cat` through `git-change/run`, so a
-   governed run reads them inside its capsule.
+   ignore. Deleted files are left out. The base is
+   `git-change/base-or-head`, which the `:no-secrets` gate now shares: the
+   first resolvable of `git-change/base-candidates`, then HEAD. Files are
+   read with `cat` through `git-change/run`, so a governed run reads them
+   inside its capsule.
 
 Each source is read by `edited-forms/form-spans`, the same reader policy
 scoping uses: every syntax enabled, aliases left unresolved, reader
@@ -82,7 +83,10 @@ Replayed on those commits in a clone of the dogfood checkout:
    `changed-paths`, the changed paths a checkout still holds:
    `git diff -z --name-only --no-renames --diff-filter=d <base> --` plus
    `git ls-files -z --others --exclude-standard`. It returns nil when git
-   cannot list either.
+   cannot list either. Also new: `base-or-head`, `checkout?` and
+   `checkout-path`, which `no_secrets.clj` and `policy_pack/scope.clj`
+   spelled out inline. Both now call them, so the gates that read a
+   checkout agree on whether there is one, where it is, and its base.
 3. `components/gate/src/ai/miniforge/gate/edited_forms.clj`: `form-spans`
    also catches `[:type :reader-exception]`. Policy scoping already treats
    the anomaly as a file whose edits cannot be placed, so its findings stay
@@ -103,18 +107,19 @@ Replayed on those commits in a clone of the dogfood checkout:
    artifact on the host, in a capsule, untracked, and committed after the
    base; unchanged, deleted and non-Clojure files left unread; an
    unreadable changed file, an unreadable worktree, and no content or
-   checkout. `git-change-test` gains `changed-paths`;
-   `edited-forms-test` gains the escape and character-name cases.
-2. With main's `syntax.clj` and `edited_forms.clj`, the new tests give 15
-   failures and 2 errors.
+   checkout. `git-change-test` gains `changed-paths`, `base-or-head`,
+   `checkout?` and `checkout-path`; `edited-forms-test` gains the escape
+   and character-name cases.
+2. With main's `syntax.clj` and `edited_forms.clj`, the new syntax and
+   edited-forms tests give 15 failures and 2 errors.
 3. Mutants, each failing at least one assertion: no Clojure-family filter
    on checkout paths; HEAD as the only base; no failure for an
    uninspectable checkout.
-4. Every gate namespace: 284 tests, 1041 assertions, 0 failures. Every
+4. Every gate namespace: 286 tests, 1049 assertions, 0 failures. Every
    test namespace of workflow, phase-software-factory, orchestrator,
    operator and loop: 1719 tests, 6513 assertions, 0 failures.
 5. The replays in the table above.
-6. `clj-kondo --lint` on the ten changed Clojure files: 0 errors, 0
+6. `clj-kondo --lint` on the twelve changed Clojure files: 0 errors, 0
    warnings. Stratum lint passes.
 7. `form-spans`, called as the gate calls it, reads all 4742 tracked
    Clojure-family files in the repository: a change to any of them that

@@ -38,6 +38,18 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} checkout?
+  "True when CTX names a checkout to read: an executor (a governed run) or
+   a worktree path (a local run)."
+  [ctx]
+  (boolean (or (get ctx :execution/execute-fn) (get ctx :execution/worktree-path))))
+
+(defn ^{:stratum 0} checkout-path
+  "Where CTX's checkout is, as a message names it: the capsule workdir of a
+   governed run, else the worktree path."
+  [ctx]
+  (str (or (get ctx :execution/capsule-workdir) (get ctx :execution/worktree-path))))
+
 (defn ^{:stratum 0} run
   "Run ARGV where CTX's checkout is and return its stdout, or nil when it
    cannot be run or exits outside OK-EXITS (default 0). Through
@@ -136,6 +148,14 @@
     (run ctx (git-argv "cat-file" "blob" (str base ":" path)))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} base-or-head
+  "The commit a gate that reads CTX's checkout measures it from: the first
+   resolvable of `base-candidates`, then HEAD, so a run with no resolvable
+   base still has its uncommitted and untracked changes read. Nil when not
+   even HEAD resolves."
+  [artifact ctx]
+  (resolve-base ctx (concat (base-candidates artifact ctx) ["HEAD"])))
 
 (defn ^{:stratum 2} version-diff
   "The zero-context diff of TEXT, the artifact's version of PATH, against
