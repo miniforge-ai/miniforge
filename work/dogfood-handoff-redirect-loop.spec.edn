@@ -16,7 +16,7 @@
   "Keep redirect/repair behavior for genuinely repairable review failures"
   "Do not increase the default redirect limit to hide the loop"
   "The execution machine decides termination (N2 §2.1, §3.1.3): review reports a non-repairable outcome and the machine's transition fails the run; no phase or ad hoc redirect logic short-circuits the loop"
-  "The failure follows N2 §4.3: phase-failed and machine-transition events with the reason, and partial evidence recorded"]
+  "The failure follows N2 §4.3 with partial evidence recorded. Review reports it to the machine as an N2 §3.1.3 :phase/failed outcome; on the event stream it is N3 §3.1's workflow/phase-completed with :phase/outcome :failure, then workflow/failed with :workflow/failure-reason and :failure/class. N2 §4.3 also names phase-failed and machine-transition events, which N3 does not register; do not emit unregistered types (N3 §6) — that mapping is an open operator question"]
 
  :spec/acceptance-criteria
  ["A degraded implement handoff that is rejected for scope drift terminates with one clear workflow failure instead of redirecting until `max-redirects-exceeded`"

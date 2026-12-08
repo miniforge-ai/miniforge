@@ -153,9 +153,12 @@ contract.
   - No `:workflow/dag-*` type appears in N3, and §6 forbids emitting an
     unregistered type. The tests assert activation directly.
 - `workflow-dependency-declarations`:
-  - N2 §2.2 statuses: `:blocked` for an unmet dependency, `:completed`
-    for success, never `:pending` or `:succeeded`.
-  - Intra-DAG dependencies are N2 §13's, satisfied at `:merged`.
+  - N2 §2.2 statuses for runs: `:blocked` for an unmet dependency,
+    `:completed` for success, never `:pending` or `:succeeded`. DAG task
+    states stay N2 §13.2's, which start at `:pending`.
+  - Intra-DAG dependencies are N2 §13's, satisfied at `:merged`. The
+    spec reads the planner's `:task/dependencies`; canon's spelling is
+    question 2.
   - Commands are N5 §2.3.2's `mf workflow list` and
     `mf workflow execute`.
   - The dangling `spec-decomposition-into-dag-workflows` ref is gone.
@@ -178,11 +181,14 @@ contract.
 - `agent-stream-watchdog-and-resume`: its events are among N3 Annex A.3's
   non-conformant emissions and need an N3 amendment first.
 - `planner-convergence-and-artifact-submission`: the stop reason needs an
-  optional N3 §3.1 field (§7.2). The canonical timeline is
-  `mf workflow status --events` (N5 §2.3.2). A web-cache miss obeys
-  N10 §7.2.
+  optional N3 §3.1 field (§7.2). The canonical timeline,
+  `mf workflow status --events` (N5 §2.3.2), is not implemented, so the
+  spec renders the stop reason in `mf events show` and notes that
+  `--events` must show it when it lands. A web-cache miss obeys N10 §7.2.
 - `dogfood-handoff-redirect-loop`: the machine decides termination
-  (N2 §2.1, §3.1.3) and the failure follows N2 §4.3.
+  (N2 §2.1, §3.1.3). The failure follows N2 §4.3 through N3-registered
+  events: phase-completed with `:phase/outcome :failure`, then
+  `workflow/failed`.
 - `spec-kanban-thrown-run`: the manifest moves only through
   `record-spec-path!`, which keeps the hash and holds the lock
   (N2-delta §1, §2).
@@ -204,7 +210,9 @@ Recorded in the specs; none is resolved here.
    - the dependency-block and override events;
    - a phase schema-violation event, named per §6.2;
    - the Annex A.3 agent and failover events;
-   - a phase-completed stop-reason field.
+   - a phase-completed stop-reason field;
+   - N2 §4.2 and §4.3's phase-failed and machine-transition events, or
+     their mapping onto phase-completed `:failure` and `workflow/failed`.
 2. `:task/id`: a string in N1 §2.28 and N2 §3.2.1, a uuid in N3, N6,
    N11 and N5-delta-3. Dependency key: `:task/deps` in N2 §13.4,
    `:task/dependencies` in N6 and N5-delta-3.

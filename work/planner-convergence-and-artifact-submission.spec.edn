@@ -53,7 +53,10 @@
 ;;     field, a minor bump under N3 §7.2, and needs an operator-approved
 ;;     N3 amendment.
 ;;   - N5 specifies no `mf events` command. Its event timeline surface is
-;;     `mf workflow status WORKFLOW_ID --events` (N5 §2.3.2).
+;;     `mf workflow status WORKFLOW_ID --events` (N5 §2.3.2), which is not
+;;     implemented: workflow-status-flag-spec accepts only the help flag.
+;;     This spec renders the stop reason in `mf events show`; whoever
+;;     implements `--events` must render it there too.
 ;;   - N10 §7.2: a capsule MUST NOT connect to external networks unless
 ;;     they are in its capability scope. A web-cache miss in a governed
 ;;     run is such a connection.
@@ -100,8 +103,9 @@
   :tool-call-count are dropped. `mf events show <wf-id>` renders the
   phase timeline without the stop reason — only --raw shows it.
   - Carry all four onto the planner result, success or failure.
-  - Render the stop reason in `mf workflow status --events` (N5 §2.3.2)
-    and in the `events show` timeline.
+  - Render the stop reason in the `events show` timeline. N5 §2.3.2's
+    `mf workflow status --events` is not implemented yet (see the canon
+    notes) and is out of scope here.
   - Diagnostic only — no behavior change.
 
   GROUP 5 — plan.edn tests
@@ -173,7 +177,7 @@
   "web_fetch MCP tool returns cached content on second fetch of the same URL within a session (content-addressed hit) — no network call on the second read"
   "web_search MCP tool returns cached results on an identical query within a session"
   ":phase :result :meta carries :stop-reason, :final-message-preview, :turn-count, :tool-call-count after every planner invocation (success or failure)"
-  "workflow/phase-completed on failure carries the stop reason in its N3 §3.1 optional field; `mf workflow status <wf-id> --events` and `mf events show <wf-id>` display it"
+  "workflow/phase-completed on failure carries the stop reason in its N3 §3.1 optional field; `mf events show <wf-id>` displays it"
   "Unit test: a plan read from plan.edn and the same plan parsed from the final message pass and fail planner/validate-plan and plan/validate-dag-readiness identically"
   "Integration test: a stubbed planner session that writes plan.edn yields that plan; one that only emits text yields the final-message path"]
 

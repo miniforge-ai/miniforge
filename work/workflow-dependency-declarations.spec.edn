@@ -13,9 +13,18 @@
 ;; The supervisor scheduled both because there was no declared dependency.
 ;;
 ;; Canon notes:
-;;   - Statuses are N2 §2.2's: a run waiting on an unmet dependency is
-;;     :blocked; terminal success is :completed. :pending is a withdrawn
-;;     synonym of :queued, and :succeeded is not a workflow status.
+;;   - Workflow-run statuses are N2 §2.2's: a run waiting on an unmet
+;;     dependency is :blocked; terminal success is :completed. For a run,
+;;     :pending is a withdrawn synonym of :queued, and :succeeded is not a
+;;     workflow status. DAG task states are a separate vocabulary (N2
+;;     §13.2) that starts at :pending; the §13.4.1 frontier is the
+;;     :pending tasks whose dependencies are all :merged.
+;;   - The task dependency key is spelled two ways in canon: N2 §13.4
+;;     says :task/deps; N6 §2.7.2 and N5-delta-3 say :task/dependencies,
+;;     which is what the planner emits today. This spec reads the
+;;     planner's :task/dependencies and leaves the canonical spelling to
+;;     the operator (the same conflict plan-from-agent-dag-wiring
+;;     records).
 ;;   - Within one DAG, N2 §13.1 counts a task dependency satisfied only at
 ;;     :merged. No normative spec covers cross-spec dependencies. For
 ;;     work/ specs, Dewey 021's :spec/priority :blocked-by already lists
@@ -67,8 +76,10 @@
 
   GROUP 5: DAG-internal dependencies
   Dependencies between tasks in one spec's DAG are N2 §13's: the plan
-  declares each task's :task/dependencies, and a task becomes ready only
-  when every dependency is :merged (§13.1, §13.4). Cross-spec
+  declares each task's dependencies (the planner's :task/dependencies;
+  N2 §13.4 spells it :task/deps, see the canon notes), and a :pending
+  task becomes ready only when every dependency is :merged (§13.1,
+  §13.4.1). Cross-spec
   :merged-to-main uses the same satisfaction rule. Do not build a second
   intra-DAG mechanism beside the DAG executor's."
 
@@ -86,7 +97,7 @@
   "Circular deps must be detected at schedule time, not runtime"
   "The override is never silent: it emits an event that an operator-approved N3 amendment registers first (N3 §6, §6.1)"
   "A transition into :blocked emits an N3-registered event (N2 §2.4), registered the same way"
-  "Use only N2 §2.2 statuses; never :pending, :executing or :succeeded"
+  "Workflow-run statuses use only N2 §2.2's vocabulary; never :pending, :executing or :succeeded for a run. DAG task states follow N2 §13.2"
   "Default behavior for specs without :spec/depends-on must be unchanged (schedule immediately)"]
 
  :spec/acceptance-criteria
