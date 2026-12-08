@@ -159,7 +159,7 @@ The card offered three options. This PR combines the mechanical parts of
    - Dropping the "change made it" condition failed the trap-bench test.
    - Routing def'd names failed the def-move test.
    - A line predicate that never matches failed the option-key test.
-4. Both namespaces pass: 37 tests, 145 assertions. clj-kondo reports no
+4. Both namespaces pass: 37 tests, 146 assertions. clj-kondo reports no
    findings. stratum-lint reports only the pre-existing SL003.
 
 ## Deployment Plan
