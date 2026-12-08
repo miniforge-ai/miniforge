@@ -35,9 +35,10 @@
   "A RuntimeClass no cluster installs: the dedicated-kernel stand-in."
   "miniforge-absent-runtime-class")
 
-(def ^{:stratum 0} target-settings
-  "Provider settings for the cluster this run may change, or nil when none is configured."
-  (or (cluster-target/kind-settings) (cluster-target/native-settings)))
+(def ^{:stratum 0} target-cluster
+  "The cluster this run may change, chosen once at load: its provider
+   settings and checked API server, or nil when none is configured."
+  (or (cluster-target/kind-target) (cluster-target/native-target)))
 
 (def ^{:stratum 0} ready-attempts
   "Readiness polls before giving up: an image pull on a cold kind node."
@@ -143,6 +144,11 @@
 
 (defn- ^{:stratum 0} named-settings [ctx config-file] (cluster-target/on-context {} ctx config-file))
 
+(defn- ^{:stratum 0} settings-passed
+  "A kubectl stand-in that answers with the settings it was called with."
+  [settings _args _stdin]
+  settings)
+
 (defn- ^{:stratum 0} cleanup-outcomes
   "Deprovision `target` and return its step outcomes, so a test can require
    that its own cleanup applied rather than leave a namespace behind."
@@ -156,10 +162,10 @@
   (update target :target/uid #(str (random-uuid) (subs % (str/index-of % "/")))))
 
 (defn- ^{:stratum 0} container-running?
-  "True when kubectl shows `container` running in the one pod of `leased`'s namespace."
-  [settings leased container]
+  "True when kubectl, through `run`, shows `container` running in the one pod of `leased`'s namespace."
+  [run settings leased container]
   (let [query (str "jsonpath={.items[0].status.containerStatuses[?(@.name==\"" container "\")].state.running.startedAt}")
-        listed (kubernetes/kubectl-run settings ["get" "pods" "-n" (:target/namespace leased) "-o" query] nil)]
+        listed (run settings ["get" "pods" "-n" (:target/namespace leased) "-o" query] nil)]
     (not (str/blank? (:kubectl/out listed)))))
 
 (defn- ^{:stratum 0} forced-target
@@ -206,11 +212,11 @@
        "set -- ${s##*) }; if [ \"$1\" = Z ]; then echo " stopped-marker "; else echo " alive-marker "; fi"))
 
 (defn- ^{:stratum 1} refusing-pods
-  "Real kubectl, except that creating a Pod is refused, as admission would."
-  [settings args stdin]
+  "`run`, except that creating a Pod is refused, as admission would."
+  [run settings args stdin]
   (if (and (= "create" (first args)) (str/includes? (str stdin) "\"kind\":\"Pod\""))
     admission-refusal
-    (kubernetes/kubectl-run settings args stdin)))
+    (run settings args stdin)))
 
 (defn- ^{:stratum 1} await-ready
   "Poll a readiness thunk until ready or out of attempts."
@@ -235,9 +241,13 @@
   "The target's settings with the dedicated kernel mapped to a RuntimeClass
    no cluster installs."
   []
-  (assoc-in target-settings
+  (assoc-in (:cluster/settings target-cluster)
             [:kubernetes/runtimes :isolation/dedicated-kernel]
             {:runtime/class absent-runtime-class :runtime/node-selector {}}))
+
+(def ^{:stratum 1} pinned-kubectl
+  "Real kubectl, every call sent to the API server checked when the cluster was chosen."
+  (partial cluster-target/pinned-run kubernetes/kubectl-run (:cluster/server target-cluster)))
 
 (defn- ^{:stratum 1} await-observed
   "Poll `observe` until the target is ready or out of attempts."
@@ -260,7 +270,7 @@
 (deftest ^{:stratum 1} test-a-kind-run-needs-a-kind-context-on-loopback
   (let [reads-local (constantly local-server)]
     (testing "given a kind-* context in a named file whose server is on loopback → selected"
-      (is (some? (cluster-target/local-kind (named-settings named-context named-kubeconfig) reads-local))))
+      (is (= local-server (:cluster/server (cluster-target/local-kind (named-settings named-context named-kubeconfig) reads-local)))))
     (testing "given another context name, no file, or a remote server → none"
       (is (nil? (cluster-target/local-kind (named-settings (:kubernetes/context elsewhere) named-kubeconfig) reads-local)))
       (is (nil? (cluster-target/local-kind (named-settings named-context nil) reads-local)))
@@ -270,7 +280,7 @@
   (let [settings (named-settings named-context named-kubeconfig)
         reads-named (constantly named-server)]
     (testing "given the file names the server the operator named → selected"
-      (is (= settings (cluster-target/named-native settings named-server reads-named))))
+      (is (= {:cluster/settings settings :cluster/server named-server} (cluster-target/named-native settings named-server reads-named))))
     (testing "given another server, or no server, context or file → none"
       (is (nil? (cluster-target/named-native settings local-server reads-named)))
       (is (nil? (cluster-target/named-native settings nil (constantly nil))) "no server named, and the file names none")
@@ -283,8 +293,12 @@
     (is (= named-kubeconfig (:kubernetes/kubeconfig moved)))
     (is (= other-image (:kubernetes/image moved)) "the file's other settings still apply")))
 
+(deftest ^{:stratum 1} test-every-call-goes-to-the-checked-server
+  (let [resolved (assoc (named-settings named-context named-kubeconfig) :kubernetes/server local-server)]
+    (is (= named-server (:kubernetes/server (cluster-target/pinned-run settings-passed named-server resolved [] nil))))))
+
 (deftest ^{:stratum 1} test-a-target-cluster-is-configured
-  (is (some? target-settings)
+  (is (some? target-cluster)
       (str "set " cluster-target/kind-context-env " and " cluster-target/kind-kubeconfig-env
            " for a local kind cluster, or " cluster-target/native-context-env ", "
            cluster-target/native-kubeconfig-env " and " cluster-target/native-server-env
@@ -293,17 +307,17 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-provider-passes-the-contract-suite-on-the-cluster
-  (when target-settings
-    (let [results (env/run-conformance {:make-provider #(kubernetes/create-provider (settings))
-                                        :make-partial-provider #(kubernetes/create-provider (settings) refusing-pods)
+  (when target-cluster
+    (let [results (env/run-conformance {:make-provider #(kubernetes/create-provider (settings) pinned-kubectl)
+                                        :make-partial-provider #(kubernetes/create-provider (settings) (partial refusing-pods pinned-kubectl))
                                         :await-ready await-ready})]
       (is (some #(= :check/cleanup-confirmed (:check/id %)) results) "the suite reports a cleanup verdict")
       (doseq [{:check/keys [id outcome detail]} results]
         (is (= :check/passed outcome) (str id " " detail))))))
 
 (deftest ^{:stratum 2} test-dedicated-kernel-never-falls-back-to-the-node-default
-  (when target-settings
-    (let [provider (kubernetes/create-provider (settings))
+  (when target-cluster
+    (let [provider (kubernetes/create-provider (settings) pinned-kubectl)
           request (dedicated-request)
           target (forced-target)]
       (testing "given no installed RuntimeClass → preflight refuses"
@@ -315,8 +329,8 @@
           (is (= [:outcome/applied] (mapv :step/outcome (:deprovision/steps cleanup)))))))))
 
 (deftest ^{:stratum 2} test-a-recreated-namespace-is-never-deleted-as-the-old-one
-  (when target-settings
-    (let [provider (kubernetes/create-provider (settings))
+  (when target-cluster
+    (let [provider (kubernetes/create-provider (settings) pinned-kubectl)
           target (forced-target)
           first-uid (:provision/uid (protocol/provision! provider target (dedicated-request)))
           _ (protocol/deprovision! provider (assoc target :target/uid first-uid))
@@ -331,8 +345,8 @@
       (is (= [:outcome/applied] (cleanup-outcomes provider (assoc target :target/uid second-uid))) "the newcomer is removed"))))
 
 (deftest ^{:stratum 2} test-cancel-stops-orphans-and-oddly-named-processes
-  (when target-settings
-    (let [provider (kubernetes/create-provider (settings))
+  (when target-cluster
+    (let [provider (kubernetes/create-provider (settings) pinned-kubectl)
           target (forced-target)
           uid (:provision/uid (protocol/provision! provider target (shared-request)))
           leased (assoc target :target/uid uid)
@@ -350,8 +364,8 @@
         (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
 
 (deftest ^{:stratum 2} test-file-calls-stay-in-the-scratch-volumes
-  (when target-settings
-    (let [provider (kubernetes/create-provider (settings))
+  (when target-cluster
+    (let [provider (kubernetes/create-provider (settings) pinned-kubectl)
           target (forced-target)
           uid (:provision/uid (protocol/provision! provider target (shared-request)))
           leased (assoc target :target/uid uid)
@@ -385,9 +399,9 @@
         (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
 
 (deftest ^{:stratum 2} test-a-handle-is-refused-off-its-cluster-and-profile
-  (when target-settings
-    (let [provider (kubernetes/create-provider (settings))
-          restyled (kubernetes/create-provider (assoc (settings) :kubernetes/image other-image))
+  (when target-cluster
+    (let [provider (kubernetes/create-provider (settings) pinned-kubectl)
+          restyled (kubernetes/create-provider (assoc (settings) :kubernetes/image other-image) pinned-kubectl)
           target (forced-target)
           uid (:provision/uid (protocol/provision! provider target (shared-request)))
           leased (assoc target :target/uid uid)
@@ -414,13 +428,13 @@
         (finally (is (= [:outcome/applied] (cleanup-outcomes restyled leased)) "the environment is removed under other settings"))))))
 
 (deftest ^{:stratum 2} test-an-acquire-waits-for-every-declared-service
-  (when target-settings
+  (when target-cluster
     (let [base (settings)
           up (assoc up-service :service/image (:kubernetes/image base))
           stuck-up (assoc stuck-service :service/image (:kubernetes/image base))
-          serving (kubernetes/create-provider (assoc base :kubernetes/services [up]))
+          serving (kubernetes/create-provider (assoc base :kubernetes/services [up]) pinned-kubectl)
           stuck-settings (assoc base :kubernetes/services [up stuck-up] :kubernetes/ready-timeout-seconds stuck-wait-seconds)
-          stuck (kubernetes/create-provider stuck-settings)]
+          stuck (kubernetes/create-provider stuck-settings pinned-kubectl)]
       (testing "given a service that passes its probe → the acquire returns with it ready, every step applied"
         (let [target (forced-target)
               provisioned (protocol/provision! serving target (shared-request))
@@ -445,13 +459,13 @@
             (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/failed :outcome/failed]
                    (mapv :step/outcome (:provision/steps provisioned))))
             (is (<= stuck-wait-seconds waited-seconds) "the acquire waited the whole bound")
-            (is (container-running? stuck-settings leased (:service/name stuck-up)) "the stuck service is running")
+            (is (container-running? pinned-kubectl stuck-settings leased (:service/name stuck-up)) "the stuck service is running")
             (is (false? (:observed/ready? (protocol/observe stuck leased))))
             (finally (is (= [:outcome/applied] (cleanup-outcomes stuck leased)) "the environment is removed"))))))))
 
 (deftest ^{:stratum 2} test-a-mapped-dedicated-kernel-runs-on-its-runtime-class
-  (when-let [runtime-class (get-in target-settings [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/class])]
-    (let [provider (kubernetes/create-provider target-settings)
+  (when-let [runtime-class (get-in target-cluster [:cluster/settings :kubernetes/runtimes :isolation/dedicated-kernel :runtime/class])]
+    (let [provider (kubernetes/create-provider (:cluster/settings target-cluster) pinned-kubectl)
           target (forced-target)
           provisioned (protocol/provision! provider target (dedicated-request))
           outcomes (mapv :step/outcome (:provision/steps provisioned))

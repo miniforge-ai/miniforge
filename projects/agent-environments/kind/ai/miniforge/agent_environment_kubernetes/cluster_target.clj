@@ -20,7 +20,7 @@
    cluster tests may change: a local kind cluster, or a native cluster the
    operator names by its API server. Any other configuration, or both at
    once, selects none, so the tests never read the default kubeconfig or
-   reach a cluster nobody named."
+   reach a cluster nobody named; every call then goes to the checked server."
   (:require
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
    [clojure.edn :as edn]
@@ -78,14 +78,14 @@
 
 (defn- ^{:stratum 0} overlay [path] (if path (edn/read-string (slurp path)) {}))
 
-(defn ^{:stratum 0} named-native
-  "`settings` when they name a context in a kubeconfig file whose API
-   server for it, as `read-server` reads it, is exactly `server`. Nil
-   otherwise; without a context, a file and a server nothing is read."
-  [settings server read-server]
-  (let [{:kubernetes/keys [context kubeconfig]} settings]
-    (when (and context kubeconfig server (= server (read-server settings)))
-      settings)))
+(defn- ^{:stratum 0} chosen [settings server] {:cluster/settings settings :cluster/server server})
+
+(defn ^{:stratum 0} pinned-run
+  "Calls `run` with `server`, the API server checked when the cluster was
+   chosen, pinned over whatever the provider resolved, so a kubeconfig
+   retargeted later in the run cannot move a call to another cluster."
+  [run server settings args stdin]
+  (run (assoc settings :kubernetes/server server) args stdin))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -96,13 +96,23 @@
   (str/trim (str (:kubectl/out (kubernetes/kubectl-run settings server-query nil)))))
 
 (defn ^{:stratum 1} local-kind
-  "`settings` when they name a `kind-*` context in a kubeconfig file whose
-   API server for it, as `read-server` reads it, is on loopback. Nil
-   otherwise; without a context and a file nothing is read."
+  "`settings` and the API server their `kind-*` context names in their
+   kubeconfig file, as `read-server` reads it, when that server is on
+   loopback. Nil otherwise; without a context and a file nothing is read."
   [settings read-server]
+  (let [{:kubernetes/keys [context kubeconfig]} settings
+        server (when (and context kubeconfig (str/starts-with? context "kind-")) (read-server settings))]
+    (when (loopback-server? server)
+      (chosen settings server))))
+
+(defn ^{:stratum 1} named-native
+  "`settings` and `server` when the context they name in their kubeconfig
+   file has exactly that API server, as `read-server` reads it. Nil
+   otherwise; without a context, a file and a server nothing is read."
+  [settings server read-server]
   (let [{:kubernetes/keys [context kubeconfig]} settings]
-    (when (and context kubeconfig (str/starts-with? context "kind-") (loopback-server? (read-server settings)))
-      settings)))
+    (when (and context kubeconfig server (= server (read-server settings)))
+      (chosen settings server))))
 
 (defn- ^{:stratum 1} both-named?
   []
@@ -110,17 +120,17 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} kind-settings
-  "Settings for the local kind cluster the environment names; nil when it
-   names none, or names a native cluster too."
+(defn ^{:stratum 2} kind-target
+  "The local kind cluster the environment names, as `local-kind` gives it;
+   nil when it names none, or names a native cluster too."
   []
   (when-not (both-named?)
     (local-kind (on-context {} (env-value kind-context-env) (env-value kind-kubeconfig-env)) server-of)))
 
-(defn ^{:stratum 2} native-settings
-  "Settings for the native cluster the environment names, with the optional
-   settings file merged under the named context; nil when it names none, or
-   names a kind cluster too."
+(defn ^{:stratum 2} native-target
+  "The native cluster the environment names, as `named-native` gives it,
+   with the optional settings file merged under the named context; nil when
+   it names none, or names a kind cluster too."
   []
   (when-not (both-named?)
     (named-native (on-context (overlay (env-value native-settings-env))
@@ -132,5 +142,5 @@
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (loopback-server? "https://127.0.0.1:6443")
-  (kind-settings)
+  (kind-target)
   :rcf)

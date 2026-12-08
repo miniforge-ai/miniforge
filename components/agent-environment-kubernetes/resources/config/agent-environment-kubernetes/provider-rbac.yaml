@@ -9,8 +9,9 @@
 # preflight reads /readyz, the RuntimeClass and the eligible nodes. RBAC
 # cannot scope by namespace label, so the admission policy at the end
 # confines every write and exec to namespaces labelled as the provider's,
-# and requires each namespace it creates to enforce the restricted pod
-# security standard. Reads of pods stay cluster-wide.
+# and requires each namespace it creates, and each one it makes a pod in,
+# to enforce the current restricted pod security standard: no older policy
+# version. Reads of pods stay cluster-wide.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -89,8 +90,10 @@ spec:
          'app.kubernetes.io/managed-by' in object.metadata.labels &&
          object.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment' &&
          'pod-security.kubernetes.io/enforce' in object.metadata.labels &&
-         object.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted')
-      message: "the provider may create only namespaces labelled as its own that enforce the restricted pod security standard"
+         object.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted' &&
+         (!('pod-security.kubernetes.io/enforce-version' in object.metadata.labels) ||
+          object.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest'))
+      message: "the provider may create only namespaces labelled as its own that enforce the current restricted pod security standard"
     - expression: >-
         request.resource.resource != 'namespaces' || request.operation != 'DELETE' ||
         (has(oldObject.metadata.labels) &&
@@ -103,6 +106,15 @@ spec:
          'app.kubernetes.io/managed-by' in namespaceObject.metadata.labels &&
          namespaceObject.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment')
       message: "the provider may create pods and exec only in namespaces labelled as its own"
+    # A namespace made before this policy can carry the ownership label alone.
+    - expression: >-
+        request.resource.resource != 'pods' || request.operation != 'CREATE' ||
+        (has(namespaceObject.metadata.labels) &&
+         'pod-security.kubernetes.io/enforce' in namespaceObject.metadata.labels &&
+         namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted' &&
+         (!('pod-security.kubernetes.io/enforce-version' in namespaceObject.metadata.labels) ||
+          namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest'))
+      message: "the provider may create pods only in namespaces that enforce the current restricted pod security standard"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

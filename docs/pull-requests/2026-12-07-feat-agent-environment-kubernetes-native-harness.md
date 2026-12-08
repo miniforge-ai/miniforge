@@ -39,8 +39,13 @@ runs on such clusters, and a guard that still never reaches a cluster nobody nam
       in it cannot send the run to another cluster.
    3. Neither, or both: no target, and the suite fails.
    4. The checks are `local-kind` and `named-native`, which take the kubeconfig reader as an argument,
-      so the suite tests every refusal without a cluster.
-2. The kind test namespace uses that target; the dedicated-kernel stand-in is now a RuntimeClass name
+      so the suite tests every refusal without a cluster. Each returns the settings and the server it
+      checked.
+   5. `pinned-run` sends every call to that checked server. The provider re-reads the kubeconfig at
+      the start of each operation, so without it a file retargeted between tests could move a later
+      provision to another cluster.
+2. The kind test namespace uses that target, choosing it once at load, and builds every provider on
+   `pinned-run`; the dedicated-kernel stand-in is now a RuntimeClass name
    no cluster installs (`kata` may exist on a native cluster). The service test takes the target's
    image. A new test runs only when the settings map the dedicated kernel to a RuntimeClass: preflight
    passes and every acquire step, including placement on that class, is applied.
@@ -49,7 +54,10 @@ runs on such clusters, and a guard that still never reaches a cluster nobody nam
    binding with the verbs the provider's kubectl calls need, and a ValidatingAdmissionPolicy and
    binding for that account. The policy allows pod creates, exec and namespace deletes only in
    namespaces labelled `app.kubernetes.io/managed-by=miniforge-agent-environment`, and namespace
-   creates only with that label and `pod-security.kubernetes.io/enforce=restricted`.
+   creates only with that label and `pod-security.kubernetes.io/enforce=restricted`. Pod creates
+   also need the namespace to enforce restricted. Both checks refuse an
+   `enforce-version` other than absent or `latest`: restricted as of v1.21 did not yet require
+   dropping capabilities.
 5. `manifests/namespace-manifest`: every environment namespace carries
    `pod-security.kubernetes.io/enforce=restricted`, which the provider's pods already meet, so a pod
    made there with host access or privilege is refused.
@@ -64,8 +72,11 @@ RBAC cannot scope rules by namespace label, and the provider creates its namespa
 ClusterRole alone would let the account exec into any pod and delete any namespace. An automated
 security review flagged that. The admission policy closes it for every write and exec: the account
 can act only in namespaces labelled as the provider's, it cannot relabel a namespace (no update or
-patch), and every namespace it makes enforces the restricted pod security standard, so a stolen
-token cannot start a privileged pod. `pods/exec` has `get` and `create`: kubectl exec over WebSockets
+patch), and it makes pods only where the current restricted pod security standard is enforced, so
+a stolen token cannot start a privileged pod. That check reads the namespace, not the provider's
+manifest, so it also covers a namespace made before the policy with the ownership label alone. Exec
+needs only ownership, so environments in such a namespace can still be cancelled. `pods/exec` has `get` and `create`:
+kubectl exec over WebSockets
 is a GET, and newer API servers also require `create`. ValidatingAdmissionPolicy needs Kubernetes
 1.30 or later.
 
@@ -77,14 +88,19 @@ environment namespace, made by the provider; that is a follow-up.
 
 1. Selection tests in the suite: a kind run needs a `kind-*` context, a named file and a loopback
    server; a native run needs a context, a named file and the exact named server; a settings file
-   cannot change the context or kubeconfig. Eight mutations of `cluster-target` (each guard removed,
-   the merge order reversed) each failed at least one of them.
+   cannot change the context or kubeconfig; every call goes to the checked server. Ten mutations of
+   `cluster-target` (each guard removed, the merge order reversed, the wrong server returned, the
+   pin dropped) each failed at least one of them.
 2. `bb test:native` against the local kind cluster through a token for the service account in
    `provider-rbac.yaml`, with the policy active: 10 tests, 71 assertions, no namespaces left. The
    mapped-dedicated-kernel test ran nothing: kind maps no such class.
 3. The policy, probed as that account on kind (Kubernetes v1.37.0), denied exec into a `kube-system`
    pod, creating an unlabelled namespace, creating a labelled namespace without the pod security
-   label, deleting a namespace it does not own, and creating a pod in one.
+   label, deleting a namespace it does not own, and creating a pod in one. It also denied, as server
+   dry runs: a namespace pinned to `enforce-version=v1.21`; a pod in an owned namespace without the
+   restricted label; and a pod in an owned namespace pinned to v1.21 that keeps the default
+   capabilities, which Pod Security alone admits at v1.21. It allowed namespaces with the version
+   absent or `latest`.
 4. `manifests_test`: the namespace carries the restricted label.
 5. `bb test:native` on a K3s cluster: pending, run on that machine.
 6. clj-kondo and stratum-lint are clean.
