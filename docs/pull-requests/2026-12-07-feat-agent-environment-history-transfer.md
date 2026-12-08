@@ -106,6 +106,14 @@ Its fifth review found that check quadratic: each exported key scanned every hel
 10,000-key restore compared keys 100 million times. The held keys are now indexed once by key,
 equal keys sharing an entry with the directory names seen, and each exported key is one lookup.
 
+Its sixth review asked that a writer creating `[1N :run :task]` between that check and the lock
+on an exported `[1 :run :task]` be excluded, since the two keys lock different files. Not changed
+in code. Controller keys are tenant, run and task UUIDs (`schema/Request`), and equal UUIDs name
+one directory, so only a raw store caller writing other keys can create such an alias, and two such
+callers race the same way with no restore running. Restore's docstring now says to stop every
+writer to the destination first, as export's does. Closing the race for raw callers needs a lock
+every journal writer takes across keys, a change to the journal's lock layout.
+
 ## Not in This PR
 
 1. Guest paths cannot reach the ledger directory, and the store's API only appends; both were

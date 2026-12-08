@@ -211,16 +211,16 @@
   (or (v/check v/LocalPath dir v/LocalPath file) (history-transfer/export! dir file)))
 
 (defn ^{:stratum 0} restore-ledger-history!
-  "Replay the history export in `file` into the journal ledger under `dir`:
-   append the records `dir` lacks as the same bytes, keeping each chain's
-   digests and links, after confirming those it held are on stable
-   storage. Nothing is written for an export that cannot be trusted
-   (`ledger-export-invalid`, naming key and revision where one applies),
-   for a `dir` holding a record or key that differs from the export's
-   (`ledger-restore-conflict`, each key and revision under
-   `:ledger-history/conflicts`), or for a `dir` a journal would refuse.
-   Returns `{:ledger-history/written [k] :ledger-history/unchanged [k]}`;
-   a refused write returns its anomaly with both lists so far, and
+  "Replay the history export in `file` into the journal ledger under `dir`,
+   every writer to `dir` stopped first: append the records `dir` lacks as
+   the same bytes, keeping digests and links, after confirming those it
+   held are on stable storage. Nothing is written for an export that
+   cannot be trusted (`ledger-export-invalid`, naming key and revision
+   where one applies), for a `dir` holding a record or key that differs
+   from the export's (`ledger-restore-conflict`, each key and revision
+   under `:ledger-history/conflicts`), or for a `dir` a journal would
+   refuse. Returns `{:ledger-history/written [k] :ledger-history/unchanged
+   [k]}`; a refused write returns its anomaly with both lists so far, and
    restoring again finishes the job."
   [dir file]
   (or (v/check v/LocalPath dir v/LocalPath file) (history-transfer/restore! dir file)))
