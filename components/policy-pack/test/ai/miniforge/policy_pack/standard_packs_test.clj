@@ -27,6 +27,7 @@
    [clojure.test :refer [deftest testing is]]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
+   [ai.miniforge.policy-pack.applicability :as applicability]
    [ai.miniforge.policy-pack.detection :as detection]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -49,6 +50,16 @@
   (let [path (str "policy_pack/packs/" filename)]
     (when-let [resource (io/resource path)]
       (edn/read-string (slurp resource)))))
+
+(defn- ^{:stratum 0} standards-pack-rule
+  "A rule from the compiled standards pack that ships in the phase component."
+  [id]
+  (->> (io/file "components/phase/resources/packs/miniforge-standards.pack.edn")
+       slurp
+       edn/read-string
+       :pack/rules
+       (filter #(= id (:rule/id %)))
+       first))
 
 (def ^{:stratum 0} ^:private opsv-rule-phases
   {:opsv/instrumentation-gate #{:opsv/discover :opsv/execute}
@@ -142,6 +153,22 @@
 ;; missed untagged images (implicitly :latest) and false-fired on :latest-*.
 (defn- ^{:stratum 1} pack-rule [file id]
   (->> (load-pack-resource file) :pack/rules (filter #(= id (:rule/id %))) first))
+
+;; The bundled 740 rule hard-halts, so it must pass what the rule permits: a
+;; thin bb shim, and the fixtures its excludeGlobs carve out.
+(deftest ^{:stratum 1} bundled-bb-over-shell-scope-test
+  (let [rule     (standards-pack-rule :std/bb-over-shell)
+        fires?   (fn [s] (boolean (detection/detect-content-scan rule {:artifact/content s} {})))
+        applies? (fn [path] (applicability/rule-applies-to-artifact? rule {:artifact/path path}))]
+    (is (= :hard-halt (get-in rule [:rule/enforcement :action])))
+    (testing "a shell script without bb fires; a bb shim passes"
+      (is (fires? "#!/usr/bin/env bash\nset -e\nmake build\n"))
+      (is (not (fires? "#!/bin/sh\nexec bb embed:jvm \"$@\"\n"))))
+    (testing "the fixtures 740 exempts are out of scope; other scripts are not"
+      (is (not (applies? "examples/demo-polyglot-repo/scripts/setup.sh")))
+      (is (not (applies? "components/x/test/fixtures/run.sh")))
+      (is (applies? "examples/demo/run-demo.sh"))
+      (is (applies? "scripts/build.sh")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
