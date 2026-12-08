@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1177 reportable lines, over the 600-line budget; the override and its
+is 1193 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -107,10 +107,12 @@ rationale are in the PR description.
   BusyBox. The JVM stops itself with 75 (EX_TEMPFAIL), which is neither.
 - The JVM program `load-file`s each written file under a classpath
   directory whose first form is an `ns` or `clojure.core/ns` form; the
-  reader skips comments before it. A path counts as under a classpath
-  directory as given or with its links resolved: the class loader finds a
-  file below a link in `src`, so a broken namespace there fails, and so
-  does one written through a link to `src`. `load-file` compiles each exact written source. `require`
+  reader skips comments before it. A written file is on the classpath
+  when the class loader finds it: a trailing part of its path names a
+  classpath resource, in any classpath directory, that is the same file
+  with links resolved. So a broken namespace below a link in `src` fails
+  by either of its paths, and so does one written through a link to
+  `src`. `load-file` compiles each exact written source. `require`
   would not: it loads whichever file the classpath resolves the name to,
   and skips a name that an earlier `ns` form registered. Files whose namespace name the
   classpath resolves to them go first, each after the written namespaces
@@ -195,6 +197,12 @@ rationale are in the PR description.
 - A written namespace that another written namespace reaches only
   through an unwritten one, or through a `require` outside its `ns` form,
   loads twice: once through the `require` and once through `load-file`.
+- A written namespace whose `ns` form requires another written one with
+  `:reload` or `:reload-all` loads that one a second time, as requiring
+  it would in any JVM that had already loaded it. Top-level forms that
+  fail when run twice then fail the gate. Not loading the required file
+  first instead would leave it unchecked when the requiring file fails
+  before its require.
 - A written file whose first form is not an `ns` form is not loaded, even
   when an `ns` form follows. This covers files such as
   `data_readers.clj` and the `in-ns` parts of a namespace.
@@ -372,11 +380,16 @@ rationale are in the PR description.
     `timeout(1)`'s statuses, it fails under uutils, as it did in CI; with
     124 as the JVM's own status, the hook-then-fail case reads as timed
     out and fails;
-  - a broken namespace fails both below `src/demo`, a link to a
-    directory outside the classpath, and when written through `linked`, a
-    link to `src`. At the prior head, the first case passed with an
-    off-classpath warning. Mutation checks: with only the resolved path,
-    the first case fails; with only the path as given, the second fails;
+  - a broken namespace below `src/demo`, a link to `shared/demo`, fails
+    whether written at `src/demo/caller.clj` or at
+    `shared/demo/caller.clj`, and so does one written through `linked`, a
+    link to `src`. Two heads back, the first case passed with an
+    off-classpath warning; at the prior head, the second did. A broken
+    `demo.caller` written in `lib`, a classpath directory after `src`,
+    fails while `src` holds a loadable one. Mutation checks: comparing a
+    resource's path without resolving links fails both `shared/demo`
+    cases; taking only the first resource for a name fails the `lib`
+    case;
   - no `.cpcache` is left;
   - a checkout without `deps.edn` is skipped.
 

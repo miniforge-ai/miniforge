@@ -404,6 +404,13 @@
                             [(written-file shadow-path unloadable-caller :create)])]
       (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) "No such var: dep/absent"))))
+  (testing "given a broken demo.caller written in lib, a classpath directory after src, while src holds a loadable one → the written file fails the gate"
+    (let [result (check-in! (assoc (project-with-caller loadable-caller)
+                                   "deps.edn" (str/replace clojure-version-deps "[\"src\"]" "[\"src\" \"lib\"]")
+                                   "lib/demo/caller.clj" unloadable-caller)
+                            [(written-file "lib/demo/caller.clj" unloadable-caller :create)])]
+      (is (false? (:passed? result)))
+      (is (str/includes? (str (-> result :errors first :message)) "No such var: dep/absent"))))
   (testing "given a loadable written file declaring a namespace whose broken file is written after it → the broken file fails the gate"
     (let [result (check-in! (assoc (project-with-caller unloadable-caller) shadow-path loadable-caller)
                             [(written-file shadow-path loadable-caller :create)
@@ -525,6 +532,9 @@
           [["src/demo, a link to a directory outside the classpath, and demo.caller written there"
             {"src/.keep" "" "shared/demo/dep.clj" dep-source "shared/demo/caller.clj" unloadable-caller}
             ["src/demo" "shared/demo"] caller-path]
+           ["src/demo, a link to shared/demo, and demo.caller written at its path in shared/demo"
+            {"src/.keep" "" "shared/demo/dep.clj" dep-source "shared/demo/caller.clj" unloadable-caller}
+            ["src/demo" "shared/demo"] "shared/demo/caller.clj"]
            ["linked, a link to src, and demo.caller written through it"
             (project-with-caller unloadable-caller) ["linked" "src"] "linked/demo/caller.clj"]]]
     (testing (str "given " layout ", calling a var its dependency lacks → the gate fails with the JVM's error")
