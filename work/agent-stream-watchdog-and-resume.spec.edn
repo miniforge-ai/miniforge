@@ -65,7 +65,8 @@
                        "components/phase-software-factory/src/ai/miniforge/phase_software_factory/implement.clj"
                        "components/self-healing/src/ai/miniforge/self_healing/stream_recovery.clj"
                        "components/llm/src"
-                       "components/event-stream/src"]}
+                       "components/event-stream/src"
+                       "resources/config/default-user-config.edn"]}
 
  :spec/constraints
  ["Session ids MUST be persisted before the first tool call, otherwise resume is impossible"

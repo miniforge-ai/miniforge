@@ -30,7 +30,7 @@
     :relation :supporting}]
   :theme/completion-criteria
   ["checkpoint + resume works end-to-end — a killed run resumes with no re-run of successful phases"
-   "watchdog detects a stalled LLM stream within 90s and recovers via backend session-resume"
+   "a stalled LLM stream is detected within the llm client's stream idle timeout (the watchdog is its backstop) and recovers via backend session-resume"
    "worktree contents survive process death via scratch-ref; `miniforge recover <id>` restores them"
    "specs declaring :spec/depends-on block until their deps land"
    "event log carries tool names + args + results at trace level, not just 'tool-calling' pings"]

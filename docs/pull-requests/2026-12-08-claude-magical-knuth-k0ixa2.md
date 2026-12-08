@@ -60,8 +60,14 @@ Not started: `multi-backend-cli-parity`, `dogfood-handoff-redirect-loop`,
 `release_publish_test`, `release_test/release-includes-pr-info-test`,
 `sandbox_test/create-pr-unconfirmed-is-failure-test`,
 `release_retry_test/second-release-of-a-run-reuses-branch-and-pr-test` and
-`closed-pr-is-not-replaced-test`. The dogfood criterion is met by real
-`mf/` PRs, for example miniforge-ai/miniforge#2553. No spec lists it in
+`closed-pr-is-not-replaced-test`. The dogfood criterion is met by PRs the
+release phase opened itself: 65 `mf/` PRs carry its `generated-by:
+miniforge` front matter, for example miniforge-ai/miniforge#1227
+(2026-06-17, dogfood spec `dogfood-monitor-retest`), after the spec was
+written on 2026-05-26. A later regression made release fail to open
+miniforge-ai/miniforge#2553, which was opened by hand;
+miniforge-ai/miniforge#2471 fixed it (`gh pr create --head`) with tests.
+No `mf/` PR has been opened since that fix. No spec lists this spec in
 `:blocked-by`.
 
 ### Gaps found while checking
@@ -80,7 +86,7 @@ Not started: `multi-backend-cli-parity`, `dogfood-handoff-redirect-loop`,
   llm client's 420 s line timeout. Nothing reads that block on the phase
   context today, so the watchdog runs at its 480 s default. Wiring the
   block in without raising that value would kill legitimate silent turns.
-  The watchdog spec now says so.
+  The watchdog spec now says so and has that file in scope.
 - OPSV: `cli.workflow-runner.control/register-opsv-run-control!` has no
   caller, and nothing in production supplies `:opsv/pr-execution`.
   `phase-opsv.actuation-decision/input` hard-codes apply capability,
@@ -104,7 +110,12 @@ Not started: `multi-backend-cli-parity`, `dogfood-handoff-redirect-loop`,
   scopes the phase namespace list instead of `bases/tui/src`.
 - `work/themes.edn`: the `:dag-orchestration` and `:polylith-compliance`
   descriptions state current state instead of "never fires" and the fixed
-  summary mismatch.
+  summary mismatch. The `:dogfood-resilience` completion criterion
+  "watchdog detects a stalled LLM stream within 90s" dates from the 90 s
+  watchdog default; the watchdog now defaults to 480 s on purpose, as the
+  backstop behind the llm client's 420 s stream idle timeout. The
+  criterion now names the idle timeout as the detector and the watchdog as
+  its backstop.
 - `work/QUEUE.md` regenerated with `bb work:queue`.
 
 ### Not edited
