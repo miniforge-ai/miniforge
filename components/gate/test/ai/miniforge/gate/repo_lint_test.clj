@@ -1,0 +1,228 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.repo-lint-test
+  "The :repo-lint gate against real temp git repos. The repo's declared
+   linter is a stand-in script that prints, for each over-budget file it is
+   given, the exact SL003 line stratum-lint emits, and exits 1 as
+   stratum-lint does on a finding."
+  (:require [ai.miniforge.gate.interface :as gate]
+            [ai.miniforge.gate.stale-references-test :as git-fixture]
+            [clojure.java.shell :as shell]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} sl003-finding
+  "stratum-lint's finding for a file over the layer budget, after its path
+   and position."
+  "SL003 file uses 4 distinct layers (max 3); split the namespace or extract a component")
+
+(defn ^{:stratum 0} declaration-edn
+  "A repo-local config declaring one linter that runs `command`."
+  [command & {:as extra}]
+  (pr-str {:repo-lint/linters [(merge {:id         :stratum-lint
+                                       :extensions ["clj" "cljc"]
+                                       :command    command}
+                                      extra)]}))
+
+(def ^{:stratum 0} wide-src
+  "A namespace the stand-in reports over budget (by its name)."
+  "(ns wide)\n")
+
+(def ^{:stratum 0} short-timeout-ms
+  "A deadline the outliving command below cannot meet."
+  300)
+
+(def ^{:stratum 0} outliving-command
+  "A linter that outlives `short-timeout-ms` by far. The changed paths the
+   gate appends land in the shell's positional parameters, unused."
+  ["sh" "-c" "sleep 600"])
+
+(defn ^{:stratum 0} write!
+  "Write `files` ({path content}) into the worktree DIR without committing."
+  [dir files]
+  (doseq [[path content] files]
+    (let [f (java.io.File. ^String dir ^String path)]
+      (.mkdirs (.getParentFile f))
+      (spit f content))))
+
+(defn ^{:stratum 0} check
+  "Run the :repo-lint gate on DIR, measured from the commit BASE."
+  ([dir base] (check dir base {}))
+  ([dir base ctx]
+   (gate/check-gate :repo-lint {:code/base-refs [base]}
+                    (merge {:execution/worktree-path dir} ctx))))
+
+(defn ^{:stratum 0} host-executor
+  "An :execution/execute-fn that runs each command line with sh in its
+   :workdir (else DIR), recording [command opts] into CALLS."
+  [dir calls]
+  (fn [_executor _env-id command opts]
+    (swap! calls conj [command opts])
+    (let [r (shell/sh "sh" "-c" command :dir (get opts :workdir dir))]
+      {:ok? true :data {:exit-code (:exit r) :stdout (:out r) :stderr (:err r)}})))
+
+(deftest ^{:stratum 0} test-nowhere-to-run-skips-with-a-warning
+  (let [result (gate/check-gate :repo-lint {:code/base-refs ["HEAD"]} {})]
+    (is (true? (:passed? result)))
+    (is (= :repo-lint-skipped (-> result :warnings first :type)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} executor-failing
+  "`host-executor`, except that every git SUBCOMMAND exits 128."
+  [dir subcommand]
+  (let [run (host-executor dir (atom []))]
+    (fn [executor env-id command opts]
+      (if (str/includes? command (str "'" subcommand "'"))
+        {:ok? false :data {:exit-code 128 :stdout "" :stderr "fatal: simulated"}}
+        (run executor env-id command opts)))))
+
+(deftest ^{:stratum 1} test-a-repo-without-a-declaration-passes-silently
+  (let [dir  (git-fixture/temp-git-repo {"src/narrow.clj" "(ns narrow)\n"})
+        base (git-fixture/head-sha dir)]
+    (write! dir {"src/wide.clj" wide-src})
+    (is (= {:passed? true} (select-keys (check dir base) [:passed? :warnings])))))
+
+(deftest ^{:stratum 1} test-an-unusable-declaration-denies
+  (testing "given linters missing their :command → denied, naming the config"
+    (let [dir    (git-fixture/temp-git-repo
+                  {".miniforge/config.edn" (pr-str {:repo-lint/linters [{:id :x :extensions ["clj"]}]})})
+          result (check dir (git-fixture/head-sha dir))]
+      (is (false? (:passed? result)))
+      (is (= :repo-lint-declaration (-> result :errors first :type)))
+      (is (str/includes? (-> result :errors first :message) ".miniforge/config.edn"))))
+  (testing "given a config that is not EDN → denied"
+    (let [dir (git-fixture/temp-git-repo {".miniforge/config.edn" "{:repo-lint/linters"})]
+      (is (false? (:passed? (check dir (git-fixture/head-sha dir))))))))
+
+(deftest ^{:stratum 1} test-a-linter-that-cannot-finish-denies
+  (testing "given a command past its :timeout-ms → denied with the deadline"
+    (let [dir  (git-fixture/temp-git-repo
+                {".miniforge/config.edn" (declaration-edn outliving-command :timeout-ms short-timeout-ms)})
+          base (git-fixture/head-sha dir)
+          _    (write! dir {"src/wide.clj" wide-src})
+          message (-> (check dir base) :errors first :message)]
+      (is (str/includes? message (str short-timeout-ms " ms")))))
+  (testing "given a command that cannot start → denied"
+    (let [dir  (git-fixture/temp-git-repo
+                {".miniforge/config.edn" (declaration-edn ["miniforge-no-such-linter"])})
+          base (git-fixture/head-sha dir)]
+      (write! dir {"src/wide.clj" wide-src})
+      (is (false? (:passed? (check dir base)))))))
+
+(deftest ^{:stratum 1} test-an-empty-config-declares-nothing
+  (let [dir  (git-fixture/temp-git-repo {".miniforge/config.edn" ""})
+        base (git-fixture/head-sha dir)]
+    (write! dir {"src/wide.clj" wide-src})
+    (is (= {:passed? true} (select-keys (check dir base) [:passed? :warnings])))))
+
+(def ^{:stratum 1} declared-base
+  "Base-commit files of a repo that declares a stratum-lint stand-in,
+   lint.sh: an SL003 line for each file named *wide*, a refusal for any
+   file it should never be given (not Clojure), and, as a real linter does
+   for `--version`, a clean exit on any option."
+  {".miniforge/config.edn" (declaration-edn ["sh" "lint.sh"])
+   "lint.sh"               (str "status=0\n"
+                               "for f in \"$@\"; do\n"
+                               "  case \"$f\" in\n"
+                               "    -*) exit 0;;\n"
+                               "    *.md) echo \"$f: not a Clojure file\"; status=2;;\n"
+                               "    *wide*) echo \"$f:40:1: " sl003-finding "\"; status=1;;\n"
+                               "  esac\n"
+                               "done\n"
+                               "exit $status\n")
+   "src/narrow.clj"        "(ns narrow)\n"})
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-an-over-budget-file-denies-with-the-linter-output
+  (let [dir  (git-fixture/temp-git-repo declared-base)
+        base (git-fixture/head-sha dir)
+        _    (write! dir {"src/wide.clj" wide-src "README.md" "notes\n"})
+        result (check dir base)
+        [error & more] (:errors result)]
+    (testing "given an attempt that adds an over-budget namespace → denied"
+      (is (false? (:passed? result)))
+      (is (nil? more)))
+    (testing "the error names the linter and the one file it denies"
+      (is (= :stratum-lint (:linter error)))
+      (is (= ["src/wide.clj"] (:files error))))
+    (testing "the linter's output reaches the message verbatim"
+      (is (str/includes? (:message error) (str "src/wide.clj:40:1: " sl003-finding))))
+    (testing "a changed file without a declared extension is never given to it"
+      (is (not (str/includes? (:message error) "README.md"))))))
+
+(deftest ^{:stratum 2} test-only-changed-files-are-linted
+  (let [dir  (git-fixture/temp-git-repo (assoc declared-base "src/wide.clj" wide-src))
+        base (git-fixture/head-sha dir)]
+    (testing "given an over-budget file at the base that the change leaves alone → passes"
+      (write! dir {"src/narrow.clj" "(ns narrow)\n(def x 1)\n"})
+      (is (true? (:passed? (check dir base)))))))
+
+(deftest ^{:stratum 2} test-an-earlier-committed-attempt-is-still-linted
+  (let [dir  (git-fixture/temp-git-repo declared-base)
+        base (git-fixture/head-sha dir)]
+    (git-fixture/persist-attempt! dir {"src/wide.clj" wide-src})
+    (testing "given the file was committed by phase-boundary persistence → still denied"
+      (is (false? (:passed? (check dir base)))))))
+
+(deftest ^{:stratum 2} test-the-declaration-is-read-at-the-base-only
+  (let [dir  (git-fixture/temp-git-repo declared-base)
+        base (git-fixture/head-sha dir)]
+    (write! dir {"src/wide.clj"          wide-src
+                 ".miniforge/config.edn" (declaration-edn ["true"])})
+    (testing "given the worktree rewrites the declaration to a no-op → the base's linter still denies"
+      (is (false? (:passed? (check dir base)))))))
+
+(deftest ^{:stratum 2} test-a-governed-run-lints-through-the-executor
+  (let [dir   (git-fixture/temp-git-repo declared-base)
+        base  (git-fixture/head-sha dir)
+        calls (atom [])
+        _     (write! dir {"src/wide.clj" wide-src})
+        result (check dir base {:execution/execute-fn      (host-executor dir calls)
+                                :execution/capsule-workdir dir})
+        [command opts] (last @calls)]
+    (testing "given an executor → the linter runs through it, in the capsule workdir"
+      (is (false? (:passed? result)))
+      (is (= "'sh' 'lint.sh' 'src/wide.clj'" command))
+      (is (= dir (:workdir opts)))
+      (is (pos-int? (:timeout-ms opts))))
+    (testing "its output reaches the denial"
+      (is (str/includes? (-> result :errors first :message) sl003-finding)))))
+
+(deftest ^{:stratum 2} test-a-file-named-like-an-option-is-linted
+  (let [dir  (git-fixture/temp-git-repo declared-base)
+        base (git-fixture/head-sha dir)]
+    (write! dir {"--wide.clj" wide-src})
+    (testing "given a changed file named --wide.clj → the linter gets ./--wide.clj and denies"
+      (is (str/includes? (-> (check dir base) :errors first :message)
+                         (str "./--wide.clj:40:1: " sl003-finding))))))
+
+(deftest ^{:stratum 2} test-a-git-failure-never-passes-as-no-declaration
+  (let [dir  (git-fixture/temp-git-repo declared-base)
+        base (git-fixture/head-sha dir)
+        _    (write! dir {"src/wide.clj" wide-src})
+        via  #(check dir base {:execution/execute-fn (executor-failing dir %)})]
+    (testing "given git cannot list the base → skipped with a warning"
+      (is (= [true :repo-lint-skipped] ((juxt :passed? (comp :type first :warnings)) (via "ls-tree")))))
+    (testing "given the declaration is listed but git cannot read it → denied"
+      (is (= :repo-lint-declaration (-> (via "cat-file") :errors first :type))))
+    (testing "given git cannot list the changed files → denied"
+      (is (= :repo-lint-unlisted-changes (-> (via "diff") :errors first :type))))))
