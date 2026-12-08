@@ -25,6 +25,7 @@
    [ai.miniforge.agent.context-budget :as context-budget]
    [ai.miniforge.agent.model :as model]
    [ai.miniforge.agent.result-boundary :as result-boundary]
+   [ai.miniforge.agent.reviewer.addendum :as addendum]
    [ai.miniforge.agent.reviewer.artifact :as artifact]
    [ai.miniforge.agent.reviewer.gates :as gates]
    [ai.miniforge.agent.reviewer.issues :as issues]
@@ -73,20 +74,6 @@
       :build-shed       #(reviewer-prompts/build-review-prompt
                           input reviewer-prompts/format-artifact-manifest)
       :shed-count       (count (:code/files artifact))})))
-
-(defn- ^{:stratum 0} estimated-input-tokens
-  [system user-prompt]
-  (:estimated-input-tokens (llm/prompt-size-telemetry system user-prompt)))
-
-(defn- ^{:stratum 0} addendum-units
-  "Split a policy/knowledge addendum at natural markdown paragraph
-   boundaries. The greedy packer below preserves these units whenever
-   possible and only falls back to character chunks for a single oversized
-   paragraph."
-  [addendum]
-  (->> (str/split (or addendum "") #"\n{2,}")
-       (remove str/blank?)
-       vec))
 
 (def ^{:stratum 0} ^:private review-decision-rank
   {:approved 0
@@ -148,11 +135,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} fits-effective-window?
-  [system user-prompt effective-window]
-  (or (nil? effective-window)
-      (< (estimated-input-tokens system user-prompt) effective-window)))
-
 (defn- ^{:stratum 1} strongest-review-decision
   [reviews]
   (->> reviews
@@ -160,19 +142,6 @@
        (apply max-key #(get review-decision-rank % 0))))
 
 ;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} max-fitting-prefix-length
-  [base-system text user-prompt effective-window]
-  (loop [lo 1
-         hi (count text)
-         best 0]
-    (if (> lo hi)
-      best
-      (let [mid (quot (+ lo hi) 2)
-            prefix (subs text 0 mid)]
-        (if (fits-effective-window? (str base-system prefix) user-prompt effective-window)
-          (recur (inc mid) hi mid)
-          (recur lo (dec mid) best))))))
 
 (defn- ^{:stratum 2} combine-parsed-reviews
   [reviews]
@@ -197,23 +166,6 @@
                                                  "Review completed.")))))
 
 ;------------------------------------------------------------------------------ Layer 3
-
-(defn- ^{:stratum 3} split-oversized-addendum-unit
-  [base-system unit user-prompt effective-window]
-  (loop [remaining unit
-         chunks []]
-    (cond
-      (str/blank? remaining)
-      chunks
-
-      (fits-effective-window? (str base-system remaining) user-prompt effective-window)
-      (conj chunks remaining)
-
-      :else
-      (let [n (max-fitting-prefix-length base-system remaining user-prompt effective-window)]
-        (when (pos? n)
-          (recur (subs remaining n)
-                 (conj chunks (subs remaining 0 n))))))))
 
 (defn- ^{:stratum 3} combine-normalized-review-results
   "Combine split reviewer calls into one normalized result. Any split session
@@ -250,36 +202,6 @@
          :usable? true}))))
 
 ;------------------------------------------------------------------------------ Layer 4
-
-(defn- ^{:stratum 4} split-addendum-into-fitting-chunks
-  "Return addendum chunks that each fit with the base system and user prompt,
-   or nil when even the base system plus user prompt is over budget."
-  [base-system addendum user-prompt effective-window]
-  (when (and (not (str/blank? addendum))
-             (fits-effective-window? base-system user-prompt effective-window))
-    (loop [remaining (addendum-units addendum)
-           current ""
-           chunks []]
-      (if (empty? remaining)
-        (cond-> chunks
-          (not (str/blank? current)) (conj current))
-        (let [unit (first remaining)
-              more (rest remaining)
-              candidate (if (str/blank? current)
-                          unit
-                          (str current "\n\n" unit))]
-          (cond
-            (fits-effective-window? (str base-system candidate) user-prompt effective-window)
-            (recur more candidate chunks)
-
-            (not (str/blank? current))
-            (recur remaining "" (conj chunks current))
-
-            :else
-            (when-let [oversized-chunks
-                       (seq (split-oversized-addendum-unit
-                             base-system unit user-prompt effective-window))]
-              (recur more "" (into chunks oversized-chunks)))))))))
 
 (defn- ^{:stratum 4} invoke-reviewer-sessions
   [context llm-client user-prompt on-chunk systems monitor budget-usd max-turns]
@@ -335,22 +257,7 @@
 
 ;------------------------------------------------------------------------------ Layer 5
 
-(defn- ^{:stratum 5} review-session-systems
-  "Resolve the system prompts to use for the review. Most reviews use one
-   system prompt. If the compiled policy/knowledge addendum pushes the shed
-   prompt over budget, split that addendum across multiple LLM sessions so
-   every compiled rule is still applied."
-  [base-system behavior-addendum user-prompt prompt-budget]
-  (if-not (:over-after-shed? prompt-budget)
-    [(str base-system behavior-addendum)]
-    (when-let [chunks (seq (split-addendum-into-fitting-chunks
-                            base-system behavior-addendum user-prompt
-                            (:effective-window prompt-budget)))]
-      (mapv #(str base-system %) chunks))))
-
-;------------------------------------------------------------------------------ Layer 6
-
-(defn ^{:stratum 6} create-reviewer
+(defn ^{:stratum 5} create-reviewer
   "Create a Reviewer agent with optional configuration overrides.
 
    The Reviewer performs LLM-backed semantic code review plus deterministic
@@ -443,7 +350,7 @@
                                         :window (:window prompt-budget)
                                         :estimated-tokens-before (:est-full prompt-budget)
                                         :estimated-tokens-after (:est-final prompt-budget)}}))
-                  session-systems (review-session-systems
+                  session-systems (addendum/review-session-systems
                                    base-system behavior-addendum
                                    user-prompt prompt-budget)
                   split-session? (> (count session-systems) 1)
