@@ -30,7 +30,7 @@
     :relation :supporting}]
   :theme/completion-criteria
   ["checkpoint + resume works end-to-end — a killed run resumes with no re-run of successful phases"
-   "watchdog detects a stalled LLM stream within 90s and recovers via backend session-resume"
+   "a stalled LLM stream is detected within the llm client's stream idle timeout (the watchdog is its backstop) and recovers via backend session-resume"
    "worktree contents survive process death via scratch-ref; `miniforge recover <id>` restores them"
    "specs declaring :spec/depends-on block until their deps land"
    "event log carries tool names + args + results at trace level, not just 'tool-calling' pings"]
@@ -61,9 +61,10 @@
   :theme/title "Polylith compliance"
   :theme/description
   "Keep `poly check` at zero errors and warnings so structural drift cannot
-   weaken release signal. The remaining active work is TUI optional-phase
-   loading: raw test errors and project summaries must agree without adding
-   unnecessary project dependencies."
+   weaken release signal. The remaining active work is optional phase
+   loading: a project that omits a listed phase brick reports a skip
+   instead of failing unrelated tests, without adding unnecessary project
+   dependencies."
   :theme/informative-spec nil
   :theme/normative-refs
   [{:doc "specs/normative/N1-architecture.md" :section "§4 Polylith conventions"
@@ -82,11 +83,13 @@
  {:theme/id :dag-orchestration
   :theme/title "DAG orchestration"
   :theme/description
-  "Miniforge's DAG executor exists and is wired but never fires for
-   LLM-generated plans because `plan-from-agent` output doesn't reach
-   the DAG check with a :plan/id. Unlocking this turns every non-trivial
-   spec from a monolithic implement phase into parallel child workflows
-   — the single biggest leverage point for dogfood efficiency."
+  "The DAG executor fires for LLM-generated plans: planner output
+   carries a :plan/id, and every plan with tasks runs through the DAG
+   executor, so independent tasks run as parallel child workflows
+   instead of one monolithic implement phase — the single biggest
+   leverage point for dogfood efficiency. Remaining:
+   reject cyclic plans at plan time and pin activation with an
+   end-to-end test."
   :theme/informative-spec "specs/informative/I-DAG-ORCHESTRATION.md"
   :theme/normative-refs
   [{:doc "specs/normative/N2-workflows.md" :section "§13"

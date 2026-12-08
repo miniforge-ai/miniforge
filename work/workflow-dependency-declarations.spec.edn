@@ -83,6 +83,6 @@
   :theme :dogfood-resilience
   :rationale "Prevents cross-spec races like gates-vs-remediation (2026-04-17). Uses the same supervisor machinery DAG orchestration needs for intra-spec dependencies, so lands cheaply after DAG."
   :blocks []
-  :blocked-by ["plan-from-agent-dag-wiring.spec.edn"]}
+  :blocked-by []}
 
  :spec/workflow-type :canonical-sdlc}

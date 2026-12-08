@@ -430,6 +430,14 @@
   {:doc  "Install Polylith CLI"
    :task (brew-install "polyfy/polylith/poly")}
 
+  install:ripgrep:apt
+  {:doc  "Install ripgrep with apt (Debian/Ubuntu, such as the CI runner); mcp-context-server's context_grep searches with it"
+   :task (doseq [command [["sudo" "apt-get" "update"]
+                          ["sudo" "apt-get" "install" "-y" "ripgrep"]]]
+           (let [exit (apply run-stream! command)]
+             (when-not (zero? exit)
+               (System/exit exit))))}
+
   install:podman
   {:doc  "Install Podman (macOS courtesy via brew) + initialize a default machine"
    :task (do

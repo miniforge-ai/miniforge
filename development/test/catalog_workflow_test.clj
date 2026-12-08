@@ -22,6 +22,14 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(deftest ^{:stratum 0} recovery-is-explicit-and-enters-the-trusted-cycle-as-data
+  (let [workflow (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml"))
+        turn (first (filter #(= "turn" (:id %)) (get-in workflow [:jobs :cycle :steps])))]
+    (is (= false (get-in workflow [true :workflow_dispatch :inputs :retry_id :required])))
+    (is (= "string" (get-in workflow [true :workflow_dispatch :inputs :retry_id :type])))
+    (is (= "${{ inputs.retry_id }}" (get-in turn [:env :OSS_RETRY_ID])))
+    (is (str/includes? (:run turn) "--retry-id \"$OSS_RETRY_ID\""))))
+
 (deftest ^{:stratum 0} implementation-has-no-catalog-or-write-token-and-publishers-never-execute-it
   (let [workflow (yaml/parse-string (slurp ".github/workflows/oss-improvement.yml"))
         jobs (:jobs workflow)

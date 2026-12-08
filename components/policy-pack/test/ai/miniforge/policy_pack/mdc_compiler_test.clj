@@ -497,7 +497,14 @@
   (testing "no globs → :file-globs absent from applies-to"
     (let [content "---\ndewey: \"001\"\n---\nBody"
           rule (:rule (sut/mdc->rule "test.mdc" content))]
-      (is (not (contains? (:rule/applies-to rule) :file-globs))))))
+      (is (not (contains? (:rule/applies-to rule) :file-globs)))
+      (is (not (contains? (:rule/applies-to rule) :exclude-globs)))))
+
+  (testing "excludeGlobs compiles to :exclude-globs beside :file-globs"
+    (let [content "---\nglobs:\n  - \"**/*.sh\"\nexcludeGlobs:\n  - \"**/fixtures/**\"\n---\nBody"
+          rule (:rule (sut/mdc->rule "test.mdc" content))]
+      (is (= ["**/*.sh"] (get-in rule [:rule/applies-to :file-globs])))
+      (is (= ["**/fixtures/**"] (get-in rule [:rule/applies-to :exclude-globs]))))))
 
 (deftest ^{:stratum 0} mdc->rule-error-handling-test
   (testing "returns failure result on exception"
