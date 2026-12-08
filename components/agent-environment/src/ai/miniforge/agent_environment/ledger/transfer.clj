@@ -69,11 +69,14 @@
   [(printing/plain-content-hash (mapv str k)) (printing/plain-pr-str k)])
 
 (defn- ^{:stratum 0} plain-date
-  "A `Date` subclass as the equal `java.util.Date`: `java.sql.Date` refuses
-   the `toInstant` the digest needs. A `java.sql.Timestamp` is kept, as a
-   plain Date drops its nanoseconds; the lossless write check refuses it."
+  "Any `Date` as a new `java.util.Date` at the same time. The export then
+   shares no mutable Date with the store, so one changed while export runs
+   cannot leave the file unlike its digest, and a subclass such as
+   `java.sql.Date` exports as the Date restore reads. A
+   `java.sql.Timestamp` is kept, as a plain Date drops its nanoseconds;
+   the lossless write check refuses it."
   [x]
-  (if (and (instance? Date x) (not= Date (class x)) (not (instance? java.sql.Timestamp x)))
+  (if (and (instance? Date x) (not (instance? java.sql.Timestamp x)))
     (Date. (.getTime ^Date x))
     x))
 

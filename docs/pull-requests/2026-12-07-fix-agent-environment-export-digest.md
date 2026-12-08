@@ -63,6 +63,15 @@ read.
 2. An entry holding a Date and an Instant for one moment in one set used to be refused by export
    (`:ledger/no-canonical-form`). It now exports and restores.
 
+## Review Findings
+
+Copilot's first review found one issue, fixed: the digest was taken over a detached copy of the
+records, but the document written still shared ordinary `java.util.Date` objects with the store. A
+Date changed between hashing and writing made export report success for a file restore then
+refused as a digest mismatch. `plain-date` now copies every Date except a `java.sql.Timestamp`,
+which export still refuses. A test that moves the source Date between the two encodings failed
+before the fix and passes after it.
+
 ## Not in This PR
 
 1. Exporting and restoring the journal ledger's history. That is the next PR for this issue.
@@ -79,7 +88,9 @@ read.
    writes nothing.
 4. Mutants: with the old content hash digest, 9 assertions fail and the `Instant/MAX` case throws
    `DateTimeException`; without the read-back step, the sorted-set case fails restore.
-5. The component's suite passes: 176 tests, 671 assertions.
+5. A source Date changed after export's first encoding leaves the export restorable, with the
+   Date as it was.
+6. The component's suite passes: 177 tests, 674 assertions.
 
 ## Deployment Plan
 

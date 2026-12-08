@@ -24,6 +24,7 @@
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger-faults :as faults :refer [outage-world]]
+   [ai.miniforge.agent-environment.ledger.codec :as codec]
    [ai.miniforge.agent-environment.ledger.disk :as disk]
    [ai.miniforge.agent-environment.ledger.transfer :as transfer]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -101,6 +102,8 @@
           (if (pos? (first (swap-vals! left dec))) faults/down written)))
       (entries [_] (store/entries inner)))))
 
+(def ^{:stratum 0} date-change-ms 1000)
+
 (defn- ^{:stratum 0} with-escaped-surrogate
   "Export `text` with its first entry marked by an escaped unpaired
    surrogate, which EDN reads but no UTF-8 can hold."
@@ -142,6 +145,16 @@
       (parts :lease) (assoc-in (conj entry :entry/environment :environment/lease :lease/tenant-id) tenant))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} encode-then-change
+  "`encode`, which after its first call moves Date `at` on by
+   `date-change-ms`, as a caller changing a Date while export runs."
+  [encode ^Date at]
+  (let [calls (atom 0)]
+    (fn [x]
+      (let [bytes (encode x)]
+        (when (= 1 (swap! calls inc)) (.setTime at (+ (.getTime at) date-change-ms)))
+        bytes))))
 
 (defn- ^{:stratum 1} export-path [] (str (io/file (temp-dir) "ledger-export.edn")))
 
@@ -352,3 +365,14 @@
     (env/export-ledger! s file)
     (rewritten! file (partial marked #{1.0}))
     (is (= :ledger-export/digest-mismatch (detail (env/restore-ledger! (env/memory-ledger) file))))))
+
+(deftest ^{:stratum 2} test-a-date-changed-during-export-leaves-the-export-as-digested
+  (let [s (env/memory-ledger)
+        at (Date. 0)
+        file (export-path)
+        target (env/memory-ledger)]
+    (store/write-entry! s bare-key nil (assoc (keyed-entry bare-key) :entry/requested-at at))
+    (with-redefs [codec/encode (encode-then-change codec/encode at)]
+      (is (= 1 (:ledger-export/count (env/export-ledger! s file)))))
+    (is (= {:ledger-restore/written [bare-key] :ledger-restore/unchanged []} (env/restore-ledger! target file)))
+    (is (= (Date. 0) (:entry/requested-at (:ledger/entry (store/read-entry target bare-key)))))))
