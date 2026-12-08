@@ -10,8 +10,11 @@ paths:
   - "**/views/**/*.clj"
   - "**/views.clj"
   - "components/tui-views/**/*.clj"
+  - "components/tui-engine/**"
   - "components/web-dashboard/**/*.clj"
   - "bases/cli/**/tui/**/*.clj"
+  - "bases/cli/**/tui.clj"
+  - "bases/cli/**/web/**/*.clj"
   - "**/messages/*.edn"
 ---
 
