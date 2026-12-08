@@ -77,6 +77,15 @@
             is left as a token"
     (let [code (stale/code-text "[\\space \\newline \\u0041]")]
       (is (not-any? #(stale/token-present? code %) ["pace" "ewline" "0041"]))))
+  (testing "given a space character literal → it ends at the next whitespace,
+            as the reader's does"
+    (is (stale/token-present? (stale/code-text "[\\  :kept/key]") ":kept/key")))
+  (testing "given a regex literal that escapes a newline → it ends at its own
+            closing quote, and the code before the next string is kept"
+    (is (= #{"kept-def" ":kept/key"}
+           (stale/content-tokens
+            (stale/code-text
+             "(def p #\"a\\\nb\")\n(def kept-def :kept/key)\n(f \"s\")")))))
   (testing "given a line comment ended by a carriage return → the code
             after it is kept"
     (is (stale/token-present? (stale/code-text ";; note\r(f :kept/key)")

@@ -38,9 +38,12 @@ gate reads it as kept.
    - Layer 0: `prose-pattern` matches a string literal, a line comment, or a
      character literal, as the reader reads each.
      - A line comment ends at a newline or a carriage return.
-     - A character literal is matched whole (`\space`, `\u0041`), so `\"`
-       and `\;` open no string or comment, and no part of a name such as
-       `pace` is left behind as a token.
+     - An escape is a backslash and the next character, a line terminator
+       included (`(?s)`), since a regex literal may escape a newline.
+     - A character literal is matched whole, as the reader's `readToken`
+       reads it: up to whitespace or a terminating macro (`\space`,
+       `\u0041`). So `\"` and `\;` open no string or comment, and no part
+       of a name such as `pace` is left behind as a token.
      - The quantifiers are possessive, so a long string literal cannot
        overflow the stack.
    - Layer 0: `prose-blank` turns a string literal into `""` and anything
@@ -77,9 +80,11 @@ Limits:
    each gate fixture.
    - `code-text-blanks-prose-and-keeps-code` covers docstring, comment and
      regex keywords; escaped quotes; `\"` and `\;` character literals;
-     named and unicode character literals; a comment ended by a carriage
-     return; a string type hint; and a 200,000-character string literal,
-     with and without escapes.
+     named and unicode character literals; a space character literal
+     before a key; a regex literal that escapes a newline, with code before
+     the next string; a comment ended by a carriage return; a string type
+     hint; and a 200,000-character string literal, with and without
+     escapes.
    - `check-passes-when-a-docstring-naming-a-key-is-deleted` reproduces run
      14. It fails on `main`.
    - `check-denies-a-removal-a-comment-still-names` checks that the consumer
@@ -97,10 +102,12 @@ Limits:
    - A line comment that runs past a carriage return.
    - A string literal blanked to a space.
    - A backtracking `prose-pattern`, which throws `StackOverflowError`.
-3. All gate component tests pass: 285 tests, 1040 assertions.
+   - `prose-pattern` without `(?s)`.
+   - A character literal that runs through whitespace.
+3. All gate component tests pass: 285 tests, 1042 assertions.
 4. `bb pre-commit` passes with `MINIFORGE_STRATUM_BUDGET_MODE=warn`. Its
-   only finding is SL003 on `stale_references.clj`. Commit budgets: 108
-   and 133 of 200 lines.
+   only finding is SL003 on `stale_references.clj`. Commit budgets: 108,
+   133 and 24 of 200 lines.
 
 ## Review
 
@@ -110,6 +117,18 @@ lost code that the raw text kept. Each is fixed and has a regression test:
 - `\space` left `pace`, which hid the removal of a def named `pace`.
 - `^"[B"` became `^`, so `def-name-pattern` no longer found the hinted def.
 - A comment ended by a bare carriage return ran to the end of the file.
+
+Its second review raised two more:
+
+- A regex literal that escaped a physical newline did not match, so its
+  closing quote paired with the next string's opening quote and the code
+  between was blanked. Fixed with `(?s)`, with a regression test.
+- A space character literal (a backslash and a space) was said to swallow
+  the key after it.
+  Not changed: the reader reads `[\ :ledger/skipped]` as one token and
+  throws `Unsupported character`, and `prose-pattern` reads it the same
+  way. A space literal followed by whitespace stops there, which a new
+  test pins.
 
 ## Deployment Plan
 

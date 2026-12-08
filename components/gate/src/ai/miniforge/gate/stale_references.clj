@@ -129,12 +129,15 @@
 (def ^{:stratum 0} prose-pattern
   "The prose in Clojure source: a string literal (docstrings and regex
    literals included) and a line comment, which ends at a newline or a
-   carriage return as the reader's does. A character literal is matched
-   whole, as the reader reads it (`\\space`, `\\u0041`), so a quote or
-   semicolon character opens neither and no part of its name is left as
-   a token. Possessive, so a long string literal cannot overflow the
-   stack."
-  #"\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|;[^\r\n]*+|\\.[^\s,;\"@^`~()\[\]{}\\]*+")
+   carriage return as the reader's does. An escape is a backslash and the
+   character after it, a line terminator included (`(?s)`): a regex
+   literal may escape a newline. A character literal is matched whole, as
+   the reader reads it: the character after the backslash, then every
+   character up to whitespace or a terminating macro (`\\space`,
+   `\\u0041`). So a quote or semicolon character opens neither, and no
+   part of its name is left as a token. Possessive, so a long string
+   literal cannot overflow the stack."
+  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|;[^\r\n]*+|\\.[^\s,;\"@^`~()\[\]{}\\]*+")
 
 (defn- ^{:stratum 0} prose-blank
   "What `code-text` leaves of a `prose-pattern` match: an empty string
