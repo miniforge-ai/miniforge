@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 839 reportable lines, over the 600-line budget; the override and its
+is 850 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -93,8 +93,10 @@ rationale are in the PR description.
   so a later `git add -A` cannot stage it. Where `timeout(1)` is
   installed, the script runs the JVM under `timeout -s KILL`, 10 s past
   the bound: `clojure.main` loads a classpath `user.clj` before the
-  program, and with it the program's watchdog, starts. A SIGKILL exit
-  (137) reads as timed out.
+  program, and with it the program's watchdog, starts. Either status that
+  `timeout(1)` gives for its SIGKILL reads as timed out: 124 from uutils,
+  as on the CI runners' Ubuntu 26.04, or 137 from GNU coreutils and
+  BusyBox. The JVM stops itself with 75 (EX_TEMPFAIL), which is neither.
 - The JVM program `load-file`s each written file under a classpath
   directory whose first form is an `ns` form; the reader skips comments
   before it. `load-file` compiles each exact written source. `require`
@@ -175,7 +177,9 @@ rationale are in the PR description.
 ## Testing Plan
 
 - `gate/load/program_test.clj` (unit): picks targets and maps each outcome:
-  timed out (the run's bound, the JVM's own report, or a SIGKILL exit), no `deps.edn`,
+  timed out (the run's bound, the JVM's own report, or `timeout(1)`'s 124
+  or 137), the watchdog's status without a report (fails with the JVM's
+  error), no `deps.edn`,
   exit 78 without the no-deps marker, a report with files off the
   classpath, exit 0 without a report, and a failure through stderr or
   stdout.
@@ -229,8 +233,12 @@ rationale are in the PR description.
     watchdog, the second runs to the outer bound and fails;
   - a classpath `user.clj` that blocks is killed by `timeout(1)` before
     the run's bound, and the gate reports a timeout. The test runs where
-    `timeout(1)` is installed. Mutation check: without the `timeout(1)`
-    wrapper, it runs to the outer bound and fails;
+    `timeout(1)` is installed; it passes under GNU coreutils 9.4 (137)
+    and uutils 0.0.24 (124). Mutation checks: without the `timeout(1)`
+    wrapper, it runs to the outer bound and fails; without 124 among
+    `timeout(1)`'s statuses, it fails under uutils, as it did in CI; with
+    124 as the JVM's own status, the hook-then-fail case reads as timed
+    out and fails;
   - no `.cpcache` is left;
   - a checkout without `deps.edn` is skipped.
 

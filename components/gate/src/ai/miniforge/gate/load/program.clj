@@ -39,17 +39,23 @@
   {:gate.load/no-deps true})
 
 (def ^{:stratum 0} self-stop-exit-code
-  "The load JVM's status when it stops itself at its bound, as timeout(1)'s."
-  124)
+  "The load JVM's status when it stops itself at its bound: sysexits'
+   EX_TEMPFAIL, which timeout(1) does not exit with, so that each of
+   `timeout-exit-codes` is timeout(1)'s."
+  75)
 
 (def ^{:stratum 0} halt-grace-ms
   "How long past its bound the load JVM's watchdog waits before it halts
    the JVM, so that the timed-out report is printed first."
   5000)
 
-(def ^{:stratum 0} killed-exit-code
-  "The load JVM's status when timeout(1) kills it with SIGKILL: 128 + 9."
-  137)
+(def ^{:stratum 0} timeout-exit-codes
+  "The load script's statuses when timeout(1) kills the JVM with SIGKILL:
+   124 where timeout(1) exits with its own status, as uutils' does, and
+   137 (128 + 9) where the signal ends the process the caller waits on:
+   GNU timeout(1) signals its own process group, and BusyBox's execs the
+   command."
+  #{124 137})
 
 (defn ^{:stratum 0} readable-str
   "X printed readably and in full, whatever printer bindings the caller
@@ -245,13 +251,13 @@
 
 (defn ^{:stratum 2} outcome->result
   "The gate result for a run OUTCOME of `load-command`. The JVM's stderr is
-   the failure output, or its stdout when stderr is empty. A SIGKILL exit,
-   as timeout(1) gives the JVM, reads as timed out."
+   the failure output, or its stdout when stderr is empty. Each of
+   `timeout-exit-codes` reads as timed out."
   [{:keys [exit out err timed-out?]} aliases timeout-ms]
   (let [report (report-of out)
         output (str/trim (if (str/blank? err) (str out) (str err)))]
     (cond
-      (or timed-out? (:gate.load/timed-out report) (= killed-exit-code exit))
+      (or timed-out? (:gate.load/timed-out report) (contains? timeout-exit-codes exit))
       (failed (messages/t :load/timed-out {:timeout-ms timeout-ms}))
 
       (and (= no-deps-exit-code exit) (= no-deps-report report))

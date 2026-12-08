@@ -212,7 +212,7 @@
     (when (fs/which "timeout")
       (let [outcome (bounded-run! {"src/user.clj" blocking-user-source "src/demo/dep.clj" dep-source} "src/demo/dep.clj")]
         (is (false? (:timed-out? outcome)))
-        (is (= program/killed-exit-code (:exit outcome)))
+        (is (contains? program/timeout-exit-codes (:exit outcome)))
         (is (= (messages/t :load/timed-out {:timeout-ms inner-bound-ms})
                (-> outcome :result :errors first :message)))))))
 
