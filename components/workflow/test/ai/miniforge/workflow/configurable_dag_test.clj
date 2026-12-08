@@ -21,6 +21,7 @@
    into the run context."
   (:require
    [ai.miniforge.workflow.configurable-dag :as configurable-dag]
+   [ai.miniforge.workflow.configurable-result :as results]
    [ai.miniforge.workflow.context :as context]
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
@@ -100,6 +101,13 @@
                  :plan result {:disable-dag-parallelization true}))))
     (testing "given another phase → nil"
       (is (nil? (configurable-dag/should-parallelize-plan? :implement result {}))))))
+
+(deftest ^{:stratum 2} test-agent-plan-artifact-runs-as-dag
+  (testing "given an agent plan phase's result → the plan its :plan artifact holds"
+    (let [plan (two-task-plan)
+          loop-result {:success true :artifact plan :metrics dag-orch/zero-metrics}
+          result (results/build-successful-phase-result loop-result {:phase/id :plan})]
+      (is (= plan (configurable-dag/should-parallelize-plan? :plan result {}))))))
 
 (deftest ^{:stratum 2} test-dag-tasks-reach-the-phase-callbacks
   (let [seen (atom nil)

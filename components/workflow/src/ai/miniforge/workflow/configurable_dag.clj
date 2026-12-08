@@ -33,11 +33,14 @@
   (messages/t :configurable/dag-execution-failed))
 
 (defn ^{:stratum 0} extract-plan-from-result
-  "Extract the first plan artifact from a phase result, if present."
+  "The first plan a phase result's artifacts carry, if any: a handler's raw
+   plan as is, or the plan an agent phase's :plan artifact holds as its
+   :artifact/content."
   [phase-result]
-  (some #(when (or (:plan/id %)
-                   (= :plan (:artifact/type %)))
-           %)
+  (some (fn [artifact]
+          (cond
+            (:plan/id artifact) artifact
+            (= :plan (:artifact/type artifact)) (:artifact/content artifact)))
         (:artifacts phase-result)))
 
 (defn- ^{:stratum 0} pre-completed-dag-task-ids
