@@ -29,7 +29,8 @@
    The base is the first resolvable of the artifact's :code/base-refs and
    the context's :execution/task-base-refs (both the implement phase's
    resume-aware candidates), then the environment's base SHA."
-  (:require [babashka.fs :as fs]
+  (:require [ai.miniforge.gate.shell :as gate-shell]
+            [babashka.fs :as fs]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
@@ -47,10 +48,9 @@
   ([ctx argv ok-exits]
    (let [r (try+
              (if-let [exec! (get ctx :execution/execute-fn)]
-               (let [quote #(str "'" (str/replace (str %) "'" "'\"'\"'") "'")
-                     wd    (get ctx :execution/capsule-workdir)
+               (let [wd    (get ctx :execution/capsule-workdir)
                      r     (exec! (get ctx :execution/executor) (get ctx :execution/environment-id)
-                                  (str/join " " (map quote argv)) (cond-> {} wd (assoc :workdir wd)))]
+                                  (str/join " " (map gate-shell/shell-quote argv)) (cond-> {} wd (assoc :workdir wd)))]
                  {:exit (get-in r [:data :exit-code] (if (:ok? r) 0 1))
                   :out  (str (get-in r [:data :stdout] ""))})
                (let [dir (get ctx :execution/worktree-path)]
