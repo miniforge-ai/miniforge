@@ -123,7 +123,10 @@
    directory when a classpath resource named by a trailing part of its
    path is the same file, links resolved: a file below a link in a
    classpath directory counts, by either path, and so does one written
-   through a link to a classpath directory. First come the files whose
+   through a link to a classpath directory. So does a file whose ns form
+   names a namespace the classpath resolves to it, as through a link named
+   unlike its target; for this, a file the reader cannot read is off the
+   classpath. First come the files whose
    namespace name the classpath resolves to them, each after the written
    namespaces its ns form loads (an :as-alias alone loads none): its
    dependencies' ns forms register their names, so its require does not
@@ -163,18 +166,18 @@
    a process once the JVM has killed its own. Before each halt, and in a shutdown
    hook for an exit a loaded namespace makes, it kills each process
    descended from the JVM, so no process a load started outlives it."
-  '(let [on-cp? (fn [path]
-                  (let [file  (.getCanonicalPath (java.io.File. path))
-                        names (.toPath (java.io.File. path))
-                        depth (.getNameCount names)
-                        same? (fn [url] (and (= "file" (.getProtocol url))
-                                             (= file (.getCanonicalPath (java.io.File. (.toURI url))))))]
-                    (some (fn [start]
-                            (some same? (enumeration-seq
-                                         (.getResources (ClassLoader/getSystemClassLoader)
-                                                        (.replace (str (.subpath names start depth))
-                                                                  java.io.File/separatorChar \/)))))
-                          (range depth))))
+  '(let [resource-here? (fn [path]
+                          (let [file  (.getCanonicalPath (java.io.File. path))
+                                names (.toPath (java.io.File. path))
+                                depth (.getNameCount names)
+                                same? (fn [url] (and (= "file" (.getProtocol url))
+                                                     (= file (.getCanonicalPath (java.io.File. (.toURI url))))))]
+                            (some (fn [start]
+                                    (some same? (enumeration-seq
+                                                 (.getResources (ClassLoader/getSystemClassLoader)
+                                                                (.replace (str (.subpath names start depth))
+                                                                          java.io.File/separatorChar \/)))))
+                                  (range depth))))
          ns-form (fn [path]
                    (with-open [r (java.io.PushbackReader. (clojure.java.io/reader path))]
                      (let [form (read {:eof nil :read-cond :allow} r)]
@@ -192,6 +195,9 @@
                       (let [ns-sym (second (ns-form path))]
                         (when (and (symbol? ns-sym) (resolves-to? ns-sym path))
                           ns-sym)))
+         on-cp? (fn [path]
+                  (or (resource-here? path)
+                      (try (named-here path) (catch Exception _ nil))))
          lib-names (fn [form]
                      (let [libspec? (fn [x] (or (symbol? x)
                                                 (and (vector? x) (or (nil? (second x)) (keyword? (second x))))))

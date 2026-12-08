@@ -535,6 +535,9 @@
            ["src/demo, a link to shared/demo, and demo.caller written at its path in shared/demo"
             {"src/.keep" "" "shared/demo/dep.clj" dep-source "shared/demo/caller.clj" unloadable-caller}
             ["src/demo" "shared/demo"] "shared/demo/caller.clj"]
+           ["src/demo, a link to shared/lib, and demo.caller written at its path in shared/lib"
+            {"src/.keep" "" "shared/lib/dep.clj" dep-source "shared/lib/caller.clj" unloadable-caller}
+            ["src/demo" "shared/lib"] "shared/lib/caller.clj"]
            ["linked, a link to src, and demo.caller written through it"
             (project-with-caller unloadable-caller) ["linked" "src"] "linked/demo/caller.clj"]]]
     (testing (str "given " layout ", calling a var its dependency lacks → the gate fails with the JVM's error")
@@ -558,16 +561,19 @@
       (is (true? (:passed? result))))))
 
 (deftest ^{:stratum 2} a-namespace-that-loads-passes-test
-  (testing "given a loadable namespace, a user.clj that prints without a newline, a file with no ns form, and one off the classpath → passes, warning of the last"
-    (let [result (check-in! (assoc (project-with-caller loadable-caller)
+  (testing "given a loadable namespace, a user.clj that prints without a newline, a file with no ns form, and two off the classpath, one the reader cannot read → passes, warning of the last two"
+    (let [unreadable "#tool/config {}\n"
+          result (check-in! (assoc (project-with-caller loadable-caller)
                                    "src/user.clj"     printing-user-source
                                    no-ns-path        "{}\n"
-                                   off-classpath-path "(ns tool)\n")
+                                   off-classpath-path "(ns tool)\n"
+                                   "scripts/config.clj" unreadable)
                             [(written-file caller-path loadable-caller :create)
                              (written-file no-ns-path "{}\n" :create)
-                             (written-file off-classpath-path "(ns tool)\n" :create)])]
-      (is (true? (:passed? result)))
-      (is (= [off-classpath-path] (mapv :path (:warnings result))))))
+                             (written-file off-classpath-path "(ns tool)\n" :create)
+                             (written-file "scripts/config.clj" unreadable :create)])]
+      (is (true? (:passed? result)) (-> result :errors first :message))
+      (is (= [off-classpath-path "scripts/config.clj"] (mapv :path (:warnings result))))))
   (testing "given a written namespace that catches a failed require of demo.opt, whose file declares demo.opt → passes"
     (let [client "(ns demo.client)\n(try (require 'demo.opt) (catch Exception _ nil))\n"
           result (check-in! {"deps.edn"         clojure-version-deps

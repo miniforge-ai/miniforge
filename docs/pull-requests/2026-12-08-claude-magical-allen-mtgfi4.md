@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1193 reportable lines, over the 600-line budget; the override and its
+is 1205 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -110,9 +110,11 @@ rationale are in the PR description.
   reader skips comments before it. A written file is on the classpath
   when the class loader finds it: a trailing part of its path names a
   classpath resource, in any classpath directory, that is the same file
-  with links resolved. So a broken namespace below a link in `src` fails
-  by either of its paths, and so does one written through a link to
-  `src`. `load-file` compiles each exact written source. `require`
+  with links resolved, or its `ns` form names a namespace that the
+  classpath resolves to that file. So a broken namespace below a link in
+  `src` fails by either of its paths, also when the link is named unlike
+  its target, and so does one written through a link to `src`. A file
+  outside the classpath whose first form does not read stays off it. `load-file` compiles each exact written source. `require`
   would not: it loads whichever file the classpath resolves the name to,
   and skips a name that an earlier `ns` form registered. Files whose namespace name the
   classpath resolves to them go first, each after the written namespaces
@@ -382,9 +384,14 @@ rationale are in the PR description.
     out and fails;
   - a broken namespace below `src/demo`, a link to `shared/demo`, fails
     whether written at `src/demo/caller.clj` or at
-    `shared/demo/caller.clj`, and so does one written through `linked`, a
-    link to `src`. Two heads back, the first case passed with an
-    off-classpath warning; at the prior head, the second did. A broken
+    `shared/demo/caller.clj`, and so does one written at
+    `shared/lib/caller.clj` with `src/demo` a link to `shared/lib`, and
+    one written through `linked`, a link to `src`. Three heads back, the
+    first case passed with an off-classpath warning; two heads back, the
+    second did; at the prior head, the third did. Mutation check: without
+    the `ns`-name test, the third case fails. A file outside the classpath
+    whose first form is an unknown tagged literal still passes with a
+    warning; without the `try` around the `ns`-name test, it fails. A broken
     `demo.caller` written in `lib`, a classpath directory after `src`,
     fails while `src` holds a loadable one. Mutation checks: comparing a
     resource's path without resolving links fails both `shared/demo`
