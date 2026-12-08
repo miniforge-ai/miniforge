@@ -117,6 +117,7 @@
   {"test:poly"        sut/poly-all
    "test:integration" sut/integration
    "test:kind"        sut/kind-integration
+   "test:native"      sut/kind-integration
    "test:dev"         sut/development
    "test:conformance" sut/conformance
    "test:graalvm"     sut/graalvm
