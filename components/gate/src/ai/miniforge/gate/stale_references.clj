@@ -89,7 +89,9 @@
             [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
             [clojure.java.shell :as shell]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [edamame.core :as edamame]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -166,13 +168,30 @@
   (let [s (str token)]
     (and (str/starts-with? s ":") (str/includes? s "/"))))
 
-(defn- ^{:stratum 0} require-forms
-  "The text of `content`'s require forms -- an ns form's (:require ...),
-   a (require ...) call, bb.edn's :requires (...) -- through one level of
-   nested forms. A namespace symbol anywhere else is data."
+(defn- ^{:stratum 0} ns-form
+  "`content`'s first form when it is an (ns ...) form, read as data with
+   Clojure's reader conditionals; nil when it is not, or cannot be read."
   [content]
-  (str/join "\n" (re-seq #"\(:?require\b(?:[^()]|\([^()]*\))*\)|:requires\s+\((?:[^()]|\([^()]*\))*\)"
-                         (str content))))
+  (try+
+    (let [form (edamame/parse-string (str content) {:all true :read-cond :allow :features #{:clj}
+                                                    :auto-resolve name :readers (constantly identity)
+                                                    :eof nil})]
+      (when (and (seq? form) (= 'ns (first form))) form))
+    (catch [:type :edamame/error] _ nil)
+    ;; A malformed regex literal throws PatternSyntaxException rather than
+    ;; an edamame error.
+    (catch RuntimeException _ nil)))
+
+(defn- ^{:stratum 0} libspec-names
+  "The namespaces a require libspec names: a symbol, a vector's head, a
+   quoted libspec, or each libspec of a prefix list under its prefix."
+  [spec]
+  (cond
+    (symbol? spec) [(str spec)]
+    (and (vector? spec) (symbol? (first spec))) [(str (first spec))]
+    (and (seq? spec) (= 'quote (first spec))) (libspec-names (second spec))
+    (and (seq? spec) (symbol? (first spec))) (map #(str (first spec) "." %)
+                                                  (mapcat libspec-names (rest spec)))))
 
 (defn- ^{:stratum 0} ns-source-suffixes
   [ns-name]
@@ -182,7 +201,7 @@
 (defn- ^{:stratum 0} family-aliases
   [content family]
   (map second (re-seq (re-pattern (str "\\[" (java.util.regex.Pattern/quote family)
-                                       "(?:\\.[^\\s\\]]*)?\\s+:as(?:-alias)?\\s+([^\\s\\])]+)"))
+                                       "(?:\\.[^\\s,\\]]*)?[\\s,]+:as(?:-alias)?[\\s,]+([^\\s,\\])]+)"))
                       (str content))))
 
 (defn- ^{:stratum 0} names-family?
@@ -258,20 +277,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} requires-ns?
-  "Whether a require form in `content` names exactly `ns-name`, so
-   `[a.b.c :as c]` does not require `a.b`. Public for tests."
-  [content ns-name]
-  (boolean (re-find (re-pattern (str "[\\s\\['(]" (java.util.regex.Pattern/quote ns-name) "(?=[\\s\\])])"))
-                    (require-forms content))))
-
-(defn- ^{:stratum 1} required-names
-  "The dotted names `content`'s require forms name -- every namespace it
-   requires, plus any :refer vector that opens with a dotted symbol,
-   which resolves to no source."
+(defn ^{:stratum 1} required-names
+  "The namespaces `content`'s ns form requires, prefix lists expanded. A
+   require anywhere else -- discarded, commented, called at run time or
+   quoted as data -- routes nothing. Public for tests."
   [content]
-  (into #{} (map second) (re-seq #"[\s\['(](\w[\w*+!?<>=-]*(?:\.[\w*+!?<>=-]+)+)(?=[\s\])])"
-                                 (require-forms content))))
+  (into #{} (comp (filter #(and (seq? %) (= :require (first %))))
+                  (mapcat rest)
+                  (mapcat libspec-names))
+        (drop 2 (ns-form content))))
 
 (defn ^{:stratum 1} ns-name-of
   "The namespace a Clojure file declares, or nil -- edn, bb.edn and
@@ -348,7 +362,8 @@
   (let [s (str content)]
     (and (str/starts-with? token ":")
          (token-present? s token)
-         (not (token-present? (str/replace s (str "(" token) "(") token)))))
+         (not (token-present? (str/replace s (re-pattern (str "\\([\\s,]*" (java.util.regex.Pattern/quote token))) "(")
+                              token)))))
 
 (defn- ^{:stratum 1} source-paths
   "Tracked paths and the change's own, new files included."
@@ -413,7 +428,7 @@
   [token producer-before {:keys [ns before after]}]
   (and (token-present? after token)
        (or (not (token-present? before token))
-           (not (requires-ns? producer-before ns)))))
+           (not (contains? (required-names producer-before) ns)))))
 
 (defn- ^{:stratum 2} first-hit
   "`{:file :line :text}` for the first line of `path` that references

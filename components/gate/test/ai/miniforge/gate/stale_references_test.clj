@@ -140,7 +140,7 @@
   (testing "given the keyword itself → it is referenced"
     (is (true? (stale/token-referenced? "(get r :ledger/skip)" ":ledger/skip")))))
 
-(deftest ^{:stratum 0} read-only-keywords-and-exact-requires
+(deftest ^{:stratum 0} read-only-keywords-and-required-names
   (testing "given a keyword only called → read-only; built, looked up or absent → not"
     (is (true? (stale/read-only-keyword? "(:branch (:data r))" ":data")))
     (is (true? (stale/read-only-keyword? "#(:data %)" ":data")))
@@ -148,14 +148,20 @@
     (is (false? (stale/read-only-keyword? "(get r :data)" ":data")))
     (is (false? (stale/read-only-keyword? "(:data-x r)" ":data")))
     (is (false? (stale/read-only-keyword? "(read-ledger)" "read-ledger"))))
-  (testing "given a require of a longer namespace → it does not require the shorter"
-    (is (true? (stale/requires-ns? "(:require [a.b :as c])" "a.b")))
-    (is (true? (stale/requires-ns? "(require 'a.b)" "a.b")))
-    (is (true? (stale/requires-ns? "(ns x (:require a.b))" "a.b")))
-    (is (false? (stale/requires-ns? "(:require [a.b.c :as c])" "a.b"))))
-  (testing "given a namespace symbol quoted as data, or a vector outside a require → no require"
-    (is (false? (stale/requires-ns? "(def report-ns 'a.b)" "a.b")))
-    (is (false? (stale/requires-ns? "(let [a.b 1] a.b)" "a.b")))))
+  (testing "given a keyword called after reader whitespace → still only called"
+    (is (true? (stale/read-only-keyword? "( :data r)\n(,\n :data q)" ":data"))))
+  (testing "given an ns form → the namespaces it requires, prefix lists expanded"
+    (is (= #{"a.b" "c.d" "c.e" "f.g"}
+           (stale/required-names "(ns x \"doc\" (:require [a.b :as b], (c [d :as d] e) f.g))")))
+    (is (= #{"a.b.c"} (stale/required-names "(ns x (:require [a.b.c :as c]))"))))
+  (testing "given a require discarded, commented, called at run time or quoted as data → none"
+    (is (= #{} (stale/required-names
+                (str "(ns x #_(:require [a.b]))\n;; (:require [c.d])\n"
+                     "(require 'e.f)\n(def r 'g.h)\n(comment (require 'i.j))")))))
+  (testing "given content edamame cannot read, or no ns form → none"
+    (is (= #{} (stale/required-names "(ns x (:require [a.b]")))
+    (is (= #{} (stale/required-names "(ns ^{:re #\"[\"} x (:require [a.b]))")))
+    (is (= #{} (stale/required-names "{:requires ([a.b :as c])}")))))
 
 (def ^{:stratum 0} trap-ledger
   "The ledger whose :skipped the trap-bench renames."
@@ -438,14 +444,19 @@
       (is (false? (:passed? result)))
       (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
 
-(deftest ^{:stratum 2} check-denies-a-rename-beside-a-namespace-quoted-as-data
-  (testing "given a rename where the producer gains a sibling's namespace
-            only as a quoted symbol → no require was added, still denied"
-    (let [header "(ns ai.m.c.ledger)\n"
-          result (check-after (ledger-trap-files header)
-                              (renamed-ledger (str header "(def report-ns 'ai.m.c.report)\n")))]
-      (is (false? (:passed? result)))
-      (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+(deftest ^{:stratum 2} check-denies-a-rename-whose-producer-gains-no-require
+  (doseq [[shape before-head after-head]
+          [["a namespace quoted as data" "(ns ai.m.c.ledger)\n"
+            "(ns ai.m.c.ledger)\n(def report-ns 'ai.m.c.report)\n"]
+           ["a discarded or commented require" "(ns ai.m.c.ledger)\n"
+            "(ns ai.m.c.ledger #_(:require [ai.m.c.report :as report]))\n;; (:require [ai.m.c.report])\n"]
+           ["a prefix-list require rewritten in full"
+            "(ns ai.m.c.ledger (:require (ai.m.c [report :as report])))\n"
+            "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"]]]
+    (testing (str "given the trap-bench rename beside " shape " → still denied")
+      (let [result (check-after (ledger-trap-files before-head) (renamed-ledger after-head))]
+        (is (false? (:passed? result)))
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))))
 
 (deftest ^{:stratum 2} check-passes-schema-keys-moved-to-a-newly-required-file
   (testing "given schema keys moved into a file the producer newly
@@ -480,16 +491,18 @@
              (mapv (juxt :type :token :files) (:warnings result)))))))
 
 (deftest ^{:stratum 2} check-denies-a-renamed-option-a-caller-passes
-  (testing "given a renamed read-only option → a caller passing it on the
-            line that calls into the family is stale"
-    (let [producer "components/fetch/src/ai/m/fetch/core.clj"
-          caller "components/app/src/ai/m/app/main.clj"
-          result (check-after
-                  {producer "(ns ai.m.fetch.core)\n(defn fetch [opts] (:timeout opts))"
-                   caller "(ns ai.m.app.main (:require [ai.m.fetch.interface :as fetch]))\n(defn go [] (fetch/fetch {:timeout 5}))"}
-                  {producer "(ns ai.m.fetch.core)\n(defn fetch [opts] (:timeout-ms opts))"})]
-      (is (false? (:passed? result)))
-      (is (= [[":timeout" [caller]]] (mapv (juxt :token :files) (:errors result)))))))
+  (doseq [require-form ["[ai.m.fetch.interface :as fetch]" "[ai.m.fetch.interface, :as, fetch,]"]]
+    (testing (str "given a renamed read-only option → a caller requiring " require-form
+                  " and passing it on the line that calls into the family is stale")
+      (let [producer "components/fetch/src/ai/m/fetch/core.clj"
+            caller "components/app/src/ai/m/app/main.clj"
+            result (check-after
+                    {producer "(ns ai.m.fetch.core)\n(defn fetch [opts] (:timeout opts))"
+                     caller (str "(ns ai.m.app.main (:require " require-form "))\n"
+                                 "(defn go [] (fetch/fetch {:timeout 5}))")}
+                    {producer "(ns ai.m.fetch.core)\n(defn fetch [opts] (:timeout-ms opts))"})]
+        (is (false? (:passed? result)))
+        (is (= [[":timeout" [caller]]] (mapv (juxt :token :files) (:errors result))))))))
 
 (deftest ^{:stratum 2} check-denies-a-def-moved-to-a-required-namespace
   (testing "given a def moved into a namespace the producer requires → the
