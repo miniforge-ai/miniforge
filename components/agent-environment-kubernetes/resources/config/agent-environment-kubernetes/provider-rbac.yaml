@@ -1,0 +1,113 @@
+# Title: Miniforge.ai
+# Author: Christopher Lester (christopher@miniforge.ai)
+# Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+#
+# The cluster access the Kubernetes environment provider needs, granted to
+# one service account. Every rule maps to kubectl calls the provider makes:
+# namespaces are created, read (kube-system's UID names the cluster),
+# waited on and deleted; pods are created, read, waited on and exec'd into;
+# preflight reads /readyz, the RuntimeClass and the eligible nodes. RBAC
+# cannot scope by namespace label, so the admission policy at the end
+# confines every write and exec to namespaces labelled as the provider's,
+# and requires each namespace it creates to enforce the restricted pod
+# security standard. Reads of pods stay cluster-wide.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: miniforge-agent-environment
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: provider
+  namespace: miniforge-agent-environment
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: miniforge-agent-environment-provider
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create"]
+  # kubectl exec over WebSockets is a GET; newer API servers also require create.
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["get", "create"]
+  - apiGroups: ["node.k8s.io"]
+    resources: ["runtimeclasses"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
+  - nonResourceURLs: ["/readyz"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: miniforge-agent-environment-provider
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: miniforge-agent-environment-provider
+subjects:
+  - kind: ServiceAccount
+    name: provider
+    namespace: miniforge-agent-environment
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: miniforge-agent-environment-provider
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "DELETE"]
+        resources: ["namespaces"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CONNECT"]
+        resources: ["pods/exec"]
+  matchConditions:
+    - name: provider-account
+      expression: "request.userInfo.username == 'system:serviceaccount:miniforge-agent-environment:provider'"
+  validations:
+    - expression: >-
+        request.resource.resource != 'namespaces' || request.operation != 'CREATE' ||
+        (has(object.metadata.labels) &&
+         'app.kubernetes.io/managed-by' in object.metadata.labels &&
+         object.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment' &&
+         'pod-security.kubernetes.io/enforce' in object.metadata.labels &&
+         object.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted')
+      message: "the provider may create only namespaces labelled as its own that enforce the restricted pod security standard"
+    - expression: >-
+        request.resource.resource != 'namespaces' || request.operation != 'DELETE' ||
+        (has(oldObject.metadata.labels) &&
+         'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
+         oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment')
+      message: "the provider may delete only namespaces labelled as its own"
+    - expression: >-
+        request.resource.resource != 'pods' ||
+        (has(namespaceObject.metadata.labels) &&
+         'app.kubernetes.io/managed-by' in namespaceObject.metadata.labels &&
+         namespaceObject.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment')
+      message: "the provider may create pods and exec only in namespaces labelled as its own"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: miniforge-agent-environment-provider
+spec:
+  policyName: miniforge-agent-environment-provider
+  validationActions: ["Deny"]
