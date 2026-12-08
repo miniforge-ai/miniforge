@@ -20,13 +20,16 @@ The outer Actions checkout had initialized them in a different directory.
 
 Initialize recursive submodules after worktree creation and before returning success.
 Use the revision in each gitlink; do not update remote branches.
-Return initialization errors through the executor result contract.
-The existing DAG executor owns this provisioning; no public interface changes or new dependencies.
+Force checkout mode so a configured submodule skip cannot report an empty worktree as ready.
+Bound the Git process tree with a two-minute configurable deadline and roll back failed initialization.
+Propagate explicit acquisition refusals through the workflow boundary, including local mode.
+The DAG executor owns provisioning; workflow owns refusal propagation. No public interface changes or new dependencies.
 
 ## Testing Plan
 
 Cover successful initialization, initialization failure, and existing creation fallback paths.
 Verify a real linked worktree can read its pinned standards.
+Cover local refusal without a baseline guard and governed partial-acquisition cleanup.
 Run normal hooks and current-head CI.
 
 ## Deployment Plan
@@ -42,4 +45,4 @@ The catalog request translation fix is independently mergeable.
 ## Checklist
 
 - [x] Keep pinned revisions and normal agent permissions.
-- [ ] Verify provisioning tests and live worktree reads.
+- [x] Verify provisioning tests and live worktree reads.

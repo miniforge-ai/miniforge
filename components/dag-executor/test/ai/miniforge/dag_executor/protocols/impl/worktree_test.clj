@@ -21,8 +21,10 @@
    [clojure.test :refer [deftest is testing]]
    [clojure.string :as str]
    [ai.miniforge.config.interface :as config]
+   [ai.miniforge.dag-executor.protocols.impl.worktree.config :as settings]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as timed-process]
    [ai.miniforge.dag-executor.protocols.impl.worktree-git-mock :as git-mock]
    [ai.miniforge.dag-executor.protocols.impl.worktree.archive :as worktree-archive]
    [ai.miniforge.dag-executor.protocols.impl.worktree.archive-steps :as worktree-archive-steps]
@@ -32,6 +34,13 @@
    [ai.miniforge.dag-executor.result :as result]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0} test-bounded-git-delegates-the-deadline-and-argv-to-the-owned-process-runner
+  (let [seen (atom nil)
+        timeout-ms (get (config/load-config-resource settings/resource-path) :submodule-timeout-ms)]
+    (with-redefs [timed-process/run-runtime-timed (fn [& args] (reset! seen (vec args)) {:exit 124 :out "" :err "deadline"})]
+      (is (= 124 (:exit (worktree/run-git {:timeout-ms timeout-ms} "-C" "/tmp/worktree" "submodule" "update"))))
+      (is (= [timeout-ms {:runtime/executable "git"} "-C" "/tmp/worktree" "submodule" "update"] @seen)))))
 
 ;; ============================================================================
 ;; create-worktree: lock and fallback strategy
@@ -59,20 +68,24 @@
                   worktree-paths/ensure-directory (fn [_] nil)
                   worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
       (is (result/ok? (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")))
-      (is (= ["-C" "/tmp/base/task-abc" "submodule" "update" "--init" "--recursive"] (last @calls)))
+      (is (= ["-C" "/tmp/base/task-abc" "submodule" "update" "--init" "--recursive" "--checkout"] (rest (last @calls))))
+      (is (pos-int? (get-in (last @calls) [0 :timeout-ms])))
       (is (= ["worktree" "add"] (take 2 (git-mock/subcommand (last (butlast @calls)))))))))
 
 (deftest ^{:stratum 0} test-submodule-initialization-failure-is-not-a-ready-worktree
-  (with-redefs [worktree/run-git (fn [& args]
+  (let [rolled-back (atom nil)]
+    (with-redefs [worktree/run-git (fn [& args]
                                  (if (= "submodule" (first (git-mock/subcommand args)))
                                    {:exit 1 :out "" :err "pinned revision unavailable"}
                                    {:exit 0 :out "" :err ""}))
+                worktree/remove-worktree (fn [path] (reset! rolled-back path) (result/ok {}))
                 worktree-paths/ensure-directory (fn [_] nil)
                 worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
     (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
       (is (result/err? r))
       (is (= :worktree-submodule-init-failed (get-in r [:error :code])))
-      (is (= "pinned revision unavailable" (get-in r [:error :message]))))))
+      (is (= "pinned revision unavailable" (get-in r [:error :message])))
+      (is (= "/tmp/base/task-abc" @rolled-back))))))
 
 (deftest ^{:stratum 0} create-worktree-resolves-branch-to-sha-before-add-test
   (testing "the parent branch is resolved to its sha before `worktree add -b` so the

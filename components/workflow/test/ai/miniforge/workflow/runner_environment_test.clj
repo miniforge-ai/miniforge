@@ -25,9 +25,22 @@
             [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.workflow.runner-environment :as env]
             [ai.miniforge.workflow.environment-test-fixtures :as fixture]
-            [ai.miniforge.workflow.environment-records :as records]))
+            [ai.miniforge.workflow.environment-records :as records]
+            [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0} test-local-acquisition-refusal-cannot-fall-back-to-the-callers-workspace
+  (with-redefs [dag/create-executor-registry identity
+                dag/select-executor (constantly ::stub)
+                dag/executor-type (constantly :worktree)
+                dag/executor-available? (constantly (dag/ok {:available? true}))
+                dag/acquire-environment! (constantly (dag/err :worktree-submodule-init-failed "pinned revision unavailable"))]
+    (try+
+      (env/acquire-execution-environment! (random-uuid) {:execution-mode :local})
+      (is false "Refused worktree acquisition must abort even without an expected-start-commit guard.")
+      (catch [:anomaly/category :anomalies.executor/acquisition-failed] failure
+        (is (= :worktree-submodule-init-failed (get-in failure [:acquisition/error :code])))))))
 
 (defn- ^{:stratum 0} persistence-context [worktree]
   (cond-> {:execution/executor ::stub-executor :execution/environment-id (random-uuid)}

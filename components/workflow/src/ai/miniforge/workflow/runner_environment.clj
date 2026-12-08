@@ -484,7 +484,8 @@
   "Acquire an isolated execution environment before pipeline starts.
    Boundary wrapper around the anomaly-returning executor availability check.
 
-   Returns env map, or nil (local) / throws (governed) on failure. Governed
+   Returns an env map. Explicit acquisition refusals throw in either mode.
+   Unavailable local executors and unexpected local exceptions still return nil. Governed
    acquisition failure deliberately escalates for legacy runner callers that
    rely on try+ exception flow; prefer anomaly-returning helpers such as
    `check-executor-for-mode` for non-boundary branching. A local resume whose
@@ -535,7 +536,9 @@
                        (build-env-record executor workflow-id mode env-config fns)))))))
           (catch Exception e
             (boundary/preserve-critical! e)
-            (when (= :governed mode) (throw e))
+            (when (or (= :governed mode)
+                      (= :anomalies.executor/acquisition-failed (:anomaly/category (ex-data e))))
+              (throw e))
             (log/warn env-logger :workflow :workflow/env-acquisition-failed
                       {:message (messages/t :env/acquisition-failed {:error (ex-message e)})})
             nil))]

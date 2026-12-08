@@ -30,9 +30,10 @@
   [executor workflow-id mode env-config {:keys [acquire-env! result-ok? result-unwrap]}]
   (let [task-id (if (uuid? workflow-id) workflow-id (random-uuid))
         result (acquire-env! executor task-id env-config)]
-    (when (result-ok? result)
+    (if (result-ok? result)
       (let [environment (result-unwrap result)]
         (ownership/transfer! executor (:environment-id environment)
-                             (partial describe executor mode environment))))))
+                             (partial describe executor mode environment)))
+      (boundary/refuse-acquisition! mode result))))
 
 (comment ::acquired-environment-records)
