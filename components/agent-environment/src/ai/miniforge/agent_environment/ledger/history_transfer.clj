@@ -112,9 +112,10 @@
   "Each of `chains` whose key equals a held one named apart, as a conflict
    at revision 1: the journal lists equal keys once, hiding a history."
   [chains held-keys]
-  (for [{k :ledger/key :as chain} chains
-        :when (some (fn [held] (and (= held k) (not= (chain-files/name-of held) (chain-files/name-of k)))) held-keys)]
-    (assoc chain :restore/conflict 1)))
+  (let [names (reduce (fn [m held] (update m held (fnil conj #{}) (chain-files/name-of held))) {} held-keys)]
+    (for [{k :ledger/key :as chain} chains
+          :when (seq (disj (get names k #{}) (chain-files/name-of k)))]
+      (assoc chain :restore/conflict 1))))
 
 (defn- ^{:stratum 0} publish-step
   "Publish `text` as `k`'s record at `revision` under `dir`; a refusal ends the run."

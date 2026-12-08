@@ -102,6 +102,10 @@ then listed one of them. An exported key equal to one the destination holds unde
 directory name is now a `ledger-restore-conflict` at revision 1, before any write, with a test on
 a populated destination that fails without the check.
 
+Its fifth review found that check quadratic: each exported key scanned every held key, so a
+10,000-key restore compared keys 100 million times. The held keys are now indexed once by key,
+equal keys sharing an entry with the directory names seen, and each exported key is one lookup.
+
 ## Not in This PR
 
 1. Guest paths cannot reach the ledger directory, and the store's API only appends; both were
