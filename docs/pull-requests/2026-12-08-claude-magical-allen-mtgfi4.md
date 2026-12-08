@@ -1,0 +1,175 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(gate): fail implement when a written namespace does not load
+
+## Overview
+
+Adds a `:load` gate and runs it on every implement. It requires each
+Clojure namespace the implementer wrote, in a JVM on the checkout's
+`clojure -Spath -A:dev:test` classpath, and fails with the JVM's error when
+one does not load. This PR also records the decision on the implement
+`:lint` gate. That change ships in a follow-up PR.
+
+## Motivation
+
+Linux dogfood run 12 (`work/rn-13-success-predicates.spec.edn`,
+`:workflow/type :simple`, plan → implement → done) reported "Workflow
+completed" and exited 0. It wrote
+`components/dag-executor/src/ai/miniforge/dag_executor/success_predicate.clj`,
+and requiring that file fails with `No such var: anomaly/anomaly-map?`.
+Every implement gate passed. None of them loads code:
+
+- `:syntax` reads the file and `:format` formats it. Both accept a call to a
+  var that the required namespace does not define.
+- `:lint` checks only policy packs from ctx `:policy-packs`. No shipped
+  workflow passes packs to implement, so the gate falls back to
+  `check-unused-vars`, a stub that returns `[]`. "Gate :lint passed" is
+  logged for a check that did not run.
+- The simple workflow has no verify phase. 16 specs in `work/` use it,
+  including 15 rn-* specs.
+
+## Decisions
+
+### 1. Load the written namespaces: a `:load` gate on implement
+
+Chosen over the other two options:
+
+- **A verify phase in `simple.edn`.** This would catch only runs of the
+  simple workflow, and only by running the whole test suite. `:load`
+  checks exactly the namespaces the change wrote, in seconds. It also runs
+  wherever implement's default gates run, including in canonical-sdlc,
+  where implement's `:on-fail :implement` hands the JVM's error back to
+  the implementer instead of waiting for verify.
+- **Moving the rn-* specs to a full SDLC workflow.** This would not change
+  what simple reports for any other spec.
+
+`:load` is in implement's default gates (`config/phase/defaults.edn`), in
+canonical-sdlc's implement override, and in the CLI's inline comment-fix
+workflow. A workflow that overrides implement's `:gates` gets `:load` only
+when it lists the gate.
+
+### 2. Remove the implement `:lint` gate (follow-up PR)
+
+Chosen over delegating to the pre-verify linter runner:
+
+- clj-kondo without an analysis cache also passes run 12's error, a call to
+  a var defined in another namespace. `:load` catches that error.
+- The runner lints the directories in `tech-fingerprints.edn`
+  (`clj-kondo --lint src ...`). Run on an implement artifact in this
+  Polylith workspace, which has no root `src`, it fails with
+  `src: file does not exist`. Delegating needs a file-scoped runner first.
+- Measured while investigating: `:pre-verify-lint` in verify runs no linter.
+  It validates verify's output, `{:verify/tests-passed? bool}`, which
+  carries no `:code/files`, so it detects no technology.
+
+The follow-up removes `:lint` from implement's default gates, the
+canonical-sdlc override and the comment-fix workflow. It also makes the
+gate fail with a message naming the fix when ctx carries no policy packs,
+and stops `:lint/description` and the `:lint` capability from claiming
+clj-kondo. It is a separate PR so that this PR stays under the 600-line
+budget and covers one concern.
+
+## Changes in Detail
+
+- `gate/shell.clj`: `shell-quote`, extracted from `git-change/run` so that
+  `load/run` can reuse it.
+- `gate/load/run.clj`: runs a command where the checkout is.
+  `run-in-capsule` uses `:execution/execute-fn` in
+  `:execution/capsule-workdir`. `run-on-host` uses babashka.process in
+  `:execution/worktree-path`, with the output cap of
+  `subprocess/drain-stream`, and stops the process tree after the bound.
+- `gate/load/program.clj`: picks the kept `.clj`/`.cljc` files. It builds
+  the `sh` script: exit 78 without `deps.edn`, `clojure -Spath`, then
+  `java ... clojure.main -e`. The script removes the `.cpcache` that
+  `-Spath` writes unless the checkout already had one, so a later
+  `git add -A` cannot stage it. The JVM program requires the namespace in
+  the first form of each written file under a classpath directory. Before
+  it exits 0, it prints a report that lists the files that are not on the
+  classpath. The module also maps each outcome to a gate result.
+- `gate/load/execution.clj` and `config/gate/load.edn`: `check-load`. Its
+  settings live in EDN with a Malli schema: a 10-minute bound and the
+  aliases `[:dev :test]`.
+- `gate/load.clj`: registers `:load`. Messages are in `en-US.edn`.
+- Gate lists: `defaults.edn`, `canonical-sdlc-v2.0.0.edn` and
+  `workflow_runner/setup.clj`. Stale gate-list comments in `simple.edn`,
+  `simple-v2.0.0.edn` and the `implement` namespace docstring now point at
+  `defaults.edn`.
+
+## Behaviour Changes
+
+- A change that writes a namespace that does not load now fails implement.
+  Under simple, the run fails. Under canonical-sdlc, implement retries with
+  the error.
+- Governed runs need `clojure` in the task image. The `:clojure` image has
+  it. On the default Alpine image, `:load` fails for any change that
+  writes Clojure source (`clojure: not found`), as verify's tests would.
+- Each implement attempt that writes Clojure source starts one JVM. A
+  dag-executor namespace loaded in 5 s warm in this workspace. On the first
+  `clojure -Spath` in a fresh capsule, the CLI fetches the dependencies,
+  within the 10-minute bound.
+- Loading runs the top-level forms of the written namespaces, on the host
+  in local mode. Local verify runs the same code in tests.
+
+## Known Limits
+
+- Namespaces that require a written namespace are not loaded. Verify's
+  tests reach them.
+- A namespace that needs an alias other than `:dev`/`:test` fails. A sweep
+  of the workspace's 3,759 dev/test namespaces found one:
+  `development/test/build_test.clj`, which needs `:build`.
+- A worktree without `deps.edn` is not checked. The gate passes with a
+  `:load-skipped` warning.
+- A run stopped at its bound while `-Spath` is running can leave
+  `.cpcache` behind.
+
+## Testing Plan
+
+- `gate/load/program_test.clj` (unit): picks targets and maps each outcome:
+  timed out, no `deps.edn`, a report with files off the classpath, exit 0
+  without a report, and a failure through stderr or stdout.
+- `gate/load_test.clj` (unit): no Clojure file → no run. A governed run
+  hands the executor one command that names the file and fails with the
+  JVM's "No such var" error.
+- `gate/load/run_test.clj` (unit): a governed command is quoted and
+  bounded in the capsule workdir.
+- `projects/miniforge` `load_integration_test.clj`: the run-12
+  reproduction. A written namespace that calls a var its dependency lacks
+  fails `:load` with `No such var: dep/absent` from a real `clojure` run.
+  Mutation check: with `load-target` returning nil, this test fails. Also
+  tested: a loadable namespace passes with an off-classpath warning, no
+  `.cpcache` is left, and a checkout without `deps.edn` is skipped.
+- `projects/miniforge` `run_integration_test.clj`: both streams and the
+  exit status are kept, and `sleep 60` is stopped at a 300 ms bound.
+- Ran the test namespaces of workflow, phase, phase-software-factory,
+  workflow-software-factory and cli (2,176 tests): 13 failures, all of which
+  also fail at the merge base, in code this PR does not touch. 9 are in
+  `config-schema-source-scan-test`. The `run-owner-lock-test` failure
+  expects an unreadable directory, but the session ran as root. The 3
+  failures in `resume-records-test` depend on pid liveness.
+- `stale-references-test` fails 2 assertions under a POSIX locale
+  (`café` → `caf?`) and passes with `LANG=C.UTF-8`. It is untouched.
+
+## Deployment Plan
+
+No migration. The gate applies to the next implement. To roll back,
+remove `:load` from the three gate lists.
+
+## Related Issues/PRs
+
+- Follow-up: the `:lint` removal (decision 2).
+- Follow-up: rn-* specs whose tasks include tests do not run them under
+  simple. Consider a workflow with verify for those specs.
+- Follow-up: consider `:on-fail :implement` in simple, so that a `:load`
+  failure is repaired instead of ending the run.
+
+## Checklist
+
+- [x] Failing-load test: a namespace that does not load fails `:load`
+- [x] `:load` on implement defaults, canonical-sdlc and comment-fix
+- [x] Each commit under 200 reportable lines; PR under 600
+- [x] Decision on `:lint` recorded
+- [ ] `:lint` removal (follow-up PR)
