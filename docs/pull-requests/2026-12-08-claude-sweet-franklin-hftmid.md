@@ -103,13 +103,14 @@ The card offered three options. This PR combines the mechanical parts of
      once.
    - `read-only-keywords` walks the producer's forms once
      (`keyword-uses`). A keyword is read-only when every use heads a list
-     that is not quoted, in every reader-conditional branch and in
-     metadata. A quoted or syntax-quoted keyword is data. Compared with
-     the text match it replaces, across the repo's source files: 526
-     keywords become read-only because their other occurrences are in
-     docstrings, comments or strings, and 161 stop being read-only
-     (mentioned only in a docstring, or used as data: quoted, a
-     reader-conditional feature key, a type-hint `:tag`).
+     that is evaluated, in every reader-conditional branch and in
+     metadata. A quoted or syntax-quoted keyword and a `case` test
+     constant are data. Compared with the text match it replaces, across
+     the repo's source files: 522 keywords become read-only because their
+     other occurrences are in docstrings, comments or strings, and 175
+     stop being read-only (mentioned only in a docstring, or used as
+     data: quoted, a `case` constant, a reader-conditional feature key, a
+     type-hint `:tag`).
    - `token-finding` applies the alias-line predicate (`family-line-pred`,
      `family-aliases`, `names-family?`) to read-only candidates. When it
      sets every hit aside, it reports the set-aside files as a warning.
@@ -170,7 +171,8 @@ The card offered three options. This PR combines the mechanical parts of
    - `check-denies-a-renamed-option-a-caller-passes`, with the caller's
      require flat, with commas around `:as`, as a prefix list and as a
      prefix vector
-   - `check-denies-a-renamed-key-the-producer-quotes`
+   - `check-denies-a-renamed-key-the-producer-uses-as-data`: returned
+     quoted, and matched as a grouped `case` constant
    - `check-denies-a-def-moved-to-a-required-namespace`
 2. **`stale_references_scope_test.clj`**: the per-producer removal tests
    now go through `producer-removals` and `judged-removals`.
@@ -181,8 +183,9 @@ The card offered three options. This PR combines the mechanical parts of
    - Routing def'd names failed the def-move test.
    - A line predicate that never matches failed the option-key test.
    - Dropping the prefix-list needle failed the prefix-list option-key
-     case; dropping the metadata walk failed the metadata case.
-4. Both namespaces pass: 38 tests, 160 assertions. clj-kondo reports no
+     case; dropping the metadata walk failed the metadata case;
+     dropping the `case` rule failed both `case` checks.
+4. Both namespaces pass: 38 tests, 164 assertions. clj-kondo reports no
    findings. stratum-lint reports only the pre-existing SL003.
 
 ## Deployment Plan

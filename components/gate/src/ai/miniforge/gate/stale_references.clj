@@ -219,16 +219,24 @@
 
 (defn- ^{:stratum 0} keyword-uses
   "[keyword use] for each keyword in `form` and its metadata: :call where
-   it heads a list that is not quoted, :data anywhere else, every
-   reader-conditional branch included."
+   it heads a list that is evaluated, :data anywhere else -- a quoted
+   form or a `case` test constant included -- every reader-conditional
+   branch included."
   [form]
-  (let [uses #(mapcat keyword-uses %)]
+  (let [uses #(mapcat keyword-uses %)
+        as-data #(map (fn [[kw _]] [kw :data]) (uses %))]
     (concat (uses (meta form))
             (cond
               (keyword? form) [[form :data]]
               (reader-conditional? form) (uses (:form form))
               (not (seq? form)) (when (coll? form) (uses form))
-              (= 'quote (first form)) (map (fn [[kw _]] [kw :data]) (uses (rest form)))
+              (= 'quote (first form)) (as-data (rest form))
+              (#{'case 'clojure.core/case} (first form))
+              (let [[_ expr & clauses] form]
+                (concat (uses [expr])
+                        (mapcat (fn [[test then]] (concat (as-data [test]) (uses [then])))
+                                (partition 2 clauses))
+                        (when (odd? (count clauses)) (uses [(last clauses)]))))
               (keyword? (first form)) (cons [(first form) :call] (uses (rest form)))
               :else (uses form)))))
 

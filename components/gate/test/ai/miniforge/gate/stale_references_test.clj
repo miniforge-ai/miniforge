@@ -149,10 +149,13 @@
   (testing "given a keyword called after reader whitespace, or in any reader branch → still only called"
     (is (= #{":data"} (stale/read-only-keywords "( :data r)\n(,\n :data q)")))
     (is (= #{":data"} (stale/read-only-keywords "#?(:bb (:data r) :clj (:data q))"))))
-  (testing "given a keyword quoted, syntax-quoted, in metadata or another reader branch → not"
+  (testing "given a keyword quoted, syntax-quoted, a case constant, in metadata or another reader branch → not"
     (doseq [content ["(defn read-ledger [] '(:skipped))" "(defn f [] `(:skipped))"
+                     "(defn f [s] (case s (:skipped :ignored) :ok :err))"
                      "^{:skipped true} (defn f [r] (:skipped r))" "#?(:bb (:skipped r) :clj {:skipped 1})"]]
       (is (not (contains? (stale/read-only-keywords content) ":skipped")) content)))
+  (testing "given a call in a case expression, result or default → still only called"
+    (is (= #{":a" ":b" ":c"} (stale/read-only-keywords "(case (:a r) 1 (:b r) (:c r))"))))
   (testing "given content that cannot be read → none"
     (is (= #{} (stale/read-only-keywords "(:data r"))))
   (testing "given a family → a dotted one also opens a prefix list; an undotted one would open calls"
@@ -516,18 +519,21 @@
         (is (false? (:passed? result)))
         (is (= [[":timeout" [caller]]] (mapv (juxt :token :files) (:errors result))))))))
 
-(deftest ^{:stratum 2} check-denies-a-renamed-key-the-producer-quotes
-  (testing "given a key the producer returns quoted → not read-only, so a
-            consumer reading it on a line that names no alias is stale"
-    (let [ledger "components/c/src/ai/m/c/ledger.clj"
-          consumer "components/r/src/ai/m/r/report.clj"
-          result (check-after
-                  {ledger "(ns ai.m.c.ledger)\n(defn read-ledger [] '(:skipped))"
-                   consumer (str "(ns ai.m.r.report (:require [ai.m.c.ledger :as c]))\n"
-                                 "(def entries (c/read-ledger))\n(some #{:skipped} entries)")}
-                  {ledger "(ns ai.m.c.ledger)\n(defn read-ledger [] '(:torn-lines))"})]
-      (is (false? (:passed? result)))
-      (is (= [[":skipped" [consumer]]] (mapv (juxt :token :files) (:errors result)))))))
+(deftest ^{:stratum 2} check-denies-a-renamed-key-the-producer-uses-as-data
+  (doseq [[shape before after] [["returns quoted" "'(:skipped)" "'(:torn-lines)"]
+                                ["matches as a case constant" "(case s (:skipped :ignored) :ok :err)"
+                                 "(case s (:torn-lines :ignored) :ok :err)"]]]
+    (testing (str "given a key the producer " shape " → not read-only, so a
+                  consumer using it on a line that names no alias is stale")
+      (let [ledger "components/c/src/ai/m/c/ledger.clj"
+            consumer "components/r/src/ai/m/r/report.clj"
+            result (check-after
+                    {ledger (str "(ns ai.m.c.ledger)\n(defn read-ledger [s] " before ")")
+                     consumer (str "(ns ai.m.r.report (:require [ai.m.c.ledger :as c]))\n"
+                                   "(def entries (c/read-ledger :x))\n(some #{:skipped} entries)")}
+                    {ledger (str "(ns ai.m.c.ledger)\n(defn read-ledger [s] " after ")")})]
+        (is (false? (:passed? result)))
+        (is (= [[":skipped" [consumer]]] (mapv (juxt :token :files) (:errors result))))))))
 
 (deftest ^{:stratum 2} check-denies-a-def-moved-to-a-required-namespace
   (testing "given a def moved into a namespace the producer requires → the
