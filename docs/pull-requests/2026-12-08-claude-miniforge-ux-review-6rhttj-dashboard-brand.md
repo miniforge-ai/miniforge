@@ -97,7 +97,10 @@ trend arrows, a connection label that never updates) is the follow-up PR,
    tinted global chip too. Task Status column counts use primary text on
    their status-tinted headers. A column heading, which adds a status
    filter, shows an underline on hover; accent text was under 4.5:1 on
-   the tint. Buttons use the UI font, and the primary button's hover color
+   the tint. Archived workflow cards, stale workflow summaries, and
+   unreachable, completed or terminated agent cards no longer fade with
+   opacity, which pulled their text under 4.5:1. Their section heading,
+   status badge and side mark still show the state. Buttons use the UI font, and the primary button's hover color
    is the `--color-brand-primary-hover` token. Toasts are a raised token
    surface with a status side mark instead of Material fills with white
    text.

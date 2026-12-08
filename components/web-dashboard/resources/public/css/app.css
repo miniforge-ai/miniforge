@@ -1514,7 +1514,6 @@ tbody td {
 
 .workflow-summary-item.wf-status-stale {
   border-left-color: var(--text-muted);
-  opacity: 0.7;
 }
 
 .workflow-summary-item.wf-status-cancelled {
@@ -2375,10 +2374,6 @@ tbody td {
   margin: 0;
 }
 
-.archived-card {
-  opacity: 0.85;
-}
-
 .archived-card .workflow-card-summary {
   grid-template-columns: 24px 1fr auto auto auto auto 20px;
 }
@@ -2514,9 +2509,9 @@ tbody td {
 .cp-agent-card.status-blocked   { border-left-color: var(--color-status-warning); }
 .cp-agent-card.status-paused    { border-left-color: var(--text-muted); }
 .cp-agent-card.status-failed    { border-left-color: var(--color-status-error); }
-.cp-agent-card.status-unreachable { border-left-color: var(--color-status-error); opacity: 0.7; }
-.cp-agent-card.status-completed { border-left-color: var(--color-pr-ready); opacity: 0.6; }
-.cp-agent-card.status-terminated { border-left-color: var(--text-muted); opacity: 0.5; }
+.cp-agent-card.status-unreachable { border-left-color: var(--color-status-error); }
+.cp-agent-card.status-completed { border-left-color: var(--color-pr-ready); }
+.cp-agent-card.status-terminated { border-left-color: var(--text-muted); }
 
 .cp-card-header {
   display: flex;
