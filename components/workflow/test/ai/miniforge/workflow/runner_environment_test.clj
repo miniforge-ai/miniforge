@@ -26,21 +26,19 @@
             [ai.miniforge.workflow.runner-environment :as env]
             [ai.miniforge.workflow.environment-test-fixtures :as fixture]
             [ai.miniforge.workflow.environment-records :as records]
-            [slingshot.slingshot :refer [try+]]))
+            [slingshot.slingshot :refer [try+ throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(deftest ^{:stratum 0} test-local-acquisition-refusal-cannot-fall-back-to-the-callers-workspace
+(defn- ^{:stratum 0} acquire-local! [acquire!]
   (with-redefs [dag/create-executor-registry identity
                 dag/select-executor (constantly ::stub)
                 dag/executor-type (constantly :worktree)
                 dag/executor-available? (constantly (dag/ok {:available? true}))
-                dag/acquire-environment! (constantly (dag/err :worktree-submodule-init-failed "pinned revision unavailable"))]
-    (try+
-      (env/acquire-execution-environment! (random-uuid) {:execution-mode :local})
-      (is false "Refused worktree acquisition must abort even without an expected-start-commit guard.")
-      (catch [:anomaly/category :anomalies.executor/acquisition-failed] failure
-        (is (= :worktree-submodule-init-failed (get-in failure [:acquisition/error :code])))))))
+                dag/acquire-environment! acquire!]
+    (env/acquire-execution-environment! (random-uuid) {:execution-mode :local})))
+
+(defn- ^{:stratum 0} fail-acquisition! [failure & _] (throw+ failure))
 
 (defn- ^{:stratum 0} persistence-context [worktree]
   (cond-> {:execution/executor ::stub-executor :execution/environment-id (random-uuid)}
@@ -88,6 +86,29 @@
           (.delete (io/file non-git-dir)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-local-acquisition-refusal-cannot-fall-back-to-the-callers-workspace
+  (try+
+    (acquire-local! (constantly (dag/err :worktree-submodule-init-failed "pinned revision unavailable")))
+    (is false "Refused worktree acquisition must abort even without an expected-start-commit guard.")
+    (catch [:anomaly/category :anomalies.executor/acquisition-failed] failure
+      (is (= :worktree-submodule-init-failed (get-in failure [:acquisition/error :code]))))))
+
+(deftest ^{:stratum 1} test-unexpected-local-acquisition-exceptions-retain-the-existing-fallback
+  (is (nil? (acquire-local! (partial fail-acquisition! (Exception. "fixture acquisition failure"))))))
+
+(deftest ^{:stratum 1} test-local-acquisition-preserves-wrapped-critical-causes
+  (doseq [failure [(Error. "fixture fatal acquisition") (InterruptedException. "fixture interrupted acquisition")]]
+    (Thread/interrupted)
+    (try+
+      (acquire-local! (partial fail-acquisition! (Exception. "fixture wrapper" failure)))
+      (is false "Critical acquisition causes must propagate.")
+      (catch Object _
+        (let [caught (:throwable &throw-context)
+              interrupted? (.isInterrupted (Thread/currentThread))]
+          (is (identical? failure caught))
+          (is (= (instance? InterruptedException failure) interrupted?))))
+      (finally (Thread/interrupted)))))
 
 (deftest ^{:stratum 1} persist-at-phase-boundary-guards-on-worktree-test
   (testing "an executor + env-id but NO :execution/worktree-path -> the persist
