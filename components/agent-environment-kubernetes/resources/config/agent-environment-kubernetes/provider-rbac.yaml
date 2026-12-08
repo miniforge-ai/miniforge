@@ -7,63 +7,40 @@
 # namespaces are created, read (kube-system's UID names the cluster),
 # waited on and deleted; pods are created, read, waited on and exec'd into;
 # preflight reads /readyz, the RuntimeClass and the eligible nodes. RBAC
-# cannot scope by namespace label, so the admission policy at the end
-# confines every write and exec to namespaces labelled as the provider's,
+# cannot scope by namespace label, so the admission policy confines every
+# write and exec to namespaces labelled as the provider's,
 # and requires each namespace it creates, and each one it makes a pod in,
 # to enforce the current restricted pod security standard, version
 # `latest` named outright: an absent version takes the cluster's default,
 # which may be older. Reads of pods stay cluster-wide.
+#
+# Needs Kubernetes 1.30 or later (ValidatingAdmissionPolicy v1). kubectl
+# apply goes on past an object it cannot create, so one apply on an older
+# cluster would bind the role with nothing confining it. Apply the policy
+# first, check that it exists, then apply the grant:
+#   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=policy
+#   kubectl get validatingadmissionpolicy miniforge-agent-environment-provider
+#   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=grant
 apiVersion: v1
 kind: Namespace
 metadata:
+  labels:
+    miniforge.ai/install-step: policy
   name: miniforge-agent-environment
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata:
+  labels:
+    miniforge.ai/install-step: policy
   name: provider
   namespace: miniforge-agent-environment
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: miniforge-agent-environment-provider
-rules:
-  - apiGroups: [""]
-    resources: ["namespaces"]
-    verbs: ["get", "list", "watch", "create", "delete"]
-  - apiGroups: [""]
-    resources: ["pods"]
-    verbs: ["get", "list", "watch", "create"]
-  # kubectl exec over WebSockets is a GET; newer API servers also require create.
-  - apiGroups: [""]
-    resources: ["pods/exec"]
-    verbs: ["get", "create"]
-  - apiGroups: ["node.k8s.io"]
-    resources: ["runtimeclasses"]
-    verbs: ["get"]
-  - apiGroups: [""]
-    resources: ["nodes"]
-    verbs: ["list"]
-  - nonResourceURLs: ["/readyz"]
-    verbs: ["get"]
----
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: miniforge-agent-environment-provider
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: miniforge-agent-environment-provider
-subjects:
-  - kind: ServiceAccount
-    name: provider
-    namespace: miniforge-agent-environment
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
+  labels:
+    miniforge.ai/install-step: policy
   name: miniforge-agent-environment-provider
 spec:
   failurePolicy: Fail
@@ -120,7 +97,50 @@ spec:
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
+  labels:
+    miniforge.ai/install-step: policy
   name: miniforge-agent-environment-provider
 spec:
   policyName: miniforge-agent-environment-provider
   validationActions: ["Deny"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    miniforge.ai/install-step: grant
+  name: miniforge-agent-environment-provider
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create"]
+  # kubectl exec over WebSockets is a GET; newer API servers also require create.
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["get", "create"]
+  - apiGroups: ["node.k8s.io"]
+    resources: ["runtimeclasses"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
+  - nonResourceURLs: ["/readyz"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    miniforge.ai/install-step: grant
+  name: miniforge-agent-environment-provider
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: miniforge-agent-environment-provider
+subjects:
+  - kind: ServiceAccount
+    name: provider
+    namespace: miniforge-agent-environment

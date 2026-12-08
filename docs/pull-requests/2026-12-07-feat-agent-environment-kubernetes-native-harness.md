@@ -58,7 +58,8 @@ runs on such clusters, and a guard that still never reaches a cluster nobody nam
    also need the namespace to enforce restricted. Both checks require
    `pod-security.kubernetes.io/enforce-version=latest`: an absent version takes the cluster's
    configured default, which may be older, and restricted as of v1.21 did not yet require dropping
-   capabilities.
+   capabilities. Each object carries `miniforge.ai/install-step`: `policy` (the namespace, account,
+   policy and its binding) or `grant` (the ClusterRole and its binding).
 5. `manifests/namespace-manifest`: every environment namespace carries
    `pod-security.kubernetes.io/enforce=restricted` and `enforce-version=latest`, which the provider's
    pods already meet, so a pod made there with host access or privilege is refused.
@@ -114,6 +115,11 @@ uses a message catalog yet. This PR rewords three of those lines and adds none.
 ## Deployment Plan
 
 Nothing deploys. The suite stays out of CI.
+
+To install the access manifest, apply it in two steps, as its header says: the `policy` step, then
+check the ValidatingAdmissionPolicy exists, then the `grant` step. `kubectl apply` goes on past an
+object it cannot create (checked on kind: objects on both sides of an unmappable kind were created,
+exit 1), so one apply on a cluster before 1.30 would bind the role with nothing confining it.
 
 ## Related Issues/PRs
 
