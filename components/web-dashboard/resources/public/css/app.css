@@ -128,6 +128,18 @@
   padding: 0;
 }
 
+/* Honor the OS reduced-motion setting: transitions and animations end at
+ * once instead of playing. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
 body {
   font-family: var(--font-primary);
   font-size: 14px;
@@ -174,10 +186,8 @@ body {
 }
 
 .logo-tagline {
-  font-family: 'Roboto Condensed', sans-serif;
   font-size: 0.8rem;
   color: var(--text-secondary);
-  letter-spacing: 0.5px;
   line-height: 1.3;
   font-weight: 400;
   max-width: 350px;
@@ -233,8 +243,6 @@ body {
 .theme-picker label {
   font-size: 0.72rem;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
   font-weight: 700;
 }
 
@@ -285,7 +293,6 @@ body {
 
 .status-dot.connected {
   background: var(--color-status-success);
-  box-shadow: 0 0 8px var(--color-status-success);
 }
 
 .status-dot.disconnected {
@@ -298,17 +305,10 @@ body {
 
 .status-dot.reconnecting {
   background: var(--color-status-warning);
-  animation: pulse 1.5s ease-in-out infinite;
-}
-
-@keyframes pulse {
-  0%, 100% { opacity: 1; box-shadow: 0 0 4px var(--color-status-warning); }
-  50% { opacity: 0.4; box-shadow: 0 0 12px var(--color-status-warning); }
 }
 
 .status-dot.running {
   background: var(--color-status-info);
-  box-shadow: 0 0 6px var(--color-status-info);
 }
 
 .status-dot.completed {
@@ -401,8 +401,6 @@ body {
   font-size: 1.5rem;
   font-weight: 600;
   color: var(--text-primary);
-  text-transform: uppercase;
-  letter-spacing: 1px;
   margin: 0;
 }
 
@@ -430,8 +428,6 @@ body {
 
 .section-title {
   font-size: 12px;
-  text-transform: uppercase;
-  letter-spacing: 0.8px;
   color: var(--text-secondary);
   margin-bottom: var(--space-md);
   font-weight: 600;
@@ -486,8 +482,6 @@ body {
 .stat-label {
   font-size: 11px;
   color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
 
 .stat-trend {
@@ -521,8 +515,6 @@ thead th {
   border-bottom: 2px solid var(--border-color);
   font-weight: 600;
   font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
   color: var(--text-secondary);
 }
 
@@ -571,7 +563,6 @@ tbody td {
   border-radius: 3px;
   font-size: 11px;
   font-weight: 600;
-  text-transform: uppercase;
 }
 
 .risk-badge.risk-high {
@@ -855,8 +846,6 @@ tbody td {
   border-radius: 3px;
   font-size: 10px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
 }
 
 .badge-success {
@@ -1071,8 +1060,6 @@ tbody td {
   font-size: 0.85rem;
   font-weight: 600;
   color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
 
 /* Pane filter section */
@@ -1109,7 +1096,6 @@ tbody td {
   right: 0;
   bottom: 0;
   background: rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(4px);
 }
 
 .filter-modal-content {
@@ -1181,8 +1167,6 @@ tbody td {
   font-size: 0.9rem;
   font-weight: 600;
   color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
 
 .filter-options {
@@ -1397,7 +1381,7 @@ tbody td {
   background: var(--bg-tertiary);
   padding: var(--space-xs) var(--space-sm);
   border-radius: 4px;
-  font-family: 'Roboto Mono', monospace;
+  font-family: var(--font-mono);
   font-size: 0.85rem;
   margin: var(--space-sm) 0;
 }
@@ -1564,8 +1548,6 @@ tbody td {
   padding: 2px 8px;
   border-radius: 10px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
 }
 
 .wf-summary-detail {
@@ -1641,8 +1623,6 @@ tbody td {
   padding: 2px 8px;
   border-radius: 10px;
   font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.3px;
   white-space: nowrap;
 }
 
@@ -1932,8 +1912,6 @@ tbody td {
 
 .evidence-section-title {
   font-size: 0.85rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
   color: var(--text-secondary);
   margin: var(--space-md) 0 var(--space-xs) 0;
   border-bottom: 1px solid var(--border-color);
@@ -2076,8 +2054,6 @@ tbody td {
   border-radius: 12px;
   font-weight: 500;
   margin-left: 0.5rem;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
 }
 
 .scope-badge-global {
@@ -2398,7 +2374,6 @@ tbody td {
 
 .filter-section-title {
   font-size: 0.78rem;
-  letter-spacing: 0.08em;
 }
 
 .filter-text-input {
@@ -2559,8 +2534,6 @@ tbody td {
 }
 .cp-stat-label {
   font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
   color: var(--text-muted);
 }
 .cp-stat.stat-attention .cp-stat-value { color: var(--color-status-warning); }
@@ -2639,7 +2612,6 @@ tbody td {
 .cp-status-badge {
   font-family: var(--font-mono);
   font-size: 0.65rem;
-  text-transform: uppercase;
   padding: 1px 6px;
   border-radius: var(--radius-sm);
   background: var(--bg-tertiary);
@@ -2706,7 +2678,6 @@ tbody td {
 .cp-decision-type {
   font-size: 0.7rem;
   color: var(--text-muted);
-  text-transform: uppercase;
 }
 .cp-decision-time {
   font-size: 0.7rem;
