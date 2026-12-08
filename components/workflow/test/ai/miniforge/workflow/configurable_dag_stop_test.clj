@@ -19,8 +19,10 @@
   "A configurable workflow whose plan runs through the DAG records an
    operator cancel as the same :dashboard-stop entry the runner and
    `execution-dag` write, not as a generic DAG failure, and names a failed
-   DAG's failed tasks as `execution-dag` does."
+   DAG's failed tasks as `execution-dag` does. A plan whose DAG could not
+   run its tasks stays off the DAG."
   (:require
+   [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.logging.interface :as log]
@@ -124,3 +126,10 @@
         (let [[failure :as failures] (errors-of-type (run-with-context {}) :dag-execution-failed)]
           (is (= 1 (count failures)))
           (is (= (messages/t :dag/tasks-failed {:reasons reasons}) (:message failure))))))))
+
+(deftest ^{:stratum 2} plan-the-dag-cannot-run-stays-off-the-dag-test
+  (testing "given an :llm-backend and no :execution/run-pipeline-fn → the run completes without the DAG"
+    (let [exec-state (run-with-context {:llm-backend (agent/create-mock-llm {:content "unused"})})]
+      (is (phase/succeeded? exec-state))
+      (is (nil? (:execution/dag-result exec-state)))
+      (is (empty? (:execution/errors exec-state))))))
