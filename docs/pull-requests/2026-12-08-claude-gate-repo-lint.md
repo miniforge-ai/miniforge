@@ -71,10 +71,13 @@ The hook-free commit is unchanged.
   rewrite would be a check it could switch off, the same reason commits are
   hook-free. It lists the base tree before it reads the file. A missing file
   means no declaration. A listed file that git cannot read, or that is not
-  EDN, is `:unreadable`. If git cannot list the base, the result is
-  `:unlisted`. Changed paths are the base diff (ACMR) plus untracked
-  unignored files, so an earlier attempt that is already committed is still
-  linted.
+  one EDN map, is `:unreadable`. The text is read by `config/parse-config`,
+  the config component's strict reader, so a second form after the map is
+  an error rather than silently ignored. If git cannot list the base, the
+  result is `:unlisted`. Changed paths are the base diff (ACMRT) plus
+  untracked unignored files, so an earlier attempt that is already
+  committed is still linted. `T` covers a type change, such as a tracked
+  symlink replaced by a regular file.
 - `repo-lint/command.clj`: in governed runs, executes through
   `:execution/execute-fn` in `:execution/capsule-workdir`, so the command
   runs in the capsule. Otherwise it runs on the host in the worktree under
@@ -101,8 +104,12 @@ The hook-free commit is unchanged.
   The extraction lives in its own namespace because keeping it in
   `git_change.clj` pushed that file to 4 layers. The repository's own
   pre-commit stratum-lint caught this.
-- `gate/deps.edn`: depends on `subprocess`. Every project that contains
-  `gate` already contains `subprocess`.
+- `gate/deps.edn`: depends on `subprocess` and `config`. Every project that
+  contains `gate` already contains both, and `config` does not depend on
+  `gate`.
+- `config/interface.clj`: exposes the existing `file/parse-config` as
+  `parse-config`, so the gate reads the declaration with the same rules as
+  every other miniforge config file.
 - Messages: `:repo-lint/*` in the gate catalog.
 - `projects/miniforge/deps.edn`: the `:integration` alias adds
   `components/gate/test`, for the integration test's fixtures.
@@ -123,7 +130,9 @@ SL003 line for over-budget files:
 - An attempt committed earlier is still linted.
 - Rewriting the declaration in the worktree to `["true"]` still denies.
 - No declaration, or an empty config file, passes silently.
-- A schema-invalid or non-EDN declaration denies.
+- A schema-invalid or non-EDN declaration denies, and so does a config
+  with a second form after the map.
+- A tracked symlink replaced by an over-budget file denies.
 - A command that cannot start denies.
 - With no context, the gate passes with a warning.
 - A governed run goes through the executor with the quoted command and the
@@ -144,11 +153,29 @@ does for `dag-executor`.
 
 Mutation checks: removing the `./` prefix fails the option-name test.
 Returning `[]` instead of nil for unlisted changes fails the git-failure
-test.
+test. On the previous declaration reader (first form only, `ACMR`), the
+second-form and symlink tests both fail.
 
-All 29 gate test files pass: 303 tests, 0 failures. Each commit passes
+All 29 gate test files pass: 304 tests, 0 failures. Each commit passes
 `bb commit-budget`, `bb lint:clj`, and `bb lint:stratum`. Full `bb
 pre-commit` passes on the last commit.
+
+## Known Limits
+
+`:timeout-ms` bounds the linter on the host. In governed runs it is passed
+as `:timeout-ms` to `:execution/execute-fn`, and two existing executor
+adapters do not fully honor it:
+
+- Kubernetes: `exec-in-pod` ignores its options, and `run-kubectl` waits on
+  `shell/sh`, so the call has no deadline.
+- OCI CLI (Docker, Podman, nerdctl): the deadline stops the host CLI
+  process tree. The command inside the container is not in that tree and
+  runs on until the container is released, as `oci_cli/process.clj`
+  (`stopping-drains`) already documents.
+
+Verify's capsule test run uses the same `execute-fn` contract and has the
+same limits. The fix belongs in the dag-executor adapters, a separate
+stratum from this gate.
 
 ## Deployment Plan
 

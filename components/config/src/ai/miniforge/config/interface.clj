@@ -18,6 +18,7 @@
 (ns ai.miniforge.config.interface
   "Public interface for configuration management."
   (:require
+   [ai.miniforge.config.file :as file]
    [ai.miniforge.config.user :as user]
    [ai.miniforge.config.governance :as governance]
    [ai.miniforge.config.digest :as digest]
@@ -45,6 +46,13 @@
    absent, unreadable, malformed, or not a map (fail-open). Args:
    [path fallback]."
   resource/read-config-resource-or)
+
+(def ^{:stratum 0} parse-config
+  "EDN config text read strictly: nil when it is blank or comment-only,
+   the map when it is one EDN map, else an anomaly naming `path` (more
+   than one form, a form that is not a map, or text that is not EDN).
+   Args: [path text]."
+  file/parse-config)
 
 (def ^{:stratum 0} default-user-config-path
   "Default filesystem path string for the user config file

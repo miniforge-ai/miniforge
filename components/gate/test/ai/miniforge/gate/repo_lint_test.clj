@@ -25,7 +25,10 @@
             [ai.miniforge.gate.stale-references-test :as git-fixture]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]))
+            [clojure.test :refer [deftest is testing]])
+  (:import (java.io File)
+           (java.nio.file Files)
+           (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -102,7 +105,10 @@
       (is (str/includes? (-> result :errors first :message) ".miniforge/config.edn"))))
   (testing "given a config that is not EDN → denied"
     (let [dir (git-fixture/temp-git-repo {".miniforge/config.edn" "{:repo-lint/linters"})]
-      (is (false? (:passed? (check dir (git-fixture/head-sha dir))))))))
+      (is (false? (:passed? (check dir (git-fixture/head-sha dir)))))))
+  (testing "given a second form after the config map → denied, not read as the first form alone"
+    (let [dir (git-fixture/temp-git-repo {".miniforge/config.edn" (str "{}\n" (declaration-edn ["true"]))})]
+      (is (= :repo-lint-declaration (-> (check dir (git-fixture/head-sha dir)) :errors first :type))))))
 
 (deftest ^{:stratum 1} test-a-linter-that-cannot-start-denies
   (testing "given a command that cannot start → denied"
@@ -167,6 +173,17 @@
     (git-fixture/persist-attempt! dir {"src/wide.clj" wide-src})
     (testing "given the file was committed by phase-boundary persistence → still denied"
       (is (false? (:passed? (check dir base)))))))
+
+(deftest ^{:stratum 2} test-a-symlink-replaced-by-a-file-is-linted
+  (let [dir  (git-fixture/temp-git-repo declared-base)
+        link (File. ^String dir "src/wide.clj")]
+    (Files/createSymbolicLink (.toPath link) (.toPath (File. "narrow.clj")) (make-array FileAttribute 0))
+    (git-fixture/persist-attempt! dir {})
+    (let [base (git-fixture/head-sha dir)]
+      (.delete link)
+      (write! dir {"src/wide.clj" wide-src})
+      (testing "given a tracked symlink the change turns into an over-budget file → denied"
+        (is (false? (:passed? (check dir base))))))))
 
 (deftest ^{:stratum 2} test-the-declaration-is-read-at-the-base-only
   (let [dir  (git-fixture/temp-git-repo declared-base)

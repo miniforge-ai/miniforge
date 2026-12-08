@@ -25,14 +25,15 @@
    and a declaration it could rewrite is a check it could switch off, the
    same reason task worktrees commit hook-free.
 
-   The changed files are every path the worktree adds, copies, modifies or
-   renames against that base, committed or not, plus untracked files git
-   does not ignore: a retry's earlier attempts are already committed."
-  (:require [ai.miniforge.gate.git-change :as git-change]
+   The changed files are every path the worktree adds, copies, modifies,
+   renames or changes the type of (a symlink that became a file) against that
+   base, committed or not, plus untracked files git does not ignore: a
+   retry's earlier attempts are already committed."
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.config.interface :as config]
+            [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.schema.interface :as schema]
-            [clojure.edn :as edn]
-            [clojure.string :as str]
-            [slingshot.slingshot :refer [try+]]))
+            [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -49,13 +50,6 @@
    [:extensions [:vector {:min 1} [:string {:min 1}]]]
    [:command [:vector {:min 1} [:string {:min 1}]]]
    [:timeout-ms {:optional true} pos-int?]])
-
-(defn- ^{:stratum 0} parsed
-  "TEXT read as EDN data (no evaluation), or ::unreadable."
-  [text]
-  (try+
-    (edn/read-string text)
-    (catch Exception _ ::unreadable)))
 
 (defn- ^{:stratum 0} extension
   "The text after PATH's last dot in its file name, or nil."
@@ -81,7 +75,7 @@
    or nil when git cannot list them."
   [ctx base]
   (let [tracked   (git-change/run ctx (git-change/git-argv "diff" "-z" "--name-only"
-                                                           "--diff-filter=ACMR" base "--"))
+                                                           "--diff-filter=ACMRT" base "--"))
         untracked (git-change/run ctx (git-change/git-argv "ls-files" "-z" "--others"
                                                            "--exclude-standard"))]
     (when (and tracked untracked)
@@ -97,9 +91,10 @@
 
 (defn ^{:stratum 2} declaration
   "What the config at BASE declares: `{:status :unlisted}` when git cannot
-   list BASE, `{:status :absent}` when there is no file or no
-   `:repo-lint/linters`, `{:status :unreadable}` when the file is there
-   but git cannot read it or it is not EDN, `{:status :invalid :errors e}`
+   list BASE, `{:status :absent}` when there is no file, the file is blank
+   or comment-only, or it declares no `:repo-lint/linters`, `{:status
+   :unreadable}` when the file is there but git cannot read it or it is
+   not one EDN map (`config/parse-config`), `{:status :invalid :errors e}`
    when the linters fail `Linters`, else `{:status :declared :linters
    [...]}`. Listing first keeps a failed read from passing as no file."
   [ctx base]
@@ -107,16 +102,16 @@
                                                          base "--" config-path))
         listed? (not (str/blank? listing))
         text    (when listed? (git-change/base-text ctx base config-path))
-        data    (some-> text parsed)
+        data    (some->> text (config/parse-config config-path))
         linters (when (map? data) (get data :repo-lint/linters))
         errors  (when (some? linters) (schema/explain Linters linters))]
     (cond
-      (nil? listing)                         {:status :unlisted}
-      (not listed?)                          {:status :absent}
-      (or (nil? text) (= ::unreadable data)) {:status :unreadable}
-      (nil? linters)                         {:status :absent}
-      errors                                 {:status :invalid :errors errors}
-      :else                                  {:status :declared :linters linters})))
+      (nil? listing)                           {:status :unlisted}
+      (not listed?)                            {:status :absent}
+      (or (nil? text) (anomaly/anomaly? data)) {:status :unreadable}
+      (nil? linters)                           {:status :absent}
+      errors                                   {:status :invalid :errors errors}
+      :else                                    {:status :declared :linters linters})))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

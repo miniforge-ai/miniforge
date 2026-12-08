@@ -75,9 +75,9 @@
   :repo-lint/output-cut
   "[output cut at {chars} characters]"
 
-  ;; Repo-lint gate — the declaration at the base commit is not EDN
+  ;; Repo-lint gate — the declaration at the base commit is not one EDN map
   :repo-lint/unreadable
-  "{path} at the task's base commit does not read as EDN, so the repository's declared linters cannot run. Fix the file on the base branch; edits in this worktree do not change the check."
+  "{path} at the task's base commit does not read as one EDN map, so the repository's declared linters cannot run. Fix the file on the base branch; edits in this worktree do not change the check."
 
   ;; Repo-lint gate — :repo-lint/linters at the base commit fails its schema
   :repo-lint/invalid
