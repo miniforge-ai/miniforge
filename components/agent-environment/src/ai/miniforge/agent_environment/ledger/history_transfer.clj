@@ -161,22 +161,24 @@
 
 (defn- ^{:stratum 1} content-failure
   "The refusal for an export whose texts no longer match its digest, or
-   whose chains name one directory twice: one key twice, or two unequal
-   keys, such as a Date and an Instant for one moment, the content hash
-   names alike. Run after every text has read and every key has a name."
+   that holds two chains for one key or one directory: equal keys can name
+   two directories (1 and 1N), and unequal ones one (a Date and an Instant
+   for one moment). Run after every text has read and every key has a name."
   [{:ledger-history/keys [chains digest]}]
-  (cond
-    (not= digest (digest-of chains)) (transfer/invalid :ledger-export/digest-mismatch {})
-    (not= (count chains) (count (set (map (comp chain-files/name-of :ledger/key) chains))))
-    (transfer/invalid :ledger-export/duplicate-key {})))
+  (let [ks (map :ledger/key chains)]
+    (cond
+      (not= digest (digest-of chains)) (transfer/invalid :ledger-export/digest-mismatch {})
+      (not= (count chains) (count (set ks)) (count (set (map chain-files/name-of ks))))
+      (transfer/invalid :ledger-export/duplicate-key {}))))
 
 (defn- ^{:stratum 1} replayed
   "Export `chain`, its records read and linked in order as the journal
    reads them, with each record's digest; or the refusal naming its key and
    the first revision that does not hold: a key no directory can be named
-   for (at revision 1), text that is not a chain record,
-   a record missing or out of order, one not linked to the one before it, or one
-   whose entry is filed under a key its request or lease does not name."
+   for, or one naming another directory than its first record's (at
+   revision 1), text that is not a chain record, a record missing or out of
+   order, one not linked to the one before it, or one whose entry is filed
+   under a key its request or lease does not name."
   [{k :ledger/key texts :history/records :as chain}]
   (let [reads (mapv read-text texts)
         records (map :ledger/document reads)
@@ -189,6 +191,8 @@
       unread (transfer/invalid :history/invalid-record {:ledger/key k :ledger/revision unread})
       gap (transfer/invalid :history/missing-record {:ledger/key k :ledger/revision gap})
       (anomaly/anomaly? replay) (chain-refusal replay)
+      (not= (chain-files/name-of k) (chain-files/name-of (:ledger/key (first records))))
+      (transfer/invalid :history/misplaced-chain {:ledger/key k :ledger/revision 1})
       misplaced (transfer/invalid :ledger-export/misplaced-entry {:ledger/key k :ledger/revision misplaced})
       :else (assoc chain :history/digests (mapv :ledger/digest reads)))))
 

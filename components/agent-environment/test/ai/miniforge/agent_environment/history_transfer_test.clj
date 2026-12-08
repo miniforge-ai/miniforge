@@ -129,6 +129,10 @@
 
 (def ^{:stratum 0} third-key [:tenant-c :run :task])
 
+(def ^{:stratum 0} equal-keys
+  "Two equal keys the content hash names apart."
+  [[1 :run :task] [1N :run :task]])
+
 (defn- ^{:stratum 0} one-record-chain
   "`k`'s chain of one record, its entry nil, as an export holds it."
   [k]
@@ -150,15 +154,14 @@
     (assoc (fx/world (faults/counting (env/fake-provider) calls (atom {})) :isolation/shared-kernel (env/journal-ledger dir))
            :calls calls)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} hand-made-export!
-  "Write to `file` a digested export of one record per key in `ks`, as no journal could."
-  [file ks]
-  (let [chains (mapv one-record-chain ks)]
-    (disk/write-document! (io/file file) {:ledger-history/format history-transfer/history-format
+(defn- ^{:stratum 0} hand-made-export!
+  "Write to `file` a digested export of `chains`, as no journal could."
+  [file chains]
+  (disk/write-document! (io/file file) {:ledger-history/format history-transfer/history-format
                                           :ledger-history/chains chains
-                                          :ledger-history/digest (history-transfer/digest-of chains)})))
+                                          :ledger-history/digest (history-transfer/digest-of chains)}))
+
+;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} first-key (first keys-in-export-order))
 
@@ -350,7 +353,7 @@
 
 (deftest ^{:stratum 2} test-a-key-no-directory-can-be-named-for-is-refused
   (let [file (export-path)]
-    (hand-made-export! file [unnameable-key])
+    (hand-made-export! file [(one-record-chain unnameable-key)])
     (is (= [:history/broken-chain unnameable-key 1] (refused-at (env/restore-ledger-history! (temp-dir) file))))))
 
 (deftest ^{:stratum 2} test-a-destination-holding-a-stray-file-is-refused-before-any-write
@@ -364,12 +367,19 @@
              [(reason result) (get-in result [:anomaly/data :ledger/detail])])))
     (is (not (.exists (io/file target (disk/key-name first-key)))))))
 
-(deftest ^{:stratum 2} test-two-keys-naming-one-directory-are-refused
-  (let [file (export-path)
-        target (temp-dir)]
-    (hand-made-export! file one-moment-keys)
-    (is (= [:ledger-export/duplicate-key nil nil] (refused-at (env/restore-ledger-history! target file))))
-    (is (empty? (chain-files/chain-keys target)))))
+(deftest ^{:stratum 2} test-two-chains-for-one-key-or-directory-are-refused
+  (doseq [ks [one-moment-keys equal-keys]]
+    (let [file (export-path)
+          target (temp-dir)]
+      (hand-made-export! file (mapv one-record-chain ks))
+      (is (= [:ledger-export/duplicate-key nil nil] (refused-at (env/restore-ledger-history! target file))))
+      (is (empty? (chain-files/chain-keys target))))))
+
+(deftest ^{:stratum 2} test-a-chain-filed-under-another-directory-than-its-records-is-refused
+  (let [[recorded filed] equal-keys
+        file (export-path)]
+    (hand-made-export! file [(assoc (one-record-chain recorded) :ledger/key filed)])
+    (is (= [:history/misplaced-chain filed 1] (refused-at (env/restore-ledger-history! (temp-dir) file))))))
 
 (deftest ^{:stratum 2} test-a-record-appended-after-planning-is-a-conflict
   (let [source (journal-holding)

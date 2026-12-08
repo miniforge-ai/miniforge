@@ -86,6 +86,16 @@ Its second review found three more, each also reproduced by a test that fails wi
    not hold could have a missing record and still let restore succeed. Restore now verifies every
    chain the destination holds before any write.
 
+Its third review found two more, from keys that are equal but name different directories, such
+as `[1 :run :task]` and `[1N :run :task]`; each is reproduced by a test that fails without its fix:
+
+1. Two chains with such keys passed the duplicate check by name, and the journal's listing then
+   showed one history. Duplicates are now checked by key and by directory name.
+2. A chain filed under one such key whose records name the other passed replay, since the keys
+   are equal, and was written under a directory the journal then refuses as misplaced. The
+   chain's key must now name the same directory as its first record's, or the chain is refused as
+   `:history/misplaced-chain` at revision 1.
+
 ## Not in This PR
 
 1. Guest paths cannot reach the ledger directory, and the store's API only appends; both were
@@ -115,14 +125,14 @@ Its second review found three more, each also reproduced by a test that fails wi
    with the sync still failing is refused too; the rerun after that confirms the record and
    finishes. A key holding `Instant/MAX` and a destination with a stray file are refused, the
    latter before any write. So are two keys naming one directory, a record appended between
-   planning and the lock (a conflict), and a destination chain missing a record (before any
-   write).
-9. Thirteen mutants each fail at least one test: no gap check, no misplaced check, no longer-chain
+   planning and the lock (a conflict), a destination chain missing a record (before any write),
+   two chains for equal keys, and a chain filed under a key its records name apart.
+9. Fifteen mutants each fail at least one test: no gap check, no misplaced check, no longer-chain
    conflict, no stop on a refused write, no digest check, no chain check on export, digests over
    lossy UTF-8, no confirmation of held records, no key-name check, no destination layout check,
-   duplicates checked by key, no second plan under the lock, and no check of the destination's
-   other chains.
-10. Component suite: 188 tests, 0 failures.
+   duplicates checked by key only, then by name only, no second plan under the lock, no check of
+   the destination's other chains, and no check of the first record's directory name.
+10. Component suite: 189 tests, 0 failures.
 
 ## Deployment Plan
 
