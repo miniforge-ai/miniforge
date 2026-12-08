@@ -94,8 +94,9 @@ environment namespace, made by the provider; that is a follow-up.
    `cluster-target` (each guard removed, the merge order reversed, the wrong server returned, the
    pin dropped) each failed at least one of them.
 2. `bb test:native` against the local kind cluster through a token for the service account in
-   `provider-rbac.yaml`, with the policy active: 10 tests, 71 assertions, no namespaces left. The
-   mapped-dedicated-kernel test ran nothing: kind maps no such class.
+   `provider-rbac.yaml`, installed in the two steps, with the policy active: 14 tests, 84
+   assertions, no namespaces left. The mapped-dedicated-kernel test ran nothing: kind maps no such
+   class.
 3. The policy, probed as that account on kind (Kubernetes v1.37.0), denied exec into a `kube-system`
    pod, creating an unlabelled namespace, creating a labelled namespace without the pod security
    label, deleting a namespace it does not own, and creating a pod in one. It also denied, as server
