@@ -53,9 +53,9 @@ PR.
      then decides. A limit passed at any point reads as `:overflowed`, even
      when the overflow stop outlived the deadline.
    - `outcome` forces the call's one stop of the tree, gives the drains one
-     grace to read what the stopped tree left, and cancels them, for every
-     ending but `:exited`. It sets the interrupt flag again on
-     `:interrupted`.
+     grace to read what the stopped tree left, and cancels them without
+     waiting on their streams, for every ending but `:exited`. It sets the
+     interrupt flag again on `:interrupted`.
    - `run-bounded` computes the deadline before starting anything, so a call
      without `:timeout-ms` throws before there is a process to leave
      running. It holds the stop as a `delay` that an overflowing drain and
@@ -74,10 +74,14 @@ PR.
    the capture buffers alive until it exited. With no read waiting, the
    reaper closes the pipe at the exit: the worker's later output is not
    read, and the call ends with the process. `await-drains!` waits for
-   drains under one deadline; `outcome` uses it so an interrupted or
-   timed-out call keeps what the stopped tree left in the pipes.
-   `drain-stream` keeps its blocking reads for its other callers (the
-   dag-executor runtimes), which share the blocked-read limit.
+   drains under one deadline on the monotonic clock; `outcome` uses it so
+   an interrupted or timed-out call keeps what the stopped tree left in the
+   pipes. `cancel-poll!` cancels a drain without closing its stream, which
+   the drain closes itself as it ends. At the exit the reaper holds each
+   stream while it reads what is left in the pipe, and a close from the
+   calling thread would wait out that hold. `drain-stream` keeps its
+   blocking reads for its other callers (the dag-executor runtimes), which
+   share the blocked-read limit.
 3. `subprocess/interface.clj`: `run-bounded` pass-through and docstring.
 
 ## Testing Plan
@@ -112,6 +116,9 @@ test:integration`):
   left waiting in a read after the call.
 - A worker that passes the limit and ignores SIGTERM, under a 1 s deadline
   and a 2 s grace, is `:overflowed` and dead when the call returns.
+- A process that exits while every call on its streams waits (a stand-in
+  for the reaper's hold) is `:timed-out` at its 300 ms deadline plus a
+  100 ms grace, about 400 ms in all.
 
 Several cases failed before their fixes:
 
@@ -124,25 +131,37 @@ Several cases failed before their fixes:
 - The lingering worker failed all three of its checks on the blocking
   drain: `:overflowed` at the deadline, the worker's bytes in `:out`, and
   one more thread waiting in a read after the call.
+- With the streams held, the call was still waiting at 3 s, in
+  `cancel-drain!`'s close of the stream.
 
 `clj-kondo` and stratum-lint are clean on the changed files.
 
-## Known Limit
+## Known Limits
 
 The stopped tree is the process plus the processes `stop-tree!` can list as
 its descendants. A worker that the process leaves running after it exits is
 re-parented, so `stop-tree!` cannot reach it. The JDK closes the pipes at
 the exit, which sends SIGPIPE to such a worker when it writes. A worker
-that never writes outlives the call, but nothing of the call waits on it. Owning the whole group would need a process
-group or
-session per call. The JVM has no portable API for that, and `stop-tree!`
-already has the same limit for its other callers.
+that never writes outlives the call, but nothing of the call waits on it.
+Owning the whole group would need a process group or session per call.
+The JVM has no portable API for that, and `stop-tree!` already has the
+same limit for its other callers.
 
 `stop-tree!` lists the descendants once, when the stop begins. A child the
 process starts during the SIGTERM grace is not signalled. Before the stop
 was shared, a second stop at the deadline could reach such a child, but
 only when the deadline fell inside that grace. Re-listing before SIGKILL
 would be a change to `stop-tree!` for every caller, not to this function.
+
+At the exit the JDK's process reaper reads what is left in each pipe while
+holding the stream, and keeps reading for as long as the pipe is not
+empty, keeping what it reads in memory. A worker that floods a pipe across
+the exit keeps it reading. The call does not wait on that: a stream still
+held at the deadline ends the call as `:timed-out`, and the drain thread
+waits behind the reaper until the flood stops. Locally, with 4 to 32
+workers flooding stdout across the exit, every call was `:exited`, the
+longest after 899 ms. The hold is the JDK's own; any capture over its
+process pipes has it.
 
 ## Deployment Plan
 

@@ -94,17 +94,17 @@
   "The call's result for how it `ended`. Every ending but `:exited` forces
    `stop`, the one stop of the process tree the call shares with its
    drains, gives the drains `grace-ms` to read what the stopped tree left,
-   then cancels them. A stop a drain began on passing its limit is waited
-   out, not run again: once the process has died its descendants can no
-   longer be listed, so a second stop would find nothing to signal while
-   the first is still waiting on a descendant that ignores SIGTERM. An
-   interrupt is set again on the calling thread, since catching it cleared
-   the flag."
+   then cancels them without waiting on their streams. A stop a drain
+   began on passing its limit is waited out, not run again: once the
+   process has died its descendants can no longer be listed, so a second
+   stop would find nothing to signal while the first is still waiting on
+   a descendant that ignores SIGTERM. An interrupt is set again on the
+   calling thread, since catching it cleared the flag."
   [^Process process drains stop grace-ms ended]
   (when-not (= :exited ended)
     (force stop)
     (capture/await-drains! drains grace-ms)
-    (run! capture/cancel-drain! drains))
+    (run! capture/cancel-poll! drains))
   (when (= :interrupted ended)
     (.interrupt (Thread/currentThread)))
   (cond-> (assoc (texts drains) :outcome ended)
@@ -124,7 +124,9 @@
    the process and the processes it started that are still its
    descendants (see `stop-tree!`): a worker left running after the process
    exited is no longer reachable. It does not hold the call either: what it
-   writes after the exit is not read. A command that cannot start returns
+   writes once the JDK has closed the pipes at the exit is not read, and a
+   stream the JDK still holds at the deadline ends the call as
+   `:timed-out`. A command that cannot start returns
    `{:outcome :not-started}`."
   [argv {:keys [dir timeout-ms max-bytes grace-ms]}]
   ;; The deadline comes first: a call without :timeout-ms throws before

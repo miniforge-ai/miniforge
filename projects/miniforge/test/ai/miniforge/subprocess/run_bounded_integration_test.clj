@@ -17,14 +17,17 @@
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.run-bounded-integration-test
   "run-bounded scenarios that take real time: a deadline that must pass, a
-   stop that must wait out a grace period, and a worker that outlives the
-   process. The fast scenarios live in the component's run-test."
+   stop that must wait out a grace period, a worker that outlives the
+   process, and streams the JDK holds past the exit. The fast scenarios
+   live in the component's run-test."
   (:require
+   [ai.miniforge.subprocess.capture :as capture]
    [ai.miniforge.subprocess.interface :as sut]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
+   (java.io FilterInputStream InputStream)
    (java.lang ProcessHandle)
    (java.nio.file Files)
    (java.nio.file.attribute FileAttribute)))
@@ -79,6 +82,35 @@
    that ends before `stubborn-grace-ms`."
   1000)
 
+(def ^{:stratum 0} ^:private exiting-cmd
+  "A command that exits at once, leaving its streams to whoever holds them."
+  ["true"])
+
+(def ^{:stratum 0} ^:private held-grace-ms
+  "The grace a call whose streams are held gets past its deadline: short,
+   since the process has already exited."
+  100)
+
+(def ^{:stratum 0} ^:private held-ceiling-ms
+  "Upper bound on a call whose streams are held: `short-timeout-ms` plus
+   `held-grace-ms`, plus slack. A call that waits on the hold does not
+   return until it is released."
+  3000)
+
+(defn- ^{:stratum 0} held-stream
+  "`stream` behind a stand-in for the JDK's process reaper, which holds a
+   process's stream while it reads what is left in the pipe at the exit,
+   for as long as a worker keeps the pipe full: every call waits until
+   `released` is delivered."
+  ^InputStream [^InputStream stream released]
+  (proxy [FilterInputStream] [stream]
+    (available [] @released (.available stream))
+    (read
+      ([] @released (.read stream))
+      ([b] @released (.read stream ^bytes b))
+      ([b off len] @released (.read stream ^bytes b (int off) (int len))))
+    (close [] @released (.close stream))))
+
 (defn- ^{:stratum 0} alive?
   [pid]
   (let [handle (ProcessHandle/of pid)]
@@ -115,6 +147,16 @@
     [(quot (- (System/nanoTime) start) 1000000) result]))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} held-run
+  "run-bounded `argv` with `opts` while every stream it drains is a
+   `held-stream` until `released`: the call's result, or ::held when it is
+   still waiting at `held-ceiling-ms`."
+  [argv opts released]
+  (let [drain capture/drain-until-exit]
+    (with-redefs [capture/drain-until-exit
+                  (fn [stream exited? limits] (drain (held-stream stream released) exited? limits))]
+      (deref (future (sut/run-bounded argv opts)) held-ceiling-ms ::held))))
 
 (defn- ^{:stratum 1} run-in-tmp
   "run-bounded `argv` in the temp directory with `opts` over defaults."
@@ -159,3 +201,16 @@
       (is (= :timed-out (:outcome result)))
       (is (not (contains? result :exit)))
       (is (< ms stop-ceiling-ms)))))
+
+(deftest ^{:stratum 2} test-streams-held-past-the-exit-do-not-hold-the-call
+  (testing "given a process that exited with its streams still held → :timed-out within the deadline and grace"
+    (let [released (promise)]
+      (try
+        (let [result (held-run exiting-cmd
+                               {:dir        (System/getProperty "java.io.tmpdir")
+                                :timeout-ms short-timeout-ms
+                                :grace-ms   held-grace-ms}
+                               released)]
+          (is (not= ::held result))
+          (is (= :timed-out (:outcome result))))
+        (finally (deliver released true))))))

@@ -86,6 +86,16 @@
       (run! #(deref (:future %) (left) nil) handles)
       (catch InterruptedException _ (.interrupt (Thread/currentThread))))))
 
+(defn ^{:stratum 0} cancel-poll!
+  "Cancel a `drain-until-exit` drain without touching its stream, which
+   the drain closes itself as it ends. At a process's exit the JDK's
+   process reaper holds each of its streams while it reads what is left
+   in the pipe, until the pipe is empty, which a worker the process left
+   puts off for as long as it floods the pipe; a close waits out that
+   hold, a cancel does not."
+  [{:keys [future]}]
+  (future-cancel future))
+
 (defn ^{:stratum 0} drained-bytes
   ^bytes [{:keys [^ByteArrayOutputStream buffer]}]
   (.toByteArray buffer))
@@ -169,9 +179,9 @@
   "`drain-stream` for a stream of a process, ending once `exited?` holds
    and the stream has nothing left. The JDK closes a process's pipes when
    it exits unless a read is waiting on them, and this drain never waits
-   inside a read: output a worker the process left writes afterwards is
-   not read, and `cancel-drain!` ends the drain without waiting on the
-   pipe."
+   inside a read: output a worker the process left writes once the pipe
+   is closed is not read, and `cancel-poll!` ends the drain without
+   waiting on the stream."
   [^InputStream stream exited? opts]
   (let [handle (new-handle stream opts)]
     (assoc handle :future (future
