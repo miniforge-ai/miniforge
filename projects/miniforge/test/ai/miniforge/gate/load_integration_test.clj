@@ -63,6 +63,11 @@
 
 (def ^{:stratum 0} ^:private hook-path "src/demo/hook.clj")
 
+(def ^{:stratum 0} ^:private blocking-user-source
+  "A classpath user.clj, which clojure.main loads before -e runs, that
+   blocks far past `inner-bound-ms`."
+  "(Thread/sleep 60000)\n")
+
 (def ^{:stratum 0} ^:private once-source
   "A namespace that throws when it loads a second time in one JVM."
   (str "(ns demo.once)\n"
@@ -159,11 +164,12 @@
    caller-path        caller-source})
 
 (defn- ^{:stratum 1} bounded-run!
-  "Run the load command on SOURCE written at PATH of a temp project,
-   bounded by `inner-bound-ms` in the JVM and `outer-bound-ms` around it.
-   Returns the run's outcome, with its gate result under :result."
-  [path source]
-  (let [dir (temp-project! {"deps.edn" clojure-version-deps path source})]
+  "Run the load command on the written PATH of a temp project holding
+   FILES ({path content}), bounded by `inner-bound-ms` in the JVM and
+   `outer-bound-ms` around it. Returns the run's outcome, with its gate
+   result under :result."
+  [files path]
+  (let [dir (temp-project! (assoc files "deps.edn" clojure-version-deps))]
     (try
       (let [command (program/load-command [:dev :test] [path] inner-bound-ms)
             outcome (run/run-on-host {:execution/worktree-path dir} command outer-bound-ms)]
@@ -190,19 +196,28 @@
 
 (deftest ^{:stratum 2} a-load-past-its-bound-stops-its-own-jvm-test
   (testing "given a namespace whose load outlives the JVM's bound → the JVM stops itself and reports a timeout"
-    (let [outcome (bounded-run! slow-path slow-source)]
+    (let [outcome (bounded-run! {slow-path slow-source} slow-path)]
       (is (false? (:timed-out? outcome)))
       (is (= program/self-stop-exit-code (:exit outcome)))
       (is (= (messages/t :load/timed-out {:timeout-ms inner-bound-ms})
              (-> outcome :result :errors first :message))))))
 
+(deftest ^{:stratum 2} a-blocking-user-clj-is-killed-past-the-bound-test
+  (testing "given a classpath user.clj that blocks, where timeout(1) is installed → the JVM is killed before the run's bound, as a timeout"
+    (when (fs/which "timeout")
+      (let [outcome (bounded-run! {"src/user.clj" blocking-user-source "src/demo/dep.clj" dep-source} "src/demo/dep.clj")]
+        (is (false? (:timed-out? outcome)))
+        (is (= program/killed-exit-code (:exit outcome)))
+        (is (= (messages/t :load/timed-out {:timeout-ms inner-bound-ms})
+               (-> outcome :result :errors first :message)))))))
+
 (deftest ^{:stratum 2} a-shutdown-hook-does-not-hold-the-jvm-test
   (testing "given a loadable namespace whose shutdown hook blocks → the JVM exits 0 without running the hook"
-    (let [outcome (bounded-run! hook-path hook-source)]
+    (let [outcome (bounded-run! {hook-path hook-source} hook-path)]
       (is (= 0 (:exit outcome)))
       (is (true? (-> outcome :result :passed?)))))
   (testing "given that hook and then a failing form → the JVM stops itself at its bound and the gate fails with the error"
-    (let [outcome (bounded-run! hook-path (str hook-source "(throw (ex-info \"hook then fail\" {}))\n"))]
+    (let [outcome (bounded-run! {hook-path (str hook-source "(throw (ex-info \"hook then fail\" {}))\n")} hook-path)]
       (is (false? (:timed-out? outcome)))
       (is (= program/self-stop-exit-code (:exit outcome)))
       (is (str/includes? (-> outcome :result :errors first :message) "hook then fail")))))

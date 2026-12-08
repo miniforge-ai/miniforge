@@ -47,6 +47,10 @@
    the JVM, so that the timed-out report is printed first."
   5000)
 
+(def ^{:stratum 0} killed-exit-code
+  "The load JVM's status when timeout(1) kills it with SIGKILL: 128 + 9."
+  137)
+
 (defn ^{:stratum 0} readable-str
   "X printed readably and in full, whatever printer bindings the caller
    has: the load command evaluates what this prints."
@@ -91,6 +95,12 @@
      :message message}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} kill-after-seconds
+  "Whole seconds after which timeout(1) kills the load JVM: past BOUND-MS
+   and past the JVM's own watchdog."
+  [bound-ms]
+  (long (Math/ceil (/ (+ bound-ms (* 2 halt-grace-ms)) 1000.0))))
 
 (def ^{:stratum 1} load-program
   "Evaluated with `targets` bound to written file paths, `bound-ms` to the
@@ -196,7 +206,9 @@
    classpath `clojure -Spath` gives for ALIASES. -Spath reads only the
    aliases' paths and deps, so no alias's :main-opts runs. The .cpcache
    -Spath writes is removed unless the checkout already had one, so a
-   release's `git add -A` cannot stage it."
+   release's `git add -A` cannot stage it. Where timeout(1) is installed,
+   it kills the JVM `kill-after-seconds` after its start: clojure.main
+   loads a classpath user.clj before the program's watchdog starts."
   [aliases targets bound-ms]
   (let [alias-flag (str "-A" (str/join (map str aliases)))
         no-deps    (str "{ echo " (gate-shell/shell-quote (readable-str no-deps-report))
@@ -206,7 +218,9 @@
                         "cp=$(clojure -Spath " alias-flag "); status=$?\n"
                         "[ -n \"$kept\" ] || rm -rf .cpcache\n"
                         "[ \"$status\" -eq 0 ] || exit \"$status\"\n"
-                        "exec java -cp \"$cp\" clojure.main -e \"$1\"")
+                        "run=; command -v timeout >/dev/null 2>&1 && run=\"timeout -s KILL "
+                        (kill-after-seconds bound-ms) "\"\n"
+                        "exec $run java -cp \"$cp\" clojure.main -e \"$1\"")
         bindings   ['targets (list 'quote targets) 'bound-ms bound-ms
                     'halt-grace-ms halt-grace-ms 'self-stop-exit self-stop-exit-code]
         program    (readable-str (list 'let bindings load-program))]
@@ -214,12 +228,13 @@
 
 (defn ^{:stratum 2} outcome->result
   "The gate result for a run OUTCOME of `load-command`. The JVM's stderr is
-   the failure output, or its stdout when stderr is empty."
+   the failure output, or its stdout when stderr is empty. A SIGKILL exit,
+   as timeout(1) gives the JVM, reads as timed out."
   [{:keys [exit out err timed-out?]} aliases timeout-ms]
   (let [report (report-of out)
         output (str/trim (if (str/blank? err) (str out) (str err)))]
     (cond
-      (or timed-out? (:gate.load/timed-out report))
+      (or timed-out? (:gate.load/timed-out report) (= killed-exit-code exit))
       (failed (messages/t :load/timed-out {:timeout-ms timeout-ms}))
 
       (and (= no-deps-exit-code exit) (= no-deps-report report))

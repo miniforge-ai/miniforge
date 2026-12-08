@@ -59,6 +59,10 @@
   (testing "given a run past its bound → fails as timed out"
     (is (= (messages/t :load/timed-out {:timeout-ms any-bound-ms})
            (-> (sut/outcome->result {:timed-out? true} aliases any-bound-ms) :errors first :message))))
+  (testing "given a JVM killed by timeout(1) → fails as timed out"
+    (is (= (messages/t :load/timed-out {:timeout-ms any-bound-ms})
+           (-> (sut/outcome->result {:exit sut/killed-exit-code :out "" :err ""} aliases any-bound-ms)
+               :errors first :message))))
   (testing "given the JVM's own timed-out report → fails as timed out"
     (is (= (messages/t :load/timed-out {:timeout-ms any-bound-ms})
            (-> (sut/outcome->result {:exit sut/self-stop-exit-code :out (report-line {:gate.load/timed-out true})

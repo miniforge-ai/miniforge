@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 753 reportable lines, over the 600-line budget; the override and its
+is 798 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -90,7 +90,11 @@ rationale are in the PR description.
   `java ... clojure.main -e`. A skip needs both the marker and the exit
   status, because a loaded namespace can exit 78 too. The script removes
   the `.cpcache` that `-Spath` writes unless the checkout already had one,
-  so a later `git add -A` cannot stage it.
+  so a later `git add -A` cannot stage it. Where `timeout(1)` is
+  installed, the script runs the JVM under `timeout -s KILL`, 10 s past
+  the bound: `clojure.main` loads a classpath `user.clj` before the
+  program, and with it the program's watchdog, starts. A SIGKILL exit
+  (137) reads as timed out.
 - The JVM program `load-file`s each written file under a classpath
   directory whose first form is an `ns` form; the reader skips comments
   before it. `load-file` compiles each exact written source. `require`
@@ -156,11 +160,14 @@ rationale are in the PR description.
   `.cpcache` behind. In a capsule, a `clojure -Spath` that is still
   resolving dependencies when the executor's bound passes runs until it
   finishes. Only the load JVM stops itself.
+- A task image without `timeout(1)` has no bound on a classpath
+  `user.clj` that blocks: in a capsule, that JVM outlives the executor's
+  bound. Alpine (BusyBox) and Debian images have `timeout(1)`.
 
 ## Testing Plan
 
 - `gate/load/program_test.clj` (unit): picks targets and maps each outcome:
-  timed out (the run's bound or the JVM's own report), no `deps.edn`,
+  timed out (the run's bound, the JVM's own report, or a SIGKILL exit), no `deps.edn`,
   exit 78 without the no-deps marker, a report with files off the
   classpath, exit 0 without a report, and a failure through stderr or
   stdout.
@@ -205,6 +212,10 @@ rationale are in the PR description.
     the bound, and the gate fails with its error. Mutation checks: with
     `System/exit` in place of the halt, the first case fails; without the
     watchdog, the second runs to the outer bound and fails;
+  - a classpath `user.clj` that blocks is killed by `timeout(1)` before
+    the run's bound, and the gate reports a timeout. The test runs where
+    `timeout(1)` is installed. Mutation check: without the `timeout(1)`
+    wrapper, it runs to the outer bound and fails;
   - no `.cpcache` is left;
   - a checkout without `deps.edn` is skipped.
 
