@@ -242,7 +242,8 @@
 (defn- ^{:stratum 0} keyword-uses
   "[keyword use] for each keyword in `form` and its metadata: :call where
    it heads a list that is evaluated, :data anywhere else -- a quoted
-   form or a `case` test constant included -- every reader-conditional
+   form, a `case` test constant, and every clause of a `case` whose
+   clauses hold a `#?@` splice included -- every reader-conditional
    branch included."
   [form]
   (let [uses #(mapcat keyword-uses %)
@@ -256,9 +257,11 @@
               (#{'case 'clojure.core/case} (first form))
               (let [[_ expr & clauses] form]
                 (concat (uses [expr])
-                        (mapcat (fn [[test then]] (concat (as-data [test]) (uses [then])))
-                                (partition 2 clauses))
-                        (when (odd? (count clauses)) (uses [(last clauses)]))))
+                        (if (some #(and (reader-conditional? %) (:splicing? %)) clauses)
+                          (as-data clauses)
+                          (concat (mapcat (fn [[test then]] (concat (as-data [test]) (uses [then])))
+                                          (partition 2 clauses))
+                                  (when (odd? (count clauses)) (uses [(last clauses)]))))))
               (keyword? (first form)) (cons [(first form) :call] (uses (rest form)))
               :else (uses form)))))
 
@@ -338,6 +341,18 @@
                                (git-change/base-candidates artifact ctx))
       "HEAD"))
 
+(defn- ^{:stratum 0} carries-route?
+  "Whether this change routed `token` through `carrier` ({:ns :before
+   :after}, keyword sets), a namespace the producer now requires: the
+   carrier has the token now and either gained it or was not among
+   `required-before`, the namespaces the producer required before. A
+   carrier that already had it on a require that already existed is
+   coincidence."
+  [token required-before {:keys [ns before after]}]
+  (and (contains? after token)
+       (or (not (contains? before token))
+           (not (contains? required-before ns)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} required-names
@@ -350,13 +365,15 @@
 (defn- ^{:stratum 1} family-aliases
   "The aliases `content` binds to `family` or a namespace under it: a
    flat `[family... :as alias]` anywhere in its text, as a run-time or
-   bb.edn require writes it, and each alias its ns form binds, prefix
-   lists and prefix vectors expanded."
+   bb.edn require writes it, and each alias its ns form binds in the
+   `:clj`, `:cljs` or `:bb` branch, prefix lists and prefix vectors
+   expanded."
   [content family]
   (concat (map second (re-seq (re-pattern (str "\\[" (java.util.regex.Pattern/quote family)
                                                "(?:\\.[^\\s,\\]]*)?[\\s,]+:as(?:-alias)?[\\s,]+([^\\s,\\])]+)"))
                               (str content)))
-          (for [[lib {:keys [as as-alias]}] (ns-libspecs (first (source-forms content clj-branch)))
+          (for [feature [:clj :cljs :bb]
+                [lib {:keys [as as-alias]}] (ns-libspecs (first (source-forms content {:read-cond :allow :features #{feature}})))
                 :when (and (or as as-alias) (or (= lib family) (str/starts-with? lib (str family "."))))]
             (str (or as as-alias)))))
 
@@ -434,21 +451,19 @@
                     (not (str/starts-with? token ":")) (str/replace alias-qualifier "$1"))
                   token))
 
-(defn ^{:stratum 1} read-only-keywords
-  "The keywords `content` only calls, as in `(:data r)` -- every use
-   heads a list that is not quoted. `::s/k` resolves through the ns
-   form's name and aliases, so it and `:a.s/k` are one keyword. None when
-   `content` cannot be read or uses an alias the ns form does not bind.
-   Public for tests."
+(defn- ^{:stratum 1} keyword-use-map
+  "{keyword #{use}} for each keyword `content`'s forms use
+   (`keyword-uses`) -- none in a string, a comment or a `#_` form.
+   `::s/k` resolves through the ns form's name and aliases, so it and
+   `:a.s/k` are one keyword. Empty when `content` cannot be read or uses
+   an alias the ns form does not bind."
   [content]
   (let [ns-form (first (source-forms content clj-branch))
         aliases (into {:current (when (and (seq? ns-form) (= 'ns (first ns-form))) (second ns-form))}
                       (for [[lib {:keys [as as-alias]}] (ns-libspecs ns-form) :when (or as as-alias)]
                         [(or as as-alias) (symbol lib)]))]
     (->> (mapcat keyword-uses (source-forms content (assoc every-branch :auto-resolve aliases)))
-         (reduce (fn [acc [kw use]] (update acc (str kw) (fnil conj #{}) use)) {})
-         (keep (fn [[token uses]] (when (= #{:call} uses) token)))
-         set)))
+         (reduce (fn [acc [kw use]] (update acc (str kw) (fnil conj #{}) use)) {}))))
 
 (defn- ^{:stratum 1} source-paths
   "Tracked paths and the change's own, new files included."
@@ -509,18 +524,13 @@
                       (mapv #(owed-candidate % (owed %))))
      :rerouted (into [] (filter #(and (:carrier %) (not (contains? owed (:token %))))) entries)}))
 
-(defn- ^{:stratum 1} carries-route?
-  "Whether this change routed `token` through `carrier` ({:ns :before
-   :after}), a namespace the producer now requires: the carrier has the
-   token now and either gained it or was not among `required-before`, the
-   namespaces the producer required before. A carrier that already had it
-   on a require that already existed is coincidence."
-  [token required-before {:keys [ns before after]}]
-  (and (token-present? after token)
-       (or (not (token-present? before token))
-           (not (contains? required-before ns)))))
-
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} read-only-keywords
+  "The keywords `content` only calls, as in `(:data r)` -- every use
+   heads a list that is not quoted (`keyword-use-map`). Public for tests."
+  [content]
+  (into #{} (keep (fn [[token uses]] (when (= #{:call} uses) token))) (keyword-use-map content)))
 
 (defn- ^{:stratum 2} first-hit
   "`{:file :line :text}` for the first line of `path` that references
@@ -546,20 +556,21 @@
 
 (defn- ^{:stratum 2} carrier-of-ns
   "{:path :ns :before :after} for the worktree source that declares
-   `ns-name`, or nil; contents are code text. A changed path's after is
-   `after-of`'s (nil when deleted); an unchanged path's is its base
-   content. The before is the namespace's in `base`'s tree, wherever it
-   was declared, so a carrier moved from .cljc to .clj does not seem to
-   gain its keywords."
+   `ns-name`, or nil; before and after are the keywords its forms use
+   (`keyword-use-map`). A changed path's after is `after-of`'s (nil when
+   deleted); an unchanged path's is its base content. The before is the
+   namespace's in `base`'s tree, wherever it was declared, so a carrier
+   moved from .cljc to .clj does not seem to gain its keywords."
   [{:keys [worktree base changed after-of sources base-sources]} ns-name]
   (let [base-paths (ns-source-paths @base-sources ns-name)
-        befores (zipmap base-paths (map #(code-text (before-content worktree base %)) base-paths))
+        befores (zipmap base-paths (map #(before-content worktree base %) base-paths))
         declares? #(= ns-name (ns-name-of %))
-        before (first (filter declares? (map befores base-paths)))]
+        before (first (filter declares? (map befores base-paths)))
+        keyword-set #(set (keys (keyword-use-map %)))]
     (some (fn [path]
             (let [after (if (contains? changed path) (get after-of path) (get befores path))]
               (when (declares? after)
-                {:path path :ns ns-name :before before :after after})))
+                {:path path :ns ns-name :before (keyword-set before) :after (keyword-set after)})))
           (ns-source-paths @sources ns-name))))
 
 (defn ^{:stratum 2} removed-tokens
@@ -633,7 +644,7 @@
    keyword, only a line that calls into the family counts, and the
    lines set aside come back as a warning. Nil when nothing references
    it."
-  [{:keys [worktree base paths after-of]} family consumers {:keys [token read-only?]}]
+  [{:keys [worktree base paths after-code]} family consumers {:keys [token read-only?]}]
   (let [in-scope? (if (namespaced-keyword? token) (constantly true) @consumers)
         scoped (filterv in-scope? (referencing-files worktree paths token))
         hits-where (fn [line-pred-of]
@@ -647,7 +658,7 @@
         set-aside (when (and read-only? (empty? hits))
                     (hits-where any-line))]
     (cond
-      (seq hits) (stale-error token family hits after-of)
+      (seq hits) (stale-error token family hits after-code)
       (seq set-aside) (read-only-warning token family set-aside))))
 
 ;------------------------------------------------------------------------------ Layer 4
@@ -687,7 +698,7 @@
                          paths))
         before-code (update-vals before-of code-text)
         after-code (update-vals after-of code-text)
-        env {:worktree worktree :base base :paths paths :after-of after-code
+        env {:worktree worktree :base base :paths paths :after-of after-of :after-code after-code
              :changed (set paths) :sources (delay (source-paths worktree paths))
              :base-sources (delay (base-source-paths worktree base))}
         findings (for [[family {producer-paths :paths}] (producer-families paths before-code)

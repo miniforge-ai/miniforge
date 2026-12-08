@@ -152,7 +152,7 @@
     (is (= #{":data"} (stale/read-only-keywords "[#?@(:clj [(:data r)])]"))))
   (testing "given a keyword quoted, syntax-quoted, a case constant, in metadata, another reader branch or a splice → not"
     (doseq [content ["(defn read-ledger [] '(:skipped))" "(defn f [] `(:skipped))"
-                     "(defn f [s] (case s (:skipped :ignored) :ok :err))"
+                     "(defn f [s] (case s (:skipped :ignored) :ok :err))" "(case s #?@(:clj [1 :one]) (:skipped :i) :s :e)"
                      "^{:skipped true} (defn f [r] (:skipped r))" "#?(:bb (:skipped r) :clj {:skipped 1})"
                      "(:skipped r) (hash-map #?@(:clj (:skipped 0)))" "(:skipped r) {#?@(:clj [:skipped 0])}"]]
       (is (not (contains? (stale/read-only-keywords content) ":skipped")) content)))
@@ -461,6 +461,12 @@
     (let [header "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"
           result (check-after (ledger-trap-files header) (renamed-ledger header))]
       (is (false? (:passed? result)))
+      (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
+  (testing "given the same rename while that sibling gains the old key only in a #_ form → still denied"
+    (let [header "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"
+          report "components/c/src/ai/m/c/report.clj"
+          result (check-after (assoc (ledger-trap-files header) report "(ns ai.m.c.report)")
+                              (assoc (renamed-ledger header) report "(ns ai.m.c.report)\n#_{:skipped 0}"))]
       (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
 
 (deftest ^{:stratum 2} check-denies-a-rename-whose-producer-gains-no-require
@@ -536,7 +542,8 @@
 
 (deftest ^{:stratum 2} check-denies-a-renamed-option-a-caller-passes
   (doseq [require-form ["[ai.m.fetch.interface :as fetch]" "[ai.m.fetch.interface, :as, fetch,]"
-                        "(ai.m.fetch [interface :as fetch])" "[ai.m.fetch [interface :as fetch]]"]]
+                        "(ai.m.fetch [interface :as fetch])" "[ai.m.fetch [interface :as fetch]]"
+                        "#?@(:bb [(ai.m.fetch [interface :as fetch])])"]]
     (testing (str "given a renamed read-only option → a caller requiring " require-form
                   " and passing it on the line that calls into the family is stale")
       (let [producer "components/fetch/src/ai/m/fetch/core.clj"
