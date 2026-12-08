@@ -50,8 +50,9 @@
    implementer can tell a same-name key from a reference to update.
    Each candidate is then searched in the family's
    importers -- files outside the changed set that require the family:
-   the family name opened by a require vector's bracket or preceded by
-   a quote, as a ns :require, a bb.edn :requires, or a quoted require
+   the family name opened by a require vector's bracket or a prefix
+   list's paren, or preceded by a quote, as a ns :require, a bb.edn
+   :requires, or a quoted require
    write it (spelled out in `import-needles`; not repeated here, since
    this docstring would otherwise import every family it names) -- with
    namespaced keywords searched repo-wide; a line that references the
@@ -80,7 +81,7 @@
    is now in a namespace the file requires, and the change gave that
    namespace the keyword or gave the file the require. A def'd name is
    never re-routed. A keyword the file only called, as `(:data r)`
-   (`read-only-keyword?`), counts on an importer's line only when that
+   (`read-only-keywords`), counts on an importer's line only when that
    line also calls into the family through an alias.
 
    Fail-open guards, each surfaced as a warning: no worktree path, no
@@ -158,9 +159,12 @@
 
 (defn ^{:stratum 0} import-needles
   "The literal forms a file uses to require a namespace family: the
-   opening of a require vector and a quoted symbol. Public for tests."
+   opening of a require vector, a quoted symbol, and for a dotted family
+   the opening of a prefix list -- an undotted one would also open every
+   call to a function of that name. Public for tests."
   [family]
-  [(str "[" family) (str "'" family)])
+  (cond-> [(str "[" family) (str "'" family)]
+    (str/includes? (str family) ".") (conj (str "(" family))))
 
 (defn ^{:stratum 0} namespaced-keyword?
   "`:ledger/skipped` -- precise enough to search the whole repo for."
@@ -168,41 +172,70 @@
   (let [s (str token)]
     (and (str/starts-with? s ":") (str/includes? s "/"))))
 
-(defn- ^{:stratum 0} ns-form
-  "`content`'s first form when it is an (ns ...) form, read as data with
-   Clojure's reader conditionals; nil when it is not, or cannot be read."
-  [content]
+(def ^{:stratum 0} clj-branch
+  "Reader options for a namespace's requires: the branch Clojure loads."
+  {:read-cond :allow :features #{:clj}})
+
+(def ^{:stratum 0} every-branch
+  "Reader options for a keyword's uses: every reader-conditional branch,
+   and no location metadata to mistake for the file's own."
+  {:read-cond :preserve :location? (constantly false)})
+
+(defn- ^{:stratum 0} source-forms
+  "`content`'s forms read as data -- every syntax on, aliases kept by
+   name, tagged literals as their value -- with `opts`; nil when it
+   cannot be read."
+  [content opts]
   (try+
-    (let [form (edamame/parse-string (str content) {:all true :read-cond :allow :features #{:clj}
-                                                    :auto-resolve name :readers (constantly identity)
-                                                    :eof nil})]
-      (when (and (seq? form) (= 'ns (first form))) form))
+    (edamame/parse-string-all (str content) (merge {:all true :auto-resolve name
+                                                    :readers (constantly identity)}
+                                                   opts))
     (catch [:type :edamame/error] _ nil)
     ;; A malformed regex literal throws PatternSyntaxException rather than
     ;; an edamame error.
     (catch RuntimeException _ nil)))
 
-(defn- ^{:stratum 0} libspec-names
-  "The namespaces a require libspec names: a symbol, a vector's head, a
-   quoted libspec, or each libspec of a prefix list under its prefix."
-  [spec]
-  (cond
-    (symbol? spec) [(str spec)]
-    (and (vector? spec) (symbol? (first spec))) [(str (first spec))]
-    (and (seq? spec) (= 'quote (first spec))) (libspec-names (second spec))
-    (and (seq? spec) (symbol? (first spec))) (map #(str (first spec) "." %)
-                                                  (mapcat libspec-names (rest spec)))))
+(defn- ^{:stratum 0} ns-libspecs
+  "[lib options] for each namespace an (ns ...) `form`'s :require clauses
+   load, read as clojure.core/load-libs reads them: a symbol, a vector
+   whose second element is a keyword or absent, a quoted libspec, or
+   each libspec of a prefix list or prefix vector under its prefix."
+  [form]
+  (letfn [(expand [prefix spec]
+            (let [lib #(cond->> (str %) prefix (str prefix "."))]
+              (cond
+                (symbol? spec) [[(lib spec) {}]]
+                (and (seq? spec) (= 'quote (first spec))) (expand prefix (second spec))
+                (and (vector? spec) (symbol? (first spec)) (or (nil? (second spec)) (keyword? (second spec))))
+                [[(lib (first spec)) (into {} (map vec) (partition 2 (rest spec)))]]
+                (and (sequential? spec) (symbol? (first spec)))
+                (mapcat #(expand (lib (first spec)) %) (rest spec)))))]
+    (when (and (seq? form) (= 'ns (first form)))
+      (for [clause (drop 2 form)
+            :when (and (seq? clause) (= :require (first clause)))
+            spec (rest clause)
+            libspec (expand nil spec)]
+        libspec))))
+
+(defn- ^{:stratum 0} keyword-uses
+  "[keyword use] for each keyword in `form` and its metadata: :call where
+   it heads a list that is not quoted, :data anywhere else, every
+   reader-conditional branch included."
+  [form]
+  (let [uses #(mapcat keyword-uses %)]
+    (concat (uses (meta form))
+            (cond
+              (keyword? form) [[form :data]]
+              (reader-conditional? form) (uses (:form form))
+              (not (seq? form)) (when (coll? form) (uses form))
+              (= 'quote (first form)) (map (fn [[kw _]] [kw :data]) (uses (rest form)))
+              (keyword? (first form)) (cons [(first form) :call] (uses (rest form)))
+              :else (uses form)))))
 
 (defn- ^{:stratum 0} ns-source-suffixes
   [ns-name]
   (let [stem (-> ns-name (str/replace "-" "_") (str/replace "." "/"))]
     [(str stem ".clj") (str stem ".cljc")]))
-
-(defn- ^{:stratum 0} family-aliases
-  [content family]
-  (map second (re-seq (re-pattern (str "\\[" (java.util.regex.Pattern/quote family)
-                                       "(?:\\.[^\\s,\\]]*)?[\\s,]+:as(?:-alias)?[\\s,]+([^\\s,\\])]+)"))
-                      (str content))))
 
 (defn- ^{:stratum 0} names-family?
   [line aliases]
@@ -278,14 +311,24 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} required-names
-  "The namespaces `content`'s ns form requires, prefix lists expanded. A
+  "The namespaces `content`'s ns form requires (`ns-libspecs`). A
    require anywhere else -- discarded, commented, called at run time or
    quoted as data -- routes nothing. Public for tests."
   [content]
-  (into #{} (comp (filter #(and (seq? %) (= :require (first %))))
-                  (mapcat rest)
-                  (mapcat libspec-names))
-        (drop 2 (ns-form content))))
+  (into #{} (map first) (ns-libspecs (first (source-forms content clj-branch)))))
+
+(defn- ^{:stratum 1} family-aliases
+  "The aliases `content` binds to `family` or a namespace under it: a
+   flat `[family... :as alias]` anywhere in its text, as a run-time or
+   bb.edn require writes it, and each alias its ns form binds, prefix
+   lists and prefix vectors expanded."
+  [content family]
+  (concat (map second (re-seq (re-pattern (str "\\[" (java.util.regex.Pattern/quote family)
+                                               "(?:\\.[^\\s,\\]]*)?[\\s,]+:as(?:-alias)?[\\s,]+([^\\s,\\])]+)"))
+                              (str content)))
+          (for [[lib {:keys [as as-alias]}] (ns-libspecs (first (source-forms content clj-branch)))
+                :when (and (or as as-alias) (or (= lib family) (str/starts-with? lib (str family "."))))]
+            (str (or as as-alias)))))
 
 (defn ^{:stratum 1} ns-name-of
   "The namespace a Clojure file declares, or nil -- edn, bb.edn and
@@ -354,16 +397,15 @@
                     (not (str/starts-with? token ":")) (str/replace alias-qualifier "$1"))
                   token))
 
-(defn ^{:stratum 1} read-only-keyword?
-  "Whether keyword `token` occurs in `content` only called, as in
-   `(:data r)` -- the file read it and never built or named it. Public
-   for tests."
-  [content token]
-  (let [s (str content)]
-    (and (str/starts-with? token ":")
-         (token-present? s token)
-         (not (token-present? (str/replace s (re-pattern (str "\\([\\s,]*" (java.util.regex.Pattern/quote token))) "(")
-                              token)))))
+(defn ^{:stratum 1} read-only-keywords
+  "The keywords `content` only calls, as in `(:data r)` -- every use
+   heads a list that is not quoted, so the file read them and never built
+   or named them. None when `content` cannot be read. Public for tests."
+  [content]
+  (->> (mapcat keyword-uses (source-forms content every-branch))
+       (reduce (fn [acc [kw use]] (update acc (str kw) (fnil conj #{}) use)) {})
+       (keep (fn [[token uses]] (when (= #{:call} uses) token)))
+       set))
 
 (defn- ^{:stratum 1} source-paths
   "Tracked paths and the change's own, new files included."
@@ -418,17 +460,18 @@
                       (mapv #(owed-candidate % (owed %))))
      :rerouted (into [] (filter #(and (:carrier %) (not (contains? owed (:token %))))) entries)}))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn- ^{:stratum 2} carries-route?
+(defn- ^{:stratum 1} carries-route?
   "Whether this change routed `token` through `carrier` ({:ns :before
    :after}), a namespace the producer now requires: the carrier has the
-   token now and either gained it or was not required before. A carrier
-   that already had it on a require that already existed is coincidence."
-  [token producer-before {:keys [ns before after]}]
+   token now and either gained it or was not among `required-before`, the
+   namespaces the producer required before. A carrier that already had it
+   on a require that already existed is coincidence."
+  [token required-before {:keys [ns before after]}]
   (and (token-present? after token)
        (or (not (token-present? before token))
-           (not (contains? (required-names producer-before) ns)))))
+           (not (contains? required-before ns)))))
+
+;------------------------------------------------------------------------------ Layer 2
 
 (defn- ^{:stratum 2} first-hit
   "`{:file :line :text}` for the first line of `path` that references
@@ -507,11 +550,12 @@
   [befores paths after-of route-of]
   (for [[before path] (map vector befores paths)
         :let [after (get after-of path "")
-              carrier-of (route-of path before after)]
+              carrier-of (route-of path before after)
+              read-only (delay (read-only-keywords before))]
         token (removed-tokens [before] [after])]
     {:token token
      :producer path
-     :read-only? (read-only-keyword? before token)
+     :read-only? (contains? @read-only token)
      :carrier (carrier-of token)}))
 
 (defn- ^{:stratum 3} route-carrier
@@ -521,10 +565,11 @@
   [env producer-path before after]
   (let [carriers (delay (into [] (comp (keep #(carrier-of-ns env %))
                                        (remove #(= producer-path (:path %))))
-                              (required-names after)))]
+                              (required-names after)))
+        required-before (delay (required-names before))]
     (fn [token]
       (when (str/starts-with? token ":")
-        (some #(when (carries-route? token before %) (:path %)) @carriers)))))
+        (some #(when (carries-route? token @required-before %) (:path %)) @carriers)))))
 
 (defn- ^{:stratum 3} token-finding
   "For one candidate {:token :read-only?} of `family`: the stale-reference

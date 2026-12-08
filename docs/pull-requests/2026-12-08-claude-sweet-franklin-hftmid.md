@@ -90,20 +90,35 @@ The card offered three options. This PR combines the mechanical parts of
      producer, to worktree sources (`source-paths`, `ns-source-path`,
      `carrier-of-ns`), and applies `carries-route?`. Re-routed entries
      join the gate's findings as `:stale-references-rerouted` warnings.
-   - `required-names` reads the file's ns form with edamame (`ns-form`),
-     taking the `:clj` branch of reader conditionals, and expands each
-     `(:require ...)` libspec, prefix lists included (`libspec-names`).
-     Comments, `#_` forms, commas, a namespace quoted as data and a
-     run-time `(require ...)` call route nothing. Across the repo's 3999
-     ns forms, edamame reads every one. Compared with a regex over the
-     text, the references it drops are strings and quoted data in tests,
-     docstrings, and requires in `:bb` or `:cljs` branches.
-   - `family-aliases` accepts commas around `:as`; `read-only-keyword?`
-     accepts whitespace or commas between `(` and the keyword.
-   - `read-only-keyword?`; `token-finding` applies the alias-line
-     predicate (`family-line-pred`, `family-aliases`, `names-family?`) to
-     read-only candidates. When it sets every hit aside, it reports the
-     set-aside files as a warning.
+   - Source is read as data with edamame (`source-forms`), not matched as
+     text. All 3999 `.clj` and `.cljc` files under `components`,
+     `bases`, `projects` and `development` read whole, with either
+     reader-conditional setting below.
+   - `required-names` takes the ns form's `:clj` branch and expands its
+     `(:require ...)` clauses the way `clojure.core/load-libs` does
+     (`ns-libspecs`): a vector is a libspec only when its second element
+     is a keyword or absent; otherwise it is a prefix vector. Comments,
+     `#_` forms, a namespace quoted as data and a run-time `(require ...)`
+     call route nothing. `route-carrier` reads the producer's requires
+     once.
+   - `read-only-keywords` walks the producer's forms once
+     (`keyword-uses`). A keyword is read-only when every use heads a list
+     that is not quoted, in every reader-conditional branch and in
+     metadata. A quoted or syntax-quoted keyword is data. Compared with
+     the text match it replaces, across the repo's source files: 526
+     keywords become read-only because their other occurrences are in
+     docstrings, comments or strings, and 161 stop being read-only
+     (mentioned only in a docstring, or used as data: quoted, a
+     reader-conditional feature key, a type-hint `:tag`).
+   - `token-finding` applies the alias-line predicate (`family-line-pred`,
+     `family-aliases`, `names-family?`) to read-only candidates. When it
+     sets every hit aside, it reports the set-aside files as a warning.
+     `family-aliases` adds the aliases the ns form binds, prefix lists
+     and prefix vectors included, to the flat `[family... :as alias]`
+     text a run-time or bb.edn require writes.
+   - `import-needles` also opens a prefix list, `(family`, for a dotted
+     family. An undotted one would also open every call to a function of
+     that name.
    - `stale-error` is the old inline denial map, unchanged.
    - The result carries `:warnings` on pass and on fail, the same key the
      fail-open guards use.
@@ -121,13 +136,17 @@ The card offered three options. This PR combines the mechanical parts of
 - A change that adds a require to a namespace already carrying the old
   keyword is excused, even if the keyword was renamed.
 - A read-only option key renamed while a caller builds the options map
-  on a different line from the call escapes. So does a caller that uses
-  `:refer` before `:as`, a `:refer`'d name, or a fully qualified name.
+  on a different line from the call escapes. So does a caller that names
+  the family through a `:refer`'d name or a fully qualified name, or a
+  run-time require that writes `:refer` before `:as`.
+- A keyword inside a string is not a use: EDN text read at run time
+  that builds a key does not stop that key being read-only.
 - Prose in a carrier counts as carrying the keyword, the same way prose
   in an after-content already counts as keeping it.
 - Only the ns form's `:clj` requires route. A run-time `(require ...)`
-  call, bb.edn's `:requires`, and a require in a `:bb` or `:cljs` branch
-  route nothing, so such a move stays denied as before.
+  call, bb.edn's `:requires`, a require in a `:bb` or `:cljs` branch,
+  and every require of a file edamame cannot read whole route nothing,
+  so such a move stays denied as before.
 - Follow-up, already on `main`: `import-needles` matches a family as a
   prefix, so `[ai.miniforge.workflow` also matches
   `ai.miniforge.workflow-foo`.
@@ -135,8 +154,8 @@ The card offered three options. This PR combines the mechanical parts of
 ## Testing Plan
 
 1. **`stale_references_test.clj`**: one Layer 0 test for
-   `read-only-keyword?` and `required-names`
-   (`read-only-keywords-and-required-names`), and seven end-to-end checks
+   `read-only-keywords`, `required-names` and `import-needles`
+   (`read-only-keywords-and-required-names`), and eight end-to-end checks
    on a temp git repo:
    - run 30: `check-passes-a-key-moved-into-a-required-constructor`
    - run 39: `check-passes-schema-keys-moved-to-a-newly-required-file`
@@ -146,10 +165,12 @@ The card offered three options. This PR combines the mechanical parts of
      `check-denies-a-rename-a-required-namespace-already-carried`
    - the same rename, where the producer gains no real require of the
      sibling: a quoted symbol, a `#_` or commented require, or a
-     prefix-list require rewritten in full:
+     prefix-list or prefix-vector require rewritten in full:
      `check-denies-a-rename-whose-producer-gains-no-require`
-   - `check-denies-a-renamed-option-a-caller-passes`, with and without
-     commas around `:as`
+   - `check-denies-a-renamed-option-a-caller-passes`, with the caller's
+     require flat, with commas around `:as`, as a prefix list and as a
+     prefix vector
+   - `check-denies-a-renamed-key-the-producer-quotes`
    - `check-denies-a-def-moved-to-a-required-namespace`
 2. **`stale_references_scope_test.clj`**: the per-producer removal tests
    now go through `producer-removals` and `judged-removals`.
@@ -159,7 +180,9 @@ The card offered three options. This PR combines the mechanical parts of
    - Dropping the "change made it" condition failed the trap-bench test.
    - Routing def'd names failed the def-move test.
    - A line predicate that never matches failed the option-key test.
-4. Both namespaces pass: 37 tests, 146 assertions. clj-kondo reports no
+   - Dropping the prefix-list needle failed the prefix-list option-key
+     case; dropping the metadata walk failed the metadata case.
+4. Both namespaces pass: 38 tests, 160 assertions. clj-kondo reports no
    findings. stratum-lint reports only the pre-existing SL003.
 
 ## Deployment Plan

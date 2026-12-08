@@ -142,18 +142,26 @@
 
 (deftest ^{:stratum 0} read-only-keywords-and-required-names
   (testing "given a keyword only called → read-only; built, looked up or absent → not"
-    (is (true? (stale/read-only-keyword? "(:branch (:data r))" ":data")))
-    (is (true? (stale/read-only-keyword? "#(:data %)" ":data")))
-    (is (false? (stale/read-only-keyword? "(:data r) {:data 1}" ":data")))
-    (is (false? (stale/read-only-keyword? "(get r :data)" ":data")))
-    (is (false? (stale/read-only-keyword? "(:data-x r)" ":data")))
-    (is (false? (stale/read-only-keyword? "(read-ledger)" "read-ledger"))))
-  (testing "given a keyword called after reader whitespace → still only called"
-    (is (true? (stale/read-only-keyword? "( :data r)\n(,\n :data q)" ":data"))))
-  (testing "given an ns form → the namespaces it requires, prefix lists expanded"
-    (is (= #{"a.b" "c.d" "c.e" "f.g"}
-           (stale/required-names "(ns x \"doc\" (:require [a.b :as b], (c [d :as d] e) f.g))")))
-    (is (= #{"a.b.c"} (stale/required-names "(ns x (:require [a.b.c :as c]))"))))
+    (is (= #{":branch" ":data"} (stale/read-only-keywords "(:branch (:data r))")))
+    (is (= #{":data"} (stale/read-only-keywords "#(:data %)")))
+    (is (= #{":data-x"} (stale/read-only-keywords "(:data-x r) (get r :data) {:data 1}")))
+    (is (= #{} (stale/read-only-keywords "(read-ledger)"))))
+  (testing "given a keyword called after reader whitespace, or in any reader branch → still only called"
+    (is (= #{":data"} (stale/read-only-keywords "( :data r)\n(,\n :data q)")))
+    (is (= #{":data"} (stale/read-only-keywords "#?(:bb (:data r) :clj (:data q))"))))
+  (testing "given a keyword quoted, syntax-quoted, in metadata or another reader branch → not"
+    (doseq [content ["(defn read-ledger [] '(:skipped))" "(defn f [] `(:skipped))"
+                     "^{:skipped true} (defn f [r] (:skipped r))" "#?(:bb (:skipped r) :clj {:skipped 1})"]]
+      (is (not (contains? (stale/read-only-keywords content) ":skipped")) content)))
+  (testing "given content that cannot be read → none"
+    (is (= #{} (stale/read-only-keywords "(:data r"))))
+  (testing "given a family → a dotted one also opens a prefix list; an undotted one would open calls"
+    (is (= ["[a.b" "'a.b" "(a.b"] (stale/import-needles "a.b")))
+    (is (= ["[producer" "'producer"] (stale/import-needles "producer"))))
+  (testing "given an ns form → the namespaces it requires, prefix lists and vectors expanded"
+    (is (= #{"a.b" "c.d" "c.e" "f.g" "h.i" "h.j"}
+           (stale/required-names "(ns x \"doc\" (:require [a.b :as b], (c [d :as d] e) f.g [h [i :as i] j]))")))
+    (is (= #{"a.b.c" "d"} (stale/required-names "(ns x (:require [a.b.c :as c] [d]))"))))
   (testing "given a require discarded, commented, called at run time or quoted as data → none"
     (is (= #{} (stale/required-names
                 (str "(ns x #_(:require [a.b]))\n;; (:require [c.d])\n"
@@ -452,6 +460,9 @@
             "(ns ai.m.c.ledger #_(:require [ai.m.c.report :as report]))\n;; (:require [ai.m.c.report])\n"]
            ["a prefix-list require rewritten in full"
             "(ns ai.m.c.ledger (:require (ai.m.c [report :as report])))\n"
+            "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"]
+           ["a prefix-vector require rewritten in full"
+            "(ns ai.m.c.ledger (:require [ai.m.c [report :as report]]))\n"
             "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"]]]
     (testing (str "given the trap-bench rename beside " shape " → still denied")
       (let [result (check-after (ledger-trap-files before-head) (renamed-ledger after-head))]
@@ -491,7 +502,8 @@
              (mapv (juxt :type :token :files) (:warnings result)))))))
 
 (deftest ^{:stratum 2} check-denies-a-renamed-option-a-caller-passes
-  (doseq [require-form ["[ai.m.fetch.interface :as fetch]" "[ai.m.fetch.interface, :as, fetch,]"]]
+  (doseq [require-form ["[ai.m.fetch.interface :as fetch]" "[ai.m.fetch.interface, :as, fetch,]"
+                        "(ai.m.fetch [interface :as fetch])" "[ai.m.fetch [interface :as fetch]]"]]
     (testing (str "given a renamed read-only option → a caller requiring " require-form
                   " and passing it on the line that calls into the family is stale")
       (let [producer "components/fetch/src/ai/m/fetch/core.clj"
@@ -503,6 +515,19 @@
                     {producer "(ns ai.m.fetch.core)\n(defn fetch [opts] (:timeout-ms opts))"})]
         (is (false? (:passed? result)))
         (is (= [[":timeout" [caller]]] (mapv (juxt :token :files) (:errors result))))))))
+
+(deftest ^{:stratum 2} check-denies-a-renamed-key-the-producer-quotes
+  (testing "given a key the producer returns quoted → not read-only, so a
+            consumer reading it on a line that names no alias is stale"
+    (let [ledger "components/c/src/ai/m/c/ledger.clj"
+          consumer "components/r/src/ai/m/r/report.clj"
+          result (check-after
+                  {ledger "(ns ai.m.c.ledger)\n(defn read-ledger [] '(:skipped))"
+                   consumer (str "(ns ai.m.r.report (:require [ai.m.c.ledger :as c]))\n"
+                                 "(def entries (c/read-ledger))\n(some #{:skipped} entries)")}
+                  {ledger "(ns ai.m.c.ledger)\n(defn read-ledger [] '(:torn-lines))"})]
+      (is (false? (:passed? result)))
+      (is (= [[":skipped" [consumer]]] (mapv (juxt :token :files) (:errors result)))))))
 
 (deftest ^{:stratum 2} check-denies-a-def-moved-to-a-required-namespace
   (testing "given a def moved into a namespace the producer requires → the
