@@ -39,7 +39,7 @@ trend arrows, a connection label that never updates) is the follow-up PR,
    `color-scheme`. Token names are unchanged, so the rest of the stylesheet
    keeps working.
    - Neutrals: page `#edebe8` / `#131518`, raised `#ffffff` / `#1c2024`,
-     inset `#f2f1ef` / `#24292e`, hover `#e6e4e0` / `#2a3036`, border
+     inset `#f2f1ef` / `#24292e`, hover `#e7e5e1` / `#2a3036`, border
      `#d8d6d3` / `#2e343b`.
    - Text `#1b1d20` / `#dad9d9`, secondary `#5d646d` / `#9aa2ab`, and muted
      `#5f656c` / `#8f97a0`. Muted reaches 4.5:1 on every neutral surface,
@@ -50,10 +50,11 @@ trend arrows, a connection label that never updates) is the follow-up PR,
      links, selection and hover marks, and focus rings (`--border-active`).
      It reaches 4.5:1 or more on every neutral surface. The website's ember
      `#d94e0f` is 3.5:1 on the light page, so it is not used.
-   - Status: success `#2a702e` / `#4ade80`, warning `#8c5606` / `#facc15`,
-     error `#b42424` / `#f87171`, info `#1b64a8` / `#60a5fa`, running
-     `#0e6a83` / `#22d3ee`. The light values are a shade darker than the
-     suggested set, which measured 4.1 to 4.4:1 on the page. Risk, PR, train
+   - Status: success `#246128` / `#4ade80`, warning `#784a05` / `#facc15`,
+     error `#a12020` / `#fa9595`, info `#175792` / `#60a5fa`, running
+     `#0e6a83` / `#22d3ee`. Badges draw status text on a 15 to 20% tint of
+     the same color, and that pair reaches 4.5:1 over every neutral
+     surface. This sets the light values and the dark error. Risk, PR, train
      and kanban tokens alias the status set. Blocked is warning, ready is
      info, done is success, critical is error, and running is cyan.
    - Shadows are faint in light mode and transparent in dark mode, where
@@ -91,7 +92,9 @@ trend arrows, a connection label that never updates) is the follow-up PR,
    tinted fill. A single `:focus-visible` ring (2px, offset 2px over the
    surface) covers every focusable element. Workflow card summaries draw it
    inset, because the collapsed card clips its overflow. The control-plane
-   input no longer removes its outline. Buttons use the UI font, and the primary button's hover color
+   input no longer removes its outline. A filter chip's remove button uses
+   the chip's own text color at full opacity, so it reaches 4.5:1 on the
+   tinted global chip too. Buttons use the UI font, and the primary button's hover color
    is the `--color-brand-primary-hover` token. Toasts are a raised token
    surface with a status side mark instead of Material fills with white
    text.
@@ -104,6 +107,10 @@ Six tokens the stylesheet reads were never defined on `main`:
 `.clear-filters-btn` and `.pane-label` rules hold hex and `rgba()`
 literals, and no view or script uses those classes. A follow-up maps the
 tokens and deletes the dead rules.
+
+High contrast keeps `main`'s info `#2979ff` and error `#ff1744`. On their
+own 20% tint, info badges measure 3.47:1 and error badges 3.79:1. The same
+follow-up raises them.
 
 ## Testing Plan
 

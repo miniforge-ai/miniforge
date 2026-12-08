@@ -19,7 +19,7 @@
   --bg-primary: light-dark(#edebe8, #131518);
   --bg-secondary: light-dark(#ffffff, #1c2024);
   --bg-tertiary: light-dark(#f2f1ef, #24292e);
-  --bg-hover: light-dark(#e6e4e0, #2a3036);
+  --bg-hover: light-dark(#e7e5e1, #2a3036);
 
   --text-primary: light-dark(#1b1d20, #dad9d9);
   --text-secondary: light-dark(#5d646d, #9aa2ab);
@@ -30,10 +30,10 @@
   --color-brand-secondary: light-dark(#b3410b, #ff8a50);
   --text-on-brand: #1b1d20;
 
-  --color-status-success: light-dark(#2a702e, #4ade80);
-  --color-status-warning: light-dark(#8c5606, #facc15);
-  --color-status-error: light-dark(#b42424, #f87171);
-  --color-status-info: light-dark(#1b64a8, #60a5fa);
+  --color-status-success: light-dark(#246128, #4ade80);
+  --color-status-warning: light-dark(#784a05, #facc15);
+  --color-status-error: light-dark(#a12020, #fa9595);
+  --color-status-info: light-dark(#175792, #60a5fa);
   --color-status-running: light-dark(#0e6a83, #22d3ee);
 
   --color-risk-critical: var(--color-status-error);
@@ -945,7 +945,7 @@ tbody td {
 .filter-remove {
   background: none;
   border: none;
-  color: var(--text-muted);
+  color: inherit;
   font-size: 1.2rem;
   line-height: 1;
   cursor: pointer;
@@ -2086,12 +2086,6 @@ tbody td {
   font-size: 1.3em;
   line-height: 1;
   padding: 0 4px;
-  opacity: 0.7;
-  transition: opacity 0.2s;
-}
-
-.filter-remove:hover {
-  opacity: 1;
 }
 
 /* Filter section visual hierarchy */
