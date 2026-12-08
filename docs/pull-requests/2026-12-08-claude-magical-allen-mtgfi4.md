@@ -105,10 +105,7 @@ rationale are in the PR description.
   classpath resolves to them go first, each after the written namespaces
   that its `ns` form loads. An `:as-alias` alone loads none, so a cycle
   through one does not load a file twice. A dependency's `ns` form registers its
-  name, so the dependent's `require` does not load it again. Each of
-  these files goes into a fresh namespace: if an earlier load populated
-  it, for example a file that declares its name, it is removed first, so
-  it holds only the vars its written source defines. While the files
+  name, so the dependent's `require` does not load it again. While the files
   load, a namespace's compiled class in a classpath directory does not
   load when the namespace has a source, so each namespace they reach,
   written or not, compiles from source as in a fresh build. Unwritten
@@ -120,7 +117,10 @@ rationale are in the PR description.
   too. So is each namespace loaded before the program whose `ns` form
   loads an unloaded one, so its `require` loads what it loads again. Files that
   declare a name resolving elsewhere go last, so a written namespace is
-  compiled against the file its required names resolve to. After the
+  compiled against the file its required names resolve to. Each written
+  file goes into a fresh namespace: if an earlier load populated it, for
+  example a file that declares its name, it is removed first, so it holds
+  only the vars its written source defines. After the
   loads, a loaded namespace whose file declares another namespace fails
   the load. Every registered name is checked: one registered before the
   program, as by a classpath `user.clj`, and one that already has a
@@ -261,6 +261,11 @@ rationale are in the PR description.
     without redirecting `*out*`, or without redirecting `System/out`, the
     first fails; without rebinding in the future, or without binding the
     printer for the report, the second fails;
+  - a written `.cljc` of `demo.caller` that calls `old-fn` without
+    defining it fails, though the written `.clj` of `demo.caller` defines
+    it; at the prior head it passed against the `.clj` file's var.
+    Mutation check: without the fresh namespace for the files that go
+    last, it passes;
   - a file that declares `demo.caller` does not hide the broken
     `demo.caller` file, whether it is written and listed first or required
     by a written namespace: the gate fails with the broken file's error. A

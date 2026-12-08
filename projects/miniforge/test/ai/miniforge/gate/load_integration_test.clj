@@ -139,6 +139,14 @@
 
 (def ^{:stratum 0} ^:private dep-shadow-path "src/demo/dep_shadow.clj")
 
+(def ^{:stratum 0} ^:private defining-caller
+  "demo.caller defining old-fn."
+  "(ns demo.caller)\n(defn old-fn [] :old)\n")
+
+(def ^{:stratum 0} ^:private local-calling-caller
+  "demo.caller calling old-fn, which it does not define."
+  "(ns demo.caller)\n(defn call [] (old-fn))\n")
+
 (def ^{:stratum 0} ^:private dep-shadow-client-source
   "A namespace that requires demo.dep-shadow, whose file declares demo.dep."
   "(ns demo.client\n  (:require [demo.dep-shadow]))\n")
@@ -404,7 +412,14 @@
                             [(written-file dep-shadow-path dep-shadow-source :create)
                              (written-file caller-path unloadable-caller :modify)])]
       (is (false? (:passed? result)))
-      (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
+      (is (str/includes? (-> result :errors first :message) "No such var: dep/absent"))))
+  (testing "given a written demo.caller .clj defining old-fn and a written .cljc of it calling old-fn without defining it → the .cljc fails the gate"
+    (let [result (check-in! {"deps.edn" clojure-version-deps caller-path defining-caller
+                             "src/demo/caller.cljc" local-calling-caller}
+                            [(written-file caller-path defining-caller :create)
+                             (written-file "src/demo/caller.cljc" local-calling-caller :create)])]
+      (is (false? (:passed? result)))
+      (is (str/includes? (-> result :errors first :message) "Unable to resolve symbol: old-fn")))))
 
 (deftest ^{:stratum 2} a-required-file-declaring-another-namespace-fails-test
   (let [project (assoc (project-with-caller unloadable-caller)

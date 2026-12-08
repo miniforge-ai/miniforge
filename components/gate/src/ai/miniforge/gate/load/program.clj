@@ -111,9 +111,7 @@
    namespace name the classpath resolves to them, each after the written
    namespaces its ns form loads (an :as-alias alone loads none): its
    dependencies' ns forms register their names, so its require does not
-   load them again. Each goes into a fresh namespace: one that an earlier
-   load populated, as a file declaring its name does, is removed first, so
-   it holds only the vars its written source defines. While they load, a
+   load them again. While they load, a
    namespace's compiled class in a classpath directory does not load when
    the namespace has a source, so each namespace they reach compiles from
    source, as in a fresh build. That covers unwritten namespaces too: a
@@ -123,7 +121,9 @@
    the program whose ns form loads an unloaded one, so a require compiles
    it from source too and loads what it loads. The other files come last,
    so a written namespace is compiled against the file its required names
-   resolve to. A loaded namespace whose file declares another fails the
+   resolve to. Each file goes into a fresh namespace: one that an earlier
+   load populated, as a file declaring its name does, is removed first, so
+   it holds only the vars its written source defines. A loaded namespace whose file declares another fails the
    load, whether it loaded here or before the program: the declared name
    is registered as loaded, so a later require skips the declared
    namespace's own file, and loading that file into the reused namespace
@@ -166,6 +166,10 @@
                       (let [ns-sym (second (ns-form path))]
                         (when (and (symbol? ns-sym) (resolves-to? ns-sym path))
                           ns-sym)))
+         load-fresh (fn [path]
+                      (let [ns-sym (second (ns-form path))]
+                        (when (symbol? ns-sym) (remove-ns ns-sym))
+                        (load-file path)))
          lib-names (fn [form]
                      (let [libspec? (fn [x] (or (symbol? x)
                                                 (and (vector? x) (or (nil? (second x)) (keyword? (second x))))))
@@ -239,9 +243,8 @@
              (stale-preloads))
        (let [loading (future (with-bindings (assoc (get-thread-bindings) clojure.lang.Compiler/LOADER (source-loader))
                                (let [paths (filter ns-form (filter on-cp? targets))]
-                                 (run! (fn [path] (remove-ns (named-here path)) (load-file path))
-                                       (dependency-order (filter named-here paths)))
-                                 (run! load-file (remove named-here paths))
+                                 (run! load-fresh (dependency-order (filter named-here paths)))
+                                 (run! load-fresh (remove named-here paths))
                                  (when-let [pairs (not-empty (misnamed))]
                                    (throw (ex-info (str misnamed-message pairs) {})))))
                              true)
