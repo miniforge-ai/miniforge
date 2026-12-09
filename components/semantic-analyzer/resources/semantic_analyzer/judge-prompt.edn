@@ -10,7 +10,13 @@ IMPORTANT: Return ONLY a valid EDN vector of violation maps. No prose, no explan
 Each violation map:
 {:line     <integer line number>
  :current  <quoted code snippet, max 120 chars>
- :message  <concise explanation of the violation>}"
+ :message  <concise explanation of the violation>
+ :grade    <:critical, :major or :minor>}
+
+Grade every violation by how much it matters to this change:
+- :critical: the code is wrong or unsafe because of it (incorrect behavior, a security hole, lost or corrupted data).
+- :major: a clear breach of the rule that a reviewer would hold the change for.
+- :minor: worth noting but not worth holding the change for (naming, wording, style, or a borderline reading of the rule)."
 
  :user
  "## Rule: {{rule-title}}
@@ -38,7 +44,13 @@ Each violation map:
 {:rule-id  <the rule-id keyword>
  :line     <integer line number>
  :current  <quoted code snippet, max 120 chars>
- :message  <concise explanation of the violation>}"
+ :message  <concise explanation of the violation>
+ :grade    <:critical, :major or :minor>}
+
+Grade every violation by how much it matters to this change:
+- :critical: the code is wrong or unsafe because of it (incorrect behavior, a security hole, lost or corrupted data).
+- :major: a clear breach of the rule that a reviewer would hold the change for.
+- :minor: worth noting but not worth holding the change for (naming, wording, style, or a borderline reading of the rule)."
 
  :batched-rule-item
  "### {{rule-id}} — {{rule-title}}

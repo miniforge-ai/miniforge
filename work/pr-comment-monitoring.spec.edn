@@ -203,8 +203,7 @@
    :mitigation "Cache triage results, batch similar comments, skip noise early"}]
 
  :notes
- ["Pattern proven in Autodev — this is the miniforge port"
-  "Meta-agent is critical — without it, the system resolves comments incorrectly"
+ ["Meta-agent is critical — without it, the system resolves comments incorrectly"
   "Start with review comments only, expand to CI/Sentry/bots in phase 2"
   "Consider making this a miniforge 'daemon spec' — a long-running spec type"
   "PR analysis cache can store comment monitoring state for persistence"]}

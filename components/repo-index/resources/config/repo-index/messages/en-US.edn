@@ -29,9 +29,21 @@
   :prompt/gate-failures-intro
   "Your previous attempt was DENIED by deterministic gates. The same change resubmitted unchanged will be denied again. Fix every item below (search the whole repo when a stale reference is named), then resubmit:"
 
+  ;; Implementer prompt — denials from rounds before the latest one
+  :prompt/earlier-gate-failures-header
+  "Earlier gate denials — keep these fixed"
+
+  :prompt/earlier-gate-failures-intro
+  "Gates denied the items below in earlier rounds of this task. The current code may already fix them. Your change this round must keep every one of them fixed; do not reintroduce any of them:"
+
   ;; task->text section headers
   :prompt/plan-header             "Plan"
   :prompt/intent-header           "Intent"
+  :prompt/task-files-header       "Task Paths"
+  :prompt/task-files-intro
+  "These are this task's paths, each written as an EDN string; a directory covers the files under it. When the workflow reviews the task, the reviewer records its findings on files outside these paths as out-of-scope observations, not as review issues; the paths do not limit the automated checks. Use exactly the path each string denotes: do not put a listed file's work under another name unless the task description or acceptance criteria ask for that name. The task description and acceptance criteria say whether to create, edit, delete or rename each file:"
+  :prompt/acceptance-criteria-header "Acceptance Criteria"
+  :prompt/acceptance-criteria-intro  "The task is done when each of these holds:"
   :prompt/phase-handoff-header    "Phase Handoff (MUST FIX)"
   :prompt/phase-handoff-intro
   "The previous phase emitted this structured repair request. Treat it as the durable phase-transition contract for this attempt:"

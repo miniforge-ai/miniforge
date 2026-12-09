@@ -4,6 +4,31 @@
   :streaming-error.system/no-output
   "Process failed with no output"
 
+  :stream.system/run-cancelled
+  "Run cancelled; agent process stopped"
+
+  ;; An agent CLI start refused because miniforge's exit stop has begun.
+  :agent-process.system/exit-in-progress
+  "miniforge is exiting; agent process not started"
+
+  ;; System-locale diagnostics for a CLI run that exited 0.
+  :cli-output.system/empty-success-output
+  "CLI backend exited successfully but produced no output"
+
+  :cli-output.system/claude-rate-limited
+  "Claude CLI rate limited: {notice}"
+
+  ;; A Codex stream's failed turn or error event, appended to the output.
+  :cli-output.system/codex-stream-error
+  "\nError: {message}"
+
+  :cli-output.system/codex-error-unknown
+  "unknown"
+
+  ;; A CLI stream line the backend's parser could not parse.
+  :cli-output.system/unparseable-stream-line
+  "Unparseable {backend} stream line: {error}"
+
   ;; System-locale test fixtures for rate-limit classifier regressions.
   :rate-limit-test.system/claude-limit-la
   "You've hit your limit - resets 7pm (America/Los_Angeles)"
@@ -42,6 +67,9 @@
   :backend.system/request-failed
   "LLM backend request failed"
 
+  :client/network-access-invalid
+  ":network-access? takes true or false, and true only on the codex backend; got {value} on {backend}"
+
   :http-provider.system/parse-failed
   "Failed to parse response: {reason}"
 
@@ -78,6 +106,20 @@
 
   :network-monitor.system/proxy-auth-cleared
   "The network probe for {probe-url} no longer gets a 407 from the proxy (probe status: {status}); network-drop detection resumed"
+
+  ;; Network-drop monitor: the probe's TLS trust store refuses the endpoint's certificate.
+  :network-monitor.system/probe-untrusted
+  "The network probe's TLS trust store does not trust the certificate presented for {probe-url}, so the probe cannot tell whether the provider is reachable (a TLS-inspecting proxy whose CA this runtime has not loaded? Babashka ignores JAVA_TOOL_OPTIONS: run bb with the same -Djavax.net.ssl.trustStore flags); network-drop detection is paused until the probe's TLS handshake succeeds"
+
+  :network-monitor.system/probe-untrusted-cleared
+  "The network probe for {probe-url} no longer fails TLS certificate verification (probe status: {status}); network-drop detection resumed"
+
+  ;; Network-drop monitor: one pause gave way to another, so detection stays paused.
+  :network-monitor.system/proxy-auth-replaced
+  "The network probe for {probe-url} no longer gets a 407 from the proxy (probe status: {status}); network-drop detection stays paused"
+
+  :network-monitor.system/probe-untrusted-replaced
+  "The network probe for {probe-url} no longer fails TLS certificate verification (probe status: {status}); network-drop detection stays paused"
 
   ;; Model selector (model_selector.clj select-model).
   :model-selection/fallback

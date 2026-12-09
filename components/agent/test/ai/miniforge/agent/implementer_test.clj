@@ -20,12 +20,16 @@
   (:require
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.budget :as budget]
+   [cheshire.core :as json]
    [clojure.java.io :as io]
    [clojure.test :as test :refer [deftest testing is]]
    [clojure.string :as str]
    [ai.miniforge.agent.core :as core]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.implementer :as implementer]
+   [ai.miniforge.agent.implementer.code :as impl-code]
+   [ai.miniforge.agent.implementer.prompt :as impl-prompt]
+   [ai.miniforge.agent.implementer.session :as impl-session]
    [ai.miniforge.agent.submission-recovery :as submission-recovery]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.logging.interface :as log]
@@ -50,6 +54,17 @@
    :code/files [{:path "src/minimal.clj"
                  :content "(ns minimal)"
                  :action :create}]})
+
+(def ^:private ^{:stratum 0} buffered-max-turns-cut-output
+  "The result object Claude Code 2.1.339 writes, with `--output-format
+   json`, for a run cut at `--max-turns 40`: the llm component's
+   claude-buffered-output-test `cut-frame` capture, counted for 40 turns,
+   without the fields the llm client does not read."
+  (json/generate-string
+   {:type "result" :subtype "error_max_turns" :is_error true
+    :stop_reason "tool_use" :terminal_reason "max_turns" :num_turns 41
+    :errors ["Reached maximum number of turns (40)"]
+    :usage {:input_tokens 4000 :output_tokens 1000}}))
 
 (defn- ^{:stratum 0} llm-response
   "Create a mock successful LLM response."
@@ -110,8 +125,8 @@
     ;; killed the session in ~5s with no output. Parent `.miniforge/` is
     ;; already gitignored in this repo, so moving the file there decouples
     ;; the runtime checkpoint from source control automatically.
-    (let [write! @#'implementer/write-session-checkpoint!
-          read  @#'implementer/read-session-checkpoint
+    (let [write! @#'impl-session/write-session-checkpoint!
+          read  @#'impl-session/read-session-checkpoint
           tmp   (java.io.File/createTempFile "mf-wt-" "")]
       (.delete tmp) (.mkdirs tmp)
       (try
@@ -134,8 +149,8 @@
 
 (deftest ^{:stratum 0} read-session-checkpoint-tolerates-garbage
   (testing "blank content and read errors produce nil, not a bad --resume id"
-    (let [write! @#'implementer/write-session-checkpoint!
-          read  @#'implementer/read-session-checkpoint
+    (let [write! @#'impl-session/write-session-checkpoint!
+          read  @#'impl-session/read-session-checkpoint
           tmp   (java.io.File/createTempFile "mf-wt-" "")]
       (.delete tmp) (.mkdirs tmp)
       (try
@@ -151,7 +166,7 @@
 
 (deftest ^{:stratum 0} base-ref-candidates-avoid-ambiguous-branch-names
   (testing "bare branch names are not used as diff bases"
-    (let [candidates (@#'implementer/base-ref-candidates
+    (let [candidates (@#'impl-session/base-ref-candidates
                       {:execution/environment-metadata {:base-sha "abc123"
                                                         :base-branch "main"}})]
       (is (= ["abc123"
@@ -163,7 +178,7 @@
 
 (deftest ^{:stratum 0} base-ref-candidates-use-resume-merge-base-ranges
   (testing "resumed workspaces compare the original spec base to restored HEAD"
-    (let [candidates (@#'implementer/base-ref-candidates
+    (let [candidates (@#'impl-session/base-ref-candidates
                       {:execution/environment-metadata {:base-sha "task-sha"
                                                         :base-branch "task-restored"}
                        :execution/opts {:resume-workspace {:branch "task-restored"}}
@@ -184,7 +199,7 @@
     (let [artifact {:code/files [{:path "a.clj" :content "" :action :create}
                                  {:path "b.clj" :content "" :action :modify}
                                  {:path "c.clj" :content "" :action :create}]}
-          grouped (implementer/files-by-action artifact)]
+          grouped (impl-code/files-by-action artifact)]
       (is (= 2 (count (:create grouped))))
       (is (= 1 (count (:modify grouped)))))))
 
@@ -196,7 +211,7 @@
                                  {:path "b.clj"
                                   :content "line1\nline2"
                                   :action :modify}]}
-          lines (implementer/total-lines artifact)]
+          lines (impl-code/total-lines artifact)]
       (is (= 5 lines))))
 
   (testing "excludes deleted files from count"
@@ -206,40 +221,40 @@
                                  {:path "b.clj"
                                   :content "should not count"
                                   :action :delete}]}
-          lines (implementer/total-lines artifact)]
+          lines (impl-code/total-lines artifact)]
       (is (= 2 lines)))))
 
 ;; task->text tests
 (deftest ^{:stratum 0} task->text-basic-test
   (testing "string task passes through"
-    (is (= "hello" (implementer/task->text "hello"))))
+    (is (= "hello" (impl-prompt/task->text "hello"))))
 
   (testing "map task uses :task/description"
     (is (= "Implement login"
-           (implementer/task->text {:task/description "Implement login"}))))
+           (impl-prompt/task->text {:task/description "Implement login"}))))
 
   (testing "includes plan when present"
-    (let [text (implementer/task->text {:task/description "Do thing"
+    (let [text (impl-prompt/task->text {:task/description "Do thing"
                                         :task/plan "Step 1: foo\nStep 2: bar"})]
       (is (str/includes? text "Do thing"))
       (is (str/includes? text "## Plan"))
       (is (str/includes? text "Step 1: foo"))))
 
   (testing "includes intent when present"
-    (let [text (implementer/task->text {:task/description "Do thing"
+    (let [text (impl-prompt/task->text {:task/description "Do thing"
                                         :task/intent {:scope ["src/core.clj"]}})]
       (is (str/includes? text "## Intent"))
       (is (str/includes? text "src/core.clj")))))
 
 (deftest ^{:stratum 0} task->text-review-feedback-test
   (testing "includes review feedback as string"
-    (let [text (implementer/task->text {:task/description "Fix it"
+    (let [text (impl-prompt/task->text {:task/description "Fix it"
                                         :task/review-feedback "Missing error handling in login"})]
       (is (str/includes? text "## Review Feedback (MUST FIX)"))
       (is (str/includes? text "Missing error handling in login"))))
 
   (testing "includes review feedback as map"
-    (let [text (implementer/task->text {:task/description "Fix it"
+    (let [text (impl-prompt/task->text {:task/description "Fix it"
                                         :task/review-feedback {:issues ["no validation" "no tests"]}})]
       (is (str/includes? text "## Review Feedback (MUST FIX)"))
       (is (str/includes? text "no validation")))))
@@ -257,7 +272,7 @@
                                 [{:finding/summary missing-group-summary
                                   :finding/group-id missing-group-id
                                   :finding/severity :blocking}]}}
-          text (implementer/task->text {:task/description task-description
+          text (impl-prompt/task->text {:task/description task-description
                                         :task/phase-handoff handoff
                                         :task/review-feedback fallback-feedback})]
       (is (str/includes? text phase-handoff-header))
@@ -269,7 +284,7 @@
 
 (deftest ^{:stratum 0} task->text-verify-failures-test
   (testing "includes verify failures with test-results"
-    (let [text (implementer/task->text
+    (let [text (impl-prompt/task->text
                  {:task/description "Fix failing tests"
                   :task/verify-failures
                   {:test-results {:passed? false
@@ -284,7 +299,7 @@
       (is (str/includes? text "expected: 200"))))
 
   (testing "includes verify failures without test-results"
-    (let [text (implementer/task->text
+    (let [text (impl-prompt/task->text
                  {:task/description "Fix it"
                   :task/verify-failures
                   {:error "Verification timed out"}})]
@@ -293,7 +308,7 @@
       (is (str/includes? text "Verification timed out"))))
 
   (testing "includes both review feedback and verify failures"
-    (let [text (implementer/task->text
+    (let [text (impl-prompt/task->text
                  {:task/description "Fix everything"
                   :task/review-feedback "Add input validation"
                   :task/verify-failures
@@ -304,7 +319,7 @@
       (is (str/includes? text ":fail-count 1"))))
 
   (testing "no verify section when verify-failures is nil"
-    (let [text (implementer/task->text {:task/description "Normal task"})]
+    (let [text (impl-prompt/task->text {:task/description "Normal task"})]
       (is (not (str/includes? text "Test Failures"))))))
 
 ;; Repair tests
@@ -327,7 +342,7 @@
           result (core/repair agent bad-artifact {:files ["empty content"]} {})]
       (is (response/success? result))
       (is (seq (get-in result [:output :code/files 0 :content])))
-      (is (:valid? (implementer/validate-code-artifact (:output result)))))))
+      (is (:valid? (impl-code/validate-code-artifact (:output result)))))))
 
 ;; Full cycle tests
 (deftest ^{:stratum 0} implementer-cycle-test
@@ -341,28 +356,28 @@
 ;; the MCP context cache (Fable #4 context side). Mirrors planner/tester.
 (deftest ^{:stratum 0} implementer-disallowed-tools-contents-test
   (testing "names the native read/search tools (forced onto context_*)"
-    (let [dt @#'implementer/implementer-disallowed-tools]
+    (let [dt @#'impl-session/implementer-disallowed-tools]
       (doseq [t ["Read" "Grep" "Glob" "LS" "Agent"]]
         (is (some #{t} dt) (str "expected " t " in disallowed-tools")))))
 
   (testing "does NOT include the write tools — the implementer's whole job"
-    (let [dt @#'implementer/implementer-disallowed-tools]
+    (let [dt @#'impl-session/implementer-disallowed-tools]
       (doseq [t ["Write" "Edit" "MultiEdit"]]
         (is (nil? (some #{t} dt)) (str t " must stay allowed")))))
 
   (testing "does NOT include the MCP context tools"
-    (let [dt @#'implementer/implementer-disallowed-tools]
+    (let [dt @#'impl-session/implementer-disallowed-tools]
       (doseq [t ["context_read" "context_grep" "context_glob"]]
         (is (nil? (some #{t} dt)) (str "MCP tool " t " must NOT be disallowed")))))
 
   (testing "does NOT (yet) include Bash — kept for build/git; tighten if dogfood
             shows cat/rg-via-Bash cache evasion"
-    (is (nil? (some #{"Bash"} @#'implementer/implementer-disallowed-tools)))))
+    (is (nil? (some #{"Bash"} @#'impl-session/implementer-disallowed-tools)))))
 
 (deftest ^{:stratum 0} task->text-gate-failures-test
   (testing "a prior gate denial renders as an imperative repair section,
             one line per error, gate-tagged"
-    (let [text (implementer/task->text
+    (let [text (impl-prompt/task->text
                 {:task/description "Rename the key"
                  :task/gate-failures
                  [{:gate :stale-references
@@ -374,12 +389,12 @@
       (is (str/includes? text "DENIED by deterministic gates"))))
   (testing "absent gate failures render nothing"
     (is (not (str/includes?
-              (implementer/task->text {:task/description "x"})
+              (impl-prompt/task->text {:task/description "x"})
               "Gate denial")))))
 
 (deftest ^{:stratum 0} task->text-gate-failures-names-failing-tests-test
   (testing "a :tests-pass denial lists each failing test with its location"
-    (let [text (implementer/task->text
+    (let [text (impl-prompt/task->text
                 {:task/description "Fix the ledger"
                  :task/gate-failures
                  [{:gate :tests-pass
@@ -492,6 +507,27 @@
                (get sentinel :ai.miniforge.agent.implementer/recovery-codex-answers)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^:private ^{:stratum 1} max-turns-responses
+  "The response a --max-turns cut reaches the implementer as, per Claude CLI
+   version. The streamed exit-1 shape mirrors the llm client's
+   `streaming-error-response`: no stderr, so the streamed text is the message.
+   The buffered one is what a Claude client with no `on-chunk` returns for
+   the result object Claude Code 2.1.339 writes on the cut."
+  (let [agent-text "Next, run the tests."
+        buffered-client (llm/create-client
+                         {:backend :claude
+                          :exec-fn (fn [& _] {:out buffered-max-turns-cut-output :err "" :exit 1})})]
+    {"exit 0 (older Claude CLIs)"
+     {:success true :stop-reason "max_turns" :num-turns 40 :tokens 5000
+      :tools-called ["mcp__context__context_read"]}
+     "exit 1 (current Claude CLIs)"
+     {:success false :exit-code 1
+      :error {:type "cli_error" :message agent-text :stdout agent-text}
+      :stop-reason "max_turns" :num-turns 40 :tokens 5000
+      :tools-called ["mcp__context__context_read"]}
+     "exit 1, buffered call (current Claude CLIs)"
+     (llm/chat buffered-client "prompt" {:max-turns 40})}))
 
 ;; Invoke tests
 (deftest ^{:stratum 1} implementer-invoke-test
@@ -751,16 +787,16 @@
 ;; Validation tests
 (deftest ^{:stratum 1} validate-code-artifact-test
   (testing "valid artifact passes validation"
-    (let [result (implementer/validate-code-artifact valid-code-artifact)]
+    (let [result (impl-code/validate-code-artifact valid-code-artifact)]
       (is (:valid? result))
       (is (nil? (:errors result)))))
 
   (testing "minimal artifact passes validation"
-    (let [result (implementer/validate-code-artifact minimal-code-artifact)]
+    (let [result (impl-code/validate-code-artifact minimal-code-artifact)]
       (is (:valid? result))))
 
   (testing "missing required fields fails validation"
-    (let [result (implementer/validate-code-artifact {:code/files []})]
+    (let [result (impl-code/validate-code-artifact {:code/files []})]
       (is (not (:valid? result)))))
 
   (testing "empty content for :create fails validation"
@@ -768,7 +804,7 @@
                         :code/files [{:path "src/empty.clj"
                                       :content ""
                                       :action :create}]}
-          result (implementer/validate-code-artifact bad-artifact)]
+          result (impl-code/validate-code-artifact bad-artifact)]
       (is (not (:valid? result)))
       (is (contains? (:errors result) :files))))
 
@@ -780,13 +816,13 @@
                                      {:path "src/dup.clj"
                                       :content "(ns dup2)"
                                       :action :modify}]}
-          result (implementer/validate-code-artifact bad-artifact)]
+          result (impl-code/validate-code-artifact bad-artifact)]
       (is (not (:valid? result))))))
 
 ;; Utility tests
 (deftest ^{:stratum 1} code-summary-test
   (testing "returns code summary"
-    (let [summary (implementer/code-summary valid-code-artifact)]
+    (let [summary (impl-code/code-summary valid-code-artifact)]
       (is (uuid? (:id summary)))
       (is (number? (:file-count summary)))
       (is (map? (:actions summary)))
@@ -888,15 +924,15 @@
       (is (response/error? result))
       (is (= :hard-limit (get-in result [:error :data :timeout :type])))
       (is (= :max-total (get-in result [:error :data :llm/terminated-by])))
+      (is (= :max-total (get-in result [:error :data :implementer/cut-by]))
+          "the phase skips its curator for a cut turn")
       (is (= [] (get-in result [:error :data :partial-files])))
       (is (= 0 (get-in cut-log [:data :partial-file-count])))
       (is (= 0 @recovery-calls)))))
 
-(deftest ^{:stratum 1} implementer-max-turns-cut-is-a-failed-result-test
-  (testing "exit-0 + stop_reason=max_turns does not promote partial files"
-    ;; Regression: before the fix, the implementer saw {:success true,
-    ;; :stop-reason "max_turns"}, passed usable-content?, and called
-    ;; process-llm-response — silently promoting whatever was on disk.
+(defn- ^{:stratum 1} check-max-turns-cut-not-promoted
+  [cli max-turns-response]
+  (testing (str cli ": a max_turns cut does not promote partial files")
     (let [[logger entries] (log/collecting-logger {:min-level :trace})
           partial-artifact {:code/files [{:path "src/unfinished.clj"
                                           :content "(ns unfinished)"
@@ -905,11 +941,6 @@
                             :code/language "clojure"
                             :code/tests-needed? true}
           recovery-calls (atom 0)
-          max-turns-response {:success     true
-                              :stop-reason "max_turns"
-                              :num-turns   40
-                              :tokens      5000
-                              :tools-called ["mcp__context__context_read"]}
           result (with-redefs [artifact-session/create-session!
                                (fn [& _] (session-map))
                                artifact-session/write-mcp-config!
@@ -938,26 +969,27 @@
           "files on disk must not be promoted when turns are exhausted")
       (is (nil? (get-in result [:output :code/files])))
       (is (= "max_turns" (get-in result [:error :data :stop-reason])))
-      (is (= 40 (get-in result [:error :data :num-turns])))
+      (is (= (:num-turns max-turns-response) (get-in result [:error :data :num-turns])))
       (is (= ["src/unfinished.clj"] (get-in result [:error :data :partial-files])))
+      (is (= :max-turns (get-in result [:error :data :implementer/cut-by]))
+          "the phase skips its curator for a cut turn")
       (is (= 0 @recovery-calls) "no submission-recovery turn after a max-turns cut")
       (is (nil? (find-log-entry entries :implementer/file-artifact-fallback))
           "no silent file-artifact promotion")
       (is (some? cut-log) "the max-turns cut is logged")
       (is (= :warn (:log/level cut-log)))
-      (is (= 40 (get-in cut-log [:data :num-turns])))
+      (is (= (:num-turns max-turns-response) (get-in cut-log [:data :num-turns])))
       (is (= 1 (get-in cut-log [:data :partial-file-count])))
-      (is (true? (get-in called-log [:data :success])))
+      (is (= (messages/t :error/llm-max-turns-exceeded)
+             (get-in result [:error :message]))
+          "the cut, not the agent's last text, is the error message")
+      (is (= (:success max-turns-response) (get-in called-log [:data :success])))
       (is (= "max_turns" (get-in called-log [:data :stop-reason])))
-      (is (= 40 (get-in called-log [:data :num-turns]))))))
+      (is (= (:num-turns max-turns-response) (get-in called-log [:data :num-turns]))))))
 
-(deftest ^{:stratum 1} implementer-recovery-max-turns-cut-is-a-failed-result-test
-  (testing "recovery turn exhausting max_turns does not promote partial files"
-    ;; Regression: the primary-turn guard (cut-by-max-turns?) only covered the
-    ;; first LLM call. When the primary turn produced prose (triggering recovery)
-    ;; and the recovery turn returned {:success true :stop-reason "max_turns"},
-    ;; normalize-implementer-result received the full file-artifact as fallback
-    ;; and usable-content? returned true — silently promoting the partial files.
+(defn- ^{:stratum 1} check-recovery-max-turns-cut-not-promoted
+  [cli max-turns-response]
+  (testing (str cli ": recovery turn exhausting max_turns does not promote partial files")
     (let [[logger entries] (log/collecting-logger {:min-level :trace})
           recovery-partial {:code/files [{:path "src/recovery-partial.clj"
                                           :content "(ns recovery-partial)"
@@ -971,6 +1003,8 @@
                             :tokens      1500
                             :content     "Here is my analysis of what needs to change."
                             :tools-called []}
+          recovery-response (assoc max-turns-response
+                                   :num-turns 6 :tokens 2000 :cost-usd 0.003)
           collect-calls    (atom 0)
           result (with-redefs [artifact-session/create-session!
                                (fn [& _] (session-map))
@@ -988,12 +1022,7 @@
                                (fn [& _] prose-response)
                                submission-recovery/run-recovery-session
                                (fn [& _]
-                                 {:llm-result        {:success     true
-                                                      :stop-reason "max_turns"
-                                                      :num-turns   6
-                                                      :tokens      2000
-                                                      :cost-usd    0.003
-                                                      :tools-called ["mcp__context__context_read"]}
+                                 {:llm-result        recovery-response
                                   :artifact           nil
                                   :worktree-artifacts nil
                                   :context-misses     nil
@@ -1017,14 +1046,18 @@
       (is (= 6 (get-in result [:error :data :num-turns])))
       (is (= ["src/recovery-partial.clj"] (get-in result [:error :data :partial-files])))
       (is (true? (get-in result [:error :data :recovery-turn?])))
-      ;; Token/cost provenance: the error must reflect the RECOVERY turn's
-      ;; usage (2000 tokens / $0.003), not the primary session's (1500) or zero.
-      ;; Validates that :recovery-normalized flows through error-response and
-      ;; that result-boundary/error-response propagates both tokens and cost-usd.
-      (is (= 2000 (get-in result [:metrics :tokens]))
-          "recovery turn token usage must be preserved in the error metrics")
+      (is (= :max-turns (get-in result [:error :data :implementer/cut-by])))
+      ;; Token/cost provenance: the error carries the RECOVERY turn's usage
+      ;; (2000 tokens / $0.003) through error-response, plus the primary
+      ;; turn's 1500 tokens: the recovery is a fresh session, and both
+      ;; turns spent. The primary reported no cost, so the cost is a lower
+      ;; bound.
+      (is (= 3500 (get-in result [:metrics :tokens]))
+          "both turns' tokens are in the error metrics")
       (is (= 0.003 (get-in result [:metrics :cost-usd]))
           "recovery turn cost-usd must be preserved in the error metrics")
+      (is (true? (get-in result [:metrics :cost-unavailable?]))
+          "the unpriced primary turn leaves the cost incomplete")
       (is (nil? (find-log-entry entries :implementer/file-artifact-fallback))
           "no silent file-artifact promotion")
       (is (some? cut-log) "the recovery max-turns cut is logged")
@@ -1165,6 +1198,18 @@
           "primary first, recovery appended — last-recording-wins sees t2")
       (is (response/error? result)
           "answers-only recovery does not manufacture an artifact success"))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} implementer-max-turns-cut-is-a-failed-result-test
+  (doseq [[cli max-turns-response] max-turns-responses]
+    (check-max-turns-cut-not-promoted cli max-turns-response)))
+
+(deftest ^{:stratum 2} implementer-recovery-max-turns-cut-is-a-failed-result-test
+  ;; The primary turn's cut-by-max-turns? does not cover the submission-
+  ;; recovery turn, a separate session with its own --max-turns budget.
+  (doseq [[cli max-turns-response] max-turns-responses]
+    (check-recovery-max-turns-cut-not-promoted cli max-turns-response)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

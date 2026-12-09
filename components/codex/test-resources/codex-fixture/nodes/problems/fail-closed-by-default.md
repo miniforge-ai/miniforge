@@ -8,7 +8,7 @@ open:
   - "fail-closed raises false-refusal cost; the tradeoff is real"
 scars:
   - "fsm-swallowed-unknown-events"
-  - "autodev-governance-leak"
+  - "fail-open-enablement-leak"
 ---
 ----
 Status:: #problem
@@ -36,4 +36,4 @@ Every absence resolves to a deny with a reason code. Unknown inputs become typed
 
 ## Anchored by
 - [[fsm-swallowed-unknown-events]]
-- [[autodev-governance-leak]]
+- [[fail-open-enablement-leak]]

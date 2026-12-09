@@ -15,55 +15,19 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.dag-executor.branch-registry
-  "Per-task branch registry for DAG sub-workflows.
-
-   Maps `task-id → branch-info` so a downstream task's scratch worktree can
-   be acquired off its dependency's persisted branch instead of the spec
-   branch. Closes the gap surfaced by the 2026-04-30 dogfood: 6 DAG tasks
-   ran with declared dependencies but each was acquired off the same base,
-   so 4 of them independently rewrote `components/classification/engine.clj`
-   because no agent ever saw the prior task's output.
-
-   Pure data + pure functions. The atom that holds the registry lives in
-   the orchestrator's per-workflow context, not here — the orchestrator
-   does the single `(swap! reg register-branch ...)` per completed task,
-   from one helper (`register-batch-branches!` in dag-orchestrator),
-   which keeps mutation confined to one call site and simplifies
-   reasoning about concurrent sub-workflows.
-
-   Layer 0: Pure registry operations (create / register / lookup)
-   Layer 1: Resolution (turn a task's dep set into a base-branch decision)
-   Layer 2: Forest validation. v1 used these as a hard plan-time gate;
-            v2 (per I-DAG-MULTI-PARENT-MERGE.md) drops the gate. As of
-            this Stage 1A, however, the orchestrator still calls
-            `validate-dag-forest` for plan-time rejection — the gate
-            is dropped in Stage 1B, alongside the orchestrator wiring
-            that consumes Layer 3. After 1B these become informational
-            helpers for plan-quality reporting.
-   Layer 3: Multi-parent base resolution primitives (v2 — pure-data
-            inputs to the orchestrator's git-using `merge-parent-branches!`).
-            Helpers ship in 1A; orchestrator consumes them in 1B."
-  (:require [ai.miniforge.anomaly.interface :as anomaly]
-            [ai.miniforge.messages.interface :as messages]
-            [clojure.string :as str])
+  "Per-task branch registry (`task-id → branch-info`) so a DAG task's scratch
+   worktree forks off its dependencies' persisted branches, not the spec
+   branch. Pure values; the orchestrator owns the atom. A single-parent base
+   resolves here; a multi-parent task gets the pure inputs to the
+   orchestrator's `merge-parent-branches!` (I-DAG-MULTI-PARENT-MERGE.md §3.2)."
+  (:require [clojure.string :as str])
   (:import (java.security MessageDigest)))
 
-;------------------------------------------------------------------------------ Translator
-;; All user-facing strings — even ones that only ever flow into anomaly
-;; payloads or logs — go through the message catalog so they can be
-;; localized later without touching code.
-
-(def ^:private t
-  (messages/create-translator
-    "config/dag-executor/branch_registry/messages/en-US.edn"
-    :dag-executor.branch-registry/messages))
-
 ;------------------------------------------------------------------------------ Layer 0
-;; Registry primitives — value-in / value-out
 
-(defn create-registry
+;; Registry primitives — value-in / value-out
+(defn ^{:stratum 0} create-registry
   "Build an empty registry. The returned value is meant to be wrapped in an
    atom by the orchestrator and threaded on context as
    `:dag/branch-registry`. Per-workflow scope keeps concurrent runs
@@ -71,7 +35,7 @@
   []
   {})
 
-(defn register-branch
+(defn ^{:stratum 0} register-branch
   "Record `task-id → branch-info` in the registry.
 
    `branch-info` is a map with at minimum a `:branch` string. Any extra keys
@@ -84,7 +48,7 @@
   [registry task-id branch-info]
   (assoc registry task-id branch-info))
 
-(defn lookup-branch
+(defn ^{:stratum 0} lookup-branch
   "Return the `branch-info` map for `task-id`, or nil when unknown.
 
    nil is meaningful: it indicates the task hasn't completed yet (either
@@ -94,45 +58,68 @@
   [registry task-id]
   (get registry task-id))
 
-;------------------------------------------------------------------------------ Layer 1
-;; Resolution — dep set → base branch decision
+(defn ^{:stratum 0} multi-parent?
+  "True when `task-deps` declares more than one dependency.
 
-(def ^:private dag-non-forest-anomaly
-  "Canonical `:anomaly/subtype` keyword for the multi-parent / non-forest
-   anomaly emitted by this brick. Kept as the legacy `:anomalies/*`
-   namespace verbatim per the anomaly-convergence runbook (the legacy
-   category keyword IS the subtype after the W2 flip)."
-  :anomalies/dag-non-forest)
-
-(def ^:private dag-non-forest-anomaly-type
-  "Generic `:anomaly/type` for non-forest anomalies. Per the
-   `docs/runbooks/anomaly-convergence.md` map,
-   `:anomalies/dag-non-forest` is one of the dag-executor's custom
-   subtypes that classifies as `:conflict` (the plan asserts a shape the
-   runtime cannot reconcile single-parent execution against)."
-  :conflict)
-
-(defn- non-forest-anomaly
-  "Build the canonical anomaly map for a multi-parent task.
-
-   Returned as data (not thrown) at the resolve boundary so the
-   orchestrator can short-circuit the workflow with the same anomaly
-   shape downstream consumers (evidence bundle, dashboard) already
-   expect from other anomaly emitters.
-
-   W2 convergence: produces a canonical `ai.miniforge.anomaly` map with
-   `:anomaly/type :conflict` and the legacy category keyword preserved
-   verbatim as `:anomaly/subtype`. The multi-parent domain payload
-   (`:task/dependencies`) is flattened under `:anomaly/data` per the
-   batch-2 domain-flatten precedent (key name unchanged so telemetry
-   survives once consumers migrate their reads)."
+   Callers gate on this BEFORE choosing between `resolve-base-branch`
+   (single-parent fast path, returns a branch string) and
+   `resolve-multi-parent-base` (returns the v2 ordered-parents shape)."
   [task-deps]
-  (anomaly/sub-anomaly dag-non-forest-anomaly-type
-                       dag-non-forest-anomaly
-                       (t :resolve/multi-parent)
-                       {:task/dependencies (vec task-deps)}))
+  (> (count task-deps) 1))
 
-(defn resolve-base-branch
+(defn- ^{:stratum 0} multi-parent-base-error
+  [task-deps]
+  (IllegalArgumentException.
+   (str "resolve-base-branch takes at most one dependency, got "
+        (pr-str (vec task-deps))
+        "; a multi-parent task forks off merge-parent-branches!'s merge")))
+
+(defn ^{:stratum 0} collapse-duplicate-tips
+  "Drop later parents whose `:commit-sha` matches an earlier parent's
+   `:commit-sha`.
+
+   Returns:
+
+       {:parents   [<surviving parents in original order>]
+        :collapsed [{:dropped <task-id> :duplicate-of <task-id>}]}
+
+   `:order` indices on the surviving parents are unchanged so callers
+   can detect collapse by comparing input/output counts.
+
+   Treats nil `:commit-sha` as 'unknown' — never collapses against an
+   unknown SHA. Callers that want strict collapse should ensure SHAs
+   are populated first."
+  [parents]
+  (loop [remaining parents
+         seen-shas {}                   ; commit-sha → task-id (the absorber)
+         survivors (transient [])
+         collapsed (transient [])]
+    (if-let [p (first remaining)]
+      (let [sha (:commit-sha p)]
+        (if (and (some? sha) (contains? seen-shas sha))
+          (recur (rest remaining)
+                 seen-shas
+                 survivors
+                 (conj! collapsed {:dropped       (:task/id p)
+                                   :duplicate-of  (get seen-shas sha)}))
+          (recur (rest remaining)
+                 (if (some? sha) (assoc seen-shas sha (:task/id p)) seen-shas)
+                 (conj! survivors p)
+                 collapsed)))
+      {:parents   (persistent! survivors)
+       :collapsed (persistent! collapsed)})))
+
+(defn- ^{:stratum 0} hex-digest
+  "SHA-256 hex digest of a UTF-8-encoded string. Used for input-key."
+  [^String s]
+  (let [md (MessageDigest/getInstance "SHA-256")
+        bs (.digest md (.getBytes s "UTF-8"))]
+    (apply str (map #(format "%02x" %) bs))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+;; Resolution — dep set → base branch decision
+(defn ^{:stratum 1} resolve-base-branch
   "Decide which branch a task's scratch worktree should be forked from.
 
    Three cases:
@@ -143,10 +130,10 @@
      `default-branch` if the dep hasn't completed yet (treat 'not yet
      persisted' the same as 'no dependency' rather than blocking — the
      scheduler is responsible for ordering).
-   - Multiple deps: return the `:anomalies/dag-non-forest` anomaly map.
-     The orchestrator surfaces this at plan-validation time so callers
-     can linearize or split; v1 explicitly excludes multi-parent DAGs
-     until a follow-up settles on a merge strategy."
+   - Multiple deps: throw IllegalArgumentException. A multi-parent task
+     forks off a merge of its parents' branches, which the orchestrator's
+     `merge-parent-branches!` builds from `resolve-multi-parent-base`;
+     callers check `multi-parent?` first and never reach this case."
   [registry task-deps default-branch]
   (let [deps (vec task-deps)]
     (cond
@@ -158,9 +145,9 @@
           default-branch)
 
       :else
-      (non-forest-anomaly deps))))
+      (throw (multi-parent-base-error deps)))))
 
-(defn resolve-pr-base-branch
+(defn ^{:stratum 1} resolve-pr-base-branch
   "Decide which branch a task's RELEASE PR should target (its base).
 
    Distinct from `resolve-base-branch`, which returns the LOCAL worktree
@@ -180,65 +167,14 @@
       (or (:pr-branch (lookup-branch registry (first deps))) default-branch)
       default-branch)))
 
-(defn resolve-error?
-  "True for `resolve-base-branch` outputs that represent an anomaly rather
-   than a usable branch name. Lets callers branch on the result without
-   coupling to the anomaly shape.
+(defn- ^{:stratum 1} fan-in-entry
+  [task]
+  (let [deps (vec (:task/dependencies task))]
+    (when (multi-parent? deps)
+      {:task/id (:task/id task)
+       :dep-count (count deps)
+       :dependencies deps})))
 
-   Post-W2 the anomaly carries the legacy category keyword verbatim as
-   `:anomaly/subtype` on a canonical `ai.miniforge.anomaly` map; this
-   predicate reads the subtype directly. The producer is own-brick, so a
-   single-shape read is sufficient — no upstream-of-uncertain-shape
-   dual-predicate."
-  [resolved]
-  (and (map? resolved)
-       (= dag-non-forest-anomaly (:anomaly/subtype resolved))))
-
-;------------------------------------------------------------------------------ Layer 2
-;; Plan-time forest validation — reject non-forests before any task runs
-
-(defn- multi-parent-tasks
-  "Walk a task seq and pick out any task with more than one dependency.
-
-   Each entry in the returned vector carries enough provenance for the
-   error message (`:task/id`, `:dep-count`, `:dependencies`) so the user
-   can locate the offending node in the plan."
-  [tasks]
-  (->> tasks
-       (keep (fn [task]
-               (let [deps (vec (:task/dependencies task))]
-                 (when (> (count deps) 1)
-                   {:task/id (:task/id task)
-                    :dep-count (count deps)
-                    :dependencies deps}))))
-       vec))
-
-(defn validate-forest
-  "Return nil when the dependency graph is a forest (every task has ≤1
-   parent), or an `:anomalies/dag-non-forest` anomaly map listing the
-   offending tasks otherwise.
-
-   Called by the orchestrator before any task starts so non-forest plans
-   fail loud at plan-validation time rather than after some tasks have
-   already burned tokens. v1 single-parent restriction; multi-parent
-   merge strategy belongs in a follow-up spec.
-
-   `tasks` is the sequence of plan task maps, each with at minimum
-   `:task/id` and `:task/dependencies`."
-  [tasks]
-  (let [violations (multi-parent-tasks tasks)]
-    (when (seq violations)
-      (anomaly/sub-anomaly dag-non-forest-anomaly-type
-                           dag-non-forest-anomaly
-                           (t :validate/multi-parent)
-                           {:multi-parent-tasks violations}))))
-
-(defn forest?
-  "Predicate form of `validate-forest`. True when the DAG is a forest."
-  [tasks]
-  (nil? (validate-forest tasks)))
-
-;------------------------------------------------------------------------------ Layer 3
 ;; Multi-parent base resolution primitives (v2)
 ;;
 ;; These are pure-data inputs to the orchestrator's git-using
@@ -248,17 +184,7 @@
 ;;
 ;; See specs/informative/I-DAG-MULTI-PARENT-MERGE.md §3.2 for the full
 ;; algorithm.
-
-(defn multi-parent?
-  "True when `task-deps` declares more than one dependency.
-
-   Callers gate on this BEFORE choosing between `resolve-base-branch`
-   (single-parent fast path, returns a branch string) and
-   `resolve-multi-parent-base` (returns the v2 ordered-parents shape)."
-  [task-deps]
-  (> (count task-deps) 1))
-
-(defn resolve-multi-parent-base
+(defn ^{:stratum 1} resolve-multi-parent-base
   "Build the ordered, SHA-pinned parent list for a multi-parent task.
 
    Returns:
@@ -298,49 +224,7 @@
     (when (seq resolved)
       {:merge/parents resolved})))
 
-(defn collapse-duplicate-tips
-  "Drop later parents whose `:commit-sha` matches an earlier parent's
-   `:commit-sha`.
-
-   Returns:
-
-       {:parents   [<surviving parents in original order>]
-        :collapsed [{:dropped <task-id> :duplicate-of <task-id>}]}
-
-   `:order` indices on the surviving parents are unchanged so callers
-   can detect collapse by comparing input/output counts.
-
-   Treats nil `:commit-sha` as 'unknown' — never collapses against an
-   unknown SHA. Callers that want strict collapse should ensure SHAs
-   are populated first."
-  [parents]
-  (loop [remaining parents
-         seen-shas {}                   ; commit-sha → task-id (the absorber)
-         survivors (transient [])
-         collapsed (transient [])]
-    (if-let [p (first remaining)]
-      (let [sha (:commit-sha p)]
-        (if (and (some? sha) (contains? seen-shas sha))
-          (recur (rest remaining)
-                 seen-shas
-                 survivors
-                 (conj! collapsed {:dropped       (:task/id p)
-                                   :duplicate-of  (get seen-shas sha)}))
-          (recur (rest remaining)
-                 (if (some? sha) (assoc seen-shas sha (:task/id p)) seen-shas)
-                 (conj! survivors p)
-                 collapsed)))
-      {:parents   (persistent! survivors)
-       :collapsed (persistent! collapsed)})))
-
-(defn- hex-digest
-  "SHA-256 hex digest of a UTF-8-encoded string. Used for input-key."
-  [^String s]
-  (let [md (MessageDigest/getInstance "SHA-256")
-        bs (.digest md (.getBytes s "UTF-8"))]
-    (apply str (map #(format "%02x" %) bs))))
-
-(defn compute-input-key
+(defn ^{:stratum 1} compute-input-key
   "Deterministic idempotency hash for a multi-parent merge.
 
    Per spec §3.2 step 6, the key is computed from
@@ -374,6 +258,13 @@
                              (str/join "," (map (comp pr-str :commit-sha) parents))])]
     (subs (hex-digest canonical) 0 16)))
 
+;------------------------------------------------------------------------------ Layer 2
+
+;; Plan shape — which tasks take the multi-parent merge path
+(defn ^{:stratum 2} fan-in-tasks
+  [tasks]
+  (into [] (keep fan-in-entry) tasks))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
 
@@ -394,26 +285,17 @@
   ;; => "main"  (single dep, not yet registered, falls back)
 
   (resolve-base-branch (create-registry) [:a :b] "main")
-  ;; => {:anomaly/type :conflict
-  ;;     :anomaly/subtype :anomalies/dag-non-forest
-  ;;     :anomaly/message "..."
-  ;;     :anomaly/data {:task/dependencies [:a :b]}
-  ;;     :anomaly/at  #inst "..."}
+  ;; => throws IllegalArgumentException — multi-parent tasks fork off
+  ;;    merge-parent-branches!'s merge
 
-  (validate-forest [{:task/id :a :task/dependencies []}
-                    {:task/id :b :task/dependencies [:a]}
-                    {:task/id :c :task/dependencies [:a]}])
-  ;; => nil — tree is a forest
+  (fan-in-tasks [{:task/id :a :task/dependencies []}
+                 {:task/id :b :task/dependencies [:a]}
+                 {:task/id :c :task/dependencies [:a]}])
+  ;; => [] — tree is a forest
 
-  (validate-forest [{:task/id :a :task/dependencies []}
-                    {:task/id :b :task/dependencies [:a]}
-                    {:task/id :c :task/dependencies [:a :b]}])
-  ;; => {:anomaly/type :conflict
-  ;;     :anomaly/subtype :anomalies/dag-non-forest
-  ;;     :anomaly/message "..."
-  ;;     :anomaly/data
-  ;;       {:multi-parent-tasks
-  ;;          [{:task/id :c :dep-count 2 :dependencies [:a :b]}]}
-  ;;     :anomaly/at #inst "..."}
+  (fan-in-tasks [{:task/id :a :task/dependencies []}
+                 {:task/id :b :task/dependencies [:a]}
+                 {:task/id :c :task/dependencies [:a :b]}])
+  ;; => [{:task/id :c :dep-count 2 :dependencies [:a :b]}]
 
   :leave-this-here)
