@@ -22,6 +22,11 @@ other MCP server the user had configured was dropped.
 
 ## Changes in detail
 
+The code lives in the namespaces #2712 split out of `tasks.clj`: the
+symlink-aware read and the atomic write in a new `config-io`, the JSON
+reads and writes in `config-file`, and the Codex writer in
+`client-config`.
+
 - `read-json-file` returns `{}` for a missing or blank file. A file
   that is not exactly one JSON object throws an `ex-info` naming the
   path, before any write. Content after the first JSON value counts as
@@ -41,10 +46,14 @@ other MCP server the user had configured was dropped.
   in-place write used the process umask.
 - `setup` stops at the first client whose config cannot be read. Later
   client flags in the same command are not processed.
+- The four new error messages come from a new catalog,
+  `config/lsp-mcp-bridge/messages/en-US.edn`, through
+  `lsp-mcp-bridge.messages/t` (localization, dewey 050). The path stays
+  runtime data.
 
 ## Testing plan
 
-New `tasks_test.clj`, 6 tests and 20 assertions:
+New `config_file_test.clj`, 6 tests and 20 assertions:
 
 - `read-json-file` on a missing file, valid JSON, truncated JSON,
   trailing content, a non-object root and a blank file.
@@ -62,6 +71,9 @@ The namespace passes on the JVM. Under Babashka, `bb lsp:setup
 --claude-code` was run in a scratch project. A config with trailing
 content made it throw and stayed byte-for-byte the same. A valid config
 kept its other server and gained `miniforge-lsp`.
+Under Babashka, `read-json-file` on a file holding two JSON values
+throws the catalog's parse message with the path, caused by its
+one-object message.
 
 ## Deployment plan
 
@@ -69,13 +81,12 @@ No configuration or data change.
 
 ## Known follow-up
 
-`tasks.clj` already has four layers on `main`, one over the budget of
-three (SL003). This change adds no layer. The local commit gate blocks
-further edits to the file until the namespace is split.
+The base's older output (`println` lines, installer anomalies) is raw
+English and could move to the new catalog.
 
 ## Related issues/PRs
 
-Based on `main`. No dependencies.
+Stacked on #2712, which splits `tasks.clj` so it can be edited (SL003).
 
 ## Checklist
 
