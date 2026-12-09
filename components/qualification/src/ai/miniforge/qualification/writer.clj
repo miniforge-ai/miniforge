@@ -154,10 +154,9 @@
       (let [edn-tmp (write-temp! dir edn-body)
             linked  (volatile! [])
             result  (volatile! ::failed)]
-        (try (vreset! result (or (link! json-tmp json dir linked) (link! edn-tmp edn dir linked)))
-             (finally
-               (when (some? @result) (unlink! @linked dir))
-               (Files/deleteIfExists edn-tmp))))
+        (try (try (vreset! result (or (link! json-tmp json dir linked) (link! edn-tmp edn dir linked)))
+                  (finally (when (some? @result) (unlink! @linked dir))))
+             (finally (Files/deleteIfExists edn-tmp))))
       (finally (Files/deleteIfExists json-tmp)))))
 
 (defn ^{:stratum 1} report-paths

@@ -163,6 +163,14 @@
         (is (= (set (map #(.getName (io/file (paths %))) left))
                (set (.list (.getParentFile (io/file (:edn paths)))))))))))
 
+(deftest ^{:stratum 1} test-throwing-rollback-still-removes-temp-files
+  (testing "given a failed sync whose rollback throws → the exception, and no temp file left"
+    (let [dir (temp-dir) gate-dir (.getParentFile (io/file (:edn (writer/report-paths dir report))))]
+      (with-redefs [durability/sync-ancestry! (fn [_] (anomaly/anomaly :fault "sync failed" {}))
+                    writer/unlink!            (fn [_ _] (throw (ex-info "rollback failed" {})))]
+        (is (thrown? Exception (writer/write-report! dir report))))
+      (is (not-any? #(.endsWith ^String % ".tmp") (.list gate-dir))))))
+
 (deftest ^{:stratum 1} test-written-report-round-trips
   (testing "given a report → the EDN reads back equal, the JSON keeps namespaced names, no temp file stays"
     (let [{:keys [edn json]} (writer/write-report! (temp-dir) report)]

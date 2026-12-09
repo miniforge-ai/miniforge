@@ -64,8 +64,9 @@ promised crash-safe report files once the command-line entry point existed.
    existing file throws and keeps it; an existing JSON or EDN fails the run,
    keeps the existing file, and leaves nothing else; a directory sync that
    fails after either link returns its anomaly and leaves no report file,
-   and when the rollback's own sync fails only the JSON stays; a successful
-   write leaves exactly the two report files.
+   and when the rollback's own sync fails only the JSON stays; a rollback
+   that throws still removes both temp files; a successful write leaves
+   exactly the two report files.
 3. Mutation checks: removing the environment stripping, the one-argument
    check, the JSON rollback, the temp-file deletion, the failed-write
    cleanup, the directory sync, or newest-first rollback each fails a test.
