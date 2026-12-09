@@ -20,11 +20,11 @@
    semantics, and the end-to-end check against a real temp git repo —
    the trap-bench shape (producer renamed, untested consumer stale) is
    the fixture, per feedback: fixtures match the real producer's output."
-  (:require [clojure.java.shell :as shell]
-            [clojure.string :as str]
+  (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [ai.miniforge.gate.git-fixtures :refer [fifo-link! head-of relative-to-cwd
-                                                    temp-git-repo without-blocking]]
+            [ai.miniforge.gate.git-fixtures :refer [fifo-link! head-of persist-attempt!
+                                                    relative-to-cwd temp-git-repo
+                                                    without-blocking]]
             [ai.miniforge.gate.stale-references :as stale]
             [ai.miniforge.gate.stale-references.check :as check]
             [ai.miniforge.gate.stale-references.repo :as repo])
@@ -32,15 +32,6 @@
            (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn ^{:stratum 0} persist-attempt!
-  "Write `files` ({path content}) into `dir` and commit them, as the
-   implement phase's boundary persistence commits an attempt's work."
-  [dir files]
-  (doseq [[path content] files]
-    (spit (str dir "/" path) content))
-  (shell/sh "git" "-C" dir "add" "-A")
-  (shell/sh "git" "-C" dir "commit" "-q" "-m" "implement phase completed"))
 
 (def ^{:stratum 0} prose-keyword-src
   "A producer whose comment names two keywords as `:completed/:failed`,
@@ -280,6 +271,44 @@
           relative (relative-to-cwd dir)]
       (is (= "x\n" (repo/after-content relative "README.md"))))))
 
+(deftest ^{:stratum 0} check-measures-a-retry-from-the-task-base
+  ;; Dogfood 2026-12-04: an earlier attempt added `:anomaly/message` to a
+  ;; file and persistence committed it. The retry dropped it again, and the
+  ;; gate, reading HEAD as the pre-change state, denied every user of that
+  ;; key in the repo.
+  (testing "given a key an earlier, committed attempt added and the retry
+            dropped → nothing was removed from the base"
+    (let [producer "src/producer.clj"
+          dir (temp-git-repo {producer "(ns producer)\n(defn f [] {})"
+                              "tasks/report.clj" "(ns report)\n(get {} :demo/message)"})
+          base (head-of dir)
+          _ (persist-attempt! dir {producer "(ns producer)\n(defn f [] {:demo/message \"m\"})"})
+          retry "(ns producer)\n(defn f [] {:demo/other 1})"
+          _ (spit (str dir "/" producer) retry)
+          artifact {:code/files [{:path producer :content retry :action :modify}]}]
+      (is (true? (:passed? (check/check-stale-references
+                            artifact
+                            {:execution/worktree-path dir
+                             :execution/environment-metadata {:base-sha base}}))))
+      (is (false? (:passed? (check/check-stale-references
+                             artifact
+                             {:execution/worktree-path dir})))
+          "without a base the gate falls back to HEAD, the committed attempt")))
+  (testing "given a rename an earlier attempt committed → a later, empty
+            retry is still denied"
+    (let [producer "src/producer.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
+                "tasks/report.clj" "(ns report (:require [producer]))\n(get {} :skipped)"})
+          base (head-of dir)
+          _ (persist-attempt! dir {producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"})
+          result (check/check-stale-references
+                  {:code/files []}
+                  {:execution/worktree-path dir
+                   :execution/environment-metadata {:base-sha base}})]
+      (is (false? (:passed? result)))
+      (is (= [":skipped"] (mapv :token (:errors result)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} removed-tokens-semantics
@@ -322,41 +351,3 @@
       (stale/content-tokens content))
     (is (seq @scanned))
     (is (= (count (distinct @scanned)) (count @scanned)))))
-
-(deftest ^{:stratum 1} check-measures-a-retry-from-the-task-base
-  ;; Dogfood 2026-12-04: an earlier attempt added `:anomaly/message` to a
-  ;; file and persistence committed it. The retry dropped it again, and the
-  ;; gate, reading HEAD as the pre-change state, denied every user of that
-  ;; key in the repo.
-  (testing "given a key an earlier, committed attempt added and the retry
-            dropped → nothing was removed from the base"
-    (let [producer "src/producer.clj"
-          dir (temp-git-repo {producer "(ns producer)\n(defn f [] {})"
-                              "tasks/report.clj" "(ns report)\n(get {} :demo/message)"})
-          base (head-of dir)
-          _ (persist-attempt! dir {producer "(ns producer)\n(defn f [] {:demo/message \"m\"})"})
-          retry "(ns producer)\n(defn f [] {:demo/other 1})"
-          _ (spit (str dir "/" producer) retry)
-          artifact {:code/files [{:path producer :content retry :action :modify}]}]
-      (is (true? (:passed? (check/check-stale-references
-                            artifact
-                            {:execution/worktree-path dir
-                             :execution/environment-metadata {:base-sha base}}))))
-      (is (false? (:passed? (check/check-stale-references
-                             artifact
-                             {:execution/worktree-path dir})))
-          "without a base the gate falls back to HEAD, the committed attempt")))
-  (testing "given a rename an earlier attempt committed → a later, empty
-            retry is still denied"
-    (let [producer "src/producer.clj"
-          dir (temp-git-repo
-               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
-                "tasks/report.clj" "(ns report (:require [producer]))\n(get {} :skipped)"})
-          base (head-of dir)
-          _ (persist-attempt! dir {producer "(ns producer)\n(defn read-ledger [] {:torn-lines 0})"})
-          result (check/check-stale-references
-                  {:code/files []}
-                  {:execution/worktree-path dir
-                   :execution/environment-metadata {:base-sha base}})]
-      (is (false? (:passed? result)))
-      (is (= [":skipped"] (mapv :token (:errors result)))))))
