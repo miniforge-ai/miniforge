@@ -330,6 +330,7 @@
     (testing "given another server, or no server, context or file → none"
       (is (nil? (cluster-target/named-native settings local-server reads-named)))
       (is (nil? (cluster-target/named-native settings nil (constantly nil))) "no server named, and the file names none")
+      (is (nil? (cluster-target/named-native settings nil (constantly {:cluster/server nil}))) "no server named, whatever the reader returns")
       (is (nil? (cluster-target/named-native (named-settings nil named-kubeconfig) named-server reads-named)))
       (is (nil? (cluster-target/named-native (named-settings named-context nil) named-server reads-named))))))
 

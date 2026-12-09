@@ -40,11 +40,14 @@ runs on such clusters, and a guard that still never reaches a cluster nobody nam
       on after that file, so a context in it cannot send the run to another cluster.
    3. Neither, or both: no target, and the suite fails.
    4. The checks are `local-kind` and `named-native`, which take the kubeconfig reader as an argument,
-      so the suite tests every refusal without a cluster. Each returns the settings and the server it
-      checked.
-   5. `pinned-run` sends every call to that checked server. The provider re-reads the kubeconfig at
-      the start of each operation, so without it a file retargeted between tests could move a later
-      provision to another cluster.
+      so the suite tests every refusal without a cluster. Each returns the settings and the endpoint
+      it checked: the API server and, when the kubeconfig names one, its TLS hostname.
+   5. `pinned-run` sends every call to that checked server and TLS hostname, or with no hostname
+      when the checked endpoint had none. The provider re-reads the kubeconfig at the start of each
+      operation, so without it a file retargeted between tests could move a later provision to
+      another cluster. The TLS hostname came in with #2709, folded into this PR: a private cluster
+      reached through a forwarded address needs the certificate's hostname next to `--server`, which
+      the provider passes since #2708.
 2. The kind test namespace uses that target, choosing it once at load, and builds every provider on
    `pinned-run`; the dedicated-kernel stand-in is now a RuntimeClass name
    no cluster installs (`kata` may exist on a native cluster). The service test takes the target's
@@ -93,15 +96,16 @@ environment namespace, made by the provider; that is a follow-up.
    server; a native run needs a context, a named file and the exact named server; a settings file
    cannot change the context or kubeconfig; every call goes to the checked server; naming both a
    kind and a native cluster selects neither, though each would pass its own check; a settings file
-   mapping one runtime keeps the default shared-kernel one. Seventeen mutations of `cluster-target`
-   (each guard removed, the both-named guard dropped from either target, the merge order reversed,
-   the settings merged shallowly, the wrong server returned, the environment or reader ignored, the
-   pin dropped) each failed at least one of them.
+   mapping one runtime keeps the default shared-kernel one; the endpoint read keeps the TLS hostname
+   and refuses a failed or empty read. Nineteen mutations of `cluster-target` (each guard removed,
+   the both-named guard dropped from either target, the merge order reversed, the settings merged
+   shallowly, the wrong server returned, the environment or reader ignored, the server or TLS pin
+   dropped, the read's exit code or hostname ignored) each failed at least one of them.
 2. `bb test:native` against the local kind cluster through a token for the service account in
    `provider-rbac.yaml`, installed in the two steps, with the policy active, and a settings file
-   mapping only the dedicated kernel to a RuntimeClass backed by runc (made for the run): 16 tests,
-   94 assertions, no namespaces left. The mapped-dedicated-kernel test ran, and the shared-kernel
-   tests passed with the file applied. `bb test:kind` on the same cluster: 16 tests, 90
+   mapping only the dedicated kernel to a RuntimeClass backed by runc (made for the run): 17 tests,
+   100 assertions, no namespaces left. The mapped-dedicated-kernel test ran, and the shared-kernel
+   tests passed with the file applied. `bb test:kind` on the same cluster: 17 tests, 96
    assertions.
 3. The policy, probed as that account on kind (Kubernetes v1.37.0), denied exec into a `kube-system`
    pod, creating an unlabelled namespace, creating a labelled namespace without the pod security
@@ -141,7 +145,8 @@ renamed copy installed without the policy binding (then deleted), the same dry r
 
 ## Related Issues/PRs
 
-Issue #2507; parent tracker issue #2439; builds on #2666.
+Issue #2507; parent tracker issue #2439; builds on #2666; includes #2709 (TLS hostname pin), which
+needs the provider flag from #2708.
 
 ## Checklist
 
