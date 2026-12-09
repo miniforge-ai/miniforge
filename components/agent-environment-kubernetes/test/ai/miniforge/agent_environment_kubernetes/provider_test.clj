@@ -173,6 +173,22 @@
     (is (= [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
            (protocol/probe (provider (atom []) (into [[["get" "nodes"] (fx/result 0 "")]] healthy)) fx/request)))))
 
+(deftest ^{:stratum 1} test-preflight-accepts-zero-nodes-for-an-opted-in-runtime
+  (let [settings (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/allow-scale-from-zero?] true)
+        calls (atom [])
+        probe #(protocol/probe (kubernetes/create-provider settings (fx/provider-runner calls (into % healthy))) fx/request)]
+    (testing "an empty list passes, and the configured selector scopes the read"
+      (is (= [] (probe [[["get" "nodes"] (fx/result 0 "")]])))
+      (is (= [["get" "nodes" "-o" "name" "-l" "sandbox.example/kata=true"]]
+             (filter #(= ["get" "nodes"] (take 2 %)) (map :args @calls)))))
+    (testing "a refused or interrupted read does not count as empty"
+      (doseq [failure [(fx/failed-with "(Forbidden)") lost]]
+        (is (= [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
+               (probe [[["get" "nodes"] failure]])))))
+    (testing "the named RuntimeClass must still exist"
+      (is (= [:anomalies.agent-environment-kubernetes/runtime-class-missing]
+             (probe [[["get" "runtimeclass"] fx/not-found]]))))))
+
 (deftest ^{:stratum 1} test-capabilities-offer-only-mapped-isolation
   (let [shared-only {:isolation/shared-kernel {:runtime/class nil :runtime/node-selector {}}}
         unmapped (kubernetes/create-provider (assoc (fx/settings) :kubernetes/runtimes shared-only)

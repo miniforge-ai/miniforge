@@ -173,10 +173,13 @@
 (defn ^{:stratum 1} runtime-class? [run class-name]
   (ok? (run ["get" "runtimeclass" class-name "-o" "name"] nil)))
 
-(defn ^{:stratum 1} eligible-nodes? [run selector]
-  (let [args (cond-> ["get" "nodes" "-o" "name"] (seq selector) (into ["-l" (selector-arg selector)]))
+(defn ^{:stratum 1} placement-available?
+  "Require a successful node read. A runtime configured for scale-from-zero
+   can submit a pod for its selected pool even when the list is empty."
+  [run {:runtime/keys [node-selector allow-scale-from-zero?]}]
+  (let [args (cond-> ["get" "nodes" "-o" "name"] (seq node-selector) (into ["-l" (selector-arg node-selector)]))
         result (run args nil)]
-    (and (ok? result) (not (str/blank? (:kubectl/out result))))))
+    (and (ok? result) (or allow-scale-from-zero? (not (str/blank? (:kubectl/out result)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
