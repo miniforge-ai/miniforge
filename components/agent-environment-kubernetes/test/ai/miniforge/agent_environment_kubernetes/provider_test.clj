@@ -132,17 +132,21 @@
   (kubernetes/create-provider serviced-settings (fx/provider-runner (atom []) answers)))
 
 (defn- ^{:stratum 1} retargeting-runner
-  "kubectl whose context names `fx/server` until the first namespace read,
-   then `fx/other-server`; a call reaches its pinned server, else the
-   context's. Records `[server verb]` for each cluster call in `calls`."
+  "kubectl whose context changes endpoint after the first namespace read.
+   Record the server and TLS hostname used for each cluster call."
   [calls]
-  (let [current (atom fx/server)]
+  (let [current (atom [fx/server "a.cluster.example"])]
     (fn [settings args _stdin]
-      (let [reached (get settings :kubernetes/server @current)
-            config? (= ["config" "view"] (take 2 args))]
-        (when-not config? (swap! calls conj [reached (first args)]))
-        (when (= ["get" "namespace"] (take 2 args)) (reset! current fx/other-server))
-        (if config? (fx/result 0 @current) (answered-at reached args))))))
+      (let [[server tls-name] @current
+            reached (get settings :kubernetes/server server)
+            verified (get settings :kubernetes/tls-server-name tls-name)
+            config? (= ["config" "view"] (take 2 args))
+            names-tls? (and config? (str/includes? (last args) "tls-server-name"))
+            configured (cond-> server names-tls? (str "\n" tls-name))]
+        (when-not config? (swap! calls conj [reached verified (first args)]))
+        (when (= ["get" "namespace"] (take 2 args))
+          (reset! current [fx/other-server "b.cluster.example"]))
+        (if config? (fx/result 0 configured) (answered-at reached args))))))
 
 (defn- ^{:stratum 1} file-calls
   "Exec, write and read through `p` on the fixture target."
@@ -168,6 +172,22 @@
            (protocol/probe (provider (atom []) (into [[["get" "runtimeclass"] fx/not-found]] healthy)) fx/request)))
     (is (= [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
            (protocol/probe (provider (atom []) (into [[["get" "nodes"] (fx/result 0 "")]] healthy)) fx/request)))))
+
+(deftest ^{:stratum 1} test-preflight-accepts-zero-nodes-for-an-opted-in-runtime
+  (let [settings (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/allow-scale-from-zero?] true)
+        calls (atom [])
+        probe #(protocol/probe (kubernetes/create-provider settings (fx/provider-runner calls (into % healthy))) fx/request)]
+    (testing "an empty list passes, and the configured selector scopes the read"
+      (is (= [] (probe [[["get" "nodes"] (fx/result 0 "")]])))
+      (is (= [["get" "nodes" "-o" "name" "-l" "sandbox.example/kata=true"]]
+             (filter #(= ["get" "nodes"] (take 2 %)) (map :args @calls)))))
+    (testing "a refused or interrupted read does not count as empty"
+      (doseq [failure [(fx/failed-with "(Forbidden)") lost]]
+        (is (= [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
+               (probe [[["get" "nodes"] failure]])))))
+    (testing "the named RuntimeClass must still exist"
+      (is (= [:anomalies.agent-environment-kubernetes/runtime-class-missing]
+             (probe [[["get" "runtimeclass"] fx/not-found]]))))))
 
 (deftest ^{:stratum 1} test-capabilities-offer-only-mapped-isolation
   (let [shared-only {:isolation/shared-kernel {:runtime/class nil :runtime/node-selector {}}}
@@ -392,7 +412,8 @@
     (let [calls (atom [])
           provisioned (protocol/provision! (kubernetes/create-provider (fx/settings) (retargeting-runner calls)) fx/target fx/request)]
       (is (= (:target/uid fx/target) (:provision/uid provisioned)))
-      (is (= [[fx/server "get"] [fx/server "create"] [fx/server "create"] [fx/server "wait"] [fx/server "get"]] @calls))))
+      (is (= (mapv #(vector fx/server "a.cluster.example" %) ["get" "create" "create" "wait" "get"])
+             @calls))))
   (testing "given a kubeconfig naming no server → refused before any cluster call"
     (let [calls (atom [])
           unresolved (provider calls (into [[["config" "view"] (fx/result 0 "")]] healthy))]

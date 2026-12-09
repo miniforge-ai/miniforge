@@ -79,13 +79,21 @@
     (or (not (contains? runtimes :isolation/dedicated-kernel))
         (some? (get-in runtimes [:isolation/dedicated-kernel :runtime/class])))))
 
+(defn- ^{:stratum 0} scale-from-zero-selects-nodes?
+  [runtime]
+  (let [selector (:runtime/node-selector runtime)]
+    (or (not (:runtime/allow-scale-from-zero? runtime))
+        (and (map? selector) (boolean (seq selector))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Settings
   "`:kubernetes/runtimes` maps each offered isolation level to its
    RuntimeClass (nil for the node default, never for a dedicated kernel)
-   and node selector, whose values may be empty as Kubernetes label values
-   may be; an isolation level absent from it is not offered.
+   and node selector. It can add exact NoSchedule tolerations for the
+   selected pool. With `:runtime/allow-scale-from-zero?`, a scoped runtime
+   can submit a pod before its matching nodes exist. An isolation level
+   absent from the map is not offered.
    `:kubernetes/services` are containers every environment's pod runs
    beside the workload, each with a readiness probe run on the probe period
    and timeout; an acquire waits up to `:kubernetes/ready-timeout-seconds`
@@ -97,9 +105,20 @@
     [:kubernetes/context NonBlank]
     [:kubernetes/image PinnedImage]
     [:kubernetes/keep-alive [:vector {:min 1} NonBlank]]
-    [:kubernetes/runtimes [:map-of Isolation [:map {:closed true}
-                                              [:runtime/class [:maybe NonBlank]]
-                                              [:runtime/node-selector [:map-of NonBlank :string]]]]]
+    [:kubernetes/runtimes
+     [:map-of Isolation
+      [:and
+       [:map {:closed true}
+        [:runtime/class [:maybe NonBlank]]
+        [:runtime/node-selector [:map-of NonBlank :string]]
+        [:runtime/allow-scale-from-zero? {:optional true} :boolean]
+        [:runtime/tolerations {:optional true}
+         [:vector [:map {:closed true}
+                   [:key NonBlank]
+                   [:operator [:= "Equal"]]
+                   [:value :string]
+                   [:effect [:= "NoSchedule"]]]]]]
+       [:fn scale-from-zero-selects-nodes?]]]]
     [:kubernetes/max-limits Limits]
     [:kubernetes/command-timeout-ms pos-int?]
     [:kubernetes/max-output-bytes pos-int?]

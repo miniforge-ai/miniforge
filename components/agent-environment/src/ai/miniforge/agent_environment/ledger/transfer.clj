@@ -52,7 +52,8 @@
    [:ledger-export/records [:vector [:map {:closed true} [:ledger/key vector?] [:ledger/entry map?]]]]
    [:ledger-export/digest string?]])
 
-(defn- ^{:stratum 0} invalid
+(defn ^{:stratum 0} invalid
+  "The refusal of an export restore cannot trust, for the reason `detail` names."
   [detail data]
   (refusal/reason-anomaly :anomalies.agent-environment/ledger-export-invalid
                           (assoc data :ledger-export/detail detail)))
@@ -102,7 +103,7 @@
     (first (codec/read-values (String. ^bytes (codec/encode records) StandardCharsets/UTF_8)))
     (catch Exception _ nil)))
 
-(defn- ^{:stratum 0} misplaced?
+(defn ^{:stratum 0} misplaced?
   "True when a controller would not read `record`'s entry under its key:
    the entry's request, or its environment's lease, names another tenant,
    run or task."
@@ -173,7 +174,9 @@
       (nil? digest) (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable {:ledger/detail :ledger/unencodable})
       :else doc)))
 
-(defn- ^{:stratum 1} read-export
+(defn ^{:stratum 1} read-export
+  "The one EDN value export `file` holds, or the refusal for a file that is
+   missing, unreadable, or holds anything else."
   [file]
   (let [doc (disk/read-document (io/file file))]
     (if (anomaly/anomaly? doc)

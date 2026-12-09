@@ -76,12 +76,12 @@
 (defn ^{:stratum 0} mount [v] {:name (:volume/name v) :mountPath (:volume/path v)})
 
 (defn ^{:stratum 0} placement
-  "The pod fields an isolation level's runtime sets: its RuntimeClass and
-   node selector, each only when named."
-  [runtime]
+  "The pod placement configured for an isolation level."
+  [{:runtime/keys [class node-selector tolerations]}]
   (cond-> {}
-    (:runtime/class runtime) (assoc :runtimeClassName (:runtime/class runtime))
-    (seq (:runtime/node-selector runtime)) (assoc :nodeSelector (:runtime/node-selector runtime))))
+    class (assoc :runtimeClassName class)
+    (seq node-selector) (assoc :nodeSelector node-selector)
+    (seq tolerations) (assoc :tolerations tolerations)))
 
 (defn ^{:stratum 0} service-volume
   "`base` renamed for one service, so no two containers share it."

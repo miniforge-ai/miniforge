@@ -73,19 +73,20 @@
 
 (defn ^{:stratum 1} profile-hash
   "SHA-256 of what shapes a pod at `isolation` under `settings`: the image,
-   the keep-alive command, that level's RuntimeClass and node selector, and,
-   when services are declared, those services in name order and the probe
-   timing, as JSON with sorted keys, so key order in the settings file and
-   the caller's printer settings cannot change it. Nil when the level is
-   not mapped."
+   the keep-alive command, and that level's runtime placement. It includes
+   any services in name order and their probe timing. JSON with sorted
+   keys keeps the result stable across map order and printer settings.
+   Nil when the level is not mapped."
   [settings isolation]
   (when-let [runtime (get-in settings [:kubernetes/runtimes isolation])]
     (let [node-selector (into (sorted-map) (:runtime/node-selector runtime))
+          tolerations (sort-by (juxt :key :value) (:runtime/tolerations runtime))
           services (sort-by :service/name (:kubernetes/services settings))
           profile (cond-> (sorted-map "image" (:kubernetes/image settings)
                                       "keep-alive" (:kubernetes/keep-alive settings)
                                       "runtime-class" (:runtime/class runtime)
                                       "node-selector" node-selector)
+                    (seq tolerations) (assoc "tolerations" (sorted-tree (vec tolerations)))
                     (seq services) (assoc "services" (sorted-tree (vec services))
                                           "probe-timing" (sorted-tree (select-keys settings probe-timing))))]
       (sha256-hex (json/generate-string profile)))))
