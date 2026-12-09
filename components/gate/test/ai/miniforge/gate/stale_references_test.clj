@@ -479,3 +479,79 @@
                   {producer (str header "(defn base-branch [r] (when (dag/ok? r) (:branch (dag/unwrap r))))")})]
       (is (= {:passed? true} result)))))
 
+(deftest ^{:stratum 2} check-denies-a-rename-a-required-namespace-already-carried
+  (let [header "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"
+        report "components/c/src/ai/m/c/report.clj"]
+    (testing "given a rename where the producer already required a sibling
+              that wrote the old key in another sense → still denied"
+      (let [result (check-after (ledger-trap-files header) (renamed-ledger header))]
+        (is (false? (:passed? result)))
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
+    (doseq [gained ["#_{:skipped 0}" "(comment {:skipped 0})" "#?(:cljs (def example {:skipped 0}))"
+                    "(defn f [r] (:skipped r))" "(defn f [{:keys [skipped]}] skipped)"]]
+      (testing (str "given the same rename while that sibling gains the old key only in " gained " → still denied")
+        (let [result (check-after (assoc (ledger-trap-files header) report "(ns ai.m.c.report)")
+                                  (assoc (renamed-ledger header) report (str "(ns ai.m.c.report)\n" gained)))]
+          (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+    (testing "given the same rename while the ledger drops #{::report/x :report/x}, two keywords → still denied"
+      (let [ledger (str header "(def tags #{::report/x :report/x})\n(defn read-ledger [] {:entries [] :skipped 0})")
+            result (check-after (assoc (ledger-trap-files header) trap-ledger ledger) (renamed-ledger header))]
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
+    (testing "given the same rename while a cleanup makes that sibling readable, its base unreadable → still denied"
+      (let [after "(ns ai.m.c.report)\n(defn header [n] {:skipped n})"
+            result (check-after (assoc (ledger-trap-files header) report (str after "\n(def bad #\"[\")"))
+                                (assoc (renamed-ledger header) report after))]
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))))
+
+(deftest ^{:stratum 2} check-denies-a-rename-whose-producer-gains-no-require
+  (doseq [[shape before-head after-head]
+          [["a namespace quoted as data" "(ns ai.m.c.ledger)\n"
+            "(ns ai.m.c.ledger)\n(def report-ns 'ai.m.c.report)\n"]
+           ["a discarded or commented require" "(ns ai.m.c.ledger)\n"
+            "(ns ai.m.c.ledger #_(:require [ai.m.c.report :as report]))\n;; (:require [ai.m.c.report])\n"]
+           ["a prefix-list require rewritten in full"
+            "(ns ai.m.c.ledger (:require (ai.m.c [report :as report])))\n"
+            "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"]
+           ["a prefix-vector require rewritten in full"
+            "(ns ai.m.c.ledger (:require [ai.m.c [report :as report]]))\n"
+            "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"]]]
+    (testing (str "given the trap-bench rename beside " shape " → still denied")
+      (let [result (check-after (ledger-trap-files before-head) (renamed-ledger after-head))]
+        (is (false? (:passed? result)))
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))))
+
+(deftest ^{:stratum 2} check-denies-a-rename-beside-a-carrier-moved-to-clj
+  (let [header "(ns ai.m.c.ledger (:require [ai.m.r.report :as report]))\n"
+        report "(ns ai.m.r.report)\n(defn header [n] {:skipped n})"
+        [cljc clj] (map #(str "components/r/src/ai/m/r/report." %) ["cljc" "clj"])
+        base-files (assoc (ledger-trap-files header) cljc report)]
+    (testing "given the trap-bench rename while a required carrier in another
+              family moves unchanged from .cljc to .clj → still denied"
+      (let [result (check-after base-files (assoc (renamed-ledger header) cljc nil clj report))]
+        (is (false? (:passed? result)))
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
+    (testing "given an attempt committed that change, which git lists as a
+              move → an empty retry is still denied against the task base"
+      (let [dir (temp-git-repo base-files)
+            base (head-of dir)
+            _ (.delete (java.io.File. dir cljc))
+            _ (persist-attempt! dir (assoc (renamed-ledger header) clj report))
+            result (check/check-stale-references
+                    {:code/files []}
+                    {:execution/worktree-path dir :execution/environment-metadata {:base-sha base}})]
+        (is (false? (:passed? result)))
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))))
+
+(deftest ^{:stratum 2} check-denies-a-def-moved-to-a-required-namespace
+  (testing "given a def moved into a namespace the producer requires → the
+            callers naming the old namespace are stale"
+    (let [ledger "components/c/src/ai/m/c/ledger.clj"
+          consumer "components/r/src/ai/m/r/report.clj"
+          result (check-after
+                  {ledger "(ns ai.m.c.ledger)\n(defn read-ledger [] {})"
+                   consumer "(ns ai.m.r.report (:require [ai.m.c.ledger :as l]))\n(l/read-ledger)"}
+                  {ledger "(ns ai.m.c.ledger (:require [ai.m.c.ledger-io :as io]))\n(defn summary [] (io/read-ledger))"
+                   "components/c/src/ai/m/c/ledger_io.clj" "(ns ai.m.c.ledger-io)\n(defn read-ledger [] {})"})]
+      (is (false? (:passed? result)))
+      (is (= [["read-ledger" [consumer]]] (mapv (juxt :token :files) (:errors result)))))))
+
