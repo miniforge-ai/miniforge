@@ -281,6 +281,11 @@
           relative (relative-to-cwd dir)]
       (is (= "x\n" (repo/after-content relative "README.md"))))))
 
+(deftest ^{:stratum 0} import-needles-open-a-prefix-list
+  (testing "given a family → a dotted one also opens a prefix list; an undotted one would open calls"
+    (is (= ["[a.b" "'a.b" "(a.b"] (stale/import-needles "a.b")))
+    (is (= ["[producer" "'producer"] (stale/import-needles "producer")))))
+
 (deftest ^{:stratum 0} required-names-reads-the-loaded-ns-form
   (testing "given an ns form → the namespaces it requires, prefix lists and vectors expanded"
     (is (= #{"a.b" "c.d" "c.e" "f.g" "h.i" "h.j"}
@@ -555,3 +560,12 @@
       (is (false? (:passed? result)))
       (is (= [["read-ledger" [consumer]]] (mapv (juxt :token :files) (:errors result)))))))
 
+(deftest ^{:stratum 2} check-finds-an-importer-that-requires-through-a-prefix-list
+  (testing "given the trap-bench rename and an importer requiring the family
+            through a prefix list → it is stale"
+    (let [consumer "components/r/src/ai/m/r/report.clj"
+          result (check-after
+                  (assoc (ledger-trap-files "(ns ai.m.c.ledger)\n")
+                         consumer "(ns ai.m.r.report (:require (ai.m.c [interface :as c])))\n(defn n [] (:skipped (c/read-ledger)))")
+                  (renamed-ledger "(ns ai.m.c.ledger)\n"))]
+      (is (= [[":skipped" ["bb.edn" consumer]]] (mapv (juxt :token (comp sort :files)) (:errors result)))))))
