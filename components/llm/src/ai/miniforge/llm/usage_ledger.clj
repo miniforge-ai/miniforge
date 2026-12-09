@@ -83,20 +83,29 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} record-call!
-  "Make one LLM call (`call`, a no-argument function) and add its response
-   to `ledger`; return the response. A call that throws (an interrupt from
-   the stall watchdog or a run stop, a stream read failure) is added as a
-   call whose usage is unknown, then rethrown: its CLI may have run for
-   minutes, and the throw leaves no usage report. A response marked
-   `:usage-ledger/recorded?` was added by the call itself (an empty stream
-   retried without streaming adds both invocations); it is returned
-   without the mark and not added again."
+  "Make one LLM call and add its usage to `ledger`; return the response.
+
+   `call` takes one argument, `record-own!`. A call that makes more than
+   one backend invocation (an empty stream retried without streaming)
+   calls it with each invocation's response, or with a usage-unknown one
+   for an invocation that threw, as soon as that outcome is known, so a
+   later throw (the caller's final callback) loses nothing. A call that
+   recorded anything itself is not added again, whether it returns or
+   throws.
+
+   Otherwise its response is added, and a call that throws (an interrupt
+   from the stall watchdog or a run stop, a stream read failure) is added
+   as a call whose usage is unknown, then rethrown: its CLI may have run
+   for minutes, and the throw leaves no usage report."
   [ledger call]
-  (try+
-    (let [response (call)]
-      (if (:usage-ledger/recorded? response)
-        (dissoc response :usage-ledger/recorded?)
-        (record! ledger response)))
-    (catch Object _
-      (record! ledger {:usage-unavailable? true})
-      (throw+))))
+  (let [self-recorded? (volatile! false)
+        record-own! (fn [response]
+                      (vreset! self-recorded? true)
+                      (record! ledger response))]
+    (try+
+      (let [response (call record-own!)]
+        (if @self-recorded? response (record! ledger response)))
+      (catch Object _
+        (when-not @self-recorded?
+          (record! ledger {:usage-unavailable? true}))
+        (throw+)))))

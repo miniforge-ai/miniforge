@@ -49,7 +49,6 @@
    [ai.miniforge.llm.protocols.impl.llm-client.stream-reader :as stream-reader]
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [ai.miniforge.llm.protocols.impl.llm-client.system-prompt :as system-prompt]
-   [ai.miniforge.llm.usage-ledger :as usage-ledger]
    [ai.miniforge.logging.interface :as log]
    [slingshot.slingshot :refer [throw+ try+]]))
 
@@ -455,17 +454,26 @@
           fallback? (and (not (false? (:empty-stream-fallback? request)))
                          (cli-output/blank-streaming-success? exit-code final-content
                                                               tool-call-count usage))
+          ;; With a retry the call makes two backend invocations, and the
+          ;; usage ledger gets each one as soon as its outcome is known
+          ;; (`usage-ledger/record-call!`), so neither a retry that throws
+          ;; nor a final callback that throws loses one. A client called
+          ;; outside its record has no recorder.
+          record-own! (get client :usage-ledger/record-own! identity)
           ;; The empty first invocation exited 0, so the backend ran it, and
-          ;; it reported no usage, though it may have reported its cost. It
-          ;; is recorded before the retry, so a retry that throws still
-          ;; leaves both calls counted; the client records a thrown retry
-          ;; itself.
+          ;; it reported no usage, though it may have reported its cost.
           _ (when fallback?
-              (usage-ledger/record! (:usage-ledger client)
-                                    (cond-> {:usage-unavailable? true}
-                                      (number? @accumulated-cost)
-                                      (assoc :cost-usd @accumulated-cost))))
-          fallback-response (when fallback? (complete-impl client request))]
+              (record-own! (cond-> {:usage-unavailable? true}
+                             (number? @accumulated-cost)
+                             (assoc :cost-usd @accumulated-cost))))
+          fallback-response (when fallback?
+                              (let [retry (try+
+                                            (complete-impl client request)
+                                            (catch Object _
+                                              (record-own! {:usage-unavailable? true})
+                                              (throw+)))]
+                                (record-own! retry)
+                                retry))]
       (if fallback-response
         (do
           (when (:success fallback-response)
@@ -487,11 +495,7 @@
                 costs (filter number? [first-cost retry-cost])
                 cost-incomplete? (or (not (number? retry-cost))
                                      (and @saw-output (not (number? first-cost))))]
-            ;; The ledger gets the retry's own response. The combined one
-            ;; returned already holds the first invocation's cost, which
-            ;; the ledger has, so it is marked recorded.
-            (usage-ledger/record! (:usage-ledger client) fallback-response)
-            (cond-> (assoc fallback-response :usage-ledger/recorded? true)
+            (cond-> fallback-response
               usage-unavailable? (assoc :usage-unavailable? true)
               (seq costs) (assoc :cost-usd (reduce + costs))
               (and (seq costs) cost-incomplete?) (assoc :cost-unavailable? true))))
