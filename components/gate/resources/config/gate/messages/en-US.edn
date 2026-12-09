@@ -235,6 +235,10 @@
   :load/no-deps
   "The worktree has no deps.edn, so the written Clojure namespaces were not loaded."
 
+  ;; Load gate — a host run's command is not on the host's PATH, so nothing was loaded
+  :load/no-host-command
+  "`{command}` is not on this host's PATH, so the written Clojure namespaces were not loaded."
+
   ;; Load gate — a required namespace's file declares another namespace; the
   ;; load JVM appends the {required declared} pairs
   :load/misnamed

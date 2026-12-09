@@ -23,6 +23,8 @@
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.gate.load.program :as program]
    [ai.miniforge.gate.load.run :as run]
+   [ai.miniforge.gate.messages :as messages]
+   [babashka.fs :as fs]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -43,7 +45,26 @@
    [:gate.load/timeout-ms pos-int?]
    [:gate.load/aliases [:vector {:min 1} keyword?]]])
 
+(def ^{:stratum 0} host-commands
+  "The commands `program/load-command` runs on the host: its POSIX `sh`
+   script, and the `clojure` CLI that script calls."
+  ["sh" "clojure"])
+
+(defn ^{:stratum 0} host-skipped
+  "A pass that says nothing was loaded: COMMAND is not on the host's PATH."
+  [command]
+  {:passed?  true
+   :warnings [{:type    :load-skipped
+               :message (messages/t :load/no-host-command {:command command})}]})
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} missing-host-command
+  "The first of `host-commands` that WHICH finds no executable for, or nil.
+   On native Windows with the Scoop setup, `clojure` is a PowerShell
+   module, which no PATH lookup finds."
+  [which]
+  (first (remove which host-commands)))
 
 (def ^{:stratum 1} settings
   "The shipped settings over `default-settings`. A malformed or invalid
@@ -56,15 +77,19 @@
 
 (defn ^{:stratum 2} check-load
   "Require the namespaces ARTIFACT's :code/files wrote, where CTX's checkout
-   is. Passes without a run when the change kept no .clj/.cljc file."
+   is. Passes without a run when the change kept no .clj/.cljc file, and
+   with a warning when a host run's commands are not on the host's PATH."
   [artifact ctx]
-  (let [targets (into [] (keep program/load-target) (get artifact :code/files []))
+  (let [targets  (into [] (keep program/load-target) (get artifact :code/files []))
         {:gate.load/keys [aliases timeout-ms]} settings
-        run-fn  (if (get ctx :execution/execute-fn) run/run-in-capsule run/run-on-host)]
-    (if (empty? targets)
-      {:passed? true}
-      (-> (run-fn ctx (program/load-command aliases targets timeout-ms) timeout-ms)
-          (program/outcome->result aliases timeout-ms)))))
+        capsule? (some? (get ctx :execution/execute-fn))
+        missing  (when (and (seq targets) (not capsule?)) (missing-host-command fs/which))
+        run-fn   (if capsule? run/run-in-capsule run/run-on-host)]
+    (cond
+      (empty? targets) {:passed? true}
+      missing          (host-skipped missing)
+      :else            (-> (run-fn ctx (program/load-command aliases targets timeout-ms) timeout-ms)
+                           (program/outcome->result aliases timeout-ms)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -174,7 +174,8 @@ rationale are in the PR description.
   gate result.
 - `gate/load/execution.clj` and `config/gate/load.edn`: `check-load`. Its
   settings live in EDN with a Malli schema: a 10-minute bound and the
-  aliases `[:dev :test]`.
+  aliases `[:dev :test]`. A host run first checks that `sh` and `clojure`
+  are on the host's PATH, and skips with a warning when one is not.
 - `gate/load.clj`: registers `:load`. Messages are in `en-US.edn`.
 - Gate lists: `defaults.edn`, `canonical-sdlc-v2.0.0.edn` and
   `workflow_runner/setup.clj`. Stale gate-list comments in `simple.edn`,
@@ -242,9 +243,12 @@ rationale are in the PR description.
   `user.clj` that blocks: in a capsule, that JVM outlives the executor's
   bound. Alpine (BusyBox) and Debian images have `timeout(1)`.
 - The gate runs a POSIX `sh` script that calls the `clojure` CLI, on the
-  host as in a capsule. On a host without `sh`, or whose `clojure` is not
-  a command `sh` can run, such as native Windows with the Scoop setup,
-  every implement that writes Clojure fails the gate.
+  host as in a capsule. A host run where `sh` or `clojure` is not on the
+  host's PATH, such as native Windows with the Scoop setup (`clojure` is a
+  PowerShell module there), loads nothing and passes with a `:load-skipped`
+  warning naming the command, as a checkout without `deps.edn` does. A
+  host whose `sh` finds a `clojure` it cannot run still fails the gate. No
+  native Windows launcher: nothing here can test one.
 
 ## Testing Plan
 
@@ -257,7 +261,9 @@ rationale are in the PR description.
   stdout.
 - `gate/load_test.clj` (unit): no Clojure file → no run. A governed run
   hands the executor one command that names the file and fails with the
-  JVM's "No such var" error.
+  JVM's "No such var" error. A host run without `sh` on PATH passes with a
+  `:load-skipped` warning naming it; a governed run on such a host still
+  hands the executor its command.
 - `gate/load/run_test.clj` (unit): a governed command is quoted and
   bounded in the capsule workdir.
 - `projects/miniforge` `load_integration_test.clj`: the run-12

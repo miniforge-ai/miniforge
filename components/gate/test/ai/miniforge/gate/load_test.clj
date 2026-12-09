@@ -21,6 +21,8 @@
    and fails with the JVM's error. No process starts here; the real
    `clojure` runs are in projects/miniforge's load-integration-test."
   (:require [ai.miniforge.gate.interface :as gate]
+            [ai.miniforge.gate.load.execution :as execution]
+            [babashka.fs :as fs]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
@@ -66,3 +68,25 @@
       (is (str/includes? (first @calls) caller-path))
       (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) "No such var: dep/absent")))))
+
+(deftest ^{:stratum 1} host-without-a-load-command-skips-test
+  (testing "given a host whose PATH has `clojure` but no `sh` → names `sh`"
+    (is (= "sh" (execution/missing-host-command #(when (= "clojure" %) "/usr/bin/clojure"))))
+    (is (nil? (execution/missing-host-command (constantly "/usr/bin/found")))))
+  (testing "given a host run where `sh` is not on PATH → passes with a skip warning naming it"
+    (with-redefs [fs/which #(when (= "clojure" %) "/usr/bin/clojure")]
+      (let [result (gate/check-gate :load
+                                    {:code/files [(written-file caller-path :create)]}
+                                    {:execution/worktree-path "."})]
+        (is (true? (:passed? result)))
+        (is (= [:load-skipped] (mapv :type (:warnings result))))
+        (is (str/includes? (-> result :warnings first :message) "`sh`")))))
+  (testing "given a governed run on a host with neither command → the executor still runs the load"
+    (with-redefs [fs/which (constantly nil)]
+      (let [calls  (atom [])
+            answer {:ok? true :data {:exit-code 1 :stdout "" :stderr load-error}}
+            result (gate/check-gate :load
+                                    {:code/files [(written-file caller-path :create)]}
+                                    {:execution/execute-fn (answering-executor calls answer)})]
+        (is (= 1 (count @calls)))
+        (is (false? (:passed? result)))))))
