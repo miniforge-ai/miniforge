@@ -4,13 +4,29 @@
 (ns ai.miniforge.execution-grant.signature-test
   (:require
    [ai.miniforge.execution-grant.interface :as grant]
-   [clojure.test :refer [deftest is]])
+   [ai.miniforge.execution-grant.opsv-issuance-fixtures :as opsv]
+   [clojure.test :refer [deftest is testing]])
   (:import
+   [java.nio.file Files]
+   [java.nio.file.attribute FileAttribute]
    [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} now (Instant/parse "2026-10-29T00:00:00Z"))
+
+(defn- ^{:stratum 0} tmp-dir []
+  (str (.toFile (Files/createTempDirectory "grant-signature" (into-array FileAttribute [])))))
+
+(def ^{:stratum 0} merge-request
+  {:workflow-run/id (random-uuid)
+   :workflow-run/status :running
+   :effect/id (random-uuid)
+   :effect/class :effect/merge
+   :effect/preflight {:preflight/type :preflight/merge-readiness :preflight/result :allow}
+   :pr/repo "miniforge-ai/miniforge"
+   :pr/number 7
+   :pr/head-sha "0123456789abcdef0123456789abcdef01234567"})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -21,6 +37,15 @@
    :constraints {:constraint/max-count 1}
    :delegable? true
    :expires-at (.plusSeconds now 600)})
+
+(deftest ^{:stratum 1} grants-issued-for-an-effect-are-signed-test
+  (doseq [[label request] [[:merge merge-request]
+                           [:opsv-trial-apply (opsv/request :effect/deploy :trial-apply)]
+                           [:opsv-start-load (opsv/request :effect/load-test :start-load)]]]
+    (testing (name label)
+      (let [g (grant/issue-for-effect (tmp-dir) request now)]
+        (is (grant/valid? g))
+        (is (grant/signed? g))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
