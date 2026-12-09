@@ -30,6 +30,17 @@
   "The grant effect class that authorizes provisioning an environment."
   :effect/provision)
 
+(def ^{:stratum 0} operation-effects
+  "The grant effect class each leased operation is rechecked against when
+   it runs. Work in an environment runs under the provision grant that
+   created it, so revoking or expiring that grant stops further exec, copy
+   and export. Readiness, artifacts, cancel and release are absent on
+   purpose: they read state or stop work, and must still run after a
+   revocation."
+  {:environment/exec :effect/provision
+   :environment/copy :effect/provision
+   :environment/persist-artifacts :effect/provision})
+
 (def ^{:stratum 0} provision-count
   "The count one acquire presents; `authorize` compares it to the grant's
    count ceiling. Nothing here tracks a cumulative count."
@@ -50,6 +61,14 @@
 (defn- ^{:stratum 0} limits-exceeded?
   [ceiling limits]
   (boolean (some (fn [[axis value]] (> value (get ceiling axis))) limits)))
+
+(defn ^{:stratum 0} principal-refusal
+  "Nil when `acting` is the principal that acquired the environment, as its
+   admitted `request` records; a lease alone, copied to another principal
+   of the same tenant, admits nothing."
+  [acting request]
+  (when (not= (:acting/principal-id acting) (:environment/principal-id request))
+    :anomalies.agent-environment/foreign-principal))
 
 (defn ^{:stratum 0} expiry-refusal
   [request now]
@@ -85,15 +104,17 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} grant-refusal
-  "Nil when `grant` authorizes `acting` to provision for `request` at `now`.
-   Delegated grants are refused: no ancestor lookup is supplied."
-  [grant acting request now]
+  "Nil when `grant` authorizes `acting` for an `effect-class` effect on
+   `request`'s run and task at `now`. Delegated grants are refused: no
+   ancestor lookup is supplied. Nothing is consumed: a count ceiling is
+   compared with one use per call, so rechecks never drain it."
+  [effect-class grant acting request now]
   (let [result (grant/authorize grant (provision-usage request) now)]
     (cond
       (nil? grant)
       :anomalies.agent-environment/grant-absent
 
-      (not= provision-effect (:grant/effect-class grant))
+      (not= effect-class (:grant/effect-class grant))
       :anomalies.agent-environment/grant-wrong-effect
 
       (not= (str (:acting/principal-id acting)) (:grant/principal grant))

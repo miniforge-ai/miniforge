@@ -47,7 +47,7 @@
    reported once per process."
   (atom #{}))
 
-(def ^{:stratum 0} ^:private manifest-filename
+(def ^{:stratum 0} manifest-filename
   "The per-workflow manifest's file name, read from the manifest
    contract defaults. The manifest namespace is JVM-only; this one also
    loads under Babashka, so it reads the name from the resource."

@@ -10,6 +10,7 @@
 {:paths []
 
  :deps {ai.miniforge/anomaly           {:local/root "../../components/anomaly"}
+        ai.miniforge/messages          {:local/root "../../components/messages"}
         ai.miniforge/bb-paths          {:local/root "../../components/bb-paths"}
         ai.miniforge/bb-dev-tools      {:local/root "../../components/bb-dev-tools"}
         ai.miniforge/bb-out            {:local/root "../../components/bb-out"}
@@ -22,7 +23,6 @@
         ai.miniforge/bb-data-plane-http {:local/root "../../components/bb-data-plane-http"}
         ai.miniforge/bb-etl-runner     {:local/root "../../components/bb-etl-runner"}
         ai.miniforge/bb-qualify        {:local/root "../../components/bb-qualify"}
-        ai.miniforge/messages          {:local/root "../../components/messages"}
         ai.miniforge/bb-task-classpath {:local/root "../../components/bb-task-classpath"}}
 
  :aliases

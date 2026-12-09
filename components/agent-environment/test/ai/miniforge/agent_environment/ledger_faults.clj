@@ -58,9 +58,20 @@
   []
   (.plus (Instant/now) (Duration/ofMillis (inc lease/default-claim-ttl-ms))))
 
+(defn ^{:stratum 0} much-later
+  "A clock reading past every claim made on a `later` clock."
+  []
+  (.plus (Instant/now) (Duration/ofMillis (* 2 (inc lease/default-claim-ttl-ms)))))
+
 (defn ^{:stratum 0} receipts-of
   [w operation]
   (filterv #(= operation (:receipt/operation %)) @(:receipts w)))
+
+(defn ^{:stratum 0} grant-id
+  "The id of a provision grant `w`'s authority holds for tenant a, for a
+   test that claims a reservation directly."
+  [w]
+  (:grant/id (fx/provision-grant w (:a w))))
 
 (defn ^{:stratum 0} reacquire [w c req] (env/acquire! c (:a w) (fx/provision-grant w (:a w)) req))
 
@@ -89,7 +100,8 @@
                                  :clock #(Instant/now)
                                  :emit! #(swap! (:receipts w) conj %)
                                  :persist! fx/memory-persister
-                                 :ledger ledger-store}
+                                 :ledger ledger-store
+                                 :current-grant (get-in w [:c :controller/current-grant])}
                                 options)))
 
 ;------------------------------------------------------------------------------ Layer 1

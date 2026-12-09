@@ -30,6 +30,7 @@
             [ai.miniforge.phase-software-factory.phase-config :as phase-config]
             [ai.miniforge.phase-software-factory.messages :as messages]
             [ai.miniforge.phase-software-factory.phase-terminal :as phase-terminal]
+            [ai.miniforge.phase-software-factory.run-control :as run-control]
             [ai.miniforge.phase-software-factory.verify.output :as output]
             [ai.miniforge.phase-software-factory.verify.output-config :as output-config]
             [ai.miniforge.phase-software-factory.verify.result :as result]
@@ -37,7 +38,8 @@
             [ai.miniforge.subprocess.interface :as subprocess]
             [babashka.process :as process]
             [babashka.fs :as fs]
-            [clojure.string :as str]))
+            [clojure.string :as str])
+  (:import (java.util.concurrent Semaphore)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -110,6 +112,26 @@
   "Build a test-results map representing an error (exception, unparseable output, etc.)."
   [message]
   (result/test-error-result message))
+
+(defn- ^{:stratum 0} acquire-test-run-slot!
+  "Take one of SLOTS' permits, waiting until one is free. False when the
+   wait is interrupted; the interrupt flag is restored for the caller."
+  [^Semaphore slots]
+  ;; Plain `try`: no slingshot dependency here (rule 211 exemption a).
+  (try
+    (.acquire slots)
+    true
+    (catch InterruptedException _
+      (.interrupt (Thread/currentThread))
+      false)))
+
+(defn- ^{:stratum 0} run-holding-slot
+  "Call RUN-TESTS while the caller holds one of SLOTS' permits, and release
+   that permit when RUN-TESTS returns or throws."
+  [^Semaphore slots run-tests]
+  (try
+    (run-tests)
+    (finally (.release slots))))
 
 (defn ^{:stratum 0} infer-test-command
   "Infer the test command from the repo structure.
@@ -241,12 +263,19 @@
         ;; timeout or a rate limit.
         output-text? (some #(true? (get-in result [:metrics %]))
                            [:parse-error? :output-limit? :output-unsettled?])
+        ;; A run that counted failing tests reports their names and
+        ;; counts, never a provider's reply: a test named for rate limits,
+        ;; or 429 failures, is not a rate limit. The timeout check stays
+        ;; unguarded: a capsule run that timed out can count failures from
+        ;; its partial output.
+        tests-failed? (pos? (get-in result [:metrics :fail-count] 0))
         timeout? (and (= :error agent-status)
                       (not output-text?)
                       (some-> (get-in result [:error :message])
                               (str/includes? timeout-message-fragment)))
         rate-limited? (and (= :error agent-status)
                            (not output-text?)
+                           (not tests-failed?)
                            (let [msg (str (get-in result [:error :message]))]
                              (re-find verify-rate-limit-pattern msg)))
         phase-status (cond
@@ -375,6 +404,27 @@
       (catch Exception e
         (test-error-result (.getMessage e))))))
 
+(defn ^{:stratum 1} with-test-run-slot
+  "Call RUN-TESTS holding one of SLOTS' permits and return its result.
+   Every task of a DAG run shares the run's SLOTS (`execute-dag-loop`).
+   Without SLOTS, RUN-TESTS runs directly. An interrupted wait runs no
+   tests and returns an `:interrupted?` result, as `run-tests!` does."
+  [slots run-tests]
+  (cond
+    (nil? slots) (run-tests)
+    (acquire-test-run-slot! slots) (run-holding-slot slots run-tests)
+    :else (assoc (test-error-result (messages/t :verify/interrupted-waiting))
+                 :interrupted? true)))
+
+(defn- ^{:stratum 1} unless-run-stopped
+  "RUN-TESTS's result, or a failure that runs no tests when the run in CTX
+   was cancelled before they start, as when a cancel lands while verify
+   waits for a test-run slot."
+  [ctx run-tests]
+  (if (run-control/run-stopped? ctx)
+    (test-error-result (messages/t :verify/run-stopped))
+    (run-tests)))
+
 (defn ^{:stratum 1} run-tests-in-capsule!
   "Run tests inside a task capsule via execute-fn (N11 §6).
    Routes the test command through the executor instead of host process/shell.
@@ -447,18 +497,20 @@
 
         ;; Run the test suite — inside capsule for governed mode, on host otherwise
         execute-fn (get ctx :execution/execute-fn)
-        test-results (if (and (= :governed (get ctx :execution/mode))
-                              execute-fn
-                              (get ctx :execution/executor))
-                       (run-tests-in-capsule! execute-fn
-                                              (get ctx :execution/executor)
-                                              (get ctx :execution/environment-id)
-                                              worktree-path
-                                              :test-cmd test-cmd
-                                              :timeout-ms timeout-ms)
-                       (run-tests! worktree-path
-                                   :test-cmd test-cmd
-                                   :timeout-ms timeout-ms))
+        run-tests (if (and (= :governed (get ctx :execution/mode))
+                           execute-fn
+                           (get ctx :execution/executor))
+                    (partial run-tests-in-capsule! execute-fn
+                             (get ctx :execution/executor)
+                             (get ctx :execution/environment-id)
+                             worktree-path
+                             :test-cmd test-cmd
+                             :timeout-ms timeout-ms)
+                    (partial run-tests! worktree-path
+                             :test-cmd test-cmd
+                             :timeout-ms timeout-ms))
+        test-results (with-test-run-slot (get-in ctx [:execution/opts :dag/test-run-slots])
+                                         (partial unless-run-stopped ctx run-tests))
 
         ;; Phase result carries environment reference and test metrics (N6 environment model).
         ;; No serialized code — changes live in the environment's worktree.
@@ -468,8 +520,10 @@
         pass-count (get test-results :test-count 0)
         raw-fails  (get test-results :fail-count 0)
         raw-errors (get test-results :error-count 0)
+        ;; An uncounted error is the failed run, not a test: :tests-pass shows the summary.
+        fail-count (if (:uncounted-error? test-results) 0 (+ raw-fails raw-errors))
         metrics    (cond-> (phase/test-metrics pass-count
-                                                (+ raw-fails raw-errors)
+                                                fail-count
                                                 (get test-results :output ""))
                      (:parse-error? test-results)
                      (assoc :parse-error? true)

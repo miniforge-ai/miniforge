@@ -51,14 +51,18 @@
 (defn ^{:stratum 0} build-detection-config
   "Build :rule/detection map from grouped frontmatter detection block.
    Returns {:type :content-scan ...} when detection config is present,
-   {:type :custom} otherwise."
+   {:type :custom} otherwise. `detection.multiline: true` sets
+   `:multiline?`, so the pattern is matched against the whole file."
   [detection-map]
   (if (and detection-map (get detection-map "pattern"))
     (cond-> {:type    :content-scan
              :pattern (get detection-map "pattern")
              :mode    (keyword (get detection-map "mode" "positive"))}
       (get detection-map "emailPattern")
-      (assoc :email-pattern (get detection-map "emailPattern")))
+      (assoc :email-pattern (get detection-map "emailPattern"))
+
+      (true? (get detection-map "multiline"))
+      (assoc :multiline? true))
     {:type :custom}))
 
 (def ^{:stratum 0} valid-enforcement-actions

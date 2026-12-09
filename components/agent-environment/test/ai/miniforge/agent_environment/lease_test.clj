@@ -61,6 +61,22 @@
      :entry/claim claim
      :entry/environment {:environment/lease current}}))
 
+(deftest ^{:stratum 1} test-an-orphan-is-what-no-generation-of-the-entry-owns
+  (let [held {:entry/state :state/provisioned :entry/generation 2}
+        released (assoc held :entry/state :state/released)]
+    (testing "given an older generation → an orphan"
+      (is (lease/orphan? held {:observed/uid uid :observed/generation 1})))
+    (testing "given the entry's own generation → owned, until the entry is released"
+      (is (not (lease/orphan? held {:observed/uid uid :observed/generation 2})))
+      (is (lease/orphan? released {:observed/uid uid :observed/generation 2})))
+    (testing "given a newer generation → a later reservation's, never an orphan"
+      (is (not (lease/orphan? released {:observed/uid uid :observed/generation 3}))))
+    (testing "given nothing, or what this contract did not make → never an orphan"
+      (is (not (lease/orphan? released {:observed/uid nil :observed/generation 1})))
+      (is (not (lease/orphan? released {:observed/uid uid :observed/generation nil})))
+      (is (not (lease/orphan? released {:observed/uid uid :observed/generation 0})))
+      (is (not (lease/orphan? released {:observed/uid uid :observed/generation "1"}))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-acquire-decision-per-ledger-state
@@ -81,8 +97,8 @@
 
 (deftest ^{:stratum 2} test-reserve-advances-generation-past-released
   (let [claim (lease/claim controller-id expires-at)]
-    (is (= 1 (:entry/generation (lease/reserve nil (request) claim))))
-    (is (= 4 (:entry/generation (lease/reserve (entry :state/released (request) :generation 3) (request) claim))))))
+    (is (= 1 (:entry/generation (lease/reserve nil (request) claim nil))))
+    (is (= 4 (:entry/generation (lease/reserve (entry :state/released (request) :generation 3) (request) claim nil))))))
 
 (deftest ^{:stratum 2} test-requests-compare-by-digest
   (testing "given the same moment as a Date → the same request, a duplicate"
@@ -106,6 +122,11 @@
   (let [provisioning (entry :state/provisioning (request))]
     (testing "given the claim's end has passed → reconcile, not in flight"
       (is (= :reconcile (:decision/kind (lease/acquire-decision provisioning (request) expires-at)))))
+    (testing "given a pending cleanup → reconciled past its claim's end, never when a lease holder owns it"
+      (let [pending (entry :state/releasing (request))]
+        (is (= :reconcile (:decision/kind (lease/acquire-decision pending (request) expires-at))))
+        (is (= :anomalies.agent-environment/environment-releasing (:decision/reason (lease/acquire-decision pending (request) now))))
+        (is (= :refuse (:decision/kind (lease/acquire-decision (assoc pending :entry/claim nil) (request) expires-at))))))
     (testing "given a provisioned entry past the claim's end → still a duplicate"
       (is (= :duplicate (:decision/kind (lease/acquire-decision (entry :state/provisioned (request)) (request) expires-at)))))
     (testing "given an environment → adopted; none → the reservation released"

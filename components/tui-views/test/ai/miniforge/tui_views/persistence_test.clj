@@ -335,3 +335,43 @@
           (is (some? detail))
           (is (some? (:error detail)) "error should be preserved"))
         (finally (cleanup! dir))))))
+
+;------------------------------------------------------------------------------ Archive
+
+(deftest ^{:stratum 2} archive-workflows-moves-file-and-counts-test
+  (let [dir (temp-dir)
+        wf-id "wf-archive-ok"]
+    (try
+      (spit (io/file dir (str wf-id ".edn")) "{}")
+      (let [result (persistence/archive-workflows! [wf-id] {:dir (str dir)})]
+        (is (= 1 (:archived result)))
+        (is (empty? (:errors result)))
+        (is (not (.exists (io/file dir (str wf-id ".edn")))))
+        (is (.exists (io/file dir "archive" (str wf-id ".edn")))))
+      (finally
+        (cleanup! (io/file dir "archive"))
+        (cleanup! dir)))))
+
+(deftest ^{:stratum 2} archive-workflows-reports-failed-move-test
+  (testing "a move that fails is an error, not a silent success"
+    (let [dir (temp-dir)
+          wf-id "wf-archive-fail"
+          arch (io/file dir "archive")]
+      (try
+        ;; A non-empty directory at the destination makes the move fail.
+        (.mkdirs (io/file arch (str wf-id ".edn") "child"))
+        (spit (io/file dir (str wf-id ".edn")) "{}")
+        (persistence/write-index! {wf-id {:id wf-id}} {:dir (str dir)})
+        (let [result (persistence/archive-workflows! [wf-id] {:dir (str dir)})]
+          (is (= 0 (:archived result)))
+          (is (= 1 (count (:errors result))))
+          (is (.exists (io/file dir (str wf-id ".edn"))))
+          (is (= {wf-id {:id wf-id}} (persistence/read-index {:dir (str dir)}))
+              "the index entry is kept when the move fails"))
+        (finally
+          (.delete (io/file dir "index.edn"))
+          (.delete (io/file arch (str wf-id ".edn") "child"))
+          (.delete (io/file arch (str wf-id ".edn")))
+          (.delete arch)
+          (.delete (io/file dir (str wf-id ".edn")))
+          (.delete dir))))))

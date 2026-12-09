@@ -25,6 +25,7 @@
    [ai.miniforge.llm.cancellation :as cancellation]
    [ai.miniforge.llm.network-monitor :as nnm]
    [ai.miniforge.llm.progress-monitor :as pm]
+   [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
    [ai.miniforge.llm.protocols.impl.llm-client.backend-registry :as backend-registry]
    [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
    [ai.miniforge.llm.protocols.impl.llm-client.stream-reader :as stream-reader]
@@ -127,7 +128,7 @@
     (subprocess/apply-process-env! builder (subprocess/agent-env))
     (when workdir
       (.directory builder (io/file workdir)))
-    (let [process (.start builder)
+    (let [process (agent-processes/start! builder)
           stderr (atom "")
           stdin-thread (subprocess/write-process-stdin! process stdin)
           stderr-thread (subprocess/read-process-stderr! process stderr)]

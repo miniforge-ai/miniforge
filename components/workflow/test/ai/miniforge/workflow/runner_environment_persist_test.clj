@@ -118,6 +118,21 @@
           :execution/phase-results {:implement {:artifact {:code/base-refs ["task-base"]}}}})
         (is (= ["task-base"] (:execution/task-base-refs @seen)))))))
 
+(deftest ^{:stratum 1} persist-carries-the-environment-fork-commit
+  (testing "the environment's recorded fork commit reaches the executor beside its branch"
+    (let [opts-seen (atom nil)]
+      (with-redefs [env/env-logger (capturing-logger (atom []))
+                    gate/outgoing-secrets (constantly {:passed? true})
+                    dag/persist-workspace! (fn [_ _ opts] (reset! opts-seen opts)
+                                             (result/ok {:persisted? true}))]
+        (env/persist-workspace-at-phase-boundary!
+         {:execution/executor ::stub :execution/environment-id (random-uuid)
+          :execution/worktree-path "/tmp/wt"
+          :execution/environment-metadata {:base-branch "HEAD" :base-sha "fork-sha"}}
+         {:execution/current-phase :implement})
+        (is (= "fork-sha" (:base-sha @opts-seen)))
+        (is (= "HEAD" (:base-branch @opts-seen)))))))
+
 (deftest ^{:stratum 1} governed-persistence-runs-in-the-capsule-checkout
   (testing "the capsule executor is given the capsule's checkout, not the host worktree path"
     (let [opts-seen (atom nil)]
