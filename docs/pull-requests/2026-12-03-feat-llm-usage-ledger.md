@@ -76,7 +76,11 @@ any future helper call, without threading usage through each caller.
    first invocation's cost is counted once. A stream that needs no retry
    is recorded the same way: its response is built and recorded before
    the final `on-chunk` callback, so a callback that throws does not turn
-   its measured usage into unknown usage.
+   its measured usage into unknown usage. The non-streaming CLI path and
+   the HTTP path record their response before their final callback too
+   (`usage-recorder`). A Claude run that ends on the rate-limit notice
+   keeps the usage and cost it reported on its error response, as other
+   failed streaming calls do, so the ledger counts them.
 3. `responses/llm-success` marks a success built without a usage map, or
    with an empty one, `:usage-unavailable? true`. An HTTP provider that
    sends neither count produces the empty map. Its `:tokens` stays 0 so arithmetic holds,
@@ -113,7 +117,10 @@ any future helper call, without threading usage through each caller.
      invocation's cost once. A final callback that throws after the retry
      leaves both invocations with their measured usage and no third,
      unknown call. A final callback that throws after a stream with no
-     retry leaves that call's measured tokens.
+     retry leaves that call's measured tokens; so does one on the
+     non-streaming CLI path and on the HTTP path.
+   - A rate-limited Claude run that reported usage and cost keeps both,
+     on the response and in the ledger.
 2. Mutation check: without recording in `complete*`, the client test
    fails. Without recording the thrown call, the throw test fails. Treating
    failed calls as exact fails 3 assertions. Dropping the cache check or
@@ -122,9 +129,11 @@ any future helper call, without threading usage through each caller.
    Recording every throw even after a call recorded itself fails 3
    assertions (a third call); not recording a thrown retry fails the
    throwing-retry test. Recording the streamed response after the final
-   callback again fails the no-retry callback test.
+   callback again fails the no-retry callback test. Dropping the record
+   on the non-streaming and HTTP paths, and the usage on the rate-limit
+   error, fails those three tests (5 assertions).
 3. All llm test namespaces under the shared JVM lock, after merging main:
-   326 tests, 1826 assertions, 0 failures.
+   329 tests, 1834 assertions, 0 failures.
 
 ## Deployment Plan
 

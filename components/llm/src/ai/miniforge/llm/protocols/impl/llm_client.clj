@@ -258,6 +258,15 @@
   "Alias of `subprocess/wait-for-stream-process`."
   subprocess/wait-for-stream-process)
 
+(defn ^{:stratum 0} usage-recorder
+  "The per-call recorder `usage-ledger/record-call!` put on `client`. Each
+   backend invocation's response goes to the run's usage ledger with it as
+   soon as it is known, before a final `on-chunk` callback that may throw,
+   so the throw loses no measured usage. A client called outside its
+   record has none and records nothing."
+  [client]
+  (get client :usage-ledger/record-own! identity))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} call-with-system-prompt
@@ -329,13 +338,15 @@
 
    Note: Currently falls back to non-streaming — the HTTP backends
    run behind the async job seam, so chunk-level streaming buys no
-   user-visible latency there."
-  [backend-config request on-chunk config]
+   user-visible latency there. The response goes to `record-own!`
+   (`usage-recorder`) before the final callback."
+  [backend-config request on-chunk config record-own!]
   (let [accumulated (atom "")]
     (try
       (let [result (http-complete backend-config
                                   (assoc request :streaming? false)
                                   config)]
+        (record-own! result)
         (when (:success result)
           (let [content (:content result)]
             (reset! accumulated content)
@@ -348,6 +359,7 @@
 
 (defn ^{:stratum 1} handle-non-streaming-fallback [client request on-chunk]
   (let [result (complete-impl client request)]
+    ((usage-recorder client) result)
     (when (:success result)
       (on-chunk {:delta (:content result)
                  :done? true
@@ -454,11 +466,10 @@
           fallback? (and (not (false? (:empty-stream-fallback? request)))
                          (cli-output/blank-streaming-success? exit-code final-content
                                                               tool-call-count usage))
-          ;; The usage ledger gets each backend invocation of the call as
-          ;; soon as its outcome is known (`usage-ledger/record-call!`), so
-          ;; neither a retry that throws nor a final callback that throws
-          ;; loses one. A client called outside its record has no recorder.
-          record-own! (get client :usage-ledger/record-own! identity)
+          ;; Each backend invocation goes to the usage ledger as soon as
+          ;; its outcome is known, so neither a retry that throws nor a
+          ;; final callback that throws loses one.
+          record-own! (usage-recorder client)
           ;; The empty first invocation exited 0, so the backend ran it, and
           ;; it reported no usage, though it may have reported its cost.
           _ (when fallback?
@@ -596,7 +607,8 @@
       (http-stream-complete backend-config
                             (completion/with-client-config request config)
                             on-chunk
-                            config)
+                            config
+                            (usage-recorder client))
 
       ;; CLI backends
       (if-not streaming?
