@@ -40,6 +40,17 @@
     (doseq [uid [nil "" fx/uid (str fx/cluster-uid "/") (str "/" fx/uid) (str fx/cluster-uid "/" fx/uid "/x")]]
       (is (nil? (handle/parts uid)) (pr-str uid)))))
 
+(deftest ^{:stratum 0} test-the-profile-hash-records-runtime-tolerations
+  (let [settings (fx/settings)
+        level :isolation/dedicated-kernel
+        with-tolerations #(assoc-in settings [:kubernetes/runtimes level :runtime/tolerations] %)
+        other (assoc fx/workload-pool-toleration :key "sandbox.example/team")
+        pair [fx/workload-pool-toleration other]
+        hashed #(handle/profile-hash % level)]
+    (is (= (hashed settings) (hashed (with-tolerations []))))
+    (is (not= (hashed settings) (hashed (with-tolerations pair))))
+    (is (= (hashed (with-tolerations pair)) (hashed (with-tolerations (vec (reverse pair))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-the-profile-hash-covers-what-shapes-the-pod

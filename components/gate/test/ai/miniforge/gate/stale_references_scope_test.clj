@@ -25,7 +25,8 @@
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [ai.miniforge.gate.git-fixtures :refer [temp-git-repo]]
-            [ai.miniforge.gate.stale-references :as stale]))
+            [ai.miniforge.gate.stale-references :as stale]
+            [ai.miniforge.gate.stale-references.check :as check]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -82,7 +83,7 @@
           new-test "(ns ai.miniforge.codex-gap.interface-test)\n(is (= {:status :skipped} (pin)))\n(is (= 0 (:torn-lines (read))))"
           _ (spit (str dir "/" producer) new-producer)
           _ (spit (str dir "/" test-file) new-test)
-          result (stale/check-stale-references
+          result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}
                                 {:path test-file :content new-test :action :modify}]}
                   {:execution/worktree-path dir})]
@@ -109,7 +110,7 @@
                 consumer "(ns ai.m.other.report (:require [ai.m.c.ledger :as l]))\n(:skipped (l/read))"})
           new-producer "(ns ai.m.c.ledger)\n(defn read [] {:torn-lines 0})"
           _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
+          result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
       (is (false? (:passed? result)))
@@ -127,7 +128,7 @@
                 quoted "(ns ai.other.loader)\n(require 'ai.m.c.ledger)\n(get (read) :skipped)"})
           new-producer "(ns ai.m.c.ledger)\n(defn read [] {:torn-lines 0})"
           _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
+          result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
       (is (false? (:passed? result)))
@@ -141,7 +142,7 @@
               consumer "(ns ai.m.other.reader)\n(get {} :ledger/skipped)"})
         new-producer "(ns ai.m.c.ledger)\n(defn read [] {:ledger/torn-lines 0})"
         _ (spit (str dir "/" producer) new-producer)
-        result (stale/check-stale-references
+        result (check/check-stale-references
                 {:code/files [{:path producer :content new-producer :action :modify}]}
                 {:execution/worktree-path dir})]
     (is (false? (:passed? result)))
@@ -156,7 +157,7 @@
               stranger "(ns ai.m.other.x)\n(def r {:status :skipped})"})
         new-producer "(ns ai.m.c.ledger)\n(defn read [] {:torn-lines 0})"
         _ (spit (str dir "/" producer) new-producer)
-        result (stale/check-stale-references
+        result (check/check-stale-references
                 {:code/files [{:path producer :content new-producer :action :modify}]}
                 {:execution/worktree-path dir})]
     (is (true? (:passed? result)))))
@@ -172,7 +173,7 @@
                 stranger "(ns ai.other.x)\n(def r {:status :skipped})"})
           new-producer "(ns ai.new.c.ledger)\n(defn read [] {:torn-lines 0})"
           _ (spit (str dir "/" producer) new-producer)
-          result (stale/check-stale-references
+          result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
       (is (true? (:passed? result))))))
@@ -192,7 +193,7 @@
           new-report "(ns ai.m.c.report (:require [ai.m.c.ledger :as l]))\n(defn header [] (t :h {:skipped (:torn-lines (l/read-ledger))}))"
           _ (spit (str dir "/" ledger) new-ledger)
           _ (spit (str dir "/" report) new-report)
-          result (stale/check-stale-references
+          result (check/check-stale-references
                   {:code/files [{:path ledger :content new-ledger :action :modify}
                                 {:path report :content new-report :action :modify}]}
                   {:execution/worktree-path dir})
@@ -203,25 +204,14 @@
       (is (= [report] (:survives-in err)))
       (is (str/includes? (:message err) "still appears in")))))
 
-(defn ^{:stratum 0} candidate-tokens
-  "The candidate tokens `judged-removals` keeps from `producer-removals`
-   with no route taken."
-  [befores paths after-of]
-  (->> (stale/producer-removals befores paths after-of (constantly (constantly nil)))
-       stale/judged-removals
-       :candidates
-       (mapv :token)))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(deftest ^{:stratum 1} removal-is-judged-per-producer
+(deftest ^{:stratum 0} removed-per-file-judges-each-producer-alone
   (is (= [":skipped"]
-         (candidate-tokens ["{:skipped 0}" "{:x 1 :skipped 2}"]
-                           ["a.clj" "b.clj"]
-                           {"a.clj" "{:torn-lines 0}" "b.clj" "{:x 1 :skipped 2}"}))
+         (check/removed-per-file ["{:skipped 0}" "{:x 1 :skipped 2}"]
+                                 ["a.clj" "b.clj"]
+                                 {"a.clj" "{:torn-lines 0}" "b.clj" "{:x 1 :skipped 2}"}))
       "removed from a.clj even though b.clj still has it"))
 
-(deftest ^{:stratum 1} deleted-producer-loses-every-token
+(deftest ^{:stratum 0} deleted-producer-loses-every-token
   (is (= [":skipped"]
-         (candidate-tokens ["{:skipped 0}"] ["gone.clj"] {}))
+         (check/removed-per-file ["{:skipped 0}"] ["gone.clj"] {}))
       "no after-content means every token of the before is removed"))

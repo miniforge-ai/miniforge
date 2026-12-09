@@ -104,7 +104,6 @@
   "Empty-state placeholder shown when there are no workflow runs."
   []
   [:div.empty-state
-   [:div.empty-icon "⚙️"]
    [:h3 (msg/t :workflow/none-heading)]
    [:p (msg/t :workflow/none-body)]
    [:code.empty-code "miniforge workflow run examples/workflows/simple.edn"]

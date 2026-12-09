@@ -56,6 +56,10 @@
    elsewhere in a touched file predate the change; they are recorded as
    warnings and do not block (`policy-pack.scope`).
 
+   Grading: the judge grades each finding :critical, :major or :minor. A
+   :minor finding is recorded as a warning and does not block, whatever its
+   rule's enforcement (`policy-pack.demotion`); one with no grade blocks.
+
    Fail-safe: a check that throws is converted to a failed gate by
    `gate.interface/check-gate` — never a silent pass."
   (:require

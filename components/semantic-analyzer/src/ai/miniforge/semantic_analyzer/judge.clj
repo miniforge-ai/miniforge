@@ -74,7 +74,7 @@
       (mapv #(parsing/judge-failure-violation % file-path failure detail) rules)
       (vec (mapcat
             (fn [v]
-              (if-let [rule (get by-id (parsing/->rule-kw (:rule-id v)))]
+              (if-let [rule (get by-id (parsing/->model-kw (:rule-id v)))]
                 [(parsing/raw->violation rule file-path v)]
                 (mapv #(parsing/raw->violation % file-path v) rules)))
             raws)))))
