@@ -83,17 +83,20 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} read-forms
-  "CONTENT's forms, or nil when edamame cannot read it."
-  [content]
-  (try+
-    (edamame/parse-string-all content read-opts)
-    ;; edamame and tools.reader refuse syntax with an ex-info, whose data
-    ;; `try+` matches (`map?`). Other text fails with a JVM exception: a
-    ;; regex, radix number or ratio the JVM refuses (`#"["`, `2r102`,
-    ;; `1/0`), a `#` before a number (`#14`). Either way CONTENT cannot be
-    ;; read.
-    (catch map? _ nil)
-    (catch Exception _ nil)))
+  "CONTENT's forms, or nil when edamame cannot read it. ALIASES maps an
+   auto-resolved keyword's alias to its namespace (`:current` for `::k`);
+   one it does not map reads as `read-opts` reads it."
+  ([content] (read-forms content {}))
+  ([content aliases]
+   (try+
+     (edamame/parse-string-all content (assoc read-opts :auto-resolve (some-fn aliases (:auto-resolve read-opts))))
+     ;; edamame and tools.reader refuse syntax with an ex-info, whose data
+     ;; `try+` matches (`map?`). Other text fails with a JVM exception: a
+     ;; regex, radix number or ratio the JVM refuses (`#"["`, `2r102`,
+     ;; `1/0`), a `#` before a number (`#14`). Either way CONTENT cannot be
+     ;; read.
+     (catch map? _ nil)
+     (catch Exception _ nil))))
 
 (defn ^{:stratum 1} conditional-features
   "The features the reader conditionals in FORMS name, at any depth,

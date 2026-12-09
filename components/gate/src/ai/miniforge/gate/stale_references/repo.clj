@@ -101,6 +101,18 @@
          (remove (set changed-paths))
          vec)))
 
+(defn ^{:stratum 1} source-paths
+  "The worktree's tracked paths and `changed-paths`, new files included."
+  [worktree changed-paths]
+  (into (set changed-paths) (remove empty?) (str/split (str (git worktree "ls-files" "-z")) #"\u0000")))
+
+(defn ^{:stratum 1} base-source-paths
+  "The paths in `base`'s tree, those the change has since moved included:
+   a staged or committed move lists only its destination in
+   `worktree-changed-paths`."
+  [worktree base]
+  (into #{} (remove empty?) (str/split (str (git worktree "ls-tree" "-r" "-z" "--name-only" base)) #"\u0000")))
+
 (defn ^{:stratum 1} first-hit
   "`{:file :line :text}` for the first line of `path` that references
    `token` (`refs/token-referenced?`) -- the evidence an implementer can act

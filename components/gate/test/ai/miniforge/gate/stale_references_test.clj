@@ -27,7 +27,8 @@
                                                     temp-git-repo without-blocking]]
             [ai.miniforge.gate.stale-references :as stale]
             [ai.miniforge.gate.stale-references.check :as check]
-            [ai.miniforge.gate.stale-references.repo :as repo])
+            [ai.miniforge.gate.stale-references.repo :as repo]
+            [ai.miniforge.gate.stale-references.route :as route])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
 
@@ -280,6 +281,37 @@
           relative (relative-to-cwd dir)]
       (is (= "x\n" (repo/after-content relative "README.md"))))))
 
+(deftest ^{:stratum 0} required-names-reads-the-loaded-ns-form
+  (testing "given an ns form → the namespaces it requires, prefix lists and vectors expanded"
+    (is (= #{"a.b" "c.d" "c.e" "f.g" "h.i" "h.j"}
+           (route/required-names "(ns x \"doc\" (:require [a.b :as b], (c [d :as d] e) f.g [h [i :as i] j]))")))
+    (is (= #{"a.b.c" "d"} (route/required-names "(ns x (:require [a.b.c :as c] [d]))"))))
+  (testing "given a require only another platform loads → none"
+    (is (= #{"a.b"} (route/required-names "(ns x (:require [a.b] #?(:cljs [c.d])))"))))
+  (testing "given a require discarded, commented, called at run time or quoted as data → none"
+    (is (= #{} (route/required-names
+                (str "(ns x #_(:require [a.b]))\n;; (:require [c.d])\n"
+                     "(require 'e.f)\n(def r 'g.h)\n(comment (require 'i.j))")))))
+  (testing "given a later form holding #{::report/x :report/x}, two keywords → still read"
+    (is (= #{"a.b"} (route/required-names "(ns x (:require [a.b :as report]))\n(def tags #{::report/x :report/x})"))))
+  (testing "given content edamame cannot read, or no ns form → none"
+    (is (= #{} (route/required-names "(ns x (:require [a.b]")))
+    (is (= #{} (route/required-names "(ns ^{:re #\"[\"} x (:require [a.b]))")))
+    (is (= #{} (route/required-names "{:requires ([a.b :as c])}")))))
+
+(deftest ^{:stratum 0} carried-keywords-are-produced-in-loaded-code
+  (testing "given a keyword written → carried; only read, or destructured from an argument → not"
+    (is (= #{":k"} (route/carried-keywords "(ns a.b)\n(defn f [{:keys [i]} r] (assoc r :k (:j r)))"))))
+  (testing "given a keyword written only in a comment body, a #_ form, a :cljs branch or a docstring → not carried"
+    (is (= #{":k"} (route/carried-keywords
+                    (str "(ns a.b)\n(defn f \"Writes :j.\" [] (do (comment {:j 1}) {:k 1}))\n"
+                         "(comment {:j 2})\n#_{:j 3}\n#?(:clj (def m {}) :cljs (def m {:j 4}))")))))
+  (testing "given an auto-resolved keyword → read through the ns form's name and aliases; an unbound alias → not carried"
+    (is (= #{":a.b/k" ":c.d/j"}
+           (route/carried-keywords "(ns a.b (:require [c.d :as d]))\n(def m {::k 1 ::d/j 2 ::e/x 3})"))))
+  (testing "given content edamame cannot read → nil"
+    (is (nil? (route/carried-keywords "(ns a.b)\n(def m {:k 1}")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} removed-tokens-semantics
@@ -360,3 +392,4 @@
                    :execution/environment-metadata {:base-sha base}})]
       (is (false? (:passed? result)))
       (is (= [":skipped"] (mapv :token (:errors result)))))))
+

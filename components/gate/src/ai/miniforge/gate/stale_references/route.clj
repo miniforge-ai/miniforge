@@ -1,0 +1,149 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.stale-references.route
+  "Whether a change re-routed a keyword its producer removed: the
+   keyword is now written by a namespace the producer requires, and the
+   change gave that namespace the keyword or gave the producer the
+   require (`carries-route?`). The namespaces a file requires are read
+   from its ns form (`required-names`); a namespace's keywords are those
+   it writes in the code Clojure loads (`carried-keywords`), before and
+   after the change (`carrier-of-ns`)."
+  (:require [ai.miniforge.gate.stale-references :as refs]
+            [ai.miniforge.gate.stale-references.platform :as platform]
+            [ai.miniforge.gate.stale-references.positions :as positions]
+            [ai.miniforge.gate.stale-references.repo :as repo]
+            [clojure.string :as str]
+            [clojure.walk :as walk]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} ns-libspecs
+  "[lib options] for each namespace an (ns ...) `form`'s :require clauses
+   load, read as clojure.core/load-libs reads them: a symbol, a vector
+   whose second element is a keyword or absent, a quoted libspec, or
+   each libspec of a prefix list or prefix vector under its prefix."
+  [form]
+  (letfn [(expand [prefix spec]
+            (let [lib #(cond->> (str %) prefix (str prefix "."))]
+              (cond
+                (symbol? spec) [[(lib spec) {}]]
+                (and (seq? spec) (= 'quote (first spec))) (expand prefix (second spec))
+                (and (vector? spec) (symbol? (first spec)) (or (nil? (second spec)) (keyword? (second spec))))
+                [[(lib (first spec)) (into {} (map vec) (partition 2 (rest spec)))]]
+                (and (sequential? spec) (symbol? (first spec)))
+                (mapcat #(expand (lib (first spec)) %) (rest spec)))))]
+    (when (and (seq? form) (= 'ns (first form)))
+      (for [clause (drop 2 form)
+            :when (and (seq? clause) (= :require (first clause)))
+            spec (rest clause)
+            libspec (expand nil spec)]
+        libspec))))
+
+(defn- ^{:stratum 0} libspec-alias
+  "[alias namespace] for a libspec that binds an alias, else nil."
+  [[lib {:keys [as as-alias]}]]
+  (when-let [alias (or as as-alias)]
+    [alias (symbol lib)]))
+
+(defn- ^{:stratum 0} ns-symbol
+  "The namespace an (ns ...) `form` declares, else nil."
+  [form]
+  (when (and (seq? form) (= 'ns (first form)))
+    (second form)))
+
+(defn- ^{:stratum 0} written-keywords
+  "The keywords `form` writes, `data?` true when `form` is written: those
+   `produced/form-keywords` finds, less the keys a fn destructures, which
+   its callers write."
+  [data? form]
+  (if (keyword? form)
+    (when data? [form])
+    (mapcat #(apply written-keywords %) (positions/children data? form))))
+
+(defn- ^{:stratum 0} loaded-forms
+  "What Clojure loads of `forms` (`platform/read-forms`): each reader
+   conditional resolved to its `:clj` branch (`platform/platform-reads`),
+   and each `(comment ...)` body, which never runs, dropped."
+  [forms]
+  (let [comment-form? #(and (seq? %) (contains? #{'comment 'clojure.core/comment} (first %)))]
+    (keep (fn [form] (walk/prewalk #(when-not (comment-form? %) %) form))
+          (mapcat #(platform/platform-reads #{:clj} %) forms))))
+
+(defn ^{:stratum 0} carries-route?
+  "Whether this change routed `token` through `carrier` ({:ns :before
+   :after}, keyword sets), a namespace the producer now requires: the
+   carrier has the token now and either gained it or was not among
+   `required-before`, the namespaces the producer required before. A
+   carrier that already had it on a require that already existed is
+   coincidence. A nil `before`, unreadable, gained nothing."
+  [token required-before {:keys [ns before after]}]
+  (and (contains? after token)
+       (or (and before (not (contains? before token)))
+           (not (contains? required-before ns)))))
+
+(defn- ^{:stratum 0} ns-source-paths
+  "The non-test paths of `sources` that can declare `ns-name`, sorted."
+  [sources ns-name]
+  (let [stem (-> ns-name (str/replace "-" "_") (str/replace "." "/"))
+        suffixes [(str stem ".clj") (str stem ".cljc")]]
+    (->> sources
+         (filter (fn [path] (some #(or (= path %) (str/ends-with? path (str "/" %))) suffixes)))
+         (remove refs/test-path?)
+         sort)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} required-names
+  "The namespaces `content`'s ns form requires in the code Clojure loads
+   (`ns-libspecs`, `loaded-forms`). A require anywhere else -- discarded,
+   commented, called at run time or quoted as data -- routes nothing."
+  [content]
+  (into #{} (map first) (ns-libspecs (first (loaded-forms (platform/read-forms (str content)))))))
+
+(defn ^{:stratum 1} carried-keywords
+  "The keywords `content` writes (`written-keywords`) in the code Clojure
+   loads (`loaded-forms`), an auto-resolved one read through its ns
+   form's name and aliases; nil when `content` cannot be read. Public for
+   tests."
+  [content]
+  (let [ns-form (first (loaded-forms (platform/read-forms (str content))))
+        aliases (into {:current (ns-symbol ns-form)} (keep libspec-alias) (ns-libspecs ns-form))]
+    (when-let [forms (platform/read-forms (str content) aliases)]
+      (into #{}
+            (comp (mapcat #(written-keywords false %)) (map str) (remove #(str/starts-with? % "::")))
+            (loaded-forms forms)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} carrier-of-ns
+  "{:path :ns :before :after} for the worktree source that declares
+   `ns-name`, or nil; before and after are its `carried-keywords`. A
+   changed path's after is `after-of`'s (nil when deleted); an unchanged
+   path's is its base content. The before is the namespace's in `base`'s
+   tree, wherever it was declared, so a carrier moved from .cljc to .clj
+   does not seem to gain its keywords."
+  [{:keys [worktree base changed after-of sources base-sources]} ns-name]
+  (let [base-paths (ns-source-paths @base-sources ns-name)
+        befores (zipmap base-paths (map #(repo/before-content worktree base %) base-paths))
+        declares? #(= ns-name (refs/ns-name-of %))
+        before (first (filter declares? (map befores base-paths)))]
+    (some (fn [path]
+            (let [after (if (contains? changed path) (get after-of path) (get befores path))]
+              (when (declares? after)
+                {:path path :ns ns-name :before (carried-keywords before) :after (carried-keywords after)})))
+          (ns-source-paths @sources ns-name))))
