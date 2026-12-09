@@ -40,13 +40,16 @@ per-message usage the same way.
 ## Testing Plan
 
 1. New test `a-callback-that-throws-mid-stream-keeps-what-was-reported-test`:
-   - A Codex callback that throws on the chunk carrying the final usage
+   - A callback that throws on Codex's `:done?` chunk (`turn.completed`)
      leaves 1 call with exact tokens and no unknown mark.
+   - A callback that throws on Claude's `:done?` chunk (the result frame)
+     leaves 1 call with its tokens (44) and reported cost (0.02), with no
+     unknown mark.
    - A Claude callback that throws before the result frame leaves 1 call
      with the per-message tokens (55) as a lower bound, marked unknown.
-2. Mutation check: without the record in the catch, 3 assertions fail;
+2. Mutation check: without the record in the catch, 4 assertions fail;
    without the unknown mark before the final usage, 1 fails.
-3. All llm test namespaces under the shared JVM lock: 330 tests, 1842
+3. All llm test namespaces under the shared JVM lock: 330 tests, 1844
    assertions, 0 failures.
 
 ## Deployment Plan

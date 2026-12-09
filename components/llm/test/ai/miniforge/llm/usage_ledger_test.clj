@@ -214,6 +214,15 @@
                         (llm/complete-stream (claude-client ledger) request (fn [_] nil)))))
         (is (zero? (:calls (llm/usage-totals ledger))))))))
 
+(defn ^{:stratum 0} claude-stream-client
+  "A Claude client on `ledger` whose stream emits `lines`."
+  [ledger lines]
+  (llm/create-client {:backend :claude
+                      :usage-ledger ledger
+                      :stream-exec-fn (fn [_cmd on-line _opts]
+                                        (run! on-line lines)
+                                        {:out (str/join "\n" lines) :err "" :exit 0})}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-buffered-backend-callback-that-throws-keeps-the-usage-test
@@ -348,24 +357,25 @@
                                             (llm/complete-stream (make-client ledger)
                                                                  {:prompt "one"} on-chunk)))
                                (llm/usage-totals ledger)))]
-    (testing "a throw on the chunk that carries the final usage keeps it exact"
+    (testing "a throw on Codex's :done? chunk keeps the final usage exact"
       (let [totals (totals-after-throw (fn [ledger] (ledger-client ledger streamed-turn))
-                                       (throw-when :usage))]
+                                       (throw-when :done?))]
         (is (= 1 (:calls totals)))
         (is (= (+ (:input_tokens turn-usage) (:output_tokens turn-usage)) (:tokens totals)))
         (is (not (contains? totals :tokens-unavailable?)))))
+    (testing "a throw on Claude's :done? chunk keeps the final usage and reported cost"
+      (let [result (json/generate-string {:type "result" :result "done" :total_cost_usd 0.02
+                                          :usage {:input_tokens 40 :output_tokens 4}})
+            totals (totals-after-throw (fn [ledger] (claude-stream-client ledger [result]))
+                                       (throw-when :done?))]
+        (is (= {:calls 1 :tokens 44 :cost-usd 0.02} totals))))
     (testing "a throw before the final usage keeps per-message usage as a lower bound"
       (let [message (json/generate-string
                      {:type "assistant"
                       :message {:id "msg_1" :content [{:type "text" :text "partial"}]
                                 :usage {:input_tokens 50 :output_tokens 5}}})
-            claude (fn [ledger]
-                     (llm/create-client {:backend :claude
-                                         :usage-ledger ledger
-                                         :stream-exec-fn (fn [_cmd on-line _opts]
-                                                           (on-line message)
-                                                           {:out message :err "" :exit 0})}))
-            totals (totals-after-throw claude (throw-when (comp seq :delta)))]
+            totals (totals-after-throw (fn [ledger] (claude-stream-client ledger [message]))
+                                       (throw-when (comp seq :delta)))]
         (is (= 1 (:calls totals)))
         (is (= 55 (:tokens totals)))
         (is (true? (:tokens-unavailable? totals)))))))
