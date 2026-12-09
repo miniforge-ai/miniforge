@@ -39,7 +39,7 @@
    [ai.miniforge.gate.test]
    [ai.miniforge.gate.policy]
    [ai.miniforge.gate.codex-consultation]
-   [ai.miniforge.gate.stale-references]
+   [ai.miniforge.gate.stale-references.check]
    [ai.miniforge.gate.repo-lint]
    [ai.miniforge.gate.precommit-discipline]
    [ai.miniforge.gate.behavioral]

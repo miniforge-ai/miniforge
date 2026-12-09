@@ -172,6 +172,10 @@
   :policy-pack/outside-change
   "Outside the forms this change edits, so not blocking: {message} ({sites})"
 
+  ;; Policy-pack gate — judge findings the judge graded :minor
+  :policy-pack/graded-minor
+  "Graded minor by the judge, so not blocking: {message} ({sites})"
+
   ;; Edited-forms — content that cannot be read as Clojure forms.
   :edited-forms/unreadable
   "Content cannot be read as Clojure forms"

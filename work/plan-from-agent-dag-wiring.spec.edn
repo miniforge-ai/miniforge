@@ -18,7 +18,8 @@
 ;;   - execution-dag/try-dag-execution activates the DAG for a plan-phase
 ;;     output with :plan/id and tasks, and publishes
 ;;     :workflow/dag-considered, :workflow/dag-activated and
-;;     :workflow/dag-skipped (all three in event-type-registry.edn).
+;;     :workflow/dag-skipped (all three in the code's
+;;     event-type-registry.edn; none in N3).
 ;;   - Dogfood runs open one PR per DAG task, each chained on its parent
 ;;     task's mf/ branch.
 ;;
@@ -35,6 +36,25 @@
 ;; estimate-parallel-speedup and parallelizable-plan?, which read a cycle
 ;; as "not parallelizable"; try-dag-execution calls neither. No test drives
 ;; a plan-from-agent result through dag-skip-reason and try-dag-execution.
+;;
+;; Canon notes:
+;;   - N2 §3.2.1 gives the plan phase no gates ("planning cannot "fail",
+;;     only produce poor plans") but requires it to produce a structured
+;;     plan. A plan that fails the Plan schema, or that no schedule can
+;;     run, fails that requirement: an agent error (N2 §2.2 :failed), not
+;;     a gate. So the check lives in plan-from-agent, not the gate set.
+;;   - :task/id is a string in N2 §3.2.1 and N1 §2.28, and a uuid in N3
+;;     §3.10, N6 §2.7.2, N11 §5.1 and N5-delta-3 §2.3. The dependency key
+;;     is :task/deps in N2 §13.4 and :task/dependencies in N6 §2.7.2 and
+;;     N5-delta-3 §2.3. This spec follows the uuid and :task/dependencies
+;;     readings, which the planner's Plan schema already uses; canon
+;;     itself needs reconciling.
+;;   - N3 §6: "An `:event/type` MUST appear in this registry to be
+;;     emitted." No :workflow/dag-* type appears in N3, so tests here
+;;     assert activation directly rather than on those events. Whether N3
+;;     registers them (§6.1) or the code withdraws them (Annex A.3) is an
+;;     operator decision; Dewey 020 forbids extracting the contract from
+;;     the code.
 
 {:spec/title "Validate LLM plans and reject cycles at plan time; test DAG activation end to end"
 
@@ -63,9 +83,10 @@
   A test runs plan-from-agent with a stubbed planner that returns a
   multi-task plan for a spec without pre-declared tasks, passes the phase
   result through dag-skip-reason and try-dag-execution, and asserts that
-  :workflow/dag-activated is published with the plan's :plan/id and task
-  count. A second case gives the stub a cyclic plan and asserts the plan
-  phase fails and no :workflow/dag-activated is published."
+  dag-skip-reason returns nil and the plan reaches execute-plan-as-dag
+  with its :plan/id and every task. A second case gives the stub a cyclic
+  plan and asserts the plan phase fails and execute-plan-as-dag is never
+  called."
 
  :spec/intent
  {:type :bugfix
@@ -83,15 +104,16 @@
   "Validate against planner/validate-plan's Plan schema; do not add a second plan schema"
   "Before failing on the schema, check it against recent dogfood plans; if planner output routinely omits a field the schema requires, fill it in finalize-plan or relax the schema in the same change"
   "Do not add a second cycle detector beside workflow.dag-plan/traverse-levels; share one"
-  "Do not change the DAG orchestrator's execution of valid plans — the fix is upstream of it"]
+  "Do not change the DAG orchestrator's execution of valid plans — the fix is upstream of it"
+  "Do not add assertions on, or new emissions of, :workflow/dag-* event types until N3 §6 registers them"]
 
  :spec/acceptance-criteria
  ["plan-from-agent fails a plan with a task that has no :task/description with an :anomalies.dag/* error carrying validate-plan's errors"
   "plan-from-agent fails a plan with a task that depends on itself the same way"
   "plan-from-agent fails a plan with a two-task cycle (A depends on B, B on A) with an :anomalies.dag/* error naming both task ids"
   "A plan with a three-task cycle fails the same way"
-  "A schema-invalid or cyclic plan publishes no :workflow/dag-activated and runs no DAG task"
-  "An integration test drives a stubbed planner's multi-task plan through dag-skip-reason and try-dag-execution and asserts :workflow/dag-activated carries the plan's :plan/id and task count"
+  "A schema-invalid or cyclic plan never reaches execute-plan-as-dag and runs no DAG task"
+  "An integration test drives a stubbed planner's multi-task plan through dag-skip-reason and try-dag-execution and asserts execute-plan-as-dag receives the plan's :plan/id and all its tasks"
   "Existing plan-from-spec-tasks and validate-dag-readiness tests still pass"]
 
  :spec/priority

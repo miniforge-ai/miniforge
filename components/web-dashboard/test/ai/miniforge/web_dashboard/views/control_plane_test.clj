@@ -163,9 +163,11 @@
 ;; ---------------------------------------------------------------------------
 (deftest ^{:stratum 1} agents-grid-fragment-empty
   (let [out (str (sut/agents-grid-fragment []))]
-    (testing "Empty state shows robot emoji and register hint"
+    (testing "Empty state shows its heading and register hint, no emoji icon"
       (is (contains-substr? out "No Agents Registered"))
-      (is (contains-substr? out "POST /api/control-plane/agents/register")))))
+      (is (contains-substr? out "POST /api/control-plane/agents/register"))
+      (is (not (contains-substr? out "\uD83E\uDD16")))
+      (is (not (contains-substr? out "empty-icon"))))))
 
 (deftest ^{:stratum 1} agents-grid-fragment-renders-all-agents
   (let [agents [(make-agent {:agent/name "A1"})
@@ -254,7 +256,16 @@
 (deftest ^{:stratum 1} summary-bar-zero-defaults
   (let [stats {:total-agents 0 :by-status {} :pending-decisions 0}
         out   (render-str (sut/summary-bar stats))]
-    (is (contains-substr? out "0"))))
+    (is (contains-substr? out "0"))
+    (testing "zero counts carry no attention or decision status color"
+      (is (not (contains-substr? out "stat-attention")))
+      (is (not (contains-substr? out "stat-decisions"))))))
+
+(deftest ^{:stratum 1} summary-bar-colors-counts-only-when-nonzero
+  (let [stats {:total-agents 3 :by-status {:blocked 1} :pending-decisions 2}
+        out   (render-str (sut/summary-bar stats))]
+    (is (contains-substr? out "<div class=\"cp-stat stat-attention\"><span class=\"cp-stat-value\">1</span>"))
+    (is (contains-substr? out "<div class=\"cp-stat stat-decisions\"><span class=\"cp-stat-value\">2</span>"))))
 
 ;; ---------------------------------------------------------------------------
 ;; control-plane-content (full page)

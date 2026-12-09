@@ -58,10 +58,11 @@
 (defrecord ^{:stratum 1} FileLedger [dir]
   ledger/LedgerStore
   (read-entry [_ k]
-    (anomaly/let-ok [stored (disk/read-record (disk/record-file dir k))]
+    (anomaly/let-ok [_ (disk/key-refusal k)
+                     stored (disk/read-record (disk/record-file dir k))]
       (if (= k (get stored :ledger/key k)) (select-keys stored [:ledger/entry :ledger/revision]) (disk/misplaced k))))
   (write-entry! [_ k revision entry]
-    (disk/with-lock dir k (partial written dir k revision entry)))
+    (or (disk/key-refusal k) (disk/with-lock dir k (partial written dir k revision entry))))
   (entries [_] (listed dir)))
 
 ;------------------------------------------------------------------------------ Layer 2

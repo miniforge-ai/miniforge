@@ -75,6 +75,13 @@
   [k]
   (printing/plain-content-hash k))
 
+(def ^{:stratum 0} LedgerKey
+  "The keys `key-name` names alike exactly when they are equal, given they
+   also read back as written. The content hash names 1N apart from 1, and a
+   Date like the Instant for its moment, a float like a double it does not
+   equal, a keyword printed with a space like two keywords."
+  [:vector [:or :uuid :string :keyword :int]])
+
 (defn- ^{:stratum 0} read-text
   "The UTF-8 text of `file`, or nil only when it does not exist. Malformed
    UTF-8 throws to the I/O boundary rather than reading as replacement
@@ -145,6 +152,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+;; Plain try: this component has no slingshot dependency (rule 211, exemption 1).
+(defn ^{:stratum 1} nameable-key?
+  "True for a key `key-name` names apart from every unequal key: a
+   `LedgerKey` that encodes and reads back as itself. A string holding an
+   unpaired surrogate has no UTF-8 form, and the content hash reads it as `?`."
+  [k]
+  (try
+    (and (m/validate LedgerKey k) (some? (lossless-bytes k)))
+    (catch Exception _ false)))
+
 (defn- ^{:stratum 1} mismatch
   [^File target record decoded]
   (cond
@@ -172,6 +189,14 @@
       (let [published (durability/publish-bytes! tmp bytes (partial place! tmp target))]
         (if (anomaly/anomaly? published) (unavailable :write target (:anomaly/message published)) record))
       (finally (.delete tmp)))))
+
+(defn ^{:stratum 1} confirm-file!
+  "Force `file`, already in place, and its directory ancestry to stable
+   storage as a publish does: nil once it is durable, else the refusal."
+  [^File file]
+  (let [confirmed (durability/confirm! file)]
+    (when (anomaly/anomaly? confirmed)
+      (unavailable :confirm file (:anomaly/message confirmed)))))
 
 (defn ^{:stratum 1} record-file ^File [dir k] (File. ^File dir (str (key-name k) record-suffix)))
 
@@ -212,6 +237,14 @@
       :else (first values))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} key-refusal
+  "nil for a key a durable store can name, else the refusal: `key-name`
+   would give an equal key another file, or an unequal key the same one."
+  [k]
+  (when-not (nameable-key? k)
+    (refusal/reason-anomaly :anomalies.agent-environment/invalid-input
+                            {:ledger/key k :ledger/detail :ledger/unnameable-key})))
 
 (defn ^{:stratum 2} record-files
   "Every record file under `dir`; none before the first write, and the
@@ -270,13 +303,25 @@
   (with-io-failure :read file #(document file (read-text file))))
 
 (defn ^{:stratum 2} read-digested
-  "`{:ledger/document v :ledger/digest d}`: the one EDN value `file` holds
-   and the SHA-256 of its bytes, or the anomaly `read-document` returns."
+  "`{:ledger/document v :ledger/digest d :ledger/text t}`: the one EDN
+   value `file` holds, the SHA-256 of its bytes, and its text; or the
+   anomaly `read-document` returns."
   [^File file]
   (with-io-failure :read file
     #(let [text (read-text file)]
        (anomaly/let-ok [value (document file text)]
-         {:ledger/document value :ledger/digest (bytes-digest (.getBytes ^String text StandardCharsets/UTF_8))}))))
+         {:ledger/document value
+          :ledger/digest (bytes-digest (.getBytes ^String text StandardCharsets/UTF_8))
+          :ledger/text text}))))
+
+(defn ^{:stratum 2} publish-text-new!
+  "Write `text` as new `file` as `publish-new!` writes a value, returning
+   the SHA-256 of its UTF-8 bytes; text with no UTF-8 form is refused."
+  [^File file text]
+  (let [target (.getAbsoluteFile file)]
+    (with-io-failure :write target
+      #(let [bytes (codec/utf8-bytes text)]
+         (written-via-temp! (.getParentFile target) target bytes (bytes-digest bytes) link-into-place!)))))
 
 (defn ^{:stratum 2} with-lock
   "Run `thunk` holding key `k`'s lock in `dir` against every other writer,

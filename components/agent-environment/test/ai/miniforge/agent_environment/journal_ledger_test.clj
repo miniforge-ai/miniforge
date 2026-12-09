@@ -78,6 +78,12 @@
   [result]
   (select-keys (:anomaly/data result) [:ledger/detail :ledger/revision]))
 
+(def ^{:stratum 0} unnameable-keys
+  "Keys the content hash names apart from an equal key (1N from 1), or alike
+   with an unequal one: an Instant with its Date, a float with a double, a
+   keyword printed with a space with two keywords, an unpaired surrogate with `?`."
+  [[1N] [(Date. 0)] [Instant/EPOCH] [(float 0.1)] [(keyword "a :b")] [(str (char 0xD800))]])
+
 (defn- ^{:stratum 0} bump [existing] (update existing :count (fnil inc 0)))
 
 (defn- ^{:stratum 0} without-name [file-name files] (remove #(= file-name (.getName ^File %)) files))
@@ -164,6 +170,23 @@
     (.setTime at 1000)
     (.setTime ^Date (get-in (store/read-entry s k) [:ledger/entry :entry/at]) 2000)
     (is (= (Date. 0) (get-in (store/read-entry s k) [:ledger/entry :entry/at])))))
+
+(deftest ^{:stratum 1} test-a-key-whose-name-another-key-could-share-is-refused
+  (doseq [store-at [env/file-ledger env/journal-ledger]
+          bad-key unnameable-keys]
+    (let [dir (temp-dir)
+          s (store-at dir)]
+      (is (= [:anomalies.agent-environment/invalid-input :ledger/unnameable-key]
+             ((juxt reason (comp :ledger/detail :anomaly/data)) (store/write-entry! s bad-key nil (entry-at 1))))
+          (str bad-key))
+      (is (= :ledger/unnameable-key (:ledger/detail (:anomaly/data (store/read-entry s bad-key)))))
+      (is (= :ledger/unnameable-key (:ledger/detail (:anomaly/data (env/ledger-history dir bad-key)))))
+      (is (empty? (.list (io/file dir))))))
+  (testing "given a key written with a Long → read with an equal Integer"
+    (doseq [store-at [env/file-ledger env/journal-ledger]]
+      (let [s (store-at (temp-dir))]
+        (store/write-entry! s [1 "run" :task] nil (entry-at 1))
+        (is (= (entry-at 1) (:ledger/entry (store/read-entry s [(int 1) "run" :task]))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

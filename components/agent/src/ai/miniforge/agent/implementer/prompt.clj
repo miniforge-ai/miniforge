@@ -17,9 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.implementer.prompt
   "Implementer prompt text: the system prompt and its prompt data, the
-   task text with its plan, intent, review, verify, gate-failure,
-   prior-attempt and phase-handoff sections, the user prompt, and the
-   submission-retry prompt."
+   task text with its files, acceptance criteria, plan, intent, review,
+   verify, gate-failure, prior-attempt and phase-handoff sections, the
+   user prompt, and the submission-retry prompt."
   (:require
    [ai.miniforge.agent.implementer.handoff :as impl-handoff]
    [ai.miniforge.agent.prompts :as prompts]
@@ -144,6 +144,53 @@
        (messages/t :prompt/phase-handoff-intro) "\n\n"
        (impl-handoff/format-phase-handoff-findings (impl-handoff/phase-handoff-findings phase-handoff))))
 
+(defn- ^{:stratum 0} format-list-section
+  "A markdown section with the catalog's HEADER-KEY text as its heading,
+   its INTRO-KEY text, and one bullet per item of ITEMS, each rendered by
+   ITEM-TEXT."
+  [header-key intro-key item-text items]
+  (str "\n\n## " (messages/t header-key) "\n\n"
+       (messages/t intro-key) "\n\n"
+       (str/join "\n" (map #(str "- " (item-text %)) items))))
+
+(defn- ^{:stratum 0} criterion-text
+  "CRITERION with its later lines, after LF, CRLF or a bare CR, indented
+   under its bullet, so a multi-line criterion stays one bullet."
+  [criterion]
+  (str/replace criterion #"\r\n|\r|\n" "\n  "))
+
+(defn- ^{:stratum 0} path-text
+  "PATH as an EDN string literal. `pr-str` escapes its quotes and
+   backslashes, so no two paths render alike, and its LF and CR characters,
+   the only Markdown line endings, so the path stays on its bullet's line.
+   A character it does not escape, such as a Unicode line separator,
+   prints as it is, inside the quotes."
+  [path]
+  (pr-str path))
+
+(defn- ^{:stratum 0} task-paths
+  "A task's paths as review scopes to them (`reviewer.scope/
+   effective-review-scope`): non-string and blank entries dropped, each
+   trimmed, each once. Nil when none remain or PATHS is not a collection."
+  [paths]
+  (when (coll? paths)
+    (->> paths
+         (keep #(when (string? %) (not-empty (str/trim %))))
+         distinct
+         seq)))
+
+(defn- ^{:stratum 0} criteria-items
+  "A task's acceptance criteria as trimmed, non-blank strings, in order. A
+   plan written by hand may give one criterion as a lone string; it is one
+   item. Non-string and blank entries are dropped. Trimming keeps a leading
+   or trailing newline from rendering an empty bullet or a blank line. Nil
+   when none remain or CRITERIA is neither a string nor a collection."
+  [criteria]
+  (->> (cond (string? criteria) [criteria]
+             (coll? criteria) criteria)
+       (keep #(when (string? %) (not-empty (str/trim %))))
+       seq))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} format-existing-files
@@ -174,6 +221,8 @@
   (cond
     (string? task) task
     (map? task) (let [desc (or (:task/description task) (:description task) (:content task))
+                      files-in-scope (task-paths (:task/files-in-scope task))
+                      acceptance-criteria (criteria-items (:task/acceptance-criteria task))
                       plan (:task/plan task)
                       intent (:task/intent task)
                       phase-handoff (:task/phase-handoff task)
@@ -183,33 +232,46 @@
                       earlier-gate-failures (:task/earlier-gate-failures task)
                       prior-attempts (:task/prior-attempts task)
                       sections (set (task-sections task))
-                      parts (cond-> []
-                              (sections :task/prior-attempts)
-                              (conj (format-prior-attempts-section prior-attempts))
-                              (sections :task/gate-failures)
-                              (conj (format-gate-failures-section
-                                     :prompt/gate-failures-header
-                                     :prompt/gate-failures-intro
-                                     gate-failures))
-                              (sections :task/earlier-gate-failures)
-                              (conj (format-gate-failures-section
-                                     :prompt/earlier-gate-failures-header
-                                     :prompt/earlier-gate-failures-intro
-                                     earlier-gate-failures))
-                              (sections :task/phase-handoff)
-                              (conj (format-phase-handoff-section phase-handoff))
-                              desc
-                              (conj desc)
-                              plan
-                              (conj (format-plan-section plan))
-                              (and intent (map? intent))
-                              (conj (format-intent-section intent))
-                              (sections :task/review-feedback)
-                              (conj (format-review-section review-feedback))
-                              (sections :task/verify-failures)
-                              (conj (format-verify-section verify-failures)))]
-                  (if (seq parts)
-                    (str/join "" parts)
+                      leading (cond-> []
+                                (sections :task/prior-attempts)
+                                (conj (format-prior-attempts-section prior-attempts))
+                                (sections :task/gate-failures)
+                                (conj (format-gate-failures-section
+                                       :prompt/gate-failures-header
+                                       :prompt/gate-failures-intro
+                                       gate-failures))
+                                (sections :task/earlier-gate-failures)
+                                (conj (format-gate-failures-section
+                                       :prompt/earlier-gate-failures-header
+                                       :prompt/earlier-gate-failures-intro
+                                       earlier-gate-failures))
+                                (sections :task/phase-handoff)
+                                (conj (format-phase-handoff-section phase-handoff))
+                                desc
+                                (conj desc))
+                      task-lists (cond-> []
+                                   (seq files-in-scope)
+                                   (conj (format-list-section :prompt/task-files-header
+                                                              :prompt/task-files-intro
+                                                              path-text
+                                                              files-in-scope))
+                                   (seq acceptance-criteria)
+                                   (conj (format-list-section :prompt/acceptance-criteria-header
+                                                              :prompt/acceptance-criteria-intro
+                                                              criterion-text
+                                                              acceptance-criteria)))
+                      trailing (cond-> []
+                                 plan
+                                 (conj (format-plan-section plan))
+                                 (and intent (map? intent))
+                                 (conj (format-intent-section intent))
+                                 (sections :task/review-feedback)
+                                 (conj (format-review-section review-feedback))
+                                 (sections :task/verify-failures)
+                                 (conj (format-verify-section verify-failures)))]
+                  ;; Lists alone fall back to pr-str, which carries them too.
+                  (if (or (seq leading) (seq trailing))
+                    (str/join "" (concat leading task-lists trailing))
                     (pr-str task)))
     :else (str task)))
 

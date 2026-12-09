@@ -35,6 +35,14 @@
 ;;     retries on the same backend with :resume, within its iteration
 ;;     budget (implement-result/backend-timeout-in-result?). It never fails
 ;;     over.
+;;
+;; Canon note: N3 Annex A.3 lists agent/session-captured,
+;; agent/stream-stalled and self-healing/backend-switched among the event
+;; types emitted with no §3 schema and no §6 row, which §6 makes
+;; non-conformant, and says agent/stream-stalled "still require[s] an N3
+;; amendment per §6.1, not silent acceptance". This spec publishes
+;; :agent/session-captured and a failover event, so it needs that
+;; amendment, approved by the operator, before it asserts on them.
 
 {:spec/title "Resume a stalled agent session, and fail over after a second stall"
 
@@ -83,7 +91,8 @@
  :spec/constraints
  ["Session ids MUST be persisted before the first tool call, otherwise resume is impossible"
   "Failover MUST respect :allowed-failover-backends config — no silent backend switches"
-  "Every resume, failover, and abort decision MUST publish an event; no silent retries"
+  "Every resume, failover, and abort decision MUST publish an N3-registered event (N3 §6); no silent retries"
+  "Register :agent/session-captured, :agent/stream-stalled and the failover event (today :self-healing/backend-switched) in N3 §3 and §6 per §6.1, through an operator-approved amendment, before tests assert on them (N3 Annex A.3)"
   "Keep the watchdog default at or above the llm client's stream idle timeout"
   "Tests MUST include a simulated-hang backend that stops emitting events"]
 

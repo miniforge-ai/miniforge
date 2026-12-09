@@ -5,6 +5,7 @@
 {:agent-environment-kubernetes/messages
  {:anomalies.agent-environment-kubernetes/invalid-settings "Kubernetes provider settings failed validation"
   :anomalies.agent-environment-kubernetes/kubectl-timeout "kubectl did not finish before its deadline"
+  :anomalies.agent-environment-kubernetes/operation-deadline-passed "The operation's deadline passed before this kubectl call could start"
   :anomalies.agent-environment-kubernetes/kubectl-unavailable "kubectl could not be started"
   :anomalies.agent-environment-kubernetes/kubectl-interrupted "The calling thread was interrupted; kubectl was stopped"
   :anomalies.agent-environment-kubernetes/exec-status-unknown "kubectl exec ended without reporting the command's exit; the command may still run"
