@@ -102,12 +102,15 @@
     (compare va vb)))
 
 (defn ^{:stratum 1} artifact-matches-globs?
-  "True when `file-globs` is empty or any of the artifact's paths matches
-   one of them."
-  [file-globs artifact]
-  (letfn [(path-matches? [path] (some #(glob-matches? % path) file-globs))]
-    (boolean (or (empty? file-globs)
-                 (some path-matches? (artifact-paths artifact))))))
+  "True when any of the artifact's paths is in scope: it matches one of
+   `file-globs` (any path does when they are empty) and none of
+   `exclude-globs`."
+  [file-globs exclude-globs artifact]
+  (letfn [(matches-any? [globs path] (some #(glob-matches? % path) globs))
+          (in-scope? [path]
+            (and (or (empty? file-globs) (matches-any? file-globs path))
+                 (not (matches-any? exclude-globs path))))]
+    (boolean (some in-scope? (artifact-paths artifact)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -121,7 +124,7 @@
    - :repo - Repository with :repo/type
    - :phase - Current workflow phase keyword"
   [rule context]
-  (let [{:keys [task-types file-globs repo-types phases]}
+  (let [{:keys [task-types file-globs exclude-globs repo-types phases]}
         (:rule/applies-to rule)]
     (and
      ;; Task type filter
@@ -130,7 +133,7 @@
          (contains? task-types (get-in context [:task :task/intent :intent/type])))
 
      ;; File glob filter
-     (artifact-matches-globs? file-globs (:artifact context))
+     (artifact-matches-globs? file-globs exclude-globs (:artifact context))
 
      ;; Repo type filter
      (or (nil? repo-types)

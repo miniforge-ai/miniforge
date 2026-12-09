@@ -52,6 +52,16 @@
           ;; past POSIX ARG_MAX. Claude CLI supports --input-format text
           ;; to read the user prompt from stdin; we use that instead.
           :prompt-via :stdin
+          ;; System prompt delivery: a file (--system-prompt-file). The
+          ;; reviewer's system prompt with its standards addendum runs past
+          ;; 200 KB, and Linux refuses to start a program with any one argv
+          ;; string over 128 KiB ("Argument list too long").
+          :system-prompt-via :file
+          ;; A buffered call runs with `--output-format json`, which writes
+          ;; the run's result object as one JSON line, so it is read with the
+          ;; stream parser: plain text has no stop reason, and a run cut at
+          ;; --max-turns would read as an ordinary CLI error.
+          :buffered-output :jsonl
           :probe-endpoint "https://api.anthropic.com/"
           :probe-endpoint-routes
           [{:when-env "CLAUDE_CODE_USE_BEDROCK"
@@ -75,6 +85,10 @@
          ;; Prompt delivery: stdin. Codex supports `-` as the prompt
          ;; placeholder; this keeps large synthesis prompts off argv.
          :prompt-via :stdin
+         ;; `codex exec --json` writes JSONL events on the buffered path
+         ;; too, so a buffered call's output is read with the stream
+         ;; parser, not as plain text (cli-output/parse-jsonl-output).
+         :buffered-output :jsonl
          :probe-endpoint "https://api.openai.com/"
          :probe-endpoint-routes [{:base-url-env "OPENAI_BASE_URL"}]}
 

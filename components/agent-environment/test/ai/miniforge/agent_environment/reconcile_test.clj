@@ -44,7 +44,7 @@
 (deftest ^{:stratum 1} test-an-unexpired-claim-is-left-to-its-owner
   (let [w (outage-world)
         req (fx/request w (:a w))]
-    (controller/claim! (:c w) req)
+    (controller/claim! (:c w) req (faults/grant-id w))
     (is (= :anomalies.agent-environment/acquire-in-flight
            (reason (faults/reacquire w (faults/controller-over w (get-in w [:c :controller/ledger])) req))))
     (is (= [nil nil] ((juxt :observe :provision!) @(:calls w))))))
@@ -76,7 +76,7 @@
 (deftest ^{:stratum 1} test-a-reservation-nothing-was-made-for-is-released-then-resubmitted
   (let [w (outage-world)
         req (fx/request w (:a w))]
-    (controller/claim! (:c w) req)
+    (controller/claim! (:c w) req (faults/grant-id w))
     (let [resubmitted (faults/reacquire w (faults/late-controller w) req)]
       (is (= 2 (get-in resubmitted [:environment/lease :lease/generation])))
       (is (= 1 (:provision! @(:calls w))))
@@ -86,7 +86,7 @@
 (deftest ^{:stratum 1} test-a-provider-that-cannot-answer-leaves-the-reservation
   (let [w (outage-world)
         req (fx/request w (:a w))]
-    (controller/claim! (:c w) req)
+    (controller/claim! (:c w) req (faults/grant-id w))
     (swap! (:hooks w) assoc :observe (constantly unreachable))
     (is (= :provider/unreachable (reason (faults/reacquire w (faults/late-controller w) req))))
     (is (= [:state/provisioning] (states w)))

@@ -178,10 +178,14 @@
     ;; per-task work — successful agent output was destroyed when the scratch
     ;; worktree was torn down.
     ;;
-    ;; `:base-ref` only falls back across :base-branch -> :base-ref ->
-    ;; default-base-ref. The task branch (`:branch` opt) is intentionally
+    ;; `:base-ref` falls back across :base-sha -> :base-branch -> :base-ref
+    ;; -> default-base-ref. The task branch (`:branch` opt) is intentionally
     ;; NOT a fallback: using it would make `commits-ahead` compute
-    ;; `task..HEAD` (always 0) and silently skip bundling.
+    ;; `task..HEAD` (always 0) and silently skip bundling. `:base-sha`, the
+    ;; commit the worktree was cut from, comes first for the same reason: a
+    ;; branch name is resolved again inside the task worktree, and a run
+    ;; from a detached checkout records its branch as "HEAD", which there
+    ;; is the task's own HEAD.
     (let [worktree-path (str base-path "/" environment-id)
           configured-archive-dir (or (get opts :archive-dir)
                                      (get-in config [:archive-dir])
@@ -191,7 +195,8 @@
           archive-dir (if-let [wf (get opts :workflow-id)]
                         (str configured-archive-dir "/" wf)
                         configured-archive-dir)
-          base-ref    (or (get opts :base-branch)
+          base-ref    (or (get opts :base-sha)
+                          (get opts :base-branch)
                           (get opts :base-ref)
                           archive/default-base-ref)
           task-id     (or (get opts :task-id) environment-id)

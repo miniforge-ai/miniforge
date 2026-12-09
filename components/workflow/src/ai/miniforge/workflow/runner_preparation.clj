@@ -58,7 +58,8 @@
                      :execution-mode  (:execution-mode opts)
                      :executor-config (:executor-config opts)
                      :runtime-config  (:runtime-config opts)
-                     :resume-workspace (:resume-workspace opts)})]
+                     :resume-workspace (:resume-workspace opts)})
+          _ (env/require-start! (:expected-start-commit opts) branch acquired)]
       [acquired (if acquired
                   (merge opts {:branch branch} acquired)
                   opts)])))

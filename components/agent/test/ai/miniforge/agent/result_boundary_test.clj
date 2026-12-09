@@ -15,13 +15,14 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.result-boundary-test
   (:require
    [ai.miniforge.agent.result-boundary :as sut]
    [clojure.test :refer [deftest is testing]]))
 
-(deftest normalize-llm-result-prefers-worktree-metadata
+;------------------------------------------------------------------------------ Layer 0
+
+(deftest ^{:stratum 0} normalize-llm-result-prefers-worktree-metadata
   (testing "worktree metadata wins over MCP artifact, fallback artifact, and parsed stdout"
     (let [normalized (sut/normalize-llm-result
                       {:role :implement
@@ -37,7 +38,7 @@
       (is (= "worktree" (:summary (sut/authoritative-payload normalized))))
       (is (true? (sut/usable-content? normalized))))))
 
-(deftest normalize-llm-result-accepts-parseable-content-from-failure
+(deftest ^{:stratum 0} normalize-llm-result-accepts-parseable-content-from-failure
   (testing "parseable stdout still yields a usable boundary when backend success is false"
     (let [normalized (sut/normalize-llm-result
                       {:response {:success false
@@ -48,7 +49,7 @@
       (is (= :already-implemented (:status (:parsed-content normalized))))
       (is (true? (sut/usable-content? normalized))))))
 
-(deftest normalize-llm-result-merges-submit-metadata-with-file-fallback
+(deftest ^{:stratum 0} normalize-llm-result-merges-submit-metadata-with-file-fallback
   (testing "MCP submit metadata does not hide files collected from Write/Edit"
     (let [normalized (sut/normalize-llm-result
                       {:role :implement
@@ -69,8 +70,7 @@
       (is (= "clojure" (:code/language payload))))))
 
 ;------------------------------------------------------------------------------ LLM-timeout classification
-
-(deftest llm-timeout-type-extracts-canonical-keyword
+(deftest ^{:stratum 0} llm-timeout-type-extracts-canonical-keyword
   (testing "reads [:llm-error :timeout :type] from the normalized boundary"
     (is (= :stream-idle
            (sut/llm-timeout-type
@@ -107,7 +107,7 @@
     (is (nil? (sut/llm-timeout-type
                 {:llm-error {:timeout {:elapsed-ms 1000}}})))))
 
-(deftest stream-idle-error?-identifies-stream-idle-timeouts
+(deftest ^{:stratum 0} stream-idle-error?-identifies-stream-idle-timeouts
   ;; The 2026-06-05 dogfood (`adhoc-944448986`) reviewer-LLM stream-idle'd
   ;; at 360s; the framework synthesized a false `:rejected` because the
   ;; reviewer's parsed-review-based `timeout-only-review?` couldn't see
@@ -133,7 +133,7 @@
     (is (false? (sut/stream-idle-error? {:llm-error {:type "cli_error"}})))
     (is (false? (sut/stream-idle-error? {})))))
 
-(deftest network-drop-error?-identifies-network-drop-timeouts
+(deftest ^{:stratum 0} network-drop-error?-identifies-network-drop-timeouts
   ;; Symmetry-only coverage — the network-drop verdict is produced by
   ;; PR-B of the network-resilience stack (#1053); this boundary helper
   ;; exists so future cross-phase consumers can branch on the canonical
@@ -151,7 +151,7 @@
     (is (false? (sut/network-drop-error?
                   {:llm-error {:timeout {:type :stagnation :elapsed-ms 180000}}})))))
 
-(deftest backend-timeout-error?-covers-all-adaptive-no-verdict-timeouts
+(deftest ^{:stratum 0} backend-timeout-error?-covers-all-adaptive-no-verdict-timeouts
   ;; A 2026-06-14 dogfood (rn-03) reviewer STAGNATION-timed-out; the
   ;; stream-idle-only check missed it, so it fell through to a synthesized
   ;; :rejected with the timeout text as a blocking issue. This predicate covers
@@ -167,7 +167,7 @@
     (is (false? (sut/backend-timeout-error? {:llm-error {:type "cli_error"}})))
     (is (false? (sut/backend-timeout-error? {})))))
 
-(deftest error-response-preserves-backend-error-shape
+(deftest ^{:stratum 0} error-response-preserves-backend-error-shape
   (testing "error-response carries raw backend data and response metadata through"
     (let [normalized {:llm-error {:message "Adaptive timeout"
                                   :type "adaptive_timeout"
@@ -184,7 +184,7 @@
       (is (= 3 (get-in result [:error :data :num-turns])))
       (is (= 17 (get-in result [:metrics :tokens]))))))
 
-(deftest error-response-propagates-cost-usd
+(deftest ^{:stratum 0} error-response-propagates-cost-usd
   (testing "error-response copies :cost-usd from normalized into [:metrics :cost-usd]"
     (let [normalized {:tokens 500 :cost-usd 0.003}
           result (sut/error-response normalized "LLM call failed")]
@@ -195,7 +195,6 @@
           result (sut/error-response normalized "LLM call failed")]
       (is (not (contains? (:metrics result) :cost-usd))))))
 
-
 ;; -------------------------------------------------------------------------- phase-result timeout predicates
 ;;
 ;; `stream-idle-in-result?` / `network-drop-in-result?` read fully-assembled
@@ -203,8 +202,7 @@
 ;; cascade. Pin every supported shape so routing regressions — the
 ;; 2026-06-05 `timeout-only-review?` mis-classification was exactly this
 ;; kind of shape drift — flip a test instead of a dogfood run.
-
-(deftest in-result-predicates-cover-the-three-path-cascade
+(deftest ^{:stratum 0} in-result-predicates-cover-the-three-path-cascade
   (testing "path 1 — [:error :data :timeout :type] keyword (production
             error-response shape)"
     (is (sut/stream-idle-in-result?
@@ -245,3 +243,15 @@
                {:status :failed}]]
       (is (not (sut/stream-idle-in-result? r)) (pr-str r))
       (is (not (sut/network-drop-in-result? r)) (pr-str r)))))
+
+(deftest ^{:stratum 0} normalize-llm-result-keeps-unreported-usage-test
+  (testing "a call that ran but reported no usage is not a measured zero"
+    (let [normalized (sut/normalize-llm-result
+                      {:response {:success false :error {:message "cancelled"}
+                                  :usage-unavailable? true}})]
+      (is (true? (:usage-unavailable? normalized)))
+      (is (zero? (:tokens normalized)))))
+  (testing "a call that reported its usage carries no mark"
+    (is (false? (:usage-unavailable? (sut/normalize-llm-result
+                                      {:response {:success true :content "ok"
+                                                  :tokens 120}}))))))

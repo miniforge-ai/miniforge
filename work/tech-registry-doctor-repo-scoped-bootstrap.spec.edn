@@ -24,6 +24,17 @@
 ;; a required-vs-optional flag per tool, and `mf doctor` consuming the
 ;; declared tech list to block `mf run` when required tools aren't
 ;; installed.
+;;
+;; Canon notes (N5):
+;;   - §2.1: "All commands MUST follow" `mf <namespace> <command>`.
+;;     `mf run` and `mf doctor` do not, and N5 specifies neither. The
+;;     canonical start command is `mf workflow execute` (§2.3.2), so the
+;;     tool gate covers it too.
+;;   - N5.CLI.3: every command accepts `--json`; N5.CLI.5: it emits
+;;     exactly one JSON document.
+;;   - §8.4.2 has no exit code for a missing prerequisite tool (3 is an
+;;     invalid or unreadable config, 4 a gate refusal). Which code applies
+;;     is an operator decision before this ships.
 
 {:spec/title "Tech-registry-driven runtime bootstrap — repo-scoped, print-don't-install"
 
@@ -93,10 +104,11 @@
 
   GROUP 3 — `mf run` calls doctor at start
   - New helper `doctor/check!` returns `{:ok? :missing :mismatched}`.
-    `mf run` invokes it before any workflow setup.
+    `mf run` and `mf workflow execute` (N5 §2.3.2) invoke it before any
+    workflow setup.
   - If any `:tool/required?` tool is missing for a DECLARED stack,
     `mf run` fails fast with the structured install-instruction
-    output and a non-zero exit. No workflow starts.
+    output and an N5 §8.4.2 exit code. No workflow starts.
   - Optional tools (recommended, not required) warn but don't block.
   - An override flag (`--skip-tool-check`) exists for power users
     who know what they're doing; defaults off.
@@ -149,16 +161,17 @@
   "Install-command output MUST match the detected OS — don't print `brew install …` to a Linux user"
   "Missing REQUIRED tools block `mf run`; missing OPTIONAL tools warn but proceed"
   "Version predicates live in one component (`tech-version-predicates`) so they can be registered/discovered/documented in one place — no scattered version logic per fingerprint entry"
-  "A fingerprint referencing an unregistered `:tool/version-predicate` MUST fail loudly at registry-load time, not silently at check time"]
+  "A fingerprint referencing an unregistered `:tool/version-predicate` MUST fail loudly at registry-load time, not silently at check time"
+  "Exit codes come from N5 §8.4.2 (N5.CLI.6); the code for a missing required tool is settled with the operator first, since no row names that case"]
 
  :spec/acceptance-criteria
  ["Running `mf doctor` in this repo without poly installed produces a structured 'missing' report naming poly + its brew install command"
-  "Running `mf run <spec>` with a required tool missing exits non-zero with an install-commands summary and starts no workflow"
+  "Running `mf run <spec>` or `mf workflow execute <spec>` with a required tool missing exits with the settled N5 §8.4.2 code and an install-commands summary, and starts no workflow"
   "Running `mf run <spec>` with only OPTIONAL tools missing prints warnings and proceeds"
   "Running `mf doctor` in a pure Rust repo does NOT report poly as missing"
   "Adding a new tech to tech-fingerprints.edn with `:tech/tools [...]` filled in takes effect without any code change"
   "Version-mismatch (installed < required minimum) is reported distinctly from 'missing'"
-  "`mf doctor` output in CI-friendly mode (`--format json`) is a stable, parseable shape"
+  "`mf doctor --json` (N5.CLI.3) emits exactly one JSON document (N5.CLI.5) with a stable, parseable shape"
   "`tech-version-predicates/register!` accepts a keyword + predicate fn and makes it available for fingerprint references without a restart"
   "Referencing an unregistered predicate in `tech-fingerprints.edn` fails at analyzer-load time with a clear message naming the predicate + tech"
   "The tech-version-predicates component has a README (or interface docstring) explaining how to add a new predicate, with at least one worked example"

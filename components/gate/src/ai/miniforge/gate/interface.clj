@@ -39,7 +39,7 @@
    [ai.miniforge.gate.test]
    [ai.miniforge.gate.policy]
    [ai.miniforge.gate.codex-consultation]
-   [ai.miniforge.gate.stale-references]
+   [ai.miniforge.gate.stale-references.check]
    [ai.miniforge.gate.precommit-discipline]
    [ai.miniforge.gate.behavioral]
    [ai.miniforge.gate.opsv]
@@ -51,6 +51,7 @@
    ;; :no-secrets capabilities without an explicit caller.
    [ai.miniforge.gate.capabilities]
    [ai.miniforge.event-stream.interface :as events]
+   [ai.miniforge.gate.event-context :as event-context]
    [ai.miniforge.gate.no-secrets :as no-secrets]
    [ai.miniforge.gate.registry :as registry]
    [ai.miniforge.gate.result :as check-result]
@@ -111,7 +112,8 @@
                           :started events/gate-started
                           :passed events/gate-passed
                           :failed events/gate-failed)]
-        (events/publish! stream (constructor stream (:workflow/id ctx) gate-kw extra extra2))))
+        (events/publish! stream (constructor stream (event-context/workflow-id ctx)
+                                             gate-kw extra extra2))))
     (catch Exception _ nil)))
 
 (defn- ^{:stratum 0} repair-succeeded?

@@ -44,6 +44,12 @@
     (:dag-id parsed)  :dag
     :else             nil))
 
+(def ^{:stratum 0} ^:private plan-task-passthrough-keys
+  "Plan-task keys a DAG-file task spells the same way. Normalization copies
+   them unchanged when present, so a DAG file's tasks are scheduled and
+   scoped as a plan file's are."
+  [:task/exclusive-files :task/component :task/stratum])
+
 ;; Execution context setup
 (defn ^{:stratum 0} build-execution-workflow
   "Build a workflow definition for plan execution (implement → verify → done)."
@@ -73,11 +79,12 @@
                      (vector? ac) ac
                      (string? ac) [ac]
                      :else []))]
-    {:task/id task-id
-     :task/dependencies deps
-     :task/description description
-     :task/acceptance-criteria criteria
-     :task/type (:task/type task :implement)}))
+    (merge {:task/id task-id
+            :task/dependencies deps
+            :task/description description
+            :task/acceptance-criteria criteria
+            :task/type (:task/type task :implement)}
+           (select-keys task plan-task-passthrough-keys))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

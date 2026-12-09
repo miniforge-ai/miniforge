@@ -116,6 +116,7 @@
   "Every function in `test-runner` that starts a process, by task name."
   {"test:poly"        sut/poly-all
    "test:integration" sut/integration
+   "test:kind"        sut/kind-integration
    "test:dev"         sut/development
    "test:conformance" sut/conformance
    "test:graalvm"     sut/graalvm
@@ -175,6 +176,14 @@
         (is (contains? discovered ns-name) ns-name)))
     (testing "support namespaces are not run as tests"
       (is (not (contains? discovered "ai.miniforge.test-harness"))))))
+
+(deftest ^{:stratum 1} kind-tests-run-only-under-their-own-task-test
+  (let [kind (set (sut/discovered-kind-tests))]
+    (testing "every *_test.clj under projects/agent-environments/kind is a kind test"
+      (is (seq kind))
+      (is (= (test-files-under "projects/agent-environments/kind") kind)))
+    (testing "bb test:integration, which CI runs, discovers none of them"
+      (is (empty? (filter kind (sut/discovered-project-tests "agent-environments")))))))
 
 (deftest ^{:stratum 1} test-project-tests-stay-off-build-classpaths
   (let [{:keys [paths aliases]} (project-deps "miniforge")]

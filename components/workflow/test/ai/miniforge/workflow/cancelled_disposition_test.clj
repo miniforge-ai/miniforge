@@ -22,6 +22,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.phase.interface :as phase]
+   [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.context :as ctx]
    [ai.miniforge.workflow.execution-transition :as transition]
    [ai.miniforge.workflow.isolation-test-support :as isolation]
@@ -136,6 +137,20 @@
     (is (= :cancelled (:execution/status cancelled)))
     (is (= cancellation (:execution/cancellation cancelled)))
     (is (pos? (:execution/ended-at cancelled)))))
+
+(deftest ^{:stratum 2} gates-do-not-run-for-a-phase-a-stop-cut-short
+  ;; Seen on a Codex cancel rerun: six gates ran and published events
+  ;; after the cancel was applied, on the implementer's run-stopped error.
+  (let [gated {:config {:gates [:review-approved]}}
+        cut-short {:result (response/error "cut short" {:data {:code :run-stopped}})}
+        stopped {:execution/opts {:control-state (stopped-control-state)}}
+        running {:execution/opts {:control-state (es/create-control-state)}}]
+    (is (= cut-short (transition/apply-gate-validation gated cut-short stopped))
+        "stopped, and the phase failed: returned as it is, no gate ran")
+    (is (seq (:phase/gate-errors (transition/apply-gate-validation gated cut-short running)))
+        "not stopped: the gates still run")
+    (is (seq (:phase/gate-errors (transition/apply-gate-validation gated {:result {}} stopped)))
+        "stopped, but the phase did not fail: the gates still run, fail-closed")))
 
 (phase/register-phase-defaults! stopped-phase {:phase stopped-phase :agent :workflow-tester
                                                :gates []

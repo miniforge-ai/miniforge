@@ -4,8 +4,8 @@
 (ns ai.miniforge.file-durability.runtime-peer-fixtures
   "Select installed peer runtimes without assuming JVM and Babashka classpaths match."
   (:require [ai.miniforge.file-durability.boundary.lock-protocol :as protocol]
-            [babashka.fs :as fs]
-            [clojure.string :as str])
+            [ai.miniforge.file-durability.boundary.probe-runtime :as runtime]
+            [babashka.fs :as fs])
   (:import [java.io File]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -25,12 +25,6 @@
     :jvm (fs/which "bb")
     :babashka (fs/which "java")))
 
-(defn- ^{:stratum 0} jvm-classpath []
-  (let [separator (re-pattern (java.util.regex.Pattern/quote File/pathSeparator))]
-    (->> (str/split (System/getProperty "java.class.path") separator)
-         (map #(.getCanonicalPath ^File (fs/file %)))
-         (str/join File/pathSeparator))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} peer-config [classpath]
@@ -40,8 +34,9 @@
        :peer/classpath classpath})))
 
 (defn ^{:stratum 1} peer-classpath []
-  (or (System/getProperty peer-classpath-property)
-      (when (= :jvm (protocol/runtime-kind)) (jvm-classpath))))
+  (some-> (or (System/getProperty peer-classpath-property)
+              (when (= :jvm (protocol/runtime-kind)) (System/getProperty "java.class.path")))
+          runtime/absolute-classpath))
 
 ;------------------------------------------------------------------------------ Layer 2
 
