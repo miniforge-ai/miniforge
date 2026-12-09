@@ -86,7 +86,7 @@ English and could move to the new catalog.
 
 ## Related issues/PRs
 
-Stacked on #2712, which splits `tasks.clj` so it can be edited (SL003).
+Builds on PR #2712 (merged), which split `tasks.clj` so it could be edited (SL003).
 
 ## Checklist
 
