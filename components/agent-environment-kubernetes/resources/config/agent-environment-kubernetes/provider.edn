@@ -25,4 +25,13 @@
   ;; after it. kubectl and its credential plugins exit at once on SIGTERM;
   ;; raise it for a wrapper that needs time to clean up.
   :kubernetes/stop-grace-ms 2000
-  :kubernetes/delete-timeout-seconds 120}}
+  :kubernetes/delete-timeout-seconds 120
+  ;; How long an acquire waits for the workload and every declared service
+  ;; to report ready, image pulls included, before it fails.
+  :kubernetes/ready-timeout-seconds 180
+  ;; How often each declared service's readiness probe runs, and how long
+  ;; one may take. A short period lets an acquire return soon after the
+  ;; last service is ready; raise the timeout for a probe that is slow
+  ;; on a loaded node.
+  :kubernetes/probe-period-seconds 2
+  :kubernetes/probe-timeout-seconds 5}}

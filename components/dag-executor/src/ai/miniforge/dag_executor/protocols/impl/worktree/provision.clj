@@ -20,8 +20,10 @@
    threads, with branch-retry and detached-HEAD fallbacks."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
+   [ai.miniforge.dag-executor.protocols.impl.worktree.config :as settings]
    [ai.miniforge.dag-executor.protocols.impl.worktree.paths :as paths]
-   [ai.miniforge.dag-executor.result :as result]))
+   [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.dag-executor.protocols.impl.worktree.submodules :as submodules]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,7 +42,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} create-worktree
+(defn- ^{:stratum 1} create-empty-worktree
   "Create a git worktree for the task.
 
    Serializes creation through worktree-lock to prevent concurrent git
@@ -92,3 +94,14 @@
                                 :base-sha base-sha
                                 :base-ref branch})
                     (result/err :worktree-create-failed (:err result3))))))))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-worktree
+  "Create the task worktree and populate its pinned recursive submodules.
+   Initialization failures return an error before the executor hands it to an agent."
+  [base-path repo-path worktree-name branch]
+  (locking worktree-lock
+    (let [timeout-ms (settings/submodule-timeout-ms)]
+      (-> (create-empty-worktree base-path repo-path worktree-name branch)
+          (result/and-then (partial submodules/initialize! repo-path timeout-ms))))))

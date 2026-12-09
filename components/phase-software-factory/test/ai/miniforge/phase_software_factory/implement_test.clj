@@ -108,7 +108,7 @@
     (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates implement/default-config)))
     (is (map? (:budget implement/default-config)))
     (is (= 30000 (get-in implement/default-config [:budget :tokens])))
-    (is (= 8 (get-in implement/default-config [:budget :iterations])))
+    (is (= 3 (get-in implement/default-config [:budget :iterations])))
     (is (= 600 (get-in implement/default-config [:budget :time-seconds])))))
 
 (deftest ^{:stratum 0} implement-re-entry-keeps-the-recorded-task-base-test

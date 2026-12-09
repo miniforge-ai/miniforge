@@ -48,10 +48,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} file-matches-globs?
-  "Check if a file path matches any of the rule's file globs."
-  [file-path globs]
-  (let [path (java.nio.file.Paths/get file-path (into-array String []))]
-    (some #(.matches (glob-matcher %) path) globs)))
+  "Check if a file path matches any of the rule's file globs and none of its
+   exclude globs. Nil when no file glob matches, false when an exclude glob
+   does."
+  [file-path globs exclude-globs]
+  (let [path     (java.nio.file.Paths/get file-path (into-array String []))
+        matches? #(.matches (glob-matcher %) path)]
+    (when (some matches? globs)
+      (not-any? matches? exclude-globs))))
 
 (defn ^{:stratum 1} judgeable-file?
   "True when a changed-file entry has the string path/content shape the judge
@@ -63,12 +67,14 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} select-files-for-rule
-  "Select files from repo that match a rule's file globs.
-   Limits to max-files-per-rule, skips files over max-file-size-bytes."
+  "Select files from repo that match a rule's file globs and none of its
+   exclude globs. Limits to max-files-per-rule, skips files over
+   max-file-size-bytes."
   [repo-path rule]
-  (let [globs (get-in rule [:rule/applies-to :file-globs] ["**/*"])]
+  (let [globs    (get-in rule [:rule/applies-to :file-globs] ["**/*"])
+        excludes (get-in rule [:rule/applies-to :exclude-globs])]
     (->> (file-seq (io/file repo-path))
          (filter #(.isFile %))
          (filter under-size-limit?)
-         (filter #(file-matches-globs? (relativize repo-path %) globs))
+         (filter #(file-matches-globs? (relativize repo-path %) globs excludes))
          (take limits/max-files-per-rule))))

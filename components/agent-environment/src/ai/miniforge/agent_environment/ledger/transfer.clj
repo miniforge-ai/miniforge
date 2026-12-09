@@ -25,6 +25,7 @@
    [ai.miniforge.agent-environment.interface.ledger :as store]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger :as ledger]
+   [ai.miniforge.agent-environment.ledger.codec :as codec]
    [ai.miniforge.agent-environment.ledger.disk :as disk]
    [ai.miniforge.agent-environment.ledger.printing :as printing]
    [ai.miniforge.agent-environment.refusal :as refusal]
@@ -33,14 +34,16 @@
    [clojure.walk :as walk]
    [malli.core :as m])
   (:import
+   [java.nio.charset CharacterCodingException StandardCharsets]
    [java.util Date]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} export-format
   "The export format this version writes and restores. A later format may
-   add keys, so the format is checked before the shape."
-  1)
+   add keys, so the format is checked before the shape. Format 1 digested
+   its records with the content hash and is refused as unsupported."
+  2)
 
 (def ^{:stratum 0} ExportDocument
   "An export: every entry with its key, in key order, and the digest of those records."
@@ -49,7 +52,8 @@
    [:ledger-export/records [:vector [:map {:closed true} [:ledger/key vector?] [:ledger/entry map?]]]]
    [:ledger-export/digest string?]])
 
-(defn- ^{:stratum 0} invalid
+(defn ^{:stratum 0} invalid
+  "The refusal of an export restore cannot trust, for the reason `detail` names."
   [detail data]
   (refusal/reason-anomaly :anomalies.agent-environment/ledger-export-invalid
                           (assoc data :ledger-export/detail detail)))
@@ -66,23 +70,40 @@
   [(printing/plain-content-hash (mapv str k)) (printing/plain-pr-str k)])
 
 (defn- ^{:stratum 0} plain-date
-  "A `Date` subclass as the equal `java.util.Date`: `java.sql.Date` refuses
-   the `toInstant` the digest needs. A `java.sql.Timestamp` is kept, as a
-   plain Date drops its nanoseconds; the lossless write check refuses it."
+  "Any `Date` as a new `java.util.Date` at the same time. The export then
+   shares no mutable Date with the store, so one changed while export runs
+   cannot leave the file unlike its digest, and a subclass such as
+   `java.sql.Date` exports as the Date restore reads. A
+   `java.sql.Timestamp` is kept, as a plain Date drops its nanoseconds;
+   the lossless write check refuses it."
   [x]
-  (if (and (instance? Date x) (not= Date (class x)) (not (instance? java.sql.Timestamp x)))
+  (if (and (instance? Date x) (not (instance? java.sql.Timestamp x)))
     (Date. (.getTime ^Date x))
     x))
 
-(defn- ^{:stratum 0} digest-of
-  "The content hash of `records`, or nil where the hash throws for a set or
-   map holding a Date and an Instant for one moment: the catch site for it."
+;; Plain try: this component has no slingshot dependency (rule 211, exemption 1).
+(defn ^{:stratum 0} digest-of
+  "The SHA-256 of `records` encoded as EDN, or nil for a string with no
+   UTF-8 form. Over the bytes, so every change counts: the content hash
+   reads a set of 1 and 1.0 like one of 1.0, and throws for `Instant/MAX`."
   [records]
   (try
-    (printing/plain-content-hash records)
-    (catch IllegalArgumentException _ nil)))
+    (disk/bytes-digest (codec/encode records))
+    (catch CharacterCodingException _ nil)))
 
-(defn- ^{:stratum 0} misplaced?
+;; Plain try, as for `digest-of`. The EDN reader throws a plain
+;; RuntimeException for a value it cannot read, such as an `#object`.
+(defn- ^{:stratum 0} as-restored
+  "`records` as restore reads them from the export: printed, then read
+   again, so `digest-of` gives the digest restore computes. A sorted set,
+   for one, reads back as a hash set that prints in another order. Nil when
+   they cannot be printed or read back."
+  [records]
+  (try
+    (first (codec/read-values (String. ^bytes (codec/encode records) StandardCharsets/UTF_8)))
+    (catch Exception _ nil)))
+
+(defn ^{:stratum 0} misplaced?
   "True when a controller would not read `record`'s entry under its key:
    the entry's request, or its environment's lease, names another tenant,
    run or task."
@@ -143,17 +164,19 @@
   [listed]
   (let [records (->> listed (filter :ledger/entry) (map exported) (map (partial walk/postwalk plain-date)) (sort-by key-order) vec)
         misplaced (first (filter misplaced? records))
-        digest (digest-of records)
+        digest (some-> records as-restored digest-of)
         doc {:ledger-export/format export-format
              :ledger-export/records records
              :ledger-export/digest digest}]
     (cond
       misplaced (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
                                         {:ledger/key (:ledger/key misplaced) :ledger/detail :ledger/misplaced-entry})
-      (nil? digest) (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable {:ledger/detail :ledger/no-canonical-form})
+      (nil? digest) (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable {:ledger/detail :ledger/unencodable})
       :else doc)))
 
-(defn- ^{:stratum 1} read-export
+(defn ^{:stratum 1} read-export
+  "The one EDN value export `file` holds, or the refusal for a file that is
+   missing, unreadable, or holds anything else."
   [file]
   (let [doc (disk/read-document (io/file file))]
     (if (anomaly/anomaly? doc)
@@ -175,7 +198,7 @@
         misplaced (first (filter misplaced? records))
         distinct-keys (count (set (map :ledger/key records)))]
     (cond
-      (nil? computed) (invalid :ledger-export/no-canonical-form {})
+      (nil? computed) (invalid :ledger-export/unencodable {})
       (not= digest computed) (invalid :ledger-export/digest-mismatch {})
       misplaced (invalid :ledger-export/misplaced-entry {:ledger/key (:ledger/key misplaced)})
       (not= (count records) distinct-keys) (invalid :ledger-export/duplicate-key {}))))

@@ -26,7 +26,7 @@ takes the existing stop path.
 
 ## Motivation
 
-Readiness gap R4 from the Autodev readiness review, §6.4 "Durability,
+Readiness gap R4 from the production-readiness review, §6.4 "Durability,
 cancellation, and recovery": "Cancel doesn't kill an in-flight LLM
 subprocess."
 
