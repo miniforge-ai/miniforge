@@ -20,31 +20,69 @@
    produces, or a name it defs, that a change removes (measured from the
    task's base commit) fails it where a file outside the change still
    references it -- any file for a namespaced keyword, else one importing
-   the producer's family that is neither a test nor in its component."
+   the producer's family that is neither a test nor in its component. A
+   keyword the change re-routed through a namespace the producer requires
+   (`route/carries-route?`) is not searched, and is reported as a warning."
   (:require [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references :as refs]
             [ai.miniforge.gate.stale-references.repo :as repo]
+            [ai.miniforge.gate.stale-references.route :as route]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} removed-per-file
-  "Tokens removed from any single producer: produced by a file's before
-   and not named by that same file's after (`refs/removed-tokens`, each
-   read from its content, not its code).
-   `after-of` maps path to after-content; a producer with no
+(defn ^{:stratum 0} producer-removals
+  "One entry per token removed from a single producer, {:token :producer
+   :carrier}: produced by a file's before and not named by that same
+   file's after (`refs/removed-tokens`, each read from its content, not
+   its code). `after-of` maps path to after-content; a producer with no
    after-content -- deleted, or unreadable -- has lost every token it had.
-   Longest first, deduplicated. Public for tests."
-  [befores paths after-of]
-  (->> (map (fn [before path]
-              (refs/removed-tokens [before] [(get after-of path "")]))
-            befores paths)
-       (apply concat)
-       distinct
-       (sort-by (comp - count))
-       (take refs/max-tokens)
-       vec))
+   `route-of` takes the producer's path, before and after and returns a
+   function from a token to the carrier path the change routed it
+   through, or nil. Public for tests."
+  [befores paths after-of route-of]
+  (for [[before path] (map vector befores paths)
+        :let [after (get after-of path "")
+              carrier-of (route-of path before after)]
+        token (refs/removed-tokens [before] [after])]
+    {:token token :producer path :carrier (carrier-of token)}))
+
+(defn ^{:stratum 0} judged-removals
+  "`producer-removals` entries split into :candidates, each token some
+   producer removed without a route, longest first, deduplicated -- and
+   :rerouted, the routed entries of tokens no producer still owes. Public
+   for tests."
+  [entries]
+  (let [owed (into #{} (comp (remove :carrier) (map :token)) entries)]
+    {:candidates (->> (distinct (map :token entries))
+                      (filter owed)
+                      (sort-by (comp - count))
+                      (take refs/max-tokens)
+                      vec)
+     :rerouted (filterv #(and (:carrier %) (not (owed (:token %)))) entries)}))
+
+(defn- ^{:stratum 0} route-carrier
+  "A function from a token the producer at `producer-path` removed to the
+   carrier path this change routed it through (`route/carries-route?`),
+   or nil -- never for a def'd name, which no carrier's keywords hold:
+   its callers name the old namespace."
+  [env producer-path before after]
+  (let [carriers (delay (into [] (comp (keep #(route/carrier-of-ns env %))
+                                       (remove #(= producer-path (:path %))))
+                              (route/required-names after)))
+        required-before (delay (route/required-names before))]
+    (fn [token]
+      (some #(when (route/carries-route? token @required-before %) (:path %)) @carriers))))
+
+(defn- ^{:stratum 0} rerouted-warning
+  [{:keys [token producer carrier]}]
+  {:type :stale-references-rerouted
+   :token token
+   :producer producer
+   :carrier carrier
+   :message (messages/t :stale-references/rerouted
+                        {:token token :producer producer :carrier carrier})})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -78,8 +116,16 @@
                          paths))
         before-code (update-vals before-of refs/code-text)
         after-code (update-vals after-of refs/code-text)
+        env {:worktree worktree :base base :after-of after-of :changed (set paths)
+             :sources (delay (repo/source-paths worktree paths))
+             :base-sources (delay (repo/base-source-paths worktree base))}
+        removals (for [[family {producer-paths :paths}] (refs/producer-families paths before-code)]
+                   (assoc (judged-removals (producer-removals (map before-of producer-paths) producer-paths after-of
+                                                              (partial route-carrier env)))
+                          :family family :producer-paths producer-paths))
+        rerouted (into [] (comp (mapcat :rerouted) (map rerouted-warning)) removals)
         stale (into []
-                    (for [[family {producer-paths :paths}] (refs/producer-families paths before-code)
+                    (for [{:keys [family producer-paths candidates]} removals
                           ;; A family nobody names any more (renamed out of
                           ;; the worktree) has NO consumers -- an empty set,
                           ;; so its bare tokens match nothing.
@@ -90,7 +136,7 @@
                                                              (remove #(and own-component
                                                                            (str/starts-with? % own-component))))
                                                        (refs/import-needles family)))]
-                          token (removed-per-file (map before-of producer-paths) producer-paths after-of)
+                          token candidates
                           :let [in-scope? (if (refs/namespaced-keyword? token)
                                             (constantly true)
                                             @consumers)
@@ -141,11 +187,10 @@
        :warnings [{:type :stale-references-skipped
                    :message (messages/t :stale-references/no-content)}]}
 
-      (seq stale)
-      {:passed? false :errors stale}
-
       :else
-      {:passed? true})))
+      (cond-> {:passed? (empty? stale)}
+        (seq stale) (assoc :errors stale)
+        (seq rerouted) (assoc :warnings rerouted)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

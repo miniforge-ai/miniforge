@@ -39,6 +39,10 @@
   :stale-references/hit
   "  - {file}:{line}: {text}"
 
+  ;; Stale-references gate — a keyword the change re-routed through a namespace the producer requires
+  :stale-references/rerouted
+  "'{token}' left {producer} for {carrier}, which it requires and which this change gave the keyword or the require; its consumers were not searched"
+
   ;; Stale-references gate — no worktree available
   :stale-references/no-worktree
   "No worktree path on the execution context — stale-references check skipped"

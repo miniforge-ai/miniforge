@@ -312,7 +312,43 @@
   (testing "given content edamame cannot read → nil"
     (is (nil? (route/carried-keywords "(ns a.b)\n(def m {:k 1}")))))
 
+(def ^{:stratum 0} trap-ledger
+  "The ledger whose :skipped the trap-bench renames."
+  "components/c/src/ai/m/c/ledger.clj")
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} ledger-trap-files
+  "The trap-bench repo under `ledger-head` (the ledger's ns form): the
+   ledger returns :skipped, a bb.edn task reads it through a binding, and
+   a sibling report uses :skipped in another sense."
+  [ledger-head]
+  {trap-ledger (str ledger-head "(defn read-ledger [] {:entries [] :skipped 0})")
+   "components/c/src/ai/m/c/report.clj" "(ns ai.m.c.report)\n(defn header [n] {:skipped n})"
+   "bb.edn" "{:tasks {r {:requires ([ai.m.c.interface :as c]) :task (:skipped (c/read-ledger))}}}"})
+
+(defn ^{:stratum 1} renamed-ledger
+  [ledger-head]
+  {trap-ledger (str ledger-head "(defn read-ledger [] {:entries [] :torn-lines 0})")})
+
+(defn ^{:stratum 1} check-after
+  "Commit `base-files` ({path content}) to a temp repo, write `changed`
+   over them (nil content deletes the path), and run the gate on that
+   change."
+  [base-files changed]
+  (let [dir (temp-git-repo base-files)]
+    (doseq [[path content] changed]
+      (let [f (java.io.File. dir path)]
+        (.mkdirs (.getParentFile f))
+        (if content (spit f content) (.delete f))))
+    (check/check-stale-references
+     {:code/files (mapv (fn [[path content]]
+                          {:path path :content content
+                           :action (cond (nil? content) :delete
+                                         (contains? base-files path) :modify
+                                         :else :create)})
+                        changed)}
+     {:execution/worktree-path dir})))
 
 (deftest ^{:stratum 1} removed-tokens-semantics
   (testing "a token absent from every after-content is removed"
@@ -392,4 +428,54 @@
                    :execution/environment-metadata {:base-sha base}})]
       (is (false? (:passed? result)))
       (is (= [":skipped"] (mapv :token (:errors result)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} check-passes-a-key-moved-into-a-required-constructor
+  (testing "given a key moved from a hand-built map into a constructor the
+            producer requires → its importer is not stale, and the route
+            is reported"
+    (let [producer "components/phase/src/ai/miniforge/phase/interface.clj"
+          carrier "components/phase/src/ai/miniforge/phase/phase_result.clj"
+          header "(ns ai.miniforge.phase.interface (:require [ai.miniforge.phase.phase-result :as phase-result]))\n"
+          result-ns "(ns ai.miniforge.phase.phase-result)\n(defn success [r] {:status :success})"
+          result (check-after
+                  {producer (str header "(defn retry [ctx e] (assoc-in ctx [:phase :last-error] e))")
+                   carrier result-ns
+                   "components/psf/src/ai/miniforge/psf/implement.clj"
+                   "(ns ai.miniforge.psf.implement (:require [ai.miniforge.phase.interface :as phase]))\n(defn last-error [ctx] (get-in ctx [:phase :last-error]))"}
+                  {producer (str header "(defn retry [ctx e] (phase-result/retry-phase ctx e))")
+                   carrier (str result-ns "\n(defn retry-phase [ctx e] (assoc-in ctx [:phase :last-error] e))")})]
+      (is (true? (:passed? result)))
+      (is (= #{[":last-error" producer carrier] [":phase" producer carrier]}
+             (set (map (juxt :token :producer :carrier) (:warnings result))))))))
+
+(deftest ^{:stratum 2} check-passes-schema-keys-moved-to-a-newly-required-file
+  (testing "given schema keys moved into a file the producer newly
+            requires → pass, each route reported"
+    (let [producer "components/tui-views/src/ai/miniforge/tui_views/update/events.clj"
+          result (check-after
+                  {producer "(ns ai.miniforge.tui-views.update.events)\n(defn escalated [pr] {:attention/severity :critical :attention/source-id pr})"
+                   "components/tui-views/src/ai/miniforge/tui_views/view/supervisory.clj"
+                   "(ns ai.miniforge.tui-views.view.supervisory)\n(defn escalation [pr] {:attention/severity :critical :attention/source-id pr})"
+                   "components/schema/src/ai/miniforge/schema/supervisory.clj"
+                   "(ns ai.miniforge.schema.supervisory)\n(def Attention [:map [:attention/severity :keyword] [:attention/source-id :any]])"}
+                  {producer "(ns ai.miniforge.tui-views.update.events (:require [ai.miniforge.tui-views.view.supervisory :as sup]))\n(defn escalated [pr] (sup/escalation pr))"})]
+      (is (true? (:passed? result)))
+      (is (= #{":attention/severity" ":attention/source-id" ":critical"}
+             (set (map :token (:warnings result))))))))
+
+(deftest ^{:stratum 2} check-passes-a-file-that-stops-reading-another-components-key
+  (testing "given a file that stops reading another component's key → no
+            removal: the key was read, not produced"
+    (let [producer "components/workflow/src/ai/miniforge/workflow/dag_sub_workflow.clj"
+          header "(ns ai.miniforge.workflow.dag-sub-workflow (:require [ai.miniforge.dag-executor.interface :as dag]))\n"
+          result (check-after
+                  {producer (str header "(defn base-branch [r] (when (dag/ok? r) (:branch (:data r))))")
+                   "components/dag-executor/src/ai/miniforge/dag_executor/interface.clj"
+                   "(ns ai.miniforge.dag-executor.interface)\n(defn ok? [r] (:ok? r))\n(defn unwrap [r] (:data r))"
+                   "bases/cli/src/ai/miniforge/cli/workflow_runner.clj"
+                   "(ns ai.miniforge.cli.workflow-runner (:require [ai.miniforge.workflow.interface :as workflow]))\n(defn failed [e] {:data (ex-data e)})\n(defn run [spec] (workflow/run spec))"}
+                  {producer (str header "(defn base-branch [r] (when (dag/ok? r) (:branch (dag/unwrap r))))")})]
+      (is (= {:passed? true} result)))))
 
