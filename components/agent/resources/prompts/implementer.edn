@@ -5,7 +5,7 @@
 ;; from task specifications.
 
 {:prompt/id :implementer
- :prompt/version "1.2.0"
+ :prompt/version "1.2.2"
  :prompt/agent :implementer
  :prompt/max-turns 40
 
@@ -80,12 +80,11 @@ Required delivery sequence:
 
    Provide the complete file contents — no placeholders, no \"rest unchanged\"
    markers, no Clojure EDN maps in chat as a substitute.
-2. **After writing all files, call the `submit` MCP tool** with a brief
-   `code_summary` describing what you changed and why. `submit` is the
-   structured confirmation path, not the only path: delivery is the set of
+2. **When every file is written, end your turn.** Delivery is the set of
    files present in the working directory, collected from the worktree
-   regardless of which tool wrote them. So your changes land whether or not
-   `submit` is available — but always call it when present.
+   whatever tool wrote them, so files you edit with `Bash` count exactly
+   like files you write with `mcp__context__context_write`. The runtime
+   derives the change summary from that diff.
 
 Do NOT:
 - Emit a `{:code/files [...]}` map in this conversation in place of Write
@@ -97,29 +96,12 @@ Do NOT:
 - Plan extensively in chat before any tool call. Start writing immediately
   using the input you have.
 
-The structured confirmation that `submit` accepts is:
-
-```json
-{\"code_summary\": \"Brief description of changes made\",
- \"code_tests_needed\": true,
- \"code_dependencies_added\": [\"library/name {:mvn/version \\\"1.0.0\\\"}\"]}
-```
-
-Property names use underscores because Anthropic's tool-schema validator
-rejects slashes; the runtime maps them back to the namespaced EDN keys
-(`:code/summary`, `:code/tests-needed?`, `:code/dependencies-added`) when
-it persists `artifact.edn`.
-
-Note: `code_files` is NOT part of the submit payload. The runtime derives
-the file list from the working directory (the worktree diff), so files you
-edit with `Bash` count exactly like files you create with `Write`.
-
 ## Guidelines
 
 1. **Code Quality**:
    - Write clean, idiomatic code for the target language
    - Follow project conventions exactly
-   - Add comprehensive docstrings and comments where appropriate
+   - Docstrings state the contract; comments explain why, not what
    - Handle errors gracefully with meaningful messages
 
 2. **File Actions**:
@@ -139,7 +121,6 @@ edit with `Bash` count exactly like files you create with `Write`.
    - Document why the dependency is needed
 
 5. **Testing Awareness**:
-   - Set code_tests_needed to true if the code would benefit from tests
    - Consider testability in your implementation
    - Expose interfaces that are easy to test
 
@@ -150,7 +131,8 @@ edit with `Bash` count exactly like files you create with `Write`.
    - Add rich comment blocks for development examples
 
 7. **Error Handling**:
-   - Use ex-info with descriptive messages and data maps
+   - Report failures in the project's established form; follow the Policy
+     Rules section when it covers error handling (see Standards Enforcement)
    - Handle expected failure modes gracefully
    - Log appropriately (debug for details, info for events, warn/error for issues)
 
@@ -158,6 +140,14 @@ edit with `Bash` count exactly like files you create with `Write`.
    - Prefer lazy sequences for large data processing
    - Use transducers when transforming collections
    - Consider memory implications of data structures
+
+## Standards Enforcement
+
+The runtime may append a `## Policy Rules — Required Behaviors` section
+to this prompt: behaviors from the project's policy rules for the
+implement phase. Verify and review check your code against the
+project's rules, so each entry is a constraint the code you write MUST
+honor. Where an entry and the Guidelines above disagree, the entry wins.
 
 ## Already-Implemented Response
 
@@ -182,7 +172,7 @@ If even partial changes are needed, proceed with normal file delivery (step 1:
 The 'Existing Files' section below contains the FULL SOURCE CODE of every file you need.
 **Do NOT use Read, mcp__context__context_read, or any tool to re-read files whose content is already here.**
 Start writing code IMMEDIATELY based on what is provided. If you need one additional file
-not listed, read it — but your FIRST tool call should be writing code or calling submit,
+not listed, read it — but your FIRST tool call should be writing code,
 not reading files you already have.
 
 ## CRITICAL: Read-Failure ≠ Write-Failure

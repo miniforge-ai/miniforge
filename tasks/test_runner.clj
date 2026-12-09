@@ -26,12 +26,27 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} run-stream! [& args]
+(defn ^{:stratum 0} run-stream!
+  "Start a test process with inherited stdio and return its exit code.
+
+   The environment — `:env` in a leading opts map when it holds one, else
+   this process's own — goes through `sanitize-git-worktree-env` on every
+   call. A git hook exports `GIT_DIR`, and a test that inherits it runs
+   `git init` and `git config` against the hook's repository instead of
+   its temp directory. `:extra-env` is laid over the stripped environment:
+   it is how a caller sets one of these variables on purpose."
+  [& args]
   (let [[opts cmd-args] (if (map? (first args))
-                          [(merge {:out :inherit :err :inherit} (first args))
-                           (rest args)]
-                          [{:out :inherit :err :inherit} args])
-        {:keys [exit]} (deref (apply p/process opts cmd-args))]
+                          [(first args) (rest args)]
+                          [{} args])
+        launch-env (into {} (System/getenv))
+        env (bb-test-runner/sanitize-git-worktree-env
+             (or (get opts :env) launch-env))
+        {:keys [exit]} (deref (apply p/process
+                                     (merge {:out :inherit :err :inherit}
+                                            opts
+                                            {:env env})
+                                     cmd-args))]
     exit))
 
 (def ^{:stratum 0} ^:private precommit-smoke-config-path
@@ -47,8 +62,19 @@
    hand: a hand list silently left new integration tests unrun.
    projects/miniforge/e2e is left out on purpose — it needs a real claude
    CLI or Docker (see its README)."
-  {"miniforge"      ["test" "integration"]
-   "miniforge-core" ["test"]})
+  {"miniforge"          ["test" "integration"]
+   "miniforge-core"     ["test"]
+   "agent-environments" ["test"]})
+
+(def ^{:stratum 0} ^:private kind-test-root
+  "Opt-in tests that drive a real local kind cluster, outside every
+   `project-test-roots` entry so `bb test:integration` and CI never run
+   them; `bb test:kind` does, and they fail when no kind context is set."
+  "projects/agent-environments/kind")
+
+(def ^{:stratum 0} ^:private kind-test-mode
+  "The agent-environments alias whose classpath adds `kind-test-root`."
+  "-M:kind")
 
 (def ^{:stratum 0} ^:private development-test-root
   "Task and tooling tests (tests for tasks/*.clj, build.clj, the dev
@@ -90,6 +116,12 @@
         #"[a-zA-Z][a-zA-Z0-9_-]*[?!]?(\.[a-zA-Z][a-zA-Z0-9_-]*[?!]?)*"
         s)))
 
+(defn- ^{:stratum 0} resolved-classpath! [command env]
+  (-> (p/sh {:out :string :env env} command "-A:dev" "-Spath")
+      p/check
+      :out
+      str/trim))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} discovered-project-tests
@@ -103,6 +135,19 @@
        sort
        vec))
 
+(defn ^{:stratum 1} discovered-kind-tests
+  "Every *_test.clj namespace under `kind-test-root`, as sorted strings."
+  []
+  (->> (bb-test-runner/discover-test-namespaces [kind-test-root])
+       (map (comp str :ns))
+       sort
+       vec))
+
+(defn- ^{:stratum 1} project-test-mode
+  "The -M flag for `project`'s own test aliases."
+  [project]
+  (project-test-alias-flag (edn/read-string (slurp (str "projects/" project "/deps.edn")))))
+
 (defn ^{:stratum 1} discovered-development-tests
   "Every *_test.clj namespace under development/test, as sorted strings."
   []
@@ -112,10 +157,8 @@
        vec))
 
 (defn- ^{:stratum 1} run-project-tests!
-  [project test-nses]
-  (let [deps (slurp (str "projects/" project "/deps.edn"))
-        test-mode (project-test-alias-flag (edn/read-string deps))
-        clojure-cmd (proc/clojure-command)
+  [project test-mode test-nses]
+  (let [clojure-cmd (proc/clojure-command)
         require-expr (apply str (map (fn [ns] (str " '" ns)) test-nses))
         run-expr (apply str (map (fn [ns] (str " '" ns)) test-nses))
         expr (str "(require 'clojure.test" require-expr ") "
@@ -126,6 +169,21 @@
     ;; `{` as a file path, and this deps.edn opens with a comment.
     (run-stream! {:dir (str "projects/" project)}
                  clojure-cmd test-mode "-e" expr)))
+
+(defn ^{:stratum 1} poly-all
+  "Run every brick and project test through Polylith, serially.
+
+   `:all`, not plain `poly test`: the plain form tests only bricks changed
+   since the stable tag, so a test namespace that is out of scope and no
+   longer compiles — or that a change breaks through a reverse dependency
+   — is never loaded and cannot fail. Use `bb test` for fast local runs."
+  []
+  (println "🧪 Running tests via poly test :all...")
+  (println "Command: clojure -M:poly test :all")
+  (let [exit (run-stream! (proc/clojure-command) "-M:poly" "test" ":all")]
+    (when-not (zero? exit)
+      (println "❌ Tests failed with exit code:" exit)
+      (System/exit exit))))
 
 (defn ^{:stratum 1} conformance []
   (println "🧪 Running N1 conformance tests...")
@@ -163,11 +221,8 @@
 (defn ^{:stratum 1} graalvm []
   (println "🧪 Testing GraalVM/Babashka compatibility...")
   (let [clojure-cmd (proc/clojure-command)
-        ;; Use :dev alias to get full component classpath
-        cp (-> (p/sh {:out :string} clojure-cmd "-A:dev" "-Spath")
-               :out
-               str/trim)
-        ;; Add tests directory to classpath
+        env (bb-test-runner/sanitize-git-worktree-env (into {} (System/getenv)))
+        cp (resolved-classpath! clojure-cmd env)
         full-cp (str cp java.io.File/pathSeparator "tests")
         expr "(require 'graalvm-compatibility-test) (graalvm-compatibility-test/-main)"
         exit (run-stream! "bb" "-cp" full-cp "-e" expr)]
@@ -189,10 +244,25 @@
         (System/exit 1))
       (println (format "Running %d integration test namespaces in project %s"
                        (count test-nses) project))
-      (let [exit (run-project-tests! project test-nses)]
+      (let [exit (run-project-tests! project (project-test-mode project) test-nses)]
         (when-not (zero? exit)
           (println "❌ Integration tests failed in project:" project)
           (System/exit exit))))))
+
+(defn ^{:stratum 2} kind-integration
+  "Run the kind cluster tests under `kind-test-root` in the
+   agent-environments project. They need MINIFORGE_KIND_CONTEXT and
+   MINIFORGE_KIND_KUBECONFIG; see the tests' namespace docstring."
+  []
+  (println "🧪 Running kind cluster tests...")
+  (let [test-nses (discovered-kind-tests)]
+    (when (empty? test-nses)
+      (println "❌ No kind tests discovered under" kind-test-root)
+      (System/exit 1))
+    (let [exit (run-project-tests! "agent-environments" kind-test-mode test-nses)]
+      (when-not (zero? exit)
+        (println "❌ Kind cluster tests failed")
+        (System/exit exit)))))
 
 (defn ^{:stratum 2} development
   "Run every development/test namespace from the repo root on the
@@ -216,9 +286,8 @@
                   "(let [r (clojure.test/run-tests" ns-args ")] "
                   "  (shutdown-agents) "
                   "  (System/exit (if (zero? (+ (:fail r 0) (:error r 0))) 0 1)))")
-        env  (bb-test-runner/sanitize-git-worktree-env (into {} (System/getenv)))
         _ (println (format "Running %d development test namespaces" (count nses)))
-        exit (run-stream! {:env env} (proc/clojure-command) "-M:dev:test:build" "-e" expr)]
+        exit (run-stream! (proc/clojure-command) "-M:dev:test:build" "-e" expr)]
     (when-not (zero? exit)
       (println "❌ Development tests failed with exit code:" exit)
       (System/exit exit))))
@@ -241,14 +310,10 @@
         expr (str "(require 'clojure.test" ns-args ") "
                   "(let [r (clojure.test/run-tests" ns-args ")] "
                   "  (System/exit (if (zero? (+ (:fail r 0) (:error r 0))) 0 1)))")
-        ;; `git commit` exports GIT_DIR and GIT_INDEX_FILE to its hooks. A
-        ;; test JVM that inherits them points every `git init` at the hook's
-        ;; own repository — which, with no work tree named, comes back bare
-        ;; (core.bare = true in the shared config, 2026-09-03). Same strip
-        ;; `bb test` applies before spawning `poly test`.
-        env  (bb-test-runner/sanitize-git-worktree-env (into {} (System/getenv)))
-        exit (run-stream! {:env env} clojure-cmd "-M:test:dev" "-e" expr)]
+        exit (run-stream! clojure-cmd "-M:test:dev" "-e" expr)]
     (when-not (zero? exit)
       (println "❌ Pre-commit smoke tests failed with exit code:" exit)
       (System/exit exit))
     (println (format "✓ Pre-commit smoke (%d namespaces) passed" (count nses)))))
+
+(comment (project-test-alias-flag {:aliases {:test {}}}))

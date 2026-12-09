@@ -21,6 +21,8 @@
    block, and the Cursor MCP config and permission allowlist, with their
    cleanup."
   (:require
+   [ai.miniforge.agent.file-artifacts :as file-artifacts]
+   [ai.miniforge.agent.tool-supervisor :as tool-supervisor]
    [babashka.fs :as fs]
    [cheshire.core :as json]
    [clojure.edn :as edn]
@@ -43,7 +45,8 @@
 
    Any other bb.edn (a user repository's own, or one that does not parse)
    is skipped. Taking it would point both commands at tasks that do not
-   exist there, and a failing PreToolUse hook does not block the tool."
+   exist there: the MCP server would not start, and the PreToolUse hook
+   would fail and so block every tool (`hook-eval-command`)."
   []
   (loop [dir (.getCanonicalFile (io/file (System/getProperty "user.dir")))]
     (let [bb-file (io/file dir "bb.edn")
@@ -67,25 +70,27 @@
 (def ^{:stratum 0} ^:private toml-table-pattern
   #"^\[[^]]+\]\s*$")
 
-(defn ^{:stratum 0} write-cursor-mcp-config!
-  "Write or update .cursor/mcp.json with mcpServers.artifact entry.
+(def ^{:stratum 0} ^:private cursor-mcp-unparseable-backup-suffix
+  "Suffix of the copy kept of a .cursor/mcp.json that is not a JSON object,
+   so replacing it never destroys the user's only copy."
+  ".unparseable.bak")
 
-   If the file exists, merges into existing JSON. Creates .cursor/ dir if needed.
-
-   Returns the path to the config file."
-  [config-root server-cmd]
-  (let [{:keys [command args]} server-cmd
-        root (or config-root (System/getProperty "user.dir"))
-        dir (io/file root ".cursor")
-        config-file (io/file dir "mcp.json")
-        entry {"command" command "args" args}
-        existing (when (.exists config-file)
-                   (try (json/parse-string (slurp config-file))
-                        (catch Exception _ {})))
-        config (assoc-in (or existing {}) ["mcpServers" "artifact"] entry)]
-    (.mkdirs dir)
-    (spit config-file (json/generate-string config {:pretty true}))
-    (str config-file)))
+(defn- ^{:stratum 0} read-cursor-mcp-config
+  "Parse an existing .cursor/mcp.json. Returns the JSON object map, {} for
+   a blank file, or nil when the content is not a JSON object (unparseable
+   or another JSON type)."
+  [^java.io.File config-file]
+  (let [text   (slurp config-file)
+        ;; `parse-string` stops after the first value and ignores what follows,
+        ;; so a file like `{} {"keep": 1}` would read as `{}`. `parsed-seq`
+        ;; yields every top-level value; exactly one object is the only
+        ;; content safe to merge into.
+        values (try+
+                (doall (json/parsed-seq (java.io.StringReader. text)))
+                (catch Exception _ nil))]
+    (cond
+      (str/blank? text)                         {}
+      (and (= 1 (count values)) (map? (first values))) (first values))))
 
 (defn- ^{:stratum 0} mcp-tool->cursor-permission
   "Translate one agent-agnostic `mcp-tools` entry into a Cursor permission
@@ -198,18 +203,92 @@
             (spit f (json/generate-string config' {:pretty true}))))
         (catch Exception _ nil)))))
 
+(defn ^{:stratum 0} hook-eval-command
+  "The PreToolUse hook command for a session of `role` in the worktree
+   `root`: the miniforge command `words` (e.g. [\"mf\"] or
+   [\"bb\" \"miniforge\"]) running `hook-eval --role <role> --root <root>`,
+   then `|| exit 2`. Claude runs the command
+   through `sh -c` and blocks the tool call only on exit code 2, so a hook
+   that cannot start (miniforge not on PATH, a crash before it replies)
+   blocks too instead of letting the call through. A nil `role` leaves
+   `--role` off, and hook-eval then refuses every tool; a nil `root`
+   leaves `--root` off, and it refuses every file tool.
+
+   A keyword role keeps its namespace (`:custom/implementer` becomes
+   `--role custom/implementer`), so a role the policy does not list is
+   refused rather than read as a listed role with the same name.
+
+   A word holding anything beyond letters, digits and `_./:=@%+,-` is
+   shell-quoted, so a checkout path with a space stays one argument."
+  [words role root]
+  (let [word (fn [w]
+               (if (re-matches #"[A-Za-z0-9_./:=@%+,-]+" w)
+                 w
+                 (file-artifacts/shell-quote w)))]
+    (str/join " " (concat (map word words)
+                          ["hook-eval"]
+                          (when role ["--role" (word (if (keyword? role)
+                                                        (subs (str role) 1)
+                                                        (str role)))])
+                          (when root ["--root" (word (str root))])
+                          ["||" "exit" "2"]))))
+
 (defn ^{:stratum 0} pre-tool-use-settings
   "Claude Code settings that run `hook-cmd` before every tool call. Each
    PreToolUse entry is a matcher group, {\"matcher\" ... \"hooks\" [handler]},
    as https://code.claude.com/docs/en/hooks and the settings JSON schema
    require (the group's \"hooks\" key is required, and no other keys are
    allowed); \"*\" matches every tool. A handler placed directly in the
-   PreToolUse array is not a valid entry, so Claude never runs it."
-  [hook-cmd]
-  {"hooks" {"PreToolUse" [{"matcher" "*"
-                           "hooks"   [{"type" "command" "command" hook-cmd}]}]}})
+   PreToolUse array is not a valid entry, so Claude never runs it.
+
+   `allowed-tools` (the role's tools in the tool policy) go into
+   permissions.allow. A session runs Claude with `--setting-sources \"\"
+   --permission-mode dontAsk`, so these are the only allow rules it has:
+   a tool the role does not list is refused even if the hook let it by,
+   and a call Claude's own checks would ask about is refused, not run.
+
+   The handler sets \"onFailure\" \"block\" (Claude Code 2.1.295+), so a
+   hook that times out or fails to answer blocks the call; by default
+   Claude would fall back to the allow rules and run it."
+  [hook-cmd allowed-tools]
+  {"permissions" {"allow" (vec (sort allowed-tools))}
+   "hooks" {"PreToolUse" [{"matcher" "*"
+                           "hooks"   [{"type" "command"
+                                       "command" hook-cmd
+                                       "onFailure" "block"}]}]}})
+
+(defn ^{:stratum 0} role-allowed-tools
+  "The tools `role` may call under the shipped tool policy, or none for a
+   role it does not list."
+  [role]
+  (tool-supervisor/role-tools @tool-supervisor/tool-policy role))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} write-cursor-mcp-config!
+  "Write or update .cursor/mcp.json with mcpServers.artifact entry.
+
+   If the file exists, merges into existing JSON. Creates .cursor/ dir if needed.
+   An existing file that is not a JSON object is copied to
+   `mcp.json.unparseable.bak` (never overwriting an earlier copy) before it is
+   replaced, so the user's content is not silently lost.
+
+   Returns the path to the config file."
+  [config-root server-cmd]
+  (let [{:keys [command args]} server-cmd
+        root (or config-root (System/getProperty "user.dir"))
+        dir (io/file root ".cursor")
+        config-file (io/file dir "mcp.json")
+        backup-file (io/file dir (str "mcp.json" cursor-mcp-unparseable-backup-suffix))
+        entry {"command" command "args" args}
+        existing (when (.exists config-file)
+                   (read-cursor-mcp-config config-file))
+        config (assoc-in (or existing {}) ["mcpServers" "artifact"] entry)]
+    (when (and (.exists config-file) (nil? existing) (not (.exists backup-file)))
+      (fs/copy config-file backup-file {:copy-attributes true}))
+    (.mkdirs dir)
+    (spit config-file (json/generate-string config {:pretty true}))
+    (str config-file)))
 
 (defn ^{:stratum 1} resolve-miniforge-command
   "Resolve the miniforge command to use for spawning subprocesses.
@@ -444,16 +523,17 @@
 (defn ^{:stratum 2} write-claude-settings!
   "Write Claude CLI settings JSON with PreToolUse hook for supervision.
 
-   The hook runs `hook-eval` on the command `resolve-miniforge-command`
-   returns (e.g. `mf hook-eval`), which reads the tool request from stdin
-   and returns allow/deny on stdout.
+   The hook runs `hook-eval --role <role> --root <workdir>` on the
+   command `resolve-miniforge-command` returns (e.g. `mf hook-eval --role
+   implementer --root /work/repo`), which reads the tool request from
+   stdin and returns allow/deny on stdout (`hook-eval-command`).
 
    Returns the path to the settings file."
-  [session-dir]
-  (let [[cmd & args] (resolve-miniforge-command)
-        hook-command (str/join " " (concat [cmd] args ["hook-eval"]))
+  [session-dir role workdir]
+  (let [hook-command (hook-eval-command (resolve-miniforge-command) role workdir)
         path (str session-dir "/claude-settings.json")]
-    (spit path (json/generate-string (pre-tool-use-settings hook-command) {:pretty true}))
+    (spit path (json/generate-string (pre-tool-use-settings hook-command (role-allowed-tools role))
+                                     {:pretty true}))
     path))
 
 ;; High-level session helpers

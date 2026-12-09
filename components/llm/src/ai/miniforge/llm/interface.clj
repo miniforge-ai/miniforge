@@ -19,9 +19,13 @@
   "Public API for LLM client using CLI backends.
    Supports claude CLI, cursor CLI, and mock backends."
   (:require
+   [ai.miniforge.llm.cancellation :as cancellation]
    [ai.miniforge.llm.cost :as cost]
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+   [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
+   [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
+   [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [ai.miniforge.llm.protocols.records.llm-client :as records]
    [ai.miniforge.llm.progress-monitor :as pm]
    [ai.miniforge.llm.model-registry :as registry]
@@ -33,6 +37,14 @@
 (def ^{:stratum 0} backends
   "Available CLI backends."
   impl/backends)
+
+(def ^{:stratum 0} call-with-cancel-signal
+  "Call f with `cancelled?` (a zero-argument function) as the cancel check
+   for the LLM calls it makes: once it returns true, a streaming call in
+   flight kills the agent's process tree and returns a `:cancelled`
+   timeout, and a later call does so as soon as it starts.
+   (call-with-cancel-signal cancelled? f)"
+  cancellation/call-with-cancel-signal)
 
 (defn ^{:stratum 0} backend-prompt-via
   "Given a backend entry from `backends`, return how its CLI expects the
@@ -76,6 +88,14 @@
    - :model   - Optional model id passed through to the backend
    - :api-key - Optional API key for the direct HTTP providers;
                 falls back to the backend's :api-key-env variable
+   - :isolated? - Optional; true keeps every call off the operator's
+                Claude Code setup (no built-in tools, user settings,
+                hooks, plugins, or skills). For single-turn completions
+                that need no tools; claude backend only. A claude call
+                outside an artifact session is isolated without it.
+   - :network-access? - Optional boolean; true lets the commands the
+                Codex agent runs in its workspace-write sandbox reach
+                the network. codex backend only; anything else throws.
    - :logger  - Optional logger for request/response logging
 
    Example:
@@ -126,6 +146,13 @@
         p/get-config
         :backend)))
 
+(defn ^{:stratum 0} client-network-access?
+  "True when `client` is an LLMClient created with `:network-access? true`
+   (its Codex agent's commands may reach the network); false otherwise."
+  [client]
+  (and (satisfies? p/LLMClient client)
+       (true? (:network-access? (p/get-config client)))))
+
 (defn ^{:stratum 0} client-model
   "Return the model id an LLM client sends, or nil when it names none (the
    backend's default applies) or `client` is not an LLMClient."
@@ -143,13 +170,17 @@
    - :outputs  - Vector of outputs for sequential calls
    - :exit     - Exit code (default 0)
 
+   Each output reaches the client as the Claude CLI's result object, the
+   way a buffered call reads it.
+
    Example:
      (mock-client {:output \"Hello!\"})
      (mock-client {:outputs [\"First\" \"Second\" \"Third\"]})"
   [{:keys [output outputs exit] :or {exit 0}}]
   (let [exec-fn (if outputs
-                  (impl/mock-exec-fn-multi outputs)
-                  (impl/mock-exec-fn (or output "Mock response") :exit exit))]
+                  (impl/mock-exec-fn-multi (mapv #(completion/mock-claude-output % 0) outputs))
+                  (impl/mock-exec-fn (completion/mock-claude-output (or output "Mock response") exit)
+                                     :exit exit))]
     (records/create-client {:backend :claude :exec-fn exec-fn})))
 
 ;; Completion API
@@ -190,6 +221,10 @@
    Returns: Same format as complete (final result)
 
    Note: Falls back to non-streaming for backends that don't support it.
+   A CLI stream that exits successfully with no content, tool calls or
+   usage is retried once through the non-streaming path, unless the
+   request sets `:empty-stream-fallback? false`; then it is returned as
+   it is, with no second provider call.
 
    Example:
      (complete-stream client
@@ -221,6 +256,13 @@
   "Check if a response indicates the provider rate-limited the request."
   [response]
   (= :anomalies.agent/rate-limited (:anomaly response)))
+
+(def ^{:stratum 0} max-turns-cut?
+  "Check if the CLI ended a response's run at its --max-turns budget, so
+   the agent stopped before it finished: whether the call succeeded (older
+   Claude CLIs exit 0 on the cut) or failed (current ones exit 1). False
+   for a run the client cut (an adaptive timeout), which routes as one."
+  responses/max-turns-cut?)
 
 ;; Progress Monitoring
 (defn ^{:stratum 0} create-progress-monitor
@@ -393,9 +435,20 @@
   [selection]
   (selector/explain-selection selection))
 
+(defn ^{:stratum 0} agent-env
+  "The environment the llm client gives an agent CLI process: miniforge's
+   own environment filtered by the :agent-env allowlist in
+   llm/client-defaults.edn. For callers that start a backend CLI
+   themselves, such as the backend preflight probe."
+  []
+  (subprocess/agent-env))
+
 ;; Capsule integration
 (def ^{:stratum 0} capsule-exec-fn
-  "Build a capsule-aware exec function for LLM clients running inside executors."
+  "Build a capsule-aware exec function for LLM clients running inside executors.
+   A client built with it keeps the system prompt in argv, not in a temp
+   file the capsule need not see. Its metadata marks it as a capsule exec
+   function, so a caller that wraps it must keep that metadata."
   impl/capsule-exec-fn)
 
 ;; Cost estimation — single source of truth for token → USD pricing.
@@ -414,6 +467,15 @@
   cost/pricing-for-model)
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} backend-credential-env
+  "Env var names `backend` (a `backends` key) reads its credential from: a
+   CLI backend's :credential-env and an HTTP backend's :api-key-env. A nil
+   or unknown backend has none."
+  [backend]
+  (let [{:keys [credential-env api-key-env]} (get backends backend)]
+    (cond-> (set credential-env)
+      api-key-env (conj api-key-env))))
 
 (defn ^{:stratum 1} backend-serves-model?
   "False when `backend` serves one catalog family (its :catalog-backend in

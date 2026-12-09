@@ -20,7 +20,8 @@
    implementation namespaces (`test-discovery`, `stable-derived`,
    `diagnostic-plan`, `coverage-paths`, `coverage-cmd`, `coverage-exec`
    — see `work/stratum-lint-baseline-2026-07-24.md` for why the
-   formerly-single `core` namespace was split into these).
+   formerly-single `core` namespace was split into these — and
+   `test-registration`, which finds bricks whose tests no project runs).
 
    Intended runtime: Babashka. `run-all` discovers `*_test.clj` files on
    the bb classpath's `/test` roots. Under JVM Clojure the discovery
@@ -34,7 +35,8 @@
             [ai.miniforge.bb-test-runner.coverage-paths :as coverage-paths]
             [ai.miniforge.bb-test-runner.diagnostic-plan :as diagnostic-plan]
             [ai.miniforge.bb-test-runner.stable-derived :as stable-derived]
-            [ai.miniforge.bb-test-runner.test-discovery :as test-discovery]))
+            [ai.miniforge.bb-test-runner.test-discovery :as test-discovery]
+            [ai.miniforge.bb-test-runner.test-registration :as test-registration]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -99,8 +101,10 @@
   (stable-derived/parse-project-list-output output))
 
 (defn ^{:stratum 0} sanitize-git-worktree-env
-  "Remove git worktree/index variables that must not leak into child
-   processes spawned from git hook contexts."
+  "`env` without the variables `git rev-parse --local-env-vars` lists.
+   Pass a test process's environment through this before starting it: a
+   git hook exports them, and they aim the child's git at the hook's
+   repository. `GIT_*` variables that bind to no repository are kept."
   [env]
   (stable-derived/sanitize-git-worktree-env env))
 
@@ -155,6 +159,51 @@
   "Pure helper: build the argv needed to prefetch the coverage tool."
   []
   (coverage-cmd/coverage-install-args))
+
+(defn ^{:stratum 0} bricks-with-tests
+  "The brick directories under REPO-ROOT, such as `components/anomaly`,
+   whose `test` directory holds at least one `*_test.clj` or
+   `*_test.cljc` file, sorted."
+  [repo-root]
+  (test-registration/bricks-with-tests repo-root))
+
+(defn ^{:stratum 0} workspace-tested-bricks
+  "The set of brick directories whose tests `poly test` runs through at
+   least one project under `projects/` of the workspace at REPO-ROOT: a
+   project's `:local/root` bricks, test-only ones in its `:test` alias
+   included, less those its `:test` settings in `workspace.edn` exclude
+   or, given an `:include`, leave out, and only bricks whose own
+   `deps.edn` lists their `test` directory under `:aliases :test
+   :extra-paths`. The development project is not counted; `bb test`
+   skips it. Returns an `:invalid-input` anomaly naming the file instead
+   when `workspace.edn` or a project's or brick's `deps.edn` cannot be
+   read or lacks the shape the check reads."
+  [repo-root]
+  (test-registration/workspace-tested-bricks repo-root))
+
+(defn ^{:stratum 0} untested-brick-findings
+  "Compare WITH-TESTS, the bricks that have tests, against TESTED, the
+   bricks a project tests, and KNOWN, the bricks listed as untested.
+   Returns `{:unlisted [...] :stale [...]}`: the untested bricks missing
+   from KNOWN, in WITH-TESTS order, and the KNOWN bricks that are not
+   untested, in KNOWN order."
+  [with-tests tested known]
+  (test-registration/untested-brick-findings with-tests tested known))
+
+(defn ^{:stratum 0} untested-bricks-report
+  "Text naming each of BRICKS, one per line, as a brick whose tests no
+   project runs, then how to have one tested. Reads the bb-test-runner
+   system catalog."
+  [bricks]
+  (test-registration/untested-bricks-report bricks))
+
+(defn ^{:stratum 0} stale-known-untested-report
+  "Text naming each of BRICKS, one per line, as listed untested though a
+   project tests it or it has no tests, then how to unlist it.
+   KNOWN-LIST-LOCATION is `{:list <var name> :file <path>}`, the list's
+   location for the hint."
+  [bricks known-list-location]
+  (test-registration/stale-known-untested-report bricks known-list-location))
 
 (defn ^{:stratum 0} install-coverage-tool
   "Prefetch the Cloverage dependency into the repo's local Clojure cache.

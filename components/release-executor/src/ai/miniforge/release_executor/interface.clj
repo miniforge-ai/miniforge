@@ -24,9 +24,20 @@
   (:require
    [ai.miniforge.release-executor.core :as core]
    [ai.miniforge.release-executor.git :as git]
+   [ai.miniforge.release-executor.metadata :as metadata]
+   [ai.miniforge.release-executor.publication :as publication]
    [ai.miniforge.release-executor.shell :as shell]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} release-branch-name
+  "Return the stable release branch for [run-id task-id description].
+   Root workflows use nil task-id. Retries resolve the same branch."
+  metadata/release-branch-name)
+
+(def ^{:stratum 0} publish-committed-release
+  "Publish a prepared commit without a post-push amend. The product owns document policy."
+  publication/publish-committed-release)
 
 ;; Main execution function
 (def ^{:stratum 0} execute-release-phase
@@ -49,6 +60,18 @@
                              :create-pr? false}
                             {:releaser my-releaser-agent})"
   core/execute-release-phase)
+
+(def ^{:stratum 0} prepare-release
+  "First half of the release: metadata, branch and commit, nothing pushed.
+   Arguments as execute-release-phase. Success carries :prepared, the
+   plain-data input publish-release takes."
+  core/prepare-release)
+
+(def ^{:stratum 0} publish-release
+  "Second half of the release: push the prepared branch and open the PR.
+   Args: [prepared context], `prepared` a prepare-release result's
+   :prepared. Returns a result as execute-release-phase."
+  core/publish-release)
 
 ;; Git operations (for testing and advanced use)
 (def ^{:stratum 0} check-gh-auth!
