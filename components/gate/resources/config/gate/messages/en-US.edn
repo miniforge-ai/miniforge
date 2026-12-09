@@ -124,6 +124,10 @@
   :policy-pack/outside-change
   "Outside the forms this change edits, so not blocking: {message} ({sites})"
 
+  ;; Policy-pack gate — judge findings the judge graded :minor
+  :policy-pack/graded-minor
+  "Graded minor by the judge, so not blocking: {message} ({sites})"
+
   ;; Edited-forms — content that cannot be read as Clojure forms.
   :edited-forms/unreadable
   "Content cannot be read as Clojure forms"
@@ -297,7 +301,27 @@
 
   ;; Syntax gate — registry description
   :syntax/description
-  "Validates code parses without syntax errors"
+  "Fails when a Clojure-family source the change leaves does not read"
+
+  ;; Syntax gate — a source does not read; location is file:line:column
+  :syntax/unreadable
+  "{location} does not read as Clojure: {error}"
+
+  ;; Syntax gate — location label for the artifact's own content
+  :syntax/artifact-content
+  "artifact content"
+
+  ;; Syntax gate — a changed file could not be read
+  :syntax/file-unreadable
+  "Could not read the changed file {path}; its syntax is unchecked."
+
+  ;; Syntax gate — a supplied worktree could not be read
+  :syntax/uninspectable
+  "Could not list the changes in the worktree at {path} (base commit or changed files unreadable); the change is unchecked."
+
+  ;; Syntax gate — neither artifact content nor a worktree was supplied
+  :syntax/nothing-to-check
+  "The artifact carries no content and no worktree was supplied, so there is no source to check."
 
   ;; Coverage gate — no measurement reached the gate (fails closed)
   :coverage/no-data

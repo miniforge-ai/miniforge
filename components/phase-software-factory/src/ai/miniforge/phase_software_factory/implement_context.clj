@@ -158,6 +158,29 @@
                  (get-in ctx [:execution/phase-results phase-name :phase/gate-failures]))
                [:implement :verify])))
 
+(defn ^{:stratum 0} with-prior-retry-state
+  "ctx with `[:phase :iterations]` and `[:phase :last-error]` restored from
+   the prior implement attempt when it ended `:retrying`; else ctx as is."
+  [ctx]
+  (let [prior (get-in ctx [:execution/phase-results :implement])]
+    (cond-> ctx
+      (phase/retrying? prior)
+      (update :phase merge (select-keys prior [:iterations :last-error])))))
+
+(defn- ^{:stratum 0} gate-error-pairs
+  "[gate error] for each error of each gate failure, in order. Denials are
+   compared one error at a time: a gate's error list changes between rounds."
+  [gate-failures]
+  (for [{:keys [gate errors]} gate-failures
+        error errors]
+    [gate error]))
+
+(defn- ^{:stratum 0} gate-run->failure
+  [run]
+  (let [gate   (ffirst run)
+        errors (mapv second run)]
+    {:gate gate :errors errors}))
+
 (defn ^{:stratum 0} build-verify-failures
   "Extract lean verify-failure data from phase results.
    In the environment model, test metrics are in :result :metrics."
@@ -171,6 +194,23 @@
      :test-output (verify-output/failure-focused-output failures (get metrics :test-output))}))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} earlier-gate-failures
+  "Gate errors from the run's denial history that `current` (the latest
+   denials, from `prior-gate-failures`) does not already carry, oldest first,
+   each once, as gate failures. Each round's fix can trip another rule;
+   without the earlier denials the next attempt can undo a fix an earlier
+   round asked for. nil when there are none."
+  [ctx current]
+  (let [shown (set (gate-error-pairs current))]
+    (->> (:execution/gate-failure-history ctx)
+         (mapcat :gate-failures)
+         gate-error-pairs
+         distinct
+         (remove shown)
+         (partition-by first)
+         (map gate-run->failure)
+         seq)))
 
 (defn ^{:stratum 1} resolve-worktree-path
   "Boundary wrapper around the anomaly-returning

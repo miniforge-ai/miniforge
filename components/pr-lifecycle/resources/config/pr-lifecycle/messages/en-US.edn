@@ -1,5 +1,6 @@
 {:pr-lifecycle/messages
- {;; Config
+ {:merge/head-changed "The pull request head changed after its evidence was reviewed."
+  ;; Config
   :config/missing-resource
   "Missing classpath resource: {resource}"
   :config/classpath-hint

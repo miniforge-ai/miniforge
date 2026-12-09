@@ -31,13 +31,14 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} create
-  [{:keys [provider clock emit! persist! ledger claim-ttl-ms] :or {claim-ttl-ms lease/default-claim-ttl-ms}}]
+  [{:keys [provider clock emit! persist! ledger current-grant claim-ttl-ms] :or {claim-ttl-ms lease/default-claim-ttl-ms}}]
   {:controller/id (random-uuid)
    :controller/provider provider
    :controller/clock clock
    :controller/emit! emit!
    :controller/persist! persist!
    :controller/ledger ledger
+   :controller/current-grant current-grant
    :controller/claim-ttl-ms claim-ttl-ms})
 
 (defn ^{:stratum 0} change-entry!
@@ -61,9 +62,9 @@
 (defn- ^{:stratum 0} claimed
   "The entry a claim leaves: a reservation under `claim` when `request`'s
    decision against `existing` at `now` is `:new`, else `existing`."
-  [request claim now existing]
+  [request claim grant-id now existing]
   (if (= :new (:decision/kind (lease/acquire-decision existing request now)))
-    (lease/reserve existing request claim)
+    (lease/reserve existing request claim grant-id)
     existing))
 
 (defn- ^{:stratum 0} settled
@@ -106,7 +107,7 @@
   [result]
   (or (anomaly/subtype result) (:anomaly/type result)))
 
-(defn- ^{:stratum 0} claim-for
+(defn ^{:stratum 0} claim-for
   [controller now]
   (lease/claim (:controller/id controller)
                (.plusMillis (lease/->instant now) (:controller/claim-ttl-ms controller))))
@@ -147,13 +148,14 @@
 (defn ^{:stratum 1} claim!
   "Apply `request`'s acquire decision to the ledger by compare-and-set and
    return it, or the ledger's anomaly: no decision without a stored claim.
-   A new reservation carries this controller's claim until its TTL ends."
-  [controller request]
+   A new reservation carries this controller's claim until its TTL ends,
+   and `grant-id`, the grant that authorized the acquire."
+  [controller request grant-id]
   (let [now ((:controller/clock controller))
         claim (claim-for controller now)]
     (anomaly/let-ok [changed (ledger/change! (:controller/ledger controller)
                                              (lease/request-key request)
-                                             (partial claimed request claim now))]
+                                             (partial claimed request claim grant-id now))]
       (decided request now changed))))
 
 (defn ^{:stratum 1} settle!

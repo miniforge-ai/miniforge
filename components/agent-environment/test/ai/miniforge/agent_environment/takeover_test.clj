@@ -90,7 +90,7 @@
 (deftest ^{:stratum 1} test-a-partial-environment-is-deleted-not-adopted
   (let [w (outage-world {:fake/fail-step :step/workload})
         req (fx/request w (:a w))]
-    (controller/claim! (:c w) req)
+    (controller/claim! (:c w) req (faults/grant-id w))
     (protocol/provision! (:fake w) (target-of req first-generation) req)
     (let [uid (live-uid w)]
       (is (= :anomalies.agent-environment/provisioning-failed (reason (faults/reacquire w (faults/late-controller w) req))))
@@ -105,7 +105,7 @@
 (deftest ^{:stratum 1} test-a-cleanup-left-without-a-uid-is-reconciled-once
   (let [w (outage-world)
         req (fx/request w (:a w))]
-    (controller/claim! (:c w) req)
+    (controller/claim! (:c w) req (faults/grant-id w))
     (protocol/provision! (:fake w) (target-of req first-generation) req)
     (controller/settle-provision! (:c w) req first-generation :state/cleanup-uncertain nil)
     (swap! (:faults w) assoc :before-write #(faults/reacquire w (faults/late-controller w) req))
@@ -147,6 +147,22 @@
     (testing "given a rival abandoned the reservation before the owner's cleanup → the owner still deletes"
       (is (empty? (fake/live-namespaces (:fake w))))
       (is (= :state/released (:entry/state (stored w req)))))))
+
+(deftest ^{:stratum 1} test-an-interrupted-reconcile-is-resumed-once-its-claim-expires
+  (let [w (outage-world)
+        req (fx/request w (:a w))]
+    (controller/claim! (:c w) req (faults/grant-id w))
+    (protocol/provision! (:fake w) (target-of req first-generation) req)
+    (controller/settle-provision! (:c w) req first-generation :state/cleanup-uncertain nil)
+    (swap! (:faults w) assoc :writes 1)
+    (is (= :anomalies.agent-environment/ledger-unavailable (reason (faults/reacquire w (faults/late-controller w) req))))
+    (swap! (:faults w) assoc :writes nil)
+    (testing "given the reconcile's cleanup left pending → fenced while its claim lasts"
+      (is (= :state/releasing (:entry/state (stored w req))))
+      (is (= :anomalies.agent-environment/environment-releasing (reason (faults/reacquire w (faults/late-controller w) req)))))
+    (testing "given its claim expired → the next acquire finishes the cleanup and provisions"
+      (is (= 2 (get-in (faults/reacquire w (faults/restarted w faults/much-later) req) [:environment/lease :lease/generation])))
+      (is (= 1 (count (fake/live-namespaces (:fake w))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

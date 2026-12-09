@@ -1,0 +1,188 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.manifests
+  "The namespace and pod one environment is made of: the workload and each
+   declared service, non-root, with no host path or service-account token,
+   on the RuntimeClass its isolation level maps to, so a missing one fails
+   admission instead of running on the node default. `:target/uid` here is
+   the namespace's own UID, not the environment UID."
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.handle :as handle]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} pod-name
+  "The workload pod's name in the namespace whose UID is `namespace-uid`: a
+   namespace recreated under the same name has another UID, so a call meant
+   for the old one finds no pod rather than the newcomer's."
+  [namespace-uid]
+  (str "workload-" namespace-uid))
+
+(def ^{:stratum 0} container-name "workload")
+
+(def ^{:stratum 0} work-volume
+  "The emptyDir volume holding the workload's files; also its working directory."
+  {:volume/name "work" :volume/path "/work"})
+
+(def ^{:stratum 0} tmp-volume
+  "A writable /tmp, since the root filesystem is read-only."
+  {:volume/name "tmp" :volume/path "/tmp"})
+
+(def ^{:stratum 0} unprivileged-id
+  "The conventional `nobody` uid and gid every image carries."
+  65534)
+
+(def ^{:stratum 0} managed-by
+  "Label value marking resources this provider created."
+  "miniforge-agent-environment")
+
+(def ^{:stratum 0} container-security
+  {:allowPrivilegeEscalation false
+   :readOnlyRootFilesystem true
+   :capabilities {:drop ["ALL"]}})
+
+(defn ^{:stratum 0} quantities
+  [limits]
+  {:cpu (str (:limits/cpu-millicores limits) "m")
+   :memory (str (:limits/memory-mib limits) "Mi")
+   :ephemeral-storage (str (:limits/ephemeral-storage-mib limits) "Mi")})
+
+(defn ^{:stratum 0} volume [v] {:name (:volume/name v) :emptyDir {}})
+
+(defn ^{:stratum 0} mount [v] {:name (:volume/name v) :mountPath (:volume/path v)})
+
+(defn ^{:stratum 0} placement
+  "The pod placement configured for an isolation level."
+  [{:runtime/keys [class node-selector tolerations]}]
+  (cond-> {}
+    class (assoc :runtimeClassName class)
+    (seq node-selector) (assoc :nodeSelector node-selector)
+    (seq tolerations) (assoc :tolerations tolerations)))
+
+(defn ^{:stratum 0} service-volume
+  "`base` renamed for one service, so no two containers share it."
+  [base service]
+  (assoc base :volume/name (str (:volume/name base) "-" (:service/name service))))
+
+(defn ^{:stratum 0} readiness-probe
+  "A service's readiness probe on the settings' period and timeout. Until
+   it passes the container is not ready, however long it has been running."
+  [settings ready]
+  (let [check (if-let [argv (:probe/exec ready)]
+                {:exec {:command argv}}
+                {:tcpSocket {:port (:probe/tcp-port ready)}})]
+    (assoc check
+           :periodSeconds (:kubernetes/probe-period-seconds settings)
+           :timeoutSeconds (:kubernetes/probe-timeout-seconds settings))))
+
+(defn ^{:stratum 0} env-var [[var-name value]] {:name var-name :value value})
+
+(defn ^{:stratum 0} namespace-owner
+  "An owner reference from the pod to the namespace it was made for. If
+   that namespace is gone, or was recreated under its name before the pod
+   was created, no owner has this UID and garbage collection removes the
+   pod, so a late create never leaves a pod in a newcomer's namespace."
+  [namespace-name namespace-uid]
+  {:apiVersion "v1" :kind "Namespace" :name namespace-name :uid namespace-uid})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} scratch-volumes
+  "Every volume the pod mounts, all emptyDir: never a host path."
+  [work-volume tmp-volume])
+
+(defn ^{:stratum 1} labels
+  [target request]
+  {"app.kubernetes.io/managed-by" managed-by
+   "miniforge.ai/tenant-id" (str (:environment/tenant-id request))
+   "miniforge.ai/run-id" (str (:environment/run-id request))
+   "miniforge.ai/task-id" (str (:environment/task-id request))
+   "miniforge.ai/lease-generation" (str (:target/generation target))
+   "miniforge.ai/isolation" (name (:environment/isolation request))})
+
+(def ^{:stratum 1} pod-security
+  {:runAsNonRoot true
+   :runAsUser unprivileged-id
+   :runAsGroup unprivileged-id
+   :fsGroup unprivileged-id
+   :seccompProfile {:type "RuntimeDefault"}})
+
+(defn ^{:stratum 1} container
+  "The workload container, with `mounts` mounted."
+  [settings request mounts]
+  (let [resources (quantities (:environment/limits request))]
+    {:name container-name
+     :image (:kubernetes/image settings)
+     :command (:kubernetes/keep-alive settings)
+     :workingDir (:volume/path work-volume)
+     :resources {:requests resources :limits resources}
+     :securityContext container-security
+     :volumeMounts mounts}))
+
+(defn ^{:stratum 1} service-container
+  "A declared service's container: its image and command, its environment
+   variables in name order, its own /tmp, and its readiness probe."
+  [settings service]
+  (let [resources (quantities (:service/limits service))
+        env (mapv env-var (sort (:service/env service)))
+        probe (readiness-probe settings (:service/ready service))
+        scratch (mount (service-volume tmp-volume service))]
+    (cond-> {:name (:service/name service)
+             :image (:service/image service)
+             :resources {:requests resources :limits resources}
+             :securityContext container-security
+             :readinessProbe probe
+             :volumeMounts [scratch]}
+      (:service/command service) (assoc :command (:service/command service))
+      (seq env) (assoc :env env))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} namespace-manifest
+  "The environment's namespace, annotated with `profile` when there is one."
+  [target request profile]
+  (let [metadata (cond-> {:name (:target/namespace target) :labels (labels target request)}
+                   profile (assoc :annotations {handle/profile-annotation profile}))]
+    {:apiVersion "v1"
+     :kind "Namespace"
+     :metadata metadata}))
+
+(defn ^{:stratum 2} pod-manifest
+  "The environment's single long-lived pod: the workload, then each declared
+   service. `runtime` is the isolation level's `{:runtime/class
+   :runtime/node-selector}`."
+  [settings runtime target request]
+  (let [services (:kubernetes/services settings)
+        workload (container settings request (mapv mount scratch-volumes))
+        volumes (into (mapv volume scratch-volumes) (map #(volume (service-volume tmp-volume %))) services)
+        owner (labels target request)
+        owned-by (namespace-owner (:target/namespace target) (:target/uid target))
+        base {:restartPolicy "Never"
+              :automountServiceAccountToken false
+              :enableServiceLinks false
+              :securityContext pod-security
+              :containers (into [workload] (map #(service-container settings %)) services)
+              :volumes volumes}
+        spec (merge base (placement runtime))]
+    {:apiVersion "v1"
+     :kind "Pod"
+     :metadata {:name (pod-name (:target/uid target))
+                :namespace (:target/namespace target)
+                :labels owner
+                :ownerReferences [owned-by]}
+     :spec spec}))

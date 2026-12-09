@@ -27,6 +27,8 @@
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.schema.interface :as schema]
+            [ai.miniforge.workflow.context :as context]
+            [ai.miniforge.workflow.dag-finalize :as dag-finalize]
             [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
             [ai.miniforge.workflow.execution-dag-sync :as dag-sync]
             [ai.miniforge.workflow.execution-events :as exec-events]
@@ -52,26 +54,31 @@
    real spend). Applied on BOTH success and failure paths — tokens were
    spent either way."
   [ctx dag-result]
-  (let [{:keys [tokens cost-usd duration-ms cost-unavailable?]} (:metrics dag-result)]
+  (let [{:keys [tokens cost-usd duration-ms cost-unavailable? tokens-unavailable?]} (:metrics dag-result)]
     (cond-> (-> ctx
                 (update-in [:execution/metrics :tokens]      (fnil + 0)   (or tokens 0))
                 (update-in [:execution/metrics :cost-usd]    (fnil + 0.0) (or cost-usd 0.0))
                 (update-in [:execution/metrics :duration-ms] (fnil + 0)   (or duration-ms 0)))
-      cost-unavailable? (assoc-in [:execution/metrics :cost-unavailable?] true))))
+      cost-unavailable? (assoc-in [:execution/metrics :cost-unavailable?] true)
+      tokens-unavailable? (assoc-in [:execution/metrics :tokens-unavailable?] true))))
 
 (defn- ^{:stratum 0} dag-failure-error
   "The :execution/errors entry for a failed DAG run. An operator cancel
    is recorded as :dashboard-stop with the stop anomaly's message and
    data, the same entry the runner writes when it sees :stopped at a
-   phase boundary, so a cancel reads the same wherever it lands."
+   phase boundary, so a cancel reads the same wherever it lands. Any
+   other failure is :dag-execution-failed, with a :message naming each
+   failed task when the result lists some."
   [dag-result]
-  (if (:cancelled? dag-result)
-    (let [stop (:error dag-result)]
+  (let [stop    (:error dag-result)
+        message (dag-finalize/failure-message dag-result)]
+    (if (:cancelled? dag-result)
       {:type    :dashboard-stop
        :message (:anomaly/message stop)
-       :data    (:anomaly/data stop)})
-    {:type       :dag-execution-failed
-     :dag-result dag-result}))
+       :data    (:anomaly/data stop)}
+      (cond-> {:type       :dag-execution-failed
+               :dag-result dag-result}
+        message (assoc :message message)))))
 
 (defn- ^{:stratum 0} phase-after-active
   "The phase the workflow enters when the active one (the plan phase, when
@@ -84,6 +91,15 @@
         state-id (some-> (:execution/fsm-state ctx) workflow-fsm/current-state)
         target (get-in machine [:workflow/source-states state-id :on :phase/succeed])]
     (get-in machine [:workflow/state->entry target :phase])))
+
+(defn- ^{:stratum 0} dag-context
+  "CTX as the DAG orchestrator reads it. The orchestrator files task events
+   and merge refs under :workflow-id; a run context holds its id as
+   :execution/id."
+  [ctx]
+  (assoc ctx
+         :workflow-id (:execution/id ctx)
+         :pre-completed-ids (get-in ctx [:execution/opts :pre-completed-dag-tasks] #{})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -104,13 +120,15 @@
               :else nil))))
 
 (defn ^{:stratum 1} apply-dag-failure
-  "Apply a failed DAG result to the execution context."
+  "Apply a failed DAG result to the execution context. A DAG the operator
+   stopped ends the run :cancelled (N2 §2.2)."
   [ctx dag-result transition-to-failed-fn]
-  (transition-to-failed-fn
-   (-> ctx
-       (assoc :execution/dag-result dag-result)
-       (roll-dag-metrics-into-execution dag-result)
-       (update :execution/errors conj (dag-failure-error dag-result)))))
+  (let [transition (if (:cancelled? dag-result) context/transition-to-cancelled transition-to-failed-fn)]
+    (transition
+     (-> ctx
+         (assoc :execution/dag-result dag-result)
+         (roll-dag-metrics-into-execution dag-result)
+         (update :execution/errors conj (dag-failure-error dag-result))))))
 
 (defn ^{:stratum 1} dag-skip-diagnostic
   "Produce a structured snapshot of phase-result for :no-plan-id / :no-tasks
@@ -241,13 +259,11 @@
             (exec-events/emit-dag-skipped! ctx skip-reason extra)))
         nil)
       (let [plan (extract-plan-from-phase-result phase-result)
-            ctx-with-resume (assoc ctx :pre-completed-ids
-                                   (get-in ctx [:execution/opts :pre-completed-dag-tasks] #{}))
             _ (exec-events/emit-dag-considered! ctx :activated :plan-has-tasks
                                                 {:plan/id (:plan/id plan)
                                                  :plan/task-count (count (:plan/tasks plan))})
             _ (exec-events/emit-dag-activated! ctx plan)
-            dag-result (dag-orch/execute-plan-as-dag plan ctx-with-resume)]
+            dag-result (dag-orch/execute-plan-as-dag plan (dag-context ctx))]
         (if (schema/succeeded? dag-result)
           (apply-dag-success ctx dag-result pipeline
                              transition-to-completed-fn

@@ -16,17 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.interface
-  "Public API for the DAG executor component.
-
-   Provides DAG-based task execution with:
-   - Dependency ordering and parallelism
-   - Task workflow state machine
-   - Budget and checkpoint management
-   - Integration with domain-specific lifecycle events
-   - Pluggable execution backends (K8s, Docker, worktree)
-
-   A DAG node is not 'generate code once' - it's a task workflow that runs
-   until it reaches a profile-defined terminal success state."
+  "Public task-workflow DAG API: dependency scheduling, budgets, checkpoints
+   and pluggable execution backends. Nodes run to profile-defined terminal success."
   (:require
    [ai.miniforge.dag-executor.branch-registry :as branch-registry]
    [ai.miniforge.dag-executor.result :as result]
@@ -71,6 +62,11 @@
 (def ^{:stratum 0} unwrap-or
   "Extract data from an ok result, or return default if error."
   result/unwrap-or)
+
+(def ^{:stratum 0} unwrap-anomaly
+  "Extract data from an ok result; for an error, a :fault anomaly carrying
+   its message, code and data."
+  result/unwrap-anomaly)
 
 ;; Railway-binding macro
 ;; (.cursor/rules/languages/clojure-railway-binding.mdc — dewey 211)
@@ -426,7 +422,21 @@
   executor/select-executor)
 
 (def ^{:stratum 0} create-kubernetes-executor
-  "Create a Kubernetes executor for task isolation via K8s Jobs."
+  "Create a TaskExecutor for create-only Kubernetes capsule Jobs. Accepts a config map:
+   :namespace, :image and :kubectl-path select the target and CLI. Packaged defaults
+   use namespace default and image docker.io/library/alpine:latest.
+   :resources/timeout-seconds sets the positive signed-64-bit capsule lifetime
+   (default 3600); a task may override it under its :resources map.
+   :kubernetes/creation-request-timeout-ms sets the HTTP timeout and shared encoding,
+   native submission/capture and receipt-admission deadline (30000). Synchronous
+   encoding/parsing is not preempted; an elapsed budget cannot admit the result.
+   :kubernetes/pod-ready-timeout-ms bounds total
+   local readiness (120000); :kubernetes/pod-ready-poll-interval-ms sets polling (2000).
+   These millisecond settings must be integers in 1..Integer/MAX_VALUE.
+   Invalid budgets return an unavailable executor whose operations return the
+   configuration error without provider I/O. Successful acquisition retains the
+   Job UID/creation resource version and verified Pod UID/observed resource version.
+   These identity snapshots do not establish full-stop containment."
   executor/create-kubernetes-executor)
 
 (def ^{:stratum 0} create-docker-executor
@@ -602,9 +612,11 @@
   branch-registry/lookup-branch)
 
 (def ^{:stratum 0} resolve-base-branch
-  "Decide a downstream task's scratch base: the dep's branch when there's
-   exactly one registered, the default branch on zero deps or unregistered
-   single dep, or an `:anomalies/dag-non-forest` map on multi-dep tasks."
+  "Decide a root or single-parent task's scratch base: the dep's branch when
+   there's exactly one registered, the default branch on zero deps or an
+   unregistered single dep. Throws IllegalArgumentException on a multi-dep
+   task, which forks off `merge-parent-branches!`'s merge; check
+   [[multi-parent?]] first."
   branch-registry/resolve-base-branch)
 
 (def ^{:stratum 0} resolve-pr-base-branch
@@ -614,32 +626,13 @@
    multi-dep tasks. Distinct from resolve-base-branch (local worktree fork)."
   branch-registry/resolve-pr-base-branch)
 
-(def ^{:stratum 0} resolve-base-branch-error?
-  "True when `resolve-base-branch` returned an anomaly map rather than a
-   branch string. Lets callers branch on the result without coupling to
-   the anomaly shape."
-  branch-registry/resolve-error?)
-
-(def ^{:stratum 0} validate-dag-forest
-  "Plan-time validator: nil when every task has ≤1 dependency,
-   `:anomalies/dag-non-forest` map otherwise.
-
-   v1 uses this as a hard plan-time gate (the orchestrator's
-   `execute-plan-as-dag` rejects non-forest plans up front). v2
-   (per I-DAG-MULTI-PARENT-MERGE.md) drops the gate — multi-parent
-   DAGs become the normal path. The drop happens in Stage 1B
-   alongside the orchestrator wiring that consumes the new
-   multi-parent helpers; in Stage 1A this validator still gates,
-   so v1 behavior is preserved.
-
-   After 1B this becomes an informational helper for plan-quality
-   reporting."
-  branch-registry/validate-forest)
-
-(def ^{:stratum 0} dag-forest?
-  "Predicate form of `validate-dag-forest`. See [[validate-dag-forest]]
-   for the Stage 1A vs 1B status."
-  branch-registry/forest?)
+(def ^{:stratum 0} dag-fan-in-tasks
+  "Plan-shape report over plan task maps (`:task/id`, `:task/dependencies`):
+   every task declaring more than one dependency, as
+   `{:task/id :dep-count :dependencies}` in plan order; empty for a forest.
+   Informational, for plan-quality reporting — a multi-parent task runs
+   from a merge of its parents' branches, so nothing is rejected."
+  branch-registry/fan-in-tasks)
 
 ;; Multi-parent base resolution primitives (v2)
 ;; Pure-data inputs to the orchestrator's git-using `merge-parent-branches!`.
