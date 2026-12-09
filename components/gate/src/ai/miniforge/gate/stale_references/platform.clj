@@ -123,6 +123,16 @@
         read     (platform-reads platform form)]
     read))
 
+(defn ^{:stratum 2} clj-forms
+  "CONTENT's forms as Clojure on the JVM loads them: each reader
+   conditional resolved to the branch the `:clj` feature picks
+   (`platform-reads`). Nil when there is no CONTENT or edamame cannot
+   read it."
+  [content]
+  (some->> content
+           read-forms
+           (mapcat #(platform-reads #{:clj} %))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   ;; The features a file's reader conditionals name
@@ -136,5 +146,9 @@
   ;; A file's forms as each platform reads them
   (set (platform-forms (read-forms "#?(:clj :b :cljs :c)")))
   ;; => #{:b :c}
+
+  ;; The forms Clojure on the JVM loads
+  (clj-forms "#?(:clj :b :cljs :c) :d")
+  ;; => (:b :d)
 
   :leave-this-here)

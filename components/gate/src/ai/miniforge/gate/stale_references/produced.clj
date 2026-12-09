@@ -20,10 +20,13 @@
    as data (in a map literal, as an `assoc` or `update` argument, in a
    `def`'s value, or as a branch's value in one of those) or takes as its
    API (the keys its fns destructure, a `defmethod` dispatch value), as
-   against those it only reads or passes to a function."
+   against those it only reads or passes to a function. Also those it
+   produces in the code Clojure on the JVM loads and can run
+   (`loaded-keywords`)."
   (:require [ai.miniforge.gate.stale-references.platform :as platform]
             [ai.miniforge.gate.stale-references.positions :as positions]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [clojure.walk :as walk]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -43,6 +46,12 @@
   (let [nodes        (tree-seq platform/nested? platform/elements form)
         destructured (mapcat positions/entry-keys (mapcat seq (filter map? nodes)))]
     (filter keyword? (concat nodes destructured))))
+
+(defn ^{:stratum 0} without-comment-bodies
+  "FORM with each `(comment ...)` in it, whose body never runs, read as
+   nil."
+  [form]
+  (walk/prewalk #(when-not (and (seq? %) (= 'comment (positions/core-name (first %)))) %) form))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -70,6 +79,15 @@
   (let [forms (platform/read-forms content)]
     (into #{} (comp (mapcat named-keywords) (map str)) (concat forms (platform/platform-forms forms)))))
 
+(defn ^{:stratum 1} loaded-keywords
+  "The keywords CONTENT produces (`form-keywords`) in the code Clojure on
+   the JVM loads (`platform/clj-forms`) and can run: outside `comment`
+   bodies (`without-comment-bodies`). Nil when there is no CONTENT or
+   edamame cannot read it."
+  [content]
+  (when-let [forms (platform/clj-forms content)]
+    (into #{} (comp (map without-comment-bodies) (mapcat #(form-keywords false %)) (map str)) forms)))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   ;; A branch's values in a map are written; a key passed to `get` is read
@@ -91,5 +109,9 @@
   ;; Unreadable content keeps every candidate
   (tokens "(defn f [m] {:status (:k m)" #{":status" ":k"})
   ;; => #{":k" ":status"}
+
+  ;; What the JVM loads and can run produces; a :cljs branch or comment body not
+  (loaded-keywords "{:a 1} #?(:cljs {:b 2}) (comment {:c 3})")
+  ;; => #{":a"}
 
   :leave-this-here)

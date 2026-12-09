@@ -81,6 +81,14 @@
   "A file importing the producer's family that passes `:status` to it."
   "(ns cli.run (:require [workflow.sub :as sub]))\n(defn run [] (sub/check {:status 1}))")
 
+(deftest ^{:stratum 0} loaded-keywords-are-produced-where-the-jvm-runs
+  (testing "given keywords produced in a :cljs branch, a comment body or a discarded form → only the :clj code's count"
+    (is (= #{":a" ":d"} (produced/loaded-keywords "{:a 1} #?(:cljs {:b 2} :clj {:d 4}) (comment {:c 3}) #_{:e 5}")))
+    (is (= #{":a"} (produced/loaded-keywords "(defn f [] (comment {:c 3}) {:a 1})"))))
+  (testing "given no content, or content edamame cannot read → nil"
+    (is (nil? (produced/loaded-keywords nil)))
+    (is (nil? (produced/loaded-keywords "{:a 1} 2r102")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} names-hold-every-keyword-and-destructured-key

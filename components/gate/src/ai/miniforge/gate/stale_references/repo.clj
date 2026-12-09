@@ -19,8 +19,9 @@
   "What the :stale-references gate reads from the task's worktree: the
    commit the change is measured from, the paths changed against it, a
    path's content at that commit and in the worktree, the files that
-   mention a string, and the first line of a file that references a token.
-   `git` is nil when the command fails or git is missing."
+   mention a string, the first line of a file that references a token, and
+   the source that declares a namespace, at that commit and now. `git` is
+   nil when the command fails or git is missing."
   (:require [ai.miniforge.gate.git-change :as git-change]
             [ai.miniforge.gate.stale-references :as refs]
             [clojure.java.shell :as shell]
@@ -64,6 +65,19 @@
   (or (git-change/resolve-base {:execution/worktree-path worktree}
                                (git-change/base-candidates artifact ctx))
       "HEAD"))
+
+(defn ^{:stratum 0} ns-source-paths
+  "The non-test paths among SOURCES that Clojure on the JVM loads
+   NS-NAME from: its name, dashes as underscores and dots as slashes,
+   with .clj or .cljc. Sorted."
+  [sources ns-name]
+  (let [stem     (-> ns-name (str/replace "-" "_") (str/replace "." "/"))
+        suffixes [(str stem ".clj") (str stem ".cljc")]
+        loads?   (fn [path] (some #(or (= path %) (str/ends-with? path (str "/" %))) suffixes))]
+    (->> sources
+         (filter loads?)
+         (remove refs/test-path?)
+         sort)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -113,3 +127,38 @@
          (map #(grep-hit path %))
          (filter #(refs/token-referenced? (:text %) token))
          first)))
+
+(defn ^{:stratum 1} source-paths
+  "The paths git tracks in `worktree`, and the change's own PATHS, new
+   files included."
+  [worktree paths]
+  (into (set paths) (remove empty?) (str/split (str (git worktree "ls-files" "-z")) #"\u0000")))
+
+(defn ^{:stratum 1} base-source-paths
+  "The paths in `base`'s tree, including those the change has since
+   moved: a staged or committed move lists only its destination in
+   `worktree-changed-paths`."
+  [worktree base]
+  (into #{} (remove empty?) (str/split (str (git worktree "ls-tree" "-r" "-z" "--name-only" base)) #"\u0000")))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} ns-source
+  "{:path :before :after} for the worktree source that declares NS-NAME
+   (`refs/ns-name-of`), or nil. :after is its content, AFTER-OF's when it
+   has the path, else read from the worktree. :before is the namespace's
+   content in BASE's tree, wherever it was declared there, nil when
+   nowhere: a source moved from .cljc to .clj keeps the content it had.
+   SOURCES and BASE-SOURCES are delays of `source-paths` and
+   `base-source-paths`."
+  [{:keys [worktree base after-of sources base-sources]} ns-name]
+  (let [declares? #(= ns-name (refs/ns-name-of %))
+        before    (->> (ns-source-paths @base-sources ns-name)
+                       (map #(before-content worktree base %))
+                       (filter declares?)
+                       first)]
+    (some (fn [path]
+            (let [after (get after-of path (after-content worktree path))]
+              (when (declares? after)
+                {:path path :before before :after after})))
+          (ns-source-paths @sources ns-name))))
