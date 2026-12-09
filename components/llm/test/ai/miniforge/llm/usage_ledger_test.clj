@@ -23,6 +23,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest testing is]]
    [cheshire.core :as json]
+   [ai.miniforge.llm.cost-estimate :as cost-estimate]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.llm.protocols.impl.llm-client :as llm-client]
    [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
@@ -369,6 +370,19 @@
             totals (totals-after-throw (fn [ledger] (claude-stream-client ledger [result]))
                                        (throw-when :done?))]
         (is (= {:calls 1 :tokens 44 :cost-usd 0.02} totals))))
+    (testing "a throw on :done? with exact usage and no reported cost keeps the table estimate"
+      (let [model "claude-sonnet-4-6"
+            usage {:input-tokens 40 :output-tokens 4}
+            result (json/generate-string {:type "result" :result "done"
+                                          :usage {:input_tokens 40 :output_tokens 4}})
+            ledger (llm/create-usage-ledger)]
+        (is (thrown? IllegalStateException
+                     (llm/complete-stream (claude-stream-client ledger [result])
+                                          {:prompt "one" :model model}
+                                          (throw-when :done?))))
+        (is (= {:calls 1 :tokens 44 :cost-usd (cost-estimate/known-estimate usage model)}
+               (llm/usage-totals ledger)))
+        (is (pos? (:cost-usd (llm/usage-totals ledger))) "the model is priced")))
     (testing "a throw before the final usage keeps per-message usage as a lower bound"
       (let [message (json/generate-string
                      {:type "assistant"

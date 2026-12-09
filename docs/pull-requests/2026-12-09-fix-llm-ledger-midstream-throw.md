@@ -45,11 +45,15 @@ per-message usage the same way.
    - A callback that throws on Claude's `:done?` chunk (the result frame)
      leaves 1 call with its tokens (44) and reported cost (0.02), with no
      unknown mark.
+   - The same throw when the result frame reports usage but no cost, on
+     the priced `claude-sonnet-4-6`, leaves the price-table estimate as
+     the call's cost, with no unknown mark.
    - A Claude callback that throws before the result frame leaves 1 call
      with the per-message tokens (55) as a lower bound, marked unknown.
 2. Mutation check: without the record in the catch, 4 assertions fail;
-   without the unknown mark before the final usage, 1 fails.
-3. All llm test namespaces under the shared JVM lock: 330 tests, 1844
+   without the unknown mark before the final usage, 1 fails; without the
+   table estimate, 2 fail; without the cost, 3 fail.
+3. All llm test namespaces under the shared JVM lock: 330 tests, 1847
    assertions, 0 failures.
 
 ## Deployment Plan
