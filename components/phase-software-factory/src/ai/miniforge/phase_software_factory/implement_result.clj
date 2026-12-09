@@ -27,6 +27,7 @@
    [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.response.interface :as response]
    [ai.miniforge.schema.interface :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -40,7 +41,7 @@
    failure) that the prior narrow regex missed. Added: HTTP 503, 'too
    many requests', 'overloaded', 'try again', 'capacity', 'throttled',
    and a broader apostrophe class for 'you've'."
-  #"(?i)you['\u2019]ve hit your (usage |)limit|rate.?limit|429|503|quota.?exceeded|resets? \d+[ap]m|too many requests|overloaded|try again (?:later|in)|at capacity|throttled")
+  #"(?i)you['\u2019]ve hit your (usage |)limit|rate.?limit|\b429\b|\b503\b|quota.?exceeded|resets? \d+[ap]m|too many requests|overloaded|try again (?:later|in)|at capacity|throttled")
 
 (def ^{:stratum 0} ^:private suspicious-short-duration-ms
   "Threshold below which an implement phase is too fast to have done real
@@ -118,6 +119,14 @@
         (let [msg (get-in result [:error :message])]
           (and (string? msg)
                (re-find #"(?i)type:\s*(stream-idle|stagnation|hard-limit)" msg))))))
+
+(defn ^{:stratum 0} turn-cut-in-result?
+  "True when the implementer refused a turn that was cut before the agent
+   finished: the CLI's --max-turns budget or the client's `:max-total`
+   ceiling (`:implementer/cut-by`). The files on disk are the cut turn's
+   partial work, so the curator must not promote them."
+  [result]
+  (some? (get-in result [:error :data :implementer/cut-by])))
 
 (defn ^{:stratum 0} extract-error-message
   "Extract the most relevant error message from an agent result."
@@ -226,6 +235,14 @@
     (and no-files?
          (pos? duration)
          (< duration suspicious-short-duration-ms))))
+
+(defn ^{:stratum 1} infra-timeout-in-result?
+  "True when an error agent result carries a network drop or a backend
+   timeout (stream-idle, stagnation, hard-limit)."
+  [result]
+  (and (response/error? result)
+       (or (network-drop-in-result? result)
+           (backend-timeout-in-result? result))))
 
 (defn ^{:stratum 1} unverified-already-implemented?
   "Return true when implement claims :already-implemented while responding to

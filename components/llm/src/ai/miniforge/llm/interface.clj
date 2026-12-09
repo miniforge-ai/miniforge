@@ -23,6 +23,8 @@
    [ai.miniforge.llm.cost :as cost]
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+   [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
+   [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [ai.miniforge.llm.protocols.records.llm-client :as records]
    [ai.miniforge.llm.progress-monitor :as pm]
@@ -190,13 +192,17 @@
    - :outputs  - Vector of outputs for sequential calls
    - :exit     - Exit code (default 0)
 
+   Each output reaches the client as the Claude CLI's result object, the
+   way a buffered call reads it.
+
    Example:
      (mock-client {:output \"Hello!\"})
      (mock-client {:outputs [\"First\" \"Second\" \"Third\"]})"
   [{:keys [output outputs exit] :or {exit 0}}]
   (let [exec-fn (if outputs
-                  (impl/mock-exec-fn-multi outputs)
-                  (impl/mock-exec-fn (or output "Mock response") :exit exit))]
+                  (impl/mock-exec-fn-multi (mapv #(completion/mock-claude-output % 0) outputs))
+                  (impl/mock-exec-fn (completion/mock-claude-output (or output "Mock response") exit)
+                                     :exit exit))]
     (records/create-client {:backend :claude :exec-fn exec-fn})))
 
 ;; Completion API
@@ -272,6 +278,13 @@
   "Check if a response indicates the provider rate-limited the request."
   [response]
   (= :anomalies.agent/rate-limited (:anomaly response)))
+
+(def ^{:stratum 0} max-turns-cut?
+  "Check if the CLI ended a response's run at its --max-turns budget, so
+   the agent stopped before it finished: whether the call succeeded (older
+   Claude CLIs exit 0 on the cut) or failed (current ones exit 1). False
+   for a run the client cut (an adaptive timeout), which routes as one."
+  responses/max-turns-cut?)
 
 ;; Progress Monitoring
 (defn ^{:stratum 0} create-progress-monitor

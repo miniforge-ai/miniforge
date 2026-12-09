@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.curator-test
   "Tests for the Curator agent.
    Covers deterministic-only paths exhaustively; LLM-enrichment path is
@@ -26,31 +25,61 @@
    [babashka.fs :as fs]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Fixtures
 
-(defn- impl-result-with-files
+;; Fixtures
+(defn- ^{:stratum 0} impl-result-with-files
   "Build a minimal implementer result containing a :code/files vector."
   [files]
   {:status :success
    :output {:code/files files}})
 
-(def src-file
+(def ^{:stratum 0} src-file
   {:path "components/workflow/src/ai/miniforge/workflow/retry_budget.clj"
    :content "(ns ai.miniforge.workflow.retry-budget)"
    :action :create})
 
-(def test-file
+(def ^{:stratum 0} test-file
   {:path "components/workflow/test/ai/miniforge/workflow/retry_budget_test.clj"
    :content "(ns ai.miniforge.workflow.retry-budget-test)"
    :action :create})
 
-(def out-of-scope-file
+(def ^{:stratum 0} out-of-scope-file
   {:path "docs/unrelated.md"
    :content "## Unrelated"
    :action :modify})
+
+(deftest ^{:stratum 0} curate-errors-when-implementer-result-has-no-output
+  (testing "missing :output map → empty diff → error"
+    (let [result (sut/curate-implement-output
+                  {:implementer-result {:status :success}
+                   :worktree-path "/tmp/nothing"})]
+      (is (not= :success (:status result))))))
+
+;; Local-snapshot fallback — recovers implementer work when impl-result
+;; never propagated :code/files (e.g. supervisor-terminated agent throw).
+(defn- ^{:stratum 0} git!
+  "Run git in `cwd`; throw on non-zero exit."
+  [cwd & args]
+  (let [r (apply shell/sh "git" "-C" (str cwd) args)]
+    (when-not (zero? (:exit r))
+      (throw (ex-info (str "git " (str/join " " args) " failed: " (:err r))
+                      {:cwd cwd :args args :result r})))
+    r))
+
+(deftest ^{:stratum 0} curator-dispatch-remains-extensible-through-the-original-entry-point
+  (try+
+    (defmethod sut/curate ::extension-probe [input] (response/success (:payload input)))
+    (let [result (sut/curate {:curator/kind ::extension-probe :payload ::accepted})]
+      (is (response/success? result))
+      (is (= ::accepted (:output result))))
+    (finally (remove-method sut/curate ::extension-probe)))
+  (is (not (contains? (methods sut/curate) ::extension-probe))))
+
+;------------------------------------------------------------------------------ Layer 1
 
 ;; NOTE: The LLM-enrichment path is intentionally not exercised end-to-end here;
 ;; building a faithful stub of the llm interface surface (chat/success?/get-content)
@@ -58,11 +87,8 @@
 ;; branch is covered via the `:llm-client nil` test below (deterministic fallback),
 ;; plus unit-level coverage lives alongside llm.interface itself. A future test
 ;; pass can add an injected-client variant once the interface stabilizes.
-
-;------------------------------------------------------------------------------ Layer 1
 ;; Deterministic path — happy case
-
-(deftest curate-produces-artifact-from-implementer-result-files
+(deftest ^{:stratum 1} curate-produces-artifact-from-implementer-result-files
   (testing "when the implementer result already has :code/files, curator uses them"
     (let [result (sut/curate-implement-output
                   {:implementer-result (impl-result-with-files [src-file test-file])
@@ -85,7 +111,7 @@
             "breaking-change? should default to false without LLM")
         (is (inst? (:code/curated-at art)))))))
 
-(deftest curate-flags-scope-deviations
+(deftest ^{:stratum 1} curate-flags-scope-deviations
   (testing "files outside declared scope are flagged"
     (let [result (sut/curate-implement-output
                   {:implementer-result (impl-result-with-files
@@ -98,7 +124,7 @@
       (is (= ["docs/unrelated.md"] (:code/scope-deviations art))
           "path not in scope should appear in deviations"))))
 
-(deftest curate-empty-scope-means-no-deviations
+(deftest ^{:stratum 1} curate-empty-scope-means-no-deviations
   (testing "when intent-scope is nil or empty, no deviations are flagged"
     (doseq [scope [nil []]]
       (let [result (sut/curate-implement-output
@@ -110,7 +136,16 @@
         (is (= [] (:code/scope-deviations art))
             (str "scope=" (pr-str scope)))))))
 
-(deftest curate-detects-tests-added-heuristics
+(deftest ^{:stratum 1} curate-directory-scope-matches-review-without-matching-sibling-prefixes
+  (doseq [root ["components/workflow" "components/workflow/"]]
+    (let [sibling (assoc src-file :path "components/workflowish/core.clj")
+          result (sut/curate-implement-output
+                  {:implementer-result (impl-result-with-files [src-file test-file sibling out-of-scope-file])
+                   :worktree-path "/tmp/ignored" :intent-scope [root]})]
+      (is (response/success? result))
+      (is (= [(:path sibling) (:path out-of-scope-file)] (get-in result [:output :code/scope-deviations]))))))
+
+(deftest ^{:stratum 1} curate-detects-tests-added-heuristics
   (testing "test-file detection recognizes common path shapes"
     (doseq [path ["src/foo/bar_test.clj"
                   "src/foo/bar.test.ts"
@@ -127,7 +162,7 @@
         (is (true? (:code/tests-added? art))
             (str "should detect test file: " path))))))
 
-(deftest curate-does-not-flag-non-test-files
+(deftest ^{:stratum 1} curate-does-not-flag-non-test-files
   (testing "regular source files do not trigger tests-added?"
     (let [result (sut/curate-implement-output
                   {:implementer-result (impl-result-with-files
@@ -138,7 +173,7 @@
           art (:output result)]
       (is (false? (:code/tests-added? art))))))
 
-(deftest curate-summary-reflects-action-counts
+(deftest ^{:stratum 1} curate-summary-reflects-action-counts
   (testing "deterministic summary reports create/modify/delete counts"
     (let [files [{:path "a.clj" :content "" :action :create}
                  {:path "b.clj" :content "" :action :create}
@@ -153,7 +188,7 @@
       (is (re-find #"1 modified" summary))
       (is (re-find #"1 deleted" summary)))))
 
-(deftest curate-language-is-most-common-extension
+(deftest ^{:stratum 1} curate-language-is-most-common-extension
   (testing "language inferred from dominant file extension"
     (let [files [{:path "a.clj" :content "" :action :create}
                  {:path "b.clj" :content "" :action :create}
@@ -163,10 +198,8 @@
                    :worktree-path "/tmp/ignored"})]
       (is (= "clj" (get-in result [:output :code/language]))))))
 
-;------------------------------------------------------------------------------ Layer 2
 ;; Fast-fail path
-
-(deftest curate-errors-when-no-files-written
+(deftest ^{:stratum 1} curate-errors-when-no-files-written
   (testing "empty diff → clear error, no silent success"
     (let [result (sut/curate-implement-output
                   {:implementer-result (impl-result-with-files [])
@@ -184,7 +217,7 @@
            this is the terminal signal that makes the implement phase fail
            instead of retrying blindly"))))
 
-(deftest curate-no-files-error-carries-diagnostic
+(deftest ^{:stratum 1} curate-no-files-error-carries-diagnostic
   (testing "the terminal no-files error includes a diagnostic explaining why
             each collection source was empty — so capture loss (nil
             pre-snapshot / wrong dir / mode) is distinguishable from a genuine
@@ -203,7 +236,7 @@
       (is (= :local (:collection-mode diag))
           "no executor/env-id → local collection mode"))))
 
-(deftest curate-diagnostic-distinguishes-raw-from-substantive
+(deftest ^{:stratum 1} curate-diagnostic-distinguishes-raw-from-substantive
   (testing "a diff of ONLY non-substantive files (e.g. .miniforge-session-id)
             still errors, and the diagnostic reports raw>0 / substantive=0 —
             not a misleading non-zero count"
@@ -217,14 +250,7 @@
       (is (= {:raw 1 :substantive 0} (get-in diag [:source-file-counts :from-result]))
           "raw counts the session marker; substantive correctly excludes it"))))
 
-(deftest curate-errors-when-implementer-result-has-no-output
-  (testing "missing :output map → empty diff → error"
-    (let [result (sut/curate-implement-output
-                  {:implementer-result {:status :success}
-                   :worktree-path "/tmp/nothing"})]
-      (is (not= :success (:status result))))))
-
-(deftest curate-drops-non-substantive-paths
+(deftest ^{:stratum 1} curate-drops-non-substantive-paths
   (testing "iter-23 regression: session markers and .miniforge/* must not count as work"
     (is (false? (sut/substantive-file? {:path ".miniforge-session-id"})))
     (is (false? (sut/substantive-file? {:path ".miniforge/plan.edn"})))
@@ -241,10 +267,8 @@
              (get-in result [:error :data :code]))
           "non-substantive paths should be filtered out before the empty check"))))
 
-;------------------------------------------------------------------------------ Layer 3
 ;; Metrics
-
-(deftest curate-metrics-report-file-counts
+(deftest ^{:stratum 1} curate-metrics-report-file-counts
   (testing "response metrics carry file counts and source tag"
     (let [files [{:path "a.clj" :content "" :action :create}
                  {:path "a_test.clj" :content "" :action :create}
@@ -260,10 +284,8 @@
       (is (true? (:tests-added? metrics)))
       (is (= :deterministic (:curator-source metrics))))))
 
-;------------------------------------------------------------------------------ Layer 4
 ;; LLM enrichment — stub
-
-(deftest curate-without-llm-client-uses-deterministic-source
+(deftest ^{:stratum 1} curate-without-llm-client-uses-deterministic-source
   (testing "no llm-client → :code/curator-source is :deterministic"
     (let [result (sut/curate-implement-output
                   {:implementer-result (impl-result-with-files [src-file])
@@ -271,20 +293,7 @@
                    :llm-client nil})]
       (is (= :deterministic (get-in result [:output :code/curator-source]))))))
 
-;------------------------------------------------------------------------------ Layer 5
-;; Local-snapshot fallback — recovers implementer work when impl-result
-;; never propagated :code/files (e.g. supervisor-terminated agent throw).
-
-(defn- git!
-  "Run git in `cwd`; throw on non-zero exit."
-  [cwd & args]
-  (let [r (apply shell/sh "git" "-C" (str cwd) args)]
-    (when-not (zero? (:exit r))
-      (throw (ex-info (str "git " (str/join " " args) " failed: " (:err r))
-                      {:cwd cwd :args args :result r})))
-    r))
-
-(defn- init-clean-worktree!
+(defn- ^{:stratum 1} init-clean-worktree!
   "Create a fresh git worktree with one committed file (clean HEAD)."
   [worktree]
   (git! worktree "init" "-b" "main")
@@ -295,7 +304,9 @@
   (git! worktree "add" "README.md")
   (git! worktree "commit" "-m" "init"))
 
-(deftest curate-falls-back-to-worktree-snapshot-when-impl-result-missing-files
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} curate-falls-back-to-worktree-snapshot-when-impl-result-missing-files
   (testing "Run-7 dogfood regression: impl-result with no :code/files but a
             dirty worktree must still surface implementer work via the local
             snapshot fallback. Reproduces the case where the agent threw
@@ -325,7 +336,7 @@
         (finally
           (try (fs/delete-tree worktree) (catch Throwable _ nil)))))))
 
-(deftest curate-snapshot-fallback-still-fails-when-worktree-clean
+(deftest ^{:stratum 2} curate-snapshot-fallback-still-fails-when-worktree-clean
   (testing "fallback must NOT mask a genuinely empty diff — clean worktree
             with no impl-result files still terminates with no-files-written"
     (let [worktree (str (fs/create-temp-dir {:prefix "curator-clean-"}))]

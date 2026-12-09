@@ -51,11 +51,11 @@
   (anomaly/sub-anomaly :unauthorized reason (msg/t reason) {:file/path path}))
 
 (defn- ^{:stratum 0} failed
-  "A runner anomaly as it is; a nonzero exit as `reason`, keeping the path,
-   exit and output."
+  "A runner anomaly, marked when kubectl did not see the call end; a
+   nonzero exit as `reason`, keeping the path, exit and output."
   [type reason path result]
   (if (anomaly/anomaly? result)
-    result
+    (cluster/marked-if-unseen result)
     (anomaly/sub-anomaly type reason (msg/t reason) {:file/path path :exec/exit (:kubectl/exit result)
                                                      :exec/stdout (:kubectl/out result) :exec/stderr (:kubectl/err result)})))
 

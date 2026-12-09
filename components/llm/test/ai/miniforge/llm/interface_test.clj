@@ -23,6 +23,7 @@
             [ai.miniforge.llm.messages :as msg]
             [ai.miniforge.llm.protocols.records.llm-client]
             [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+            [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
             [ai.miniforge.llm.protocols.impl.llm-client.stream-exec :as stream-exec]
             [ai.miniforge.llm.progress-monitor :as pm]
             [ai.miniforge.logging.interface :as log]
@@ -130,7 +131,17 @@
     (is (= "hello" (llm/get-content {:success true :content "hello"}))))
 
   (testing "get-error extracts error"
-    (is (= {:type "err"} (llm/get-error {:success false :error {:type "err"}})))))
+    (is (= {:type "err"} (llm/get-error {:success false :error {:type "err"}}))))
+
+  (testing "max-turns-cut? reads the CLI's --max-turns cut, whatever the exit code"
+    (is (llm/max-turns-cut? {:success true :stop-reason "max_turns"}))
+    (is (llm/max-turns-cut? {:success false :stop-reason "max_turns"
+                             :error {:type "cli_error" :message "Next, run the tests."}}))
+    (is (not (llm/max-turns-cut? {:success true :stop-reason "end_turn"})))
+    (is (not (llm/max-turns-cut? {:success false :stop-reason "max_turns"
+                                  :error {:type "adaptive_timeout"
+                                          :timeout {:type :stream-idle}}}))
+        "a run the client cut routes as a timeout")))
 
 ;; Echo backend test moved to integration tests
 ;; (actual CLI calls belong in projects/miniforge/test)
@@ -180,7 +191,28 @@
                   :result {:usage {:input_tokens 1 :output_tokens 2}}})
           parsed (impl/parse-claude-stream-line line)]
       (is (= 42 (:num-turns parsed)))
-      (is (= "max_turns" (:stop-reason parsed))))))
+      (is (= "max_turns" (:stop-reason parsed)))))
+
+  (testing "a --max-turns cut reads as max_turns, not its last message's tool_use"
+    ;; The frame Claude Code 2.1.x writes (and exits 1 after) when the
+    ;; run reaches --max-turns.
+    (let [frame {:type "result"
+                 :subtype "error_max_turns"
+                 :is_error true
+                 :terminal_reason "max_turns"
+                 :stop_reason "tool_use"
+                 :num_turns 41
+                 :errors ["Reached maximum number of turns (40)"]
+                 :result nil}
+          parse #(impl/parse-claude-stream-line (json/generate-string %))]
+      (is (= "max_turns" (:stop-reason (parse frame))))
+      (is (= (:num_turns frame) (:num-turns (parse frame))))
+      (is (= "max_turns" (:stop-reason (parse (dissoc frame :subtype))))
+          "terminal_reason alone marks the cut")
+      (is (= "max_turns" (:stop-reason (parse (dissoc frame :terminal_reason))))
+          "subtype alone marks the cut")
+      (is (= "tool_use" (:stop-reason (parse (dissoc frame :subtype :terminal_reason))))
+          "without either marker the frame's stop_reason stands"))))
 
 (deftest ^{:stratum 0} parse-claude-stream-liveness-event-test
   (testing "rate_limit_event parses as a heartbeat — keeps stream supervision alive"
@@ -910,9 +942,10 @@
                   {:backend :claude
                    :stream-exec-fn (fn [_cmd _on-line _opts]
                                      {:out "" :err "stream stderr" :exit 0})
-                   :exec-fn (fn
-                              ([_cmd]      {:out "fallback answer" :err "" :exit 0})
-                              ([_cmd _opts] {:out "fallback answer" :err "" :exit 0}))})
+                   :exec-fn (let [result (completion/mock-claude-output "fallback answer" 0)]
+                              (fn
+                                ([_cmd]      {:out result :err "" :exit 0})
+                                ([_cmd _opts] {:out result :err "" :exit 0})))})
           resp (llm/complete-stream client {:prompt "test"} #(swap! chunks conj %))]
       (is (:success resp))
       (is (= "fallback answer" (:content resp)))
@@ -1080,7 +1113,7 @@
       (is (seq @output)))))
 
 (deftest ^{:stratum 0} stop-capture-process-waits-after-destroy-test
-  (testing "capture timeout waits again after forcible destroy before returning"
+  (testing "capture timeout waits again after forcible destroy, then reports the timeout, not the killed process's exit"
     (let [destroyed? (atom false)
           wait-calls (atom [])
           process (proxy [Process] []
@@ -1111,9 +1144,10 @@
                         5)]
             (is @destroyed?)
             (is (= [5 7] @wait-calls))
-            (is (= 0 (:exit result)))
+            (is (= -1 (:exit result))
+                "a shell whose child was killed first can exit 0 before its own kill lands")
             (is (= "" (:out result)))
-            (is (= "" (:err result)))))))))
+            (is (= "Process timed out" (:err result)))))))))
 
 (deftest ^{:stratum 0} complete-impl-passes-workdir-to-exec-fn-test
   (testing "non-streaming CLI completion runs in the requested workdir"
@@ -1140,7 +1174,7 @@
     (let [seen (atom nil)
           legacy-1-arity (fn [cmd]
                            (reset! seen cmd)
-                           {:out "ok" :err "" :exit 0})
+                           {:out (completion/mock-claude-output "ok" 0) :err "" :exit 0})
           client (ai.miniforge.llm.protocols.records.llm-client/create-client
                   {:backend :claude :exec-fn legacy-1-arity})
           resp (llm/complete client {:prompt "hello"})]

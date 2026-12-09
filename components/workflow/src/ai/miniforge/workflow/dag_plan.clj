@@ -37,7 +37,7 @@
 (def ^{:stratum 0} zero-metrics
   "Canonical zeroed metrics for DAG / inner-workflow results. Used as
    the default when no per-task metrics flow through. Single source
-   of truth — configurable.clj aliases this so the workflow stack
+   of truth — configurable-result aliases this so the workflow stack
    doesn't drift on what an empty metrics map looks like."
   {:tokens 0 :cost-usd 0.0 :duration-ms 0})
 
@@ -101,10 +101,8 @@
    participates in a cycle, or because it names an id absent from
    `task-ids` entirely — would leave `ready` empty forever and spin the
    loop with no progress. Detect that stall directly (empty `ready`
-   while `remaining` is non-empty) and return an anomaly instead,
-   following the `:anomalies/dag-non-forest` convention in
-   `ai.miniforge.dag-executor.branch-registry` for plan-shape defects
-   the runtime can't reconcile."
+   while `remaining` is non-empty) and return an
+   `:anomalies/dag-unschedulable` anomaly instead."
   [task-ids deps-map]
   (loop [remaining (set task-ids)
          completed #{}
@@ -188,12 +186,8 @@
 
 (defn- ^{:stratum 0} task-defs->forest-shape
   "Adapt post-wiring task-defs (`:task/deps` set) to the shape
-   `validate-dag-forest` expects (`:task/dependencies` vec).
-
-   In v1 this fed the plan-time gate; in v2 the gate is dropped and
-   the result is used only for informational logging (so the operator
-   sees `:dag/multi-parent-detected` for fan-in plans, but the
-   orchestrator runs them anyway via `merge-parent-branches!`).
+   `dag-fan-in-tasks` reads (`:task/dependencies` vec), for the
+   informational `:dag/multi-parent-detected` log.
 
    Sorts deps before vectorizing so logged payloads are deterministic
    across runs — sets have no iteration order."
@@ -288,10 +282,11 @@
    surfaces plan shape on the dashboard so operators can see fan-in
    patterns without the orchestrator rejecting work."
   [logger plan task-defs]
-  (when-let [non-forest (dag/validate-dag-forest (task-defs->forest-shape task-defs))]
-    (log/info logger :dag-orchestrator :dag/multi-parent-detected
-              {:data {:plan-id (:plan/id plan)
-                      :multi-parent-tasks (:multi-parent-tasks non-forest)}})))
+  (let [multi-parent-tasks (dag/dag-fan-in-tasks (task-defs->forest-shape task-defs))]
+    (when (seq multi-parent-tasks)
+      (log/info logger :dag-orchestrator :dag/multi-parent-detected
+                {:data {:plan-id (:plan/id plan)
+                        :multi-parent-tasks multi-parent-tasks}}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

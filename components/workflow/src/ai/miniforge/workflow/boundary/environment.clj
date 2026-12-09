@@ -6,6 +6,7 @@
   (:require [ai.miniforge.dag-executor.interface :as dag]
             [ai.miniforge.event-stream.interface :as events]
             [ai.miniforge.resource-cleanup.interface :as cleanup]
+            [ai.miniforge.response.interface :as response]
             [ai.miniforge.workflow.messages :as messages]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
@@ -22,6 +23,11 @@
 (def ^{:stratum 0} ^:private git-not-run-exit
   "Exit code reported when git could not be run at all."
   -1)
+
+(defn ^{:stratum 0} refuse-acquisition! [mode result]
+  (response/throw-anomaly! :anomalies.executor/acquisition-failed
+                           (messages/t :env/acquisition-failed {:error (get-in result [:error :message])})
+                           {:mode mode :acquisition/error (:error result)}))
 
 ;------------------------------------------------------------------------------ Layer 1
 

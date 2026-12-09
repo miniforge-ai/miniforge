@@ -39,7 +39,7 @@
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as defaults]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [try+ throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -164,11 +164,13 @@
    The commit message names in trailers every phase whose work the commit
    holds: PHASE, and any earlier phase whose own persist committed nothing
    (`track-unpersisted`), so release can tell implement's work from what a
-   checking phase left behind."
+   checking phase left behind. `:base-sha` is the commit the environment
+   was cut from, which a local persist bundles from."
   [context phase env-id]
   (let [metadata    (get context :execution/environment-metadata)
         branch      (get context :execution/task-branch)
         base-branch (:base-branch metadata)
+        base-sha    (:base-sha metadata)
         phases      (sort-by name (conj (set (get context :execution/unpersisted-phases)) phase))
         message     (boundary-commit/with-phase-trailers
                       (messages/t :env/persist-message {:phase (name phase)})
@@ -178,7 +180,8 @@
              :workflow-id (get context :execution/id)
              :task-id     env-id}
       branch      (assoc :branch branch)
-      base-branch (assoc :base-branch base-branch))))
+      base-branch (assoc :base-branch base-branch)
+      base-sha    (assoc :base-sha base-sha))))
 
 (defn- ^{:stratum 0} gate-denial
   "How the gates judged phase RAN in PHASE-CTX: :secrets-detected when
@@ -302,6 +305,17 @@
       (do (boundary/release! (:executor environment) (:environment-id environment))
           mismatch)
       environment)))
+
+(defn ^{:stratum 1} require-start! [expected branch environment]
+  (when expected
+    (let [actual (when environment (worktree-head environment))]
+      (when (not= expected actual)
+        (boundary/release! (:executor environment) (:environment-id environment))
+        (response/throw-anomaly! :anomalies.executor/acquisition-failed
+                                 (messages/t :env/pinned-start-mismatch
+                                             {:branch branch :expected expected :actual actual})
+                                 {:workspace/commit-sha expected :workspace/start-sha actual}))))
+  environment)
 
 (defn- ^{:stratum 1} restore-local-workspace-checkpoint!
   "Restore a persisted local workspace branch before acquiring a worktree.
@@ -470,7 +484,8 @@
   "Acquire an isolated execution environment before pipeline starts.
    Boundary wrapper around the anomaly-returning executor availability check.
 
-   Returns env map, or nil (local) / throws (governed) on failure. Governed
+   Returns an env map. Explicit acquisition refusals throw in either mode.
+   Unavailable local executors and unexpected local exceptions still return nil. Governed
    acquisition failure deliberately escalates for legacy runner callers that
    rely on try+ exception flow; prefer anomaly-returning helpers such as
    `check-executor-for-mode` for non-boundary branching. A local resume whose
@@ -486,7 +501,7 @@
                        runtime-config resume-workspace]}]
   (let [mode (get {:governed :governed} execution-mode :local)
         acquired
-        (try
+        (try+
           (let [fns      (dag-executor-fns)
                 config   (with-runtime-config (registry-config-for-mode mode executor-config)
                                               runtime-config)
@@ -519,12 +534,16 @@
                       (started-at-checkpoint
                        resume-workspace restored
                        (build-env-record executor workflow-id mode env-config fns)))))))
-          (catch Exception e
-            (boundary/preserve-critical! e)
-            (when (= :governed mode) (throw e))
-            (log/warn env-logger :workflow :workflow/env-acquisition-failed
-                      {:message (messages/t :env/acquisition-failed {:error (ex-message e)})})
-            nil))]
+          (catch [:anomaly/category :anomalies.executor/acquisition-failed] _
+            (boundary/preserve-critical! (:throwable &throw-context))
+            (throw+))
+          (catch Object _
+            (let [e (:throwable &throw-context)]
+              (boundary/preserve-critical! e)
+              (when (= :governed mode) (throw+))
+              (log/warn env-logger :workflow :workflow/env-acquisition-failed
+                        {:message (messages/t :env/acquisition-failed {:error (ex-message e)})})
+              nil)))]
     ;; Thrown outside the try, whose local-mode catch only warns.
     (when (anomaly/anomaly? acquired)
       (response/throw-anomaly! :anomalies.executor/acquisition-failed

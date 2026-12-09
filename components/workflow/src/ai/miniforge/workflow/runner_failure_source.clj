@@ -14,6 +14,19 @@
 (defn ^{:stratum 0} as-anomaly [value]
   (diagnostic/as-anomaly value))
 
+(defn ^{:stratum 0} failed-result-message
+  "The first non-empty result error message among the failed phases in
+   PHASE-RESULTS (phase maps, as `:execution/phase-results` holds them), or
+   nil. Release reports an executor failure only there: it sets no phase
+   `:error`."
+  [phase-results]
+  (->> phase-results
+       (filter phase/failed?)
+       (keep #(get-in % [:result :error :message]))
+       (filter string?)
+       (filter not-empty)
+       first))
+
 (defn- ^{:stratum 0} matching-summary? [summary diagnostic]
   (and (map? summary) (map? diagnostic) (string? (:message summary))
        (= (:message summary) (:message diagnostic))))

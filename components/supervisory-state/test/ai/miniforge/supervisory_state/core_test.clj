@@ -21,6 +21,7 @@
   (:require
    [clojure.test :refer [deftest is]]
    [ai.miniforge.event-stream.interface :as es]
+   [ai.miniforge.supervisory-state.attention :as attention]
    [ai.miniforge.supervisory-state.core :as core]
    [ai.miniforge.supervisory-state.core-test-events :as test-events]
    [ai.miniforge.supervisory-state.emitter :as emitter]
@@ -37,6 +38,18 @@
   [stream]
   (->> (es/get-events stream)
        (filter #(some-> % :event/type namespace (= "supervisory")))))
+
+(defn- ^{:stratum 0} attention-events
+  "Events on the stream that publish an attention item."
+  [stream]
+  (filter #(= :supervisory/attention-derived (:event/type %)) (es/get-events stream)))
+
+(defn- ^{:stratum 0} ticking-clock
+  "A clock one millisecond later on every read, so each derivation stamps a
+   later `:attention/derived-at` than the one before, as a live stream does."
+  []
+  (let [ms (atom 0)]
+    (fn [] (java.util.Date. (long (swap! ms inc))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -110,6 +123,26 @@
       (let [after (count (supervisory-events stream))]
         (is (= (inc before) after)
             "only the synthetic event should be added; no re-emission loop")))))
+
+(deftest ^{:stratum 1} an-unchanged-attention-condition-is-published-once
+  ;; Dogfood 2026-12-04: each event re-derived attention with a new
+  ;; :attention/derived-at, so every item was published again per event
+  ;; (14,410 attention events for six conditions in one run).
+  (with-redefs-fn {#'attention/now (ticking-clock)}
+    (fn []
+      (let [stream (no-sink-stream)
+            wf-id  (random-uuid)]
+        (iface/start! (iface/create stream))
+        (es/publish! stream (test-events/workflow-started wf-id))
+        (es/publish! stream (test-events/workflow-completed wf-id))
+        (es/publish! stream (test-events/task-state-changed (random-uuid) wf-id :running))
+        (is (= 1 (count (attention-events stream)))
+            "the completed workflow's item is published once, not per event")
+        (let [other-wf-id (random-uuid)]
+          (es/publish! stream (test-events/workflow-started other-wf-id))
+          (es/publish! stream (test-events/workflow-completed other-wf-id)))
+        (is (= 2 (count (attention-events stream)))
+            "a new condition is still published")))))
 
 ;------------------------------------------------------------------------------ Live view build-up
 (deftest ^{:stratum 1} live-events-build-the-view-incrementally

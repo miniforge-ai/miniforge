@@ -46,11 +46,11 @@
   (boolean (some-> cmd fs/which)))
 
 (defn ^{:stratum 0} get-current-backend
-  "Get the currently configured backend from config or env var."
+  "The backend `config` names, else the shipped default. The config loader
+   (cli.config/load-merged-config) applies MINIFORGE_LLM_BACKEND, so the
+   env override arrives in `config`."
   [config]
   (or (:backend (:llm config))
-      (when-let [env-backend (System/getenv "MINIFORGE_LLM_BACKEND")]
-        (keyword env-backend))
       (get backend-config/backend-defaults :current :codex)))
 
 ;------------------------------------------------------------------------------ Layer 1

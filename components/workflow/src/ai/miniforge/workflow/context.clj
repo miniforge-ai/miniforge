@@ -70,6 +70,10 @@
    :execution/redirect-count   — Derived from machine context
    :execution/unpersisted-phases — Phases whose boundary persist committed
                                  nothing; the next boundary commit names them
+   :execution/gate-failure-history — Every gate-denied phase result's
+                                 {:phase :gate-failures}, oldest first;
+                                 :execution/phase-results keeps only the
+                                 latest. Not persisted.
 
    ### Phase Result Schema
    Entries in :execution/phase-results follow the shape:
@@ -158,7 +162,7 @@
    :on-phase-start :on-phase-complete
    :executor :environment-id :sandbox-workdir
    :on-chunk :event-stream :worktree-path
-   :source-root
+   :source-root :disable-dag-execution
    ;; An embedder's policy packs. The pack gates read ctx :policy-packs, and
    ;; :policy-verify / :policy-review fall back to the shipped standards
    ;; pack only when it is absent, so it must reach the context.
