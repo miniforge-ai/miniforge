@@ -338,6 +338,38 @@
         (is (= (+ (:input_tokens turn-usage) (:output_tokens turn-usage)) (:tokens totals)))
         (is (not (contains? totals :tokens-unavailable?)))))))
 
+(deftest ^{:stratum 2} a-callback-that-throws-mid-stream-keeps-what-was-reported-test
+  (let [throw-when (fn [pred] (fn [chunk]
+                                (when (pred chunk)
+                                  (throw (IllegalStateException. "callback")))))
+        totals-after-throw (fn [make-client on-chunk]
+                             (let [ledger (llm/create-usage-ledger)]
+                               (is (thrown? IllegalStateException
+                                            (llm/complete-stream (make-client ledger)
+                                                                 {:prompt "one"} on-chunk)))
+                               (llm/usage-totals ledger)))]
+    (testing "a throw on the chunk that carries the final usage keeps it exact"
+      (let [totals (totals-after-throw (fn [ledger] (ledger-client ledger streamed-turn))
+                                       (throw-when :usage))]
+        (is (= 1 (:calls totals)))
+        (is (= (+ (:input_tokens turn-usage) (:output_tokens turn-usage)) (:tokens totals)))
+        (is (not (contains? totals :tokens-unavailable?)))))
+    (testing "a throw before the final usage keeps per-message usage as a lower bound"
+      (let [message (json/generate-string
+                     {:type "assistant"
+                      :message {:id "msg_1" :content [{:type "text" :text "partial"}]
+                                :usage {:input_tokens 50 :output_tokens 5}}})
+            claude (fn [ledger]
+                     (llm/create-client {:backend :claude
+                                         :usage-ledger ledger
+                                         :stream-exec-fn (fn [_cmd on-line _opts]
+                                                           (on-line message)
+                                                           {:out message :err "" :exit 0})}))
+            totals (totals-after-throw claude (throw-when (comp seq :delta)))]
+        (is (= 1 (:calls totals)))
+        (is (= 55 (:tokens totals)))
+        (is (true? (:tokens-unavailable? totals)))))))
+
 (deftest ^{:stratum 2} a-call-that-throws-is-counted-as-unknown-usage-test
   (testing "an interrupted stream rethrows, and the ledger counts the call as unknown usage"
     (let [ledger (llm/create-usage-ledger)
