@@ -73,7 +73,10 @@ any future helper call, without threading usage through each caller.
    invocation. `complete-stream*` hands `handle-streaming` the recorder on
    the client. Since #2589, the response returned after the retry
    carries both invocations' costs; it is not recorded again, so the
-   first invocation's cost is counted once.
+   first invocation's cost is counted once. A stream that needs no retry
+   is recorded the same way: its response is built and recorded before
+   the final `on-chunk` callback, so a callback that throws does not turn
+   its measured usage into unknown usage.
 3. `responses/llm-success` marks a success built without a usage map, or
    with an empty one, `:usage-unavailable? true`. An HTTP provider that
    sends neither count produces the empty map. Its `:tokens` stays 0 so arithmetic holds,
@@ -109,7 +112,8 @@ any future helper call, without threading usage through each caller.
    - After an empty-stream retry, the ledger counts the first
      invocation's cost once. A final callback that throws after the retry
      leaves both invocations with their measured usage and no third,
-     unknown call.
+     unknown call. A final callback that throws after a stream with no
+     retry leaves that call's measured tokens.
 2. Mutation check: without recording in `complete*`, the client test
    fails. Without recording the thrown call, the throw test fails. Treating
    failed calls as exact fails 3 assertions. Dropping the cache check or
@@ -117,9 +121,10 @@ any future helper call, without threading usage through each caller.
    around the system-prompt file instead fails the failed-write case.
    Recording every throw even after a call recorded itself fails 3
    assertions (a third call); not recording a thrown retry fails the
-   throwing-retry test.
+   throwing-retry test. Recording the streamed response after the final
+   callback again fails the no-retry callback test.
 3. All llm test namespaces under the shared JVM lock, after merging main:
-   325 tests, 1822 assertions, 0 failures.
+   326 tests, 1826 assertions, 0 failures.
 
 ## Deployment Plan
 

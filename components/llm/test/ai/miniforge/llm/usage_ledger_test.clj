@@ -278,6 +278,21 @@
     (is (:success resp))
     (is (= (+ (:input_tokens turn-usage) (:output_tokens turn-usage)) (:tokens resp)))))
 
+(deftest ^{:stratum 2} a-final-callback-that-throws-keeps-the-measured-usage-test
+  (testing "the stream completed and reported its usage before the final callback threw"
+    (let [ledger (llm/create-usage-ledger)
+          client (ledger-client ledger streamed-turn)
+          final-chunk-throws (fn [chunk]
+                               ;; Only the final chunk carries :timeout.
+                               (when (contains? chunk :timeout)
+                                 (throw (IllegalStateException. "callback"))))]
+      (is (thrown? IllegalStateException
+                   (llm/complete-stream client {:prompt "one"} final-chunk-throws)))
+      (let [totals (llm/usage-totals ledger)]
+        (is (= 1 (:calls totals)))
+        (is (= (+ (:input_tokens turn-usage) (:output_tokens turn-usage)) (:tokens totals)))
+        (is (not (contains? totals :tokens-unavailable?)))))))
+
 (deftest ^{:stratum 2} a-call-that-throws-is-counted-as-unknown-usage-test
   (testing "an interrupted stream rethrows, and the ledger counts the call as unknown usage"
     (let [ledger (llm/create-usage-ledger)

@@ -454,11 +454,10 @@
           fallback? (and (not (false? (:empty-stream-fallback? request)))
                          (cli-output/blank-streaming-success? exit-code final-content
                                                               tool-call-count usage))
-          ;; With a retry the call makes two backend invocations, and the
-          ;; usage ledger gets each one as soon as its outcome is known
-          ;; (`usage-ledger/record-call!`), so neither a retry that throws
-          ;; nor a final callback that throws loses one. A client called
-          ;; outside its record has no recorder.
+          ;; The usage ledger gets each backend invocation of the call as
+          ;; soon as its outcome is known (`usage-ledger/record-call!`), so
+          ;; neither a retry that throws nor a final callback that throws
+          ;; loses one. A client called outside its record has no recorder.
           record-own! (get client :usage-ledger/record-own! identity)
           ;; The empty first invocation exited 0, so the backend ran it, and
           ;; it reported no usage, though it may have reported its cost.
@@ -499,7 +498,58 @@
               usage-unavailable? (assoc :usage-unavailable? true)
               (seq costs) (assoc :cost-usd (reduce + costs))
               (and (seq costs) cost-incomplete?) (assoc :cost-unavailable? true))))
-        (do
+        ;; Cost fallback: some backends (e.g. older Claude Code
+        ;; CLI versions, the codex stream parser) don't surface
+        ;; total_cost_usd in the result frame, so
+        ;; @accumulated-cost stays nil. Then the cost is the table
+        ;; estimate for the effective model where it can be known
+        ;; (`cost-estimate/known-estimate`), else unknown: a partial,
+        ;; cached, unpriced or out-of-range estimate would read
+        ;; downstream as a measured cost (#2378).
+        (let [effective-model (:model request-with-model)
+              ;; Never estimate from partial usage: it would read as the
+              ;; call's cost. A cost the backend reported stays exact.
+              resolved-cost (or @accumulated-cost
+                                (when-not usage-unavailable?
+                                  (cost-estimate/known-estimate usage effective-model)))
+              response
+              (if (zero? exit-code)
+                (cond-> (streaming-success-response final-content exit-code
+                                                    usage resolved-cost
+                                                    stop-reason num-turns
+                                                    tool-call-count final-message-preview
+                                                    (:err result) @cli-text)
+                  (seq tools) (assoc :tools-called tools)
+                  session-id  (assoc :session-id session-id)
+                  usage-unavailable? (assoc :usage-unavailable? true)
+                  (seq parse-anomaly-report)
+                  (assoc :stream-parse-anomalies parse-anomaly-report))
+                ;; A run that was cut (timeout) or died still consumed
+                ;; tokens and made tool calls; carry them so the role's
+                ;; bookkeeping (`implementer/llm-called`) reports what
+                ;; actually happened instead of `:tokens 0 :tools-called []`
+                ;; (2026-09-04 trap-bench series 9).
+                (cond-> (streaming-error-response final-content exit-code (:err result)
+                                                  diagnostic-content
+                                                  timeout-info stop-reason num-turns
+                                                  tool-call-count final-message-preview
+                                                  usage
+                                                  ;; effective model actually invoked (honors per-request :model)
+                                                  (model-registry/context-window-for-model-id
+                                                   (:model request-with-model)))
+                  (seq tools)   (assoc :tools-called tools)
+                  ;; Cost is known when the backend reported one
+                  ;; (total_cost_usd) or usage of a priced model lets
+                  ;; us estimate it — same as the success branch.
+                  (some? resolved-cost)
+                  (assoc :cost-usd resolved-cost)
+                  session-id    (assoc :session-id session-id)
+                  usage-unavailable? (assoc :usage-unavailable? true)
+                  (seq parse-anomaly-report)
+                  (assoc :stream-parse-anomalies parse-anomaly-report)))]
+          ;; The call's usage is known here. It is recorded before the final
+          ;; callback, which may throw, so the throw loses no measured usage.
+          (record-own! response)
           (on-chunk {:delta ""
                      :done? true
                      :content final-content
@@ -512,54 +562,7 @@
             (log/info logger :system :agent/stop-reason
                       {:data {:stop-reason stop-reason :num-turns num-turns
                               :content-length (count final-content)}}))
-          ;; Cost fallback: some backends (e.g. older Claude Code
-          ;; CLI versions, the codex stream parser) don't surface
-          ;; total_cost_usd in the result frame, so
-          ;; @accumulated-cost stays nil. Then the cost is the table
-          ;; estimate for the effective model where it can be known
-          ;; (`cost-estimate/known-estimate`), else unknown: a partial,
-          ;; cached, unpriced or out-of-range estimate would read
-          ;; downstream as a measured cost (#2378).
-          (let [effective-model (:model request-with-model)
-                ;; Never estimate from partial usage: it would read as the
-            ;; call's cost. A cost the backend reported stays exact.
-            resolved-cost (or @accumulated-cost
-                              (when-not usage-unavailable?
-                                (cost-estimate/known-estimate usage effective-model)))]
-            (if (zero? exit-code)
-              (cond-> (streaming-success-response final-content exit-code
-                                                  usage resolved-cost
-                                                  stop-reason num-turns
-                                                  tool-call-count final-message-preview
-                                                  (:err result) @cli-text)
-                (seq tools) (assoc :tools-called tools)
-                session-id  (assoc :session-id session-id)
-                usage-unavailable? (assoc :usage-unavailable? true)
-                (seq parse-anomaly-report)
-                (assoc :stream-parse-anomalies parse-anomaly-report))
-              ;; A run that was cut (timeout) or died still consumed
-              ;; tokens and made tool calls; carry them so the role's
-              ;; bookkeeping (`implementer/llm-called`) reports what
-              ;; actually happened instead of `:tokens 0 :tools-called []`
-              ;; (2026-09-04 trap-bench series 9).
-              (cond-> (streaming-error-response final-content exit-code (:err result)
-                                                diagnostic-content
-                                                timeout-info stop-reason num-turns
-                                                tool-call-count final-message-preview
-                                                usage
-                                                ;; effective model actually invoked (honors per-request :model)
-                                                (model-registry/context-window-for-model-id
-                                                 (:model request-with-model)))
-                (seq tools)   (assoc :tools-called tools)
-                ;; Cost is known when the backend reported one
-                ;; (total_cost_usd) or usage of a priced model lets
-                ;; us estimate it — same as the success branch.
-                (some? resolved-cost)
-                (assoc :cost-usd resolved-cost)
-                session-id    (assoc :session-id session-id)
-                usage-unavailable? (assoc :usage-unavailable? true)
-                (seq parse-anomaly-report)
-                (assoc :stream-parse-anomalies parse-anomaly-report)))))))))
+          response)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
