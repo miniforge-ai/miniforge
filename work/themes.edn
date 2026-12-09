@@ -9,8 +9,8 @@
 ;; this theme is trying to achieve" lives in :theme/informative-spec.
 ;; Anchoring contracts live in :theme/normative-refs.
 ;;
-;; See .standards/foundations/work-spec-authoring.mdc (Dewey 021) for the
-;; full authoring contract enforced at review time.
+;; See standards/miniforge/foundations/work-spec-authoring.mdc (Dewey 021)
+;; for the full authoring contract enforced at review time.
 
 {:dogfood-resilience
  {:theme/id :dogfood-resilience
@@ -26,11 +26,12 @@
     :relation :primary}
    {:doc "specs/normative/N2-workflows.md" :section "§1.1 #5"
     :relation :supporting}
-   {:doc "specs/normative/N3-event-stream.md" :section "§3.17"
+   {:doc "specs/normative/N3-event-stream.md"
+    :section "§3.21 Workflow Control & Checkpoint Events"
     :relation :supporting}]
   :theme/completion-criteria
   ["checkpoint + resume works end-to-end — a killed run resumes with no re-run of successful phases"
-   "watchdog detects a stalled LLM stream within 90s and recovers via backend session-resume"
+   "a stalled LLM stream is detected within the llm client's stream idle timeout (the watchdog is its backstop) and recovers via backend session-resume"
    "worktree contents survive process death via scratch-ref; `miniforge recover <id>` restores them"
    "specs declaring :spec/depends-on block until their deps land"
    "event log carries tool names + args + results at trace level, not just 'tool-calling' pings"]
@@ -61,16 +62,18 @@
   :theme/title "Polylith compliance"
   :theme/description
   "Keep `poly check` at zero errors and warnings so structural drift cannot
-   weaken release signal. The remaining active work is TUI optional-phase
-   loading: raw test errors and project summaries must agree without adding
-   unnecessary project dependencies."
+   weaken release signal. The remaining active work is optional phase
+   loading: a project that omits a listed phase brick reports a skip
+   instead of failing unrelated tests, without adding unnecessary project
+   dependencies."
   :theme/informative-spec nil
   :theme/normative-refs
-  [{:doc "specs/normative/N1-architecture.md" :section "§4 Polylith conventions"
+  [{:doc "specs/normative/N1-architecture.md"
+    :section "§4 Polylith Component Boundaries; §8.4 N1.AR.3-N1.AR.6"
     :relation :primary}
-   {:doc ".standards/frameworks/polylith.mdc" :relation :primary}
-   {:doc ".standards/frameworks/polylith-composition.mdc" :relation :supporting}
-   {:doc ".standards/frameworks/polylith-tool.mdc" :relation :supporting}]
+   {:doc "standards/miniforge/frameworks/polylith.mdc" :relation :primary}
+   {:doc "standards/miniforge/frameworks/polylith-composition.mdc" :relation :supporting}
+   {:doc "standards/miniforge/frameworks/polylith-tool.mdc" :relation :supporting}]
   :theme/completion-criteria
   ["`poly check` reports 0 errors + 0 actionable warnings on main"
    "CI workflow runs `poly check` as a gate before test/build"
@@ -82,11 +85,13 @@
  {:theme/id :dag-orchestration
   :theme/title "DAG orchestration"
   :theme/description
-  "Miniforge's DAG executor exists and is wired but never fires for
-   LLM-generated plans because `plan-from-agent` output doesn't reach
-   the DAG check with a :plan/id. Unlocking this turns every non-trivial
-   spec from a monolithic implement phase into parallel child workflows
-   — the single biggest leverage point for dogfood efficiency."
+  "The DAG executor fires for LLM-generated plans: planner output
+   carries a :plan/id, and every plan with tasks runs through the DAG
+   executor, so independent tasks run as parallel child workflows
+   instead of one monolithic implement phase — the single biggest
+   leverage point for dogfood efficiency. Remaining:
+   reject cyclic plans at plan time and pin activation with an
+   end-to-end test."
   :theme/informative-spec "specs/informative/I-DAG-ORCHESTRATION.md"
   :theme/normative-refs
   [{:doc "specs/normative/N2-workflows.md" :section "§13"
@@ -152,8 +157,12 @@
    agent CLI, not ours."
   :theme/informative-spec nil
   :theme/normative-refs
-  [{:doc "specs/normative/N1-architecture.md" :section "§2 capsule agent-agnosticism"
-    :relation :primary}]
+  [{:doc "specs/normative/N11-task-capsule-isolation.md"
+    :section "§6 Agent Invocation Model"
+    :relation :primary}
+   {:doc "specs/normative/N1-architecture.md"
+    :section "§6.1 Agent Invocation Protocol"
+    :relation :supporting}]
   :theme/completion-criteria
   ["claude, codex, cursor-agent, gh-copilot, open-codex all run the same fixture spec end-to-end with equivalent outputs"
    "Each backend's args builder passes MCP config + tool allowlist"
@@ -230,11 +239,14 @@
    drop-in rather than a second migration."
   :theme/informative-spec "docs/architecture/rfc-ariadne-adoption.md"
   :theme/normative-refs
-  [{:doc "docs/architecture/rfc-ariadne-adoption.md" :section "Suggested adoption order, step 3"
+  [{:doc "docs/architecture/rfc-ariadne-adoption.md"
+    :section "Suggested adoption order, step 3; contradiction table row 2"
     :relation :primary}
-   {:doc "docs/architecture/ariadne.md" :section "sections 2-4 (tenants, principals, relations) and 13.6 (registry discipline)"
+   {:doc "docs/architecture/ariadne/tenancy-ownership-access.md"
+    :section "tag ariadne/v1.6.1: §2-§4 (tenants, principals, relations), §5 (invocation context), §6 (ownership defaults), §9 (migration), §11.1-§11.2 (agent principals, delegation), §13.6 (registry)"
     :relation :primary}
-   {:doc "docs/architecture/diagrams/README.md" :section "T3 contradiction register, #2 and the tenancy-ABSENT note"
+   {:doc "docs/architecture/diagrams/t3-delta.svg"
+    :section "Contradiction register #2 and the tenancy note"
     :relation :supporting}]
   :theme/completion-criteria
   ["a tenant and a principal are objects, and one named boundary function establishes them"
@@ -302,21 +314,26 @@
    is wired solely to :observe — so a normal SDLC run never enforces them.
    Rules reach agents as advisory prompt text; nothing fails a run for a DRY,
    dead-code, lint, or format violation (dogfood PR #979 shipped exactly those
-   with the pack present). Close the binding seam N4-delta deferred: compile
+   with the pack present). Close the binding seam N4 §3.1 requires: compile
    pack rules into N4 §3.1 check-fns, execute the pack-derived gate set in
-   verify/review keyed off :applies-to {:phases} with :error -> block, model
-   the mechanical tool gates (lint/format) as policy capabilities, and emit
-   per-rule evidence per run."
+   verify/review through N4 §5.4 gate bindings, with :critical and :high
+   violations blocking (N4 §2.3.1), model the mechanical tool gates
+   (lint/format) as policy capabilities, and emit per-rule evidence per
+   run."
   :theme/informative-spec nil
   :theme/normative-refs
   [{:doc "specs/normative/N4-policy-packs.md"
-    :section "§3 Gate Execution Contract; §2.3.1 Rule Severity Levels"
+    :section "§3 Gate Execution Contract; §2.3.1 Severity Levels"
     :relation :primary}
-   {:doc "specs/normative/N4-delta-policy-compilation-contract.md"
+   {:doc "specs/normative/N4-policy-packs.md"
+    :section "§2.3.2 Enforceability; §2.3.3 Rule Provenance; §5.4 Gate Binding"
+    :relation :supporting}
+   {:doc "specs/normative/N13-policy-injection-and-standards-learning.md"
+    :section "§4.6 Compilation obligation"
     :relation :supporting}]
   :theme/completion-criteria
   ["Every enabled pack rule resolves to an executable check-fn of shape [artifacts context] -> {:passed? :violations} per N4 §3.1 — zero enabled rules with no enforcement mechanism"
-   "verify and review execute the pack-derived gate set filtered by the rule's :applies-to {:phases}; a violation from a rule with :rule/severity :error blocks phase completion per N4 §2.3.1"
+   "verify and review execute the pack-derived gate set bound per N4 §5.4; a :critical or :high violation blocks phase completion per N4 §2.3.1"
    "lint and format are modeled as policy capabilities bound to clj-kondo / cljfmt, not standalone bb tasks outside the governed pipeline"
    "a DRY / dead-code / unwired-command violation fails a dogfood run before the PR opens (regression guard for PR #979)"
    "every run emits per-rule-id applied/passed/failed evidence; a human can see which policies gated a given workflow"]
@@ -332,7 +349,7 @@
    first rung that leaked (coverage, routing, anchoring, delivery,
    attention, learning), and the gap report shows each rung beside its
    member misses. The ledger, classifier, phase wiring and report are on
-   main; two report slots are not yet measured."
+   main, and every slot is measured."
   :theme/informative-spec "work/done/codex-gap-instrument.spec.edn"
   :theme/normative-refs
   [{:doc "Thesium Codex SPEC T2 (SPEC-GAP.md)"
@@ -340,5 +357,9 @@
     :relation :primary}]
   :theme/completion-criteria
   ["Every slot of the gap report carries a measured value beside its member list; none reads :not-instrumented"]
-  :theme/status :in-flight
-  :theme/owner :christopher}}
+  :theme/status :complete
+  :theme/owner :christopher
+  :theme/completed #inst "2026-11-15"
+  :theme/completion-note
+  "The last two unmeasured slots landed: the consultation match rate
+   (#2519) and learning latency from miss to harvest decision (#2520)."}}

@@ -1,0 +1,10 @@
+[
+  {"repo":"Aider-AI/aider","reason":"Coding assistant with a substantial implementation"},
+  {"repo":"microsoft/magentic-ui","reason":"Interactive agent application from a different product domain"},
+  {"repo":"stanfordnlp/dspy","reason":"Language model program optimization and evaluation"},
+  {"repo":"shepherd-agents/shepherd","reason":"Research runtime and supervision substrate"},
+  {"repo":"pantsbuild/pants","reason":"Build system outside the agent framework category"},
+  {"repo":"dagster-io/dagster","reason":"Asset-oriented data orchestration"},
+  {"repo":"josedab/agenttrace","reason":"Coding agent observability"},
+  {"repo":"riponcm/projectmem","reason":"Small local project memory tool"}
+]

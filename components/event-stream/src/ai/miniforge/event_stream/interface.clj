@@ -84,8 +84,16 @@
 
 (def ^{:stratum 0} cancel!
   "Set the control-state atom's :stopped flag true. Returns the new
-   state map."
+   state map. The 2-arity also records the cancel's
+   {:cancel/requested-by :cancel/source :action/id?}; the first record is
+   kept."
   control-state/cancel!)
+
+(def ^{:stratum 0} cancellation
+  "Return the first recorded cancel's
+   {:cancel/requested-by :cancel/source :action/id?} map, or nil when no
+   cancel recorded one."
+  control-state/cancellation)
 
 (def ^{:stratum 0} paused?
   "Return the boolean :paused flag from a control-state atom."
@@ -141,6 +149,15 @@
    (:org/id, :workspace/id, :repo/id, :auth/context, :event/parent-id,
    :agent/id, :agent/instance-id)."
   stream/create-envelope)
+
+(def ^{:stratum 0} continue-sequence!
+  "`(continue-sequence! stream workflow-id persisted-events)`: start
+   `workflow-id`'s sequence numbers on `stream` (from `create-event-stream`)
+   after the highest one in `persisted-events`, the events earlier
+   processes published for that run. A resumed run continues its original
+   sequence (N3 §3.21). Never lowers the stream's counter. Pass the same id
+   value the run's events are built with. Returns the next sequence number."
+  stream/continue-sequence!)
 
 (def ^{:stratum 0} publish!
   "Publish an event to the stream: fan out to sinks, append to the
@@ -249,6 +266,11 @@
   "`(event-file-ms file-name)`: the epoch ms an event file name records,
    in any grammar the sink has used; nil for any other name."
   naming/event-file-ms)
+
+(def ^{:stratum 0} manifest-filename
+  "The per-workflow manifest's file name. The manifest sits beside the
+   event files in a workflow's events directory but is not an event."
+  cleanup/manifest-filename)
 
 (def ^{:stratum 0} serialize-event
   "Serialize an event map to the canonical Transit-JSON wire string —
@@ -469,6 +491,24 @@
    :failure/class. Current drafts require the class and may carry
    :workflow/failure-phase in opts."
   events/workflow-failed)
+
+(def ^{:stratum 0} valid-cancellation?
+  "True for a cancel record :workflow/cancelled accepts: a non-blank
+   requester, a source N3 names, and an action id for a :control-action
+   source."
+  events/valid-cancellation?)
+
+(def ^{:stratum 0} workflow-cancelled
+  "Build and return a :workflow/cancelled event envelope map (N3): a run
+   an operator stopped, reported apart from :workflow/completed and
+   :workflow/failed. Takes the cancel's
+   {:cancel/requested-by :cancel/source :action/id?} and the run's
+   duration in ms. Returns an :invalid-input anomaly when the requester is
+   not a non-blank string, the source is not one N3 names (:cli :api :tui
+   :supervisor :control-action), a :control-action
+   source has no :action/id uuid, or the duration is not a non-negative
+   integer."
+  events/workflow-cancelled)
 
 (def ^{:stratum 0} llm-request
   "Build and return an :llm/request event envelope map for an LLM call
@@ -1105,6 +1145,11 @@
   "`(workflow-events-dir base-dir workflow-id)`: the first existing of the
    archived → live → legacy directories of a workflow, or nil."
   reader/workflow-events-dir)
+
+(def ^{:stratum 0} workflow-id-segment
+  "`(workflow-id-segment workflow-id)`: the id as one filesystem-safe path
+   segment; ids with separators or `..` map to a stable hashed name."
+  naming/workflow-id-segment)
 
 (def ^{:stratum 0} event-order-key
   "`(event-order-key event)`: [timestamp-ms sequence-number], the order to

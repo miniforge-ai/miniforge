@@ -39,7 +39,7 @@
    [ai.miniforge.gate.test]
    [ai.miniforge.gate.policy]
    [ai.miniforge.gate.codex-consultation]
-   [ai.miniforge.gate.stale-references]
+   [ai.miniforge.gate.stale-references.check]
    [ai.miniforge.gate.precommit-discipline]
    [ai.miniforge.gate.behavioral]
    [ai.miniforge.gate.opsv]
@@ -51,9 +51,11 @@
    ;; :no-secrets capabilities without an explicit caller.
    [ai.miniforge.gate.capabilities]
    [ai.miniforge.event-stream.interface :as events]
+   [ai.miniforge.gate.event-context :as event-context]
    [ai.miniforge.gate.no-secrets :as no-secrets]
    [ai.miniforge.gate.registry :as registry]
    [ai.miniforge.gate.result :as check-result]
+   [ai.miniforge.gate.schema :as gate-schema]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.schema.interface :as schema]))
 
@@ -91,7 +93,7 @@
 
 ;;------------------------------------------------------------------------------ Layer 0.5
 ;; Gate result predicates
-(def ^{:stratum 0} passed?
+(def ^{:stratum 0 :malli/schema [:=> [:cat [:maybe :map]] :boolean]} passed?
   "Check if a gate result passed. Accepts the legacy `:passed?` shape
    and the canonical `response/success` / `response/error` shape; see
    `ai.miniforge.gate.result/passed?`, the one reader every gate-result
@@ -110,7 +112,8 @@
                           :started events/gate-started
                           :passed events/gate-passed
                           :failed events/gate-failed)]
-        (events/publish! stream (constructor stream (:workflow/id ctx) gate-kw extra extra2))))
+        (events/publish! stream (constructor stream (event-context/workflow-id ctx)
+                                             gate-kw extra extra2))))
     (catch Exception _ nil)))
 
 (defn- ^{:stratum 0} repair-succeeded?
@@ -145,6 +148,7 @@
 
 (defn ^{:stratum 1} failed?
   "Check if a gate result failed. See `passed?` for accepted shapes."
+  {:malli/schema [:=> [:cat [:maybe :map]] :boolean]}
   [result]
   (not (passed? result)))
 
@@ -158,6 +162,7 @@
 
    Returns:
      {:passed? bool :errors [...] :gate gate-kw}"
+  {:malli/schema [:=> [:cat :keyword :any [:maybe :map]] gate-schema/CheckResult]}
   [gate-kw artifact ctx]
   (let [{:keys [check]} (get-gate gate-kw)
         start-ms (System/currentTimeMillis)]
@@ -191,6 +196,7 @@
 
    Returns the gate's repair result (either `{:success? bool :artifact ...}`
    or a `response/success` map) with `:gate gate-kw` assoc'd on top."
+  {:malli/schema [:=> [:cat :keyword :any :any [:maybe :map]] gate-schema/RepairResult]}
   [gate-kw artifact errors ctx]
   (let [{:keys [repair]} (get-gate gate-kw)]
     (if repair
@@ -256,6 +262,7 @@
 
    Returns:
      {:passed? bool :results [...]}"
+  {:malli/schema [:=> [:cat [:sequential :keyword] :any [:maybe :map]] gate-schema/ChecksResult]}
   [gate-kws artifact ctx]
   (let [results (mapv #(check-gate % artifact ctx) gate-kws)
         all-passed? (every? passed? results)]

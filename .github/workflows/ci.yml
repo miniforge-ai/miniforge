@@ -124,6 +124,15 @@ jobs:
           bb lint:clj:all 2>&1 | tee clj-kondo.log
           echo "::endgroup::"
 
+      # clj-kondo reads the types generated from Malli function schemas. A
+      # schema change without `bb lint:malli-types` leaves them stale.
+      - name: Check Malli clj-kondo types
+        run: |
+          set -o pipefail
+          echo "::group::Malli clj-kondo types"
+          bb lint:malli-types:check 2>&1 | tee malli-types.log
+          echo "::endgroup::"
+
       # Guards the hand-maintained :extra-paths lists in bb.edn: loads each
       # such task's entry namespaces in a fresh bb process (no execution).
       # Without this, a grown require chain breaks `bb miniforge run` etc.
@@ -133,6 +142,16 @@ jobs:
           set -o pipefail
           echo "::group::bb task classpath load check"
           bb check:bb-classpaths 2>&1 | tee bb-classpaths.log
+          echo "::endgroup::"
+
+      # io/resource reads the first copy of a path on the classpath. Two
+      # bricks shipping the same resource path read one copy between
+      # them, by classpath order, and nothing else reports it.
+      - name: Check resource path collisions
+        run: |
+          set -o pipefail
+          echo "::group::Resource path collisions"
+          bb check:resource-collisions 2>&1 | tee resource-collisions.log
           echo "::endgroup::"
 
       - name: Lint Markdown
@@ -149,7 +168,9 @@ jobs:
           name: lint-logs-${{ github.sha }}
           path: |
             clj-kondo.log
+            malli-types.log
             bb-classpaths.log
+            resource-collisions.log
             markdownlint.log
           retention-days: 7
 
@@ -193,6 +214,12 @@ jobs:
           restore-keys: |
             clojure-${{ runner.os }}-
 
+      # mcp-context-server's context_grep falls back to ripgrep for files
+      # outside its cache, and its tests search through it. The runner
+      # image does not ship rg.
+      - name: Install ripgrep
+        run: bb install:ripgrep:apt
+
       # Pull requests use stable-derived changed-and-affected scope. Main
       # pushes keep the full suite as the stable-tag authority (`bb test:all`
       # is `bb test:poly`, `bb test:integration` and `bb test:dev`, split
@@ -211,8 +238,9 @@ jobs:
           fi
           echo "::endgroup::"
 
-      # Every *_test.clj under projects/miniforge/{test,integration} and
-      # projects/miniforge-core/test, on pull requests and main alike.
+      # Every *_test.clj under projects/miniforge/{test,integration},
+      # projects/miniforge-core/test and projects/agent-environments/test,
+      # on pull requests and main alike.
       # Polylith never runs these (they are not on the projects' :test
       # paths), so this step is their only CI coverage. It replaces the
       # per-namespace OPSV, gate-journal and failure-publication steps that

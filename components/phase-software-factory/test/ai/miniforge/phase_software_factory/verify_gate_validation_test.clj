@@ -23,7 +23,9 @@
   (:require
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.gate.interface :as gate]
+   [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase-software-factory.verify :as verify]
+   [ai.miniforge.phase-software-factory.verify.output-config :as output-config]
    [ai.miniforge.phase-software-factory.verify.result :as verify-result]
    [ai.miniforge.response.interface :as response]))
 
@@ -41,6 +43,14 @@
   "`run-tests!`'s result for a suite with 2 failing tests of 3."
   (verify-result/summary false 3 3 2 0 "3 tests, 3 assertions, 2 failures"))
 
+(def ^{:stratum 0} ^:private sigkill
+  "SIGKILL's signal number, the one the kernel's out-of-memory killer sends."
+  9)
+
+(def ^{:stratum 0} ^:private timed-out-message
+  "A test runner timeout's message, as `run-tests!` reports it."
+  "Verify test runner timed out after 1000ms (cmd: bb test)")
+
 (defn- ^{:stratum 0} complete-with-no-findings
   [& _]
   {:success true :content "[]"})
@@ -55,11 +65,28 @@
         checked  (gate/check-gates (:gates verify/default-config) artifact ctx)]
     (gate/gates->envelope checked (nil? artifact))))
 
+(defn- ^{:stratum 0} tests-pass-error
+  "The first error :tests-pass reports on the entered verify `ctx`."
+  [ctx]
+  (-> (gate/check-gates [:tests-pass] (response/phase-output (:phase ctx)) ctx)
+      :failed-gates first :errors first))
+
 (defn- ^{:stratum 0} reason-codes
   [envelope]
   (set (map :reason/code (:envelope/reasons envelope))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private oom-killed-run
+  "`run-tests!`'s result for a run SIGKILL stopped after its namespaces so
+   far passed, parsed by the runner's own parser so the shape matches
+   production."
+  (verify/parse-test-output "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors.\n"
+                            (+ output-config/signal-exit-base sigkill)))
+
+(def ^{:stratum 1} ^:private timed-out-run
+  "`run-tests!`'s result for a run that timed out."
+  (assoc (verify-result/test-error-result timed-out-message) :timed-out? true))
 
 (defn- ^{:stratum 1} verify-ctx
   []
@@ -102,3 +129,18 @@
              (response/phase-output (:phase ctx))))
       (is (not (contains? (reason-codes envelope) :reason/missing-artifact)))
       (is (not (gate/decision-allowed? envelope))))))
+
+(deftest ^{:stratum 2} a-run-that-failed-outside-any-test-is-denied-for-its-cause-test
+  (testing "given a run SIGKILL stopped after clean namespaces → denied with
+            verify's signal message, not as \"1 test failed\""
+    (let [ctx   (entered-verify (verify-ctx) oom-killed-run)
+          error (tests-pass-error ctx)
+          exit  (+ output-config/signal-exit-base sigkill)]
+      (is (= :verify-error (:type error)))
+      (is (= (messages/t :verify/killed-by-signal {:exit-code exit :signal sigkill})
+             (:message error)))
+      (is (= [] (:failures error)))))
+  (testing "given a timed-out run → denied with its timeout message"
+    (let [error (tests-pass-error (entered-verify (verify-ctx) timed-out-run))]
+      (is (= :verify-error (:type error)))
+      (is (= timed-out-message (:message error))))))

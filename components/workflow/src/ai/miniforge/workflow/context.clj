@@ -36,6 +36,9 @@
                                  :pending | :running | :paused | :completed |
                                  :failed | :cancelled |
                                  :completed-with-warnings
+   :execution/cancellation     — Who cancelled a :cancelled run and from where
+                                 (`es/cancel!`'s record), for its
+                                 :workflow/cancelled event
    :execution/fsm-machine      — Compiled execution machine for this run
    :execution/fsm-state        — Authoritative machine snapshot
 
@@ -67,6 +70,10 @@
    :execution/redirect-count   — Derived from machine context
    :execution/unpersisted-phases — Phases whose boundary persist committed
                                  nothing; the next boundary commit names them
+   :execution/gate-failure-history — Every gate-denied phase result's
+                                 {:phase :gate-failures}, oldest first;
+                                 :execution/phase-results keeps only the
+                                 latest. Not persisted.
 
    ### Phase Result Schema
    Entries in :execution/phase-results follow the shape:
@@ -126,7 +133,9 @@
    :policy-packs   — Policy packs the pack gates evaluate
    (the full list is execution-passthrough-option-keys)"
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.event-stream.interface :as es]
             [ai.miniforge.logging.interface :as log]
+            [ai.miniforge.phase.interface :as phase]
             [ai.miniforge.response.interface :as response]
             [ai.miniforge.workflow.checkpoint-store-paths :as checkpoint-paths]
             [ai.miniforge.workflow.fsm :as fsm]
@@ -135,6 +144,17 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} ^:private unrecorded-cancellation
+  "N3 requires a cancel's requester and source. A stop set with no record
+   (`es/cancel!` with one argument, which only the control-plane adapter's
+   uncalled `send-command` does) reports this."
+  {:cancel/requested-by "unknown" :cancel/source :api})
+
+(defn ^{:stratum 0} cancelled?
+  "True for a run that ended :cancelled (N2 2.2)."
+  [ctx]
+  (= :cancelled (:execution/status ctx)))
+
 ;------------------------------------------------------------------------------ Internal helpers
 (def ^{:stratum 0} execution-passthrough-option-keys
   "Execution options that are copied onto the top-level workflow context."
@@ -142,7 +162,7 @@
    :on-phase-start :on-phase-complete
    :executor :environment-id :sandbox-workdir
    :on-chunk :event-stream :worktree-path
-   :source-root
+   :source-root :disable-dag-execution
    ;; An embedder's policy packs. The pack gates read ctx :policy-packs, and
    ;; :policy-verify / :policy-review fall back to the shipped standards
    ;; pack only when it is absent, so it must reach the context.
@@ -244,16 +264,26 @@
    `:cost-unavailable?` itself (a rolled-up DAG run), marks the total
    `:cost-unavailable? true`. The summed `:cost-usd` then covers only the
    priced part of the run, and summaries must not show it as the run's
-   measured cost."
+   measured cost.
+
+   A phase whose LLM usage is partly unknown (`:usage-unavailable?`, or
+   `:tokens-unavailable?` from a rolled-up DAG run) marks the total
+   `:tokens-unavailable? true`: the summed `:tokens` is then a lower bound.
+   Its cost is incomplete too unless the phase carries a `:cost-usd` the
+   backend reported (Claude can report `total_cost_usd` with no usage)."
   [exec-metrics phase-metrics]
   (let [tokens (:tokens phase-metrics)
+        usage-unknown? (or (true? (:usage-unavailable? phase-metrics))
+                           (true? (:tokens-unavailable? phase-metrics)))
         unpriced? (or (true? (:cost-unavailable? phase-metrics))
-                      (and (number? tokens) (pos? tokens)
-                           (nil? (:cost-usd phase-metrics))))]
+                      (and (nil? (:cost-usd phase-metrics))
+                           (or usage-unknown?
+                               (and (number? tokens) (pos? tokens)))))]
     (cond-> (merge-with (fn [a b] (+ (or a 0) (or b 0)))
                         exec-metrics
                         (select-keys phase-metrics [:tokens :cost-usd :duration-ms]))
-      unpriced? (assoc :cost-unavailable? true))))
+      unpriced? (assoc :cost-unavailable? true)
+      usage-unknown? (assoc :tokens-unavailable? true))))
 
 (defn- ^{:stratum 0} ->epoch-millis
   "Coerce a :execution/started-at / :execution/ended-at value to a
@@ -276,6 +306,24 @@
     :else                                nil))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} run-outcome
+  "How a finished run RESULT ended, for its reports: :completed (as
+   `phase/succeeded?` reads it), :cancelled or :failed."
+  [result]
+  (cond (phase/succeeded? result) :completed
+        (cancelled? result) :cancelled
+        :else :failed))
+
+(defn ^{:stratum 1} cancellation
+  "Who cancelled the run in CTX and from where, for its :workflow/cancelled
+   event: as recorded at the stop, else from its control state. A missing
+   record, or one N3 does not accept, reports `unrecorded-cancellation`,
+   so the run's terminal event is never refused for it."
+  [ctx]
+  (let [recorded (or (:execution/cancellation ctx)
+                     (some-> (get-in ctx [:execution/opts :control-state]) es/cancellation))]
+    (if (es/valid-cancellation? recorded) recorded unrecorded-cancellation)))
 
 (defn- ^{:stratum 1} passthrough-option-values
   [opts]
@@ -468,6 +516,33 @@
         (assoc ctx :execution/status :completed))
       (assoc :execution/ended-at (System/currentTimeMillis))
       stamp-wall-clock-duration))
+
+(defn ^{:stratum 2} transition-to-cancelled
+  "End the run :cancelled (N2 §2.2), a terminal state apart from :failed,
+   with the same ended-at and wall-clock duration stamps as the other
+   terminal transitions. Records who cancelled it, from the run's control
+   state, as :execution/cancellation.
+
+   A run whose stopped phase already sent the machine to :cancelled keeps
+   that state. A run that completed or failed before the stop keeps its
+   outcome: the stop does not rewrite a terminal state. One parked in a
+   state with no :cancel transition is marked :cancelled directly, as
+   `transition-to-failed` does for :fail."
+  [ctx]
+  (let [status (:execution/status ctx)]
+    (if (contains? #{:completed :completed-with-warnings :failed} status)
+      ctx
+      (-> (cond
+            (cancelled? ctx) ctx
+            (:execution/fsm-machine ctx)
+            (let [result (transition-execution-result ctx :cancel)]
+              (if (anomaly/anomaly? result)
+                (assoc ctx :execution/status :cancelled)
+                result))
+            :else (assoc ctx :execution/status :cancelled))
+          (assoc :execution/cancellation (cancellation ctx))
+          (update :execution/ended-at #(or % (System/currentTimeMillis)))
+          stamp-wall-clock-duration))))
 
 (defn ^{:stratum 2} transition-to-failed
   "Transition workflow to failed state using FSM. Same wall-clock

@@ -120,9 +120,10 @@
      (assoc :workflow/origin-id (get context :execution/origin-id)))))
 
 (defn- ^{:stratum 0} resolve-task-base-branch
-  "Look up the branch task-def's scratch worktree should be forked from.
-   Returns either a branch name string (the resolved base) or an anomaly
-   map (multi-parent / non-forest).
+  "Look up the branch a zero- or single-dep task-def's scratch worktree
+   should be forked from, as a branch name string. A multi-dep task-def
+   forks off `merge-parents` instead; `dag/resolve-base-branch` throws on
+   one.
 
    When `:dag/branch-registry` is absent on context (test scaffolding
    that didn't bother building one), behaves exactly as if an empty
@@ -140,22 +141,34 @@
     (dag/resolve-base-branch (or registry (dag/create-branch-registry))
                              deps default)))
 
-(defn- ^{:stratum 0} resolve-task-pr-base-branch
+(def ^{:stratum 0} ^:private detached-spec-branch
+  "The spec branch of a run launched from a detached checkout: the CLI
+   reads the branch with `git rev-parse --abbrev-ref HEAD`, which prints
+   \"HEAD\" when no branch is checked out. It names no branch, so it is
+   never a PR base."
+  "HEAD")
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} resolve-task-pr-base-branch
   "Branch a task's release PR should target (its base) — the dep's PUSHED
    branch, so a chained task's PR stacks on the parent's published branch.
    Distinct from `resolve-task-base-branch` (the local worktree fork point).
    Falls back to the spec branch for root / not-yet-released / multi-dep
-   tasks. Always returns a branch string (never an anomaly)."
+   tasks. Returns a branch string, or nil when that spec branch is
+   `detached-spec-branch`: the run has no branch to target, so its release
+   uses the repository's default branch. Never an anomaly."
   [context task-def]
   (let [registry (some-> (get context :dag/branch-registry) deref)
         deps (vec (or (:task/deps task-def) []))
-        default (dag-plan/default-spec-branch context)]
-    (dag/resolve-pr-base-branch (or registry (dag/create-branch-registry))
-                                deps default)))
+        default (dag-plan/default-spec-branch context)
+        base (dag/resolve-pr-base-branch (or registry (dag/create-branch-registry))
+                                         deps default)]
+    (when-not (= detached-spec-branch base) base)))
 
-;------------------------------------------------------------------------------ Layer 1
+;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 1} task-sub-opts
+(defn ^{:stratum 2} task-sub-opts
   "Build execution opts for a DAG task's sub-workflow.
 
    Carries forward LLM backend and event stream from parent context.
@@ -167,6 +180,9 @@
    the sub-workflow's runner at its next phase boundary. Without it the
    runner session creates a fresh control atom nothing can reach, and
    the task runs through release and opens its PR after a cancel.
+
+   Carries the run's `:dag/test-run-slots` the same way, so every task's
+   verify phase draws from the one limit on concurrent test runs.
 
    When `task-def` is supplied, resolves its dependency to a persisted
    branch and passes it as `:branch` so the sub-workflow's
@@ -207,23 +223,18 @@
                        (merge-parents context task-def)
 
                        :else
-                       ;; v1 single-parent path returns a branch string for
+                       ;; Single-parent path returns a branch string for
                        ;; 0/1-dep tasks; lift to dag/ok so downstream
                        ;; branching has a single shape (success → dag/ok,
-                       ;; failure → anomaly map). If the v1 path ever
-                       ;; produces a map (legacy multi-parent anomaly via
-                       ;; stratum auto-wiring or similar), pass it through
-                       ;; unchanged so merge-error? still catches it.
-                       (let [s (resolve-task-base-branch context task-def)]
-                         (if (string? s)
-                           (dag/ok {:branch s})
-                           s)))
+                       ;; failure → anomaly map).
+                       (dag/ok {:branch (resolve-task-base-branch context task-def)}))
          resolved-branch (when (and base-result (dag/ok? base-result))
                            (:branch (:data base-result)))
          ;; The PR base is the dep's PUSHED branch (a chained task stacks on
          ;; the parent's published mf/... branch), NOT the local worktree
          ;; fork point above. Root tasks resolve to the spec branch → base
-         ;; unchanged. The release-executor fetches this and degrades to the
+         ;; unchanged, or to none when a detached checkout's spec branch is
+         ;; "HEAD". The release-executor fetches this and degrades to the
          ;; default if it can't be fetched.
          ;; Only for an actual task (DAG path). The single-arity
          ;; `(task-sub-opts context)` passes task-def=nil (adapter / non-DAG
@@ -247,6 +258,7 @@
        (get-in context [:execution/opts :event-stream])
        (assoc :event-stream (get-in context [:execution/opts :event-stream]))
        (:control-state context) (assoc :control-state (:control-state context))
+       (:dag/test-run-slots context) (assoc :dag/test-run-slots (:dag/test-run-slots context))
        resolved-branch (assoc :branch resolved-branch)
        pr-base-branch  (assoc :release/base-branch pr-base-branch)
        merge-anomaly  (assoc :dag/merge-anomaly merge-anomaly)))))

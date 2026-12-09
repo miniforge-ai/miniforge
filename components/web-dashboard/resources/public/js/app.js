@@ -2,26 +2,36 @@
  * Theme switching, WebSocket management, and real-time updates
  */
 
-// Theme management
-const THEMES = [
-  'warm_light',
-  'cool_light',
-  'royal_light',
-  'aurora_light',
-  'warm_dark',
-  'cool_dark',
-  'royal_dark',
-  'aurora_dark',
-  'high-contrast'
-];
+// Theme management. 'auto' follows the OS (prefers-color-scheme) and is the
+// state when nothing is stored; any other stored value, such as a retired
+// palette id, falls back to it.
+const THEMES = ['auto', 'light', 'dark', 'high-contrast'];
+const DEFAULT_THEME = 'auto';
+const THEME_STORAGE_KEY = 'miniforge-theme';
 
 function normalizeTheme(theme) {
-  const legacyMap = {
-    dark: 'aurora_dark',
-    light: 'aurora_light'
-  };
-  const normalized = legacyMap[theme] || theme;
-  return THEMES.includes(normalized) ? normalized : 'aurora_dark';
+  return THEMES.includes(theme) ? theme : DEFAULT_THEME;
+}
+
+// localStorage can be unavailable (private windows, blocked site data).
+function readStoredTheme() {
+  try {
+    return localStorage.getItem(THEME_STORAGE_KEY);
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeStoredTheme(theme) {
+  try {
+    if (theme === DEFAULT_THEME) {
+      localStorage.removeItem(THEME_STORAGE_KEY);
+    } else {
+      localStorage.setItem(THEME_STORAGE_KEY, theme);
+    }
+  } catch (e) {
+    // The choice still applies to this page; it just is not remembered.
+  }
 }
 
 function syncThemeControls(theme) {
@@ -32,10 +42,10 @@ function syncThemeControls(theme) {
 }
 
 (function initTheme() {
-  // Load saved theme or default to Aurora Dark.
-  const savedTheme = normalizeTheme(localStorage.getItem('miniforge-theme') || 'aurora_dark');
+  const savedTheme = normalizeTheme(readStoredTheme());
   document.documentElement.setAttribute('data-theme', savedTheme);
-  localStorage.setItem('miniforge-theme', savedTheme);
+  // Rewrites a retired value as the default so it is not read again.
+  writeStoredTheme(savedTheme);
   syncThemeControls(savedTheme);
   document.addEventListener('DOMContentLoaded', () => syncThemeControls(savedTheme), { once: true });
 })();
@@ -48,7 +58,7 @@ function switchTheme(theme) {
   }
 
   document.documentElement.setAttribute('data-theme', normalized);
-  localStorage.setItem('miniforge-theme', normalized);
+  writeStoredTheme(normalized);
   syncThemeControls(normalized);
 
   // Emit custom event for other components to react
@@ -56,7 +66,7 @@ function switchTheme(theme) {
 }
 
 function cycleTheme() {
-  const currentTheme = normalizeTheme(document.documentElement.getAttribute('data-theme') || 'aurora_dark');
+  const currentTheme = normalizeTheme(document.documentElement.getAttribute('data-theme'));
   const currentIndex = THEMES.indexOf(currentTheme);
   const nextTheme = THEMES[(currentIndex + 1) % THEMES.length];
   switchTheme(nextTheme);
@@ -361,11 +371,12 @@ function fleetDiscoverAndSync() {
     .catch((err) => toastError(err.message));
 }
 
-// Export functions for global use
-window.miniforge = {
+// Export functions for global use. Merge into the object i18n.js created,
+// so window.miniforge.t survives.
+window.miniforge = Object.assign(window.miniforge || {}, {
   switchTheme,
   cycleTheme,
-  getCurrentTheme: () => normalizeTheme(document.documentElement.getAttribute('data-theme') || 'aurora_dark'),
+  getCurrentTheme: () => normalizeTheme(document.documentElement.getAttribute('data-theme')),
   getAvailableThemes: () => [...THEMES],
   sendWorkflowCommand,
   postWorkflowCommand,
@@ -421,7 +432,7 @@ window.miniforge = {
       }
     }
   }
-};
+});
 
 // WebSocket connection management
 let ws = null;
@@ -435,6 +446,7 @@ function connectWebSocket() {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const wsUrl = `${protocol}//${window.location.host}/ws`;
 
+  updateConnectionStatus('connecting');
   try {
     ws = new WebSocket(wsUrl);
 
@@ -456,9 +468,9 @@ function connectWebSocket() {
       scheduleReconnect();
     };
 
+    // A close event always follows an error; onclose sets the status.
     ws.onerror = (error) => {
       console.error('WebSocket error:', error);
-      updateConnectionStatus('error');
     };
 
     ws.onmessage = (event) => {
@@ -471,7 +483,7 @@ function connectWebSocket() {
     };
   } catch (e) {
     console.error('Error creating WebSocket:', e);
-    updateConnectionStatus('error');
+    updateConnectionStatus('disconnected');
     scheduleReconnect();
   }
 }
@@ -482,7 +494,6 @@ function scheduleReconnect() {
   }
 
   reconnectAttempts++;
-  updateConnectionStatus('reconnecting');
   // Exponential backoff capped at MAX_RECONNECT_DELAY, with full jitter
   const expDelay = BASE_RECONNECT_DELAY * Math.pow(2, Math.min(reconnectAttempts, 5));
   const cappedDelay = Math.min(MAX_RECONNECT_DELAY, expDelay);
@@ -491,6 +502,8 @@ function scheduleReconnect() {
   reconnectTimer = setTimeout(connectWebSocket, delay);
 }
 
+// The socket's real state: connecting (an attempt is open), connected, or
+// disconnected (waiting for the next attempt).
 function updateConnectionStatus(status) {
   const statusDot = document.getElementById('ws-indicator');
   if (statusDot) {
@@ -501,10 +514,9 @@ function updateConnectionStatus(status) {
   const statusText = document.getElementById('ws-text');
   if (statusText) {
     const statusKeys = {
+      connecting: 'ws/status-connecting',
       connected: 'ws/status-connected',
-      disconnected: 'ws/status-disconnected',
-      reconnecting: 'ws/status-reconnecting',
-      error: 'ws/status-error'
+      disconnected: 'ws/status-disconnected'
     };
     statusText.textContent = statusKeys[status]
       ? window.miniforge.t(statusKeys[status])
@@ -572,10 +584,12 @@ function showToast(message, type = 'info', duration = 5000) {
 
   const toast = document.createElement('div');
   toast.className = `toast toast-${type}`;
-  toast.style.cssText = 'padding:10px 16px;border-radius:6px;font-size:13px;color:#fff;opacity:0;transition:opacity 0.3s;max-width:360px;box-shadow:0 2px 8px rgba(0,0,0,0.3);';
-
-  const colors = { info: '#2196F3', success: '#4CAF50', error: '#f44336', warning: '#ff9800' };
-  toast.style.background = colors[type] || colors.info;
+  // Theme tokens: a raised surface with the status color as a side mark.
+  const status = ['success', 'warning', 'error'].includes(type) ? type : 'info';
+  toast.style.cssText = 'padding:10px 16px;border-radius:6px;font-size:13px;color:var(--text-primary);'
+    + 'background:var(--bg-secondary);border:1px solid var(--border-color);'
+    + `border-left:4px solid var(--color-status-${status});`
+    + 'opacity:0;transition:opacity 0.3s;max-width:360px;box-shadow:var(--shadow-md);';
   toast.textContent = message;
 
   container.appendChild(toast);
@@ -597,48 +611,6 @@ function normalizeEventType(event) {
 
 // Stream buffers for accumulating agent chunks per workflow
 var streamBuffers = {};
-
-// Update the live event banner (top-of-page activity ticker)
-function updateEventBanner(eventType, event) {
-  var banner = document.getElementById('event-banner');
-  if (!banner) return;
-
-  var icons = {
-    'workflow/started': '\u{1F680}', 'workflow/phase-started': '\u25B6',
-    'workflow/phase-completed': '\u2713', 'workflow/completed': '\u2705',
-    'workflow/failed': '\u274C', 'agent/started': '\u{1F916}',
-    'agent/completed': '\u{1F916}', 'agent/chunk': '\u{1F4AC}',
-    'gate/passed': '\u{1F513}', 'gate/failed': '\u{1F512}'
-  };
-
-  var icon = icons[eventType] || '\u{1F4E1}';
-  var phase = event['workflow/phase'] || event['phase'] || '';
-  if (typeof phase === 'string' && phase.charAt(0) === ':') {
-    phase = phase.substring(1);
-  }
-  var message = eventType + (phase ? ' \u00B7 ' + phase : '');
-
-  // Build DOM node safely (no innerHTML)
-  var item = document.createElement('div');
-  item.className = 'event-banner-item';
-
-  var iconSpan = document.createElement('span');
-  iconSpan.className = 'event-icon';
-  iconSpan.textContent = icon;
-
-  var textSpan = document.createElement('span');
-  textSpan.className = 'event-text';
-  textSpan.textContent = message;
-
-  item.appendChild(iconSpan);
-  item.appendChild(textSpan);
-
-  // Keep last 5 items
-  while (banner.children.length >= 5) {
-    banner.removeChild(banner.firstChild);
-  }
-  banner.appendChild(item);
-}
 
 // Update streaming preview panel with latest agent chunk
 function updateStreamingPreview(workflowId, chunk) {
@@ -674,11 +646,6 @@ function handleWorkflowEvent(event) {
 
   var eventType = normalizeEventType(event);
   var workflowId = normalizeWorkflowId(event);
-
-  // Update the live event banner for all event types
-  if (eventType) {
-    updateEventBanner(eventType, event);
-  }
 
   switch (eventType) {
     case 'workflow/started': {

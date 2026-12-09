@@ -208,6 +208,7 @@
   :workflow-runner/start "▶ Workflow started"
   :workflow-runner/completed "✓ Workflow completed"
   :workflow-runner/failed "✗ Workflow failed"
+  :workflow-runner/cancelled-event "⏹ Workflow cancelled"
   :workflow-runner/phase-started "→ Phase {phase} started"
   :workflow-runner/phase-completed "{symbol} Phase {phase} {outcome}"
   :workflow-runner/milestone "★ Milestone: {message}"
@@ -234,10 +235,13 @@
   :workflow-runner/default-status "working"
   :workflow-runner/summary-success "✓ Workflow completed"
   :workflow-runner/summary-failure "✗ Workflow failed"
+  :workflow-runner/summary-cancelled "⏹ Workflow cancelled"
   :workflow-runner/metrics "Tokens: {tokens} | Cost: {cost} | Duration: {duration}"
   :workflow-runner/cost "${cost}"
   :workflow-runner/cost-partial "at least ${cost} (some usage has no price)"
   :workflow-runner/cost-unavailable "unavailable"
+  :workflow-runner/tokens-partial "at least {tokens} (some usage was not reported)"
+  :workflow-runner/tokens-unavailable "unavailable"
   :workflow-runner/errors "Errors:"
   :workflow-runner/full-result "Full result:"
   :workflow-runner/compact-phase-line     "{symbol} {phase}  {duration}"
@@ -969,4 +973,10 @@
   :events/workflow-id-required
   "Workflow id is required."
   :events/read-failed
-  "Unable to read workflow events: {error}"}}
+  "Unable to read workflow events: {error}"
+  :catalog/invalid-input "Catalog implementation state or configuration is invalid."
+  :catalog/command-failed "Catalog implementation command failed."
+  :catalog/path-escape "Catalog data path escapes the state directory."
+  :catalog/wrong-state-branch "Catalog checkpoints require the dedicated state branch."
+  :catalog/checkpoint-message "Checkpoint catalog implementation attempt"
+}}

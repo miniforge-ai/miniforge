@@ -30,10 +30,11 @@
 (defrecord ^{:stratum 0} CLIClient [config logger exec-fn stream-exec-fn]
   p/LLMClient
   (complete* [this request]
-    (impl/complete-impl this request))
+    (impl/call-with-system-prompt this request #(impl/complete-impl this %)))
 
   (complete-stream* [this request on-chunk]
-    (impl/complete-stream-impl this request on-chunk))
+    (impl/call-with-system-prompt this request
+                                  #(impl/complete-stream-impl this % on-chunk)))
 
   (get-config [this]
     (impl/get-config-impl this)))

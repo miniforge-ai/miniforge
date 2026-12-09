@@ -158,6 +158,23 @@ The limits that do apply live in shipped resources:
 2. Phase retries: `:budget {:iterations N}` on a phase in the workflow
    definition.
 
+## Concurrent test runs
+
+When a spec run splits into DAG tasks, the tasks run in parallel and each
+runs its own verify phase. `[:workflow :max-concurrent-test-runs]` caps how
+many of them run their test command at once (default: one); the others
+wait for a slot before their tests start. A Clojure test command can be a
+JVM of several GB, and overlapping runs have been killed by the kernel's
+out-of-memory killer, so raise the limit only on a host with the memory for
+more:
+
+```bash
+mf config set workflow.max-concurrent-test-runs 2
+```
+
+A value that is not an integer from 1 to 2147483647 is logged and treated
+as 1.
+
 ## Container runtime
 
 Per [N11-delta](../specs/normative/N11-delta-runtime-adapter.md),
