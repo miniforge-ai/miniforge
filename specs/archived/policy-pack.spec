@@ -28,7 +28,7 @@ This spec defines:
 ### 1.3 Inspiration
 
 This design draws from:
-- Kiddom cursor-rules Dewey organization (000-900 categories)
+- An earlier cursor-rules repository's Dewey organization (000-900 categories)
 - `.mdc` file format (YAML frontmatter + Markdown body)
 - Git submodule distribution pattern
 - DateVer versioning (`YYYY.MM.DD`)
@@ -676,4 +676,4 @@ See [default-packs.spec](./default-packs.spec) for the initial set of official p
 
 - [change-train.spec](./change-train.spec) — PR Train integration
 - [loop/gates.clj](../../components/loop/src/ai/miniforge/loop/gates.clj) — Existing gate system
-- Kiddom cursor-rules — Dewey organization pattern
+- An earlier cursor-rules repository — Dewey organization pattern

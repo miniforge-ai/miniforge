@@ -36,8 +36,15 @@
 
 (defn ^{:stratum 0} acquire-environment
   "Acquire an isolated execution environment (worktree or Docker capsule).
-   Returns [acquired-env opts'] where acquired-env is nil when pre-acquired."
+   Returns [acquired-env opts'] where acquired-env is nil when pre-acquired.
+   First refuses a run that is not governed when the user config requires
+   governed execution, and a governed run whose LLM client gives the Codex
+   agent network access, whether or not its environment was pre-acquired."
   [workflow input opts]
+  (env/refuse-local-when-governed-required! (:workflow/id workflow) (:execution-mode opts)
+                                            (:executor opts))
+  (env/refuse-network-access-when-governed! (:workflow/id workflow) (:execution-mode opts)
+                                            (llm-impl/client-network-access? (:llm-backend opts)))
   (if (and (:executor opts) (:environment-id opts))
     [nil opts]
     (let [repo-url (get opts :repo-url (get input :repo-url))
@@ -51,7 +58,8 @@
                      :execution-mode  (:execution-mode opts)
                      :executor-config (:executor-config opts)
                      :runtime-config  (:runtime-config opts)
-                     :resume-workspace (:resume-workspace opts)})]
+                     :resume-workspace (:resume-workspace opts)})
+          _ (env/require-start! (:expected-start-commit opts) branch acquired)]
       [acquired (if acquired
                   (merge opts {:branch branch} acquired)
                   opts)])))

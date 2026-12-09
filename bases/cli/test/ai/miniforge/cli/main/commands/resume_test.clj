@@ -392,6 +392,45 @@
         (is (= [{:phase :plan} {:phase :implement} {:phase :verify}] (:workflow/pipeline workflow)))
         (is (nil? (:resume-phase-results opts)))))))
 
+(deftest ^{:stratum 1} a-running-run-is-not-resumed-test
+  (testing "the run's owner lock is held: the resume is refused before anything runs"
+    (let [ran (atom false)]
+      (with-redefs [workflow/run-owner (constantly {:owner/pid 4242
+                                                    :owner/started-at "2026-10-29T00:00:00Z"})
+                    sut/run-pipeline (fn [& _] (reset! ran true) {:execution/status :completed})]
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"still running \(process 4242"
+                              (resume-with {:completed-phases [:plan]
+                                            :machine-snapshot {:execution/id (random-uuid)}}
+                                           {}))))
+      (is (false? @ran))))
+  (testing "a root that cannot be looked up refuses the resume; --force checks the default root"
+    (let [roots (atom [])
+          unknown (anomaly/anomaly :unavailable "events unreadable" {})
+          recorded {:completed-phases [:plan] :machine-snapshot {:execution/id (random-uuid)}}]
+      (with-redefs [workflow/run-checkpoint-root (constantly unknown)
+                    workflow/run-owner (fn [_ root] (swap! roots conj root) nil)]
+        (is (thrown? clojure.lang.ExceptionInfo (resume-with recorded {})))
+        (is (= [] @roots) "no lock is looked up under an unknown root")
+        (is (map? (resume-with recorded {:force true})))
+        (is (= [nil] @roots) "with --force the default root is checked")))))
+
+(deftest ^{:stratum 1} new-attempt-keeps-the-run-lineage-test
+  (let [snapshot-id (random-uuid)
+        snapshotted {:completed-phases [:plan]
+                     :phase-results {:plan {}}
+                     :machine-snapshot {:execution/id snapshot-id}}]
+    (testing "a new attempt continues the run it resumes"
+      (let [{:keys [opts]} (resume-with snapshotted {:run-id (str (random-uuid))})]
+        (is (= snapshot-id (:origin-id opts)))
+        (is (= snapshot-id (get-in opts [:resume-machine-snapshot :execution/origin-id])))))
+    (testing "an attempt of an attempt keeps the first run's lineage"
+      (let [origin (random-uuid)
+            {:keys [opts]} (resume-with (assoc-in snapshotted [:machine-snapshot :execution/origin-id] origin)
+                                        {:run-id (str (random-uuid))})]
+        (is (= origin (:origin-id opts)))))
+    (testing "a rewind, which drops the snapshot, keeps the lineage too"
+      (is (= snapshot-id (:origin-id (:opts (resume-with snapshotted {:from-phase :plan}))))))))
+
 (deftest ^{:stratum 1} run-id-option-test
   (let [snapshot-id (random-uuid)
         snapshotted {:completed-phases [:plan]
@@ -499,6 +538,27 @@
             (recorded! (io/file base-dir "live" (str snapshot-id)))
             (is (= snapshot-id (:registered (resume-with snapshotted {}))))
             (is (= snapshot-id (:registered (resume-with snapshotted {:run-id (str snapshot-id)}))))))))))
+
+(deftest ^{:stratum 1} a-terminal-snapshot-is-never-resumed-under-its-own-id-test
+  (with-temp-events-dir
+    (fn [base-dir]
+      (with-redefs [sut/events-dir (.getPath ^java.io.File base-dir)]
+        (let [snapshot-id (random-uuid)
+              sink {:config {:observability {:event-sinks [{:type :file :base-dir (str base-dir)
+                                                            :ttl-ms Long/MAX_VALUE}]}}}
+              original (es/create-event-stream sink)]
+          ;; The run checkpointed :cancelled, then stopped before its terminal event.
+          (es/publish! original (es/create-envelope original :workflow/started snapshot-id "started"))
+          (let [cancelled {:completed-phases [:plan] :phase-results {:plan {}}
+                           :machine-snapshot {:execution/id snapshot-id
+                                              :execution/status :cancelled}}
+                {:keys [registered opts]} (resume-with cancelled {})]
+            (is (not= snapshot-id registered) "a new attempt, under a fresh id (N2 2.2)")
+            (is (true? (:resume-reset-terminal? opts)))
+            (is (thrown? clojure.lang.ExceptionInfo
+                         (resume-with cancelled {::workflow-id snapshot-id :from-phase :plan
+                                                 :run-id (str snapshot-id)}))
+                "a rewind drops the snapshot, but the run as recorded ended: its id is refused")))))))
 
 (deftest ^{:stratum 1} an-ended-live-run-resumes-as-a-new-attempt-test
   (with-temp-events-dir

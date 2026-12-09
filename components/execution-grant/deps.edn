@@ -1,8 +1,9 @@
 {:paths ["src" "resources"]
  :deps {ai.miniforge/anomaly {:local/root "../anomaly"}
+        ai.miniforge/kubernetes-target {:local/root "../kubernetes-target"}
         ai.miniforge/file-durability {:local/root "../file-durability"}
         ai.miniforge/messages {:local/root "../messages"}
         ai.miniforge/runtime-signing {:local/root "../runtime-signing"}
         metosin/malli {:mvn/version "0.16.4"}}
  :aliases {:test {:extra-paths ["test"]
-                  :extra-deps {}}}}
+                  :extra-deps {ai.miniforge/content-hash {:local/root "../content-hash"}}}}}

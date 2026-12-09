@@ -134,7 +134,15 @@
   "LLM client for the run's backend: the override, else the workflow's or the
    spec's, else config.edn's. An unknown backend throws an :invalid-input anomaly
    naming it and the known ones, so the run stops here rather than going on with
-   no client and failing later in the planner."
+   no client and failing later in the planner.
+
+   With `[:llm :codex :network-access?]` true in config.edn, a codex client
+   lets its agent's commands reach the network; other backends ignore the key.
+   A value other than true, false or nil throws an :invalid-input anomaly
+   naming the key, so a typo stops the run instead of running it without the
+   network it asked for. The setting is for local runs: the runner refuses a
+   governed run whose client has it (`refuse-network-access-when-governed!`
+   here, and again where the workflow acquires its environment)."
   ([workflow spec quiet] (create-llm-client workflow spec quiet nil))
   ([workflow spec _quiet backend-override]
    (let [cfg (config/load-config)
@@ -142,9 +150,22 @@
                       cfg
                       (or backend-override
                           (get-in workflow [:workflow/config :llm-backend])
-                          (:spec/llm-backend spec)))]
+                          (:spec/llm-backend spec)))
+         network-access (get-in cfg [:llm :codex :network-access?])
+         model (some-> (get-in cfg [:llm :model]) str str/trim not-empty)]
+     (when-not (or (nil? network-access) (boolean? network-access))
+       (let [invalid (anomaly/anomaly :invalid-input
+                                      (messages/t :workflow-runner/codex-network-access-invalid
+                                                  {:value (pr-str network-access)})
+                                      {:config/key [:llm :codex :network-access?]
+                                       :value network-access})]
+         (throw+ invalid (:anomaly/message invalid))))
      (if (contains? llm/backends llm-backend)
-       (llm/create-client {:backend llm-backend})
+       (llm/create-client (cond-> {:backend llm-backend}
+                            (and model (llm/backend-serves-model? llm-backend model))
+                            (assoc :model model)
+                            (and (true? network-access) (= :codex llm-backend))
+                            (assoc :network-access? true)))
        (let [unknown (anomaly/anomaly :invalid-input
                                       (messages/t :workflow-runner/unknown-backend
                                                   {:backend (pr-str llm-backend)
@@ -152,6 +173,19 @@
                                                    :command (app-config/command-string "config backend <name>")})
                                       {:backend llm-backend})]
          (throw+ unknown (:anomaly/message unknown)))))))
+
+(defn ^{:stratum 0} refuse-network-access-when-governed!
+  "Throw an :anomalies/forbidden anomaly when a run in `mode` :governed has
+   an `llm-client` whose Codex agent may reach the network
+   ([:llm :codex :network-access?]). The CLI checks each client right after
+   creating it, before the workflow selection and preflight calls; the
+   workflow runner checks again before it acquires the run's environment."
+  [mode llm-client]
+  (when (and (= :governed mode) (llm/client-network-access? llm-client))
+    (response/throw-anomaly! :anomalies/forbidden
+                             (messages/t :workflow-runner/codex-network-access-governed)
+                             {:config/key [:llm :codex :network-access?]
+                              :execution-mode mode})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -208,9 +242,15 @@
     :else {}))
 
 ;; Context decoration
-(defn ^{:stratum 1} decorate-spec-with-runtime-context [spec {:keys [iteration parent-task-id] :or {iteration 1}}]
+(defn ^{:stratum 1} decorate-spec-with-runtime-context
+  "`spec` with its runtime :spec/context and :spec/metadata. The context's
+   :git-branch and :git-commit are those of the repository holding the spec
+   file (:spec/source-dir) when it has one, else the working directory's:
+   the run cuts its task worktree from that repository, and the branch is
+   its default base, so it must name a branch there."
+  [spec {:keys [iteration parent-task-id session-id] :or {iteration 1}}]
   (let [cwd (or (worktree/worktree-root) (str (fs/cwd)))
-        git-info (git/get-git-info cwd)
+        git-info (git/get-git-info (get spec :spec/source-dir cwd))
         files-in-scope (get-files-in-scope (:spec/intent spec))]
     (assoc spec
            :spec/context
@@ -220,9 +260,9 @@
              git-info (merge git-info))
 
            :spec/metadata
-           (cond-> {:submitted-at (java.util.Date.)
-                    :session-id (random-uuid)
-                    :iteration iteration}
+           (cond-> (merge (:spec/metadata spec) {:submitted-at (java.util.Date.)
+                    :session-id (if (some? session-id) session-id (random-uuid))
+                    :iteration iteration})
              parent-task-id (assoc :parent-task-id parent-task-id)))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -252,13 +292,18 @@
                                       ;; the routing trigger that fired this workflow.
                                       {:routing/trigger-event-id routing-trigger-event-id}))
     (cond-> callbacks
+      ;; The run id announced above and registered with the operator
+      ;; channel. The pipeline adopts it as :execution/id; without it the
+      ;; pipeline mints its own, so checkpoints and phase events land
+      ;; under an id that a `workflow cancel` cannot reach.
+      workflow-id (assoc :workflow-id workflow-id)
       llm-client (assoc :llm-backend llm-client)
       artifact-store (assoc :artifact-store artifact-store)
       on-chunk (assoc :on-chunk on-chunk)
       event-stream (assoc :event-stream event-stream)
       control-state (assoc :control-state control-state)
       skip-lifecycle-events (assoc :skip-lifecycle-events true)
-      execution-opts (assoc :execution/opts execution-opts)
+      execution-opts (merge execution-opts)
       source-root (assoc :source-root source-root)
       git-info (merge git-info)
       ;; Resolved once, here, at the run boundary. `create-context`
