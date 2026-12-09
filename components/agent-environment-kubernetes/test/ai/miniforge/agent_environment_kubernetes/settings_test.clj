@@ -71,6 +71,16 @@
   (is (= :anomalies.agent-environment-kubernetes/invalid-settings
          (reason (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/class] nil)))))
 
+(deftest ^{:stratum 1} test-scale-from-zero-requires-an-explicit-node-selector
+  (let [path [:kubernetes/runtimes :isolation/dedicated-kernel]
+        enabled (assoc-in (fx/settings) (conj path :runtime/allow-scale-from-zero?) true)
+        unscoped (assoc-in enabled (conj path :runtime/node-selector) {})]
+    (is (nil? (reason enabled)))
+    (is (some? (reason unscoped)))
+    (is (some? (reason (assoc-in enabled (conj path :runtime/node-selector) 1))))
+    (is (nil? (reason (assoc-in unscoped (conj path :runtime/allow-scale-from-zero?) false))))
+    (is (some? (reason (assoc-in enabled (conj path :runtime/allow-scale-from-zero?) "true"))))))
+
 (deftest ^{:stratum 1} test-tolerations-require-an-exact-no-schedule-match
   (let [path [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/tolerations]
         accepted fx/workload-pool-toleration

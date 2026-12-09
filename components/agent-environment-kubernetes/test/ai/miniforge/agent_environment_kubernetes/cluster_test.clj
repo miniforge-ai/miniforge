@@ -38,9 +38,10 @@
   [answer]
   (cluster/namespace-identity (fx/scripted (atom []) [[["get" "namespace"] answer]]) fx/namespace-name))
 
-(deftest ^{:stratum 0} test-eligible-nodes-need-a-match
+(deftest ^{:stratum 0} test-placement-needs-a-node-match-by-default
   (let [calls (atom [])
-        eligible? #(cluster/eligible-nodes? (fx/scripted calls [[["get" "nodes"] %]]) fx/kata-nodes)]
+        eligible? #(cluster/placement-available? (fx/scripted calls [[["get" "nodes"] %]])
+                                                 {:runtime/node-selector fx/kata-nodes})]
     (is (true? (eligible? (fx/result 0 "node/sandbox-1"))))
     (is (false? (eligible? (fx/result 0 ""))))
     (is (false? (eligible? fx/unreachable)))

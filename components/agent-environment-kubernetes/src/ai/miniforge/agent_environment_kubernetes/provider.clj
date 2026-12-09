@@ -215,11 +215,11 @@
 
 (defn- ^{:stratum 1} preflight-failures [{:keys [settings] :as provider} request]
   (let [run (runner-for provider nil)
-        {:runtime/keys [class node-selector]} (get-in settings [:kubernetes/runtimes (:environment/isolation request)])]
+        {:runtime/keys [class] :as runtime} (get-in settings [:kubernetes/runtimes (:environment/isolation request)])]
     (cond
       (not (cluster/ok? (run ["get" "--raw" "/readyz"] nil))) [:anomalies.agent-environment-kubernetes/cluster-unreachable]
       (and class (not (cluster/runtime-class? run class))) [:anomalies.agent-environment-kubernetes/runtime-class-missing]
-      (not (cluster/eligible-nodes? run node-selector)) [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
+      (not (cluster/placement-available? run runtime)) [:anomalies.agent-environment-kubernetes/no-eligible-nodes]
       :else [])))
 
 (defn- ^{:stratum 1} provision
