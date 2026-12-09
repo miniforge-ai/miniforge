@@ -280,11 +280,12 @@
 (defn- ^{:stratum 1} stop-capture-process!
   "Wait up to `timeout-ms` for the capture subprocess to exit and collect
    its output. On timeout the process tree is destroyed, not just the CLI
-   (its MCP servers and tool children would otherwise keep running), and
-   the call waits again briefly. If the waiting thread is interrupted or
-   anything else throws, the tree is destroyed before the throwable
-   propagates; on interrupt the flag the exception cleared is restored
-   first."
+   (its MCP servers and tool children would otherwise keep running), the
+   call waits again briefly to reap it, and the result is the timeout
+   (exit -1, \"Process timed out\") whatever the killed process exited
+   with. If the waiting thread is interrupted or anything else throws,
+   the tree is destroyed before the throwable propagates; on interrupt
+   the flag the exception cleared is restored first."
   [{:keys [^Process process stdin-thread stdout-thread stderr-thread stdout stderr]}
    timeout-ms]
   (try+
@@ -296,10 +297,15 @@
                    (do (wait-for-stream-process process (post-kill-join-timeout-ms))
                        initial-result)
 
+                   ;; Timed out: destroy the tree, wait again only to reap
+                   ;; it, and keep the timeout. The killed CLI's exit says
+                   ;; nothing about the call: a shell whose child is killed
+                   ;; first can exit 0 before its own kill lands.
                    (= -1 (:exit initial-result))
                    (do
                      (subprocess/destroy-process-tree! process)
-                     (wait-for-stream-process process (post-kill-join-timeout-ms)))
+                     (wait-for-stream-process process (post-kill-join-timeout-ms))
+                     initial-result)
 
                    :else
                    initial-result)]

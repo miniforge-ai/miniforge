@@ -44,7 +44,10 @@
      cut call can spend tokens it never reports.
    - Tokens with no cost (an unpriced model) make the cost a lower bound:
      `:cost-unavailable?`. Cache counts are spending too: a Claude call
-     that only read its cache reports 0 input and output tokens."
+     that only read its cache reports 0 input and output tokens.
+   - A response already marked `:cost-unavailable?` keeps the mark, even
+     with a numeric `:cost-usd`: an empty-stream retry where only one
+     invocation reported its cost carries that sum as a lower bound."
   [totals response]
   (let [tokens (:tokens response)
         cost (:cost-usd response)
@@ -60,7 +63,8 @@
       unknown? (assoc :tokens-unavailable? true)
       (and unknown? (not (number? cost)))
       (assoc :cost-unavailable? true)
-      (and spent? (not (number? cost))) (assoc :cost-unavailable? true))))
+      (and spent? (not (number? cost))) (assoc :cost-unavailable? true)
+      (true? (:cost-unavailable? response)) (assoc :cost-unavailable? true))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

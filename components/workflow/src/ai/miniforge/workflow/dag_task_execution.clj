@@ -28,7 +28,10 @@
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.dag-merge-anomaly :as merge-anomaly]
    [ai.miniforge.workflow.dag-plan :as dag-plan]
-   [ai.miniforge.workflow.dag-sub-workflow :as dag-sub-workflow]))
+   [ai.miniforge.workflow.dag-sub-workflow :as dag-sub-workflow]
+   [ai.miniforge.workflow.messages :as messages]
+   [ai.miniforge.workflow.runner-failure-event :as failure-event]
+   [ai.miniforge.workflow.runner-failure-source :as failure-source]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,21 +39,34 @@
   "Extract the most informative error message from a failed sub-workflow result.
    Digs into phase results to find rate limit messages and other details
    that may not appear in the top-level execution errors.
-   Prioritizes rate-limit messages so the DAG orchestrator can detect them."
+   Prioritizes rate-limit messages so the DAG orchestrator can detect them.
+
+   When neither the run nor any phase records an error message, a failed
+   phase's result error message is used
+   (`runner-failure-source/failed-result-message`). That result's `:data`
+   (for release, the executor's own errors) is not added: the DAG reads
+   this message for rate limits, and a tool's output there, such as a
+   GitHub API rate limit, would read as a model rate limit.
+
+   Failing that, the message the run's failure event reports
+   (`runner-failure-event/reason`): an anomaly a phase set as its error,
+   such as review stagnation, or the gate denial the response chain
+   records, such as for a review that ended `:exhausted`."
   [result]
-  (let [execution-error (-> result :execution/errors first :message)
-        ;; Scan all phase error messages for rate limit indicators
-        phase-errors (->> (vals (:execution/phase-results result))
+  (let [phase-results (vals (:execution/phase-results result))
+        execution-error (-> result :execution/errors first :message)
+        phase-errors (->> phase-results
                           (keep #(get-in % [:error :message]))
                           (filter not-empty))
         rate-limit-msg (first (filter #(re-find #"(?i)rate.?limit|429|hit your limit|quota.?exceeded"
                                                 (str %))
                                       (cons execution-error phase-errors)))]
-    ;; Prioritize rate limit messages so DAG can detect and pause
     (or rate-limit-msg
         execution-error
         (first phase-errors)
-        "Sub-workflow failed")))
+        (failure-source/failed-result-message phase-results)
+        (failure-event/reason result)
+        (messages/t :dag/sub-workflow-failed))))
 
 (defn ^{:stratum 0} extract-pr-info-from-result
   "Extract PR info from a sub-workflow result if the release phase produced one."
@@ -96,6 +112,13 @@
                (if anomaly (:anomaly/message anomaly) error)
                (cond-> {:task-id task-id :metrics (:metrics wf-result)}
                  anomaly (assoc :merge/anomaly anomaly))))))
+
+(defn ^{:stratum 0} runs-sub-workflow?
+  "True when a task in CONTEXT runs its sub-workflow through
+   :execution/run-pipeline-fn, which an :llm-backend selects. Without one
+   the task gets a placeholder result."
+  [context]
+  (boolean (:llm-backend context)))
 
 (defn ^{:stratum 0} placeholder-result [task-id description]
   (dag/ok {:task-id task-id
@@ -177,7 +200,7 @@
   (let [task-id (:task/id task-def)
         description (:task/description task-def "Implement task")]
     (try
-      (if (:llm-backend context)
+      (if (runs-sub-workflow? context)
         (workflow-result->dag-result task-id description (run-mini-workflow task-def context))
         (placeholder-result task-id description))
       (catch InterruptedException ie

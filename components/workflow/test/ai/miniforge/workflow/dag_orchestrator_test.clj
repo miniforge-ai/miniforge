@@ -40,6 +40,11 @@
 
 (def ^{:stratum 0} id-d (random-uuid))
 
+(def ^{:stratum 0} ^:private detached-spec-branch
+  "Spec branch of a run from a detached checkout: what
+   `git rev-parse --abbrev-ref HEAD` prints when no branch is checked out."
+  "HEAD")
+
 ;; Per-task base branch chaining — `task-sub-opts` resolves the right
 ;; base branch from the per-workflow registry so a downstream task's
 ;; sub-workflow forks off its dependency's persisted branch instead of
@@ -333,6 +338,21 @@
                  (make-task-def id-b "B" #{id-a}))]
       (is (= "main" (:release/base-branch child)))))
 
+  (testing "a run from a detached checkout (spec branch \"HEAD\") sets NO
+            :release/base-branch for a task that falls back to the spec
+            branch: \"HEAD\" names no branch, and the release would fetch
+            it and open its PR against it. The worktree still forks there."
+    (let [root  (dag-orch/task-sub-opts (registry-context {} detached-spec-branch)
+                                        (make-task-def id-a "A"))
+          child (dag-orch/task-sub-opts
+                 (registry-context {id-a {:branch "task-a" :pr-branch "mf/a-pushed"}}
+                                   detached-spec-branch)
+                 (make-task-def id-b "B" #{id-a}))]
+      (is (not (contains? root :release/base-branch)))
+      (is (= detached-spec-branch (:branch root)) "the worktree fork point is unchanged")
+      (is (= "mf/a-pushed" (:release/base-branch child))
+          "a chained task still stacks on its parent's pushed branch")))
+
   (testing "single-arity (task-def nil, adapter / non-DAG path) sets NO
             :release/base-branch — no forced override/fetch in the release
             phase, preserving pre-stacking semantics"
@@ -435,14 +455,16 @@
 ;; behavior is exercised by the integration tests.
 (deftest ^{:stratum 1} execute-plan-as-dag-accepts-forest-test
   (testing "linear chain is a forest — orchestrator runs to completion"
-    (let [[logger _] (log/collecting-logger)
+    (let [[logger entries] (log/collecting-logger)
           plan {:plan/id (random-uuid)
                 :plan/name "linear"
                 :plan/tasks [(make-plan-task id-a "A")
                              (make-plan-task id-b "B" [id-a])]}
           result (dag-orch/execute-plan-as-dag plan {:logger logger})]
       (is (:success? result) "forest plan should run to success")
-      (is (= 2 (:tasks-completed result))))))
+      (is (= 2 (:tasks-completed result)))
+      (is (not-any? #(= :dag/multi-parent-detected (:log/event %)) @entries)
+          "a plan with no fan-in task logs no multi-parent detection"))))
 
 (deftest ^{:stratum 1} execute-plan-as-dag-accepts-diamond-test-v2
   (testing "v2: diamond (multi-parent) plan is no longer rejected at plan
@@ -460,14 +482,17 @@
                              (make-plan-task id-b "B" [id-a])
                              (make-plan-task id-c "C" [id-a])
                              (make-plan-task id-d "D" [id-b id-c])]}
-          result (dag-orch/execute-plan-as-dag plan {:logger logger})]
+          result (dag-orch/execute-plan-as-dag plan {:logger logger})
+          detected (first (filter #(= :dag/multi-parent-detected (:log/event %)) @entries))]
       (is (:success? result)
           "v2 runs diamond plans end-to-end")
       (is (= 4 (:tasks-completed result))
           "all four tasks complete (placeholder execution, no real merge)")
-      (is (some #(= :dag/multi-parent-detected (:log/event %)) @entries)
+      (is (some? detected)
           "the multi-parent detection is logged for plan-quality observability —
-           dashboard surfaces fan-in even though it doesn't reject"))))
+           dashboard surfaces fan-in even though it doesn't reject")
+      (is (= [id-d] (mapv :task/id (get-in detected [:data :multi-parent-tasks])))
+          "the log names the fan-in task"))))
 
 (defn- ^{:stratum 1} approx=
   [expected actual]

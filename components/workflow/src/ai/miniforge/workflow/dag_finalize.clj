@@ -16,18 +16,16 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.dag-finalize
-  "Terminal-result accounting for a DAG run, split out of
-   `dag-orchestrator` (rule 210 — a 1810-line namespace with a
-   non-monotonic layer stack, miniforge#1317): rolling up per-task
-   metrics/artifacts/PR-info across a run, propagating dependency
-   failures transitively, and building the terminal result once no
-   more tasks are ready. Kept separate from the scheduling loop itself
-   so `execute-dag-loop`'s own in-file call depth doesn't have to
-   absorb this chain too."
+  "Terminal-result accounting for a DAG run: rolling up per-task
+   metrics, artifacts, PR info and failure messages, propagating
+   dependency failures transitively, and building the terminal result
+   once no more tasks are ready."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
-   [ai.miniforge.workflow.dag-plan :as dag-plan]))
+   [ai.miniforge.workflow.dag-plan :as dag-plan]
+   [ai.miniforge.workflow.messages :as messages]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -58,7 +56,28 @@
     (get-in result [:data :metrics])
     (get-in result [:error :data :metrics])))
 
+(defn- ^{:stratum 0} task-failure
+  [[task-id result]]
+  {:task-id task-id
+   :message (:anomaly/message (dag/unwrap-anomaly result))})
+
+(defn- ^{:stratum 0} task-failure-text
+  [failure]
+  (messages/t :dag/task-failure failure))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} task-failures
+  "Each task in ALL-FAILED that ran, with its failure message. A task failed
+   only because a dependency failed never ran and has no result; a
+   rate-limited task a cancel left undone has a result but is not failed."
+  [all-failed all-results]
+  (mapv task-failure (select-keys all-results all-failed)))
+
+(defn- ^{:stratum 1} failure-reasons
+  [failures]
+  (str/join (messages/t :dag/task-failure-separator)
+            (map task-failure-text failures)))
 
 (defn ^{:stratum 1} log-unreached-tasks! [logger tasks-map completed-ids all-failed]
   (let [unreached (find-unreached-tasks tasks-map completed-ids all-failed)]
@@ -102,11 +121,20 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} failure-message
+  "The run error message for a failed DAG-RESULT that lists failed tasks:
+   each one's message. Nil when it lists none (a pause, a stop, or the
+   iteration cap), whose own fields say what happened."
+  [dag-result]
+  (when-let [failures (seq (:task-failures dag-result))]
+    (messages/t :dag/tasks-failed {:reasons (failure-reasons failures)})))
+
 (defn ^{:stratum 2} finalize-dag
   "Build the terminal result when no more tasks are ready."
   [tasks-map completed-ids all-failed all-results sub-workflow-ids iteration logger]
   (log-unreached-tasks! logger tasks-map completed-ids all-failed)
   (let [metrics-agg (aggregate-results all-results)
+        failures (task-failures all-failed all-results)
         unreached (- (count tasks-map) (count completed-ids) (count all-failed))]
     (log/info logger :dag-orchestrator :dag/completed
               {:data {:completed (count completed-ids)
@@ -117,5 +145,6 @@
                                                   :unreached unreached)
                    :tasks-unreached unreached
                    :sub-workflow-ids (vec sub-workflow-ids))
+      (seq failures) (assoc :task-failures failures)
       (:pr-infos metrics-agg) (assoc :pr-infos (:pr-infos metrics-agg))
       (:worktree-paths metrics-agg) (assoc :worktree-paths (:worktree-paths metrics-agg)))))

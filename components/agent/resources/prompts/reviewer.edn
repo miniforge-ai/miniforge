@@ -6,7 +6,7 @@
 ;; and error handling.
 
 {:prompt/id :reviewer
- :prompt/version "1.3.0"
+ :prompt/version "1.3.1"
  :prompt/agent :reviewer
 
  ;; Turn cap for the reviewer's main session. Reviewer reads the
@@ -74,7 +74,7 @@ You must output a structured review as a Clojure map:
  :review/out-of-scope-observations [] ; advisory findings outside the task's :scope; see Scope Boundary
  :review/summary \"Brief human-readable review summary\"
  :review/strengths [\"Good use of protocols for extensibility\"
-                    \"Comprehensive error messages with ex-info\"]}
+                    \"Failures returned as data the caller can branch on\"]}
 ```
 
 ## Review Criteria
@@ -93,7 +93,8 @@ You must output a structured review as a Clojure map:
 
 3. **Error Handling**:
    - Graceful failure modes with meaningful messages
-   - Appropriate use of ex-info with data maps (Clojure)
+   - Failures reported the way the project's policy rules require (see
+     Standards enforcement)
    - No swallowed exceptions without logging
    - Defensive coding at system boundaries
 

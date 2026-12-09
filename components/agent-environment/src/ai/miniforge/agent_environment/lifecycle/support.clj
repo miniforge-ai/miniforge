@@ -33,18 +33,17 @@
 
 (defn ^{:stratum 0} now [c] ((:controller/clock c)))
 
-(defn ^{:stratum 0} failure-step [reason] {:step/name reason :step/outcome :outcome/failed})
+(defn ^{:stratum 0} failure-step [reason] (receipt/step reason :outcome/failed))
 
-(defn ^{:stratum 0} applied-step [step-name] {:step/name step-name :step/outcome :outcome/applied})
+(defn ^{:stratum 0} applied-step [step-name] (receipt/step step-name :outcome/applied))
 
 (def ^{:stratum 0} unreported-step
   "What a provider response without steps confirms: nothing."
-  {:step/name :step/unreported :step/outcome :outcome/uncertain})
+  (receipt/step :step/unreported :outcome/uncertain))
 
 (defn ^{:stratum 0} artifact-step
   [stored]
-  {:step/name :artifact/persisted
-   :step/outcome (if (anomaly/anomaly? stored) :outcome/failed :outcome/applied)})
+  (receipt/step :artifact/persisted (if (anomaly/anomaly? stored) :outcome/failed :outcome/applied)))
 
 (defn ^{:stratum 0} as-call
   [result]
@@ -95,6 +94,60 @@
     entry
     (update-in entry (lease/artifacts-path entry) (fnil into []) references)))
 
+(defn ^{:stratum 0} admission-recorded
+  "`entry` with `admission` recorded as in flight, or unchanged when
+   `refusal-of` gives a reason the entry no longer admits it."
+  [refusal-of admission entry]
+  (if (refusal-of entry) entry (assoc-in entry [:entry/admissions (:admission/id admission)] admission)))
+
+(defn ^{:stratum 0} with-admissions
+  "`entry` holding `admissions`, without the key once none are left."
+  [entry admissions]
+  (if (seq admissions) (assoc entry :entry/admissions admissions) (dissoc entry :entry/admissions)))
+
+(defn ^{:stratum 0} may-still-run?
+  "True for a provider failure that says the call may have reached the
+   environment and still run there, its end unseen, and for a call result
+   carrying such a failure among its parts."
+  [result]
+  (or (true? (get-in result [:anomaly/data :call/may-still-run?]))
+      (true? (:call/may-still-run? result))))
+
+(defn ^{:stratum 0} unseen-ids
+  "Ids of the admissions on `entry` already returned with their end unseen."
+  [entry]
+  (into #{} (comp (filter :admission/end-unseen?) (map :admission/id)) (vals (:entry/admissions entry))))
+
+(defn ^{:stratum 0} admission-end-unseen
+  [id entry]
+  (assoc-in entry [:entry/admissions id :admission/end-unseen?] true))
+
+(defn ^{:stratum 0} uncleared
+  "`result` once the ledger cleared its admission, `cleared` being the
+   change, or when the call failed, bare or as its value. Else the ledger's
+   anomaly in place of the value, with its steps: the entry still shows the
+   call in flight, its outcome unknown."
+  [cleared result]
+  (let [value (get result :call/value result)]
+    (if (and (anomaly/anomaly? cleared) (not (anomaly/anomaly? value)))
+      (assoc result :call/value cleared :call/reason (anomaly/subtype cleared))
+      result)))
+
+(defn ^{:stratum 0} survives-cancel?
+  "True for an admission whose operation a cancelled entry still admits."
+  [admission]
+  (contains? (get lease/admitted-states (:admission/operation admission)) :state/cancelled))
+
+(defn ^{:stratum 0} drained-step
+  "Whether the calls `ids` ended, read after the provider's stop: applied
+   when the entry admits none of them still, else uncertain; an unreadable
+   entry confirms nothing."
+  [c lease ids]
+  (let [entry (controller/entry c (lease/lease-key lease))
+        open? (or (anomaly/anomaly? entry) (some (get entry :entry/admissions {}) ids))
+        outcome (if open? :outcome/uncertain :outcome/applied)]
+    (receipt/step :step/admitted-calls-ended outcome)))
+
 (defn ^{:stratum 0} recorded-call
   "`value` for provider `steps` the ledger recorded, else its anomaly and reason."
   [recorded value steps]
@@ -121,6 +174,16 @@
     (receipt/request-subject acting request)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} admission-cleared
+  [id entry]
+  (with-admissions entry (dissoc (:entry/admissions entry) id)))
+
+(defn ^{:stratum 1} unseen-ended
+  "`entry` without the admissions `ids`, whose end was unseen before a
+   confirmed stop: the stop ended them."
+  [ids entry]
+  (with-admissions entry (apply dissoc (:entry/admissions entry) ids)))
 
 (defn ^{:stratum 1} reported-steps
   "The steps under `k` in a provider response. A response without any, such
@@ -166,12 +229,49 @@
                        _ (lost-lease changed lease :environment/persist-artifacts at)]
         changed))))
 
+(defn ^{:stratum 1} kept-unseen!
+  "Mark `admission` on `lease`'s entry as returned with its end unseen and
+   return `result`, the provider's failure: the call may still run, so it
+   stays in flight until a confirmed stop or a verified release ends it."
+  [c lease admission result]
+  (controller/settle! c lease (partial admission-end-unseen (:admission/id admission)))
+  result)
+
+(defn ^{:stratum 1} cancel-stops
+  "Ids of the calls admitted on `entry` that a cancel refuses: the work a
+   cancel must see end before it confirms the environment stopped."
+  [entry]
+  (into #{} (comp (remove survives-cancel?) (map :admission/id)) (vals (:entry/admissions entry))))
+
 (defn ^{:stratum 1} persist-one
   [c lease target path]
   (anomaly/let-ok [text (protocol/read-file (provider c) target path)]
     ((:controller/persist! c) lease path text)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} cleared!
+  "Clear `admission` from `lease`'s entry once the provider answered, and
+   return `result`, or `uncleared`'s when the ledger did not clear it. A
+   failure whose end the provider did not see keeps the admission. A call
+   with no admission returns `result`."
+  [c lease admission result]
+  (cond
+    (nil? admission) result
+    (may-still-run? result) (kept-unseen! c lease admission result)
+    :else (uncleared (controller/settle! c lease (partial admission-cleared (:admission/id admission))) result)))
+
+(defn ^{:stratum 2} stop-steps
+  "A cancel's steps once the provider's stop answered `reported`. A stop
+   that applied ended the calls `unseen`, those already returned with their
+   end unseen when the cancel was recorded, whatever their operation, so
+   they leave the entry first; a call marked only after may have started
+   after the stop, and stays. Then, when the cancel refuses calls `ids`
+   admitted before it, `drained-step` says whether they ended."
+  [c lease ids unseen reported]
+  (when (and (seq unseen) (= :outcome/applied (receipt/steps-outcome reported)))
+    (controller/settle! c lease (partial unseen-ended unseen)))
+  (cond-> reported (seq ids) (conj (drained-step c lease ids))))
 
 (defn ^{:stratum 2} entry-check
   "The ledger entry for `lease` as read now, with why `acting` may not run
@@ -181,3 +281,26 @@
   (let [entry (controller/entry c (lease/lease-key lease))]
     {:entry entry
      :refusal (if (anomaly/anomaly? entry) entry (call-refusal c operation acting lease entry))}))
+
+(defn ^{:stratum 2} admitted!
+  "`entry-check` for a call that reaches the provider: a new admission is
+   recorded on `lease`'s entry by compare-and-set, with the lease, state and
+   principal checked inside it, so a cancel or release that lands first
+   refuses the call and one that lands after sees it in flight. The
+   recorded admission is the decision: a check that fails only after it, as
+   when expiry passes during the write, does not undo it. Returns
+   `{:entry :refusal :admission}`; the call reaches no provider unless the
+   refusal is nil."
+  [c operation acting lease]
+  (let [admission {:admission/id (random-uuid)
+                   :admission/operation operation
+                   :admission/controller-id (:controller/id c)
+                   :admission/at (now c)}
+        refusal-of (partial call-refusal c operation acting lease)
+        changed (controller/settle! c lease (partial admission-recorded refusal-of admission))
+        after (:ledger/after changed)
+        recorded? (contains? (:entry/admissions after) (:admission/id admission))]
+    (cond
+      (anomaly/anomaly? changed) {:entry nil :admission nil :refusal changed}
+      recorded? {:entry after :admission admission :refusal nil}
+      :else {:entry after :admission nil :refusal (refusal-of after)})))

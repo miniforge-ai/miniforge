@@ -85,12 +85,13 @@
          (str "\n\n" (messages/t :prompt/test-output-label) "\n" test-output))))
 
 (defn- ^{:stratum 0} format-gate-failures-section
-  "Format a prior attempt's gate denial as an imperative repair section.
-   These are DETERMINISTIC checks: the same change resubmitted unchanged
-   is denied again, so the section leads and reads as instructions."
-  [gate-failures]
-  (str "\n\n## " (messages/t :prompt/gate-failures-header) "\n\n"
-       (messages/t :prompt/gate-failures-intro) "\n\n"
+  "Format gate denials as an imperative repair section under the header and
+   intro named by the message keys. The latest denial reads as instructions:
+   the same change resubmitted unchanged is denied again. Earlier rounds'
+   denials read as constraints the next change must keep."
+  [header-key intro-key gate-failures]
+  (str "\n\n## " (messages/t header-key) "\n\n"
+       (messages/t intro-key) "\n\n"
        (str/join "\n"
                  (for [{:keys [gate errors]} gate-failures
                        error errors]
@@ -125,12 +126,13 @@
   "The evidence sections `task->text` will actually render for `task`,
    in render order — the ONE place the render predicates live, so the
    prompt-section telemetry can only ever claim what was rendered.
-   :task/gate-failures renders on non-empty; the others on presence."
+   The gate-failure sections render on non-empty; the others on presence."
   [task]
   (when (map? task)
     (cond-> []
       (:task/prior-attempts task) (conj :task/prior-attempts)
       (seq (:task/gate-failures task)) (conj :task/gate-failures)
+      (seq (:task/earlier-gate-failures task)) (conj :task/earlier-gate-failures)
       (:task/phase-handoff task) (conj :task/phase-handoff)
       (:task/review-feedback task) (conj :task/review-feedback)
       (:task/verify-failures task) (conj :task/verify-failures))))
@@ -178,13 +180,22 @@
                       review-feedback (:task/review-feedback task)
                       verify-failures (:task/verify-failures task)
                       gate-failures (:task/gate-failures task)
+                      earlier-gate-failures (:task/earlier-gate-failures task)
                       prior-attempts (:task/prior-attempts task)
                       sections (set (task-sections task))
                       parts (cond-> []
                               (sections :task/prior-attempts)
                               (conj (format-prior-attempts-section prior-attempts))
                               (sections :task/gate-failures)
-                              (conj (format-gate-failures-section gate-failures))
+                              (conj (format-gate-failures-section
+                                     :prompt/gate-failures-header
+                                     :prompt/gate-failures-intro
+                                     gate-failures))
+                              (sections :task/earlier-gate-failures)
+                              (conj (format-gate-failures-section
+                                     :prompt/earlier-gate-failures-header
+                                     :prompt/earlier-gate-failures-intro
+                                     earlier-gate-failures))
                               (sections :task/phase-handoff)
                               (conj (format-phase-handoff-section phase-handoff))
                               desc

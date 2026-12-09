@@ -973,4 +973,10 @@
   :events/workflow-id-required
   "Workflow id is required."
   :events/read-failed
-  "Unable to read workflow events: {error}"}}
+  "Unable to read workflow events: {error}"
+  :catalog/invalid-input "Catalog implementation state or configuration is invalid."
+  :catalog/command-failed "Catalog implementation command failed."
+  :catalog/path-escape "Catalog data path escapes the state directory."
+  :catalog/wrong-state-branch "Catalog checkpoints require the dedicated state branch."
+  :catalog/checkpoint-message "Checkpoint catalog implementation attempt"
+}}

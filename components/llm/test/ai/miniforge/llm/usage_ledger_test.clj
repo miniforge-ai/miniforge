@@ -78,6 +78,13 @@
            (usage-ledger/record usage-ledger/empty-totals
                                 {:success false :usage {:input-tokens 70 :output-tokens 20}
                                  :tokens 90 :cost-usd 0.04}))))
+  (testing "a partial cost marked on the response stays a lower bound"
+    (let [totals (usage-ledger/record usage-ledger/empty-totals
+                                      {:success true :tokens 10 :cost-usd 0.02
+                                       :usage {:input-tokens 7 :output-tokens 3}
+                                       :usage-unavailable? true :cost-unavailable? true})]
+      (is (= 0.02 (:cost-usd totals)))
+      (is (true? (:cost-unavailable? totals)))))
   (testing "a cache-only call with no cost is not free"
     (is (true? (:cost-unavailable?
                 (usage-ledger/record usage-ledger/empty-totals

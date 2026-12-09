@@ -53,13 +53,15 @@
   "Persist every path, then record each reference the store accepted on the
    entry. The receipt has one step per path; the caller gets the references
    or the first failure, or the ledger's anomaly when it did not record the
-   accepted ones."
+   accepted ones. When any path's failure may still run, so may the call."
   [c lease target paths]
   (let [stored (mapv #(support/persist-one c lease target %) paths)
         accepted (filterv (complement anomaly/anomaly?) stored)
         value (or (first (filter anomaly/anomaly? stored)) stored)
-        steps (mapv support/artifact-step stored)]
-    (support/recorded-call (support/accepted! c lease accepted) value steps)))
+        steps (mapv support/artifact-step stored)
+        unseen? (some support/may-still-run? stored)]
+    (cond-> (support/recorded-call (support/accepted! c lease accepted) value steps)
+      unseen? (assoc :call/may-still-run? true))))
 
 (defn- ^{:stratum 0} recorded-artifacts
   "The references `acting` stored, from a fresh read checked again: after
@@ -75,12 +77,16 @@
 (defn- ^{:stratum 0} stopped
   "Cancel in the ledger first, so no call is admitted while the provider
    stops running work. A cancel the ledger did not record for this lease
-   never reaches the provider."
+   never reaches the provider. Calls it refuses that were admitted before it
+   must have ended once the provider stopped, or the cancel is uncertain."
   [c lease target]
   (let [now (support/now c)]
     (anomaly/let-ok [changed (controller/settle! c lease (partial support/cancelled lease now))
                      _ (support/lost-lease changed lease :environment/cancel now)]
-      (let [steps (support/reported-steps (protocol/cancel! (support/provider c) target) :cancel/steps)]
+      (let [stopping (support/cancel-stops (:ledger/after changed))
+            unseen (support/unseen-ids (:ledger/after changed))
+            reported (support/reported-steps (protocol/cancel! (support/provider c) target) :cancel/steps)
+            steps (support/stop-steps c lease stopping unseen reported)]
         {:call/value {:call/outcome (receipt/steps-outcome steps)} :call/steps steps}))))
 
 (defn- ^{:stratum 0} provisioned
@@ -117,7 +123,7 @@
 
 (defn- ^{:stratum 0} admission-check
   "The entry check, then for exec, copy and export the live grant, then the
-   entry check again on a fresh read: the grant lookup can block, and a
+   call's admission recorded in the ledger: the grant lookup can block, and a
    cancel or release that lands meanwhile must refuse the call."
   [c operation acting lease]
   (let [checked (support/entry-check c operation acting lease)
@@ -125,7 +131,7 @@
     (cond
       (:refusal checked) checked
       authority (assoc checked :refusal authority)
-      (contains? admission/operation-effects operation) (support/entry-check c operation acting lease)
+      (contains? admission/operation-effects operation) (support/admitted! c operation acting lease)
       :else checked)))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -148,16 +154,18 @@
    from the ledger, never from what the caller holds: the acting tenant,
    the lease and the entry's state, the principal that acquired it, and
    for exec, copy and export the grant that authorized it, as it stands
-   now. A refusal reaches no provider."
+   now, and the call's admission, cleared once the provider answers. A
+   refusal reaches no provider."
   [c operation acting lease call]
   (let [subject (receipt/lease-subject acting lease)
         forged (admission/tenant-refusal acting (:lease/tenant-id lease))
-        {:keys [entry refusal]} (when-not forged (admission-check c operation acting lease))]
+        {:keys [entry refusal admission]} (when-not forged (admission-check c operation acting lease))]
     (cond
       forged (controller/refuse! c subject operation forged [])
       (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject operation refusal)
       refusal (controller/refuse! c subject operation refusal [])
-      :else (controller/finish! c subject operation (call (controller/target entry))))))
+      :else (controller/finish! c subject operation
+                                (support/cleared! c lease admission (call (controller/target entry)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

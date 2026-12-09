@@ -45,6 +45,9 @@ any future helper call, without threading usage through each caller.
    - Tokens with no cost set `:cost-unavailable?`. A positive cache count
      counts as spending too. A Claude call that only read its cache
      reports 0 input and output tokens, and it is not free.
+   - A response already marked `:cost-unavailable?` keeps the mark with a
+     numeric cost: an empty-stream retry where only one invocation
+     reported its cost carries that sum as a lower bound.
    - `create-ledger` and `record!` complete the namespace.
    - `record-call!` makes one call and records its response. A call that
      throws, such as an interrupt from the stall watchdog or a run stop, is
@@ -92,6 +95,8 @@ any future helper call, without threading usage through each caller.
    - A failed call with no usage, or one missing a count, is unknown
      usage; one with complete usage and a cost is exact.
    - A cache-only call with no cost leaves the cost incomplete.
+   - A response marked `:cost-unavailable?` with a numeric cost leaves
+     the totals' cost a lower bound.
    - An empty stream and its retry count as two calls, also when the
      retry throws; a blank first invocation is unknown usage even when the
      retry reports its own, and the first call's reported cost is kept.
@@ -108,7 +113,7 @@ any future helper call, without threading usage through each caller.
    Without the mark, the ledger counts the first cost twice (0.05, not
    0.03); without removing it, two assertions fail.
 3. All llm test namespaces under the shared JVM lock, after merging main:
-   322 tests, 1785 assertions, 0 failures.
+   322 tests, 1787 assertions, 0 failures.
 
 ## Deployment Plan
 
