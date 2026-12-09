@@ -71,6 +71,14 @@
   (is (= :anomalies.agent-environment-kubernetes/invalid-settings
          (reason (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/class] nil)))))
 
+(deftest ^{:stratum 1} test-tolerations-require-an-exact-no-schedule-match
+  (let [path [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/tolerations]
+        accepted fx/workload-pool-toleration
+        with-toleration #(reason (assoc-in (fx/settings) path [%]))]
+    (is (nil? (with-toleration accepted)))
+    (is (some? (with-toleration (assoc accepted :operator "Exists"))))
+    (is (some? (with-toleration (assoc accepted :effect "NoExecute"))))))
+
 (deftest ^{:stratum 1} test-the-new-timing-settings-are-required
   (testing "given settings without the ready timeout or either probe timing → invalid"
     (doseq [k [:kubernetes/ready-timeout-seconds :kubernetes/probe-period-seconds :kubernetes/probe-timeout-seconds]]

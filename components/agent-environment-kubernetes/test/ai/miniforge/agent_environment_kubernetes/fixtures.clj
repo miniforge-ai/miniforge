@@ -29,6 +29,10 @@
 
 (def ^{:stratum 0} kata-nodes {"sandbox.example/kata" "true"})
 
+(def ^{:stratum 0} workload-pool-toleration
+  "The exact match required by the fixture's tainted workload pool."
+  {:key "sandbox.example/pool" :operator "Equal" :value "workloads" :effect "NoSchedule"})
+
 (def ^{:stratum 0} uid "The environment namespace's own UID." "ns-uid-1")
 
 (def ^{:stratum 0} cluster-uid "The UID of the fixture cluster's kube-system namespace." "cluster-uid-1")
