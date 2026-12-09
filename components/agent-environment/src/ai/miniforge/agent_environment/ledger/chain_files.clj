@@ -27,8 +27,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.java.io :as io])
   (:import
-   [java.io File]
-   [java.time DateTimeException]))
+   [java.io File]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,15 +47,11 @@
   (let [file (io/file dir (disk/key-name k) (chain/record-name revision))]
     [revision (when (.exists file) (disk/read-digested file))]))
 
-;; Plain try: this component has no slingshot dependency (rule 211, exemption 1).
-(defn- ^{:stratum 0} name-of
-  "The directory name for key `k`, or nil for a damaged record's key that
-   the content hash cannot canonicalize."
+(defn ^{:stratum 0} name-of
+  "The directory name for key `k`, or nil for a key the journal refuses
+   (`disk/nameable-key?`), such as a damaged record's."
   [k]
-  (try
-    (when (vector? k) (disk/key-name k))
-    (catch IllegalArgumentException _ nil)
-    (catch DateTimeException _ nil)))
+  (when (disk/nameable-key? k) (disk/key-name k)))
 
 (defn- ^{:stratum 0} directory? [^File file] (.isDirectory file))
 

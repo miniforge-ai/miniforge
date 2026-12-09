@@ -4,9 +4,9 @@
 ;;
 ;; Why this exists (dogfood evidence, 2026-05-25, PR #979):
 ;;   Miniforge's thesis is policy-as-code that is APPLIED and GUARANTEED.
-;;   N4-policy-packs.md §3 mandates every rule provide a check-fn and §2.3.1
-;;   mandates :error severity blocks phase completion. But N4-delta deferred
-;;   the executable realization, and it was never built: in the compiled
+;;   N4-policy-packs.md §3.1 mandates every rule provide a check-fn and
+;;   §2.3.1 mandates that :critical and :high violations block phase
+;;   completion. The executable realization was never built: in the compiled
 ;;   standards pack (components/phase/resources/packs/miniforge-standards.pack.edn)
 ;;   the large majority of detection rules are {:type :custom} with NO
 ;;   :custom-fn symbol, so policy-pack/detection `detect-custom` returns nil →
@@ -17,7 +17,8 @@
 ;;
 ;;   This spec builds the missing binding seam: a compiler that turns each
 ;;   enabled pack rule into an N4 §3.1 check-fn. The phase wiring + per-run
-;;   evidence land in the dependent spec policy-gate-phase-wiring-and-evidence.
+;;   evidence were the dependent spec policy-gate-phase-wiring-and-evidence,
+;;   now in work/done/.
 ;;
 ;; Already on main — do not re-implement:
 ;;   - The compiler: policy-pack.compiler/compile-pack-checks with
@@ -32,6 +33,13 @@
 ;;   - The capability registry (policy-pack.capability), the
 ;;     :type :capability detection type, and gate.capabilities registering
 ;;     :lint, :format, :syntax and :no-secrets.
+;;
+;; Canon note: a rule bound to the semantic-analyzer judge cannot meet N4
+;; §3.1.1 (pure, deterministic). Under N4 §2.3.2, whether such a rule
+;; gates is measured, not declared: one that fails gate-readiness
+;; calibration (N4 Annex A.5) does not gate, and :heuristic is the class
+;; for a rule that reports but does not gate unaided. This spec does not
+;; change that binding.
 ;;
 ;; What remains: the :lint capability wraps gate :lint, which runs the
 ;; policy-pack check when packs are configured and a stub unused-var check
@@ -51,18 +59,28 @@
   fail a run.
 
   GROUP 2: Mechanical capabilities run their tools
-  - :lint runs clj-kondo over the artifact's changed files and maps each
-    finding to an N4 violation carrying the rule's :severity. Reuse the
-    clj-kondo invocation gate :pre-verify-lint already makes.
+  - :lint runs clj-kondo over the changed files' content carried in
+    `artifacts` and maps each finding to an N4 §3.3.1 finding
+    (:violation/rule-id, :violation/severity from the rule,
+    :violation/message, :violation/auto-fixable?, :violation/remediation,
+    :violation/location); the gate runtime completes it into a violation.
+    Reuse the clj-kondo invocation gate :pre-verify-lint already makes.
   - :format runs cljfmt check (or a production-injected
-    :format-check-fn backed by it) and reports each unformatted file.
+    :format-check-fn backed by it) over the content in `artifacts` and
+    reports each unformatted file as a §3.3.1 finding.
+  - A tool that is missing, errors, or exceeds the N4 §3.5.2 per-rule
+    timeout is a §3.5.1 rule failure: a violation with :failure/class and
+    :violation/auto-fixable? false. Never a pass, never a stub fallback.
   - :poly-check and :bb-load exist as capabilities, or leave this scope.
   - MDC rule frontmatter can declare `:detection {:type :capability
     :capability :lint}` (etc.), and the standards pack carries lint and
-    format rules that use it.
+    format rules that use it. Each compiled rule carries a stable :rule/id
+    and :rule/applies-to (N13 §4.6) and :rule/provenance (N4 §2.3.3), and
+    keeps its declared :rule/enforceability (N4 §2.3.2).
 
-  Out of scope (dependent spec): executing the pack-derived gate set in
-  verify/review and per-run rule-application evidence."
+  Out of scope: executing the pack-derived gate set in verify/review and
+  per-run rule-application evidence (policy-gate-phase-wiring-and-evidence,
+  in work/done/)."
 
  :spec/intent
  {:type :feature
@@ -75,7 +93,9 @@
 
  :spec/constraints
  ["Conform to N4 §3.1: every check-fn is (fn [artifacts context] -> {:passed? :violations :metadata})"
-  "Deterministic (mechanical/content-scan) check-fns MUST be pure per N4 §3.1.1; heuristic (semantic-analyzer) checks are classified :heuristic per N4-delta and are exempt from the pure/deterministic clause"
+  "Capability check-fns MUST be pure and deterministic per N4 §3.1.1: they read only `artifacts` and `context`, never the live working tree"
+  "A check-fn that throws, times out, or returns a malformed result fails closed per N4 §3.5.1, within the §3.5.2 per-rule timeout"
+  "Check-fns return N4 §3.3.1 findings; the gate runtime completes them into violations"
   "No ENABLED rule may compile to a no-op (nil/never-violates) check-fn; an unbindable enabled rule fails compilation loudly"
   "Rule :severity is preserved end-to-end onto the produced violations (no downgrade in the compiler)"
   "Mechanical capabilities wrap the EXISTING tool gates (clj-kondo, cljfmt, poly, bb-load, no-secrets) — do not reimplement linters"
@@ -87,14 +107,16 @@
   "A :capability :lint rule binds to clj-kondo and a lint error surfaces as an N4 violation with the rule's :severity"
   "A :capability :format rule binds to cljfmt and an unformatted artifact yields a violation"
   "The compiled standards pack contains at least one enabled :capability :lint rule and one :capability :format rule"
-  "Capability-backed check-fns are pure: called twice on identical inputs they return equal results"]
+  "Capability-backed check-fns are deterministic (N4 §3.1.1, §3.5.4): called twice on identical artifacts they return equal results"
+  "With clj-kondo missing or timing out, a :capability :lint rule yields an N4 §3.5.1 rule-failure violation, not a pass"
+  "Every compiled :capability rule carries :rule/applies-to and :rule/provenance, and compilation preserves its declared :rule/enforceability"]
 
  :spec/priority
  {:tier :blocker
   :axes #{:correctness :dogfood-enabler :observation}
   :theme :policy-enforcement
   :rationale "The compiler binds every rule, but no lint or format rule reaches a real tool, so a run still cannot fail for the lint and format defects PR #979 shipped."
-  :blocks ["policy-gate-phase-wiring-and-evidence.spec.edn"]
+  :blocks []
   :blocked-by []}
 
  :spec/workflow-type :canonical-sdlc}

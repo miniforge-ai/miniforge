@@ -92,3 +92,12 @@
                   result (render-str (sut/workflow-list-fragment [workflow]))]]
       (is (str/includes? result "badge-warning")
           (str "normalized " (pr-str severity))))))
+
+(deftest ^{:stratum 1} workflow-list-fragment-empty-state-is-text-only
+  (let [result (render-str (sut/workflow-list-fragment []))]
+    (testing "empty list explains how to start a run"
+      (is (str/includes? result "No Workflows Yet"))
+      (is (str/includes? result "miniforge workflow run")))
+    (testing "no emoji icon above the heading"
+      (is (not (str/includes? result "⚙")))
+      (is (not (str/includes? result "empty-icon"))))))

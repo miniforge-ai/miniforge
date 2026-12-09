@@ -20,7 +20,7 @@
    gate tests that read a checkout."
   (:require [clojure.java.shell :as shell]
             [clojure.string :as str])
-  (:import (java.nio.file Files)
+  (:import (java.nio.file Files Paths)
            (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -64,6 +64,12 @@
   "The commit DIR's HEAD names."
   [dir]
   (str/trim (:out (shell/sh "git" "-C" dir "rev-parse" "HEAD"))))
+
+(defn ^{:stratum 0} relative-to-cwd
+  "DIR as a path relative to the process directory."
+  [dir]
+  (let [no-parts (make-array String 0)]
+    (str (.relativize (.toAbsolutePath (Paths/get "" no-parts)) (Paths/get dir no-parts)))))
 
 (defn ^{:stratum 0} capsule-ctx
   "A governed-run context: the host path does not exist, and the fake

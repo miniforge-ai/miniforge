@@ -72,6 +72,13 @@
     (is (not (contains? spec :runtimeClassName)))
     (is (not (contains? spec :nodeSelector)))))
 
+(deftest ^{:stratum 1} test-pod-tolerates-only-the-runtime-specified-taint
+  (let [tolerations [fx/workload-pool-toleration]
+        runtime (assoc kata-runtime :runtime/tolerations tolerations)
+        spec (:spec (manifests/pod-manifest (fx/settings) runtime fx/placed fx/request))]
+    (is (= tolerations (:tolerations spec)))
+    (is (not (contains? (manifests/placement kata-runtime) :tolerations)))))
+
 (deftest ^{:stratum 1} test-each-declared-service-is-a-probed-container-with-its-own-tmp
   (let [spec (:spec (manifests/pod-manifest (assoc (fx/settings) :kubernetes/services fx/services) default-runtime fx/placed fx/request))
         [workload db cache] (:containers spec)

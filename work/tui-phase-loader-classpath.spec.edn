@@ -6,6 +6,15 @@
 ;;     verify.output/parse-clojure sums every namespace, treats the exit
 ;;     code as authoritative, and counts an uncounted non-zero exit as an
 ;;     error (verify_failure_modes_test).
+;;
+;; Canon note: N1.AR.3 exposes a component only through its interface
+;; namespace and N1.AR.4 forbids referencing another component's
+;; implementation namespace. namespaces.edn has the loader require
+;; ai.miniforge.phase-opsv.registry, ai.miniforge.workflow.observe-phase
+;; and ai.miniforge.workflow-compliance-scanner.phases, which are
+;; implementation namespaces of other components. Whether a config-driven
+;; require counts as a reference is a canon question for the operator;
+;; this spec adds no new entry of that kind.
 
 {:spec/title "Phase loader: report missing optional phase namespaces, and test load failures"
 
@@ -23,7 +32,8 @@
   "Prefer explicit optional phase loading or project deps over catching every load failure as success"
   "Do not hide real phase implementation load errors"
   "Keep the test runner summary consistent with raw clojure.test failures and errors"
-  "Keep the fix small enough for a sub-200-line PR"]
+  "Keep the fix small enough for a sub-200-line PR"
+  "Add no namespaces.edn entry that names another component's implementation namespace (N1.AR.3, N1.AR.4)"]
 
  :spec/acceptance-criteria
  ["Missing optional phase namespaces are reported as skipped or unavailable without failing unrelated TUI tests"

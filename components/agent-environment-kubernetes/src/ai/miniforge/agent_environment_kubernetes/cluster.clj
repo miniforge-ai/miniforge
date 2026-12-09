@@ -87,9 +87,9 @@
     :anomalies.agent-environment-kubernetes/output-limit-exceeded
     :anomalies.agent-environment-kubernetes/exec-status-unknown})
 
-(def ^{:stratum 0} server-query
-  "Reads the API server URL the context names from the kubeconfig; no cluster call."
-  ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}"])
+(def ^{:stratum 0} endpoint-query
+  "Read only the endpoint and its optional TLS hostname from the kubeconfig."
+  ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}{\"\\n\"}{.clusters[0].cluster.tls-server-name}"])
 
 (defn ^{:stratum 0} create!
   "Create one manifest; kubectl's result, whose output is the created object."
@@ -155,14 +155,17 @@
   [result]
   (boolean (some #(answered-with? % result) refusal-reasons)))
 
-(defn ^{:stratum 1} server
-  "The API server URL the context names now, or a `server-unresolved`
-   anomaly when the kubeconfig cannot be read or names none."
+(defn ^{:stratum 1} endpoint
+  "The API server URL and optional TLS hostname named by the context, or a
+   `server-unresolved` anomaly when the kubeconfig cannot resolve the URL."
   [run]
-  (let [result (run server-query nil)
-        url (when (ok? result) (not-empty (str/trim (:kubectl/out result))))]
-    (or url (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/server-unresolved
-                                 (msg/t :anomalies.agent-environment-kubernetes/server-unresolved) {}))))
+  (let [result (run endpoint-query nil)
+        [url tls-name] (when (ok? result) (map str/trim (str/split-lines (:kubectl/out result))))]
+    (if (str/blank? url)
+      (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/server-unresolved
+                           (msg/t :anomalies.agent-environment-kubernetes/server-unresolved) {})
+      (cond-> {:kubernetes/server url}
+        (not (str/blank? tls-name)) (assoc :kubernetes/tls-server-name tls-name)))))
 
 (defn ^{:stratum 1} parsed [result]
   (when (ok? result) (json/parse-string (:kubectl/out result) true)))
@@ -170,10 +173,13 @@
 (defn ^{:stratum 1} runtime-class? [run class-name]
   (ok? (run ["get" "runtimeclass" class-name "-o" "name"] nil)))
 
-(defn ^{:stratum 1} eligible-nodes? [run selector]
-  (let [args (cond-> ["get" "nodes" "-o" "name"] (seq selector) (into ["-l" (selector-arg selector)]))
+(defn ^{:stratum 1} placement-available?
+  "Require a successful node read. A runtime configured for scale-from-zero
+   can submit a pod for its selected pool even when the list is empty."
+  [run {:runtime/keys [node-selector allow-scale-from-zero?]}]
+  (let [args (cond-> ["get" "nodes" "-o" "name"] (seq node-selector) (into ["-l" (selector-arg node-selector)]))
         result (run args nil)]
-    (and (ok? result) (not (str/blank? (:kubectl/out result))))))
+    (and (ok? result) (or allow-scale-from-zero? (not (str/blank? (:kubectl/out result)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

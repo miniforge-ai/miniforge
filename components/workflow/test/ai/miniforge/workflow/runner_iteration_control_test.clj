@@ -17,17 +17,21 @@
 ;; limitations under the License.
 (ns ai.miniforge.workflow.runner-iteration-control-test
   "Operator control around the runner's phase step: a run paused and then
-   cancelled must leave the pause wait and take the stop path, and the
-   phase's LLM calls see a cancel made while it runs."
+   cancelled must leave the pause wait and take the stop path, the
+   phase's LLM calls see a cancel made while it runs, and a cancel made
+   during the boundary persist is not overtaken by the rate-limit check."
   (:require
    [clojure.test :refer [deftest testing is use-fixtures]]
    [ai.miniforge.workflow.checkpoint-test-support :as checkpoint-test-support]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.workflow.context :as ctx]
+   [ai.miniforge.workflow.execution :as execution]
    [ai.miniforge.workflow.monitoring :as monitoring]
    [ai.miniforge.workflow.phase-test-support :as phase-test-support]
    [ai.miniforge.workflow.runner :as runner]
    [ai.miniforge.workflow.runner-defaults :as defaults]
+   [ai.miniforge.workflow.runner-environment :as environment]
+   [ai.miniforge.workflow.runner-events :as events]
    [ai.miniforge.workflow.runner-phase-step :as phase-step]))
 
 (use-fixtures :each
@@ -96,3 +100,21 @@
         (runner/execute-single-iteration [] (test-context) {} 1 control-state)
         (is (= [false true] @seen)
             "false while the run is live, true once it is cancelled")))))
+
+(deftest ^{:stratum 1} stop-during-the-boundary-persist-cancels-the-run-test
+  (testing "a cancel made while the boundary persist runs ends the run
+            :cancelled, though the phase that ran reported a rate limit"
+    (let [control-state (atom {:paused false :stopped false :adjustments {}})
+          context       (test-context)
+          ran           (:execution/current-phase context)
+          stepped       (assoc-in context [:execution/phase-results ran :error :message]
+                                  "HTTP 429 rate limit")]
+      (with-redefs [monitoring/check-workflow-supervision (constantly {:status :ok})
+                    execution/execute-phase-step (constantly stepped)
+                    environment/persist-workspace-at-phase-boundary!
+                    (fn [_ _] (swap! control-state assoc :stopped true) nil)
+                    events/check-backend-health-at-boundary! (constantly nil)]
+        (let [result (runner/execute-single-iteration [] context {} 1 control-state)]
+          (is (some? ran))
+          (is (= :cancelled (:execution/status result)))
+          (is (not-any? #(= :rate-limited (:type %)) (:execution/errors result))))))))

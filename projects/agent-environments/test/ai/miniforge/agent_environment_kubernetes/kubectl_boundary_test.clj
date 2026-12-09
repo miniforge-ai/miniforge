@@ -139,7 +139,15 @@
       (is (= (str "--kubeconfig " kubeconfig " --context " context " version") (str/trim (:kubectl/out result))))))
   (testing "given a pinned API server → --server after --context"
     (let [result (kubectl/run (assoc (settings "echo" generous-deadline-ms) :kubernetes/server server) ["version"] nil)]
-      (is (= (str "--context " context " --server " server " version") (str/trim (:kubectl/out result)))))))
+      (is (= (str "--context " context " --server " server " version") (str/trim (:kubectl/out result))))))
+  (testing "given a forwarded server → pin its certificate hostname along with the address"
+    (let [forwarded "https://127.0.0.1:9443"
+          tls-name "sandbox.example.invalid"
+          pinned (assoc (settings "echo" generous-deadline-ms)
+                        :kubernetes/server forwarded :kubernetes/tls-server-name tls-name)
+          result (kubectl/run pinned ["version"] nil)]
+      (is (= (str "--context " context " --server " forwarded " --tls-server-name " tls-name " version")
+             (str/trim (:kubectl/out result)))))))
 
 (deftest ^{:stratum 2} test-stdin-reaches-the-process
   (let [result (kubectl/run (settings (stand-in stdin-echo) generous-deadline-ms) ["apply" "-f" "-"] "manifest body")]
