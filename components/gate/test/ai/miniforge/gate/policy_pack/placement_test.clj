@@ -1,0 +1,70 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.policy-pack.placement-test
+  (:require [ai.miniforge.gate.policy-pack.placement :as placement]
+            [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private lines
+  "A file with forms on lines 1, 3, 5, 7 and 8, where lines 5 and 7 hold
+   the same `(def c 3)`."
+  ["(def a 1)" "" "(def b 2)" "" "(def c 3)" "" "(def c 3)" "(def d 4)"])
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} placed
+  "The line `placement/placed-line` places a finding at LINE quoting
+   CURRENT on in `lines`."
+  [line current]
+  (placement/placed-line lines {:line line :current current}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-finding-on-its-quoted-line-stays-test
+  (is (= 3 (placed 3 "(def b 2)")))
+  (is (= 3 (placed 3 "(def"))
+      "the cited line holds the quote, though other near lines do too"))
+
+(deftest ^{:stratum 2} a-finding-moves-to-the-near-line-it-quotes-test
+  (testing "one line away, either way"
+    (is (= 1 (placed 2 "(def a 1)")) "the blank line after the quoted form")
+    (is (= 3 (placed 2 "(def b 2)")) "the blank line before the quoted form"))
+  (testing "two lines away"
+    (is (= 1 (placed 3 "(def a 1)")))
+    (is (= 8 (placed 6 "(def d 4)"))))
+  (testing "the nearest of the lines that hold the quote"
+    (is (= 7 (placed 8 "(def c 3)")))))
+
+(deftest ^{:stratum 2} a-finding-whose-quote-is-not-near-stays-test
+  (is (= 8 (placed 8 "(def a 1)")) "seven lines away")
+  (is (= 4 (placed 4 "(def x 9)")) "on no line")
+  (is (= 6 (placed 6 "(def c 3)")) "on two lines equally near"))
+
+(deftest ^{:stratum 2} the-quote's-first-line-is-matched-test
+  (is (= 1 (placed 2 "  (def a 1)  ")) "trimmed")
+  (is (= 1 (placed 2 "(def a...")) "a trailing elision dropped")
+  (is (= 1 (placed 2 "(def a …")) "a trailing ellipsis character dropped")
+  (is (= 1 (placed 2 "(def a 1)\n(def x 9)")) "later lines ignored"))
+
+(deftest ^{:stratum 2} a-finding-with-nothing-to-place-stays-test
+  (is (= 2 (placed 2 nil)) "no quote")
+  (is (= 2 (placed 2 "  ")) "a blank quote")
+  (is (nil? (placed nil "(def a 1)")) "no line")
+  (is (= 0 (placed 0 "(def a 1)")) "line 0")
+  (is (= 12 (placed 12 "(def d 4)")) "a line past the last, beyond the window"))

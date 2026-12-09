@@ -21,6 +21,11 @@
    process."
   (:require
    [clojure.java.io :as io]
+   [clojure.string :as str]
+   [ai.miniforge.llm.cancellation :as cancellation]
+   [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
+   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings]
+   [ai.miniforge.subprocess.interface :as subprocess]
    [slingshot.slingshot :refer [try+]])
   (:import
    [java.io ByteArrayInputStream]
@@ -40,12 +45,34 @@
     (.start thread)
     thread))
 
-(defn ^{:stratum 0} clean-env
-  "Build environment map without CLAUDECODE to allow nested Claude CLI sessions.
-   Returns nil if CLAUDECODE is not set (use default env)."
+(defn ^{:stratum 0} host-env
+  "miniforge's own environment, as a map. Tests redefine it."
   []
-  (when (System/getenv "CLAUDECODE")
-    (into {} (remove (fn [[k _]] (= k "CLAUDECODE"))) (System/getenv))))
+  (into {} (System/getenv)))
+
+(defn ^{:stratum 0} allowed-env
+  "The entries of `env` whose names `policy` (the :agent-env client
+   default) allows: listed in :allow or starting with one of
+   :allow-prefixes, and starting with none of :deny-prefixes. Names are
+   compared upper-cased, so Windows' `Path` matches PATH and a
+   lower-case `gh_token` still matches the GH_ deny prefix."
+  [{:keys [allow allow-prefixes deny-prefixes]} env]
+  (let [listed?   (set (map str/upper-case allow))
+        prefixed? (fn [k prefixes] (some #(str/starts-with? k (str/upper-case %)) prefixes))]
+    (into {}
+          (filter (fn [[k _]]
+                    (let [k (str/upper-case k)]
+                      (and (or (listed? k) (prefixed? k allow-prefixes))
+                           (not (prefixed? k deny-prefixes))))))
+          env)))
+
+(defn ^{:stratum 0} operator-allowed-names
+  "Names the operator adds to the allowlist, comma-separated, in
+   MINIFORGE_AGENT_ENV_ALLOW of `env`."
+  [env]
+  (->> (str/split (str (get env "MINIFORGE_AGENT_ENV_ALLOW")) #",")
+       (map str/trim)
+       (remove str/blank?)))
 
 (defn- ^{:stratum 0} ->stdin-stream
   "Build the InputStream passed as the subprocess's stdin. A non-blank
@@ -64,12 +91,6 @@
       (.clear target-env)
       (doseq [[k v] env]
         (.put target-env k v)))))
-
-(defn ^{:stratum 0} wait-for-stream-process
-  [^Process process timeout-ms]
-  (if (.waitFor process (long timeout-ms) TimeUnit/MILLISECONDS)
-    {:exit (.exitValue process)}
-    {:exit -1 :err "Process timed out"}))
 
 (defn ^{:stratum 0} destroy-process-tree!
   "Forcibly kill `process` and every process it spawned.
@@ -93,6 +114,40 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} wait-for-stream-process
+  "Wait up to TIMEOUT-MS for PROCESS to exit: {:exit n}, or {:exit -1 :err}
+   when it does not. The wait is sliced by the stream poll interval so a
+   cancelled run (`llm.cancellation`) is noticed while waiting, as on a
+   CLI that closed stdout but did not exit: the process tree is destroyed
+   and the result carries the `:cancelled` reason as `:timeout`."
+  [^Process process timeout-ms]
+  (let [started  (System/currentTimeMillis)
+        deadline (+ started (long timeout-ms))
+        slice    (long (settings/client-default [:stream :poll-interval-ms]))]
+    (loop []
+      (let [remaining (- deadline (System/currentTimeMillis))
+            exited?   (.waitFor process (max 0 (min slice remaining)) TimeUnit/MILLISECONDS)
+            cancelled (when-not exited?
+                        (cancellation/cancelled-timeout (- (System/currentTimeMillis) started)))]
+        (cond
+          exited?            {:exit (.exitValue process)}
+          cancelled          (do (destroy-process-tree! process)
+                                 {:exit -1 :err (:message cancelled) :timeout cancelled})
+          (<= remaining slice) {:exit -1 :err "Process timed out"}
+          :else              (recur))))))
+
+(defn ^{:stratum 1} agent-env
+  "The environment an agent CLI process gets: `host-env` filtered by the
+   :agent-env client default plus the names in MINIFORGE_AGENT_ENV_ALLOW.
+   Credentials miniforge itself holds in its environment (GH_TOKEN,
+   AWS_*, SSH_AUTH_SOCK) are not passed, and neither is CLAUDECODE,
+   which would make a nested Claude CLI refuse to start."
+  []
+  (let [env (host-env)]
+    (allowed-env (update (settings/client-default [:agent-env]) :allow
+                         into (operator-allowed-names env))
+                 env)))
+
 (defn ^{:stratum 1} write-process-stdin!
   [^Process process stdin-str]
   (daemon-thread!
@@ -106,12 +161,15 @@
          nil)))))
 
 (defn ^{:stratum 1} read-process-stream!
+  "Read `input-stream` to its end on a daemon thread into the `output`
+   atom, keeping at most the subprocess capture limit; a cut stream's text
+   ends with the cut note."
   [thread-name input-stream output]
   (daemon-thread!
    thread-name
    (fn []
      (try
-       (reset! output (slurp input-stream))
+       (reset! output (subprocess/drained-text (subprocess/read-bounded input-stream)))
        (catch Exception e
          (reset! output (or (ex-message e) (str e))))))))
 
@@ -124,13 +182,14 @@
                         stderr))
 
 (defn ^{:stratum 2} start-capture-process!
-  [cmd {:keys [workdir stdin]}]
+  "Start `cmd` with the agent environment plus the backend's own `env`
+   entries (config miniforge supplies, such as OpenCode's inline config)."
+  [cmd {:keys [workdir stdin env]}]
   (let [builder (ProcessBuilder. ^java.util.List cmd)]
-    (when-let [env (clean-env)]
-      (apply-process-env! builder env))
+    (apply-process-env! builder (merge (agent-env) env))
     (when workdir
       (.directory builder (io/file workdir)))
-    (let [process (.start builder)
+    (let [process (agent-processes/start! builder)
           stdout (atom "")
           stderr (atom "")
           stdin-thread (write-process-stdin! process stdin)

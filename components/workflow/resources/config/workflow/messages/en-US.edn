@@ -59,6 +59,7 @@
   ;; Checkpoint persistence
   :checkpoint/write-failed   "Checkpoint write failed for run {run-id}: {error}"
   :checkpoint/manifest-invalid "the existing manifest {path} fails the checkpoint schema"
+  :checkpoint/not-durable    "{path} could not be forced to disk: {error}"
   :warn/checkpoint-write-failed "Warning: Could not write the checkpoint for phase {phase}; the run continues, but cannot be resumed from this point: {error}"
 
   ;; Workflow status messages
@@ -73,7 +74,6 @@
   :status/stopped-dashboard  "⏹  Workflow cancelled by operator intervention"
   :status/stopped-control    "Workflow stopped by control plane"
   :status/empty-completion   "Workflow completed but produced no artifacts or phase results"
-  :status/max-redirects      "Redirect cycle limit exceeded ({max-redirects} redirects)"
   :status/max-redirects-hit  "Exceeded {max-redirects} redirects"
   :status/invalid-phase-transition-event "Invalid phase transition event: {event}"
   :status/terminal-state-transition "Cannot transition from terminal state: {state}"
@@ -118,6 +118,12 @@
   :status/invalid-workflow-registration
   "Workflow {workflow-id} failed registration validation"
   :status/dag-executed-summary "DAG executed {task-count} task(s) successfully"
+
+  ;; DAG run failure, with each failed task's message
+  :dag/tasks-failed           "Parallel task execution failed: {reasons}"
+  :dag/task-failure           "task {task-id}: {message}"
+  :dag/task-failure-separator "; "
+  :dag/sub-workflow-failed    "Sub-workflow failed"
 
   ;; DAG sub-worktree sync into the parent worktree
   :dag.sync/git-failed
@@ -167,15 +173,21 @@
   :checkpoint/gc-delete-failed "Could not delete checkpoint {path}: {error}"
   :checkpoint/gc-outside-home "Refusing to collect checkpoints under {root}: MINIFORGE_HOME is {home} and that root is outside it. Pass --root {root} to collect it anyway."
   :checkpoint/lock-busy      "The checkpoint of run {run-id} is locked by another process"
+  :run/owner-busy            "Run {run-id} is already running (process {pid}, started {started-at}); not starting it again"
+  :run/owner-lock-failed     "Could not take the owner lock of run {run-id}: {error}"
+  :run/owner-lock-symlink    "Refusing the owner lock file {path}: it or its directory is a symbolic link"
   :checkpoint/lock-failed    "Could not take the checkpoint lock of run {run-id}: {error}"
   :checkpoint/lock-symlink   "Refusing the checkpoint lock of run {run-id}: {path} or its directory is a symbolic link"
   :checkpoint/pin-no-manifest "Run {run-id} has no checkpoint manifest to pin."
   :checkpoint/pin-failed     "Could not pin the checkpoint of run {run-id}: {error}"
   :checkpoint/root-lookup-failed "Could not find where run {run-id} is checkpointed: {error}"
+  :checkpoint/root-unknown   "Cannot tell where run {run-id} is checkpointed: none of its events that would name the root can be read."
   :warn/checkpoint-announce-failed "Warning: The checkpoint for phase {phase} was written, but announcing it failed: {error}"
 
   ;; Environment lifecycle
   :env/acquisition-failed   "Environment acquisition failed: {error}"
+  :env/governed-required    "Refused: the config requires governed execution ([:execution :require-governed?]), and workflow {workflow-id} would run locally. DAG child tasks, resumed runs and other runs that do not carry the governed mode are refused too."
+  :env/network-access-local-only "Refused: workflow {workflow-id} runs governed, and its LLM client gives the Codex agent network access ([:llm :codex :network-access?] is true). That setting applies to local runs only."
   :env/release-failed       "Environment release failed: {error}"
   :env/persist-message      "{phase} phase completed"
   :env/persist-failed       "Workspace persist failed: {error}"
@@ -185,6 +197,9 @@
   :env/persist-held         "Workspace committed but not pushed at {phase}"
   :env/persist-unscanned    "Workspace at {phase} could not be scanned for secrets: committing locally, not pushing"
   :env/restore-failed       "Workspace restore failed: {error}"
+  :env/restore-refused      "Resume refused: branch {branch} could not be put at its checkpoint commit {commit-sha}: {error}"
+  :env/resume-start-mismatch "Resume refused: the worktree for branch {branch} starts at {actual}, not at its checkpoint commit {expected}"
+  :env/pinned-start-mismatch "Execution refused: the acquired worktree for {branch} starts at {actual}; required commit {expected}"
 
   ;; v2 multi-parent merge (DAG orchestrator) — anomaly + log messages
   :dag.merge/branch-name-invalid      "Parent branch name is structurally invalid (empty, leading dash, or whitespace)"

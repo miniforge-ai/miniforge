@@ -18,14 +18,16 @@
 (ns ai.miniforge.gate.no-secrets-test
   "The :no-secrets gate scans the files a change writes, names each
    finding by file and line, and never repeats the value."
-  (:require [ai.miniforge.gate.interface :as gate]
-            [ai.miniforge.gate.no-secrets :as no-secrets]
-            [babashka.fs :as fs]
+  (:require [ai.miniforge.gate.git-fixtures :refer [capsule-ctx head-of temp-git-repo]]
+            [ai.miniforge.gate.interface :as gate]
+            [ai.miniforge.schema.interface :as schema]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]])
+            [clojure.test :refer [deftest is testing use-fixtures]])
   (:import (java.nio.file Files)
            (java.nio.file.attribute FileAttribute)))
+
+(use-fixtures :once (schema/instrument-fixture 'ai.miniforge.gate.interface))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -38,23 +40,6 @@
   "A password literal with no recognisable shape."
   "hunter2hunter2")
 
-(defn ^{:stratum 0} temp-git-repo
-  "A git repo with `files` ({path content}) committed at HEAD, in a fresh
-   temp directory. Returns the directory."
-  [files]
-  (let [dir (str (Files/createTempDirectory "no-secrets-test" (make-array FileAttribute 0)))]
-    (shell/sh "git" "-C" dir "init" "-q")
-    (shell/sh "git" "-C" dir "config" "user.email" "test@test")
-    (shell/sh "git" "-C" dir "config" "user.name" "test")
-    (shell/sh "git" "-C" dir "config" "commit.gpgsign" "false")
-    (doseq [[path content] files]
-      (let [f (java.io.File. dir path)]
-        (.mkdirs (.getParentFile f))
-        (spit f content)))
-    (shell/sh "git" "-C" dir "add" "-A")
-    (shell/sh "git" "-C" dir "commit" "-q" "-m" "base")
-    dir))
-
 (defn ^{:stratum 0} check
   "Run the :no-secrets gate on `artifact` with `ctx`."
   ([artifact] (check artifact {}))
@@ -65,32 +50,6 @@
   [dir & args]
   (apply shell/sh "git" "-C" dir args))
 
-(deftest ^{:stratum 0} added-lines-follows-hunk-headers-test
-  (is (= [[3 "x"] [4 "+y"] [9 "z"]]
-         (no-secrets/added-lines
-          (str "--- a/f\n+++ b/f\n@@ -2,0 +3,2 @@\n+x\n++y\n@@ -5 +8,0 @@\n-gone\n@@ -7 +9 @@\n-old\n+z\n")))))
-
-(deftest ^{:stratum 0} scratch-dir-is-owner-only-test
-  (let [dir (no-secrets/scratch-dir)]
-    (try
-      (is (= "rwx------" (fs/posix->str (fs/posix-file-permissions dir))))
-      (finally (fs/delete-tree dir)))))
-
-(defn ^{:stratum 0} capsule-ctx
-  "A governed-run context: the host path does not exist, and the fake
-   execute-fn runs a command in DIR only when given the capsule's own
-   workdir (/workspace), as a real capsule checkout would."
-  [dir]
-  {:execution/worktree-path "/host/path/not-in-the-capsule"
-   :execution/capsule-workdir "/workspace"
-   :execution/executor ::capsule
-   :execution/environment-id "env-1"
-   :execution/execute-fn (fn [_executor _env-id cmd opts]
-                           (if (= "/workspace" (:workdir opts))
-                             (let [r (shell/sh "sh" "-c" cmd :dir dir)]
-                               {:ok? true :data {:exit-code (:exit r) :stdout (:out r)}})
-                             {:ok? true :data {:exit-code 128 :stdout ""}}))})
-
 (def ^{:stratum 0} pem-body
   "Base64-looking key material; not a key."
   "MIIEpAIBAAKCAQEAvxQ8kZ2mNqR7wTc3d4e5f6g7h8i9j0kLmNoPqRsTuVwX")
@@ -99,11 +58,6 @@
   "A PEM private-key block around BODY."
   [body]
   (str "-----BEGIN RSA PRIVATE KEY-----\n" body "\n-----END RSA PRIVATE KEY-----\n"))
-
-(defn ^{:stratum 0} head-of
-  "HEAD's commit id in DIR."
-  [dir]
-  (str/trim (:out (shell/sh "git" "-C" dir "rev-parse" "HEAD"))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -20,6 +20,7 @@
    logging, and the exec-fn adapters (the arity wrapper, the capsule
    router, the mocks)."
   (:require
+   [cheshire.core :as json]
    [ai.miniforge.llm.messages :as msg]
    [ai.miniforge.llm.protocols.impl.llm-client.backend-registry :as backend-registry]
    [ai.miniforge.llm.protocols.impl.llm-client.cli-output :as cli-output]
@@ -28,6 +29,20 @@
    [ai.miniforge.logging.interface :as log]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} with-client-config
+  "`request` with the client's per-call settings: the model, the Ollama
+   context size, isolation, and Codex network access. A client created
+   `:isolated?` isolates every call; a request may also ask for it alone.
+   Network access is the client's alone: a request's own
+   `:network-access?` is dropped, so only the client's creator (which
+   checked the config and the execution mode) can turn it on."
+  [request {:keys [model num-ctx isolated? network-access?]}]
+  (cond-> (dissoc request :network-access?)
+    model (assoc :model model)
+    num-ctx (assoc :num-ctx num-ctx)
+    isolated? (assoc :isolated? true)
+    network-access? (assoc :network-access? true)))
 
 (defn- ^{:stratum 0} run-cli-exec
   "Invoke a CLI exec-fn with cmd plus optional opts. The 1-arity
@@ -55,23 +70,37 @@
    probe only happens when the caller actually passes opts; pure
    1-arity invocations stay one indirection.
 
+   A 1-arity fn cannot receive opts, so a call whose opts carry `:env`
+   entries (an OpenCode call's inline config, which holds its
+   permissions) gets an error result instead of running without them.
+
    Returns a fn equivalent to `f` for callers that already accept
-   both arities."
+   both arities. It keeps `f`'s metadata, so `capsule-exec?` still reads a
+   capsule exec-fn through it."
   [f]
-  (let [arity (atom :unknown)]
-    (fn
-      ([cmd] (f cmd))
-      ([cmd opts]
-       (case @arity
-         :one (f cmd)
-         :two (f cmd opts)
-         (try
-           (let [r (f cmd opts)]
-             (reset! arity :two)
-             r)
-           (catch clojure.lang.ArityException _
-             (reset! arity :one)
-             (f cmd))))))))
+  (let [arity (atom :unknown)
+        one   (fn [cmd opts]
+                (if (seq (:env opts))
+                  {:out ""
+                   :err (str "exec-fn takes no exec opts, so it cannot pass this call's environment entries "
+                             (vec (sort (keys (:env opts)))))
+                   :exit 1}
+                  (f cmd)))]
+    (with-meta
+     (fn
+       ([cmd] (f cmd))
+       ([cmd opts]
+        (case @arity
+          :one (one cmd opts)
+          :two (f cmd opts)
+          (try
+            (let [r (f cmd opts)]
+              (reset! arity :two)
+              r)
+            (catch clojure.lang.ArityException _
+              (reset! arity :one)
+              (one cmd opts))))))
+     (meta f))))
 
 (defn ^{:stratum 0} log-prompt-sent [logger backend prompt]
   (when logger
@@ -97,17 +126,56 @@
    - execute-fn  - function [executor env-id command opts] -> result map
    - executor    - TaskExecutor instance
    - env-id      - environment/container ID
-   - workdir     - workspace directory inside capsule"
+   - workdir     - workspace directory inside capsule
+
+   The returned fn takes exec opts as a second argument. A call whose
+   opts carry `:env` entries (an OpenCode call's inline config, which
+   holds its permissions and can hold the operator's provider keys) is
+   refused with an error result: the executors have no secret-safe way to
+   pass them (an `env K=V` prefix would show them in `docker exec` and
+   `kubectl exec` arguments, and the Kubernetes executor ignores an :env
+   option), and running without them would drop the call's permissions.
+   The executor has no stdin.
+
+   The returned fn carries metadata that `capsule-exec?` reads: a file
+   this process writes need not exist in the capsule's filesystem (an OCI
+   container has its own /tmp), so a caller must not hand the CLI a path
+   to one."
   [execute-fn executor env-id workdir]
-  (fn [cmd]
-    (let [result (execute-fn executor env-id cmd {:workdir workdir})]
-      (if (and (map? result) (:data result))
-        {:out (get-in result [:data :stdout] "")
-         :err (get-in result [:data :stderr] "")
-         :exit (get-in result [:data :exit-code] 0)}
+  (with-meta
+   (fn capsule-exec
+     ([cmd] (capsule-exec cmd {}))
+     ([cmd {:keys [env]}]
+      (if (seq env)
         {:out ""
-         :err (str "Capsule exec error: " result)
-         :exit 1}))))
+         :err (str "Capsule exec error: cannot carry this call's environment entries "
+                   (vec (sort (keys env))) " into the capsule")
+         :exit 1}
+        (let [result (execute-fn executor env-id cmd {:workdir workdir})]
+          (if (and (map? result) (:data result))
+            {:out (get-in result [:data :stdout] "")
+             :err (get-in result [:data :stderr] "")
+             :exit (get-in result [:data :exit-code] 0)}
+            {:out ""
+             :err (str "Capsule exec error: " result)
+             :exit 1})))))
+   {::capsule-exec? true}))
+
+(defn ^{:stratum 0} capsule-exec?
+  "True when `exec-fn` runs the CLI in a task capsule: a `capsule-exec-fn`,
+   or `normalize-exec-fn`'s wrapper of one."
+  [exec-fn]
+  (true? (::capsule-exec? (meta exec-fn))))
+
+(defn ^{:stratum 0} mock-claude-output
+  "What a buffered Claude call's CLI writes for a run that ended with
+   `text`: its result object (`--output-format json`), on one line. A
+   non-zero `exit` makes it an error result."
+  [text exit]
+  (json/generate-string {:type "result"
+                         :subtype "success"
+                         :is_error (not (zero? exit))
+                         :result text}))
 
 (defn ^{:stratum 0} mock-exec-fn [output & {:keys [exit] :or {exit 0}}]
   (fn
@@ -129,12 +197,10 @@
 
 (defn ^{:stratum 1} complete-impl [client request]
   (let [{:keys [config logger exec-fn]} client
-        {:keys [backend model num-ctx]} config
+        {:keys [backend]} config
         backend-config (get backend-registry/backends backend)
-        {:keys [cmd args-fn]} backend-config
-        request-with-model (cond-> request
-                             model (assoc :model model)
-                             num-ctx (assoc :num-ctx num-ctx))]
+        {:keys [cmd args-fn env-fn]} backend-config
+        request-with-model (with-client-config request config)]
     (log-prompt-sent logger backend (prompts/build-request-prompt request))
 
     ;; Handle HTTP backends differently from CLI backends
@@ -151,8 +217,14 @@
                                      :prompt-via prompt-via))
             full-cmd (into [cmd] args)
             opts     (cond-> (prompts/exec-opts-for-prompt-via prompt-via prompt)
-                       (:workdir request) (assoc :workdir (:workdir request)))
+                       (:workdir request) (assoc :workdir (:workdir request))
+                       env-fn             (assoc :env (env-fn request-with-model)))
             result   (run-cli-exec exec-fn full-cmd opts)
-            response (cli-output/parse-cli-output (:out result) (:exit result) (:err result))]
+            response (if (= :jsonl (:buffered-output backend-config))
+                       (cli-output/parse-jsonl-output (:stream-parser backend-config)
+                                                      (:out result) (:exit result) (:err result))
+                       (cli-output/parse-cli-output (:out result) (:exit result) (:err result)))
+            _ (cli-output/log-parse-anomalies! logger backend
+                                               (:stream-parse-anomalies response))]
         (log-response logger response)
         response))))

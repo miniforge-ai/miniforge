@@ -34,14 +34,19 @@
 
 ;; Pack-driven detection config
 (defn- ^{:stratum 0} globs->file-pred
-  "Convert a vector of glob patterns into a file-path predicate function.
+  "Convert include and exclude glob vectors into a file-path predicate that
+   is true when a path matches an include glob and no exclude glob.
    Uses java.nio.file.PathMatcher for standard glob matching."
-  [globs]
-  (let [fs       (FileSystems/getDefault)
-        matchers (mapv #(.getPathMatcher fs (str "glob:" %)) globs)]
+  [globs exclude-globs]
+  (let [fs            (FileSystems/getDefault)
+        path-matchers #(mapv (fn [glob] (.getPathMatcher fs (str "glob:" glob))) %)
+        includes      (path-matchers globs)
+        excludes      (path-matchers exclude-globs)]
     (fn [path]
-      (let [p (Paths/get path (into-array String []))]
-        (boolean (some #(.matches ^java.nio.file.PathMatcher % p) matchers))))))
+      (let [p        (Paths/get path (into-array String []))
+            matches? #(.matches ^java.nio.file.PathMatcher % p)]
+        (boolean (and (some matches? includes)
+                      (not-any? matches? excludes)))))))
 
 (defn- ^{:stratum 0} build-suggest-fn
   "Build a suggest function from pack detection and remediation config.
@@ -68,9 +73,13 @@
 
 (defn ^{:stratum 0} enrich-violation
   "Attach remediation metadata from the pack rule to a violation map.
-   Downstream classify and execute phases use these fields."
+   Downstream classify and execute phases use these fields. `classify` reads
+   `:remediation-strategy` to refuse a `:semantic` or `:manual` rule."
   [violation remediation]
   (cond-> violation
+    (get remediation :strategy)
+    (assoc :remediation-strategy (get remediation :strategy))
+
     (get remediation :type)
     (assoc :remediation-type (get remediation :type))
 
@@ -91,14 +100,14 @@
   [rule]
   (let [detection   (get rule :rule/detection)
         remediation (get rule :rule/remediation)
-        globs       (get-in rule [:rule/applies-to :file-globs])]
+        {:keys [file-globs exclude-globs]} (get rule :rule/applies-to)]
     (when (= :content-scan (get detection :type))
       (cond->
         {:rule/id       (get rule :rule/id)
          :rule/category (get rule :rule/category)
          :title         (get rule :rule/title)
          :pattern       (re-pattern (get detection :pattern))
-         :file-pred     (globs->file-pred (or globs ["**/*"]))
+         :file-pred     (globs->file-pred (or file-globs ["**/*"]) exclude-globs)
          :suggest-fn    (build-suggest-fn detection remediation)
          :detect-mode   (get detection :mode :positive)}
 

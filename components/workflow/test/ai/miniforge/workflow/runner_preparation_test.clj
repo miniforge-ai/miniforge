@@ -3,6 +3,8 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.workflow.runner-preparation-test
   (:require [ai.miniforge.dag-executor.interface :as dag-exec]
+            [ai.miniforge.workflow.boundary.environment :as boundary]
+            [ai.miniforge.workflow.runner-environment :as environment]
             [ai.miniforge.workflow.runner-preparation :as preparation]
             [clojure.test :refer [deftest is]]))
 
@@ -26,6 +28,21 @@
                  (constantly nil))]
         ((:execution/exec-fn ctx) "true")
         (is (= "/workspace" (:workdir @seen)))))))
+
+(deftest ^{:stratum 0} pinned-start-requires-acquisition-and-the-actual-expected-head
+  (doseq [[acquired actual accepted?] [[nil nil false]
+                                     [{:executor :fixture :environment-id :fixture :worktree-path "/fixture"} "wrong" false]
+                                     [{:executor :fixture :environment-id :fixture :worktree-path "/fixture"} "expected" true]]]
+    (let [released (atom [])]
+      (with-redefs [environment/acquire-execution-environment! (constantly acquired)
+                    boundary/head-sha (constantly actual)
+                    dag-exec/release-environment! (fn [executor id] (swap! released conj [executor id]))]
+        (let [invoke #(preparation/acquire-environment {:workflow/id :test} {}
+                                                      {:execution-mode :local :expected-start-commit "expected"})]
+          (if accepted?
+            (is (= acquired (first (invoke))))
+            (is (thrown? Exception (invoke))))
+          (is (= (if (and acquired (not accepted?)) [[:fixture :fixture]] []) @released)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

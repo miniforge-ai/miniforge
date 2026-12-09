@@ -31,6 +31,11 @@
 >   guard exists and precedes the redirect branch in document order. Plus
 >   `validate-guard-references` (dangling-guard detection).
 > - **Phase 6** (Mermaid export) — optional, not implemented.
+> - **2026-12-05** — Phase 4 also dropped the `:max-redirects-exceeded` error
+>   the runner check recorded, so a run the budget guard failed had no error.
+>   The `:budget/redirects-spent?` branch now carries a `:redirect/mark-spent`
+>   action, and `apply-phase-transition` (`execution_transition.clj`) records
+>   the error and response-chain failure when that flag is set.
 
 ## Summary
 
