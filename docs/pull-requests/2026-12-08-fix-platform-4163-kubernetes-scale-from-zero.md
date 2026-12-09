@@ -1,3 +1,9 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
 # Fix Kubernetes leases that start from zero nodes
 
 ## Overview
@@ -17,10 +23,12 @@ selector. The provider still checks API health, the named RuntimeClass and the s
 fails preflight. The pod keeps its RuntimeClass, selector and tolerations and must become ready within the
 configured timeout.
 
-## Testing plan
+## Verification
 
-Cover zero nodes with the setting on and off, failed node reads, and missing or unscoped runtime settings. Use a
-disposable lease to verify cold acquisition and teardown in the dedicated Sandbox EKS pool.
+The provider tests cover zero nodes with the setting on and off, failed node reads, and missing or unscoped
+runtime settings. In a disposable EKS Auto Mode test, a lease reached the Nitro RuntimeClass from zero nodes.
+Releasing the lease removed its namespace and the pool returned to zero nodes and node claims. Incompatible
+placement returned a bounded failure and the lease controller confirmed cleanup.
 
 ## Deployment plan
 
