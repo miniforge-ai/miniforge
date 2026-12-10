@@ -20,6 +20,9 @@
       (try
         (ai.miniforge.file-durability.runtime-peer-fixtures/require-peer!)
         (let [suites '[ai.miniforge.file-durability.wire-text-test
+                       ai.miniforge.file-durability.record-spec-test
+                       ai.miniforge.file-durability.record-worker-integration-test
+                       ai.miniforge.file-durability.record-protection-integration-test
                        ai.miniforge.file-durability.macos-acl-integration-test
                        ai.miniforge.file-durability.retained-peer-integration-test
                        ai.miniforge.file-durability.runtime-classpath-integration-test
