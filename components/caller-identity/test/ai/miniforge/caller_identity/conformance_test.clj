@@ -59,6 +59,14 @@
      :identity/tenant (get tenants (:principal/tenant-id principal))
      :identity/principal principal}))
 
+(defn ^{:stratum 0} typed-refusal
+  "Refuses every login with a type and no subtype: not found for a principal the scenario
+   does not define, unauthorized for one it does."
+  [asserted]
+  (if (get-in ci/conformance-scenario [:directory/members (:material/principal-id asserted)])
+    (anomaly/anomaly :unauthorized "refused" {})
+    (anomaly/anomaly :not-found "no such principal" {})))
+
 (defn ^{:stratum 0} adapter
   "An adapter that answers authentication with `(answer material)` and authorization with
    `(decide acting action)`."
@@ -105,4 +113,7 @@
     (let [results (checks (constantly (adapter (partial accept false)
                                                (fn [_ action] (if (= :run/accept action) allow refusal)))))]
       (is (false? (verdict results :authorize/alice-accept-alice-run-in-tenant-a)))
-      (is (true? (verdict results :authorize/dave-accept-dave-run-in-tenant-a))))))
+      (is (true? (verdict results :authorize/dave-accept-dave-run-in-tenant-a)))))
+  (testing "given not found for one refused login and unauthorized for the other, no subtypes → not the same"
+    (is (false? (verdict (checks (constantly (adapter typed-refusal (constantly refusal))))
+                         :authenticate/same-refusal-whether-or-not-the-principal-exists)))))

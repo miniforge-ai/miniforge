@@ -65,9 +65,9 @@
   {:check/id id :check/passed? (= expected actual) :check/expected expected :check/actual actual})
 
 (defn- ^{:stratum 0} outcome
-  "`(f result)`, or `[:refused subtype]` when `result` is an anomaly."
+  "`(f result)`, or `[:refused type subtype]` when `result` is an anomaly."
   [f result]
-  (if (anomaly/anomaly? result) [:refused (anomaly/subtype result)] (f result)))
+  (if (anomaly/anomaly? result) [:refused (:anomaly/type result) (anomaly/subtype result)] (f result)))
 
 (defn- ^{:stratum 0} revisions
   "Each tenant's policy revision, as a decision on one of its principals' own runs carries it."
@@ -86,12 +86,12 @@
                     (outcome (juxt (comp :tenant/id :identity/tenant) :identity/caller) (login caller principal)))
         refusal (fn [result] (outcome (fn [answer] [:accepted answer]) result))
         unknown (login "app-a" "ghost")
-        same (anomaly/subtype unknown)]
+        same (outcome (constantly :a-refusal) unknown)]
     (conj (vec (for [[id [caller principal]] refused-logins
                      :let [result (login caller principal)]]
                  (check id :refused (if (anomaly/anomaly? result) :refused result))))
           (check :authenticate/same-refusal-whether-or-not-the-principal-exists
-                 {:principal-unknown [:refused same] :principal-in-another-tenant [:refused same]}
+                 {:principal-unknown same :principal-in-another-tenant same}
                  {:principal-unknown (refusal unknown)
                   :principal-in-another-tenant (refusal (login "app-a" "erin"))})
           (check :authenticate/tenant-a-principal [(s/id "tenant-a") "app-a"] (signed-in "app-a" "alice"))
