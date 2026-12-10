@@ -24,6 +24,7 @@
    [ai.miniforge.etl.qualification.messages :as msg]
    [ai.miniforge.etl.qualification.preflight-criteria :as criteria]
    [ai.miniforge.etl.qualification.preflight-fixtures :as fx]
+   [ai.miniforge.etl.qualification.preflight-observe :as observe]
    [ai.miniforge.etl.qualification.preflight-runs :as runs]
    [ai.miniforge.qualification.interface :as qualification]))
 
@@ -46,33 +47,25 @@
                    {:criterion/id          :preflight/stage-docs
                     :criterion/description (msg/t :criterion/stage-docs)}]})
 
-(defn ^{:stratum 0} observe
-  "Run every fixture and read everything the criteria judge, relative to
-   the workspace at `root`."
-  [root]
-  {:runner         (into {} (map (juxt :fixture/id runs/run-in-runner)) fx/runner-fixtures)
-   :etl            (runs/with-temp-dir
-                     (fn [dir]
-                       (into {} (map (juxt :fixture/id #(runs/run-through-etl dir %))) fx/etl-fixtures)))
-   :packs          (mapv #(runs/validate-shipped root %) fx/shipped-packs)
-   :unlisted-packs (runs/unlisted-packs root)
-   :docs           (runs/read-docs root)})
+(def ^{:stratum 0} ^:private judges
+  "One criterion fn per gate criterion, in gate order."
+  [criteria/before-io
+   criteria/structured-refusal
+   criteria/explicit-pass-through
+   criteria/rule-execution-error
+   criteria/shipped-packs
+   criteria/stage-docs])
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} scenario
   "The gate's ScenarioOutput for the workspace at `root`."
   [root]
-  (let [observed (observe root)]
+  (let [observed (observe/observe root)
+        results  (mapv #(% observed) judges)]
     {:scenario/fixtures fx/fixtures
      :scenario/config   (runs/config root)
-     :scenario/results  (mapv #(% observed)
-                              [criteria/before-io
-                               criteria/structured-refusal
-                               criteria/explicit-pass-through
-                               criteria/rule-execution-error
-                               criteria/shipped-packs
-                               criteria/stage-docs])}))
+     :scenario/results  results}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -85,3 +78,6 @@
     (run! println (qualification/summary-lines result))
     (shutdown-agents)
     (System/exit (qualification/exit-code result))))
+
+(comment
+  (map :criterion/status (:scenario/results (scenario "."))))

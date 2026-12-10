@@ -16,13 +16,19 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.etl.qualification.preflight-test
-  "The preflight gate scenario passes every criterion on this workspace, and
-   each criterion fails when the evidence it judges is wrong."
+  "The preflight gate scenario passes every criterion on this workspace
+   through the qualification harness, and each criterion fails when the
+   evidence it judges is wrong."
   (:require
    [ai.miniforge.etl.qualification.preflight :as preflight]
    [ai.miniforge.etl.qualification.preflight-criteria :as criteria]
+   [ai.miniforge.etl.qualification.preflight-fixtures :as fx]
+   [ai.miniforge.etl.qualification.preflight-observe :as observe]
+   [ai.miniforge.etl.qualification.preflight-runs :as runs]
    [ai.miniforge.qualification.interface :as qualification]
+   [clojure.edn :as edn]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [malli.core :as m]))
 
@@ -38,44 +44,81 @@
       (.exists (io/file dir "workspace.edn")) (.getPath dir)
       :else                                   (recur (.getParentFile dir)))))
 
-(defn- ^{:stratum 0} drop-middle-receipt [stage-runs]
-  (mapv #(if (= "Middle" (:stage/name %)) (dissoc % :pass-through?) %) stage-runs))
+(def ^{:stratum 0} ^:private pinned-build
+  "A clean build at a fixed commit, so the harness can give a pass verdict
+   on a dirty working tree."
+  {:build/git-sha   (apply str (repeat 40 "0"))
+   :build/clean?    true
+   :build/deps-hash (apply str (repeat 64 "0"))})
 
-(defn- ^{:stratum 0} middle-as-configuration-error [stage-runs]
-  (mapv #(if (= "Middle" (:stage/name %)) (assoc % :error-kind :configuration) %) stage-runs))
+(defn- ^{:stratum 0} middle? [stage-run]
+  (= (:middle fx/stage-names) (:stage/name stage-run)))
 
-(deftest ^{:stratum 0} test-gate-is-valid
-  (testing "the gate declares unique criteria with descriptions"
-    (is (m/validate qualification/Gate preflight/gate))))
+(defn- ^{:stratum 0} drop-receipt [stage-run] (dissoc stage-run :pass-through?))
+
+(defn- ^{:stratum 0} as-configuration-error [stage-run] (assoc stage-run :error-kind :configuration))
+
+(defn- ^{:stratum 0} as-threw [stage-run] (assoc stage-run :rule-errors [:rule/threw]))
+
+(defn- ^{:stratum 0} drop-problem-kind [docs] (str/replace docs "`:transform/unresolved`" ""))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} ^:private observed (delay (preflight/observe (repo-root))))
+(def ^{:stratum 1} ^:private observed (delay (observe/observe (repo-root))))
 
-(deftest ^{:stratum 1} test-every-criterion-passes
-  (testing "given this workspace → valid scenario output, every gate criterion passing, in gate order"
-    (let [output  (preflight/scenario (repo-root))
-          results (:scenario/results output)]
-      (is (m/validate qualification/ScenarioOutput output))
-      (is (= (mapv :criterion/id (:gate/criteria preflight/gate)) (mapv :criterion/id results)))
-      (doseq [r results]
-        (is (= :status/pass (:criterion/status r)) (pr-str (dissoc r :criterion/faults)))))))
+(defn- ^{:stratum 1} on-middle
+  "Apply `f` to the middle stage's run."
+  [f]
+  (fn [stage-runs] (mapv #(if (middle? %) (f %) %) stage-runs)))
+
+(deftest ^{:stratum 1} test-gate-is-registered
+  (testing "the gate is valid, and bb qualify launches this namespace for its id"
+    (let [registry (edn/read-string (slurp (io/file (repo-root) "resources/qualification/gates.edn")))
+          entry    (get registry (:gate/id preflight/gate))]
+      (is (m/validate qualification/Gate preflight/gate))
+      (is (= 'ai.miniforge.etl.qualification.preflight (:ns entry)))
+      (is (some? (ns-resolve (:ns entry) '-main))))))
+
+(deftest ^{:stratum 1} test-gate-passes-through-the-harness
+  (testing "given this workspace and a clean build → the harness accepts the output and every criterion passes, in gate order"
+    (runs/with-temp-dir
+      (fn [dir]
+        (let [scenario #(preflight/scenario (repo-root))
+              opts     {:out-dir  (str dir)
+                        :build-fn (constantly pinned-build)
+                        :command  ["bb" "qualify" "pipeline/preflight"]}
+              result   (qualification/run-gate! preflight/gate scenario opts)
+              rows     (get-in result [:report :report/criteria])]
+          (is (some? (:paths result)) (pr-str (dissoc result :report)))
+          (is (= :verdict/pass (get-in result [:report :report/verdict])))
+          (is (= (mapv :criterion/id (:gate/criteria preflight/gate)) (mapv :criterion/id rows)))
+          (doseq [row rows]
+            (is (= :status/pass (:criterion/status row)) (pr-str (dissoc row :criterion/faults)))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-criteria-fail-on-wrong-evidence
   (testing "given evidence a fixture did the wrong thing → that criterion fails with a reason"
-    (doseq [[criterion tamper label]
-            [[criteria/before-io #(assoc-in % [:runner :resolved-transform :success?] false) "control did not run"]
-             [criteria/before-io #(assoc-in % [:runner :sink-without-publish-role :source-calls] [:connect]) "source opened"]
-             [criteria/structured-refusal #(assoc-in % [:runner :unresolved-transform :sink-calls] [:connect]) "sink opened"]
-             [criteria/structured-refusal #(assoc-in % [:etl :unknown-quality-rule :published?] true) "ETL published"]
-             [criteria/structured-refusal #(assoc-in % [:etl :unresolved-spawn-fn :problems] []) "ETL named no problem"]
-             [criteria/explicit-pass-through #(update-in % [:runner :pass-through-normalize :stage-runs] drop-middle-receipt) "no receipt"]
-             [criteria/explicit-pass-through #(assoc-in % [:runner :spawned-child-without-processing :success?] true) "child ran"]
-             [criteria/rule-execution-error #(update-in % [:runner :rule-throws :stage-runs] middle-as-configuration-error) "wrong error kind"]
-             [criteria/shipped-packs #(assoc % :unlisted-packs ["packs/data-foundry/new/pipelines/new.edn"]) "unlisted pack"]
-             [criteria/stage-docs #(assoc % :docs nil) "no user guide"]]]
-      (let [r (criterion (tamper @observed))]
+    (doseq [[criterion path tamper label]
+            [[criteria/before-io [:runner :resolved-transform] (constantly nil) "control missing"]
+             [criteria/before-io [:runner :spawned-pass-through-child :success?] (constantly false) "spawn control did not run"]
+             [criteria/before-io [:runner :sink-without-publish-role :source-calls] (constantly [:connect]) "source opened"]
+             [criteria/before-io [:runner :unresolved-transform :scheduled?] (constantly true) "fault scheduled"]
+             [criteria/structured-refusal [:runner :unresolved-transform :sink-calls] (constantly [:connect]) "sink opened"]
+             [criteria/structured-refusal [:etl :unknown-quality-rule :published?] (constantly true) "ETL published"]
+             [criteria/structured-refusal [:etl :unresolved-spawn-fn :problems] (constantly []) "ETL named no problem"]
+             [criteria/structured-refusal [:etl :unresolved-transform :problems 0 :stage/id] (constantly "Middle") "ETL stage id not a UUID"]
+             [criteria/explicit-pass-through [:runner :pass-through-normalize :stage-runs] (on-middle drop-receipt) "no receipt"]
+             [criteria/explicit-pass-through [:etl :pass-through-validate :stage-runs] (on-middle drop-receipt) "no ETL receipt"]
+             [criteria/explicit-pass-through [:runner :spawned-pass-through-child :success?] (constantly false) "declared child failed"]
+             [criteria/explicit-pass-through [:runner :spawned-child-without-processing :success?] (constantly true) "child ran"]
+             [criteria/rule-execution-error [:runner :rule-throws :stage-runs] (on-middle as-configuration-error) "wrong error kind"]
+             [criteria/rule-execution-error [:runner :rule-malformed-verdict :stage-runs] (on-middle as-threw) "wrong rule-error kind"]
+             [criteria/rule-execution-error [:runner :rule-rejects-first :stage-runs] (on-middle as-threw) "rejection as rule error"]
+             [criteria/shipped-packs [:packs 0 :valid?] (constantly false) "pack invalid"]
+             [criteria/shipped-packs [:unlisted-packs] (constantly ["packs/data-foundry/new/pipelines/new.edn"]) "unlisted pack"]
+             [criteria/stage-docs [:docs] drop-problem-kind "problem kind undocumented"]
+             [criteria/stage-docs [:docs] (constantly nil) "no user guide"]]]
+      (let [r (criterion (update-in @observed path tamper))]
         (is (= :status/fail (:criterion/status r)) label)
         (is (string? (:criterion/reason r)) label)))))
