@@ -282,8 +282,8 @@
     (is (= #{"a.b" "c.d" "c.e" "f.g" "h.i" "h.j"}
            (route/required-names "(ns x \"doc\" (:require [a.b :as b], (c [d :as d] e) f.g [h [i :as i] j]))")))
     (is (= #{"a.b.c" "d"} (route/required-names "(ns x (:require [a.b.c :as c] [d]))"))))
-  (testing "given (quote a) in a clause, which ns quotes again → the prefix list it is"
-    (is (= #{"quote.a"} (route/required-names "(ns x (:require (quote a)))"))))
+  (testing "given (quote a) or (comment a) in a clause, which ns quotes again → the prefix list it is"
+    (is (= #{"quote.a" "comment.a"} (route/required-names "(ns x (:require (quote a) (comment a)))"))))
   (testing "given a :use clause, which loads too, :as-alias or not → its namespaces"
     (is (= #{"a.b" "c.d"} (route/required-names "(ns x (:use [a.b :as-alias b :only []] c.d))"))))
   (testing "given the ns form inside a top-level do → still read"
@@ -552,7 +552,8 @@
                                              ["(defn header [n] (hash-map :skipped n))" "(defn header [n] {:skipped n})"]
                                              ["(defn header [n] {n :skipped})" "(defn header [n] (assoc {} n :skipped))"]
                                              ["(defn header [{:keys [skipped]}] skipped)" "(defn header [skipped] {:skipped skipped})"]
-                                             (repeat 2 "(def sample #my/config {:skipped 0})")]]
+                                             (repeat 2 "(def sample #my/config {:skipped 0})")
+                                             ["(defn f [x] (case x (comment {:skipped 0}) 1 2))" "(defn f [x] (case x ({:skipped 0} comment) 1 2))"]]]
                                    (map #(str "(ns ai.m.c.report)\n" %) pair))
                                  [["(ns ai.m.c.report)\n(def sample '(comment {:skipped 0}))"
                                    "(ns ai.m.c.report)\n(def sample '{:skipped 0})"]
@@ -622,12 +623,13 @@
       (let [result (check-after (ledger-trap-files before-head) (renamed-ledger after-head))]
         (is (false? (:passed? result)))
         (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
-  (testing "given the same rename while (quote report), a prefix list loading quote.report, is
-            rewritten as [quote.report] → still denied"
-    (let [carrier {"components/q/src/quote/report.clj" "(ns quote.report)\n(defn header [n] {:skipped n})"}
-          result (check-after (merge (ledger-trap-files "(ns ai.m.c.ledger (:require (quote report)))\n") carrier)
-                              (renamed-ledger "(ns ai.m.c.ledger (:require [quote.report]))\n"))]
-      (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+  (doseq [head ["quote" "comment"]]
+    (testing (str "given the same rename while (" head " report), a prefix list loading " head ".report, is
+                  rewritten as [" head ".report] → still denied")
+      (let [carrier {(str "components/q/src/" head "/report.clj") (str "(ns " head ".report)\n(defn header [n] {:skipped n})")}
+            result (check-after (merge (ledger-trap-files (str "(ns ai.m.c.ledger (:require (" head " report)))\n")) carrier)
+                                (renamed-ledger (str "(ns ai.m.c.ledger (:require [" head ".report]))\n")))]
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))))
 
 (deftest ^{:stratum 2} check-denies-a-rename-beside-more-routed-keys-than-the-cap
   (testing "given the rename beside 24 longer keys moved to a newly required namespace → :skipped is still searched"
