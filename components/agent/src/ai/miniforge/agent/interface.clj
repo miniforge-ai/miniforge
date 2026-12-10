@@ -340,6 +340,14 @@
    Returns a value satisfying the LLMBackend protocol."
   llm/create-mock-llm)
 
+(def ^{:stratum 0} resolve-llm-client-for-role
+  "Return an LLM client set to the model agent `role` runs with on the
+   client's backend (user tier setting, else llm.model, else miniforge's
+   model for the tier on that backend). The backend never changes; with
+   no model for it the client is returned as is. Args: role (keyword),
+   client (nil returns nil)."
+  llm/resolve-llm-client-for-role)
+
 (def ^{:stratum 0} create-base-agent
   "Create a base (functional) agent from callbacks. Arg: options map requiring
    :role :system-prompt :invoke-fn :validate-fn :repair-fn, with optional

@@ -20,11 +20,19 @@
    and --trusted-authors parses to a set of logins."
   (:require
    [ai.miniforge.cli.main.commands.pr-monitor-agent :as sut]
+   [ai.miniforge.cli.workflow-runner.context :as context]
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.task-executor.interface :as task-executor]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} generate-fn
+  "monitor-generate-fn with `client` for both fixes and prompts."
+  [client]
+  (sut/monitor-generate-fn client client))
 
 (defn- ^{:stratum 0} echo-fix-fn
   "task-executor/create-generate-fn stub whose generate-fn echoes the
@@ -45,13 +53,13 @@
     (with-redefs [task-executor/create-generate-fn echo-fix-fn
                   llm/client-backend (constantly :anthropic-api)]
       (is (= "change-request"
-             ((sut/monitor-generate-fn (llm/mock-client {:output "change-request"}) nil) "classify this"))))))
+             ((generate-fn (llm/mock-client {:output "change-request"})) "classify this"))))))
 
 (deftest ^{:stratum 1} prompt-arity-returns-nil-on-failure-test
   (testing "a failed model call yields nil, which the classifier treats as no answer"
     (with-redefs [task-executor/create-generate-fn echo-fix-fn
                   llm/client-backend (constantly :anthropic-api)]
-      (is (nil? ((sut/monitor-generate-fn (llm/mock-client {:output "boom" :exit 1}) nil) "classify this"))))))
+      (is (nil? ((generate-fn (llm/mock-client {:output "boom" :exit 1})) "classify this"))))))
 
 (deftest ^{:stratum 1} prompt-arity-skips-agent-backends-test
   (testing "one argument, agent backend: nil, and the agent is never called"
@@ -60,22 +68,24 @@
                     llm/chat (fn [& _] (reset! called true) {:success true :content "x"})]
         (doseq [backend [:claude :codex :cursor :opencode]]
           (with-redefs [llm/client-backend (constantly backend)]
-            (is (nil? ((sut/monitor-generate-fn (llm/mock-client {}) nil) "classify this")) (name backend)))))
+            (is (nil? ((generate-fn (llm/mock-client {})) "classify this")) (name backend)))))
       (is (false? @called)))))
 
 (deftest ^{:stratum 1} task-arity-runs-the-implementer-test
   (testing "two arguments: the fix task goes to the task-executor generate-fn"
     (with-redefs [task-executor/create-generate-fn echo-fix-fn]
       (let [task {:task/id "t" :task/type :fix :description "Address review feedback"}
-            result ((sut/monitor-generate-fn (llm/mock-client {}) nil) task {:worktree-path "/repo"})]
+            result ((generate-fn (llm/mock-client {})) task {:worktree-path "/repo"})]
         (is (= task (get-in result [:artifact :task])))
         (is (= "/repo" (get-in result [:artifact :ctx :worktree-path])))))))
 
-(deftest ^{:stratum 1} prompt-arity-sends-the-configured-model-test
-  (testing "the configured model goes with each prompt"
+(deftest ^{:stratum 1} http-prompts-get-the-policy-model-test
+  (testing "anthropic-api with no llm.model: prompts carry the agent policy's model"
     (let [seen (atom nil)]
-      (with-redefs [task-executor/create-generate-fn echo-fix-fn
-                    llm/client-backend (constantly :anthropic-api)
-                    llm/chat (fn [_ _ opts] (reset! seen opts) {:success true :content "question"})]
-        ((sut/monitor-generate-fn (llm/mock-client {}) "claude-sonnet-5-5") "classify this")
-        (is (= "claude-sonnet-5-5" (:model @seen)))))))
+      (with-redefs [config/load-merged-config (constantly {:llm {:backend :anthropic-api}})
+                    context/create-llm-client (fn [& _] (llm/create-client {:backend :anthropic-api}))
+                    task-executor/create-generate-fn echo-fix-fn
+                    llm/chat (fn [client _] (reset! seen client) {:success true :content "question"})]
+        (is (= "question" ((:generate-fn (sut/monitor-agent-opts {})) "classify this")))
+        (is (= :anthropic-api (llm/client-backend @seen)))
+        (is (not (str/blank? (llm/client-model @seen))))))))

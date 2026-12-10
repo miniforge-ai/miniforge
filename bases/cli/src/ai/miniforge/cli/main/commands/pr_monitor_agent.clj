@@ -21,7 +21,7 @@
    LLM generate-fn it classifies comments, answers questions and fixes
    change requests with."
   (:require
-   [ai.miniforge.cli.config :as config]
+   [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.context :as context]
@@ -40,6 +40,12 @@
   (into #{} (keep (fn [[backend {:keys [cmd]}]] (when (= "http" (str cmd)) backend)))
         llm/backends))
 
+(def ^{:stratum 0} text-role
+  "The agent role whose model answers the monitor's prompts. Classifying
+   a review comment and answering a question about a PR are review work,
+   on the execution tier."
+  :reviewer)
+
 (defn ^{:stratum 0} parse-trusted-authors
   "Logins from a comma-separated --trusted-authors value, as a set; empty
    when the flag is absent."
@@ -54,23 +60,23 @@
 (defn ^{:stratum 1} monitor-generate-fn
   "generate-fn for the PR monitor, which calls it two ways:
    - with a prompt (classifying a comment, answering a question): returns
-     the model's text, or nil when the call fails. Only a completion-only
-     backend is asked; with an agent backend it returns nil, so comments
-     are classified by heuristics and questions go unanswered, rather
-     than letting a comment's text drive an agent that can write files
-     outside the fix loop;
+     the text of `text-client`'s answer, or nil when the call fails. Only
+     a completion-only backend is asked; with an agent backend, or no
+     `text-client`, it returns nil, so comments are classified by
+     heuristics and questions go unanswered, rather than letting a
+     comment's text drive an agent that can write files outside the fix
+     loop;
    - with a fix task and loop context (fixing a change request): returns
-     the implementer agent's {:artifact :tokens}, the same generate-fn the
-     PR lifecycle controller gets from the task runner.
-   `model` is the configured model id, sent with each prompt; the HTTP
-   backends need one."
-  [llm-client model]
+     the implementer agent's {:artifact :tokens} from `llm-client`, the
+     same generate-fn the PR lifecycle controller gets from the task
+     runner."
+  [llm-client text-client]
   (let [fix-fn (task-executor/create-generate-fn llm-client)
-        text? (contains? completion-only-backends (llm/client-backend llm-client))]
+        text? (contains? completion-only-backends (llm/client-backend text-client))]
     (fn
       ([prompt]
        (when text?
-         (let [response (llm/chat llm-client prompt (cond-> {} model (assoc :model model)))]
+         (let [response (llm/chat text-client prompt)]
            (when (llm/success? response)
              (llm/get-content response)))))
       ([task ctx]
@@ -84,11 +90,15 @@
    backend. An unknown backend throws, so the monitor does not start
    without the generate-fn it would need to act. Prints a notice when the
    backend is an agent, so comment classification and question answers
-   are off."
+   are off. Otherwise prompts go to `text-role`'s model on the configured
+   backend (the shared agent model policy), so an HTTP backend gets a
+   model even when llm.model is unset."
   [{:keys [trusted-authors]}]
   (let [client (context/create-llm-client nil nil true)
-        backend (llm/client-backend client)]
-    (when-not (contains? completion-only-backends backend)
+        backend (llm/client-backend client)
+        text? (contains? completion-only-backends backend)]
+    (when-not text?
       (display/print-info (messages/t :pr/monitor-text-backend-unsafe {:backend (name backend)})))
-    {:generate-fn (monitor-generate-fn client (get-in (config/load-config) [:llm :model]))
+    {:generate-fn (monitor-generate-fn client (when text?
+                                                (agent/resolve-llm-client-for-role text-role client)))
      :trusted-authors (parse-trusted-authors trusted-authors)}))
