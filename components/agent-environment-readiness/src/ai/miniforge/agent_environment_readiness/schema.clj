@@ -45,10 +45,9 @@
 
 (def ^{:stratum 0} ImageDigest [:re #"\Asha256:[0-9a-f]{64}\z"])
 
-(def ^{:stratum 0} PinnedImage
-  "A reference naming its registry and pinned to a sha256 digest, as the
-   Kubernetes provider's settings require. A tag may stand before the digest."
-  [:re #"\A(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]+)?|[a-z0-9-]+:[0-9]+|localhost)/[a-z0-9._/-]+(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\z"])
+(def ^{:stratum 0} image-path-component
+  "Regex source for one repository path component, in the OCI distribution-spec grammar."
+  "[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
 
 (def ^{:stratum 0} Port [:int {:min 1 :max 65535}])
 
@@ -79,6 +78,13 @@
    `<service>.<namespace>.svc.<domain>` is a DNS name of at most 253."
   [:and [:string {:max (- max-dns-name-length (* 2 max-dns-label-length) (count service-dns-label) (count "..."))}]
    [:re (re-pattern (str "\\A" dns-label-pattern "(?:\\." dns-label-pattern ")*\\z"))]])
+
+(def ^{:stratum 1} PinnedImage
+  "A registry-qualified reference pinned to a sha256 digest, a tag optional before it. Each
+   repository path component is nonempty, in the OCI distribution grammar."
+  [:re (re-pattern (str "\\A(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?::[0-9]+)?|[a-z0-9-]+:[0-9]+|localhost)"
+                        "/" image-path-component "(?:/" image-path-component ")*"
+                        "(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\\z"))])
 
 (def ^{:stratum 1} Argv "The executable, then its arguments." [:and vector? [:cat NonBlank [:* :string]]])
 

@@ -53,7 +53,12 @@
 (deftest ^{:stratum 1} test-check-images-are-digest-pinned
   (doseq [image ["registry.example.com/mirror/playwright:1.49" (str "mirror/playwright@sha256:" fx/sha)
                  (str fx/browser-image "\n")]]
-    (is (refused? (on-check 4 assoc :check/image image)) image)))
+    (is (refused? (on-check 4 assoc :check/image image)) image))
+  (testing "each repository path component is nonempty and starts and ends with a letter or digit"
+    (doseq [path ["ghcr.io/org/team/tool" "ghcr.io/org/my__tool" "registry.example.com:5000/my-org/tool.cli_v2"]]
+      (is (not (refused? (on-check 4 assoc :check/image (str path "@sha256:" fx/sha)))) path))
+    (doseq [path ["docker.io//busybox" "ghcr.io/org//tool" "ghcr.io/org/tool/" "ghcr.io/org/-tool" "ghcr.io/org/tool."]]
+      (is (refused? (on-check 4 assoc :check/image (str path "@sha256:" fx/sha))) path))))
 
 (deftest ^{:stratum 1} test-commands-pass-only-on-exit-zero
   (is (refused? (on-check 3 assoc :check/expect-exit-code 1)))

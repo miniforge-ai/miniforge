@@ -42,7 +42,8 @@ exit code. This PR adds those values. Running checks and reading a cluster come 
       4. `:check/image`: a digest-pinned check image and an argv, expected to exit 0.
    3. A Service name is an RFC 1035 label, so it has no dots and names no host or address. No check
       has a host, host port, node port or URL key. An image must name its registry and a sha256
-      digest, by the Kubernetes provider's settings pattern.
+      digest, by the Kubernetes provider's settings pattern, except that each repository path
+      component must be nonempty and follow the OCI distribution grammar.
 3. `observed`: one provider-neutral read of an environment: its UID, namespace and cluster domain,
    admission refusals, workloads with their kind and desired and ready counts, each pod's node
    architecture, image architectures and waiting and terminated reasons, Services with their ports
@@ -124,9 +125,11 @@ Limits of this change:
 
 1. `schema_test`: the fixture-shop declaration is valid. Refused: a host, an address or a host and
    port as a Service name; host, host port, node port and URL keys on every kind; ports 0 and 65536;
-   a path starting `//`; a tagged-only, registry-less or newline-ended image; an expected exit code
-   of 1; an empty or blank-executable argv; an unknown key, kind or contract; a qualified check name;
-   no checks; a check declared twice.
+   a path starting `//`; a tagged-only, registry-less or newline-ended image; an image path with an
+   empty component (`docker.io//busybox`, `ghcr.io/org//tool`), a trailing slash, or a component
+   that starts or ends with a separator; an expected exit code of 1; an empty or blank-executable
+   argv; an unknown key, kind or contract; a qualified check name; no checks; a check declared twice.
+   Accepted: image paths of several components, with separators inside a component.
 2. `evidence_test`: the fixture observed state and evidence are valid. Refused: an unknown key at the
    state, workload, pod, image, Service and Job levels; a missing or malformed cluster domain, one
    of 122 characters, or one with a 64-character label; a missing workload kind or one with a dot;
@@ -142,15 +145,16 @@ Limits of this change:
    a dependency unready; a failed Job decides over the unready API and endpoint-less Service it
    leaves, which still fail their steps; endpoints use a non-default cluster domain; a Deployment
    and a StatefulSet named `api` give distinct steps; invalid input is an anomaly.
-5. Component suite: 23 tests, 145 assertions. With `opt-in-profile-test`, from the repo root: 25
-   tests, 152 assertions.
-6. Mutations, one at a time in one JVM: 54 mutants, each caught. They remove each closed map, the
+5. Component suite: 23 tests, 153 assertions. With `opt-in-profile-test`, from the repo root: 25
+   tests, 160 assertions.
+6. Mutations, one at a time in one JVM: 55 mutants, each caught. They remove each closed map, the
    Service-name, port, path, image and cluster DNS patterns, the exit-0 expectation, the argv's
    executable, the contract, the one-check minimum and both uniqueness checks; break the reason table
    (a duplicate code, a zero code, two reasons swapped, the table schema's checks) and precedence; and
    drop each reason from the classifier, let a missing result pass, let exit 0 mean ready, list
    endpoints when not ready and drop pod reasons from the steps. They also hardcode `cluster.local`
-   again, loosen or drop the cluster domain or the workload kind, raise the domain's cap back to
+   again, restore the old image path class, loosen or drop the cluster domain or the workload kind,
+   raise the domain's cap back to
    253 or lower it to 120, let a domain label pass 63 characters in the cluster domain or an
    endpoint name, and drop the kind from step names.
    Two restore the earlier reason table: its order, and its exit codes in the new order.
