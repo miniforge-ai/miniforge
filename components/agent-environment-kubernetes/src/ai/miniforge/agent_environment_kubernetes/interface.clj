@@ -70,10 +70,11 @@
    check that its API server is Kubernetes 1.30 or later, apply the policy
    step of `provider-rbac.yaml` and the placement parameter derived from
    `settings` and the scheduling of each RuntimeClass they name, look up
-   every policy, binding and the parameter, then apply the grant step,
-   stopping at the first that fails. Run it as an account that may create
-   cluster roles and admission policies, with the settings the provider
-   will run under. `{:install/steps [...]}`, with `:install/failure`
+   every policy, binding and the parameter, bind the provider's pod access
+   in each namespace already labelled as its own, then apply the grant
+   step, stopping at the first that fails. Run it as an account that may
+   create cluster roles and admission policies, with the settings the
+   provider will run under. `{:install/steps [...]}`, with `:install/failure`
    holding the failed call's result or the check's anomaly; or the
    `invalid-settings` or `server-unresolved` anomaly. `runner` as for
    `create-provider`; every call goes to the API server the context named

@@ -39,8 +39,10 @@
 # cluster would bind the roles with nothing confining them. The installer
 # reads the server's version and installs nothing below 1.30. It applies
 # the policy step and the parameter, checks that every policy, its binding
-# and the parameter exist, and applies the grant step only if each of those
-# succeeded:
+# and the parameter exist, binds the pod access role to the account in
+# each namespace already labelled as the provider's (one made while an
+# earlier grant gave cluster-wide pod access has no such binding), and
+# applies the grant step only if each of those succeeded:
 #   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=policy
 #   kubectl apply -f <the derived parameter>
 #   kubectl get -n miniforge-agent-environment \
@@ -51,6 +53,7 @@
 #     validatingadmissionpolicy/miniforge-agent-environment-provider-rolebindings \
 #     validatingadmissionpolicybinding/miniforge-agent-environment-provider-rolebindings \
 #     configmap/miniforge-agent-environment-provider-placement
+#   kubectl apply -n <namespace> -f <the pod access RoleBinding>
 #   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=grant
 # The lookup shows that the objects exist, not that the API server enforces
 # them. A few seconds after the install (a new policy loads asynchronously),

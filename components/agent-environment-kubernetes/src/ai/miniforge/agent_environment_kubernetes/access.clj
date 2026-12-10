@@ -111,7 +111,33 @@
     (or (some (fn [[_ scheduling]] (when (anomaly/anomaly? scheduling) scheduling)) reads)
         (into {} reads))))
 
+(defn ^{:stratum 0} managed-namespaces
+  "The names of the namespaces labelled as the provider's that are not
+   being deleted, or the read's anomaly."
+  [run]
+  (let [result (run ["get" "namespaces" "-l" (str "app.kubernetes.io/managed-by=" manifests/managed-by) "-o" "json"] nil)]
+    (if (cluster/ok? result)
+      (into [] (comp (remove #(= "Terminating" (get-in % [:status :phase]))) (map #(get-in % [:metadata :name])))
+            (:items (cluster/parsed result)))
+      (cluster/unreadable result))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} backfill-failure
+  "Bind `manifests/pod-access-role` to the provider in each namespace
+   labelled as its own, as the provider binds it in each one it creates,
+   so an environment made under an earlier grant of cluster-wide pod access
+   stays readable once the grant step replaces that grant. An existing
+   binding is applied again with the same role and subject. The provider
+   may bind that role there itself, so this grants nothing it could not.
+   nil when every binding applied, else the read's anomaly or the first
+   failed apply."
+  [run]
+  (let [found (managed-namespaces run)
+        managed {"app.kubernetes.io/managed-by" manifests/managed-by}]
+    (if (anomaly/anomaly? found)
+      found
+      (some #(called (run ["apply" "-n" % "-f" "-"] (json/generate-string (manifests/pod-access-binding % managed)))) found))))
 
 (defn ^{:stratum 1} server-unsupported
   "nil when the API server `run` reaches is `minimum-server` or later; else
@@ -156,9 +182,10 @@
   "Install the provider's access through `run`, stopping at the first step
    that fails: check that the API server is `minimum-server` or later, read
    each RuntimeClass `settings` name, apply the policy step, apply the
-   parameter, look up every policy, binding and the parameter, then apply
-   the grant step. `{:install/steps [...]}`, with `:install/failure`
-   holding the failed call's result or the check's anomaly."
+   parameter, look up every policy, binding and the parameter, bind the
+   provider's pod access in each of its namespaces, then apply the grant
+   step. `{:install/steps [...]}`, with `:install/failure` holding the
+   failed call's result or the check's anomaly."
   [run settings]
   (let [found (delay (schedulings run settings))
         manifest (slurp (io/resource rbac-resource))
@@ -169,6 +196,7 @@
       [:step/policy-applied #(applied "policy")]
       [:step/parameter-applied #(called (run ["apply" "-f" "-"] (json/generate-string (parameter settings @found))))]
       [:step/policy-found #(called (run (into ["get" "-n" (:namespace manifests/provider-account) "-o" "name"] installed) nil))]
+      [:step/pod-access-backfilled #(backfill-failure run)]
       [:step/grant-applied #(applied "grant")]])))
 
 ;------------------------------------------------------------------------------ Rich Comment

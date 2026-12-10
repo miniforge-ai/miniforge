@@ -38,7 +38,14 @@
   {"shared-kernel.runtime-class" "" "shared-kernel.node-selector" "" "shared-kernel.tolerations" ""})
 
 (def ^{:stratum 0} step-names
-  [:step/server-version-checked :step/runtime-classes-read :step/policy-applied :step/parameter-applied :step/policy-found :step/grant-applied])
+  [:step/server-version-checked :step/runtime-classes-read :step/policy-applied :step/parameter-applied :step/policy-found
+   :step/pod-access-backfilled :step/grant-applied])
+
+(def ^{:stratum 0} managed-listing
+  "What the managed-namespace read prints: one environment's namespace, and one being deleted."
+  (json/generate-string {:kind "List"
+                         :items [{:metadata {:name "mf-env-a"} :status {:phase "Active"}}
+                                 {:metadata {:name "mf-env-b"} :status {:phase "Terminating"}}]}))
 
 (defn- ^{:stratum 0} version-out
   "What `kubectl version -o json` prints for an API server of minor `minor`."
@@ -61,6 +68,7 @@
   (let [class-json (json/generate-string {:metadata {:name fx/kata} :scheduling kata-scheduling})
         healthy [[["config" "view"] (fx/result 0 fx/server)]
                  [["version"] (fx/result 0 (version-out "37"))]
+                 [["get" "namespaces"] (fx/result 0 managed-listing)]
                  [["get" "runtimeclass"] (fx/result 0 class-json)]]]
     (kubernetes/install-access! (fx/settings) (fx/provider-runner calls (into answers healthy)))))
 
@@ -101,15 +109,21 @@
     (testing "given a healthy cluster → every step applied, in order"
       (is (= (mapv #(vector % :outcome/applied) step-names) (outcomes install)))
       (is (nil? (:install/failure install))))
-    (testing "the policy step, the parameter derived from the settings and the class read, the lookup, then the grant"
+    (testing "the policy step, the parameter derived from the settings and the class read, the lookup, the backfill, then the grant"
       (is (= [["get" "runtimeclass" fx/kata "-o" "json" "--ignore-not-found=true"]
               ["apply" "-f" "-" "-l" "miniforge.ai/install-step=policy"]
               ["apply" "-f" "-"]
               (into ["get" "-n" "miniforge-agent-environment" "-o" "name"] access/installed)
+              ["get" "namespaces" "-l" "app.kubernetes.io/managed-by=miniforge-agent-environment" "-o" "json"]
+              ["apply" "-n" "mf-env-a" "-f" "-"]
               ["apply" "-f" "-" "-l" "miniforge.ai/install-step=grant"]]
              (mapv :args writes)))
-      (is (= [manifest nil manifest] (mapv :stdin (keep-indexed #(when (#{1 3 4} %1) %2) writes))))
-      (is (= merged-tolerations (get-in (json/parse-string (:stdin (nth writes 2))) ["data" "dedicated-kernel.tolerations"]))))))
+      (is (= [manifest nil nil manifest] (mapv :stdin (keep-indexed #(when (#{1 3 4 6} %1) %2) writes))))
+      (is (= merged-tolerations (get-in (json/parse-string (:stdin (nth writes 2))) ["data" "dedicated-kernel.tolerations"]))))
+    (testing "the backfill binds the pod access role to the provider in its namespace not being deleted"
+      (is (= ["mf-env-a" "miniforge-agent-environment-provider-pods"
+              [{:kind "ServiceAccount" :name "provider" :namespace "miniforge-agent-environment"}]]
+             ((juxt (comp :namespace :metadata) (comp :name :roleRef) :subjects) (json/parse-string (:stdin (nth writes 5)) true)))))))
 
 (deftest ^{:stratum 2} test-the-install-stops-at-the-first-failed-step
   (testing "given the lookup failing → no grant applied, and the failed call kept"
@@ -118,6 +132,18 @@
       (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/failed] (mapv second (outcomes install))))
       (is (= fx/not-found (:install/failure install)))
       (is (not-any? #(= "miniforge.ai/install-step=grant" (last (:args %))) @calls))))
+  (testing "given a namespace's pod access binding refused → no grant applied, and the refusal kept"
+    (let [calls (atom [])
+          install (installed calls [[["apply" "-n" "mf-env-a"] (fx/refusal "Forbidden")]])]
+      (is (= [:step/pod-access-backfilled :outcome/failed] (peek (outcomes install))))
+      (is (= (fx/refusal "Forbidden") (:install/failure install)))
+      (is (not-any? #(= "miniforge.ai/install-step=grant" (last (:args %))) @calls))))
+  (testing "given the provider's namespaces unreadable → no binding or grant applied"
+    (let [calls (atom [])
+          install (installed calls [[["get" "namespaces"] fx/unreachable]])]
+      (is (= [:step/pod-access-backfilled :outcome/failed] (peek (outcomes install))))
+      (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (:install/failure install))))
+      (is (= 2 (count (filter #(= "apply" (first (:args %))) @calls))) "the policy step and the parameter only")))
   (testing "given a RuntimeClass that cannot be read → nothing applied"
     (let [calls (atom [])
           install (installed calls [[["get" "runtimeclass"] fx/unreachable]])]

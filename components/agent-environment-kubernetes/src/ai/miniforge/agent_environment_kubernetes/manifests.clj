@@ -126,6 +126,16 @@
   "Every volume the pod mounts, all emptyDir: never a host path."
   [work-volume tmp-volume])
 
+(defn ^{:stratum 1} pod-access-binding
+  "The RoleBinding giving the provider's own account `pod-access-role` in
+   `namespace`, labelled `labels`."
+  [namespace labels]
+  {:apiVersion "rbac.authorization.k8s.io/v1"
+   :kind "RoleBinding"
+   :metadata {:name pod-access-role :namespace namespace :labels labels}
+   :roleRef {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole" :name pod-access-role}
+   :subjects [provider-account]})
+
 (defn ^{:stratum 1} labels
   [target request]
   {"app.kubernetes.io/managed-by" managed-by
@@ -188,11 +198,7 @@
    waits on and execs into pods only in namespaces it made. Deleting the
    namespace deletes it."
   [target request]
-  {:apiVersion "rbac.authorization.k8s.io/v1"
-   :kind "RoleBinding"
-   :metadata {:name pod-access-role :namespace (:target/namespace target) :labels (labels target request)}
-   :roleRef {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole" :name pod-access-role}
-   :subjects [provider-account]})
+  (pod-access-binding (:target/namespace target) (labels target request)))
 
 (defn ^{:stratum 2} pod-manifest
   "The environment's single long-lived pod: the workload, then each declared
