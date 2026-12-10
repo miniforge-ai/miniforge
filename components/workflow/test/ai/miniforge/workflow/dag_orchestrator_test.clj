@@ -267,15 +267,17 @@
 
 (defn- ^{:stratum 1} fan-in-dag-task
   "The DAG task `plan->dag-tasks` makes of a :fan-in plan task carrying
-   `dependencies`, over the root tasks :zeta, :alpha and :mid — listed
-   so declaration order is not `str` order."
-  [dependencies]
-  (let [plan {:plan/id (random-uuid)
-              :plan/tasks [(make-plan-task :zeta "Zeta")
-                           (make-plan-task :alpha "Alpha")
-                           (make-plan-task :mid "Mid")
-                           (make-plan-task :fan-in "Fan-in" dependencies)]}]
-    (last (dag-orch/plan->dag-tasks plan {}))))
+   `dependencies` and `extra` keys, over the root tasks :zeta, :alpha
+   and :mid — listed so declaration order is not `str` order."
+  ([dependencies] (fan-in-dag-task dependencies {}))
+  ([dependencies extra]
+   (let [fan-in (merge (make-plan-task :fan-in "Fan-in" dependencies) extra)
+         plan {:plan/id (random-uuid)
+               :plan/tasks [(make-plan-task :zeta "Zeta")
+                            (make-plan-task :alpha "Alpha")
+                            (make-plan-task :mid "Mid")
+                            fan-in]}]
+     (last (dag-orch/plan->dag-tasks plan {})))))
 
 (deftest ^{:stratum 1} plan-to-dag-tasks-stratum-wiring-integration-test
   (testing "stratum deps are auto-wired during plan->dag-tasks conversion"
@@ -736,6 +738,13 @@
                              (make-plan-task :fan-in "Fan-in"
                                              #{(str a) "B0000000-0000-0000-0000-000000000000"})]}]
       (is (= [a b] (:task/deps (last (dag-orch/plan->dag-tasks plan {}))))))))
+
+(deftest ^{:stratum 2} plan-to-dag-tasks-forwards-merge-strategy-test
+  (testing "given a multi-parent task with :task/merge-strategy → its DAG
+            task carries it, where merge-parent-branches! reads it"
+    (let [fan-in (fan-in-dag-task [:zeta :alpha] {:task/merge-strategy :sequential-merge})]
+      (is (= [:zeta :alpha] (:task/deps fan-in)))
+      (is (= :sequential-merge (:task/merge-strategy fan-in))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
