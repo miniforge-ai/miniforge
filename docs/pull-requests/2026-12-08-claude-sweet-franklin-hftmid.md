@@ -105,13 +105,14 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      it. Where several can, which one Clojure loads turns on the
      classpath, so none is a carrier. It gives the keywords the carrier
      writes now, and every keyword its base names in all it reads, with
-     nothing stripped (`produced/named-keywords`, which walks tagged
-     literals and every platform's branch and adds the keys a map
-     destructures). So a key the base built through a call such as
-     `hash-map`, a destructuring default, a tagged literal or syntax-quote
-     output, held as a `case` constant or in a comment, or only read,
-     does not seem gained.
-     The base is the base tree's one such source, wherever it was, so a
+     nothing stripped, as written and as each platform reads it, as
+     `produced/names` reads them (`produced/named-keywords`, which walks
+     tagged literals and adds the keys a map destructures, so a `:keys`
+     vector a reader conditional chooses names its keys). So a key the
+     base built through a call such as `hash-map`, a destructuring
+     default, a tagged literal or syntax-quote output, held as a `case`
+     constant or in a comment, or only read, does not seem gained. The
+     base is the base tree's one such source, wherever it was, so a
      carrier moved from `.cljc` to `.clj` does not seem to gain its
      keywords; it is unknown unless that source declares the namespace.
      `carries-route?` holds when the carrier writes the token now and
@@ -209,9 +210,10 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      cleanup rewrites the sibling's `'(comment {:skipped 0})` as
      `'{:skipped 0}`, its `` `{:skipped 0} `` or `(hash-map :skipped n)`
      as a map literal, `{n :skipped}` as `(assoc {} n :skipped)`,
-     `{:keys [skipped]}` as `{:skipped skipped}`, a `:skipped`
-     destructuring default as a `get` default, or a `case` constant
-     grouped as `(comment {:skipped 0})` as `({:skipped 0} comment)`,
+     `{:keys [skipped]}`, or `{:keys #?(:clj [skipped] ...)}`, as
+     `{:skipped skipped}`, a `:skipped` destructuring default as a `get`
+     default, or a `case` constant grouped as `(comment {:skipped 0})` as
+     `({:skipped 0} comment)`,
      where it keeps
      `#my/config {:skipped 0}` unchanged, where a `.cljc` or a `doc/`
      copy beside the sibling's `.clj` gains `:skipped`, alone or with the
@@ -238,13 +240,14 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
 2. **`stale_references_scope_test.clj`**: the per-producer removal tests
    go through `producer-removals` and `judged-removals`, and a routed
    token that another producer still owes stays a candidate.
-3. **Mutations, each reverted.** Thirty-four mutants were run against
+3. **Mutations, each reverted.** Thirty-five mutants were run against
    these tests, and each failed them:
    - no route at all;
    - a per-producer cap before routing;
    - a quoted libspec unwrapped;
    - a carrier base read for its writes only, walked blind to tagged
-     literals and `:keys`, or read with comments stripped;
+     literals and `:keys`, read with comments stripped, or read raw only,
+     not as each platform reads it;
    - an ns form's `(comment ...)` prefix list stripped;
    - a libspec's `:reload`, or `:reload-all`, ignored;
    - a clause's flags ignored, or its head not read as one;
@@ -272,8 +275,8 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    - an alias read as its own namespace;
    - no prefix-list needle.
 
-4. All 340 gate tests pass, with 1342 assertions; the two namespaces
-   above hold 44 tests with 213 assertions. clj-kondo reports no
+4. All 340 gate tests pass, with 1343 assertions; the two namespaces
+   above hold 44 tests with 214 assertions. clj-kondo reports no
    findings, and stratum-lint reports none on the changed namespaces.
    `required-names` and `carried-keywords` read all 4064 `.clj` and
    `.cljc` files under `components`, `bases`, `projects` and
