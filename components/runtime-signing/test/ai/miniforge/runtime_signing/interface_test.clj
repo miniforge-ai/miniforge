@@ -12,6 +12,7 @@
   (:import
    [java.nio.file FileAlreadyExistsException Files LinkOption]
    [java.nio.file.attribute FileAttribute PosixFilePermissions]
+   [java.sql Timestamp]
    [java.time Instant]
    [java.util Date]))
 
@@ -131,13 +132,23 @@
           "deeply nested untrusted input is refused, not a stack overflow"))
     (let [nans (hash-set (nan) (nan))]
       (is (= 2 (count nans)) "NaN is not equal to itself, so the set keeps both")
-      (is (thrown? IllegalArgumentException (signing/sign k nans))
-          "entries that would encode alike are refused, not collapsed")
+      (is (thrown? IllegalArgumentException (signing/sign k nans)))
       (is (false? (signing/signed? k nans (apply str (repeat 64 "0"))))))
+    (testing "two separate NaN values are unequal → each is refused, so neither signature verifies the other"
+      (is (not= {:x (nan)} {:x (nan)}))
+      (is (thrown? IllegalArgumentException (signing/sign k {:x (nan)})))
+      (is (false? (signing/signed? k {:x (nan)} (apply str (repeat 64 "0")))))
+      (is (string? (signing/sign k {:x ##Inf})) "infinities equal themselves and still sign"))
     (testing "an Instant and a Date at the same moment are unequal → never one signature"
       (is (not= (signing/sign k #{at}) (signing/sign k #{(Date/from at)})))
       (is (false? (signing/signed? k {:x (Date/from at)} (signing/sign k {:x at}))))
       (is (string? (signing/sign k #{at (Date/from at)}))))
+    (testing "a Timestamp is unequal to the Date at its moment → refused, never the Date's signature"
+      (let [ts (Timestamp. (.toEpochMilli at))]
+        (is (not= ts (Date/from at)))
+        (is (thrown? IllegalArgumentException (signing/sign k {:x ts})))
+        (is (false? (signing/signed? k {:x ts} (signing/sign k {:x (Date/from at)}))))
+        (is (thrown? IllegalArgumentException (signing/sign k {:x (java.sql.Date. (.toEpochMilli at))})))))
     (testing "a record is unequal to the map of its fields → refused, never that map's signature"
       (is (not= (->Point 1) {:x 1}))
       (is (thrown? IllegalArgumentException (signing/sign k (->Point 1))))
