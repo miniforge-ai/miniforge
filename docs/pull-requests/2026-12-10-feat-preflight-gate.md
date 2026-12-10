@@ -84,9 +84,9 @@ Criteria and the acceptance rows they cover:
       either path, a child that ran, a wrong error kind or rule-error kind,
       a rejection reported as a rule error, an invalid or unlisted pack, an
       undocumented problem kind and no user guide.
-2. By hand: `bb qualify pipeline/preflight` on this branch reports 6 of 6
-   criteria passed and writes the EDN and JSON report. The verdict was
-   incomplete only because the tree had uncommitted changes.
+2. By hand: `bb qualify pipeline/preflight` on a clean tree at 93fba9b8b
+   reports verdict pass, 6 of 6 criteria passed, exits 0 and writes the
+   EDN and JSON report under `target/qualification/pipeline.preflight/`.
 
 Known limits:
 
