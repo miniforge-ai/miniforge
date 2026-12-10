@@ -109,7 +109,9 @@
   (let [before (revisions (build s/scenario) harness)
         moved-by (fn [[f & args]]
                    (let [after (revisions (build (apply f s/scenario args)) harness)]
-                     (set (remove #(= (before %) (after %)) (keys before)))))]
+                     (if (every? string? (concat (vals before) (vals after)))
+                       (set (remove #(= (before %) (after %)) (keys before)))
+                       {:revisions-before before :revisions-after after})))]
     (into [(check :revision/stable-for-the-same-scenario
                   (if (every? string? (vals before)) before :a-revision-for-each-tenant)
                   (revisions (build s/scenario) harness))]

@@ -66,7 +66,15 @@ The conformance checks live in `src`, not `test`, because adapter owners outside
       authenticate an actor and name a run.
    2. `conformance.clj`: `check-adapter` runs every check against the adapter a harness builds and returns
       a vector of `{:check/id kw :check/passed? b :check/expected x :check/actual y}`. It uses no
-      `clojure.test`.
+      `clojure.test`. The 27 checks:
+      1. four logins every adapter refuses;
+      2. the same refusal, compared by anomaly type and subtype, for a principal that does not exist and for
+         one in another tenant;
+      3. a delegated login in each tenant, which must name both the principal's tenant and the caller;
+      4. 15 authorization decisions, which allow and deny each run action at least once: dave may accept his
+         own run, alice may not accept hers, and carol, with no submit grant, may not submit;
+      5. a revision stable for the same scenario, and four edits that each move only the edited tenant's
+         revision. Both tenants must have a revision before and after each edit.
 3. Opt-in wiring, following `projects/agent-environments`:
    1. `workspace.edn`: a `job-service` project entry.
    2. `projects/job-service/deps.edn`: new. It lists `caller-identity` and the bricks it uses, because the
@@ -115,18 +123,28 @@ The adapter's test then runs:
    or allowing an action on another tenant's run; a thrown ex-info or exception; a value that is not an
    adapter; an adapter's anomaly passed through as is.
 2. Conformance tests, with stub adapters:
-   1. every check is a map with the four keys, and the 24 check ids are distinct;
-   2. an adapter that refuses every call passes only the five refusal checks;
-   3. an adapter that authenticates any principal for any caller and allows every action fails the refusal
-      checks and every check where the action must be denied;
-   4. one that also authenticates a principal that does not exist fails the same-refusal check too, which
-      passes only when both logins are refused with the same subtype.
-3. `port-test`, `conformance-test` and `opt-in-profile-test`: 5 tests, 27 assertions, 0 failures.
-4. Mutation check: 16 mutants, each removing or bypassing one guard in the port or one comparison in the
-   conformance library. 15 made at least one test fail, including one that restores the old subtype-only
-   same-refusal check. The survivor makes the revision check count every tenant as moved by an edit. No stub
-   here has a revision that moves for one tenant only, so this PR cannot catch it; the reference adapter's run
-   in the stacked PR fails on it.
+   1. every check is a map with the four keys, and the 27 check ids are distinct;
+   2. every run action is both allowed and denied by some check;
+   3. an adapter that refuses every call passes only the five refusal checks;
+   4. an adapter that authenticates any principal as app-a's and allows every action fails the refusal
+      checks, the tenant-b login check and every check where the action must be denied;
+   5. one that also authenticates a principal that does not exist fails the same-refusal check too, which
+      passes only when both logins are refused with the same anomaly type and subtype;
+   6. one that answers app-b's login as app-a's fails the tenant-b login check;
+   7. one that allows only acceptance fails the check that alice may not accept her run, and passes the
+      check that dave may accept his;
+   8. one that refuses a principal that does not exist as not found and a known one as unauthorized, both
+      without a subtype, fails the same-refusal check;
+   9. one that fails authorization in each tenant whose part of the scenario was edited fails every revision
+      edit check.
+3. `port-test`, `conformance-test` and `opt-in-profile-test`: 6 tests, 33 assertions, 0 failures.
+4. Mutation check: 21 mutants, each removing or bypassing one guard in the port or one comparison in the
+   conformance library. 20 made at least one test fail. They include one per review fix that restores the
+   old check: the tenant-only login compare, the scenario without acceptance rows or a submit denial, the
+   subtype-only refusal signature, edit checks that take a missing revision as a change, and the older
+   subtype-only same-refusal check. The survivor makes the revision check count every tenant as moved by an
+   edit. No stub here has a revision that moves for one tenant only, so this PR cannot catch it; the reference
+   adapter's run in the stacked PR fails on it.
 5. clj-kondo and stratum-lint are clean on the changed files.
 
 ## Deployment Plan

@@ -78,11 +78,29 @@
     protocol/Authorizer
     (authorize [_ acting action _] (decide acting action))))
 
+(defn ^{:stratum 0} tenant-part
+  "A tenant's members in `scenario`, and the principals among them each caller acts for."
+  [scenario tenant-id]
+  (let [in-tenant? #(= tenant-id (get-in (val %) [:member/principal :principal/tenant-id]))
+        members (into {} (filter in-tenant?) (:directory/members scenario))]
+    [members (update-vals (:directory/callers scenario) #(set (filter members %)))]))
+
 (defn ^{:stratum 0} passed [results] (set (map :check/id (filter :check/passed? results))))
 
 (defn ^{:stratum 0} verdict [results id] (:check/passed? (first (filter #(= id (:check/id %)) results))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} failing-after-edit
+  "Allows every action under one revision, but fails authorization in a tenant whose part
+   of `scenario` differs from the conformance scenario."
+  [scenario]
+  (adapter (partial accept false)
+           (fn [acting _]
+             (let [tenant-id (:acting/tenant-id acting)]
+               (if (= (tenant-part scenario tenant-id) (tenant-part ci/conformance-scenario tenant-id))
+                 allow
+                 refusal)))))
 
 (defn ^{:stratum 1} checks [build] (ci/check-adapter {:build build :material material}))
 
@@ -116,4 +134,7 @@
       (is (true? (verdict results :authorize/dave-accept-dave-run-in-tenant-a)))))
   (testing "given not found for one refused login and unauthorized for the other, no subtypes → not the same"
     (is (false? (verdict (checks (constantly (adapter typed-refusal (constantly refusal))))
-                         :authenticate/same-refusal-whether-or-not-the-principal-exists)))))
+                         :authenticate/same-refusal-whether-or-not-the-principal-exists))))
+  (testing "given an adapter that fails authorization in each edited tenant → every edit check fails"
+    (is (= #{:revision/stable-for-the-same-scenario}
+           (set (filter #(= "revision" (namespace %)) (passed (checks failing-after-edit))))))))
