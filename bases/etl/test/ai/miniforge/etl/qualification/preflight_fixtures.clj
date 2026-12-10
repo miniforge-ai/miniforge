@@ -17,13 +17,14 @@
 ;; limitations under the License.
 (ns ai.miniforge.etl.qualification.preflight-fixtures
   "Fixtures for the strict pipeline preflight gate, as plain data so the
-   report can hash them, and the broken rule checks they inject.
+   report can hash them, and the rule check fns they inject.
    `preflight-pipelines` builds their pipelines; `preflight-runs` runs them.
 
    Every pipeline is ingest → middle → publish, and each fixture changes one
    thing: the middle stage (:fixture/middle), the ingest stage's config
-   (:fixture/ingest, a spawn fn), the sink binding (:fixture/sink), or the
-   check fn of the middle stage's one quality rule (:fixture/rule).
+   (:fixture/ingest, a spawn fn returning :fixture/spawn), the sink binding
+   (:fixture/sink), or the check fn of the middle stage's one quality rule
+   (:fixture/rule).
    :fixture/expect is the refusal a fixture must produce: [stage
    problem-kind missing-ref].")
 
@@ -155,14 +156,6 @@
    pass-through control."
   (into named-faults (filter #(= :pass-through-validate (:fixture/id %))) controls))
 
-(def ^{:stratum 1} refusal-fixtures
-  "Every fixture preflight must refuse."
-  (into named-faults other-refusals))
-
-(def ^{:stratum 1} rule-faults
-  "The broken-rule fixtures."
-  (filterv :fixture/rule mid-run-faults))
-
 (def ^{:stratum 1} rule-checks
   {:throws            throwing-check
    :assertion-error   asserting-check
@@ -171,13 +164,6 @@
    :rejects-first     reject-first-check})
 
 ;------------------------------------------------------------------------------ Layer 2
-
-(def ^{:stratum 2} fixtures
-  "Every fixture the scenario runs, for the report's fixture hash."
-  {:input         input-records
-   :runner        runner-fixtures
-   :etl           etl-fixtures
-   :shipped-packs shipped-packs})
 
 (def ^{:stratum 2} by-id
   "Runner fixtures by :fixture/id."
