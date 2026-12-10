@@ -124,6 +124,13 @@
     (adapter (partial accept false)
              (fn [_ _] (assoc allow :decision/policy-revision (str "call-" (swap! calls inc)))))))
 
+(defn ^{:stratum 1} accepting-apart
+  "Allows every action, under one revision for acceptance and another for the rest."
+  [_]
+  (adapter (partial accept false)
+           (fn [_ action]
+             (assoc allow :decision/policy-revision (if (= :run/accept action) "r2" "r1")))))
+
 (defn ^{:stratum 1} checks [build] (ci/check-adapter {:build build :material material}))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -147,7 +154,9 @@
     (testing "given one whose revision follows each tenant's part of the scenario → the edit checks pass too"
       (is (= (into permissive-checks edit-checks) (passed (checks revising)))))
     (testing "given one whose revision counts its calls → all the permissive checks but the across-calls one"
-      (is (= (disj permissive-checks :revision/stable-across-calls) (passed (checks counting)))))))
+      (is (= (disj permissive-checks :revision/stable-across-calls) (passed (checks counting)))))
+    (testing "given one whose revision differs only for acceptance → the same, the across-calls check fails"
+      (is (= (disj permissive-checks :revision/stable-across-calls) (passed (checks accepting-apart)))))))
 
 (deftest ^{:stratum 2} test-each-check-catches-the-adapter-it-was-added-for
   (testing "given an adapter that answers app-b's login as app-a's → the tenant-b login check fails"
