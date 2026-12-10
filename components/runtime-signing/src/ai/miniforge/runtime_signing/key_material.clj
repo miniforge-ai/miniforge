@@ -8,6 +8,7 @@
    [ai.miniforge.runtime-signing.hmac :as hmac]
    [clojure.string :as str])
   (:import
+   [java.io File]
    [java.nio.file Files LinkOption Path]
    [java.nio.file.attribute FileAttribute PosixFilePermission PosixFilePermissions]
    [java.security SecureRandom]))
@@ -73,19 +74,25 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} process-owner
-  "The owner this process creates files as: the owner of a temporary file
-   it creates in `dir`. Comparing owners, not the `user.name` property,
-   holds when the UID has no passwd entry (a container run as a bare UID)
-   or `user.name` is overridden. The probe goes in the key directory,
-   which key creation writes anyway, so no other directory has to be
-   writable; a key directory this process cannot write fails closed. A
+  "The owner this process creates files as: the owner of a fresh
+   directory it creates under `parent`, by default `java.io.tmpdir`.
+   Comparing owners, not the `user.name` property, holds when the UID has
+   no passwd entry (a container run as a bare UID) or `user.name` is
+   overridden. The probe never goes in the key directory: whoever owns
+   that directory could replace the probe before its owner is read, and a
+   privileged runtime would then accept their directory and their key.
+   NIO creates the probe directory `rwx------`, and in a sticky temporary
+   directory no other user can rename or replace it. A temporary directory
+   other users can write without the sticky bit still leaves that race. A
    found owner is remembered; a failed probe is not."
-  [^Path dir]
-  (or @known-owner
-      (let [probe (Files/createTempFile dir ".owner-" ".probe" (into-array FileAttribute []))]
-        (try
-          (reset! known-owner (Files/getOwner probe (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])))
-          (finally (Files/deleteIfExists probe))))))
+  ([] (process-owner (.toPath (File. (System/getProperty "java.io.tmpdir")))))
+  ([^Path parent]
+   (or @known-owner
+       (let [probe (Files/createTempDirectory parent ".runtime-signing-owner-"
+                                              (into-array FileAttribute []))]
+         (try
+           (reset! known-owner (Files/getOwner probe no-follow))
+           (finally (Files/deleteIfExists probe)))))))
 
 (defn ^{:stratum 1} fresh-key-text
   "New random key material as hex."
