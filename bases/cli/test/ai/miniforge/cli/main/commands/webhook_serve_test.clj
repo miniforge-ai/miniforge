@@ -31,12 +31,14 @@
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.webhook-intake.interface :as intake]
    [ai.miniforge.workflow.interface :as workflow]
+   [ai.miniforge.workflow.loader :as loader]
+   [ai.miniforge.workflow.runner :as runner]
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [org.httpkit.client :as http-client]
    [slingshot.slingshot :refer [throw+ try+]])
-  (:import [java.util.concurrent CountDownLatch]))
+  (:import [java.util.concurrent CountDownLatch TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -81,18 +83,22 @@
 
 (deftest ^{:stratum 0} run-options-test
   (let [workflow {:workflow/id :release-notes}
-        opened (atom [])]
+        opened (atom [])
+        real-stream es/create-event-stream]
     (with-redefs [context/create-llm-client (fn [wf _spec _quiet] [:client-for (:workflow/id wf)])
-                  execution/create-artifact-store (fn [_quiet] (peek (swap! opened conj (Object.))))]
-      (testing "a run gets its workflow's LLM client, the operator config names, and a store of its own"
+                  execution/create-artifact-store (fn [_quiet] (peek (swap! opened conj (Object.))))
+                  es/create-event-stream (fn [opts] (real-stream (assoc opts :sinks [])))]
+      (testing "a run gets its workflow's LLM client, the operator config names, and a stream and store of its own"
         (with-redefs [config/load-config (constantly {:tenancy {:operator-name "ops"
                                                                 :require-operator? true}})]
-          (let [opts (sut/run-options workflow {:event-stream :stream})
-                next-run (sut/run-options workflow {:event-stream :stream})]
+          (let [opts (sut/run-options workflow {:max-phases 3})
+                next-run (sut/run-options workflow {:max-phases 3})]
             (is (= [:client-for :release-notes] (:llm-backend opts)))
             (is (contains? (:acting opts) :acting/principal-id))
             (is (true? (:require-operator? opts)))
-            (is (= :stream (:event-stream opts)))
+            (is (= 3 (:max-phases opts)) "the trigger's options reach the run")
+            (is (es/legacy-event-stream? (:event-stream opts)))
+            (is (not (identical? (:event-stream opts) (:event-stream next-run))))
             (is (= @opened [(:artifact-store opts) (:artifact-store next-run)]))
             (is (not (identical? (:artifact-store opts) (:artifact-store next-run)))))))
       (testing "config requires an operator and names none: the run is refused before a store opens"
@@ -220,7 +226,7 @@
                                    :port 0})))))
       (try
         (is (= [rule] (get-in @seen [:config :triggers])))
-        (is (identical? (:stream @seen) (get-in @seen [:opts :event-stream])))
+        (is (not (contains? (:opts @seen) :event-stream)) "runs publish on streams of their own")
         (is (= sut/run-options (get-in @seen [:opts :prepare-run-opts])) "each run gets run-options")
         (is (= sut/release-run! (get-in @seen [:opts :release-run-opts])) "each run's store closes with it")
         (is (not (contains? (:opts @seen) :artifact-store)) "no artifact store outlives a run")
@@ -234,3 +240,35 @@
           (is (= 202 (:status response)))
           (is (= [:pr/merged] (mapv :event/type @published))))
         (finally (@hook))))))
+
+(deftest ^{:stratum 1} triggered-runs-leave-no-counters-on-the-server-stream-test
+  (testing "runs the trigger starts number their events on streams of their own, so the server's stream does not grow"
+    (let [real-stream es/create-event-stream server (atom nil) errors (atom [])
+          run-streams (atom []) released (CountDownLatch. 3)]
+      (with-redefs [es/create-event-stream (fn [opts] (real-stream (assoc opts :sinks [])))
+                    intake/start! (fn [{:keys [stream]}] (reset! server stream) {:stop-fn (fn [] nil)})
+                    config/load-config (constantly {})
+                    context/create-llm-client (constantly nil)
+                    execution/create-artifact-store (constantly nil)
+                    execution/close-artifact-store (fn [_] (.countDown released))
+                    display/print-error #(swap! errors conj %)
+                    loader/load-workflow (fn [& _] {:workflow {:workflow/id :release-notes}})
+                    ;; A run numbers its events, and a DAG child's, on the
+                    ;; stream it was given, as run-pipeline does.
+                    runner/run-pipeline (fn [_ _ {stream :event-stream}]
+                                          (swap! run-streams conj stream)
+                                          (es/publish! stream (es/workflow-started stream (random-uuid)))
+                                          (es/publish! stream (es/workflow-started stream (random-uuid)))
+                                          {:execution/status :completed})]
+        (let [{:keys [stop-fn]} (sut/start! {:triggers [rule]} "s3cret" {})
+              before (select-keys @@server [:sequence-numbers :quiesced-workflows :subscribers])]
+          (try
+            (dotimes [_ 3]
+              (es/publish! @server {:event/type :pr/merged :event/id (random-uuid)
+                                    :event/timestamp (java.util.Date.) :pr/repo (:repo rule)}))
+            (is (.await released wait-ms TimeUnit/MILLISECONDS) "premise: three runs ran and ended")
+            (is (empty? @errors))
+            (is (= before (select-keys @@server [:sequence-numbers :quiesced-workflows :subscribers])))
+            (is (= 3 (count (distinct (map System/identityHashCode @run-streams)))) "one stream per run")
+            (is (every? #(= 2 (count (:sequence-numbers @%))) @run-streams))
+            (finally (stop-fn))))))))

@@ -68,18 +68,25 @@
    `mf run` adds at its run boundary, from the same functions. That is
    the workflow's LLM client, the operator the run acts for (resolved as
    the run starts), :require-operator? when config sets
-   [:tenancy :require-operator?], and an artifact store of the run's own
-   (release-run! closes it), so no store and its cache outlive the run.
+   [:tenancy :require-operator?], an event stream of the run's own, as
+   `mf run` creates one for its run, and an artifact store of the run's
+   own (release-run! closes it), so no store and its cache outlive the run.
+   A stream keeps a sequence counter for each workflow id that publishes
+   on it and never drops one, so runs on the server's stream would leave
+   one counter each, and one per DAG sub-workflow, for the server's life;
+   the run's own stream, with its counters, goes once nothing that could
+   publish on it holds it. Its history is bounded as the server's is.
    Throws the :invalid-input anomaly that `mf run` throws when that is
    set and no operator resolves, or when the LLM backend is unknown, so
-   the run never starts. The store opens last, after every step that can
-   throw, so a refused run leaves none open."
+   the run never starts. The stream and the store open after every step
+   that can throw, so a refused run leaves no store open."
   [workflow opts]
   (let [acting (context/resolve-acting false)
         llm-backend (context/create-llm-client workflow nil false)
         require-operator? (context/require-operator?)
+        stream (es/create-event-stream {:retention es/bounded-retention})
         store (execution/create-artifact-store false)]
-    (cond-> (assoc opts :llm-backend llm-backend)
+    (cond-> (assoc opts :llm-backend llm-backend :event-stream stream)
       acting (assoc :acting acting)
       require-operator? (assoc :require-operator? true)
       store (assoc :artifact-store store))))
@@ -144,8 +151,7 @@
    when `secret` is blank."
   [config secret {:keys [host port] :or {port default-port}}]
   (let [stream (es/create-event-stream {:retention es/bounded-retention})
-        trigger (workflow/create-event-trigger stream config {:event-stream stream
-                                                              :prepare-run-opts run-options
+        trigger (workflow/create-event-trigger stream config {:prepare-run-opts run-options
                                                               :release-run-opts release-run!
                                                               :on-run-failure report-run-failure})
         listener (try+
