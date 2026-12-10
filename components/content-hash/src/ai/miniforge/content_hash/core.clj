@@ -80,6 +80,33 @@
     :else
     (String/format Locale/ROOT "%09d" (object-array [nanos]))))
 
+;; Printing
+(defn ^{:stratum 0} pinned-pr-str
+  "`pr-str` with the printer vars that change its text pinned to their
+   root values, whatever the calling thread has bound.
+
+   A digest is a hash of printed text, so a caller's binding reaches it.
+   Under `*print-length*` 1, `[:tag {:a 1}]` and `[:tag {:a 2}]` both
+   print `[:tag ...]` and share one digest. `*print-level*` truncates the
+   same way. `*print-meta*` prints metadata into the text, and
+   `*print-dup*` and `*print-readably*` change the rendering. A default
+   process already holds these values, so no digest it computes moves.
+
+   `*print-namespace-maps*` is not pinned, because digests are already
+   stored under both values. The calling thread sees true under
+   babashka, under clojure.main and in the test runners. A thread the
+   JVM starts without conveying bindings, and a gen-class main, see the
+   root value false, and some callers bind false themselves. Pinning
+   either value would move the digests stored under the other; which
+   form is canonical is an open decision."
+  ^String [x]
+  (binding [*print-length*   nil
+            *print-level*    nil
+            *print-meta*     false
+            *print-dup*      false
+            *print-readably* true]
+    (pr-str x)))
+
 ;; Comparator
 (defn- ^{:stratum 0} type-rank
   "Rank disparate map-key types so canonical EDN can sort heterogeneous keys
@@ -180,7 +207,12 @@
 (defn- ^{:stratum 1} canonical-compare
   "Total-order comparator for canonical EDN. Same-type values use natural
    compare; cross-type values fall back to string representation comparison
-   under a stable type rank."
+   under a stable type rank.
+
+   The fallback prints through `pinned-pr-str`. Under a caller's
+   `*print-length*` 1, map keys `{:a 1 :b 2}` and `{:a 1 :b 3}` would
+   both print `{:a 1, ...}`, compare equal, and the sorted map would
+   keep only one of them."
   [a b]
   (let [ra (type-rank a)
         rb (type-rank b)]
@@ -189,7 +221,7 @@
       (try
         (compare a b)
         (catch Exception _
-          (compare (pr-str a) (pr-str b)))))))
+          (compare (pinned-pr-str a) (pinned-pr-str b)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

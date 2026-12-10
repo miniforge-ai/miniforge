@@ -39,7 +39,8 @@
    instants render as `#inst` literals whether they arrive as a
    `java.time.Instant` or a `java.util.Date`; other scalars pass
    through. Logically equal inputs produce identical output regardless
-   of original insertion order.
+   of original insertion order, and regardless of the caller's printer
+   bindings except `*print-namespace-maps*`.
 
    Throws `IllegalArgumentException` in two cases, rather than hashing
    a value under a rendering nothing has checked or quietly losing one:
