@@ -31,7 +31,9 @@ GitHub webhooks into `workflow/create-event-trigger`.
    read, nor an environment variable, which every subprocess of a triggered workflow would inherit.
    A trigger or secret file that cannot be read is reported like a missing one (exit 1), not as an
    uncaught `IOException`. The trigger subscribes before the intake starts listening, so no
-   delivery is accepted with no trigger; on SIGINT/SIGTERM the intake stops first.
+   delivery is accepted with no trigger; on SIGINT/SIGTERM the intake stops first, then the trigger,
+   which waits for its runs (item 6). Runs still running when that wait ends are printed by workflow
+   (`:webhook/runs-unfinished`) and the shutdown hook returns.
    The shared event stream uses bounded retention. Each triggered run gets what `mf run` passes
    `run-pipeline`, from the same `workflow-runner.context` functions (`webhook-serve/run-options`):
    event stream, the loaded workflow's LLM client, the acting operator resolved as the run starts,
@@ -53,6 +55,13 @@ GitHub webhooks into `workflow/create-event-trigger`.
    ends, and `:on-run-failure`, a `(fn [run-spec throwable])` called when loading, preparing, running
    or releasing throws. `mf webhook serve` prints that failure (`:webhook/run-failed`) and keeps serving.
    Without the hook the throw ends the run as before.
+7. Stopping a trigger only cancelled its futures. A cancelled future reports done at once while its
+   body may still be releasing a worktree or capsule or closing its artifact store. `stop-trigger!`
+   now cancels each run, then waits up to `:run-stop-timeout-ms` (20 s, in
+   `config/workflow/trigger/defaults.edn`, read by `workflow/trigger-defaults`) for runs already
+   running to end, signalled by each run body's own `finally`. It returns the run-specs of runs
+   still running at the deadline. A run cancelled before its body begins never runs it, so it does
+   not hold up the wait.
 
 ## Known limits
 
@@ -60,6 +69,8 @@ Triggered runs do not get `mf run`'s per-run manifest and event drain, and each 
 starts its workflow at once with no concurrency limit. Both are fixed inside `create-event-trigger`.
 The operator and LLM backend are resolved as each run starts, not at startup, so a misconfiguration
 shows as a printed failure per run. Keep trigger rules narrow (`:repo`, `:branch-pattern`).
+A run that ignores interruption, or whose cleanup outlasts the stop wait, is printed and then cut
+off when the process exits.
 
 ## Testing Plan
 
@@ -78,7 +89,10 @@ The unreadable-file test asserts its premise, so as root it fails instead of pas
 or from `:prepare-run-opts` to `:on-run-failure`, and rethrows without one; it calls
 `:release-run-opts` with the run's options after a run that returns and after one that throws, and
 not when `:prepare-run-opts` refused the run; `handle-trigger-event`
-drops a finished run's future. After merging main through
+drops a finished run; `stop-runs!` returns only after a cancelled run's own cleanup ends, returns a
+run that ignores interruption when the wait ends, and a run cancelled before it begins never runs;
+the shipped trigger defaults pass their schema. `stop-all-reports-unfinished-runs-test`: runs still
+running after the wait are printed by workflow, and nothing is printed when all ended. After merging main through
 `feat/webhook-intake`, every webhook-intake test namespace, `webhook-serve-test` and `main-test` pass.
 
 ## Deployment Plan

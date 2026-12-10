@@ -105,6 +105,18 @@
       (Thread/interrupted)
       (is (= [:run-store false] @closed)))))
 
+(deftest ^{:stratum 0} stop-all-reports-unfinished-runs-test
+  (let [printed (atom [])
+        trigger-leaving (fn [unfinished] {:stop-fn (constantly unfinished)})]
+    (with-redefs [display/print-error #(swap! printed conj %)]
+      (testing "every run ended within the wait: nothing is printed"
+        (sut/stop-all! {:stop-fn (fn [] nil)} (trigger-leaving []))
+        (is (empty? @printed)))
+      (testing "runs still running when the wait ended are printed by workflow"
+        (sut/stop-all! {:stop-fn (fn [] nil)} (trigger-leaving [{:workflow-id :deploy}]))
+        (is (= 1 (count @printed)))
+        (is (str/includes? (first @printed) ":deploy"))))))
+
 (deftest ^{:stratum 0} report-run-failure-test
   (testing "a failed triggered run is printed with its workflow and reason"
     (let [printed (atom nil)]

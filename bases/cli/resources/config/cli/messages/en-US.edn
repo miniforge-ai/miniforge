@@ -615,6 +615,7 @@
   :webhook/listening "Receiving GitHub webhooks at {url} with {count} trigger rule(s). Press Ctrl+C to stop."
   :webhook/stopping "Stopping webhook intake..."
   :webhook/run-failed "Triggered run of {workflow-id} failed: {reason}"
+  :webhook/runs-unfinished "Stopped with {count} triggered run(s) still running: {workflows}. Their worktree, capsule or artifact cleanup may not have finished."
 
   ;; PR Monitor
   :pr/monitor-starting "Starting PR monitor for author: {author}"

@@ -112,10 +112,15 @@
 
 (defn ^{:stratum 0} stop-all!
   "Stop the intake first, so no delivery is accepted with no trigger
-   listening, then the trigger."
+   listening, then the trigger, which waits a bounded time for its runs
+   to end (each closes its own artifact store). Prints the workflows of
+   runs still running when that wait ended, rather than waiting longer."
   [listener trigger]
   ((:stop-fn listener))
-  (workflow/stop-trigger! trigger))
+  (when-let [unfinished (seq (workflow/stop-trigger! trigger))]
+    (let [workflows (str/join ", " (map :workflow-id unfinished))]
+      (display/print-error (messages/t :webhook/runs-unfinished {:count (count unfinished)
+                                                                 :workflows workflows})))))
 
 (defn ^{:stratum 0} announce-stop!
   "Print that the intake is stopping and run `stop-fn`."
