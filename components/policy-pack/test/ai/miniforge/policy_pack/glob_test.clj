@@ -27,7 +27,8 @@
   (:require
    [clojure.string :as str]
    [clojure.test :refer [deftest testing is are]]
-   [ai.miniforge.policy-pack.glob :as sut])
+   [ai.miniforge.policy-pack.glob :as sut]
+   [ai.miniforge.policy-pack.glob.char-class :as char-class])
   (:import [java.nio.file FileSystems Paths]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -123,6 +124,15 @@
       "[!-a]"  "-"   false
       "[!-a]"  "5"   true))
 
+  (testing "a brace or comma inside a class is a literal: it opens, closes or
+            separates no group"
+    (are [pattern path expected] (= expected (sut/matches? pattern path))
+      "a[{]b"     "a{b"  true
+      "a[,]b"     "a,b"  true
+      "{x,[}]y}"  "}y"   true
+      "{x,[}]y}"  "x"    true
+      "{x,[}]y}"  "y"    false))
+
   (testing "a dot is literal, not the regex wildcard"
     (is (false? (sut/matches? "src/*.clj" "src/aXclj"))))
 
@@ -141,6 +151,26 @@
   (testing "nil path is handled as a string"
     (is (false? (sut/matches? "*.clj" nil)))))
 
+(deftest ^{:stratum 0} char-class-span-test
+  (testing "a class ends at the next `]`; a `]` first in the body is
+            literal, after `!` too. `glob->regex` and the `.mdc` array
+            splitter both read the class end from here"
+    (are [s i expected] (= expected (char-class/span s i))
+      "a[bc]d"   1  {:negated? false :body-start 2 :end 4}
+      "a[!bc]d"  1  {:negated? true  :body-start 3 :end 5}
+      "[]a]"     0  {:negated? false :body-start 1 :end 3}
+      "[!]a]"    0  {:negated? true  :body-start 2 :end 4}
+      "[{,}]x]"  0  {:negated? false :body-start 1 :end 4}))
+
+  (testing "nil when no `]` closes the `[`, or no `[` is at the index"
+    (are [s i] (nil? (char-class/span s i))
+      "a[b"  1
+      "a["   1
+      "a[!"  1
+      "[]"   0
+      "[!]"  0
+      "a[b]" 0)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} agrees-with-path-matcher-test
@@ -151,14 +181,15 @@
                      "[^a]" "[!^a]" "[[a]" "[!-a]" "x[+-0]y"
                      "docs/**/*.md" "components/**/src/**/*.clj"
                      "src/file\\?.clj" "{a\\,b,c}" "x\\{y\\}" "x\\*y" "[\\a]"
-                     "src/🧪.clj" "src/?.clj" "[🧪]" "a}b" "{a,b}}" "x}"]
+                     "src/🧪.clj" "src/?.clj" "[🧪]" "a}b" "{a,b}}" "x}"
+                     "a[{]b" "a[,]b" "{x,[}]y}"]
             path    ["bb.edn" "src/a.clj" "src/ab.clj" "src/a/b.clj" "src/a/b"
                      "tools/a/b.clj" "examples/d/x.sh" "src/a.ts" "src/a.js"
                      "src/a/b.tsx" "a/x" "d/x" "src/foo" "srcyfoo" "srcxfoo"
                      "a" "b" "c" "&" "^" "[" "-" "5" "abd" "acd" "a/d" "x/y" "x-y"
                      "docs/a/b.md" "components/c/src/a/b.clj" "build.clj"
                      "src/file?.clj" "src/filex.clj" "a,b" "x{y}" "x*y" "xzy" "\\"
-                     "🧪" "src/🧪.clj" "a}b" "a}" "b}" "x}" "ab"]
+                     "🧪" "src/🧪.clj" "a}b" "a}" "b}" "x}" "ab" "a{b" "}y" "x"]
             ;; `**/` anywhere in the pattern is the one deliberate
             ;; divergence — covered below.
             :when   (not (str/includes? pattern "**/"))]

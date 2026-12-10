@@ -122,6 +122,32 @@
       "[docs/owner's-guide.md, src/**]" ["docs/owner's-guide.md" "src/**"]
       "[dir/\\{name/**, vendor/**]"   ["dir/\\{name/**" "vendor/**"])))
 
+(deftest ^{:stratum 0} inline-arrays-step-over-glob-classes-test
+  (testing "a `{`, `}` or `,` inside a glob character class is a literal, as
+            `glob->regex` reads it: it opens or closes no group and splits no
+            item. Counted as a group, the `{` in `a[{]b` swallowed `vendor/**`
+            into the item before it, so that exclusion never applied"
+    (are [raw expected] (= expected (sut/parse-frontmatter-value raw))
+      "[a[{]b, vendor/**]"      ["a[{]b" "vendor/**"]
+      "[a[,]b, c]"              ["a[,]b" "c"]
+      "[src/{x,[}]y,z}/**, c]"  ["src/{x,[}]y,z}/**" "c"]
+      "[src/{x,[}]y}/**, c]"    ["src/{x,[}]y}/**" "c"]
+      "[a[!{]b, c]"             ["a[!{]b" "c"]
+      "[a[]{]b, c]"             ["a[]{]b" "c"]
+      "[a[!]{]b, c]"            ["a[!]{]b" "c"]))
+
+  (testing "an unclosed `[` is a literal, so a brace group after it still
+            closes and the comma after the group splits"
+    (are [raw expected] (= expected (sut/parse-frontmatter-value raw))
+      "[a[{b,c}, d]"  ["a[{b,c}" "d"]
+      "[x[, y]"       ["x[" "y"]))
+
+  (testing "a `[` inside quotes is text, and an escaped `[` opens no class"
+    (are [raw expected] (= expected (sut/parse-frontmatter-value raw))
+      "[\"a[b\", \"c]\"]"  ["a[b" "c]"]
+      "['a[{', x]"         ["a[{" "x"]
+      "[a\\[,]b, c]"       ["a\\[" "]b" "c"])))
+
 (deftest ^{:stratum 0} unescape-literal-text-passes-non-strings-through-test
   (testing "parsed booleans and inline arrays are returned as-is"
     (are [v] (= v (sut/unescape-literal-text v))

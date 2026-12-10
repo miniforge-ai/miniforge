@@ -25,6 +25,7 @@
    dag-orchestrator split, miniforge#1485, and the workflow-runner
    split, miniforge#1662)."
   (:require
+   [ai.miniforge.policy-pack.glob.char-class :as char-class]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -37,28 +38,37 @@
     (and (str/starts-with? s "'")  (str/ends-with? s "'"))  (subs s 1 (dec (count s)))
     :else s))
 
-;; A comma separates items only outside quotes and outside a `{...}`
-;; group, so a brace glob such as `src/{a,b}/**` stays one item, quoted or
-;; not. A quote opens a quoted item only as the item's first non-blank
-;; character, so the apostrophe in `owner's-guide.md` is text. A backslash,
-;; except inside single quotes, keeps itself and the next character in the
-;; item and changes no quote or brace state, so `dir/\{x` opens no group.
-;; Blank items after the last comma are dropped, as `str/split` dropped
-;; them, so `[a,]` is `["a"]`; a quoted empty item `""` is not blank.
+;; A comma separates items only outside quotes, outside a `{...}` group and
+;; outside a glob character class, so `src/{a,b}/**` and `a[,]b` each stay
+;; one item, quoted or not. A class is one opaque run, ended where
+;; `char-class/span` ends it for `glob->regex`: a `{`, `}` or `,` inside
+;; `a[{]b` is a literal, so it neither opens a group nor splits. A quote
+;; opens a quoted item only as the item's first non-blank character, so the
+;; apostrophe in `owner's-guide.md` is text; inside quotes a `[` is text. A
+;; backslash, except inside single quotes, keeps itself and the next
+;; character in the item and changes no quote, brace or class state, so
+;; `dir/\{x` opens no group. Blank items after the last comma are dropped,
+;; as `str/split` dropped them, so `[a,]` is `["a"]`; a quoted empty item
+;; `""` is not blank.
 (defn- ^{:stratum 0} split-array-items
   "The items of an inline array's inner text, untrimmed."
-  [inner]
-  (loop [[c & more :as cs] (seq inner) open-quote nil depth 0 item (StringBuilder.) items []]
-    (cond
-      (empty? cs) (->> (conj items (str item)) rseq (drop-while str/blank?) reverse vec)
-      (and (= c \\) more (not= open-quote \'))
-      (recur (next more) open-quote depth (.append (.append item c) (first more)) items)
-      open-quote (recur more (when-not (= c open-quote) open-quote) depth (.append item c) items)
-      (and (#{\" \'} c) (str/blank? item)) (recur more c depth (.append item c) items)
-      (= c \{) (recur more nil (inc depth) (.append item c) items)
-      (and (= c \}) (pos? depth)) (recur more nil (dec depth) (.append item c) items)
-      (and (= c \,) (zero? depth)) (recur more nil depth (StringBuilder.) (conj items (str item)))
-      :else (recur more nil depth (.append item c) items))))
+  [^String inner]
+  (let [n (count inner)]
+    (loop [i 0 open-quote nil depth 0 item (StringBuilder.) items []]
+      (if (>= i n)
+        (->> (conj items (str item)) rseq (drop-while str/blank?) reverse vec)
+        (let [c         (.charAt inner i)
+              class-end (:end (char-class/span inner i))]
+          (cond
+            (and (= c \\) (< (inc i) n) (not= open-quote \'))
+            (recur (+ i 2) open-quote depth (.append item (subs inner i (+ i 2))) items)
+            open-quote (recur (inc i) (when-not (= c open-quote) open-quote) depth (.append item c) items)
+            (and (#{\" \'} c) (str/blank? item)) (recur (inc i) c depth (.append item c) items)
+            class-end (recur (inc class-end) nil depth (.append item (subs inner i (inc class-end))) items)
+            (= c \{) (recur (inc i) nil (inc depth) (.append item c) items)
+            (and (= c \}) (pos? depth)) (recur (inc i) nil (dec depth) (.append item c) items)
+            (and (= c \,) (zero? depth)) (recur (inc i) nil depth (StringBuilder.) (conj items (str item)))
+            :else (recur (inc i) nil depth (.append item c) items)))))))
 
 (def ^{:stratum 0} ^:private escape-sequence-re
   "One backslash plus the character it escapes. `.` excludes a newline, so a

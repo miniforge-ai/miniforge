@@ -38,7 +38,7 @@ own examples, and a pattern using one matched nothing.
    uncompilable pattern, including one ending in `\`, matches nothing instead of throwing. A `}` outside a brace
    group is a literal, as in `PathMatcher`, so `a}b` matches `a}b`. The regex is compiled with DOTALL, so `**`
    crosses a newline in a path, which git allows: `vendor/**` excludes `vendor/x<newline>y.js`. The `.mdc`
-   frontmatter parser splits an inline array only at commas outside quotes and brace groups, so
+   frontmatter parser splits an inline array only at commas outside quotes, brace groups and character classes, so
    `globs: ["src/**/*.{clj,cljc}"]` compiles to one glob; it used to split at every comma. A quote opens a
    quoted item only at the item's start, so `[docs/owner's-guide.md, src/**]` is two items; a backslash outside
    single quotes changes no quote or brace state, so `dir/\{x` opens no group; and blank items after the last
@@ -71,6 +71,21 @@ Measured over this repo's 6,439 tracked paths and the 63 rules of the shipped pa
    `build.clj` and `demo-self-implementation.clj`. Neither file calls `requiring-resolve`.
 4. Patterns with `?`, braces or classes now match. No rule in the shipped pack uses them.
 
+## Glob Classes in Inline Arrays
+
+The inline-array splitter read a `{` or `}` inside a glob character class as a brace group, and split at a comma
+inside one. `glob->regex` reads every character in a class as a literal, so the two disagreed:
+
+1. `excludeGlobs: [a[{]b, vendor/**]` compiled to one item, `a[{]b, vendor/**`, and `vendor/**` excluded nothing.
+2. `[a[,]b, c]` split into `a[`, `]b` and `c`.
+3. `[src/{x,[}]y,z}/**, c]` closed the group at the `}` in the class and split at the next comma.
+
+The splitter now steps over a class as one run. `policy-pack/glob/char-class` (`span`) decides where a class ends:
+an optional `!`, a literal `]` in the first body position, then the next `]`; an unclosed `[` is a literal.
+`glob->regex` and the splitter both call it. It is its own namespace because a helper inside `glob` would give that
+file a fourth layer. Inside quotes a `[` is text, and `\[` opens no class. A `[` whose closing `]` lies past a later
+comma keeps both in one item, as `glob->regex` would read the joined text; quote the first item to split them.
+
 ## Testing Plan
 
 1. On the merged tree, run the suites of every touched component and of every caller of a changed function. The
@@ -90,6 +105,9 @@ Measured over this repo's 6,439 tracked paths and the 63 rules of the shipped pa
    5. `selection_test` and `changed_files_test`: a root-level file reaches a rule with no file globs. An exclude
       glob keeps a file out, including one in a root-level `fixtures/` directory. `relativize-test`: a nested
       file's relative path is `/`-delimited.
+   6. `frontmatter_values_test`: an inline array whose glob class holds `{`, `}`, `,` or a first-position `]`, an
+      unclosed `[`, and a `[` inside quotes. `glob_test` covers `char-class/span` directly, and `mdc_compiler_test`
+      checks that `excludeGlobs: [a[{]b, vendor/**]` excludes `vendor/x.js`.
 4. The behavior-change counts above come from a Babashka script that runs both selections over `git ls-files`.
 
 ## Deployment Plan

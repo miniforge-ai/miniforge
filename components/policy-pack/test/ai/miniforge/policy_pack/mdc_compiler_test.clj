@@ -34,7 +34,8 @@
    [ai.miniforge.policy-pack.mdc-compiler :as sut]
    [ai.miniforge.policy-pack.mdc-compiler.agent-behavior :as agent-behavior]
    [ai.miniforge.policy-pack.mdc-compiler.dewey :as dewey]
-   [ai.miniforge.policy-pack.mdc-compiler.frontmatter :as frontmatter]))
+   [ai.miniforge.policy-pack.mdc-compiler.frontmatter :as frontmatter]
+   [ai.miniforge.policy-pack.registry.support :as support]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -530,6 +531,16 @@
                                     "excludeGlobs: [\"{vendor,dist}/**\", \"x\"]\n---\nBody")))]
       (is (= ["src/**/*.{clj,cljc}"] (get-in rule [:rule/applies-to :file-globs])))
       (is (= ["{vendor,dist}/**" "x"] (get-in rule [:rule/applies-to :exclude-globs])))))
+
+  (testing "a `{` inside a glob class does not merge the next exclusion into
+            its item, so `vendor/**` still excludes"
+    (let [rule       (:rule (sut/mdc->rule
+                             "x.mdc" "---\ndewey: \"001\"\nexcludeGlobs: [a[{]b, vendor/**]\n---\nBody"))
+          applies-to (get rule :rule/applies-to)]
+      (is (= ["a[{]b" "vendor/**"] (get applies-to :exclude-globs)))
+      (is (false? (support/path-in-scope? applies-to "vendor/x.js")))
+      (is (false? (support/path-in-scope? applies-to "a{b")))
+      (is (true? (support/path-in-scope? applies-to "src/x.js")))))
 
   (testing "excludeGlobs is kept without globs — an alwaysApply rule is still
             path-tested by scanners and gates, so the carve-out must reach them"

@@ -55,6 +55,7 @@
    Layer 1: pattern->matcher (memoized compile)
    Layer 2: matches?"
   (:require
+   [ai.miniforge.policy-pack.glob.char-class :as char-class]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -110,17 +111,12 @@
             (and (= c \,) in-group?) (recur (inc i) in-group? (.append out "|"))
 
             ;; A character class passes through, with `!` negation
-            ;; translated. A `]` in the first position is literal.
+            ;; translated. `char-class/span` decides where it ends, the
+            ;; same answer the `.mdc` inline-array splitter uses.
             (= c \[)
-            (let [body-start (if (= next \!) (+ i 2) (inc i))
-                  ;; `a[` and `a[!` end before the body: unterminated too
-                  first-lit? (and (< body-start n) (= (.charAt pattern body-start) \]))
-                  close      (loop [j (if first-lit? (inc body-start) body-start)]
-                               (cond (>= j n) nil
-                                     (= (.charAt pattern j) \]) j
-                                     :else (recur (inc j))))]
-              (if close
-                (let [body (subs pattern body-start close)]
+            (let [{:keys [negated? body-start end]} (char-class/span pattern i)]
+              (if end
+                (let [body (subs pattern body-start end)]
                   ;; A class containing the separator is a malformed glob —
                   ;; PathMatcher rejects the whole pattern. Throwing here
                   ;; routes it through `pattern->matcher`'s catch, so the
@@ -130,13 +126,13 @@
                   (when (str/includes? body "/")
                     (throw (IllegalArgumentException.
                             (str "glob character class may not contain '/': " pattern))))
-                  (recur (inc close) in-group?
+                  (recur (inc end) in-group?
                          (-> out
                              ;; No class matches the separator, negated or
                              ;; not: a regex `[^abc]` does, and so does a
                              ;; range such as `[+-0]`.
                              (.append "(?!/)[")
-                             (.append (if (= next \!) "^" ""))
+                             (.append (if negated? "^" ""))
                              (.append (-> body
                                           (str/replace "\\" "\\\\")
                                           ;; `&&` is class intersection in a
