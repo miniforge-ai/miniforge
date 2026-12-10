@@ -110,6 +110,10 @@
   (testing "given \\r\\n and lone \\r line breaks → the span is the reader's"
     (is (= "(def a 1)\r\n           \r(def c 3)"
            (produced/code-outside-comments "(def a 1)\r\n(comment 2)\r(def c 3)"))))
+  (testing "given a char outside the BMP in a comment, before other comments → each span its own"
+    (is (= (str "(def a 1) " (apply str (repeat 14 \space)) "\n" (apply str (repeat 27 \space)) " (def c 3)")
+           (produced/code-outside-comments "(def a 1) (comment \"\uD83D\uDE00\")\n(comment (def workflow {})) (def c 3)")))
+    (is (= [] (stale/removed-tokens ["(ns a)\n(comment \"\uD83D\uDE00\")\n(comment (def workflow {}))"] ["(ns a)"]))))
   (testing "given a comment form nested in a defn, or unreadable content → unchanged"
     (is (= "(defn f [] (comment (def b 2)))" (produced/code-outside-comments "(defn f [] (comment (def b 2)))")))
     (is (= "(comment (def b 2)" (produced/code-outside-comments "(comment (def b 2)")))))

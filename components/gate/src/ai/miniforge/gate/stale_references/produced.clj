@@ -63,8 +63,10 @@
 
 (defn ^{:stratum 1} code-outside-comments
   "CONTENT with each top-level `(comment ...)` form (`comment-form?`)
-   blanked, every character but a line break a space, by the span the
-   reader records for it. So text such as a def a comment form holds,
+   blanked, every UTF-16 char but a line break a space (`str/escape`), by
+   the span the reader records for it, which counts UTF-16 chars as
+   `subs` does. One space per char keeps the length, so each later span
+   still marks its form. So text such as a def a comment form holds,
    discarded (`#_`) or not, is gone, and the rest keeps its place.
    CONTENT itself when edamame cannot read it."
   [content]
@@ -75,7 +77,7 @@
                      :let  [{:keys [row col end-row end-col]} (meta form)]]
                  [(offset row col) (offset end-row end-col)])]
     (reduce (fn [text [start end]]
-              (str (subs text 0 start) (str/replace (subs text start end) #"[^\r\n]" " ") (subs text end)))
+              (str (subs text 0 start) (str/escape (subs text start end) #(when-not (#{\return \newline} %) \space)) (subs text end)))
             content
             spans)))
 
