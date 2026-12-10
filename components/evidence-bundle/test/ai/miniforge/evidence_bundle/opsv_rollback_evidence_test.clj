@@ -31,6 +31,7 @@
     (let [bundle (with-rollback status refs)
           reopened (-> bundle evidence/encode-bundle-edn evidence/decode-bundle-edn)
           path (into [:evidence/opsv] rollback-path)]
+      (is (true? (:valid? (evidence/validate-published-bundle reopened))))
       (is (= status (get-in reopened (conj path :status))))
       (is (= refs (get-in reopened (conj path :artifact-refs)))))))
 
