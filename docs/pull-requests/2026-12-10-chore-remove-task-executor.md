@@ -49,7 +49,10 @@ second path for the same work.
 
 Dated documents that mention the component (the February gap analysis,
 PR logs, archived specs, `PR_TASK_EXECUTOR.md`) are records of their time
-and are left as written.
+and are left as written. Docstrings in `spec-parser` still name
+"task-executor pre-flight" among `parse-spec-file`'s callers. Its
+`core.clj` spans six strata, so the stratum gate refuses any edit to it
+until that namespace is split.
 
 ## Testing Plan
 
