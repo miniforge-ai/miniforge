@@ -77,9 +77,15 @@ purpose, and no gate ran stratum-lint.
 ## Deployment Plan
 
 The change takes effect on merge for every implement phase. A repository
-without `:repo-lint/linters` at its base commit is unaffected: the gate
-passes silently. This repository declares nothing until the spec above
-lands, so its dogfood runs see no change yet.
+with no `.miniforge/config.edn` at its base commit, or one that reads as
+one EDN map without `:repo-lint/linters`, is unaffected: the gate passes
+silently. A config that is there but malformed (not EDN, more than one
+form, or a form that is not a map) denies every implement attempt with
+`:repo-lint-declaration`, declared linters or not. The gate reads the
+config at the base commit, so no attempt's edits can clear that denial:
+the config needs repair on the base branch. This repository ignores
+`.miniforge/` and declares nothing until the spec above lands, so its
+dogfood runs see no change yet.
 
 ## Related Issues/PRs
 
