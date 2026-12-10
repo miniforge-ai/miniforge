@@ -28,12 +28,14 @@ contract to be built against.
 1. Cluster: the existing `EnvironmentProvider` port and Kubernetes
    adapter; the provider account's grants and the admission refusals that
    `provider-rbac.yaml` ships; #2743's pending pinning of runtime class
-   and placement; egress enforcement as an unrun check until #2505.
+   and placement; egress enforced by the target and unrun until tested on
+   its sandbox data path.
 2. Image registry: a planned `RegistryScope` port issuing per-run
    credentials scoped to `<registry>/<tenant>/<run>/`, with revocation
    reporting `:applied` or `:uncertain`, and an in-cluster registry as the
    local adapter.
-3. Durable state: the existing `LedgerStore` and `ArtifactStore` ports,
+3. Durable state: the existing `LedgerStore` and mutable `ArtifactStore`
+   ports, immutable publication through `artifact/publish!` (no port yet),
    and the shared conformance fixtures they lack.
 4. Key custody: a planned `KeyCustody` port over #2269's runtime signing
    key.

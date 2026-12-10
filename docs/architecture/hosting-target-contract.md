@@ -60,18 +60,25 @@ Where agent environments run: one namespace and one pod per environment.
       `emptyDir`, runs as root or under a seccomp profile other than the
       runtime default, or runs above priority 0.
    4. A container that keeps any capability, can escalate privilege, binds
-      a host port, sets its own security options, or probes other than by
-      exec or TCP.
-   5. Planned in #2743: pod reads outside the provider's own namespaces, a
+      a host port, or sets its own security options.
+   5. A container with a liveness or startup probe, a lifecycle hook, an
+      HTTP readiness probe, or a TCP readiness probe naming a host. The
+      policy's message says probes are exec or TCP only, but a gRPC
+      readiness probe passes it today.
+   6. Planned in #2743: pod reads outside the provider's own namespaces, a
       runtime class, node selector or tolerations other than the configured
       ones, and `nodeName`, affinity, topology spread or scheduler
       overrides.
-6. Must refuse every other principal: creating workloads in the provider's
-   namespaces, and editing its account, bindings or admission policies.
-   That is the target owner's policy engine, whichever one they use.
+6. Must refuse tenant workloads and every other principal the target owner
+   does not trust: creating workloads in the provider's namespaces, and
+   editing its account, bindings or admission policies. The owner's
+   administrators keep those rights. The owner's policy engine enforces
+   this, whichever one they use.
 7. Must enforce egress policy: a sandbox reaches only the receivers its run
-   declares. Planned in #2505; the provider creates no NetworkPolicy today.
-   Until it does, the egress check is unrun.
+   declares. Enforcement is the target's, for example the platform-owned
+   namespace envelope in #2505; the provider creates no NetworkPolicy. The
+   egress check stays unrun until it has run against the target's own
+   sandbox data path, whoever installs the policy.
 8. Preflight (`probe`) reports `cluster-unreachable`, `runtime-class-missing`
    or `no-eligible-nodes`. An isolation level whose RuntimeClass is not
    installed fails preflight instead of running on the node default.
@@ -107,18 +114,27 @@ Where a run's built images are pushed and pulled.
 
 Miniforge's own records and artifacts, kept outside disposable compute.
 
-1. Ports: `LedgerStore` (`agent-environment`, `interface/ledger.clj`):
-   `read-entry`, `write-entry!` (compare-and-set on revision), `entries`.
-   `ArtifactStore` (`artifact`, `interface/protocols/artifact_store.clj`):
-   `save`, `load-artifact`, `query`, `link`, `close`. Both exist.
-2. Local adapters: memory, file and journal ledgers; Datalevin and Transit
-   artifact stores.
+1. Ports:
+   1. `LedgerStore` (`agent-environment`, `interface/ledger.clj`):
+      `read-entry`, `write-entry!` (compare-and-set on revision), `entries`.
+      Exists.
+   2. `ArtifactStore` (`artifact`, `interface/protocols/artifact_store.clj`):
+      `save`, `load-artifact`, `query`, `link`, `close`. A mutable store.
+      Exists.
+   3. Publication: `artifact/publish!` writes an immutable artifact to a
+      publication directory. The same content may be published again; a
+      different content under the same id is refused. It has no port yet:
+      the local filesystem is its only adapter.
+2. Local adapters: file and journal ledgers, which survive the process,
+   and the memory ledger, which does not and is for tests only. Datalevin
+   and Transit artifact stores. A local publication directory.
 3. Must grant: miniforge's own identity reads and writes its records.
-4. Must refuse: a stale compare-and-set, a rewrite of a published record, and
-   any write by a tenant workload.
+4. Must refuse: a stale compare-and-set on the ledger, a rewrite of a
+   published artifact, and any write by a tenant workload.
 5. Conformance: planned. Each adapter has its own tests today, but no
    fixture runs the same checks against any store. One fixture per port
-   comes first; an object-store adapter then qualifies by passing it.
+   comes first, publication's after its port; an object-store adapter then
+   qualifies by passing it.
 
 ### 4. Key custody
 
@@ -174,7 +190,8 @@ Where miniforge sends the events it must keep outside its own process.
 2. `AuditSink`: protocol, fake, directory adapter, conformance fixture.
 3. `RegistryScope`: protocol, fake, conformance fixture.
 4. `RegistryScope` local adapter: in-cluster registry and token service.
-5. Store conformance fixtures for `LedgerStore` and `ArtifactStore`.
+5. Store conformance fixtures for `LedgerStore` and `ArtifactStore`; a
+   publication port over `artifact/publish!`, with its fixture.
 6. `KeyCustody`, after #2269.
 7. Cluster refusal checks: each forbidden workload and verb, submitted
    through the provider account, is refused.
