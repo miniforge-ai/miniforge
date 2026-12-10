@@ -32,39 +32,29 @@
     config))
 
 (defn- ^{:stratum 0} with-dependency-ids
-  "`stage` with its dependency names replaced by stage ids."
   [name->id stage]
   (update stage :stage/dependencies (partial mapv name->id)))
+
+(defn- ^{:stratum 0} with-environment-config
+  [stage-configs stage]
+  (let [environment-config (get stage-configs (:stage/name stage))]
+    (cond-> stage
+      environment-config (update :stage/config merge environment-config))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} resolve-stage-refs
-  "Resolve a stage's symbolic refs against a resolution context: its
-   connector ref, its input and output datasets, the environment's config
-   for the stage merged into its own, and its quality pack's rules. Leaves
-   :stage/id and :stage/dependencies alone."
+  "Resolve a stage's symbolic refs against a resolution context: the
+   environment's config for the stage merged into its own, then its
+   connector ref, its datasets and the merged config's quality pack rules.
+   Leaves :stage/id and :stage/dependencies alone."
   [{:keys [connector-refs dataset-refs rule-registry stage-configs]} stage]
-  (cond-> stage
-    ;; Resolve connector-ref keyword → UUID
-    (:stage/connector-ref stage)
-    (update :stage/connector-ref #(get connector-refs % %))
-
-    ;; Resolve dataset keywords → UUIDs
-    true
-    (update :stage/input-datasets
-            #(mapv (fn [ds] (get dataset-refs ds ds)) %))
-
-    true
-    (update :stage/output-datasets
-            #(mapv (fn [ds] (get dataset-refs ds ds)) %))
-
-    ;; Merge env-specific stage config (file paths, etc.)
-    (get stage-configs (:stage/name stage))
-    (update :stage/config merge (get stage-configs (:stage/name stage)))
-
-    ;; Resolve quality rules in config
-    (:stage/config stage)
-    (update :stage/config #(resolve-stage-config rule-registry %))))
+  (let [merged (with-environment-config stage-configs stage)]
+    (cond-> merged
+      (:stage/connector-ref merged) (update :stage/connector-ref #(get connector-refs % %))
+      true                          (update :stage/input-datasets (partial mapv #(get dataset-refs % %)))
+      true                          (update :stage/output-datasets (partial mapv #(get dataset-refs % %)))
+      (:stage/config merged)        (update :stage/config (partial resolve-stage-config rule-registry)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

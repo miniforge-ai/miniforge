@@ -53,6 +53,19 @@
         resolved (pc/resolve-pipeline (validate-pipeline-edn rules) ctx)]
     (get-in resolved [:pipeline/stages 0 :stage/config :stage/quality-pack :pack/rules])))
 
+(deftest ^{:stratum 1} test-environment-quality-pack-hydrates
+  (testing "given a stage with no config whose environment supplies a quality pack → the pack's rules hydrate"
+    (let [pipeline (update-in (validate-pipeline-edn []) [:pipeline/stages 0] dissoc :stage/config)
+          pack     {:pack/id    :environment-pack
+                    :pack/rules [{:rule/type :required :rule/field :name}]}
+          registry (pc/resolve-rules (pc/create-rule-registry))
+          ctx      (pc/create-resolution-context
+                    {:rule-registry registry
+                     :stage-configs {"Validate" {:stage/quality-pack pack}}})
+          resolved (pc/resolve-pipeline pipeline ctx)
+          [rule]   (get-in resolved [:pipeline/stages 0 :stage/config :stage/quality-pack :pack/rules])]
+      (is (fn? (:rule/check-fn rule))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Tests
