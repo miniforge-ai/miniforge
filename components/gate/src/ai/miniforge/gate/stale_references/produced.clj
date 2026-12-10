@@ -20,12 +20,26 @@
    as data (in a map literal, as an `assoc` or `update` argument, in a
    `def`'s value, or as a branch's value in one of those) or takes as its
    API (the keys its fns destructure, a `defmethod` dispatch value), as
-   against those it only reads or passes to a function."
+   against those it only reads or passes to a function. A top-level
+   `(comment ...)` form produces nothing: nothing evaluates it."
   (:require [ai.miniforge.gate.stale-references.platform :as platform]
             [ai.miniforge.gate.stale-references.positions :as positions]
+            [clojure.set :as set]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} def-heads
+  "The heads after which `stale-references/def-name-pattern` takes a
+   def'd name."
+  '#{def defn defn- defmacro defmulti})
+
+(defn ^{:stratum 0} comment-form?
+  "Whether FORM is a `(comment ...)` form, which the reader reads but
+   nothing evaluates: its body is example code, not what the file
+   produces."
+  [form]
+  (and (seq? form) (= 'comment (positions/core-name (first form)))))
 
 (defn ^{:stratum 0} form-keywords
   "The keywords FORM produces, DATA? true when FORM is written as data:
@@ -46,20 +60,14 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} tokens
-  "The tokens CONTENT produces: the def'd names among CANDIDATES (the
-   keywords and def'd names found in it), and each keyword
-   `form-keywords` finds in CONTENT as some platform reads it
-   (`platform/platform-forms`), named in its text or not
-   (`{:keys [status]}`), an auto-resolved one (`::k`), whose namespace
-   the read leaves as `::` and its alias, aside. All of CANDIDATES when
-   edamame cannot read CONTENT."
-  [content candidates]
-  (if-let [forms (platform/read-forms content)]
-    (let [keywords (map str (mapcat #(form-keywords false %) (platform/platform-forms forms)))
-          produced (remove #(str/starts-with? % "::") keywords)]
-      (into (set produced) (remove #(str/starts-with? % ":")) candidates))
-    candidates))
+(defn ^{:stratum 1} def-names
+  "The names FORMS def at any depth, as strings: the symbol after a
+   `def-heads` head."
+  [forms]
+  (set (for [form  (mapcat #(tree-seq platform/nested? platform/elements %) forms)
+             :when (and (seq? form) (symbol? (second form)))
+             :when (contains? def-heads (positions/core-name (first form)))]
+         (str (second form)))))
 
 (defn ^{:stratum 1} names
   "The keywords CONTENT names (`named-keywords`), as written and as each
@@ -69,6 +77,26 @@
   [content]
   (let [forms (platform/read-forms content)]
     (into #{} (comp (mapcat named-keywords) (map str)) (concat forms (platform/platform-forms forms)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} tokens
+  "The tokens CONTENT produces: the def'd names among CANDIDATES (the
+   keywords and def'd names found in it), and each keyword
+   `form-keywords` finds in CONTENT as some platform reads it
+   (`platform/platform-forms`), named in its text or not
+   (`{:keys [status]}`), an auto-resolved one (`::k`), whose namespace
+   the read leaves as `::` and its alias, aside. A top-level
+   `(comment ...)` form (`comment-form?`) adds neither its keywords nor a
+   name only it defs. All of CANDIDATES when edamame cannot read CONTENT."
+  [content candidates]
+  (if-let [forms (platform/read-forms content)]
+    (let [code         (remove comment-form? forms)
+          example-defs (set/difference (def-names (filter comment-form? forms)) (def-names code))
+          keywords     (map str (mapcat #(form-keywords false %) (platform/platform-forms code)))
+          produced     (remove #(str/starts-with? % "::") keywords)]
+      (into (set produced) (comp (remove #(str/starts-with? % ":")) (remove example-defs)) candidates))
+    candidates))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
@@ -91,5 +119,9 @@
   ;; Unreadable content keeps every candidate
   (tokens "(defn f [m] {:status (:k m)" #{":status" ":k"})
   ;; => #{":k" ":status"}
+
+  ;; A rich comment's keywords and defs are examples, not produced
+  (tokens "(def limits {:a 1})\n(comment (def sample {:b 2}))" #{":a" ":b" "limits" "sample"})
+  ;; => #{":a" "limits"}
 
   :leave-this-here)
