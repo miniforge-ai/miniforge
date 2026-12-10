@@ -42,8 +42,11 @@
   "api_version")
 
 (def ^{:stratum 0} ^:private strict-factory
-  "Refuses an object that repeats a key; the default keeps the last value."
-  (factory/make-json-factory {:strict-duplicate-detection true}))
+  "Refuses an object that repeats a key and a raw control character inside
+   a string. Cheshire's defaults keep the last value and let the character
+   through, though JSON requires it escaped."
+  (factory/make-json-factory {:strict-duplicate-detection true
+                              :allow-unquoted-control-chars false}))
 
 (def ^{:stratum 0} ^:private transformer
   (mt/transformer

@@ -54,6 +54,16 @@
                     (str/replace valid "2.5" "1e999")]]
         (is (= :invalid-input (:anomaly/type (contract/read-submit text))) (pr-str text))))))
 
+(deftest ^{:stratum 0} test-raw-control-characters-are-refused
+  (testing "given a raw newline or tab inside a string, written by hand → invalid; escaped, the same body reads"
+    (doseq [[raw escape] [["\n" "\\n"] ["\t" "\\t"]]
+            :let [text (str "{\"api_version\":\"1.0\",\"workflow\":{\"id\":\"widget-fix\",\"version\":\"1.2.0\"},"
+                            "\"inputs\":{\"prompt\":\"line one" raw "line two\"}}")]]
+      (is (= :invalid-input (:anomaly/type (contract/read-submit text))) (pr-str text))
+      (is (= (str "line one" raw "line two")
+             (get-in (contract/read-submit (str/replace text raw escape)) [:inputs "prompt"]))
+          (pr-str text)))))
+
 (deftest ^{:stratum 0} test-undeclared-content-is-never-written
   (testing "given an undeclared field or enum value → a fault, no text"
     (let [submit  (contract/read-submit (f/->json (f/submit-body)))
