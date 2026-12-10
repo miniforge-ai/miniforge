@@ -39,16 +39,13 @@
   [pipeline connectors context]
   (preflight/check pipeline connectors context))
 
-(def ^{:stratum 0} stage-outcome-kinds
-  "How a single stage can end, under :stage/outcome :stage.outcome/kind."
-  #{:succeeded :transient-failure :permanent-failure :cancelled})
-
 (defn ^{:stratum 0} execute-stage
   "Run one bound stage on its inputs, {:datasets {stage-name records}
    :records [...]} from its dependencies, without a scheduler. Returns the
-   stage result with :stage/outcome: :stage.outcome/kind (one of
-   `stage-outcome-kinds`), :stage.outcome/rejected (records a domain rule
-   rejected) and :stage.outcome/artifacts (references to output records).
+   stage result with :stage/outcome: :stage.outcome/kind (:succeeded,
+   :transient-failure, :permanent-failure or :cancelled),
+   :stage.outcome/rejected (records a domain rule rejected) and
+   :stage.outcome/artifacts (references to output records).
    A context :cancelled? fn that returns true stops the stage before it
    starts."
   [stage-def connectors context inputs]

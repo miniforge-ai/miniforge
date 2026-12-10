@@ -42,10 +42,12 @@
     (execute-transform-stage stage-def context records)))
 
 (defn- ^{:stratum 0} cancelled?
-  "True when the context's :cancelled? fn says the stage must not start."
+  "True when the context's :cancelled? fn returns true: the stage must not
+   start. A context without one never cancels."
   [context]
-  (let [cancelled-fn (get context :cancelled? (constantly false))]
-    (true? (cancelled-fn))))
+  (if-let [cancelled-fn (:cancelled? context)]
+    (true? (cancelled-fn))
+    false))
 
 (defn- ^{:stratum 0} cancelled-result [{:stage/keys [id name]}]
   (let [message (msg/t :run/stage-cancelled {:name name})]

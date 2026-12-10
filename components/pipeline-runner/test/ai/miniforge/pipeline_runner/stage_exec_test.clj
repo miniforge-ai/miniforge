@@ -140,6 +140,12 @@
 (defn- ^{:stratum 1} extracts []
   {:records records})
 
+(defn- ^{:stratum 1} extract-and-cancel
+  "Extract the records, then set `flag` so later stages see a cancel."
+  [flag]
+  (reset! flag true)
+  {:records records})
+
 (def ^{:stratum 1} rejecting-rule
   (dq/custom-rule :ok ok-check))
 
@@ -269,3 +275,13 @@
       (is (= :cancelled (get-in result [:pipeline-run :pipeline-run/status])))
       (is (= [:cancelled] (mapv outcome-kind stage-runs)))
       (is (empty? @calls)))))
+
+(deftest ^{:stratum 2} test-a-cancel-mid-run-keeps-finished-stages
+  (testing "given a cancel during the first stage → it succeeds, the next is cancelled, the run ends cancelled"
+    (let [flag       (atom false)
+          context    {:cancelled? (partial deref flag)}
+          result     (two-stage-run (atom []) (partial extract-and-cancel flag) context)
+          stage-runs (get-in result [:pipeline-run :pipeline-run/stage-runs])]
+      (is (= :cancelled (get-in result [:pipeline-run :pipeline-run/status])))
+      (is (= [:succeeded :cancelled] (mapv outcome-kind stage-runs)))
+      (is (= (:error-message (second stage-runs)) (:error result))))))
