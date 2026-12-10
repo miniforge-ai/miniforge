@@ -55,9 +55,12 @@
    [:evidence/envelope-id uuid?]])
 
 (def ^{:stratum 0} RollbackResult
-  [:map {:closed true}
-   [:status [:enum :not-required :not-triggered :succeeded :failed]]
-   [:artifact-refs [:vector uuid?]]])
+  [:and
+   [:map {:closed true}
+    [:status [:enum :not-required :not-triggered :succeeded :failed :unresolved]]
+    [:artifact-refs [:vector uuid?]]]
+   [:fn (fn [{:keys [status artifact-refs]}]
+          (or (not= :unresolved status) (boolean (seq artifact-refs))))]])
 
 ;------------------------------------------------------------------------------ Layer 1
 
