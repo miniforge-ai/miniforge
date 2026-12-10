@@ -31,9 +31,14 @@
 (defn ^{:stratum 0} row-offsets
   "The offset in CONTENT at which each row the reader counts starts, row 1
    first. A row ends at `\\n`, or at `\\r` with a `\\n` or `\\f` after
-   it, which the reader reads as one line break."
+   it, which the reader reads as one line break. One pass over the line
+   breaks, so a long last line without one costs no rescans."
   [content]
-  (vec (reductions + 0 (map count (re-seq #"[^\r\n]*+(?:\r[\n\f]?|\n)" content)))))
+  (let [breaks (re-matcher #"\r[\n\f]?|\n" content)]
+    (loop [offsets [0]]
+      (if (.find breaks)
+        (recur (conj offsets (.end breaks)))
+        offsets))))
 
 (defn ^{:stratum 0} comment-form?
   "Whether FORM is a `(comment ...)` form, which the reader reads but

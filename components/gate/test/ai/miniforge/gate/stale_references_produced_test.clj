@@ -103,6 +103,13 @@
    own."
   "(ns cli.gates (:require [phase.api :as api]))\n(def workflow {:gates [:syntax] :budget {:tokens 1}})")
 
+(deftest ^{:stratum 0} row-offsets-break-rows-as-the-reader-does
+  (testing "given \\n, \\r\\n, a lone \\r and \\r\\f → each row's start, a break one char or two"
+    (is (= [0 3 5 8 10 11] (produced/row-offsets "a\r\nb\rc\r\fd\n\n"))))
+  (testing "given no line break, even a long line → one row at 0"
+    (is (= [0] (produced/row-offsets "")))
+    (is (= [0] (produced/row-offsets (apply str (repeat 100000 \a)))))))
+
 (deftest ^{:stratum 0} code-outside-comments-blanks-each-rich-comment
   (testing "given rich comments over several rows → each is spaces, line breaks and the rest kept"
     (is (= "(def a 1)\n        \n            \n(def c 3)              "

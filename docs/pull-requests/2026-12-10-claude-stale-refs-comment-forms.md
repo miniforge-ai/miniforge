@@ -39,10 +39,12 @@ PR #2680 stopped the gate reading strings and `;` comments as code. A
    2. `row-offsets` and `code-outside-comments`: the content with each
       top-level comment form blanked to spaces, line breaks kept, by the
       row and column span the reader records for it. Rows end where the
-      reader ends them (`\n`, `\r\n`, a lone `\r`). The reader counts
-      columns in UTF-16 chars, as `subs` does, and the blanking writes
-      one space per UTF-16 char, so a char outside the BMP keeps every
-      later span in place. Unreadable content is returned as is.
+      reader ends them (`\n`, `\r\n`, a lone `\r`), found in one pass
+      over the line breaks, so a long last line costs no rescans. The
+      reader counts columns in UTF-16 chars, as `subs` does, and the
+      blanking writes one space per UTF-16 char, so a char outside the
+      BMP keeps every later span in place. Unreadable content is
+      returned as is.
    3. `tokens` reads keywords from the top-level forms that are not
       comment forms. A keyword the code also writes is still produced.
 2. `components/gate/src/ai/miniforge/gate/stale_references.clj`:
@@ -56,11 +58,13 @@ PR #2680 stopped the gate reading strings and `;` comments as code. A
       not produced; ones the code also has are; deleting the comment
       removes nothing, also when it holds a `#_` def; a key the code
       stops writing beside a deleted comment is still removed.
-   3. `code-outside-comments-blanks-each-rich-comment`: the exact blanked
+   3. `row-offsets-break-rows-as-the-reader-does`: row starts for each
+      kind of line break, and one row for a 100,000-char line.
+   4. `code-outside-comments-blanks-each-rich-comment`: the exact blanked
       text over several rows, with `\r\n` and lone `\r` breaks, and with
       an emoji in a comment before other comments; unchanged text for a
       nested comment form and unreadable content.
-   4. `check-passes-a-deleted-rich-comment`: the whole gate, in a temp
+   5. `check-passes-a-deleted-rich-comment`: the whole gate, in a temp
       repo with an importer that writes the same keywords, passes a
       deleted rich comment.
 
@@ -77,8 +81,8 @@ Scope limits, unchanged by this PR:
 
 - On `main`, the new tests fail. The gate check denies `workflow`,
   `:budget`, `:syntax`, `:tokens` and `:gates` for a deleted rich comment.
-- With this change: the whole gate component, 31 namespaces, 330 tests
-  and 1258 assertions, 0 failures.
+- With this change: the whole gate component, 31 namespaces, 331 tests
+  and 1261 assertions, 0 failures.
 - Deleting `(comment #_(def workflow {}))`: `removed-tokens` gives
   `["workflow"]` on this PR's first commit, which dropped a comment-only
   def by reading it, and `[]` with this change.
@@ -86,6 +90,10 @@ Scope limits, unchanged by this PR:
   second commit, which blanked by regex match, the blanked text was off
   by one and `removed-tokens` threw `StringIndexOutOfBoundsException`.
   With this change the text is exact and the result is `[]`.
+- `row-offsets` on one line with no line break: the third commit's
+  `re-seq` rescanned to the end from every position, 125 ms at 5,000
+  chars and 7.8 s at 40,000 (babashka). The single pass takes 5 ms at
+  400,000 and gives the same offsets for every kind of line break.
 - Replay of the two runs through `stale-references/removed-tokens` with the
   real before and after `interface.clj`. Run 50 round 4 gives the five
   tokens above on `main` and `[]` with this change. Run 30 round 2 gives
