@@ -18,7 +18,8 @@
 (ns ai.miniforge.llm.protocols.impl.llm-client.responses
   "The LLM response contract: the success and failure builders, the map
    from this brick's legacy anomaly categories to canonical anomaly types,
-   the category for a provider HTTP status, and the canonical stop reason."
+   the category for a provider HTTP status, the canonical stop reason, and
+   whether a run was cut at its --max-turns budget."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly])
   (:import
@@ -43,7 +44,8 @@
      (cond-> {:success true
               :content content
               :usage usage
-              :tokens (+ (get usage :input-tokens 0) (get usage :output-tokens 0))}
+              ;; `or`, not a get default: Codex keeps a missing count as nil.
+              :tokens (+ (or (:input-tokens usage) 0) (or (:output-tokens usage) 0))}
        (some? exit-code) (assoc :exit-code exit-code)))))
 
 (def ^{:stratum 0} ^:private category->type
@@ -104,6 +106,12 @@
       ("length" "MAX_TOKENS") "max_tokens"
       finish-reason)))
 
+(def ^{:stratum 0} max-turns-stop-reason
+  "The canonical stop reason of a run the CLI ended at its --max-turns
+   budget: the agent ran out of turns before it finished. It is Claude
+   Code's own name for the cut (its result frame's terminal_reason)."
+  "max_turns")
+
 (def ^{:stratum 0} ^:private http-too-many-requests
   "HTTP 429. `java.net.HttpURLConnection` predates RFC 6585 and has no
    constant for it; the other status literals in this namespace come
@@ -131,6 +139,15 @@
     (if (contains? generic-standard-categories category)
       (anomaly/anomaly a-type message data)
       (anomaly/sub-anomaly a-type category message data))))
+
+(defn ^{:stratum 1} max-turns-cut?
+  "True when the CLI ended the response's run at its --max-turns budget,
+   whatever the call's exit code. A run the client itself cut (an adaptive
+   timeout, carried as the error's `:timeout` envelope) is not a max-turns
+   cut, whatever stop reason it last recorded."
+  [response]
+  (and (= max-turns-stop-reason (:stop-reason response))
+       (nil? (get-in response [:error :timeout]))))
 
 (defn ^{:stratum 1} http-status->category
   "Map a non-OK provider HTTP status to the brick's legacy anomaly

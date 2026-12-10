@@ -33,11 +33,12 @@
   [llm-client complete-fn rule files]
   (let [start-ms (System/currentTimeMillis)
         globs    (get-in rule [:rule/applies-to :file-globs] ["**/*"])
+        excludes (get-in rule [:rule/applies-to :exclude-globs])
         eligible (vec (->> files
                            (filter (fn [{:keys [path content]}]
                                      (and (string? path) (string? content)
                                           (selection/file-under-size-limit? content)
-                                          (selection/file-matches-globs? path globs))))
+                                          (selection/file-matches-globs? path globs excludes))))
                            (take limits/max-files-per-rule)))
         viols    (vec (mapcat (fn [{:keys [path content]}]
                                 (judge/analyze-file llm-client complete-fn rule path content))
@@ -50,12 +51,15 @@
      :status         :completed}))
 
 (defn- ^{:stratum 0} applicable-rules
-  "The rules whose globs match ONE changed file, or nil when the file is
-   skipped — bad shape, or no rule applies — so no LLM call is spent on it."
+  "The rules whose globs match ONE changed file and whose exclude globs do
+   not, or nil when the file is skipped — bad shape, or no rule applies — so
+   no LLM call is spent on it."
   [rules {:keys [path] :as file}]
   (when (selection/judgeable-file? file)
     (not-empty (filterv #(selection/file-matches-globs?
-                          path (get-in % [:rule/applies-to :file-globs] ["**/*"]))
+                          path
+                          (get-in % [:rule/applies-to :file-globs] ["**/*"])
+                          (get-in % [:rule/applies-to :exclude-globs]))
                         rules))))
 
 (defn- ^{:stratum 0} deadline-violations

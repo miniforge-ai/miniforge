@@ -505,9 +505,9 @@ bases/api-server/
 
 ```bash
 # Create DAG
-miniforge dag create kiddom-infra "Kiddom infrastructure repos"
-miniforge dag add-repo https://github.com/kiddom/terraform-modules
-miniforge dag add-repo https://github.com/kiddom/terraform
+miniforge dag create example-infra "Example infrastructure repos"
+miniforge dag add-repo https://github.com/example-org/terraform-modules
+miniforge dag add-repo https://github.com/example-org/terraform
 miniforge dag add-edge terraform-modules terraform :module-before-live :sequential
 
 # Create train
@@ -1373,4 +1373,5 @@ touch tests/integration/train_flow_test.clj
 
 **Ready to start building?**
 
-I recommend starting with Day 1 integration testing - get the existing components working together, then build outward from there. Want me to help write the first integration test?
+I recommend starting with Day 1 integration testing - get the existing components working together, then build outward
+from there. Want me to help write the first integration test?

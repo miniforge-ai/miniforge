@@ -146,7 +146,11 @@
       (is (contains-string? result "Run Workflow"))
       (is (contains-string? result "Repo"))
       (is (contains-string? result "Discover Repos"))
-      (is (contains-string? result "Sync PRs")))))
+      (is (contains-string? result "Sync PRs"))))
+  (testing "no button stands in for an action the server cannot run"
+    (let [result (sut/fleet-view mock-layout {:summary {} :trains [] :last-sync nil})]
+      (is (not (contains-string? result "Review All PRs")))
+      (is (not (contains-string? result "alert("))))))
 
 ;; ============================================================================
 ;; train-detail-view with dependencies

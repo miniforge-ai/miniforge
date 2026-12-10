@@ -17,10 +17,11 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.lease
   "The ledger's rules: one environment per tenant/run/task key, a lease
-   generation that only grows, and which calls each ledger state admits.
-   Pure functions over ledger entries; the controller applies them."
+   generation that only grows, the claim a controller holds on a
+   reservation while it provisions, and which calls each ledger state
+   admits. Pure functions over ledger entries; the controller applies them."
   (:require
-   [ai.miniforge.content-hash.interface :as content-hash])
+   [ai.miniforge.agent-environment.ledger.printing :as printing])
   (:import
    [java.time Instant]))
 
@@ -42,19 +43,28 @@
    :environment/exec #{:state/provisioned}
    :environment/copy #{:state/provisioned}
    :environment/persist-artifacts #{:state/provisioned :state/cancelled}
+   :environment/artifacts #{:state/provisioned :state/cancelled}
    :environment/cancel #{:state/provisioned :state/cancelled}
-   :environment/release #{:state/provisioned :state/cancelled :state/cleanup-uncertain}})
+   :environment/release #{:state/provisioned :state/cancelled :state/cleanup-uncertain :state/releasing}})
 
 (def ^{:stratum 0} cleanup-operations
   "Calls still admitted after an environment expires: audit and cleanup."
-  #{:environment/persist-artifacts :environment/cancel :environment/release})
+  #{:environment/persist-artifacts :environment/artifacts :environment/cancel :environment/release})
 
 (def ^{:stratum 0} state->refusal
   "Why a call is refused when the ledger entry is in this state."
   {:state/provisioning :anomalies.agent-environment/acquire-in-flight
    :state/cancelled :anomalies.agent-environment/environment-cancelled
    :state/released :anomalies.agent-environment/environment-released
-   :state/cleanup-uncertain :anomalies.agent-environment/cleanup-uncertain})
+   :state/cleanup-uncertain :anomalies.agent-environment/cleanup-uncertain
+   :state/releasing :anomalies.agent-environment/environment-releasing})
+
+(def ^{:stratum 0} default-claim-ttl-ms
+  "How long a controller's claim on a reservation lasts when `:claim-ttl-ms`
+   is not given: the pilot's 15-minute readiness target. A provision still
+   running past it may be reconciled by another controller, so the value
+   must exceed the slowest provision plus its cleanup."
+  (* 15 60 1000))
 
 (defn ^{:stratum 0} request-key
   [request]
@@ -68,6 +78,20 @@
   [entry]
   (get-in entry [:entry/environment :environment/lease]))
 
+(defn ^{:stratum 0} contract-generation?
+  "True for a generation this contract writes: a positive integer, since a
+   key's first reservation takes 1. Anything else on an environment marks
+   it as not this contract's, and it is never deleted as one."
+  [generation]
+  (pos-int? generation))
+
+(defn ^{:stratum 0} artifacts-path
+  "Where `entry` keeps the artifact references its acquiring principal
+   stored: one list per principal, so another principal that later takes
+   the released key never reads them."
+  [entry]
+  [:entry/artifacts (get-in entry [:entry/request :environment/principal-id])])
+
 (defn ^{:stratum 0} ->instant
   "Any `inst?` value as an Instant. Instants and Timestamps keep their
    sub-millisecond precision; other dates (some, like java.sql.Date, refuse
@@ -77,12 +101,6 @@
     (instance? Instant t) t
     (instance? java.sql.Timestamp t) (.toInstant ^java.sql.Timestamp t)
     :else (Instant/ofEpochMilli (inst-ms t))))
-
-(defn ^{:stratum 0} unleased-cleanup?
-  "A failed provision whose unconfirmed cleanup never learned a UID: no lease
-   can retry it, so the next acquire's provision retries it by name."
-  [entry]
-  (and (= :state/cleanup-uncertain (:entry/state entry)) (nil? (:entry/environment entry))))
 
 (defn ^{:stratum 0} decision
   ([kind] {:decision/kind kind})
@@ -96,43 +114,109 @@
    :lease/environment-uid uid
    :lease/generation generation})
 
-(defn ^{:stratum 0} reserve
-  "The entry a `:new` decision writes: provisioning, one generation past
-   whatever the key held before."
-  [entry request]
-  {:entry/state :state/provisioning
-   :entry/generation (inc (get entry :entry/generation 0))
-   :entry/request request
-   :entry/environment nil})
+(defn ^{:stratum 0} claim
+  "Which controller is provisioning a reservation, and until when. Past
+   `expires-at` another controller may reconcile the reservation."
+  [controller-id expires-at]
+  {:claim/controller-id controller-id :claim/expires-at expires-at})
+
+(defn ^{:stratum 0} reconciled
+  "The entry a reconcile leaves: `environment`, what the provider holds for
+   the reservation's generation, adopted; or, when it holds none, the
+   reservation released so the next acquire takes a fresh generation."
+  [entry environment]
+  (if environment
+    (assoc entry :entry/state :state/provisioned :entry/environment environment :entry/claim nil)
+    (assoc entry :entry/state :state/released :entry/claim nil)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} orphan?
+  "True when `observed`, what the provider holds at `entry`'s namespace, is
+   an environment no generation of the entry owns: one recorded under an
+   older generation, or under the entry's own once it is released. A newer
+   generation is a reservation made after `entry` was read, and an
+   environment with no UID, or with no generation or one that is not a
+   positive integer, was not made by this contract, whose generations start
+   at 1."
+  [entry observed]
+  (let [uid (:observed/uid observed)
+        seen (:observed/generation observed)
+        generation (:entry/generation entry)
+        released? (= :state/released (:entry/state entry))]
+    (boolean (and uid (contract-generation? seen) (or (< seen generation) (and released? (= seen generation)))))))
 
 (defn ^{:stratum 1} expired?
   "True once `now` has reached the request's expiry."
   [request now]
   (not (.isAfter (->instant (:environment/expires-at request)) (->instant now))))
 
+(defn ^{:stratum 1} request-digest
+  "The digest a reservation keeps of its request, so a replayed request is
+   compared across restarts by content: its expiry is taken as an Instant,
+   so a Date and an Instant for one moment digest alike, and the caller's
+   printer settings do not change it."
+  [request]
+  (printing/plain-content-hash (update request :environment/expires-at ->instant)))
+
+(defn ^{:stratum 1} claim-expired?
+  [entry now]
+  (not (.isAfter (->instant (get-in entry [:entry/claim :claim/expires-at])) (->instant now))))
+
 (defn ^{:stratum 1} namespace-name
   "The namespace for `request`'s key: the same key always names the same
    namespace, across generations and controller restarts."
   [request]
-  (let [digest (content-hash/content-hash (mapv str (request-key request)))]
+  (let [digest (printing/plain-content-hash (mapv str (request-key request)))]
     (str namespace-prefix (subs digest 0 namespace-hash-chars))))
 
-(defn ^{:stratum 1} acquire-decision
-  "`:new` when the key has no live entry (or only an unleased cleanup to
-   retry), `:duplicate` when the identical request already holds a
-   provisioned environment, else `:refuse`."
-  [entry request]
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} claim-held?
+  "True while `entry` is still the reservation at `generation` under
+   `controller-id`'s unexpired claim; false once another controller may
+   have reconciled it."
+  [entry controller-id generation now]
+  (and (= generation (:entry/generation entry))
+       (= :state/provisioning (:entry/state entry))
+       (= controller-id (get-in entry [:entry/claim :claim/controller-id]))
+       (not (claim-expired? entry now))))
+
+(defn ^{:stratum 2} reserve
+  "The entry a `:new` decision writes: provisioning under `claim`, one
+   generation past whatever the key held before, keeping the request, its
+   digest, and the id of the grant that authorized it, which every later
+   call on the environment is rechecked against. Artifact references the
+   key accepted under earlier generations are kept, each under the
+   principal that stored it."
+  [entry request claim grant-id]
+  (let [generation (inc (get entry :entry/generation 0))
+        digest (request-digest request)
+        artifacts (:entry/artifacts entry)]
+    (cond-> {:entry/state :state/provisioning
+             :entry/generation generation
+             :entry/request request
+             :entry/request-digest digest
+             :entry/claim claim
+             :entry/grant-id grant-id
+             :entry/environment nil}
+      (seq artifacts) (assoc :entry/artifacts artifacts))))
+
+(defn ^{:stratum 2} acquire-decision
+  "`:new` when the key has no live entry; `:duplicate` when the same request
+   holds a provisioned environment; `:reconcile` when it holds a
+   reservation or a pending cleanup whose claim expired at `now`, or a
+   cleanup left uncertain; else `:refuse`. A release under a lease carries
+   no claim: its lease holder retries it."
+  [entry request now]
   (let [state (:entry/state entry)]
     (cond
       (or (nil? entry) (= :state/released state)) (decision :new)
-      (not= request (:entry/request entry)) (decision :refuse :anomalies.agent-environment/conflicting-request)
-      (unleased-cleanup? entry) (decision :new)
+      (not= (request-digest request) (:entry/request-digest entry)) (decision :refuse :anomalies.agent-environment/conflicting-request)
       (= :state/provisioned state) (decision :duplicate)
+      (and (#{:state/provisioning :state/releasing} state) (:entry/claim entry) (claim-expired? entry now)) (decision :reconcile)
+      (= :state/cleanup-uncertain state) (decision :reconcile)
       :else (decision :refuse (state->refusal state)))))
-
-;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} lease-refusal
   "Nil when `lease` is the entry's current lease, `operation` runs in the

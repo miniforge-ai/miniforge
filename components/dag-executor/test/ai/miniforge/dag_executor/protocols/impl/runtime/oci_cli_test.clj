@@ -34,7 +34,11 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.git-credentials :as oci-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.image :as oci-img]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as runtime-messages]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
+   [ai.miniforge.subprocess.interface :as subprocess]
    [clojure.java.shell :as shell]
    [clojure.string]
    [clojure.test :refer [deftest is testing]]))
@@ -140,17 +144,29 @@
 (defn- ^{:stratum 0} capture-create-container-args
   "Run create-container with `oci-run/run-runtime-process` stubbed and return
    the captured argv. Keeps the parameterized stop-timeout tests focused on
-   the assertions rather than mock plumbing."
-  [descriptor & {:as create-opts}]
+   the assertions rather than mock plumbing. `:resources` is passed as
+   create-container's resources argument; the other options are passed
+   through as its keyword options."
+  [descriptor & {:keys [resources] :as create-opts}]
   (let [captured-args (atom nil)
         stub          (fn [_descriptor args & _]
                         (reset! captured-args (vec args))
-                        {:exit 0 :out "container-id-123\n" :err ""})]
+                        {:exit 0 :out "container-id-123\n" :err ""})
+        passed-opts   (dissoc create-opts :resources)]
     (with-redefs [oci-run/run-runtime-process stub]
       (apply oci-ctr/create-container
-             descriptor "test-ctr" "alpine" "/workspace" nil nil nil
-             (mapcat identity create-opts))
+             descriptor "test-ctr" "alpine" "/workspace" nil resources nil
+             (mapcat identity passed-opts))
       @captured-args)))
+
+(defn- ^{:stratum 0} flag-value
+  [args flag]
+  (second (drop-while #(not= flag %) args)))
+
+(def ^{:stratum 0} ^:private caller-pids-limit
+  "A process limit a caller passes in :resources: any value other than the
+   registry default, so the test can tell which one reached argv."
+  512)
 
 ;; ============================================================================
 ;; acquisition timeout — production-side guard against stuck Docker
@@ -198,28 +214,12 @@
       (is (= :disabled-timeout
              (get-in result [:error :data :exception-data :tag]))))))
 
-(deftest ^{:stratum 0} with-acquisition-timeout-cancels-the-future-on-timeout-test
-  (testing "the inner future is cancelled when the deadline fires"
-    ;; The body runs an inner sleep that records `cancelled?` via
-    ;; InterruptedException. After the outer deadline fires,
-    ;; future-cancel interrupts the worker thread and the catch
-    ;; branch flips the flag. Assert the flag — without this the
-    ;; test passed even if cancellation regressed.
-    (let [cancelled? (promise)
-          deadline-ms 50
-          result (oci-acq/with-acquisition-timeout
-                   deadline-ms
-                   (fn []
-                     (try
-                       (Thread/sleep 5000)
-                       :never
-                       (catch InterruptedException _
-                         (deliver cancelled? true)
-                         :interrupted)))
-                   (constantly nil))]
-      (is (= :timeout (:code (:error result))))
-      (is (= true (deref cancelled? 2000 :no-interrupt))
-          "future-cancel must propagate InterruptedException into the body"))))
+(def ^{:stratum 0} ^:private body-start-wait-ms
+  "How long `cancel-once-started` waits for the acquire body to start: far
+   longer than a thread takes to start under load. A body not started by
+   then is cancelled unrun and its test fails, rather than the cancel
+   waiting forever."
+  2000)
 
 (deftest ^{:stratum 0} with-acquisition-timeout-body-exception-returns-error-result-test
   (testing "exceptions thrown by the body return failure data instead of throwing"
@@ -236,22 +236,27 @@
       (is (= {:tag :original}
              (get-in result [:error :data :exception-data]))))))
 
-(deftest ^{:stratum 0} with-acquisition-timeout-hands-a-late-result-to-abandon-test
-  (testing "a body that finishes after the deadline, ok, hands its result to
-            abandon! on its own thread with the interrupt flag clear, while
-            the caller gets the timeout; a body that finishes in time is
-            not abandoned"
-    (let [late      {:ok? true :data {:environment-id "late"}}
-          abandoned (promise)
-          r         (oci-acq/with-acquisition-timeout
-                     50
-                     (fn [] (try (Thread/sleep 5000) (catch InterruptedException _)) late)
-                     (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))])))]
+(deftest ^{:stratum 0} with-acquisition-timeout-never-runs-a-body-cancelled-before-it-starts-test
+  (testing "given a deadline that fires before any thread starts the body →
+            the caller gets the timeout and the task is cancelled, so a
+            thread that then runs it never runs the body, and abandon! is
+            not called"
+    ;; An unsubmitted task is a body no thread has started yet.
+    (let [ran         (promise)
+          abandoned   (promise)
+          task        (atom nil)
+          deadline-ms 50
+          r           (with-redefs [future-call (fn [f] (reset! task (java.util.concurrent.FutureTask. ^Callable f)))]
+                        (oci-acq/with-acquisition-timeout
+                         deadline-ms
+                         #(deliver ran true)
+                         #(deliver abandoned %)))
+          ^java.util.concurrent.FutureTask unstarted @task]
+      (.run unstarted)
       (is (= :timeout (get-in r [:error :code])))
-      (is (= [late false] (deref abandoned 2000 :not-abandoned))))
-    (let [abandoned (atom [])]
-      (is (= :done (oci-acq/with-acquisition-timeout 5000 (fn [] :done) #(swap! abandoned conj %))))
-      (is (= [] @abandoned)))))
+      (is (.isCancelled unstarted))
+      (is (not (realized? ran)))
+      (is (not (realized? abandoned))))))
 
 (deftest ^{:stratum 0} without-interrupt-returns-or-throws-what-f-did-test
   (testing "the value (f) returns, or the exception it threw, unwrapped; (f)
@@ -484,6 +489,35 @@
                     {:runtime-kind kind :image "test:latest"})]
           (is (= kind (proto/executor-type exec))))))))
 
+(def ^{:stratum 0} ^:private small-capture-bytes
+  "A capture limit `yes` passes with its first write."
+  1024)
+
+(def ^{:stratum 0} ^:private endless-writer
+  "A runtime executable that writes to stdout until it is stopped."
+  {:runtime/executable "/usr/bin/yes"})
+
+(def ^{:stratum 0} ^:private stop-deadline-ms
+  "Deadline for the endless writer. `yes` passes the small limit within
+   milliseconds, so reaching this (exit 124) means it was never stopped."
+  10000)
+
+(def ^{:stratum 0} ^:private term-ignoring-writer-args
+  "Arguments to `sh` for a writer only SIGKILL stops. It ignores SIGTERM,
+   and SIGPIPE too and loops on past failed writes, because Process.destroy
+   closes its stdout: a writer that died of the closed pipe would let the
+   test pass without the SIGKILL escalation."
+  ["-c" "trap '' TERM PIPE; while :; do echo y; done"])
+
+(def ^{:stratum 0} ^:private shell-runtime
+  "A runtime executable the arguments above run under."
+  {:runtime/executable "/bin/sh"})
+
+(def ^{:stratum 0} ^:private kill-escalation-slack-ms
+  "Wall-clock allowance for stopping a SIGTERM-resistant writer: the
+   one-second grace before SIGKILL, plus scheduling."
+  5000)
+
 ;; ============================================================================
 ;; run-runtime-timed / run-runtime-process-timed — per-subprocess deadline
 ;; ============================================================================
@@ -519,40 +553,6 @@
           result     (run-timed nil descriptor "hello")]
       (is (= 0 (:exit result)))
       (is (clojure.string/includes? (:out result) "hello")))))
-
-(deftest ^{:stratum 0} runtime-runners-return-when-a-child-holds-the-output-open-test
-  (testing "a runtime CLI that exits while a child it started keeps stdout
-            and stderr open times out at the deadline, from both runners,
-            rather than wait for the child or return output that may be
-            incomplete; without the child, the same deadline returns the
-            CLI's exit code and output"
-    (let [dir    (.toFile (java.nio.file.Files/createTempDirectory
-                           "orphan-runtime" (make-array java.nio.file.attribute.FileAttribute 0)))
-          pids   (java.io.File. dir "pids")
-          plain  (java.io.File. dir "plain")
-          orphan (java.io.File. dir "orphan")
-          runs   (fn [^java.io.File exe]
-                   (let [desc {:runtime/executable (str exe)}]
-                     [["run-runtime-timed" #((private-fn 'run-runtime-timed) 1500 desc "x")]
-                      ["run-runtime-process-timed" #((private-fn 'run-runtime-process-timed) 1500 desc ["x"])]]))]
-      (try
-        (spit plain "#!/bin/sh\necho out\necho err >&2\nexit 3\n")
-        (spit orphan (str "#!/bin/sh\necho out\necho err >&2\nsleep 15 &\necho $! >> '" pids "'\nexit 3\n"))
-        (run! #(.setExecutable ^java.io.File % true) [plain orphan])
-        (doseq [[label run] (runs plain)]
-          (is (= [3 "out\n" "err\n"] ((juxt :exit :out :err) (run))) (str label ", control")))
-        (doseq [[label run] (runs orphan)]
-          (let [start (System/nanoTime)
-                r     (run)]
-            (is (< (quot (- (System/nanoTime) start) 1000000) 10000) label)
-            (is (= 124 (:exit r)) label)
-            (is (clojure.string/includes? (:err r) "1500") label)))
-        (finally
-          (doseq [pid (when (.exists pids) (clojure.string/split-lines (slurp pids)))]
-            (some-> (java.lang.ProcessHandle/of (parse-long (clojure.string/trim pid)))
-                    ^java.lang.ProcessHandle (.orElse nil)
-                    (.destroy)))
-          (run! #(.delete ^java.io.File %) (reverse (file-seq dir))))))))
 
 (deftest ^{:stratum 0} execute-git-credentials-test
   (testing ":git-credentials? adds the recorded remote's credential to the
@@ -848,6 +848,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} cancel-once-started
+  "A `future-cancel` that cancels only once STARTED is delivered. The
+   deadline can fire before the future's thread begins the body; a body
+   cancelled then never runs, so it never sees the interrupt."
+  [started]
+  (let [cancel future-cancel]
+    (fn [f]
+      (deref started body-start-wait-ms nil)
+      (cancel f))))
+
+(defn- ^{:stratum 1} small-capture-drain
+  "A drain with `small-capture-bytes` as its limit. Calls the component
+   directly: the runtime-process name it stands in for is redefined."
+  [stream opts]
+  (subprocess/drain-stream stream (assoc opts :max-bytes small-capture-bytes)))
+
 (deftest ^{:stratum 1} bootstrap-workspace-returns-the-url-it-cloned-test
   (testing "bootstrap reports the URL it cloned: :https-url with a credential,
             the given :repo-url without one"
@@ -921,6 +937,18 @@
                                                    :memory-limit-mb 768})
         (is (= 1 (count (filter #{"--memory"} @captured))))
         (is (some #{"768m"} @captured))))))
+
+(deftest ^{:stratum 1} create-container-pids-limit-test
+  (testing "every container gets the registry's process limit"
+    (is (= (str (registry/default :docker :pids-limit))
+           (flag-value (capture-create-container-args (docker-descriptor))
+                       "--pids-limit"))))
+  (testing "a caller's :pids-limit replaces the default, as one argument"
+    (let [args (capture-create-container-args
+                (docker-descriptor)
+                :resources {:pids-limit caller-pids-limit})]
+      (is (= 1 (count (filter #{"--pids-limit"} args))))
+      (is (= (str caller-pids-limit) (flag-value args "--pids-limit"))))))
 
 (deftest ^{:stratum 1} create-container-plan-env-replaces-legacy-env-test
   (testing "plan env is authoritative when present; partial plans retain legacy env"
@@ -1213,6 +1241,82 @@
                                           "BANNER=hi\nGIT_CONFIG_COUNT=7"))]
         (is (= 1 ((private-fn 'container-git-count) (docker-descriptor) "c1")))
         (is (= ["inspect" "--format" "{{range .Config.Env}}{{json .}}{{println}}{{end}}" "c1"] @args))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} with-acquisition-timeout-cancels-the-future-on-timeout-test
+  (testing "the inner future is cancelled when the deadline fires"
+    ;; The body runs an inner sleep that records `cancelled?` via
+    ;; InterruptedException. After the outer deadline fires,
+    ;; future-cancel interrupts the worker thread and the catch
+    ;; branch flips the flag. Assert the flag — without this the
+    ;; test passed even if cancellation regressed.
+    (let [started (promise)
+          cancelled? (promise)
+          deadline-ms 50
+          result (with-redefs [future-cancel (cancel-once-started started)]
+                   (oci-acq/with-acquisition-timeout
+                     deadline-ms
+                     (fn []
+                       (deliver started true)
+                       (try
+                         (Thread/sleep 5000)
+                         :never
+                         (catch InterruptedException _
+                           (deliver cancelled? true)
+                           :interrupted)))
+                     (constantly nil)))]
+      (is (= :timeout (:code (:error result))))
+      (is (= true (deref cancelled? 2000 :no-interrupt))
+          "future-cancel must propagate InterruptedException into the body"))))
+
+(deftest ^{:stratum 2} with-acquisition-timeout-hands-a-late-result-to-abandon-test
+  (testing "a body that finishes after the deadline, ok, hands its result to
+            abandon! on its own thread with the interrupt flag clear, while
+            the caller gets the timeout; a body that finishes in time is
+            not abandoned"
+    (let [late      {:ok? true :data {:environment-id "late"}}
+          started   (promise)
+          abandoned (promise)
+          r         (with-redefs [future-cancel (cancel-once-started started)]
+                      (oci-acq/with-acquisition-timeout
+                       50
+                       (fn []
+                         (deliver started true)
+                         (try (Thread/sleep 5000) (catch InterruptedException _))
+                         late)
+                       (fn [x] (deliver abandoned [x (.isInterrupted (Thread/currentThread))]))))]
+      (is (= :timeout (get-in r [:error :code])))
+      (is (= [late false] (deref abandoned 2000 :not-abandoned))))
+    (let [abandoned (atom [])]
+      (is (= :done (oci-acq/with-acquisition-timeout 5000 (fn [] :done) #(swap! abandoned conj %))))
+      (is (= [] @abandoned)))))
+
+(deftest ^{:stratum 2} runtime-runners-stop-a-child-past-the-capture-limit-test
+  (testing "a child that writes without end is stopped once a stream passes
+            the capture limit, and both runners fail with the output-limit
+            exit code instead of returning cut output"
+    (with-redefs [runtime-process/drain-stream small-capture-drain]
+      (let [expected-err (runtime-messages/t :oci/output-limit
+                                             {:bytes small-capture-bytes})
+            text-result  ((private-fn 'run-runtime-timed) stop-deadline-ms endless-writer)
+            bytes-result ((private-fn 'run-runtime-process-timed) stop-deadline-ms endless-writer [])]
+        (doseq [r [text-result bytes-result]]
+          (is (= runtime-process/output-limit-exit-code (:exit r)))
+          (is (= "" (:out r)))
+          (is (= expected-err (:err r))))
+        (is (zero? (alength ^bytes (:out-bytes bytes-result))))))))
+
+(deftest ^{:stratum 2} runtime-runner-kills-a-term-ignoring-child-past-the-capture-limit-test
+  (testing "a writer that ignores SIGTERM is still stopped at the capture
+            limit, by the SIGKILL that follows the grace period"
+    (with-redefs [runtime-process/drain-stream small-capture-drain]
+      (let [started (System/currentTimeMillis)
+            result  (apply (private-fn 'run-runtime-timed)
+                           stop-deadline-ms shell-runtime term-ignoring-writer-args)
+            took    (- (System/currentTimeMillis) started)]
+        (is (= runtime-process/output-limit-exit-code (:exit result)))
+        (is (< took kill-escalation-slack-ms) (str "returned after " took "ms"))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

@@ -32,8 +32,8 @@
    `(start-network-monitor! ...)` returns a zero-arity stop-fn the
    caller invokes from `finally` to interrupt the worker and wait for
    it to exit."
-  (:require [ai.miniforge.llm.messages :as msg]
-            [ai.miniforge.llm.network-health :as nh]
+  (:require [ai.miniforge.llm.network-health :as nh]
+            [ai.miniforge.llm.network-pause :as pause]
             [ai.miniforge.logging.interface :as log]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -69,41 +69,19 @@
    watchdog uses."
   (log/create-logger {:min-level :info :output :edn}))
 
-(defn- ^{:stratum 0} log-proxy-auth-change!
-  "Report that outage detection paused (`status` is :proxy-auth-required:
-   the proxy started answering 407) or resumed (any other status). Called
-   only when the state changes, so repeated 407s produce one warning, not
-   one per probe. The resumed entry names the status that ended the
-   pause and does not claim the proxy let the probe through: it may be
-   :unreachable, in the same probe that declares a drop."
-  [logger probe-url status]
-  (if (= :proxy-auth-required status)
-    (let [proxy (or (nh/probe-proxy-host probe-url (System/getenv))
-                    (msg/t :network-monitor.system/unknown-proxy))]
-      (log/warn logger :system :llm/network-probe-proxy-auth-required
-                {:message (msg/t :network-monitor.system/proxy-auth-required
-                                 {:proxy proxy :probe-url probe-url})
-                 :data {:proxy proxy
-                        :probe-url probe-url}}))
-    (log/info logger :system :llm/network-probe-proxy-auth-cleared
-              {:message (msg/t :network-monitor.system/proxy-auth-cleared
-                               {:probe-url probe-url :status status})
-               :data {:probe-url probe-url
-                      :status status}})))
-
 ;; Scheduler
 (defn- ^{:stratum 0} next-failure-count
   "Consecutive-failure count after a probe that returned `status`.
-   `:healthy` (or true, for boolean probe-fns) resets it to 0.
-   `:proxy-auth-required` leaves it as it was: the proxy answered but
-   wants credentials, so the probe says nothing about the provider, and
-   it must neither count toward a drop nor clear earlier failures.
-   Anything else (`:unreachable`, false, nil) adds one."
+   `:healthy` (or true, for boolean probe-fns) resets it to 0. A status
+   that pauses detection (`network-pause/pause-status`) leaves it as it
+   was: the probe says nothing about the provider, so it must neither
+   count toward a drop nor clear earlier failures. Anything else
+   (`:unreachable`, false, nil) adds one."
   [status consecutive-failures]
-  (case status
-    (:healthy true) 0
-    :proxy-auth-required consecutive-failures
-    (inc consecutive-failures)))
+  (cond
+    (pause/pause-status status) consecutive-failures
+    (contains? #{:healthy true} status) 0
+    :else (inc consecutive-failures)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -117,21 +95,21 @@
    the false→true (wait, true→false) transition; whichever wins gets
    to do its job. A healthy probe resets the counter so a brief blip
    does not push the workflow toward a network-drop verdict; see
-   `next-failure-count`. Entering and leaving `:proxy-auth-required`
-   is logged once each (`log-proxy-auth-change!`)."
+   `next-failure-count`. Entering and leaving each pause in detection is
+   logged once (`network-pause/log-pause-change!`)."
   [{:keys [running? probe-url backend-key probe-interval-ms failure-threshold
            probe-fn on-drop logger]}]
   (loop [consecutive-failures 0
-         auth-paused? false]
+         paused nil]
     (when @running?
       (Thread/sleep ^long probe-interval-ms)
       (when @running?
         (let [status (try (probe-fn probe-url)
                           (catch Exception _ :unreachable))
               next-failures (next-failure-count status consecutive-failures)
-              auth-required? (= :proxy-auth-required status)]
-          (when (not= auth-required? auth-paused?)
-            (log-proxy-auth-change! logger probe-url status))
+              pause (pause/pause-status status)]
+          (when (not= pause paused)
+            (pause/log-pause-change! logger probe-url paused status))
           (cond
             (>= next-failures failure-threshold)
             ;; CAS the running? atom from true → false. If we win, no
@@ -146,7 +124,7 @@
                         :probe-interval-ms    probe-interval-ms}))
 
             :else
-            (recur next-failures auth-required?)))))))
+            (recur next-failures pause)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -176,11 +154,15 @@
                               `network-health/probe-network`. Must
                               accept `(fn [probe-url])` and return a
                               status as `next-failure-count` reads it
-                              (`:healthy`/true, `:proxy-auth-required`,
-                              or anything else for a failure).
+                              (`:healthy`/true, a status that pauses
+                              detection such as `:proxy-auth-required`
+                              or `:probe-untrusted`, or anything else
+                              for a failure).
    - `:logger`              — where a pause in outage detection (a
-                              proxy answering 407) is reported; defaults
-                              to `default-logger`.
+                              proxy answering 407, or a probe whose TLS
+                              trust store refuses the endpoint's
+                              certificate) is reported; defaults to
+                              `default-logger`.
 
    ## Returns
 

@@ -17,6 +17,7 @@
   (let [data (facts/data {})]
     (is (= :failure.class/unknown (get-in data [:options :failure/class])))
     (is (= (messages/t :status/failed) (get-in data [:error :message])))
+    (is (nil? (facts/reason {})) "no default: a DAG task falls back to its own")
     (is (not (contains? (:options data) :workflow/failure-phase)))))
 
 (deftest ^{:stratum 0} native-string-errors-retain-their-diagnostic
@@ -56,7 +57,7 @@
                 (assoc-in [:execution/phase-results :opsv/verify :result :output] cause))
         data (facts/data ctx)]
     (is (= :failure.class/external (get-in data [:options :failure/class])))
-    (is (= (:anomaly/message cause) (get-in data [:error :message])))
+    (is (= (:anomaly/message cause) (get-in data [:error :message]) (facts/reason ctx)))
     (is (= cause (get-in data [:error :anomaly])))))
 
 (deftest ^{:stratum 1} latest-execution-error-takes-precedence-over-earlier-phase-failure

@@ -21,6 +21,7 @@
    checkpoints the results, and handles rate limits, pause and cancel."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.dag-finalize :as dag-finalize]
@@ -29,7 +30,9 @@
    [ai.miniforge.workflow.dag-resilience :as resilience]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as runner-defaults]
-   [clojure.set :as set]))
+   [ai.miniforge.workflow.stop-signal :as stop-signal]
+   [clojure.set :as set])
+  (:import (java.util.concurrent Semaphore)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -132,6 +135,19 @@
                  {:branch    branch
                   :pr-branch (get-in result [:data :pr-info :branch])}))))))
 
+;; Verify test runs
+(def ^{:stratum 0} ^:private default-max-concurrent-test-runs
+  "One verify test run at a time: the limit when the configured one is
+   missing or not a `test-run-limit?`, since a limit of zero would hold
+   every task's verify forever."
+  1)
+
+(defn- ^{:stratum 0} test-run-limit?
+  "True when N can be a `Semaphore`'s permit count: an integer from 1 to
+   `Integer/MAX_VALUE`."
+  [n]
+  (and (pos-int? n) (<= n Integer/MAX_VALUE)))
+
 ;; Operator Control (pause / resume / cancel)
 (defn- ^{:stratum 0} run-control-state
   "The run's control-state atom: the one `mf workflow pause|resume|cancel`
@@ -155,9 +171,19 @@
           paused  (do (when-not logged?
                         (log/info logger :dag-orchestrator :dag/paused
                                   {:message (messages/t :status/paused)}))
-                      (Thread/sleep (long (runner-defaults/pause-poll-interval-ms)))
+                      ;; A cancel ends the wait; the loop then returns the cancelled result.
+                      (stop-signal/sleep! control-state (runner-defaults/pause-poll-interval-ms))
                       (recur true))
           :else   false)))))
+
+(defn- ^{:stratum 0} with-stop-aware-wait
+  "`(f)` with the rate-limit wait (`resilience/*sleep!*`) ending on a stop.
+   A wait a caller already bound (a test's fake clock) is left as it is."
+  [control-state f]
+  (if (thread-bound? #'resilience/*sleep!*)
+    (f)
+    (binding [resilience/*sleep!* (partial stop-signal/sleep! control-state)]
+      (f))))
 
 (defn- ^{:stratum 0} cancelled-dag-result
   "Terminal result for a run the operator stopped between batches. Built by
@@ -182,7 +208,23 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} execute-dag-loop
+(defn- ^{:stratum 1} test-run-slots
+  "A fair semaphore with one permit per verify test command the run's tasks
+   may run at once: [:workflow :max-concurrent-test-runs] from the merged
+   config. A value that is not a `test-run-limit?` is logged and replaced
+   by `default-max-concurrent-test-runs`."
+  [logger]
+  (let [configured (get-in (config/load-merged-config) [:workflow :max-concurrent-test-runs])
+        valid? (test-run-limit? configured)
+        limit (if valid? configured default-max-concurrent-test-runs)]
+    (when-not valid?
+      (log/warn logger :dag-orchestrator :dag/test-run-limit-invalid
+                {:data {:configured configured :limit limit}}))
+    (Semaphore. limit true)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} execute-dag-loop
   "Run `tasks-map` batch by batch until it finishes, is cancelled, pauses
    for a rate limit, or hits the iteration cap. `execute-fn` runs one task:
    the caller passes `#'dag-orchestrator/execute-single-task`, so tests
@@ -203,7 +245,9 @@
         ;; shares it (`task-sub-opts`) and honors pause/cancel at its own
         ;; phase boundaries.
         control-state (run-control-state context)
-        context (cond-> (assoc context :dag/branch-registry registry-atom)
+        context (cond-> (assoc context
+                               :dag/branch-registry registry-atom
+                               :dag/test-run-slots (test-run-slots logger))
                   control-state (assoc :control-state control-state))]
 
     (when (seq pre-completed)
@@ -284,16 +328,33 @@
                      (inc iteration))
 
               (seq rate-limited-ids)
-              (let [decision (dag-rate-limit/handle-rate-limit-in-batch
-                              context rate-limited-ids new-completed new-failed
-                              all-results results event-stream workflow-id logger)]
-                (if (= :continue (:action decision))
+              (let [decision (with-stop-aware-wait
+                               control-state
+                               #(dag-rate-limit/handle-rate-limit-in-batch
+                                 context rate-limited-ids new-completed new-failed
+                                 all-results results event-stream workflow-id logger))]
+                (cond
+                  ;; A cancel during the wait or the decision wins over the decision.
+                  (stop-signal/stopped? control-state)
                   (recur new-completed
                          new-failed
-                         (merge all-results (select-keys results completed))
+                         (merge all-results results)
+                         (into sub-workflow-ids batch-sub-ids)
+                         current-backend
+                         (inc iteration))
+
+                  ;; Keep the batch's completed and permanently failed
+                  ;; results; the rate-limited tasks run again.
+                  (= :continue (:action decision))
+                  (recur new-completed
+                         new-failed
+                         (merge all-results
+                                (select-keys results (concat completed other-failed-ids)))
                          (into sub-workflow-ids batch-sub-ids)
                          (:new-backend decision)
                          (inc iteration))
+
+                  :else
                   (:result decision)))
 
               :else

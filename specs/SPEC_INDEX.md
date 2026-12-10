@@ -7,7 +7,7 @@
 # miniforge Specification Index
 
 **Version:** 0.30.0-draft
-**Date:** 2026-11-08
+**Date:** 2026-12-09
 **Status:** Living specification during OSS development
 
 ---
@@ -241,6 +241,10 @@ Defines:
 - **Evaluation artifacts:** Golden set and eval-run-result artifact types (§3.1.1)
 
 ### Indexed normative amendments
+
+Full-stop decision source (N3 §9.1.1, N8 §3.5, N11 §4.4, N2 checkpoint delta §11,
+and their N5/N7/N10 references):
+[operator approval and implementation contingency](../docs/pull-requests/2026-11-15-docs-run-full-stop-contract.md#approval-record).
 
 | File | Base contract | Applicability |
 |------|---------------|---------------|
@@ -675,9 +679,15 @@ Normative specs are enforced by:
 
 ## Version History
 
-- **0.30.0-draft** (2026-11-08) - Indexed N11-delta-2 (egress control), draft 0.1.0: network profiles,
+- **0.30.0-draft** (2026-12-09) - Indexed N11-delta-2 (egress control), draft 0.1.0: network profiles,
   per-capsule egress proxy, exact-host allowlist, destination guard, credential tokens, per-capsule CA, and
   Kubernetes fail-closed rule. Its events and evidence keys are proposed only, pending N3 and N6 registration.
+
+- **0.29.2-draft** (2026-11-15) - Operator-approved full-stop containment
+  contract across N8/N11 and safe checkpoint recovery in the N2 delta, with
+  N3/N5 containment-only audit-outage handling and N7/N10 references. Implementation verification remains a separate gate;
+  no live actions are authorized.
+
 - **0.29.1-draft** (2026-11-06) - Clarified approved N7/N10 recovery timing:
   independently approve and retain the bounded recovery plan before trial.
   Issue exact recovery grants just in time from fresh provider preconditions

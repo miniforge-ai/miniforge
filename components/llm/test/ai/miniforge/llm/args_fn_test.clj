@@ -102,13 +102,14 @@
   (testing "a minimal prompt with hook settings loads only those settings and refuses what the hook does not allow"
     (let [args ((private-fn 'claude-args) {:prompt "hello"
                                            :supervision {:settings-path "/tmp/s.json"}})]
-      (is (= ["-p" "--setting-sources" "" "--permission-mode" "dontAsk" "--settings" "/tmp/s.json" "hello"]
+      (is (= ["-p" "--output-format" "json" "--setting-sources" "" "--permission-mode" "dontAsk"
+              "--settings" "/tmp/s.json" "hello"]
              args)))))
 
 (deftest ^{:stratum 1} claude-args-isolated-test
   (testing "a call with no hook settings gets no tools, settings, skills, or host MCP config"
-    (is (= ["-p" "--tools" "" "--setting-sources" "" "--disable-slash-commands"
-            "--strict-mcp-config" "hello"]
+    (is (= ["-p" "--output-format" "json" "--tools" "" "--setting-sources" ""
+            "--disable-slash-commands" "--strict-mcp-config" "hello"]
            ((private-fn 'claude-args) {:prompt "hello"}))))
 
   (testing "isolated? isolates a call that has hook settings"
@@ -137,7 +138,12 @@
       (is (some #(= "--output-format" %) args))
       (is (some #(= "stream-json" %) args))
       (is (some #(= "--verbose" %) args))
-      (is (= "hi" (last args))))))
+      (is (= "hi" (last args)))))
+
+  (testing "a buffered call writes the run's result object, which carries its stop reason"
+    (let [args ((private-fn 'claude-args) {:prompt "hi" :max-turns 3})]
+      (is (= ["-p" "--output-format" "json"] (take 3 args)))
+      (is (not-any? #{"stream-json" "--verbose"} args)))))
 
 (deftest ^{:stratum 1} claude-args-mcp-config-test
   (testing "mcp-config adds --mcp-config flag"
@@ -202,6 +208,13 @@
     (let [args ((private-fn 'claude-args) {:prompt "p" :system "You are helpful"})]
       (is (some #(= "--system-prompt" %) args))
       (is (some #(= "You are helpful" %) args)))))
+
+(deftest ^{:stratum 1} claude-args-system-prompt-file-test
+  (testing "given a system prompt file → --system-prompt-file names it and the text stays off argv"
+    (let [args ((private-fn 'claude-args) {:prompt "p" :system "You are helpful"
+                                           :system-prompt-file "/tmp/sys.txt"})]
+      (is (= "/tmp/sys.txt" (second (drop-while #(not= "--system-prompt-file" %) args))))
+      (is (not-any? #{"--system-prompt" "You are helpful"} args)))))
 
 (deftest ^{:stratum 1} claude-args-budget-test
   (testing "explicit budget-usd sets --max-budget-usd"

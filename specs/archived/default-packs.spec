@@ -873,4 +873,4 @@ This spec defines the initial set of official policy packs that ship with minifo
 
 - [policy-pack.spec](./policy-pack.spec) — Pack schema and registry
 - [change-train.spec](./change-train.spec) — Integration with PR trains
-- Kiddom cursor-rules — Rule patterns and organization
+- An earlier cursor-rules repository — rule patterns and organization

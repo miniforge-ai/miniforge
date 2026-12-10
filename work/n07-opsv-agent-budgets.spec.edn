@@ -4,9 +4,18 @@
  "Use the completed OPSV workflow as a second use case for agent budgets.
   Build observations from backend-reported input, output, and cache token usage;
   stop reason; turns; tool-call count; and phase iterations. Run a pinned fixture
-  experiment, verify a candidate policy, and emit a dry-run configuration diff.
-  Character length and :max-tokens are context only, never token measurements or
-  a backend-independent output cap."
+  experiment, verify a candidate policy, and emit a :recommend-only policy diff
+  (N7 §1.4; N10 §5.1.2's \"Provider Dry-Run\" is a different thing). Character
+  length and :max-tokens are context only, never token measurements or a
+  backend-independent output cap. Context overflow follows N12 §4: total input
+  tokens (input + cache-creation + cache-read, N12 §2) against the effective
+  model's catalog window, never error text, and an overflow is never retried.
+
+  Canon questions to settle first: N7 §4.2 and §6.1 write the policy data
+  contract for service scaling (drivers, thresholds, replica bounds, a
+  stability window), so how agent budgets map onto it is unspecified; and
+  N7 does not say whether fixture agent invocations are temporary
+  experiment effects that need N7 §5.5 authority."
 
  :spec/intent
  {:type :performance
@@ -19,20 +28,22 @@
  :normative-refs
  ["specs/normative/N3-event-stream.md"
   "specs/normative/N6-evidence-provenance.md"
-  "specs/normative/N7-Operational-Policy-Synthesis.md"]
+  "specs/normative/N7-Operational-Policy-Synthesis.md"
+  "specs/normative/N12-agent-context-economy.md"]
 
  :spec/constraints
  ["Usage MUST come from the backend response and preserve input/output/cache dimensions"
   "Empty output MUST retain its typed stop reason or failure class"
   "Fixtures, model identifiers, adapter versions, and inputs MUST be pinned"
-  "Actuation MUST default to a dry-run diff and require the normal OPSV authority path"]
+  "Effective actuation MUST default to :recommend-only (N7 §5.3) and require the normal OPSV authority path"
+  "Usage fields not in the N3 §3.6 llm event schema (cache tokens, stop reason, turns, tool-call count) need a §3.6 amendment before an llm event carries them (an optional field is a minor bump, N3 §7.2); experiment observations are N6 §2.8 metric-snapshot artifacts, not ephemeral llm events"]
 
  :spec/acceptance-criteria
  ["Every measured invocation records backend usage, stop reason, turns, and tool-call count"
-  "Context overflow is classified from backend evidence rather than character-length heuristics"
+  "Context overflow is detected from structured token counts against the effective model's window (N12 §4.1, §4.4), never from error text, and an overflowed turn is not retried (N12 §4.3)"
   "The pinned fixture experiment terminates within its declared trial and iteration budgets"
   "Verification rejects candidates with silent empty output or failed artifact submission"
-  "The dry run emits a versioned configuration diff with experiment and evidence identifiers"]
+  "The :recommend-only run emits a versioned policy diff with experiment and evidence identifiers"]
 
  :spec/priority
  {:tier :high

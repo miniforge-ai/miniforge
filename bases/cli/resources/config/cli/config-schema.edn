@@ -41,6 +41,7 @@
   [:agents :default-models :execution]              :string
 
   [:workflow :checkpoint-root]                      :string
+  [:workflow :max-concurrent-test-runs]             :integer
   [:workflow/worktree-root]                         :string
 
   [:dashboard :port]                                :port

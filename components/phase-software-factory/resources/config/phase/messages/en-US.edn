@@ -7,11 +7,12 @@
 
   ;; Implementation phase
   :implement/agent-error           "Agent returned error status"
+  :implement/run-stopped           "The run was cancelled while the implementer ran"
   :implement/exhausted-retries     "Implementation failed after exhausting retry budget"
   :implement/warn-no-output        "WARNING: implement phase result has no :output — artifact may be nil"
   :implement/no-worktree           "No :execution/worktree-path in context — workflow runner must acquire an execution environment before the implement phase"
   :implement/prior-error-default   "No artifact produced — agent exhausted turn budget exploring files instead of writing code"
-  :implement/retry-instruction     "This is a RETRY. Do NOT explore or read files. The plan and existing files are already in this prompt. Write the implementation code IMMEDIATELY and call submit."
+  :implement/retry-instruction     "This is a RETRY. Do NOT explore or read files. The plan and existing files are already in this prompt. Write the implementation code to the working directory IMMEDIATELY."
   :implement/summary-default       "Implementation complete"
   :implement/unverified-already-implemented
   "Implement returned :already-implemented after prior review or verify failures without producing a repair artifact"
@@ -26,6 +27,9 @@
   :review/backend-timeout
   "Reviewer LLM hit its adaptive timeout (stream-idle, stagnation, hard-limit, or generic) with no verdict produced — the call errored before any review artifact could be parsed. Routed to the :review/backend-timeout terminal verdict instead of synthesizing a false :rejected from the timeout text. Operator should retry from the last persisted checkpoint once provider is responsive."
 
+  :review/reviewer-failed
+  "Reviewer agent returned an error and no review decision, so the change was never reviewed. Routed to the :review/reviewer-failed verdict instead of redirecting to implement, which cannot fix a reviewer that did not run."
+
   ;; Verify phase
   :verify/no-environment      "Verify phase has no execution environment"
   :verify/no-environment-hint "Workflow runner must acquire an execution environment before verify phase"
@@ -34,10 +38,16 @@
   :verify/failing-tests       "Failing: {tests}"
   :verify/more-failing-tests  "{tests} (+{count} more)"
   :verify/output-unparseable  "Test output could not be parsed"
+  :verify/exited-without-failure "The test command exited with code {exit-code}, but no test in its output failed, so the run failed outside any test (for example, a brick that did not compile)"
+  :verify/killed-by-signal    "The test command exited with code {exit-code}, and no test in its output failed. That is the code a shell reports for a process that signal {signal} killed, so a process in the test run was likely stopped before it finished, though a program can also exit with that code itself. Signal 9 (SIGKILL) is what the kernel's out-of-memory killer sends, so the code under test may not have caused the failure"
   :verify/gate-failed         "Gate validation failed"
   :verify/failed              "Verification failed"
   :verify/timed-out           "Verify test runner timed out after {timeout-ms}ms (cmd: {test-cmd})"
   :verify/interrupted         "Verify test run was interrupted; its process tree was killed (cmd: {test-cmd})"
+  :verify/interrupted-waiting "Verify was interrupted while waiting for another task's test run to finish; no tests ran"
+  :verify/run-stopped         "The run was cancelled before verify's tests started; no tests ran"
+  :verify/output-unsettled    "The test command exited, but its output was still open {ms}ms later, so a process it started still holds stdout or stderr and the output is incomplete (cmd: {test-cmd}). The output read so far:\n{head}"
+  :verify/output-limit        "Test output passed the {bytes}-byte capture limit, so the test process was stopped (cmd: {test-cmd}). The output began:\n{head}"
 
   ;; Release phase
   :release/zero-files                   "Release phase received code artifact with zero files"

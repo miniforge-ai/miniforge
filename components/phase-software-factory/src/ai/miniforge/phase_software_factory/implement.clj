@@ -31,6 +31,7 @@
    [ai.miniforge.phase-software-factory.knowledge-helpers :as kb-helpers]
    [ai.miniforge.phase-software-factory.implement-context :as impl-context]
    [ai.miniforge.phase-software-factory.implement-result :as implement-result]
+   [ai.miniforge.phase-software-factory.run-control :as run-control]
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.context-pack.interface :as context-pack]
    [ai.miniforge.knowledge.interface :as knowledge]
@@ -87,6 +88,7 @@
         ;; a wall into a repair instruction — deny, retry with the
         ;; evidence, fix, pass.
         gate-failures (impl-context/prior-gate-failures ctx)
+        earlier-gate-failures (impl-context/earlier-gate-failures ctx gate-failures)
         {:keys [formatted manifest]} (kb-helpers/inject-with-manifest
                                        (:knowledge-store ctx) :implementer (get input :tags []))
         base-task (impl-context/assoc-optional-task-fields
@@ -100,20 +102,36 @@
                      :task/existing-files existing-files
                      :task/behavior-addendum behavior-addendum}
                     pack-ctx formatted)
-        iteration (get-in ctx [:phase :iterations] 0)
+        ;; 1-based; above 1 only on a retry (see with-prior-retry-state).
+        iteration (get-in ctx [:phase :iterations] 1)
         last-error (get-in ctx [:phase :last-error])
+        task-paths (:files-in-scope input)
+        criteria (:task/acceptance-criteria input)
         task (cond-> base-task
+               ;; A DAG sub-workflow's input carries its plan task's files
+               ;; and acceptance criteria (`dag-sub-workflow/task-sub-input`);
+               ;; review scopes to the same files. A non-empty collection
+               ;; (or, for criteria, a lone string) is passed as given: the
+               ;; implementer prompt cleans both before rendering them. A
+               ;; hand-written plan's scalar, such as a keyword, is not
+               ;; passed on; `seq` would throw on it.
+               (and (coll? task-paths) (seq task-paths))
+               (assoc :task/files-in-scope task-paths)
+               (and (or (string? criteria) (coll? criteria)) (seq criteria))
+               (assoc :task/acceptance-criteria criteria)
                verify-failure
                (assoc :task/verify-failures (impl-context/build-verify-failures verify-failure))
                gate-failures
                (assoc :task/gate-failures (vec gate-failures))
+               earlier-gate-failures
+               (assoc :task/earlier-gate-failures (vec earlier-gate-failures))
                review-feedback
                (assoc :task/review-feedback review-feedback)
                phase-handoff
                (assoc :task/phase-handoff phase-handoff)
-               (pos? iteration)
+               (> iteration 1)
                (assoc :task/prior-attempts
-                      {:attempt-number (inc iteration)
+                      {:attempt-number iteration
                        :prior-error    (or last-error (messages/t :implement/prior-error-default))
                        :instruction    (messages/t :implement/retry-instruction)}))]
     {:task task
@@ -156,6 +174,10 @@
         backend-timeout? (and (= :error agent-status)
                               (implement-result/backend-timeout-in-result? result))
         gate-failed? (phase-gate/gate-failed? (:phase ctx))
+        ;; A turn cut before the agent finished (--max-turns or the
+        ;; :max-total ceiling). enter-implement did not curate it, so
+        ;; nothing was promoted; the turn is retried like a stall.
+        turn-cut? (implement-result/turn-cut-in-result? result)
         ;; Curator's empty-diff verdict: the implementer wrote no files to the
         ;; environment. Retrying with the same prompt won't change that — the
         ;; next attempt would just burn another 10+ minutes producing nothing.
@@ -183,28 +205,21 @@
                        ;; the next iteration rather than terminating.
                        stalled? (phase/determine-phase-status
                                   effective-status iterations max-iterations)
+                       ;; Cut turn — retriable, as a stall is. Gates run on
+                       ;; error results too, and a gate that denies the cut
+                       ;; turn's partial work must not end the phase: that
+                       ;; work was never curated or promoted.
+                       turn-cut? (phase/determine-phase-status
+                                   effective-status iterations max-iterations)
+                       ;; Network drop or backend timeout: uncurated and retried, as a cut turn.
+                       (and (or network-dropped? backend-timeout?) (not rate-limited?))
+                       (phase/determine-phase-status
+                         effective-status iterations max-iterations)
                        gate-failed? :failed
                        invalid-already-implemented? :failed
                        (= :already-implemented agent-status) :already-implemented
                        ;; Rate limit: fail immediately, don't burn retry budget
                        rate-limited? :failed
-                       ;; Network drop: retriable from the last persisted
-                       ;; checkpoint. Route through determine-phase-status
-                       ;; so the iteration budget caps the retry count —
-                       ;; after max-iterations consecutive network-drop
-                       ;; failures the verdict below escalates to
-                       ;; :implement/network-dropped (terminal).
-                       network-dropped? (phase/determine-phase-status
-                                          effective-status iterations max-iterations)
-                       ;; Backend timeout (stream-idle / stagnation /
-                       ;; hard-limit): retriable within the iteration
-                       ;; budget — same shape as network-dropped.
-                       ;; Provider may be transiently slow; retry from
-                       ;; the persisted checkpoint. After
-                       ;; max-iterations the verdict below escalates
-                       ;; to `:implement/backend-timeout` terminal.
-                       backend-timeout? (phase/determine-phase-status
-                                          effective-status iterations max-iterations)
                        ;; Curator said no files — terminal, no retry.
                        curator-empty-diff? :failed
                        :else (phase/determine-phase-status
@@ -346,6 +361,8 @@
         logger (or (get-in ctx [:execution/logger])
                    (log/create-logger {:min-level :info :output :human}))
         implementer-agent (agent/create-implementer {:logger logger})
+        ;; Restores the count the workflow clears per attempt, so :budget :iterations binds.
+        ctx (impl-context/with-prior-retry-state ctx)
         {:keys [task rules-manifest codex-outcome]} (build-implement-task ctx)
         ;; Cache loaded files and context pack for subsequent retries
         ctx (cond-> ctx
@@ -409,6 +426,15 @@
         ;; Clear any leftover interrupt flag set by the kill-fn so it does not
         ;; poison the curator run or subsequent work on this thread.
         _ (when stalled? (Thread/interrupted))
+        ;; A cancelled agent turn gets no curator; a turn that succeeded keeps its work.
+        cancelled-turn? (and (run-control/run-stopped? ctx) (response/error? impl-result))
+        ;; A turn cut before the agent finished (--max-turns or the
+        ;; :max-total ceiling) gets no curator either: it would collect the
+        ;; partial files and promote them. The implementer's error stands,
+        ;; and leave-implement retries the turn within the iteration budget.
+        turn-cut? (implement-result/turn-cut-in-result? impl-result)
+        ;; Nor a network drop or backend timeout: its files may be mid-write.
+        infra-timeout? (implement-result/infra-timeout-in-result? impl-result)
         ;; Curator post-processes the implementer's environment writes into a
         ;; structured :code artifact. The environment is the artifact, so we
         ;; invoke the curator regardless of the implementer's self-reported
@@ -417,24 +443,26 @@
         ;; the implementer truly wrote nothing, the curator fast-fails with a
         ;; clear "no files" error instead of silently retrying.
         curator-result
-        (try
-          (agent/curate-implement-output
-           {:implementer-result impl-result
-            :env-id (get ctx :execution/environment-id)
-            ;; Capsule collection reads the capsule's checkout, not the host path.
-            :worktree-path (or (when (get ctx :execution/execute-fn)
-                                 (get ctx :execution/capsule-workdir))
-                               (impl-context/resolve-worktree-path ctx))
-            :executor (get ctx :execution/executor)
-            :execute-fn (get ctx :execution/execute-fn)
-            :pre-session-snapshot (get ctx :execution/pre-session-snapshot)
-            :base-refs (get ctx :execution/task-base-refs)
-            :intent-scope (get-in ctx [:execution/input :intent :scope])
-            :spec-description (get-in ctx [:execution/input :description])
-            :llm-client (get ctx :llm-backend)
-            :logger logger})
-          (catch Exception e
-            (response/failure e)))
+        (if (or cancelled-turn? turn-cut? infra-timeout?)
+          impl-result
+          (try
+            (agent/curate-implement-output
+             {:implementer-result impl-result
+              :env-id (get ctx :execution/environment-id)
+              ;; Capsule collection reads the capsule's checkout, not the host path.
+              :worktree-path (or (when (get ctx :execution/execute-fn)
+                                   (get ctx :execution/capsule-workdir))
+                                 (impl-context/resolve-worktree-path ctx))
+              :executor (get ctx :execution/executor)
+              :execute-fn (get ctx :execution/execute-fn)
+              :pre-session-snapshot (get ctx :execution/pre-session-snapshot)
+              :base-refs (get ctx :execution/task-base-refs)
+              :intent-scope (get-in ctx [:execution/input :intent :scope])
+              :spec-description (get-in ctx [:execution/input :description])
+              :llm-client (get ctx :llm-backend)
+              :logger logger})
+            (catch Exception e
+              (response/failure e))))
         ;; The curator's verdict is the source of truth about whether the
         ;; implementer produced useful work (the environment is the artifact).
         ;; Its terminal :code (e.g. :curator/no-files-written) carries
@@ -482,6 +510,11 @@
              (= :mcp (get-in impl-result [:error :data :artifact-source])))
         degraded-handoff? (and impl-errored? (not metadata-only-submit?))
         result (cond
+                 ;; A cancel before or during a failed curator; the agent's spend is kept.
+                 (or cancelled-turn?
+                     (and (run-control/run-stopped? ctx) (not (phase/result-succeeded? curator-result))))
+                 (merge (response/error (messages/t :implement/run-stopped) {:data {:code :run-stopped}})
+                        (select-keys impl-result [:metrics :cost-usd]))
                  ;; Stream watchdog fired: the agent stalled silently and was
                  ;; killed mid-stream, so the empty diff is a stall symptom, not
                  ;; a genuine no-files verdict. Re-code the implementer error as
@@ -489,6 +522,9 @@
                  ;; gates treat it as RETRIABLE rather than terminal.
                  stalled?
                  (assoc-in impl-result [:error :data :code] :agent-stalled)
+                 ;; Cut turn or infra timeout: not curated, so the agent's error stands.
+                 (or turn-cut? infra-timeout?)
+                 impl-result
                  ;; Curator found files — use its artifact, even if the
                  ;; implementer reported error. Merge implementer metrics through.
                  (phase/result-succeeded? curator-result)
