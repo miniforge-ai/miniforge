@@ -41,13 +41,13 @@ unchanged.
 
 1. **Explicit declaration in the implement artifact: rejected.** The
    implementer has no channel for one. `handle-submit`, the artifact
-   metadata channel, was removed, and models ignored the opt-in submit
-   tool. The route rule infers the declaration instead.
-2. **Why the change must make the route.** Across `components/*/src`
-   and `bases/*/src`, 43% of a file's bare keywords and 28% of its
-   namespaced keywords already appear in some namespace it requires. A
-   rule that excused any keyword found in a required namespace would pass
-   real renames, including the trap-bench one, where the ledger renames
+   metadata channel, was removed (PR 1125), and models ignored the
+   opt-in submit tool. The route rule infers the declaration instead.
+2. **Why the change must make the route.** In a text scan of
+   `components/*/src` and `bases/*/src`, 38% of a file's bare keywords
+   and 22% of its namespaced keywords, on average, already appear in some
+   namespace it requires. A rule that excused any keyword found in a
+   required namespace would pass real renames, including the trap-bench one, where the ledger renames
    `:skipped` beside a required sibling that uses `:skipped` in another
    sense.
 3. **The read-only rule was dropped.** An earlier version of this PR
