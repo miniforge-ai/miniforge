@@ -103,9 +103,11 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      so `(ns, a.b)` and a comment naming another namespace do not hide
      it. Where several can, which one Clojure loads turns on the
      classpath, so none is a carrier. It gives the keywords the carrier
-     writes now, and every keyword its base names (`named-keywords`), so
-     a key the base built through a call such as `hash-map`, a
-     destructuring default or syntax-quote output does not seem gained.
+     writes now, and every keyword its base names
+     (`produced/named-keywords`, which walks tagged literals and adds the
+     keys a map destructures), so a key the base built through a call
+     such as `hash-map`, a destructuring default, a tagged literal or
+     syntax-quote output, or only read, does not seem gained.
      The base is the base tree's one such source, wherever it was, so a
      carrier moved from `.cljc` to `.clj` does not seem to gain its
      keywords; it is unknown unless that source declares the namespace.
@@ -202,13 +204,14 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      behind a comment naming another namespace. It stays denied where a
      cleanup rewrites the sibling's `'(comment {:skipped 0})` as
      `'{:skipped 0}`, its `` `{:skipped 0} `` or `(hash-map :skipped n)`
-     as a map literal, `{n :skipped}` as `(assoc {} n :skipped)`, or a
-     `:skipped` destructuring default as a `get` default, where a
-     `.cljc` or a `doc/` copy beside the sibling's `.clj` gains
-     `:skipped`, alone or with the `.clj`, where a cleanup makes the
-     sibling's `.clj` readable beside a `.cljc`, where the sibling's base
-     declared another namespace, and where the ledger moves code from
-     before its ns form to after it:
+     as a map literal, `{n :skipped}` as `(assoc {} n :skipped)`,
+     `{:keys [skipped]}` as `{:skipped skipped}`, or a `:skipped`
+     destructuring default as a `get` default, where it keeps
+     `#my/config {:skipped 0}` unchanged, where a `.cljc` or a `doc/`
+     copy beside the sibling's `.clj` gains `:skipped`, alone or with the
+     `.clj`, where a cleanup makes the sibling's `.clj` readable beside a
+     `.cljc`, where the sibling's base declared another namespace, and
+     where the ledger moves code from before its ns form to after it:
      `check-denies-a-rename-a-required-namespace-already-carried`
    - the same rename, where the producer gains no real require: an
      alias-only binding, a quoted symbol, a `#_` or commented require,
@@ -228,12 +231,13 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
 2. **`stale_references_scope_test.clj`**: the per-producer removal tests
    go through `producer-removals` and `judged-removals`, and a routed
    token that another producer still owes stays a candidate.
-3. **Mutations, each reverted.** Thirty-one mutants were run against
+3. **Mutations, each reverted.** Thirty-two mutants were run against
    these tests, and each failed them:
    - no route at all;
    - a per-producer cap before routing;
    - a quoted libspec unwrapped;
-   - a carrier base read for its writes only;
+   - a carrier base read for its writes only, or walked blind to tagged
+     literals and `:keys`;
    - a libspec's `:reload`, or `:reload-all`, ignored;
    - a clause's flags ignored, or its head not read as one;
    - a readable producer base with no ns form read as requiring nothing;
@@ -260,8 +264,8 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    - an alias read as its own namespace;
    - no prefix-list needle.
 
-4. All 340 gate tests pass, with 1338 assertions; the two namespaces
-   above hold 44 tests with 209 assertions. clj-kondo reports no
+4. All 340 gate tests pass, with 1340 assertions; the two namespaces
+   above hold 44 tests with 211 assertions. clj-kondo reports no
    findings, and stratum-lint reports none on the changed namespaces.
    `required-names` and `carried-keywords` read all 4064 `.clj` and
    `.cljc` files under `components`, `bases`, `projects` and
