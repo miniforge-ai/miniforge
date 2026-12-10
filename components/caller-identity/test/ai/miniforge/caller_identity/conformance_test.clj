@@ -45,6 +45,11 @@
     :authorize/erin-approve-erin-run-in-tenant-b :authorize/dave-accept-dave-run-in-tenant-a
     :revision/stable-for-the-same-scenario})
 
+(def ^{:stratum 0} edit-checks
+  "The checks that each edit moves only the edited tenant's revision."
+  #{:revision/tenant-grant-edit :revision/own-run-grant-edit :revision/delegation-edit
+    :revision/other-tenant-edit})
+
 (defn ^{:stratum 0} material [_ principal-id] {:material/principal-id principal-id})
 
 (defn ^{:stratum 0} accept
@@ -102,6 +107,16 @@
                  allow
                  refusal)))))
 
+(defn ^{:stratum 1} revising
+  "Allows every action, under a revision derived from the acting tenant's part of
+   `scenario`: eight hex digits of its hash. An edit moves only the edited tenant's
+   revision."
+  [scenario]
+  (adapter (partial accept false)
+           (fn [acting _]
+             (assoc allow :decision/policy-revision
+                    (format "%08x" (hash (tenant-part scenario (:acting/tenant-id acting))))))))
+
 (defn ^{:stratum 1} checks [build] (ci/check-adapter {:build build :material material}))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -121,7 +136,9 @@
       (is (= permissive-checks (passed (checks (constantly (adapter (partial accept false) (constantly allow))))))))
     (testing "given one that also accepts a principal that does not exist → the same-refusal check fails too"
       (is (= (disj permissive-checks :authenticate/principal-unknown)
-             (passed (checks (constantly (adapter (partial accept true) (constantly allow))))))))))
+             (passed (checks (constantly (adapter (partial accept true) (constantly allow))))))))
+    (testing "given one whose revision follows each tenant's part of the scenario → the edit checks pass too"
+      (is (= (into permissive-checks edit-checks) (passed (checks revising)))))))
 
 (deftest ^{:stratum 2} test-each-check-catches-the-adapter-it-was-added-for
   (testing "given an adapter that answers app-b's login as app-a's → the tenant-b login check fails"

@@ -143,16 +143,17 @@ The adapter's test then runs:
    8. one that refuses a principal that does not exist as not found and a known one as unauthorized, both
       without a subtype, fails the same-refusal check;
    9. one that fails authorization in each tenant whose part of the scenario was edited fails every revision
-      edit check.
-3. `port-test`, `conformance-test` and `opt-in-profile-test`: 7 tests, 47 assertions, 0 failures.
+      edit check;
+   10. one whose revision is a hash of the acting tenant's part of the scenario passes the four edit checks,
+       and otherwise passes exactly what the permissive stub passes.
+3. `port-test`, `conformance-test` and `opt-in-profile-test`: 7 tests, 48 assertions, 0 failures.
 4. Mutation check: 25 mutants, each removing or bypassing one guard in the schema or the port, or one
-   comparison in the conformance library. 24 made at least one test fail. They include one per review fix that
-   restores the old check: the tenant-only login compare, the scenario without acceptance rows or a submit
-   denial, the subtype-only refusal signature, edit checks that take a missing revision as a change, and the
-   older subtype-only same-refusal check. Four loosen the revision: `NonBlank` in its place, `$` for `\z`, a
-   257-character bound, and a space let into the character class. The survivor makes the revision check
-   count every tenant as moved by an edit. No stub here has a revision that moves for one tenant only, so this
-   PR cannot catch it; the reference adapter's run in the stacked PR fails on it.
+   comparison in the conformance library. Every mutant made at least one test fail. They include one per
+   review fix that restores the old check: the tenant-only login compare, the scenario without acceptance rows
+   or a submit denial, the subtype-only refusal signature, edit checks that take a missing revision as a
+   change, and the older subtype-only same-refusal check. Four loosen the revision: `NonBlank` in its place,
+   `$` for `\z`, a 257-character bound, and a space let into the character class. The mutant that counts every
+   tenant as moved by an edit survived until the hash-revision stub; that stub's test now fails on it.
 5. clj-kondo and stratum-lint are clean on the changed files.
 
 ## Deployment Plan
