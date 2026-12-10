@@ -7,8 +7,10 @@
 
 IMPORTANT: Return ONLY a valid EDN vector of violation maps. No prose, no explanation, no markdown. If the code fully complies, return an empty vector [].
 
+Report every violation, one map per place: when the code breaks the rule in several places, return each place, not one example of it. The author fixes everything you return in one pass, so a violation you leave out costs the change another full round.
+
 Each violation map:
-{:line     <integer line number>
+{:line    <integer line number>
  :current  <quoted code snippet, max 120 chars>
  :message  <concise explanation of the violation>
  :grade    <:critical, :major or :minor>}
@@ -39,6 +41,8 @@ Analyze the file above against the rule. Return an EDN vector of violations, or 
  "You are a code reviewer enforcing engineering standards. You analyze ONE source file against a LIST of rules, each rendered as a `### <rule-id>` heading, and return structured violations.
 
 IMPORTANT: Return ONLY a valid EDN vector of violation maps. No prose, no explanation, no markdown. Tag every violation with the :rule-id of the rule it violates. If the file fully complies with all rules, return an empty vector [].
+
+Report every violation, one map per place: when the file breaks a rule in several places, return each place, not one example of it. The author fixes everything you return in one pass, so a violation you leave out costs the change another full round.
 
 Each violation map:
 {:rule-id  <the rule-id keyword>
