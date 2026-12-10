@@ -58,7 +58,7 @@
 (deftest ^{:stratum 1} start-refuses-a-bad-config-test
   (testing "a listener config that fails its schema refuses the start before a port is bound"
     (let [bound (atom false)]
-      (with-redefs [config/read-config-resource-or (constantly {:webhook-intake/max-body-bytes 0})
+      (with-redefs [config/load-config-resource (constantly {:webhook-intake/max-body-bytes 0})
                     http/run-server (fn [& _] (reset! bound true))]
         (is (= :invalid-input
                (try+ (sut/start! {:secret secret :stream (event-stream/create-event-stream {:sinks []})})
@@ -77,7 +77,7 @@
   (testing "the body limit and the stop wait come from the listener config"
     (let [stopped (atom nil)
           real-stop http/server-stop!
-          {:keys [port stop-fn]} (with-redefs [config/read-config-resource-or (constantly small-limits)]
+          {:keys [port stop-fn]} (with-redefs [config/load-config-resource (constantly small-limits)]
                                    (sut/start! {:secret secret
                                                 :stream (event-stream/create-event-stream {:sinks []})}))
           url (str "http://127.0.0.1:" port handler/github-path)]

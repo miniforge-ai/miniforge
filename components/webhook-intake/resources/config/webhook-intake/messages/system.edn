@@ -4,4 +4,7 @@
   "The webhook intake needs a webhook secret; without one it cannot verify that a delivery came from GitHub."
   ;; start! — refused: the listener config file fails its schema
   :intake/config-invalid
-  "{resource} fails its schema: {errors}"}}
+  "{resource} fails its schema: {errors}"
+  ;; start! — refused: the listener config file is not an EDN map
+  :intake/config-unreadable
+  "{resource} is not a readable EDN map: {reason}"}}

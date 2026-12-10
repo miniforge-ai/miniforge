@@ -87,19 +87,20 @@ GitHub webhooks into `workflow/create-event-trigger`.
    `:webhook-intake/stop-timeout-ms` (5000) and `:webhook-intake/max-body-bytes` (5 MiB), checked
    against `listener-config/config-schema`: positive ints, the body limit at most 25 MiB, which
    covers GitHub's 25 MB payload cap. `start!` reads them through `listener-config/stop-timeout-ms`
-   and `max-body-bytes`. The `default-` defs apply only when the resource is absent. A file that
-   fails its schema throws an `:invalid-input` anomaly whose message (`:intake/config-invalid`)
-   names each failing key from malli's humanized errors; `listener-config/load-config` checks it
-   before `start!` binds a port. `workflow/trigger-defaults/load-defaults` does the same for
-   `:trigger/defaults` (`:trigger/defaults-invalid`), and `create-event-trigger` reads it once,
+   and `max-body-bytes`. The `default-` defs apply only when the resource is absent. A present file
+   is read with `config/load-config-resource`; one that is not an EDN map throws an `:invalid-input`
+   anomaly naming the file and the parse error (`:intake/config-unreadable`), and one that fails
+   its schema throws one whose message (`:intake/config-invalid`) names each failing key from
+   malli's humanized errors. `listener-config/load-config` checks it before `start!` binds a port.
+   `workflow/trigger-defaults/load-defaults` does the same for `:trigger/defaults`
+   (`:trigger/defaults-unreadable`, also when the key is missing, and `:trigger/defaults-invalid`,
+   also when its value is not a map), and `create-event-trigger` reads it once,
    before it subscribes, so a bad file refuses the trigger and the stop reads no config.
    `mf webhook serve` creates the trigger and then the intake before it accepts a delivery, so
    either bad file refuses the start through its `:invalid-input` catch (`:webhook/start-refused`).
    That message no longer ends with the `--secret-file` hint; a missing or unreadable secret file
    is now its own refusal, `:webhook/secret-required`, checked before anything starts. The
    component's `deps.edn` now names `config`, `malli` and `slingshot`, which its source requires.
-   A file that is present but not readable EDN still gives the defaults, as an absent one does:
-   `config/read-config-resource-or` does not tell the two apart.
 9. `mf webhook serve` prints the URL it listens on through `webhook-serve/listening-url`, which
    puts an IPv6 literal in brackets: `--host ::1` prints `http://[::1]:8788/webhooks/github`, not
    `http://::1:8788/...`, which is not a URL. A zone ID's `%` is written `%25` (RFC 6874), so
@@ -167,13 +168,16 @@ limit over the ceiling, a string and an unknown key. `start-uses-configured-limi
 and stop hands http-kit the configured wait. Five mutants each fail a test: `start!` ignoring either
 configured value, either lookup ignoring config, and the schema without its ceiling.
 `load-config-test` and `trigger-defaults-test`: a value failing each schema (a zero, a body limit over
-the ceiling, an unknown key) throws an `:invalid-input` anomaly whose message names the key, and an
-absent file gives the defaults. `start-refuses-a-bad-config-test`: the listener refuses before
-`run-server` is called. `trigger-reads-its-defaults-at-creation-test`: a bad defaults file refuses the
-trigger before it subscribes, and the stop reads no config. `bad-config-refuses-the-start-test`: each
-bad file makes `mf webhook serve` print `start-refused` and exit 1 with no port bound. Restoring the
-silent fallback gives 10 failures and errors for the listener reader and 6 for the trigger reader;
-reading the defaults again at the stop gives 1, and reading them only at the stop 4.
+the ceiling, an unknown key) throws an `:invalid-input` anomaly whose message names the key; so does
+a file that is malformed EDN or not a map, naming the file and the error (for the trigger defaults,
+also a file without `:trigger/defaults` or with a non-map value); an absent file gives the defaults.
+`start-refuses-a-bad-config-test`: the listener refuses before `run-server` is called.
+`trigger-reads-its-defaults-at-creation-test`: a bad defaults file refuses the trigger before it
+subscribes, and the stop reads no config. `bad-config-refuses-the-start-test`: a
+file of each kind that fails its schema or is malformed EDN makes `mf webhook serve` print
+`start-refused` and exit 1 with no port bound. Restoring the fail-open read gives 12 failures and
+errors for the listener reader and 13 for the trigger reader; restoring the silent schema fallback
+gives 10 and 9; reading the defaults again at the stop gives 1, and reading them only at the stop 5.
 `listening-url-test`: an IPv4 address and a hostname go in as given; `::1` and `::` are bracketed and
 `java.net.URI` reads the port and host back; `fe80::1%en0` prints `[fe80::1%25en0]`; `[::1]` is not
 bracketed twice. Dropping the brackets fails 7 assertions, bracketing every host 3, bracketing an

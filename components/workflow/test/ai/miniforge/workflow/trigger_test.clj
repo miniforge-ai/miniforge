@@ -27,6 +27,7 @@
             [ai.miniforge.workflow.trigger :as trigger]
             [ai.miniforge.workflow.trigger-defaults :as defaults]
             [ai.miniforge.workflow.trigger-match :as match]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [slingshot.slingshot :refer [try+]])
   (:import [java.util.concurrent Semaphore]))
@@ -51,6 +52,18 @@
 (def ^{:stratum 0} deploy-rule
   "A rule that starts :deploy on every merged PR."
   {:on :pr/merged :run {:workflow-id :deploy}})
+
+(defn ^{:stratum 0} with-resource
+  "Call `f` with classpath resource `path` holding `text`, or absent when
+   `text` is nil."
+  [path text f]
+  (let [real io/resource
+        url (when text (let [file (java.io.File/createTempFile "config" ".edn")]
+                         (.deleteOnExit file)
+                         (spit file text)
+                         (io/as-url file)))]
+    (with-redefs [io/resource (fn ([n] (if (= path n) url (real n))) ([n loader] (real n loader)))]
+      (f))))
 
 (defn ^{:stratum 0} load-stub
   "A workflow loader that loads an empty workflow."
@@ -262,20 +275,6 @@
                    (trigger/fire-workflow {:workflow-id :deploy} {} {}
                                           load-wf (fn [_ _ _] (throw (ex-info "boom" {})))))))))
 
-(deftest ^{:stratum 0} trigger-defaults-test
-  (testing "the shipped config/workflow/trigger/defaults.edn passes its schema"
-    (is (contains? (defaults/load-defaults) :run-stop-timeout-ms))
-    (is (pos-int? (defaults/run-stop-timeout-ms (defaults/load-defaults)))))
-  (testing "a value that fails the schema refuses with an :invalid-input anomaly naming the key"
-    (let [refusal (try+ (defaults/load-defaults {:run-stop-timeout-ms 0})
-                        (catch [:anomaly/type :invalid-input] refusal refusal))]
-      (is (= :invalid-input (:anomaly/type refusal)))
-      (is (str/includes? (:anomaly/message refusal) ":run-stop-timeout-ms"))))
-  (testing "an absent file gives the fallback"
-    (with-redefs [config/read-config-resource-or (fn [_path fallback] fallback)]
-      (is (= {} (defaults/load-defaults)))
-      (is (= defaults/default-run-stop-timeout-ms (defaults/run-stop-timeout-ms (defaults/load-defaults)))))))
-
 (deftest ^{:stratum 0} cancel-run-before-it-begins-test
   (testing "a run stopped before its body begins is done at once and never runs the body"
     (let [run (trigger/new-run {:workflow-id :deploy})
@@ -287,10 +286,32 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} trigger-defaults-test
+  (testing "the shipped config/workflow/trigger/defaults.edn passes its schema"
+    (is (contains? (defaults/load-defaults) :run-stop-timeout-ms))
+    (is (pos-int? (defaults/run-stop-timeout-ms (defaults/load-defaults)))))
+  (testing "a value that fails the schema refuses with an :invalid-input anomaly naming the key"
+    (let [refusal (try+ (defaults/load-defaults {:run-stop-timeout-ms 0})
+                        (catch [:anomaly/type :invalid-input] refusal refusal))]
+      (is (= :invalid-input (:anomaly/type refusal)))
+      (is (str/includes? (:anomaly/message refusal) ":run-stop-timeout-ms"))))
+  (testing "an absent file gives the fallback"
+    (with-resource defaults/defaults-resource nil
+      #(do (is (= {} (defaults/load-defaults)))
+           (is (= defaults/default-run-stop-timeout-ms (defaults/run-stop-timeout-ms (defaults/load-defaults)))))))
+  (testing "a file that is not an EDN map holding a :trigger/defaults map refuses with an :invalid-input anomaly"
+    (doseq [[text error] [["{:trigger/defaults" "EOF while reading"] ["[20000]" "not a map"]
+                          ["{}" "missing keys"] ["{:trigger/defaults 20000}" "invalid type"]]]
+      (let [refusal (with-resource defaults/defaults-resource text
+                      #(try+ (defaults/load-defaults) (catch [:anomaly/type :invalid-input] refusal refusal)))]
+        (is (= :invalid-input (:anomaly/type refusal)) text)
+        (is (str/includes? (str (:anomaly/message refusal)) defaults/defaults-resource) text)
+        (is (str/includes? (str (:anomaly/message refusal)) error) text)))))
+
 (deftest ^{:stratum 1} trigger-reads-its-defaults-at-creation-test
   (testing "a defaults file that fails its schema refuses the trigger before it subscribes"
     (let [subscribed (atom false)]
-      (with-redefs [config/read-config-resource-or (constantly {:trigger/defaults {:run-stop-timeout-ms 0}})
+      (with-redefs [config/load-config-resource (constantly {:trigger/defaults {:run-stop-timeout-ms 0}})
                     event-stream/subscribe! (fn [& _] (reset! subscribed true))]
         (is (= :refused (try+ (trigger/create-event-trigger :stream {:triggers [deploy-rule]} {})
                               (catch [:anomaly/type :invalid-input] _ :refused)))))
@@ -299,7 +320,7 @@
     (let [handle (with-redefs [event-stream/subscribe! (constantly nil)]
                    (trigger/create-event-trigger :stream {:triggers [deploy-rule]} {}))]
       (with-redefs [event-stream/unsubscribe! (constantly nil)
-                    config/read-config-resource-or (fn [& _] (throw (ex-info "config read at the stop" {})))]
+                    config/load-config-resource (fn [& _] (throw (ex-info "config read at the stop" {})))]
         (is (= [] (trigger/stop-trigger! handle)))))))
 
 (defn ^{:stratum 1} interruptible-run

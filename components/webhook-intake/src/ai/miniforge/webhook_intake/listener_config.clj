@@ -18,14 +18,15 @@
 (ns ai.miniforge.webhook-intake.listener-config
   "Configuration-as-data for the intake's HTTP listener. The values live
    in config/webhook-intake/listener.edn; the defs here are the fallbacks
-   when that resource is absent. A resource that fails config-schema
-   refuses the start."
+   when that resource is absent. A resource that is not an EDN map or
+   fails config-schema refuses the start."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.config.interface :as config]
             [ai.miniforge.webhook-intake.messages :as messages]
+            [clojure.java.io :as io]
             [malli.core :as m]
             [malli.error :as me]
-            [slingshot.slingshot :refer [throw+]]))
+            [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -68,13 +69,27 @@
   [config]
   (get config :webhook-intake/max-body-bytes default-max-body-bytes))
 
+(defn ^{:stratum 1} read-resource
+  "The map in config-resource, or {} when the resource is absent. Throws an
+   :invalid-input anomaly naming the parse error when it is present but
+   not an EDN map."
+  []
+  (if (io/resource config-resource)
+    (try+ (config/load-config-resource config-resource)
+          (catch [:config/resource config-resource] _
+            (let [t (:throwable &throw-context)
+                  reason (ex-message (or (ex-cause t) t))
+                  message (messages/system-t :intake/config-unreadable {:resource config-resource :reason reason})]
+              (throw+ (anomaly/anomaly :invalid-input message {:config/resource config-resource}) message))))
+    {}))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} load-config
-  "The listener config from config-resource, or `from-resource` when given;
-   {} when the resource is absent or unreadable, so the fallbacks apply.
-   Throws an :invalid-input anomaly naming each key that fails config-schema."
-  ([] (load-config (config/read-config-resource-or config-resource {})))
+  "The listener config from read-resource, or `from-resource` when given;
+   {} when the resource is absent, so the fallbacks apply. Throws an
+   :invalid-input anomaly naming each key that fails config-schema."
+  ([] (load-config (read-resource)))
   ([from-resource]
    (when-let [errors (me/humanize (m/explain config-schema from-resource))]
      (let [listed (binding [*print-namespace-maps* false] (pr-str errors))

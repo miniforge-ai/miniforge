@@ -28,13 +28,13 @@
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.cli.workflow-runner.execution :as execution]
-   [ai.miniforge.config.interface :as config-resources]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.webhook-intake.interface :as intake]
    [ai.miniforge.workflow.interface :as workflow]
    [ai.miniforge.workflow.loader :as loader]
    [ai.miniforge.workflow.runner :as runner]
    [babashka.fs :as fs]
+   [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [org.httpkit.client :as http-client]
@@ -56,10 +56,12 @@
        "\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"miniforge-ai/miniforge\"}}}}"))
 
 (def ^{:stratum 0} bad-config-files
-  "A value failing its schema in each config file the server reads at
-   startup, by classpath resource."
-  {"config/webhook-intake/listener.edn" {:webhook-intake/max-body-bytes 0}
-   "config/workflow/trigger/defaults.edn" {:trigger/defaults {:run-stop-timeout-ms 0}}})
+  "Text that fails its schema, or is not EDN, for each config file the
+   server reads at startup, by classpath resource."
+  [["config/webhook-intake/listener.edn" "{:webhook-intake/max-body-bytes 0}"]
+   ["config/webhook-intake/listener.edn" "{:webhook-intake/max-body-bytes"]
+   ["config/workflow/trigger/defaults.edn" "{:trigger/defaults {:run-stop-timeout-ms 0}}"]
+   ["config/workflow/trigger/defaults.edn" "{:trigger/defaults"]])
 
 (def ^{:stratum 0} wait-ms
   "Upper bound for a step a test waits on, so one that never happens
@@ -214,20 +216,21 @@
                         [:exit :errors])))))
 
 (deftest ^{:stratum 1} bad-config-refuses-the-start-test
-  (testing "a config file that fails its schema refuses the start before the intake binds a port"
-    (let [real-read config-resources/read-config-resource-or]
-      (doseq [[resource bad] bad-config-files]
-        (let [bound (atom false)]
-          (with-redefs [config-resources/read-config-resource-or
-                        (fn [path fallback] (if (= resource path) bad (real-read path fallback)))
+  (testing "a config file that is not EDN or fails its schema refuses the start before the intake binds a port"
+    (let [real-resource io/resource]
+      (doseq [[resource text] bad-config-files]
+        (let [bound (atom false)
+              url (io/as-url (io/file (temp-file text)))]
+          (with-redefs [io/resource (fn ([n] (if (= resource n) url (real-resource n)))
+                                      ([n loader] (real-resource n loader)))
                         http-server/run-server (fn [& _] (reset! bound true))]
             (is (= {:exit 1 :errors ["start-refused"]}
                    (select-keys (run-cmd {:triggers (temp-file (pr-str {:triggers [rule]}))
                                           :secret-file (temp-file "s3cret")
                                           :port 0})
                                 [:exit :errors]))
-                resource))
-          (is (false? @bound) resource))))))
+                (str resource " " text)))
+          (is (false? @bound) (str resource " " text)))))))
 
 (deftest ^{:stratum 1} unreadable-files-exit-1-test
   (let [unreadable (fn [content]

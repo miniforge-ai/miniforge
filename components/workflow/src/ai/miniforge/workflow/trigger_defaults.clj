@@ -18,14 +18,16 @@
 (ns ai.miniforge.workflow.trigger-defaults
   "Configuration-as-data for event triggers. The values live in
    config/workflow/trigger/defaults.edn under :trigger/defaults; the defs
-   here are the fallbacks when that resource is absent. A resource that
-   fails defaults-schema refuses the trigger."
+   here are the fallbacks when that resource is absent. A resource that is
+   not an EDN map holding :trigger/defaults, or fails defaults-schema,
+   refuses the trigger."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.config.interface :as config]
             [ai.miniforge.workflow.messages :as messages]
+            [clojure.java.io :as io]
             [malli.core :as m]
             [malli.error :as me]
-            [slingshot.slingshot :refer [throw+]]))
+            [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -47,12 +49,32 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} load-defaults
-  "The :trigger/defaults map from defaults-resource, or `defaults` when
-   given; {} when the resource is absent or unreadable, so the fallbacks
-   apply. Throws an :invalid-input anomaly naming each key that fails
-   defaults-schema."
-  ([] (load-defaults (get (config/read-config-resource-or defaults-resource {}) :trigger/defaults {})))
+(defn ^{:stratum 1} read-resource
+  "The :trigger/defaults value in defaults-resource, or {} when the
+   resource is absent. Throws an :invalid-input anomaly naming the parse
+   error when it is present but not an EDN map holding :trigger/defaults."
+  []
+  (if (io/resource defaults-resource)
+    (try+ (:trigger/defaults (config/load-config-resource defaults-resource [:trigger/defaults]))
+          (catch [:config/resource defaults-resource] _
+            (let [t (:throwable &throw-context)
+                  reason (ex-message (or (ex-cause t) t))
+                  message (messages/system :trigger/defaults-unreadable {:resource defaults-resource :reason reason})]
+              (throw+ (anomaly/anomaly :invalid-input message {:config/resource defaults-resource}) message))))
+    {}))
+
+(defn ^{:stratum 1} run-stop-timeout-ms
+  "How long stopping a trigger waits for its cancelled runs to end."
+  [defaults]
+  (get defaults :run-stop-timeout-ms default-run-stop-timeout-ms))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} load-defaults
+  "The :trigger/defaults map from read-resource, or `defaults` when
+   given; {} when the resource is absent, so the fallbacks apply. Throws
+   an :invalid-input anomaly naming each key that fails defaults-schema."
+  ([] (load-defaults (read-resource)))
   ([defaults]
    (when-let [errors (me/humanize (m/explain defaults-schema defaults))]
      (let [listed (binding [*print-namespace-maps* false] (pr-str errors))
@@ -60,8 +82,3 @@
        (throw+ (anomaly/anomaly :invalid-input message {:config/resource defaults-resource :config/errors errors})
                message)))
    defaults))
-
-(defn ^{:stratum 1} run-stop-timeout-ms
-  "How long stopping a trigger waits for its cancelled runs to end."
-  [defaults]
-  (get defaults :run-stop-timeout-ms default-run-stop-timeout-ms))
