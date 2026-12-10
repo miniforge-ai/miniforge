@@ -16,11 +16,19 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.config.interface.file
-  "Config-file writers that share one lock. Apart from config.interface so bb
-   tasks loading that on a minimal classpath need no anomaly or file-durability."
+  "The strict config-file reader, and config-file writers that share one lock.
+   Apart from config.interface so bb tasks loading that on a minimal classpath
+   need no anomaly or file-durability."
   (:require [ai.miniforge.config.file :as file]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} parse-config
+  "EDN config text read strictly: nil when it is blank or comment-only, the
+   map when it is one EDN map, else an anomaly naming `path` (more than one
+   form, a form that is not a map, or text that is not EDN)."
+  [path text]
+  (file/parse-config path text))
 
 (defn ^{:stratum 0} update-config!
   "Write `(f current)` to `path` under the config lock; `f` gets nil for an

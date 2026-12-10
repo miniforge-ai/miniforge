@@ -23,7 +23,8 @@
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -131,6 +132,10 @@
            (reason (env/acquire! (:c w) (:a w) nil (dissoc (fx/request w (:a w)) :environment/policy-hash)))))
     (is (= :anomalies.agent-environment/invalid-input (reason (env/create-controller {:provider :not-a-provider}))))
     (is (empty? @(:receipts w)))))
+
+(deftest ^{:stratum 1} test-a-built-controller-matches-the-controller-schema
+  (is (m/validate env/Controller (:c (world))))
+  (is (not (m/validate env/Controller {:controller/provider :not-a-provider}))))
 
 (deftest ^{:stratum 1} test-release-of-an-already-deleted-namespace-is-confirmed
   (let [w (world)

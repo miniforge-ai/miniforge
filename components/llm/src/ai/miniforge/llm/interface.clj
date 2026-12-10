@@ -21,6 +21,7 @@
   (:require
    [ai.miniforge.llm.cancellation :as cancellation]
    [ai.miniforge.llm.cost :as cost]
+   [ai.miniforge.llm.cost-estimate :as cost-estimate]
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
    [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
@@ -29,7 +30,8 @@
    [ai.miniforge.llm.protocols.records.llm-client :as records]
    [ai.miniforge.llm.progress-monitor :as pm]
    [ai.miniforge.llm.model-registry :as registry]
-   [ai.miniforge.llm.model-selector :as selector]))
+   [ai.miniforge.llm.model-selector :as selector]
+   [ai.miniforge.llm.usage-ledger :as usage-ledger]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,6 +39,32 @@
 (def ^{:stratum 0} backends
   "Available CLI backends."
   impl/backends)
+
+(def ^{:stratum 0} create-usage-ledger
+  "A new usage ledger for `create-client`'s `:usage-ledger` option. Every
+   call a client with the ledger completes adds its tokens and cost; read
+   the totals with `usage-totals`.
+   (create-usage-ledger)"
+  usage-ledger/create-ledger)
+
+(def ^{:stratum 0} record-usage!
+  "Add a call made outside a client (for example a backend preflight run
+   by the CLI) to a usage ledger. `response` is an LLM response map:
+   `:tokens`, `:cost-usd`, `:usage-unavailable?`. Returns `response`.
+   (record-usage! ledger response)"
+  usage-ledger/record!)
+
+(defn ^{:stratum 0} client-usage-ledger
+  "The usage ledger `client` was created with, or nil."
+  [client]
+  (:usage-ledger client))
+
+(defn ^{:stratum 0} usage-totals
+  "The totals in a usage ledger: `:calls`, `:tokens`, `:cost-usd`, plus
+   `:tokens-unavailable?` / `:cost-unavailable?` when part of either is
+   unknown."
+  [ledger]
+  @ledger)
 
 (def ^{:stratum 0} call-with-cancel-signal
   "Call f with `cancelled?` (a zero-argument function) as the cancel check
@@ -460,6 +488,12 @@
    model-id string. Returns 0.0 for unknown / unpriced models.
    See ai.miniforge.llm.cost/estimate-cost."
   cost/estimate-cost)
+
+(def ^{:stratum 0} known-cost-estimate
+  "The cost-table estimate for `usage` on `model-id`, or nil when it cannot
+   be known: a missing count, prompt-cache tokens, an unpriced model, or a
+   prompt beyond the price's range."
+  cost-estimate/known-estimate)
 
 (def ^{:stratum 0} pricing-for-model
   "Look up {:input-per-1m :output-per-1m} pricing for a model-id.
