@@ -450,8 +450,11 @@
   configurable/create-merge-trigger)
 
 (def ^{:stratum 0} stop-trigger!
-  "Stop a trigger: unsubscribe and cancel pending work. Args:
-   [trigger-handle] (the map returned by create-event-trigger). Returns nil."
+  "Stop a trigger: unsubscribe, cancel its runs, and wait up to
+   :run-stop-timeout-ms (config/workflow/trigger/defaults.edn) for runs
+   already running to end, since a cancelled run still cleans up. Args:
+   [trigger-handle] (the map returned by create-event-trigger). Returns
+   the run-specs of runs still running when the wait ended."
   configurable/stop-trigger!)
 
 (def ^{:stratum 0} load-state-profile-provider

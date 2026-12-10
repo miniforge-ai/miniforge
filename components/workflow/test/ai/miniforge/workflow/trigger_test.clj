@@ -18,9 +18,43 @@
 (ns ai.miniforge.workflow.trigger-test
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.workflow.trigger :as trigger]
-            [ai.miniforge.workflow.trigger-match :as match]))
+            [ai.miniforge.workflow.trigger-defaults :as defaults]
+            [ai.miniforge.workflow.trigger-match :as match])
+  (:import [java.util.concurrent Semaphore]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} cleanup-ms
+  "How long a stub run's cleanup takes once it is interrupted: long
+   enough that a stop which does not wait for it returns first."
+  200)
+
+(def ^{:stratum 0} short-stop-timeout-ms
+  "Stop wait for the test whose run ignores interruption, so it does not
+   sit out the configured wait."
+  100)
+
+(def ^{:stratum 0} start-wait-ms
+  "Upper bound for a stub run to begin, so a run that never begins fails
+   the test instead of hanging it."
+  5000)
+
+(def ^{:stratum 0} deploy-rule
+  "A rule that starts :deploy on every merged PR."
+  {:on :pr/merged :run {:workflow-id :deploy}})
+
+(defn ^{:stratum 0} load-stub
+  "A workflow loader that loads an empty workflow."
+  [_workflow-id _version _opts]
+  {:workflow {}})
+
+(defn ^{:stratum 0} uninterruptible-run
+  "A run-pipeline that signals `started` and blocks, ignoring
+   interruption, until `gate` is released."
+  [started ^Semaphore gate]
+  (fn [_ _ _]
+    (deliver started true)
+    (.acquireUninterruptibly gate)))
 
 ;; matches-trigger? tests
 (deftest ^{:stratum 0} matches-trigger?-exact-match-test
@@ -211,15 +245,60 @@
                    (trigger/fire-workflow {:workflow-id :deploy} {} {}
                                           load-wf (fn [_ _ _] (throw (ex-info "boom" {})))))))))
 
-(deftest ^{:stratum 0} handle-trigger-event-drops-finished-runs-test
-  (testing "a finished run's future leaves the atom when the next run starts"
-    (let [finished (future :finished)
+(deftest ^{:stratum 0} trigger-defaults-test
+  (testing "the shipped config/workflow/trigger/defaults.edn passes its schema"
+    (is (contains? @defaults/defaults :run-stop-timeout-ms))
+    (is (pos-int? (defaults/run-stop-timeout-ms)))))
+
+(deftest ^{:stratum 0} cancel-run-before-it-begins-test
+  (testing "a run stopped before its body begins is done at once and never runs the body"
+    (let [run (trigger/new-run {:workflow-id :deploy})
+          ran (atom false)]
+      (trigger/cancel-run! (assoc run :future (future nil)))
+      (is (realized? (:done run)))
+      (trigger/run-once! run #(reset! ran true))
+      (is (false? @ran)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} interruptible-run
+  "A run-pipeline that signals `started`, blocks until interrupted, then
+   takes cleanup-ms to clean up and signals `cleaned`."
+  [started cleaned]
+  (fn [_ _ _]
+    (deliver started true)
+    (try @(promise)
+         (finally (Thread/sleep cleanup-ms) (deliver cleaned true)))))
+
+(deftest ^{:stratum 1} handle-trigger-event-drops-finished-runs-test
+  (testing "a finished run leaves the atom when the next run starts"
+    (let [finished (trigger/new-run {:workflow-id :deploy})
           release  (promise)
-          futures  (atom [finished])]
-      @finished
-      (trigger/handle-trigger-event [{:on :pr/merged :run {:workflow-id :deploy}}] {} futures
-                                    (fn [_ _ _] {:workflow {}}) (fn [_ _ _] @release)
+          runs     (atom [finished])]
+      (deliver (:done finished) true)
+      (trigger/handle-trigger-event [deploy-rule] {} runs load-stub (fn [_ _ _] @release)
                                     {:event/type :pr/merged})
-      (is (= 1 (count @futures)))
-      (is (not-any? #(identical? finished %) @futures))
+      (is (= 1 (count @runs)))
+      (is (not-any? #(identical? finished %) @runs))
       (deliver release nil))))
+
+(deftest ^{:stratum 1} stop-runs-reports-runs-past-the-wait-test
+  (testing "a run still running when the wait ends is returned instead of waited for"
+    (let [started (promise) gate (Semaphore. 0) runs (atom [])]
+      (with-redefs [defaults/run-stop-timeout-ms (constantly short-stop-timeout-ms)]
+        (trigger/handle-trigger-event [deploy-rule] {} runs load-stub (uninterruptible-run started gate)
+                                      {:event/type :pr/merged})
+        (is (deref started start-wait-ms false) "premise: the run began")
+        (is (= [{:workflow-id :deploy}] (trigger/stop-runs! runs))))
+      (.release gate))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} stop-runs-waits-for-cleanup-test
+  (testing "stopping returns after a cancelled run's own cleanup, not when its future reports done"
+    (let [started (promise) cleaned (promise) runs (atom [])]
+      (trigger/handle-trigger-event [deploy-rule] {} runs load-stub (interruptible-run started cleaned)
+                                    {:event/type :pr/merged})
+      (is (deref started start-wait-ms false) "premise: the run began")
+      (is (= [] (trigger/stop-runs! runs)))
+      (is (realized? cleaned) "the run's cleanup ended before stop returned"))))
