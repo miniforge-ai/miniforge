@@ -27,6 +27,7 @@
    [ai.miniforge.pipeline-plan.identity :as identity]
    [ai.miniforge.pipeline-plan.messages :as msg]
    [ai.miniforge.pipeline-plan.schema :as schema]
+   [ai.miniforge.pipeline-plan.source :as source]
    [cheshire.core :as json]
    [clojure.edn :as edn]
    [slingshot.slingshot :refer [try+]]))
@@ -120,17 +121,21 @@
 (defn ^{:stratum 2} decode
   "The admitted plan in JSON `text`, or an `:invalid-input` anomaly when the
    text does not read, the plan does not match the schema, a stage's JSON
-   fields disagree with its EDN, or the ids do not derive from the request
-   key and stage names."
+   fields disagree with its EDN, the ids do not derive from the request key
+   and stage names, or the pipeline rebuilt from the stages does not match
+   the pipeline hash."
   [text]
   (let [{:keys [plan stages]} (read-plan text)
         valid?                (boolean (and plan (schema/valid-plan? plan)))
-        disagreeing           (when valid? (some identity (map disagreeing-name (:plan/stages plan) stages)))]
+        disagreeing           (when valid? (some identity (map disagreeing-name (:plan/stages plan) stages)))
+        rebuilt-hash          (when valid? (source/pipeline-hash (source/plan-pipeline plan)))
+        hash-matches?         (= rebuilt-hash (get-in plan [:plan/hashes :pipeline]))]
     (cond
       (nil? plan)                     (refusal :wire/unreadable {})
       (not valid?)                    (refusal :wire/invalid {})
       disagreeing                     (refusal :wire/fields-disagree {:name disagreeing})
       (not (ids-derive? plan))        (refusal :wire/identity-mismatch {})
+      (not hash-matches?)             (refusal :wire/hash-mismatch {})
       :else                           plan)))
 
 (comment

@@ -7,7 +7,7 @@
   "The admission request needs a non-empty key and a pipeline whose stages each have a name and a family."
 
   :admit/not-plain-data
-  "The pipeline, environment or inputs hold a value that is not plain data, such as a function or a connector instance."
+  "The pipeline, environment or inputs hold a value that is not plain data, such as a function or a connector instance, or one that does not read back as the same EDN."
 
   :admit/duplicate-stage
   "More than one stage is named {name}."
@@ -37,4 +37,7 @@
   "Stage {name}'s JSON fields disagree with its EDN."
 
   :wire/identity-mismatch
-  "The plan's run and stage ids do not derive from its request key and stage names."}}
+  "The plan's run and stage ids do not derive from its request key and stage names."
+
+  :wire/hash-mismatch
+  "The plan's pipeline and stages do not match its pipeline hash."}}

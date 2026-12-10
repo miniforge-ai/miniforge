@@ -26,18 +26,31 @@
    [ai.miniforge.pipeline-plan.identity :as identity]
    [ai.miniforge.pipeline-plan.messages :as msg]
    [ai.miniforge.pipeline-plan.schema :as schema]
-   [clojure.string :as str]))
+   [ai.miniforge.pipeline-plan.source :as source]
+   [clojure.edn :as edn]
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} plain-node?
   "True for a Clojure collection that is not a record, and for nil, strings,
-   keywords, symbols, booleans, numbers and UUIDs. Functions, atoms, records,
-   Java collections and other objects are not plain data."
+   characters, keywords, symbols, booleans, numbers and UUIDs. Functions,
+   atoms, records, Java collections and other objects are not plain data."
   [x]
   (if (coll? x)
     (not (record? x))
-    (or (nil? x) (string? x) (keyword? x) (symbol? x) (boolean? x) (number? x) (uuid? x))))
+    (or (nil? x) (string? x) (char? x) (keyword? x) (symbol? x) (boolean? x) (number? x) (uuid? x))))
+
+(defn- ^{:stratum 0} reads-back?
+  "True when `x`'s canonical EDN reads back as an equal value, so a plan
+   built from it survives the wire. A keyword with a space, a float or NaN
+   does not."
+  [x]
+  (try+
+   (= x (edn/read-string (hash/canonical-edn x)))
+   (catch Exception _ false)
+   (catch map? _ false)))
 
 (defn- ^{:stratum 0} duplicate-name [stages]
   (->> stages (map :stage/name) frequencies (filter #(< 1 (val %))) ffirst))
@@ -63,7 +76,7 @@
 (defn- ^{:stratum 0} request-hashes
   "Hashes of the pipeline, the environment as written and the inputs."
   [request]
-  (let [pipeline    (hash/content-hash (:request/pipeline request))
+  (let [pipeline    (source/pipeline-hash (:request/pipeline request))
         environment (hash/content-hash (get request :request/environment {}))
         inputs      (hash/content-hash (get request :request/inputs {}))]
     {:pipeline    pipeline
@@ -124,13 +137,14 @@
    anomaly; an invalid request or prior is an `:invalid-input` anomaly."
   [request prior]
   (let [valid?  (schema/valid-request? request)
+        plain?  (and valid? (plain-data? request) (reads-back? request))
         stages  (when valid? (get-in request [:request/pipeline :pipeline/stages]))
         dup     (duplicate-name stages)
         unknown (unknown-dependency stages)
         cycle   (when-not unknown (cycle-names stages))]
     (cond
       (not valid?)                (refusal :invalid-input :admit/invalid-request {})
-      (not (plain-data? request)) (refusal :invalid-input :admit/not-plain-data {})
+      (not plain?)                (refusal :invalid-input :admit/not-plain-data {})
       dup                         (refusal :invalid-input :admit/duplicate-stage {:name dup})
       unknown                     (refusal :invalid-input :admit/unknown-dependency unknown)
       cycle                       (refusal :invalid-input :admit/dependency-cycle {:names cycle})
