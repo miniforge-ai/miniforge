@@ -6,7 +6,7 @@
 
 # miniforge Specification Index
 
-**Version:** 0.30.0-draft
+**Version:** 0.31.0-draft
 **Date:** 2026-12-09
 **Status:** Living specification during OSS development
 
@@ -65,7 +65,7 @@ They use RFC 2119 terminology (MUST, SHALL, SHOULD, MAY).
 | N5 supervisory deltas | Miniforge SDLC control-plane producers and consumers |
 | N7-N10 | Miniforge Fleet/SDLC capabilities |
 | N11 + runtime-adapter and egress-control deltas | Governed task runtimes in Core and consuming products |
-| N12-N13 | Miniforge agent context and policy-guidance runtime |
+| N12-N13 + rule-graph delta | Miniforge agent context and policy-guidance runtime |
 | N14 | Experimental Miniforge deliberation runs, scoped by N14 §0.4 |
 | N15 | minibench/workbench evaluation protocol and N14 promotion gates |
 
@@ -255,6 +255,7 @@ and their N5/N7/N10 references):
 | [N5-delta-4-automation-edge-correlator.md](normative/N5-delta-4-automation-edge-correlator.md) | N5 supervisory | Miniforge automation causality |
 | [N11-delta-runtime-adapter.md](normative/N11-delta-runtime-adapter.md) | N11 | Governed task runtimes |
 | [N11-delta-2-egress-control.md](normative/N11-delta-2-egress-control.md) | N11, N11 runtime-adapter | Governed task runtimes |
+| [N13-delta-rule-graph-delivery.md](normative/N13-delta-rule-graph-delivery.md) | N13 | Miniforge policy delivery |
 
 ### N7 — Operational Policy Synthesis With Verification ✅
 
@@ -281,6 +282,9 @@ Decision source for §5.5 and N10 §1.5:
 
 Recovery timing clarification for §5.5 and N10 §1.5:
 [bounded plan and just-in-time exact grants approval](../docs/pull-requests/2026-11-06-docs-opsv-recovery-authority-timing.md#approval-record).
+
+Decision source for §5.4, §7.3, and N10 §1.6:
+[separate permanent-apply authority approval](../docs/pull-requests/2026-12-09-feat-opsv-permanent-apply-contract.md#approval-record).
 
 ### N8 — Observability Control Interface 🆕
 
@@ -441,6 +445,8 @@ Defines:
   re-promoted (§9)
 - Objective + metrics: minimize injected tokens s.t. gate-pass holds; unattributed findings signal missing detectors
   (§10)
+- Draft amendment through the indexed rule-graph delta: changeset-keyed rule queries (delta §4–§6), enforcement
+  classes and frontmatter decoupled from enforcement (delta §7)
 
 ---
 
@@ -679,9 +685,14 @@ Normative specs are enforced by:
 
 ## Version History
 
-- **0.30.0-draft** (2026-12-09) - Indexed N11-delta-2 (egress control), draft 0.1.0: network profiles,
+- **0.31.0-draft** (2026-12-09) - Indexed N11-delta-2 (egress control), draft 0.1.0: network profiles,
   per-capsule egress proxy, exact-host allowlist, destination guard, credential tokens, per-capsule CA, and
   Kubernetes fail-closed rule. Its events and evidence keys are proposed only, pending N3 and N6 registration.
+
+- **0.30.0-draft** (2026-12-09) - Added the N13 rule-graph delivery delta as a draft proposal, not approved.
+  Under it, agents get rules from a deterministic query keyed by phase, task type and changeset, and
+  frontmatter stops deciding delivery. The delta records measured delivery paths and adds `N13D.RG.*`
+  requirements. It also corrects N13 §9 for rules that only the reviewer enforces. No runtime behavior changes.
 
 - **0.29.2-draft** (2026-11-15) - Operator-approved full-stop containment
   contract across N8/N11 and safe checkpoint recovery in the N2 delta, with

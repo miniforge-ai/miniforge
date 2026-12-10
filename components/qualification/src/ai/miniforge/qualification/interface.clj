@@ -60,7 +60,8 @@
    reads git there, and a caller that passes another vouches for it).
 
    Returns {:report r :paths {:edn :json}}; {:report r :write-failure
-   message}; {:report r :invalid-report problems}, writing nothing, when the
+   message}, which can leave a JSON report without its EDN (the EDN is the
+   record); {:report r :invalid-report problems}, writing nothing, when the
    assembled report is not a valid Report (for example no usable
    `:command`); or {:invalid-gate problems}. A scenario that throws or
    returns malformed output still yields a report: every criterion unrun,

@@ -51,6 +51,15 @@
   "Label value marking resources this provider created."
   "miniforge-agent-environment")
 
+(def ^{:stratum 0} pod-security-labels
+  "Pod Security Admission labels on every environment namespace. The
+   restricted standard, which the provider's pods meet, is enforced, so a
+   pod made there with host access or privilege is refused. The version is
+   named, since an absent one takes the cluster's configured default, which
+   may be an older standard."
+  {"pod-security.kubernetes.io/enforce" "restricted"
+   "pod-security.kubernetes.io/enforce-version" "latest"})
+
 (def ^{:stratum 0} container-security
   {:allowPrivilegeEscalation false
    :readOnlyRootFilesystem true
@@ -156,7 +165,7 @@
 (defn ^{:stratum 2} namespace-manifest
   "The environment's namespace, annotated with `profile` when there is one."
   [target request profile]
-  (let [metadata (cond-> {:name (:target/namespace target) :labels (labels target request)}
+  (let [metadata (cond-> {:name (:target/namespace target) :labels (merge (labels target request) pod-security-labels)}
                    profile (assoc :annotations {handle/profile-annotation profile}))]
     {:apiVersion "v1"
      :kind "Namespace"

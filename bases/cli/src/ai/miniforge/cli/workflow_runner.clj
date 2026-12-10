@@ -43,7 +43,8 @@
    [slingshot.slingshot :refer [try+ throw+]]
    [ai.miniforge.dag-executor.interface :as gc-queue]
    [ai.miniforge.cli.worktree :as worktree]
-   [ai.miniforge.cli.workflow-runner.gc-hooks :as gc-hooks]))
+   [ai.miniforge.cli.workflow-runner.gc-hooks :as gc-hooks]
+   [ai.miniforge.llm.interface :as llm]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -202,7 +203,10 @@
           {:keys [load-workflow run-pipeline]} (setup/resolve-workflow-interface)
           ;; Create initial LLM client for workflow selection
           backend-override (:backend opts)
-          selection-llm-client (context/create-llm-client nil spec quiet backend-override)
+          ;; Counts every LLM call of the run, helper calls too, for the summary.
+          usage-ledger (llm/create-usage-ledger)
+          selection-llm-client (context/create-llm-client nil spec quiet backend-override
+                                                          usage-ledger)
           _ (context/refuse-network-access-when-governed! mode selection-llm-client)
           workflow-type (setup/select-workflow-type spec selection-llm-client quiet)
           workflow-version (get spec :spec/workflow-version "latest")
@@ -228,7 +232,8 @@
           ;; :pause / :resume / :cancel interventions.
           control-state (es/create-control-state)
           ;; Create workflow-specific LLM client for execution
-          llm-client (context/create-llm-client workflow spec quiet backend-override)
+          llm-client (context/create-llm-client workflow spec quiet backend-override
+                                                usage-ledger)
           _ (context/refuse-network-access-when-governed! mode llm-client)
           callbacks (setup/create-phase-callbacks quiet)
           base-context (let [ctx (context/create-workflow-context
@@ -287,7 +292,8 @@
                                            :event-stream event-stream
                                            :workflow-id workflow-id
                                            :sandbox-cleanup sandbox-cleanup
-                                           :opts opts})
+                                           :opts opts
+                                           :usage-ledger usage-ledger})
               status (workflow/run-outcome result)]
           (spec-kanban/finish-spec! provenance result)
           ;; Trigger meta-loop learning cycle in background. A cancel is

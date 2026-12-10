@@ -112,6 +112,15 @@
    :task (pr-budget/run nil)}
 
   ;; ──────────────────────────────────────────────────────────────────────────
+  ;; Qualification
+  ;; ──────────────────────────────────────────────────────────────────────────
+
+  qualify
+  {:doc  "Run one qualification gate's scenario and write its report under target/qualification: bb qualify <gate-namespace/gate-name>. Gates are listed in resources/qualification/gates.edn."
+   :requires ([ai.miniforge.bb-qualify.interface :as qualify])
+   :task (System/exit (qualify/run! "resources/qualification/gates.edn" "." *command-line-args*))}
+
+  ;; ──────────────────────────────────────────────────────────────────────────
   ;; Testing
   ;; ──────────────────────────────────────────────────────────────────────────
 
@@ -178,6 +187,11 @@
 
   test:kind
   {:doc  "Run the opt-in agent-environment tests against a local kind cluster (needs MINIFORGE_KIND_CONTEXT and MINIFORGE_KIND_KUBECONFIG)"
+   :requires ([test-runner])
+   :task (test-runner/kind-integration)}
+
+  test:native
+  {:doc  "Run the opt-in agent-environment tests against a native cluster named by its API server (needs MINIFORGE_NATIVE_CONTEXT, MINIFORGE_NATIVE_KUBECONFIG, MINIFORGE_NATIVE_SERVER; optional MINIFORGE_NATIVE_SETTINGS)"
    :requires ([test-runner])
    :task (test-runner/kind-integration)}
 
@@ -1069,6 +1083,7 @@
                  "components/opsv-provider-github/src"
                  "components/opsv-provider-github/resources"
                  "components/pr-label-watcher/src"
+                 "components/webhook-intake/src"
                  "components/workbench-orchestration-adapter/src"
                  "components/workbench-orchestration-adapter/resources"
                  "components/workflow-opsv/resources"]
