@@ -58,7 +58,12 @@
     (doseq [path ["ghcr.io/org/team/tool" "ghcr.io/org/my__tool" "registry.example.com:5000/my-org/tool.cli_v2"]]
       (is (not (refused? (on-check 4 assoc :check/image (str path "@sha256:" fx/sha)))) path))
     (doseq [path ["docker.io//busybox" "ghcr.io/org//tool" "ghcr.io/org/tool/" "ghcr.io/org/-tool" "ghcr.io/org/tool."]]
-      (is (refused? (on-check 4 assoc :check/image (str path "@sha256:" fx/sha))) path))))
+      (is (refused? (on-check 4 assoc :check/image (str path "@sha256:" fx/sha))) path)))
+  (testing "each registry host label starts and ends with a letter or digit"
+    (doseq [host ["my-registry.example.com" "reg-1:5000"]]
+      (is (not (refused? (on-check 4 assoc :check/image (str host "/tool@sha256:" fx/sha)))) host))
+    (doseq [host ["-docker.io" "docker-.io" "reg-:5000"]]
+      (is (refused? (on-check 4 assoc :check/image (str host "/tool@sha256:" fx/sha))) host))))
 
 (deftest ^{:stratum 1} test-commands-pass-only-on-exit-zero
   (is (refused? (on-check 3 assoc :check/expect-exit-code 1)))

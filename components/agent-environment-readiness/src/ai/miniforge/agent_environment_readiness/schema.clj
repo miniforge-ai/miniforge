@@ -81,8 +81,10 @@
 
 (def ^{:stratum 1} PinnedImage
   "A registry-qualified reference pinned to a sha256 digest, a tag optional before it. Each
-   repository path component is nonempty, in the OCI distribution grammar."
-  [:re (re-pattern (str "\\A(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?::[0-9]+)?|[a-z0-9-]+:[0-9]+|localhost)"
+   registry host label is an RFC 1123 label, and each repository path component is nonempty,
+   in the OCI distribution grammar."
+  [:re (re-pattern (str "\\A(?:" dns-label-pattern "(?:\\." dns-label-pattern ")+(?::[0-9]+)?"
+                        "|" dns-label-pattern ":[0-9]+|localhost)"
                         "/" image-path-component "(?:/" image-path-component ")*"
                         "(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\\z"))])
 
