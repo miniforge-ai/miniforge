@@ -34,6 +34,9 @@
 
 (deftest ^{:stratum 0} test-the-cluster-domain-and-workload-kinds-are-dns-names
   (is (not (m/validate readiness/ObservedState (dissoc fx/observed :observed/cluster-domain))))
+  ;; A 121-character domain, the cap, is accepted.
+  (is (m/validate readiness/ObservedState (assoc fx/observed :observed/cluster-domain
+                                                 (str (apply str (repeat 60 "a")) "." (apply str (repeat 60 "b"))))))
   ;; The last domain is 122 characters, one past the cap that keeps endpoint names within 253.
   (doseq [domain ["" ".cluster.local" "Cluster.local" "cluster..local" "cluster.local."
                   (apply str (interpose "." (repeat 3 (apply str (repeat 40 "a")))))]]

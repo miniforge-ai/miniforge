@@ -20,16 +20,16 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} max-dns-name-length "The most characters an RFC 1123 subdomain may have." 253)
+
+(def ^{:stratum 0} max-dns-label-length "The most characters an RFC 1035 or RFC 1123 label may have." 63)
+
 (def ^{:stratum 0} NonBlank [:re #"\S"])
 
 (def ^{:stratum 0} DnsLabel
   "An RFC 1035 label, as a Service name is. It has no dots, so it can only
    name a Service in the environment's own namespace."
   [:re #"\A[a-z]([-a-z0-9]{0,61}[a-z0-9])?\z"])
-
-(def ^{:stratum 0} DnsSubdomain
-  "An RFC 1123 subdomain, at most 253 characters: most Kubernetes object names, and a cluster domain."
-  [:and [:string {:max 253}] [:re #"\A[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*\z"]])
 
 (def ^{:stratum 0} NamespaceName "An RFC 1123 label." [:re #"\A[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\z"])
 
@@ -58,18 +58,26 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} DnsSubdomain
+  "An RFC 1123 subdomain, at most 253 characters: most Kubernetes object names, and a cluster domain."
+  [:and [:string {:max max-dns-name-length}]
+   [:re #"\A[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*\z"]])
+
 (def ^{:stratum 1} ClusterDns
   "A Service's name in the cluster: `<service>.<namespace>.svc.<cluster domain>`."
-  [:and [:string {:max 253}]
+  [:and [:string {:max max-dns-name-length}]
    [:re (re-pattern (str "\\A[a-z]([-a-z0-9]{0,61}[a-z0-9])?\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\."
                          (java.util.regex.Pattern/quote service-dns-label)
                          "(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+\\z"))]])
 
-(def ^{:stratum 1} ClusterDomain
-  "A cluster domain of at most 121 characters, so `<service>.<namespace>.svc.<domain>` fits in 253."
-  [:and DnsSubdomain [:string {:max (- 253 63 63 (count service-dns-label) 3)}]])
-
 (def ^{:stratum 1} Argv "The executable, then its arguments." [:and vector? [:cat NonBlank [:* :string]]])
+
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} ClusterDomain
+  "A cluster domain of at most 121 characters, so `<service>.<namespace>.svc.<domain>` fits in 253."
+  [:and DnsSubdomain
+   [:string {:max (- max-dns-name-length (* 2 max-dns-label-length) (count service-dns-label) (count "..."))}]])
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

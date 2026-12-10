@@ -138,9 +138,9 @@ Limits of this change:
    a dependency unready; a failed Job decides over the unready API and endpoint-less Service it
    leaves, which still fail their steps; endpoints use a non-default cluster domain; a Deployment
    and a StatefulSet named `api` give distinct steps; invalid input is an anomaly.
-5. Component suite: 23 tests, 140 assertions. With `opt-in-profile-test`, from the repo root: 25
-   tests, 147 assertions.
-6. Mutations, one at a time in one JVM: 51 mutants, each caught. They remove each closed map, the
+5. Component suite: 23 tests, 141 assertions. With `opt-in-profile-test`, from the repo root: 25
+   tests, 148 assertions.
+6. Mutations, one at a time in one JVM: 52 mutants, each caught. They remove each closed map, the
    Service-name, port, path, image and cluster DNS patterns, the exit-0 expectation, the argv's
    executable, the contract, the one-check minimum and both uniqueness checks; break the reason table
    (a duplicate code, a zero code, two reasons swapped, the table schema's checks) and precedence; and
