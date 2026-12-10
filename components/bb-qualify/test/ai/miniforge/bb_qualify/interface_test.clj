@@ -21,7 +21,9 @@
    else with exit 2."
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.bb-proc.interface :as proc]
             [ai.miniforge.bb-qualify.interface :as qualify]
+            [ai.miniforge.bb-test-runner.interface :as test-runner]
             [clojure.java.io :as io])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
@@ -52,6 +54,22 @@
       (let [{:keys [argv] :as plan} (qualify/launch-plan registry [arg] env)]
         (is (= ["clojure" "-M:dev:test" "-m" "ai.miniforge.fixture.gate" "bb" "qualify" "fixture/gate"] argv))
         (is (= {"PATH" "/usr/bin" "GIT_SSH_COMMAND" "ssh"} (:env plan)))))))
+
+(deftest ^{:stratum 1} test-run-launches-from-root-and-returns-child-exit
+  (testing "given a registered gate → one launch of its argv from the root, with the sanitized env and inherited streams; the child's exit code, zero or not, is returned"
+    (let [dir  (str (Files/createTempDirectory "bb-qualify" (make-array FileAttribute 0)))
+          path (str (io/file dir "gates.edn"))]
+      (spit path (pr-str registry))
+      (doseq [code [0 3]]
+        (let [calls (atom [])]
+          (with-redefs [proc/sh (fn [opts & argv] (swap! calls conj [opts (vec argv)]) {:exit code})]
+            (is (= code (qualify/run! path dir ["fixture/gate"]))))
+          (let [[[opts argv] & more] @calls]
+            (is (nil? more))
+            (is (= ["clojure" "-M:dev:test" "-m" "ai.miniforge.fixture.gate" "bb" "qualify" "fixture/gate"] argv))
+            (is (= dir (:dir opts)))
+            (is (= (test-runner/sanitize-git-worktree-env (into {} (System/getenv))) (:env opts)))
+            (is (= [:inherit :inherit :inherit] ((juxt :in :out :err) opts)))))))))
 
 (deftest ^{:stratum 1} test-anything-else-is-refused
   (testing "given no gate, two gates, an unqualified id, an unknown gate, or a malformed entry → an anomaly naming the known gates where useful"

@@ -59,7 +59,10 @@ promised crash-safe report files once the command-line entry point existed.
    colon, launches its `-main` with the repeat command and without
    `GIT_DIR`/`GIT_INDEX_FILE` (other variables kept); no argument, two, an
    unqualified id, an unknown gate and a malformed entry are anomalies of the
-   right type; an unknown gate exits 2 without launching.
+   right type; an unknown gate exits 2 without launching. `run!` on a
+   registered gate, with `proc/sh` stubbed, launches once with the gate's
+   argv, the root as `:dir`, the sanitized environment and inherited
+   streams, and returns the child's exit code, 0 or 3.
 2. Writer tests: a temp write that fails leaves no file; publishing onto an
    existing file throws and keeps it; an existing JSON or EDN fails the run,
    keeps the existing file, and leaves nothing else; a directory sync that
@@ -69,7 +72,9 @@ promised crash-safe report files once the command-line entry point existed.
    exactly the two report files.
 3. Mutation checks: removing the environment stripping, the one-argument
    check, the JSON rollback, the temp-file deletion, the failed-write
-   cleanup, the directory sync, or newest-first rollback each fails a test.
+   cleanup, the directory sync, or newest-first rollback each fails a test,
+   as does launching without the environment, from another directory, or
+   without returning the child's exit code.
 4. By hand: `bb qualify` with no argument, an unknown gate and two arguments
    prints the usage or unknown-gate message and exits 2; a probe registry
    entry launches a JVM, and its exit code 1 comes back.
