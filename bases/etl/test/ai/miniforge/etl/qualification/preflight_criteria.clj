@@ -76,29 +76,41 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} shipped-packs
-  "Every shipped pack validates, and none is left out of the list."
+  "Every listed pack has exactly one validation result and validates, and no
+   pack is left out of the list."
   [{:keys [packs unlisted-packs]}]
-  (let [pass?    (boolean (and (seq packs) (every? :valid? packs) (empty? unlisted-packs)))
+  (let [listed   (map first fx/shipped-packs)
+        results  (map :pipeline packs)
+        missing  (vec (remove (set results) listed))
+        one-each (= (sort listed) (sort results))
+        pass?    (boolean (and one-each (every? :valid? packs) (empty? unlisted-packs)))
         evidence {:packs    packs
+                  :missing  missing
                   :unlisted unlisted-packs}]
     (result :preflight/shipped-packs pass? :reason/shipped-packs [] evidence)))
 
 (defn- ^{:stratum 1} runner-refusal?
-  "Refused before any I/O, naming exactly the expected problem by stage id."
+  "Refused before any I/O, naming exactly the expected problem by stage id.
+   Both connectors' call recordings must be present: a missing one is no
+   evidence that the connector was not called."
   [runs fixture]
   (let [run (get runs (:fixture/id fixture))]
     (and (refused-before-io? run)
+         (vector? (:source-calls run))
+         (vector? (:sink-calls run))
          (= [(expected-problem fixture)] (:problems run)))))
 
 (defn- ^{:stratum 1} etl-refusal?
   "Refused before any stage ran or anything published, naming exactly the
    expected problem. The ETL resolver mints stage ids, so the id is checked
-   to be present, not equal."
+   to be present, not equal. The ETL path records no connector calls, so
+   `:published?` must be recorded as false."
   [runs fixture]
   (let [run              (get runs (:fixture/id fixture))
         [problem & more] (:problems run)
         expected         (dissoc (expected-problem fixture) :stage/id)]
     (and (refused-before-io? run)
+         (false? (:published? run))
          (nil? more)
          (uuid? (:stage/id problem))
          (= expected (dissoc problem :stage/id)))))
@@ -120,14 +132,22 @@
          (true? (:pass-through? stage)))))
 
 (defn- ^{:stratum 1} rule-ran?
-  "Ran and published, with the validate stage completed and no rule errors."
+  "Ran and published, with the validate stage completed, no rule errors,
+   and a quality report over every input record that rejected exactly the
+   fixture's records."
   [runs fixture]
-  (let [run    (get runs (:fixture/id fixture))
-        middle (stage-run run (:middle fx/stage-names))]
+  (let [run      (get runs (:fixture/id fixture))
+        middle   (stage-run run (:middle fx/stage-names))
+        quality  (:quality middle)
+        rejected (:fixture/rejected fixture)
+        total    (count fx/input-records)]
     (and (true? (:success? run))
          (published? run)
          (= :completed (:status middle))
-         (empty? (:rule-errors middle)))))
+         (empty? (:rule-errors middle))
+         (= [total (- total (count rejected)) (count rejected)]
+            ((juxt :total :passed :failed) quality))
+         (= rejected (mapv :record-index (:violations quality))))))
 
 (defn- ^{:stratum 1} child-refused?
   "The spawned child failed as a configuration error and nothing published."

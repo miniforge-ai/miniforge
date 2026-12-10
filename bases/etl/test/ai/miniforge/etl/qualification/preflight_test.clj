@@ -52,22 +52,33 @@
 
 (defn- ^{:stratum 0} drop-problem-kind [docs] (str/replace docs "`:transform/unresolved`" ""))
 
-;------------------------------------------------------------------------------ Layer 1
+(defn- ^{:stratum 0} drop-source-calls [run] (dissoc run :source-calls))
 
-(def ^{:stratum 1} ^:private observed (delay (observe/observe (runs/workspace-root))))
+(defn- ^{:stratum 0} drop-sink-calls [run] (dissoc run :sink-calls))
 
-(defn- ^{:stratum 1} on-middle
-  "Apply `f` to the middle stage's run."
-  [f]
-  (fn [stage-runs] (mapv #(if (middle? %) (f %) %) stage-runs)))
+(defn- ^{:stratum 0} drop-published [run] (dissoc run :published?))
 
-(deftest ^{:stratum 1} test-gate-is-registered
+(defn- ^{:stratum 0} drop-quality [stage-run] (dissoc stage-run :quality))
+
+(defn- ^{:stratum 0} rejected-nothing [stage-run]
+  (update stage-run :quality assoc :passed (count fx/input-records) :failed 0 :violations []))
+
+(def ^{:stratum 0} ^:private observed (delay (observe/observe (runs/workspace-root))))
+
+(deftest ^{:stratum 0} test-gate-is-registered
   (testing "the gate is valid, and bb qualify launches this namespace for its id"
     (let [registry (edn/read-string (slurp (io/file (runs/workspace-root) "resources/qualification/gates.edn")))
           entry    (get registry (:gate/id preflight/gate))]
       (is (m/validate qualification/Gate preflight/gate))
       (is (= 'ai.miniforge.etl.qualification.preflight (:ns entry)))
       (is (some? (ns-resolve (:ns entry) '-main))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} on-middle
+  "Apply `f` to the middle stage's run."
+  [f]
+  (fn [stage-runs] (mapv #(if (middle? %) (f %) %) stage-runs)))
 
 (deftest ^{:stratum 1} test-gate-passes-through-the-harness
   (testing "given this workspace and a clean build → the harness accepts the output and every criterion passes, in gate order"
@@ -105,6 +116,13 @@
              [criteria/rule-execution-error [:runner :rule-throws :stage-runs] (on-middle as-configuration-error) "wrong error kind"]
              [criteria/rule-execution-error [:runner :rule-malformed-verdict :stage-runs] (on-middle as-threw) "wrong rule-error kind"]
              [criteria/rule-execution-error [:runner :rule-rejects-first :stage-runs] (on-middle as-threw) "rejection as rule error"]
+             [criteria/rule-execution-error [:runner :rule-rejects-first :stage-runs] (on-middle rejected-nothing) "rejecting rule rejected nothing"]
+             [criteria/rule-execution-error [:runner :rule-accepts :stage-runs] (on-middle drop-quality) "no quality report"]
+             [criteria/structured-refusal [:runner :unresolved-transform] drop-source-calls "source calls not recorded"]
+             [criteria/structured-refusal [:runner :unresolved-transform] drop-sink-calls "sink calls not recorded"]
+             [criteria/before-io [:runner :sink-without-publish-role] drop-sink-calls "refusal sink calls not recorded"]
+             [criteria/structured-refusal [:etl :unresolved-transform] drop-published "ETL output not recorded"]
+             [criteria/shipped-packs [:packs] rest "a pack's result missing"]
              [criteria/shipped-packs [:packs 0 :valid?] (constantly false) "pack invalid"]
              [criteria/shipped-packs [:unlisted-packs] (constantly ["packs/data-foundry/new/pipelines/new.edn"]) "unlisted pack"]
              [criteria/stage-docs [:docs] drop-problem-kind "problem kind undocumented"]

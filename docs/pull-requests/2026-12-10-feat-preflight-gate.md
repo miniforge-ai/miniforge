@@ -49,12 +49,13 @@ Criteria and the acceptance rows they cover:
 
 1. `:preflight/before-io` (row 1): every refusal fixture is refused with no
    stage run and no connector call, naming exactly its problem; every
-   control runs and publishes.
+   control runs and publishes. Both connectors' call recordings must be
+   present: a missing recording is not evidence of no call.
 2. `:preflight/structured-refusal` (row 2): the four named faults, on both
    paths, each name the stage and the missing capability. Through the
    runner, the sink is never called. Through the ETL entry point, which
-   exposes no call counts, nothing is scheduled and no output file is
-   written.
+   exposes no call counts, nothing is scheduled and `:published?` is
+   recorded as false; a missing `:published?` fails.
 3. `:preflight/explicit-pass-through` (row 3): declared pass-through runs
    with `:pass-through? true` on its stage run, on both paths and for a
    spawned child; undeclared stages are refused; a spawned child with no
@@ -62,9 +63,12 @@ Criteria and the acceptance rows they cover:
 4. `:preflight/rule-execution-error` (row 4): each broken rule fails its
    stage with `:error-kind :execution` and only the expected rule-error
    kind, and nothing publishes; the accepting and rejecting rules complete
-   and publish with no rule errors.
-5. `:preflight/shipped-packs` (row 5, packs): every shipped pack validates
-   through the ETL entry point and none is left out.
+   and publish with no rule errors, and their quality reports cover every
+   input record and reject exactly the fixture's `:fixture/rejected`
+   records.
+5. `:preflight/shipped-packs` (row 5, packs): every listed pack has
+   exactly one validation result and validates through the ETL entry
+   point, and no pack on disk is left out of the list.
 6. `:preflight/stage-docs` (row 5, docs): the user guide has the required,
    optional, spawned-stage and broken-rule sections and names every problem
    kind the fixtures produced.
@@ -77,13 +81,17 @@ Criteria and the acceptance rows they cover:
    2. `run-gate!` with a pinned clean build writes a report with verdict
       pass and every criterion passing in gate order. This runs the
       harness's own check that the output is plain data.
-   3. Nineteen tampered observations each fail their criterion with a
+   3. Twenty-six tampered observations each fail their criterion with a
       reason. They cover each check: a missing or failed control, a source
       opened, a fault scheduled, a sink opened, an ETL run that published,
       named no problem or named a non-UUID stage id, a missing receipt on
       either path, a child that ran, a wrong error kind or rule-error kind,
-      a rejection reported as a rule error, an invalid or unlisted pack, an
-      undocumented problem kind and no user guide.
+      a rejection reported as a rule error, a rejecting rule that rejected
+      nothing, a missing quality report, a missing source or sink call
+      recording, a missing ETL `:published?`, a missing, invalid or
+      unlisted pack, an undocumented problem kind and no user guide.
+      Against the criteria before this change, each of the seven rows
+      added for review findings passes when it should fail.
 2. By hand: `bb qualify pipeline/preflight` on a clean tree at 93fba9b8b
    reports verdict pass, 6 of 6 criteria passed, exits 0 and writes the
    EDN and JSON report under `target/qualification/pipeline.preflight/`.
