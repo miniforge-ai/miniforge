@@ -33,6 +33,17 @@
   "The usage a Codex preflight turn reports; arbitrary but distinct."
   {:input_tokens 13600 :output_tokens 89})
 
+(def ^{:stratum 0} priced-model
+  "A Codex model in the cost table."
+  "gpt-5.4")
+
+(defn ^{:stratum 0} ledger-totals
+  "The totals of a ledger that recorded only `response`."
+  [response]
+  (let [ledger (llm/create-usage-ledger)]
+    (llm/record-usage! ledger response)
+    (llm/usage-totals ledger)))
+
 (defn ^{:stratum 0} codex-lines
   "A Codex preflight run's JSONL output: the answer, then `turn-usage`."
   [turn-usage]
@@ -42,39 +53,59 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} preflight-usage-reads-each-backend-test
+(def ^{:stratum 1} probe-tokens
+  "`probe-usage`'s input and output tokens together."
+  (+ (:input_tokens probe-usage) (:output_tokens probe-usage)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} preflight-usage-reads-each-backend-test
   (testing "Codex: the turn.completed usage"
-    (is (= {:tokens 13689}
+    (is (= {:tokens probe-tokens :usage {:input-tokens 13600 :output-tokens 89}}
            (support/preflight-usage (get llm/backends :codex)
-                                    (str/join "\n" (codex-lines probe-usage)) false))))
+                                    (str/join "\n" (codex-lines probe-usage)) nil))))
+  (testing "Codex on a priced model: the cost-table estimate, as for any other call"
+    (let [usage {:input-tokens 13600 :output-tokens 89}
+          resp (support/preflight-usage (get llm/backends :codex)
+                                        (str/join "\n" (codex-lines probe-usage)) priced-model)]
+      (is (= (llm/known-cost-estimate usage priced-model) (:cost-usd resp)))
+      (is (pos? (:cost-usd resp)))))
   (testing "Claude: the JSON result's usage and cost"
-    (is (= {:tokens 120 :cost-usd 0.004}
+    (is (= {:tokens 120 :cost-usd 0.004 :usage {:input-tokens 100 :output-tokens 20}}
            (support/preflight-usage
             (get llm/backends :claude)
             (json/generate-string {:type "result" :result "{\"ok\":true}"
                                    :usage {:input_tokens 100 :output_tokens 20}
                                    :total_cost_usd 0.004})
-            false))))
+            nil))))
+  (testing "Claude reading only its cache, with no cost: the cost is unknown, not $0"
+    (let [resp (support/preflight-usage
+                (get llm/backends :claude)
+                (json/generate-string {:type "result" :result "{\"ok\":true}"
+                                       :usage {:input_tokens 0 :output_tokens 0
+                                               :cache_read_input_tokens 5000}})
+                nil)]
+      (is (= 5000 (get-in resp [:usage :cache-read-input-tokens])))
+      (is (true? (:cost-unavailable? (ledger-totals resp))))))
   (testing "output with no usage: the probe ran, its usage is unknown"
     (is (= {:usage-unavailable? true}
-           (support/preflight-usage (get llm/backends :codex) "{\"ok\":true}" false))))
+           (support/preflight-usage (get llm/backends :codex) "{\"ok\":true}" nil))))
   (testing "a turn.completed with nil counts does not throw; its usage is unknown"
     (is (= {:usage-unavailable? true}
            (support/preflight-usage (get llm/backends :codex)
                                     (str/join "\n" (codex-lines {:input_tokens nil :output_tokens nil}))
-                                    false))))
+                                    nil))))
   (testing "one count missing: the other is a lower bound"
-    (is (= {:tokens 89 :usage-unavailable? true}
+    (is (= {:tokens 89 :usage {:output-tokens 89} :usage-unavailable? true}
            (support/preflight-usage (get llm/backends :codex)
                                     (str/join "\n" (codex-lines {:output_tokens 89}))
-                                    false))))
-  (testing "a timed-out probe: unknown even with blank output"
-    (is (= {:usage-unavailable? true}
-           (support/preflight-usage (get llm/backends :codex) "" true))))
-  (testing "a probe that finished with no output: nothing to count"
-    (is (= {} (support/preflight-usage (get llm/backends :codex) "" false)))))
+                                    nil))))
+  (testing "blank output (a timeout, or a probe that printed nothing): unknown, not zero"
+    (let [resp (support/preflight-usage (get llm/backends :codex) "" nil)]
+      (is (= {:usage-unavailable? true} resp))
+      (is (true? (:tokens-unavailable? (ledger-totals resp)))))))
 
-(deftest ^{:stratum 1} the-generic-preflight-records-into-the-run-ledger-test
+(deftest ^{:stratum 2} the-generic-preflight-records-into-the-run-ledger-test
   (let [ledger (llm/create-usage-ledger)
         client (llm/create-client {:backend :codex :usage-ledger ledger})]
     (with-redefs [process/run-cli-command
@@ -82,4 +113,4 @@
                     {:out (str/join "\n" (codex-lines probe-usage)) :err "" :exit 0})]
       (let [resp (#'probe/run-generic-backend-preflight client "/usr/local/bin/codex" "/tmp/wt")]
         (is (support/response-succeeded? resp))))
-    (is (= {:calls 1 :tokens 13689} (select-keys (llm/usage-totals ledger) [:calls :tokens])))))
+    (is (= {:calls 1 :tokens probe-tokens} (select-keys (llm/usage-totals ledger) [:calls :tokens])))))

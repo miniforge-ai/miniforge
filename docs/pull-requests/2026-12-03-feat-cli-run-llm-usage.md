@@ -44,9 +44,14 @@ never counted.
    its usage into the run client's ledger.
    - `preflight-support/preflight-usage` reads it with the backend's own
      stream parser: Codex's `turn.completed` line, or Claude's JSON
-     `result` with its cost.
-   - Output with no usage is marked unknown. So is a timed-out attempt,
-     whose output may be blank although the model was working.
+     `result` with its cost. It keeps the usage map, cache counts
+     included. A Claude probe that only read its cache and reported no
+     cost therefore reads as cost unavailable, not $0.
+   - With no reported cost, the cost is the cost-table estimate for the
+     client's model when it can be known, as for every other call
+     (`llm/known-cost-estimate`).
+   - Usage without both counts, or none at all, is marked unknown: blank
+     output from a timeout or a finished probe may hide model work.
    - `llm/client-usage-ledger` returns the client's ledger.
 5. `display-summary-lines/run-metrics`: when the result has
    `:execution/llm-usage`, the tokens, cost and their marks come from it,
@@ -62,23 +67,21 @@ Phase metrics are unchanged: they still hold each agent's own calls.
 2. `display_cost_test.clj`: a result with `:execution/llm-usage` reports
    the ledger's tokens and cost, with the run's duration. Without it the
    run's metrics are reported as they are.
-3. `preflight_usage_test.clj`: Codex and Claude preflight output, output
-   with no usage, a timed-out probe, and a finished probe with no output.
-   A Codex probe records 1 call and its tokens into the client's ledger.
+3. `preflight_usage_test.clj`: Codex and Claude preflight output, a
+   priced Codex model's estimate, a cache-only Claude probe, output with
+   no usage, and blank output. A Codex probe records 1 call and its
+   tokens into the client's ledger.
    `execution_test.clj` also covers the sandbox-failure result.
 4. Mutation check: dropping the totals from the result, or ignoring them
    in the summary, fails 2 assertions. Dropping the probe's recording
-   fails the ledger test. Dropping the sandbox-failure totals or the
-   timeout mark fails its test.
+   fails the ledger test. Dropping the sandbox-failure totals, the usage
+   map or the blank-output mark fails its test.
 5. Under the shared JVM lock, 0 failures for:
-   - `execution-test`, `display-cost-test`, `display-test` and
-     `cancelled-result-test`: 40 tests, 84 assertions.
-   - `runner-control-wiring-test`, `run-identity-test`,
-     `run-error-message-test` and `codex-network-access-test`: 14 tests,
-     47 assertions. These stub `create-llm-client`.
-   - `preflight-usage-test`, `preflight-test` and `usage-ledger-test`:
-     28 tests, 103 assertions. `preflight-test` now passes the client to
-     the Claude probe.
+   - `preflight-usage-test`, `preflight-test`, `usage-ledger-test`,
+     `execution-test` and `display-cost-test`: 53 tests, 209 assertions.
+     `preflight-test` now passes the client to the Claude probe.
+   - The other cli tests, including those that stub
+     `create-llm-client`, run in CI on each head.
 
 ## Deployment Plan
 

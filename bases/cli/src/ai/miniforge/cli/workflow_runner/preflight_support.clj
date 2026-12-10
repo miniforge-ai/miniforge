@@ -27,6 +27,7 @@
    [cheshire.core :as json]
    [clojure.string :as str]
    [ai.miniforge.cli.resource-config :as resource-config]
+   [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.response.interface :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -96,15 +97,14 @@
 
 (defn ^{:stratum 0} preflight-usage
   "The usage a preflight probe's `out` reports, as an LLM response map for
-   a usage ledger: `:tokens` and `:cost-usd` from the last line the
-   backend's stream parser reads usage from (Codex's `turn.completed`,
-   Claude's JSON `result`). Only numeric counts are kept (Codex keeps a
-   missing count as nil). Output whose usage lacks an input or an output
-   count, or has none, is `:usage-unavailable? true`: the probe ran, and
-   its consumption is unknown or the count a lower bound. So is a probe
-   that `timed-out?`, whose output may be blank although the model was
-   working. A probe that finished with no output at all reports nothing."
-  [backend-config out timed-out?]
+   a usage ledger, from the last line the backend's stream parser reads
+   usage from (Codex's `turn.completed`, Claude's JSON `result`). `:usage`
+   keeps the numeric counts, cache counts included. The cost is the one
+   reported, else the cost-table estimate for `model` when it can be known.
+   Usage without both an input and an output count, or none at all (blank
+   output, a timeout), is `:usage-unavailable? true`: the probe ran, and its
+   consumption is unknown or the count a lower bound."
+  [backend-config out model]
   (let [parse (:stream-parser backend-config)
         parsed (when parse (keep parse (str/split-lines (or out ""))))
         usage (some->> (keep :usage parsed)
@@ -112,12 +112,13 @@
                        (into {} (filter (comp number? val)))
                        not-empty)
         complete? (and (number? (:input-tokens usage)) (number? (:output-tokens usage)))
-        cost (last (keep :cost-usd parsed))]
+        cost (or (last (filter number? (keep :cost-usd parsed)))
+                 (when complete? (llm/known-cost-estimate usage model)))]
     (cond-> {}
-      usage (assoc :tokens (+ (get usage :input-tokens 0) (get usage :output-tokens 0)))
+      usage (assoc :usage usage
+                   :tokens (+ (get usage :input-tokens 0) (get usage :output-tokens 0)))
       (number? cost) (assoc :cost-usd cost)
-      (and (not complete?) (or timed-out? (not (str/blank? out))))
-      (assoc :usage-unavailable? true))))
+      (not complete?) (assoc :usage-unavailable? true))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
