@@ -86,12 +86,19 @@
 
 (defn ^{:stratum 0} release-run!
   "Close the artifact store run-options opened for one run, once the run
-   has ended. Clears the thread's interrupt status first: a run the
-   trigger cancelled can end with it set, and the store's close would then
-   stop waiting for queued writes at once."
+   has ended, and return once the close has. The close runs on a thread
+   of its own: stopping the trigger interrupts a run it cancels, also
+   while this runs, and an interrupt reaching the close would end its
+   bounded wait for queued writes at once, so the run would end, and the
+   stop count it finished, with those writes still queued. An interrupt
+   this thread gets before or during the close is set again once the
+   close returns."
   [run-opts]
-  (Thread/interrupted)
-  (execution/close-artifact-store (:artifact-store run-opts)))
+  (let [closing (future (execution/close-artifact-store (:artifact-store run-opts)))]
+    (loop [interrupted? false]
+      (if (try+ @closing true (catch InterruptedException _ false))
+        (when interrupted? (.interrupt (Thread/currentThread)))
+        (recur true)))))
 
 (defn ^{:stratum 0} report-run-failure
   "Print why a triggered run of `run-spec`'s workflow did not start or

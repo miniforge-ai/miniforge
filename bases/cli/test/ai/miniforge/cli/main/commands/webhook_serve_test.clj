@@ -19,6 +19,7 @@
   "`mf webhook serve` validates its trigger file and secret, and wires the
    intake and the trigger to one event stream."
   (:require
+   [ai.miniforge.artifact.interface :as artifact]
    [ai.miniforge.cli.config :as config]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.commands.webhook-serve :as sut]
@@ -34,7 +35,8 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [org.httpkit.client :as http-client]
-   [slingshot.slingshot :refer [throw+ try+]]))
+   [slingshot.slingshot :refer [throw+ try+]])
+  (:import [java.util.concurrent CountDownLatch]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,6 +50,11 @@
        "\"pull_request\":{\"number\":7,\"merged\":true,\"merge_commit_sha\":\"abc\","
        "\"head\":{\"ref\":\"feat/x\",\"sha\":\"def\",\"repo\":{\"full_name\":\"miniforge-ai/miniforge\"}},"
        "\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"miniforge-ai/miniforge\"}}}}"))
+
+(def ^{:stratum 0} wait-ms
+  "Upper bound for a step a test waits on, so one that never happens
+   fails the test instead of hanging it."
+  5000)
 
 (defn ^{:stratum 0} temp-file
   "A temp file holding `content`."
@@ -96,13 +103,13 @@
         (is (empty? @opened))))))
 
 (deftest ^{:stratum 0} release-run-test
-  (testing "the run's store is closed, with the interrupt a cancelled run can end with cleared first"
+  (testing "the run's store is closed on a thread a cancelled run's interrupt does not reach, which is set again after"
     (let [closed (atom nil)]
       (with-redefs [execution/close-artifact-store
                     (fn [store] (reset! closed [store (.isInterrupted (Thread/currentThread))]))]
         (.interrupt (Thread/currentThread))
         (sut/release-run! {:artifact-store :run-store}))
-      (Thread/interrupted)
+      (is (Thread/interrupted) "the interrupt is set again")
       (is (= [:run-store false] @closed)))))
 
 (deftest ^{:stratum 0} stop-all-reports-unfinished-runs-test
@@ -126,6 +133,26 @@
       (is (str/includes? @printed "no operator resolves")))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} release-run-outlasts-a-late-cancel-test
+  (testing "a cancel landing while the store drains its queued writes neither cuts the drain short nor ends the release first"
+    (let [gate (CountDownLatch. 1) writer (agent nil) drained (promise)
+          closing (promise) cut-short (promise) released (promise)]
+      ;; A queued write still running, and a close that waits for the
+      ;; store's writer the way the transit store's close-store does.
+      (send-off writer (fn [state] (.await gate) (deliver drained true) state))
+      (with-redefs [artifact/close-store (fn [_]
+                                           (deliver closing true)
+                                           (try (await-for wait-ms writer)
+                                                (catch InterruptedException e (deliver cut-short true) (throw e))))]
+        (let [run (future (sut/release-run! {:artifact-store :run-store})
+                          (deliver released [(realized? drained) (Thread/interrupted)]))]
+          (is (deref closing wait-ms false) "premise: the close began")
+          (future-cancel run)
+          (.countDown gate)
+          (is (= [true true] (deref released wait-ms nil))
+              "the release returned after the drain, with the cancel's interrupt set again")
+          (is (not (realized? cut-short)) "the cancel did not cut the drain short"))))))
 
 (deftest ^{:stratum 1} trigger-config-test
   (testing "a rule needs an intake event type, a :repo, a keyword :workflow-id, and well-formed optional fields"
