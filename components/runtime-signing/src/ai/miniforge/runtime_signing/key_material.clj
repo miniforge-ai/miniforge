@@ -43,7 +43,14 @@
   [owner ^Path path]
   (= owner (Files/getOwner path (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))))
 
-(defn ^{:stratum 0} posix-file-system? [^Path path]
+(defn ^{:stratum 0} posix-file-system?
+  "True when the file system provider for `path` has POSIX modes; false on
+   Windows. On Unix every volume answers true, and so would the volume's
+   FileStore: the JDK reports POSIX support for a FileStore unless
+   lib/fstypes.properties says otherwise. A key on a FAT mount is therefore
+   checked against the owner and modes the mount reports, and is refused
+   when they let another user read it."
+  [^Path path]
   (contains? (.supportedFileAttributeViews (.getFileSystem path)) "posix"))
 
 (defn ^{:stratum 0} owner-only
