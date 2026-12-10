@@ -27,24 +27,44 @@ checkout after the caller had moved on.
 ## Changes in Detail
 
 1. `runtime/environment_deadline.clj` (new): the supervisor, a POSIX sh
-   script run as `sh -c <script> sh <seconds> <argv>`.
+   script run as `sh -c <script> sh <seconds> <whole-seconds> <argv>`.
    1. It starts the command with `setsid`, when the image has it, so the
       command leads its own process group.
-   2. A watchdog sleeps until the deadline, then sends TERM to that group,
-      and KILL two seconds later.
+   2. A watchdog sleeps until the deadline, to the millisecond, then sends
+      TERM to that group, and KILL two seconds later. Where the image's
+      `sleep` takes no fractions, it fails at once, and the watchdog sleeps
+      the deadline rounded up to whole seconds instead.
    3. A command the watchdog stopped exits 124, the timeout code. The
       supervisor learns this from the watchdog's exit status, so it writes
       no files and needs no writable `$TMPDIR`.
    4. A command that exits first keeps its own exit status and output. The
       supervisor then kills what is left of its process group, so a
       background job it started cannot run on past the deadline.
-   5. The watchdog waits for the sleep it kills. A container whose PID 1
-      reaps nothing (the default `sleep infinity`) is left no zombie.
-   6. Both of the supervisor's waits drop the shell's notice of a stopped
-      job. A fast command can finish before the watchdog sets its trap,
-      and the notice would otherwise land in the command's stderr.
-   7. `host-timeout-ms` bounds the host's CLI ten seconds past the deadline,
-      so the supervisor normally ends the call.
+   5. When the command finishes first, the supervisor sends TERM to the
+      watchdog. The watchdog's trap stops its sleep with KILL and waits for
+      it. It names the sleep by `$!`, which the shell sets as the sleep
+      forks, before any trap can run.
+   6. A TERM to a sleep that is still forking can be lost, so the trap uses
+      KILL. The previous script sent TERM by a variable set after the fork.
+      It left the sleep running on over a third of fast commands. On about 1
+      in 50 it held a finished command until its deadline, then reported a
+      timeout.
+   7. The wait also reaps the sleep, so a container whose PID 1 reaps
+      nothing (the default `sleep infinity`) is left no zombie.
+   8. bash ignores a TERM that arrives while its `trap` builtin is setting
+      the handler. So the watchdog checks, right after setting its trap,
+      that the command is still running, and exits if not. The supervisor
+      sends TERM only after it has reaped the command, so a TERM lost
+      during `trap` is caught by that check. The test used macOS's
+      `/bin/sh` (bash 3.2) and a `sleep` slow to start. There, 4 of 800
+      fast commands waited for the deadline without the check, and none
+      with it.
+   9. Once the command has started, the supervisor's own stderr goes to
+      `/dev/null`. A notice of a stopped job cannot reach the command's
+      stderr, whenever the shell prints it. The command, started first,
+      keeps the caller's stderr.
+   10. `host-timeout-ms` bounds the host's CLI ten seconds past the
+       deadline, so the supervisor normally ends the call.
 2. OCI `exec-in-container` runs every bounded command under the supervisor.
    Its default deadline (five minutes) is unchanged, and `:timeout-ms nil`
    still means no deadline.
@@ -74,29 +94,43 @@ checkout after the caller had moved on.
    4. The deadline holds with an unwritable `$TMPDIR`.
    5. Kubernetes exec output past the capture limit ends the call with exit
       141 and says why.
-   6. 100 fast commands in a row print no job notice; the previous script
-      printed one on about half.
-   7. The watchdog's `sleep` still has the watchdog as its parent when it
-      exits. A stand-in `sleep` records its parent at start and at exit.
-3. Seven mutations each fail a test:
-   1. no supervisor in OCI exec;
-   2. no supervisor in Kubernetes exec;
-   3. no KILL step;
-   4. the supervisor's job notice kept;
-   5. `kubectl exec` through uncapped `shell/sh`;
-   6. the first version's supervisor, which used a marker file and left a
-      finished command's background jobs running;
-   7. the second version's, which left the killed sleep unreaped and kept
-      one job notice.
-4. The full dag-executor suite passes (580 tests, 2499 assertions), and so
-   does the integration test (10 tests, 30 assertions).
+   6. 100 fast commands in a row all exit 0 and print no job notice.
+   7. Every sleep those 100 watchdogs started has stopped. A stand-in
+      `sleep` records each pid. Each command sleeps 0 to 9 ms, so most
+      watchdogs have started their sleep when the TERM comes.
+   8. A 300 ms deadline stops a command before the file write it makes at
+      0.6 s.
+   9. Where `sleep` takes no fractions, the same command finishes: its
+      deadline rounds up to one second instead of firing at once.
+   10. No test pins the reaping in item 1.7. A stand-in `sleep` stopped
+       with KILL cannot record that it was reaped.
+3. Mutations, each run once against the integration test:
+   1. Caught, seven:
+      1. no supervisor in OCI exec;
+      2. no supervisor in Kubernetes exec;
+      3. no KILL step;
+      4. `kubectl exec` through uncapped `shell/sh`;
+      5. the supervisor's stderr kept;
+      6. a whole-second sleep in place of the millisecond deadline;
+      7. no whole-second fallback for a `sleep` that takes no fractions.
+   2. Not caught, three:
+      1. TERM in place of KILL in the watchdog's trap;
+      2. naming the sleep by a variable set after the fork;
+      3. no `kill -0` check after the trap.
+
+      Each reopens a race measured with separate stress runs (items
+      1.6 and 1.8). The suite's 100 runs per test did not reach any of the
+      three in this run.
+4. The full dag-executor suite passes (580 tests, 2500 assertions), and so
+   does the integration test, twice in a row (12 tests, 35 assertions).
 
 ## Deployment Plan
 
 Every OCI exec now needs `sh` in the image, even when the command is an
 argv. The packaged task-runner images (Alpine, Temurin) have `sh` and
 `setsid`. An image without `setsid` still gets the deadline, but only the
-command itself is stopped, not its children.
+command itself is stopped, not its children. An image whose `sleep` takes
+no fractions gets the deadline rounded up to whole seconds.
 
 A background job left in a command's process group no longer outlives the
 command. A process that starts its own session (`setsid`, most daemons)
