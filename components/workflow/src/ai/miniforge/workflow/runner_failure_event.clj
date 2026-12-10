@@ -9,9 +9,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} error-message [error cause]
+(defn- ^{:stratum 0} specific-message
+  "The message the failure's error or cause carries, or nil when neither
+   carries one."
+  [error cause]
   (or (when (string? error) error)
-      (:message error) (:anomaly/message cause) (messages/t :status/failed)))
+      (:message error) (:anomaly/message cause)))
 
 (defn- ^{:stratum 0} classified [error cause message]
   (failure/classify
@@ -22,17 +25,29 @@
                                (get-in error [:data :exception/class]))
           :error/message message)))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} data [context]
-  (let [errors (:execution/errors context)
-        execution-error (source/execution-error context)
+(defn- ^{:stratum 0} selected-failure [context]
+  (let [execution-error (source/execution-error context)
         phase-name (or (:phase execution-error) (:execution/current-phase context)
                        (:execution/attempt-phase context)
                        (get-in context [:phase :name]))
-        phase (get-in context [:execution/phase-results phase-name] (:phase context))
-        {:keys [error cause]} (source/select-failure context phase-name execution-error phase)
-        message (error-message error cause)
+        phase (get-in context [:execution/phase-results phase-name] (:phase context))]
+    (assoc (source/select-failure context phase-name execution-error phase)
+           :phase-name phase-name)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} reason
+  "The message of the failure that ended CONTEXT's run, the one `data`
+   reports, or nil when no error or cause carries one, so a caller can
+   supply its own default."
+  [context]
+  (let [{:keys [error cause]} (selected-failure context)]
+    (specific-message error cause)))
+
+(defn ^{:stratum 1} data [context]
+  (let [errors (:execution/errors context)
+        {:keys [phase-name error cause]} (selected-failure context)
+        message (or (specific-message error cause) (messages/t :status/failed))
         details (cond-> {:message message :errors errors}
                   error (assoc :diagnostic error)
                   cause (assoc :anomaly cause))

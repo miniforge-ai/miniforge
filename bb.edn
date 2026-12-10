@@ -79,6 +79,13 @@
            (when-not (zero? exit)
              (System/exit exit)))}
 
+  check:resource-collisions
+  {:doc  "Fail when two resources directories on the dev classpath ship the same path (io/resource reads only the first copy)"
+   :requires ([resource-collisions])
+   :task (let [exit (resource-collisions/check-all! {})]
+           (when-not (zero? exit)
+             (System/exit exit)))}
+
   fmt:md
   {:doc  "Format staged Markdown files (lint --fix)"
    :requires ([fmt])
@@ -422,6 +429,14 @@
   install:poly
   {:doc  "Install Polylith CLI"
    :task (brew-install "polyfy/polylith/poly")}
+
+  install:ripgrep:apt
+  {:doc  "Install ripgrep with apt (Debian/Ubuntu, such as the CI runner); mcp-context-server's context_grep searches with it"
+   :task (doseq [command [["sudo" "apt-get" "update"]
+                          ["sudo" "apt-get" "install" "-y" "ripgrep"]]]
+           (let [exit (apply run-stream! command)]
+             (when-not (zero? exit)
+               (System/exit exit))))}
 
   install:podman
   {:doc  "Install Podman (macOS courtesy via brew) + initialize a default machine"
@@ -981,6 +996,7 @@
                  "components/bb-r2/src"
                  "components/bb-r2/resources"
                  "components/bb-test-runner/src"
+                 "components/bb-test-runner/resources"
                  "components/boundary/src"
                  "components/coerce/src"
                  "components/connector/src"

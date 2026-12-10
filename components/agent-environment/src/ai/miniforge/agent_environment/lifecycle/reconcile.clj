@@ -26,7 +26,9 @@
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
+   [ai.miniforge.agent-environment.receipt :as receipt]
    [ai.miniforge.anomaly.interface :as anomaly]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -46,11 +48,12 @@
   "The environment a reconcile deletes before the key is reused: the stale
    entry's own, or an object the provider shows under this or an earlier
    generation of the key. Nil when there is nothing of the key's to delete;
-   an object with no generation is never the key's."
+   an object with no generation, or one this contract never writes, is
+   never the key's."
   [stale target seen]
   (let [own (:entry/environment stale)
         seen-generation (:observed/generation seen)
-        earlier? (and (:observed/uid seen) seen-generation (<= seen-generation (:entry/generation stale)))
+        earlier? (and (:observed/uid seen) (lease/contract-generation? seen-generation) (<= seen-generation (:entry/generation stale)))
         at (assoc target :target/generation seen-generation)]
     (cond
       own own
@@ -79,18 +82,24 @@
    step when another controller's cleanup took the entry first."
   [{:cleanup/keys [receipt recorded]}]
   (let [released? (= :state/released (get-in recorded [:ledger/after :entry/state]))
-        step {:step/name :step/abandoned :step/outcome (if released? :outcome/applied :outcome/uncertain)}
+        outcome (if released? :outcome/applied :outcome/uncertain)
+        step (receipt/step :step/abandoned outcome)
         steps (if receipt [step] [])]
     (if (anomaly/anomaly? recorded) recorded {:call/value recorded :call/steps steps})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} settled!
-  "Adopt the ready environment the reservation made, delete what the key
-   left behind, or release the reservation when nothing of the key exists.
-   Receipts name the adopted or deleted environment when there is one."
-  [c acting request stale target seen]
-  (let [adopted (when-not (anomaly/anomaly? seen) (adoptable stale target seen))
+(defn ^{:stratum 1} settled!
+  "Settle `stale`, an entry a replayed acquire would reconcile, from what
+   the provider holds for it: adopt the ready environment the reservation
+   made, delete what the key left behind, or release the reservation when
+   nothing of the key exists. Receipts name `acting`, `request`'s run and
+   task, and the adopted or deleted environment when there is one. Returns
+   the settle's ledger change, or the provider's or the ledger's anomaly."
+  [c acting request stale]
+  (let [target (controller/target stale)
+        seen (protocol/observe (support/provider c) target)
+        adopted (when-not (anomaly/anomaly? seen) (adoptable stale target seen))
         leftover (when-not (or (anomaly/anomaly? seen) adopted) (doomed stale target seen))
         subject (support/subject-of acting request (or adopted leftover))]
     (cond
@@ -106,8 +115,5 @@
    `request` again under `grant-id`: the fresh decision, or the provider's
    or the ledger's anomaly when either could not answer."
   [c acting request grant-id decision]
-  (let [stale (:decision/entry decision)
-        target (controller/target stale)
-        seen (protocol/observe (support/provider c) target)]
-    (anomaly/let-ok [_ (settled! c acting request stale target seen)]
-      (controller/claim! c request grant-id))))
+  (anomaly/let-ok [_ (settled! c acting request (:decision/entry decision))]
+    (controller/claim! c request grant-id)))

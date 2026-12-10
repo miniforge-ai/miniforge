@@ -162,6 +162,14 @@
     (responses/llm-error :anomalies.agent/llm-error "cli_error" (str/trim error-message)
                {:exit-code exit-code :stderr stderr :stdout output})))
 
+(defn ^{:stratum 0} complete-usage?
+  "True when `usage` reports both an input and an output token count. A
+   final usage event without both, per-message usage with no final event
+   (a Claude run cut before its result frame), or none at all leaves the
+   call's consumption a lower bound."
+  [usage]
+  (and (number? (:input-tokens usage)) (number? (:output-tokens usage))))
+
 (defn ^{:stratum 0} stream-parse-anomaly
   "The anomaly a stream parser returns for a line it could not parse,
    instead of nil: the backend, the error, and the line's length and
@@ -202,6 +210,16 @@
     (log/warn logger :system :agent/stream-parse-anomalies
               {:data (assoc report :backend backend)}))
   report)
+
+(defn ^{:stratum 0} result-stop-reason
+  "Claude Code ends a --max-turns cut with stop_reason \"tool_use\" and
+   reports the cut as terminal_reason \"max_turns\" / subtype
+   \"error_max_turns\"; either reads as the max-turns stop reason."
+  [data]
+  (if (or (= responses/max-turns-stop-reason (:terminal_reason data))
+          (= "error_max_turns" (:subtype data)))
+    responses/max-turns-stop-reason
+    (:stop_reason data)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -393,7 +411,8 @@
    - {\"type\":\"rate_limit_event\"} — periodic liveness pulse from
      the CLI; parsed to a heartbeat so it keeps the progress monitor
      alive while the model is mid-think (no assistant chunks yet)
-   - {\"type\":\"result\"} — final usage / stop-reason envelope
+   - {\"type\":\"result\"} — final usage / stop-reason envelope, and the
+     `errors` an error result lists (`:errors`)
 
    Unrecognised event types also parse to a heartbeat — the stream
    stays alive even when the CLI introduces new event shapes the
@@ -427,9 +446,9 @@
                 text (str/join text-blocks)
                 ;; Claude surfaces stop_reason on each assistant message.
                 ;; Values: "end_turn" | "max_tokens" | "stop_sequence" |
-                ;; "tool_use" | "max_turns" (Claude Code adds the last).
-                ;; The accumulator tracks the LATEST — that's the reason
-                ;; the overall turn ended.
+                ;; "tool_use". A --max-turns cut ("max_turns") arrives on
+                ;; the result frame. The accumulator tracks the LATEST —
+                ;; that's the reason the overall turn ended.
                 stop-reason (get-in data [:message :stop_reason])
                 ;; Per-message usage. The authoritative totals arrive on
                 ;; the final `result` frame — which a run cut by an
@@ -475,17 +494,22 @@
 
           "result"
           (let [usage (parsed-usage (or (:usage data)
-                                        (get-in data [:result :usage])))]
+                                        (get-in data [:result :usage])))
+                stop-reason (result-stop-reason data)
+                ;; An error result (a --max-turns cut) has no `result` text;
+                ;; its `errors` say why the run ended.
+                errors (filterv string? (:errors data))]
             (cond-> {:delta "" :done? true
                      :final-content (:result data)
                      :cost-usd (:total_cost_usd data)}
               usage (assoc :usage usage)
+              (seq errors) (assoc :errors errors)
               (:session_id data) (assoc :session-id (:session_id data))
               (:num_turns data)  (assoc :num-turns (:num_turns data))
               ;; Claude Code surfaces a top-level stop_reason on the
               ;; final result event too — prefer it over the per-message
               ;; stop_reason when both are present.
-              (:stop_reason data) (assoc :stop-reason (:stop_reason data))))
+              stop-reason (assoc :stop-reason stop-reason)))
 
           ;; User messages contain tool_result content blocks — emitted by
           ;; the CLI when tool output is fed back to the model. Surface a
@@ -602,15 +626,20 @@
 
 (defn ^{:stratum 1} parse-jsonl-output
   "Read the buffered output of a backend that writes JSONL events even
-   when not streaming (`:buffered-output :jsonl`, Codex's `exec --json`).
-   Each line goes through the backend's `stream-parser`, as on the
+   when not streaming (`:buffered-output :jsonl`: Codex's `exec --json`,
+   and Claude's `--output-format json`, whose one line is the run's result
+   object). Each line goes through the backend's `stream-parser`, as on the
    streaming path. Read as plain text instead, the answer was the raw
    event stream and the reported usage was lost.
 
-   - The answer is the text of the agent's content deltas. Error events
-     (`:error? true`) are kept apart: a top-level error notification
-     followed by an answer does not corrupt the answer, and the error
-     text is the message when there is no answer or the call failed.
+   - The answer is the text of the agent's content deltas, or, when there
+     are none, the result frame's text (`:final-content`), as on the
+     streaming path. Error events (`:error? true`) and a result frame's
+     `:errors` are kept apart: a top-level error notification followed by
+     an answer does not corrupt the answer, and the error text is the
+     message when there is no answer or the call failed.
+   - An answer that is the CLI's rate-limit notice (`rate-limited?`) is a
+     rate-limit error, as on the streaming path.
    - The usage keeps only numeric counts. Usage without both input and
      output counts, or none at all, is `:usage-unavailable? true`.
    - The last reported `:stop-reason` and the turn count (absolute
@@ -624,9 +653,18 @@
         parse-anomalies (reduce record-parse-anomaly {} (filter anomaly/anomaly? signals))
         parsed (remove anomaly/anomaly? signals)
         delta-text (fn [events] (->> events (keep :delta) (apply str) str/trim))
-        text (delta-text (remove #(or (:tool-use %) (:tool-result %) (:heartbeat %) (:error? %))
-                                 parsed))
-        error-text (delta-text (filter :error? parsed))
+        streamed-text (delta-text (remove #(or (:tool-use %) (:tool-result %) (:heartbeat %) (:error? %))
+                                          parsed))
+        result-text (some #(when (and (string? %) (not (str/blank? %))) %)
+                          (keep :final-content parsed))
+        text (if (and (str/blank? streamed-text) result-text)
+               (str/trim result-text)
+               streamed-text)
+        error-text (->> (mapcat :errors parsed)
+                        (cons (delta-text (filter :error? parsed)))
+                        (map str/trim)
+                        (remove str/blank?)
+                        (str/join "\n"))
         usage (some->> (keep :usage parsed)
                        seq
                        (reduce merge)
@@ -652,6 +690,11 @@
                    (responses/llm-error :anomalies.agent/llm-error "empty_success_output"
                                         (msg/t :cli-output.system/empty-success-output)
                                         {:exit-code exit-code :stderr stderr :stdout output})
+
+                   (rate-limited? text)
+                   (responses/llm-error :anomalies.agent/rate-limited "rate_limit"
+                                        (msg/t :cli-output.system/claude-rate-limited {:notice text})
+                                        {:exit-code exit-code :stdout output})
 
                    :else
                    (responses/llm-success text {:exit-code exit-code :usage usage}))]
@@ -786,8 +829,10 @@
                          :timeout timeout-info})
        (terminated-by timeout-info) (assoc :llm/terminated-by (terminated-by timeout-info))
        (some? usage)               (assoc :usage usage
-                                          :tokens (+ (get usage :input-tokens 0)
-                                                     (get usage :output-tokens 0)))
+                                          ;; `or`, not a get default: a missing
+                                          ;; Codex count stays as nil.
+                                          :tokens (+ (or (:input-tokens usage) 0)
+                                                     (or (:output-tokens usage) 0)))
        stop-reason                 (assoc :stop-reason stop-reason)
        num-turns                   (assoc :num-turns num-turns)
        (some? tool-call-count)     (assoc :tool-call-count tool-call-count)

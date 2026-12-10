@@ -20,6 +20,7 @@
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
    [ai.miniforge.agent.prompts :as prompts]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [slingshot.slingshot :refer [try+]]))
 
@@ -34,6 +35,42 @@
   "Claude's name for an MCP tool, `mcp__<server>__<tool>`, as the tool
    policy lists it."
   #"mcp__\w+__\w+")
+
+(def ^{:stratum 0} per-task-test-split
+  "Planner text asking for a :test task for every :implement task, which
+   moves each task's tests out of the task that writes the code."
+  #"(?i)for each :implement task, create|every :implement task should\s+have a corresponding :test task")
+
+(def ^{:stratum 0} single-parent-rule
+  "Planner text limiting a task to one dependency. The DAG runs a task
+   with several dependencies from a merge of their branches, so the limit
+   only makes the planner chain independent tasks."
+  #"(?i)at most ONE entry|depend on exactly ONE upstream|dag-non-forest")
+
+(def ^{:stratum 0} example-plan-section
+  "The planner prompt's worked example plan, from its heading to the note
+   that follows it."
+  #"(?s)### Example: Multi-Component Decomposition.*?\nNote: ")
+
+(def ^{:stratum 0} exclusive-files-vector
+  "A task's `:task/exclusive-files` vector in the example plan text; group 1
+   holds its entries."
+  #"(?s):task/exclusive-files \[(.*?)\]")
+
+(def ^{:stratum 0} ex-info-form
+  "The throw form the exceptions-as-data policy rule tells an agent not to
+   reach for. A prompt that names it prescribes what that rule forbids."
+  "ex-info")
+
+(def ^{:stratum 0} policy-rules-heading
+  "The heading of the policy-rule section the runtime appends to an agent's
+   system prompt (`phase/format-behavior-addendum`)."
+  "## Policy Rules \u2014 Required Behaviors")
+
+(def ^{:stratum 0} policy-rules-precedence
+  "Implementer text ranking an appended policy rule above its generic
+   guidelines."
+  #"Where an\s+entry and the Guidelines above disagree, the entry wins")
 
 (defn- ^{:stratum 0} fault-anomaly
   [f]
@@ -87,3 +124,31 @@
       (doseq [tool (distinct (mapcat #(re-seq mcp-tool-name %) texts))]
         (is (contains? allowed tool)
             (str tool " is not in the implementer's tool policy"))))))
+
+(deftest ^{:stratum 1} planner-prompt-keeps-tests-in-the-implementing-task
+  (let [system  (:prompt/system (prompts/load-prompt-data :planner))
+        example (re-find example-plan-section system)]
+    (testing "given the planner prompt → it never asks for a :test task per :implement task"
+      (is (nil? (re-find per-task-test-split system))))
+    (testing "given the example plan → each :implement task's exclusive files include its test file"
+      (let [implement-tasks (filter #(str/includes? % ":task/type :implement")
+                                    (rest (str/split (str example) #"\{:task/id")))]
+        (is (seq implement-tasks) "the example plan has :implement tasks")
+        (doseq [task implement-tasks]
+          (is (re-find #"_test\.clj" (str (second (re-find exclusive-files-vector task))))
+              task))))))
+
+(deftest ^{:stratum 1} test-planner-prompt-allows-several-dependencies
+  (testing "given the planner prompt → it does not limit a task to one dependency"
+    (is (nil? (re-find single-parent-rule
+                       (:prompt/system (prompts/load-prompt-data :planner)))))))
+
+(deftest ^{:stratum 1} test-prompts-defer-error-handling-to-the-policy-rules
+  (testing "given the implementer and reviewer prompts → no text prescribes ex-info, which the exceptions-as-data policy rule forbids"
+    (doseq [role [:implementer :reviewer]
+            text (filter string? (vals (prompts/load-prompt-data role)))]
+      (is (not (str/includes? text ex-info-form)) (str role))))
+  (testing "given the implementer prompt → it names the appended policy-rule section and ranks it above its guidelines"
+    (let [system (:prompt/system (prompts/load-prompt-data :implementer))]
+      (is (str/includes? system policy-rules-heading))
+      (is (re-find policy-rules-precedence system)))))

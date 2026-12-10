@@ -55,7 +55,7 @@
 (defn ^{:stratum 0} create-provider
   "An `EnvironmentProvider` over `settings`, or the `invalid-settings`
    anomaly. One namespace and one pod per environment; every call on an
-   existing environment checks the namespace still has the target's UID,
+   existing environment checks the cluster and namespace its UID names,
    and a release deletes only under that UID. `runner` (default: kubectl)
    is `(runner settings args stdin)`, shaped like `kubectl-run`."
   ([settings] (create-provider settings kubectl/run))

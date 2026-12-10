@@ -20,12 +20,18 @@
   (:require
    [clojure.test :refer [deftest testing is]]
    [clojure.string :as str]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.clock.interface :as clock]
    [ai.miniforge.workflow.dag-resilience :as resilience]
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
-   [ai.miniforge.self-healing.interface :as self-healing])
+   [ai.miniforge.response.interface :as response]
+   [ai.miniforge.self-healing.interface :as self-healing]
+   [ai.miniforge.workflow.execution-lifecycle :as lifecycle]
+   [ai.miniforge.workflow.messages :as messages]
+   [ai.miniforge.workflow.rate-limit-judgment-fixtures :as judgment]
+   [ai.miniforge.workflow.runner-defaults :as runner-defaults])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -43,6 +49,24 @@
 (def ^{:stratum 0} switch-cooldown-ms
   "Cooldown the switch double reports: the self-healing default, 30 minutes."
   (.toMillis (java.time.Duration/ofMinutes 30)))
+
+(defn ^{:stratum 0} sub-workflow-result
+  "A finished sub-workflow's context, as `run-mini-workflow` reads it: the
+   run's execution errors and each phase's result by phase name."
+  [execution-errors phase-results]
+  {:execution/errors execution-errors
+   :execution/phase-results phase-results})
+
+(def ^{:stratum 0} redirects-spent
+  "The run's error when its redirects ran out, as `record-redirects-spent`
+   records it."
+  (messages/t :status/max-redirects-hit {:max-redirects (runner-defaults/max-redirects)}))
+
+(defn ^{:stratum 0} phase-result
+  "A phase's entry in `:execution/phase-results`: the phase map its leave
+   step returns, with its status and its agent's response."
+  [status response & {:as extra}]
+  (merge {:status status :result response} extra))
 
 (defn ^{:stratum 0} recording-backend-call
   "Stand-in for `self-healing/record-backend-call!` that appends
@@ -152,26 +176,6 @@
                     {} #{:b} #{:a} logger)]
       (is (= :pause (:action decision))))))
 
-;; extract-sub-workflow-error tests
-(deftest ^{:stratum 0} test-extract-sub-workflow-error-from-phase-results
-  (testing "extracts error from phase results when execution errors empty"
-    (let [result {:execution/errors []
-                  :execution/phase-results
-                  {:implement {:error {:message "Claude CLI rate limited: You've hit your limit"}}}}]
-      (is (= "Claude CLI rate limited: You've hit your limit"
-             (dag-orch/extract-sub-workflow-error result)))))
-
-  (testing "prefers execution errors when available"
-    (let [result {:execution/errors [{:message "Exceeded 5 redirects"}]
-                  :execution/phase-results
-                  {:implement {:error {:message "some phase error"}}}}]
-      (is (= "Exceeded 5 redirects"
-             (dag-orch/extract-sub-workflow-error result)))))
-
-  (testing "falls back to default message"
-    (is (= "Sub-workflow failed"
-           (dag-orch/extract-sub-workflow-error {})))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} recording-backend-switch
@@ -186,6 +190,99 @@
      :to             to
      :cooldown-until Instant/EPOCH
      :cooldown-ms    switch-cooldown-ms}))
+
+(deftest ^{:stratum 1} test-extract-sub-workflow-error-from-phase-results
+  (testing "extracts error from phase results when execution errors empty"
+    (let [result (sub-workflow-result
+                  []
+                  {:implement {:error {:message "Claude CLI rate limited: You've hit your limit"}}})]
+      (is (= "Claude CLI rate limited: You've hit your limit"
+             (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "prefers execution errors when available"
+    (let [result (sub-workflow-result
+                  [{:message "Exceeded 5 redirects"}]
+                  {:implement {:error {:message "some phase error"}}})]
+      (is (= "Exceeded 5 redirects"
+             (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "given verify's error verify judged not a rate limit → the run's error"
+    (let [result (sub-workflow-result [{:message redirects-spent}]
+                                      {:verify (judgment/judged-phase judgment/failing-tests-summary false)})
+          message (dag-orch/extract-sub-workflow-error result)]
+      (is (= redirects-spent message))
+      (is (not (resilience/rate-limit-error?
+                (dag/err :task-execution-failed message {:task-id :test}))))))
+
+  (testing "given verify's timeout error that reads as a rate limit → the run's error"
+    (let [result (sub-workflow-result [{:message redirects-spent}]
+                                      {:verify (judgment/timed-out-phase judgment/timeout-reading-as-limit
+                                                                         judgment/timeout-limit-match)})]
+      (is (= redirects-spent (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "given a phase error its phase judged a rate limit → that error"
+    (let [result (sub-workflow-result [{:message redirects-spent}]
+                                      {:implement (judgment/judged-phase judgment/limit-reply true)})]
+      (is (= judgment/limit-reply (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "given implement's error implement judged not a rate limit → that error, which the DAG reads as one"
+    (let [result (sub-workflow-result [{:message redirects-spent}]
+                                      {:implement (judgment/judged-phase judgment/missed-limit-wording false)})
+          message (dag-orch/extract-sub-workflow-error result)]
+      (is (= judgment/missed-limit-wording message))
+      (is (resilience/rate-limit-error? (dag/err :task-execution-failed message {:task-id :test})))))
+
+  (testing "given a failed phase whose error is only in its result → the result's message"
+    ;; Release's executor failure: a failure response with the executor's
+    ;; errors under :data, and no phase :error. The executor's message is
+    ;; not used: it would read as a model rate limit.
+    (let [release-response (response/failure
+                            "Release phase failed"
+                            {:data {:errors [{:type :pr-create-failed
+                                              :message "HTTP 403: API rate limit exceeded"}]}})
+          result (sub-workflow-result
+                  []
+                  {:implement (phase-result :completed (response/success {:code "ok"}))
+                   :release (phase-result :failed release-response)})]
+      (is (= "Release phase failed"
+             (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "given a failed phase with its own error → that error, not its result's"
+    (let [result (sub-workflow-result
+                  []
+                  {:verify (phase-result :failed (response/failure "Verify agent failed")
+                                         :error {:message "Tests failed"})})]
+      (is (= "Tests failed"
+             (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "given a review its gates denied, with no error of its own → the gate denial"
+    ;; A review that ends :exhausted fails on its gates and sets no error;
+    ;; only the response chain records why.
+    (let [denial {:reason/code :reason/gate-check-failed
+                  :reason/detail "gate review-approved failed: Review not approved"}
+          review (phase-result :failed (response/success {:review/decision :rejected})
+                               :phase/status :failed
+                               :phase/gate-errors [denial])
+          result (-> (sub-workflow-result [] {})
+                     (assoc :execution/attempt-phase :review
+                            :execution/response-chain (response/create :sub-workflow))
+                     (lifecycle/process-phase-result :review review merge))]
+      (is (= (messages/t :phase/gate-failed-phase {:phase "review"})
+             (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "given a phase whose error is an anomaly → the anomaly's message"
+    ;; Review stagnation sets its error as an anomaly, with no :message key.
+    (let [stagnation (anomaly/sub-anomaly :exhausted :anomalies.review/stagnation
+                                          "Review stagnated" {})
+          review (phase-result :failed (response/success {}) :error stagnation)
+          result (assoc (sub-workflow-result [] {:review review})
+                        :execution/attempt-phase :review)]
+      (is (= "Review stagnated"
+             (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "falls back to default message"
+    (is (= (messages/t :dag/sub-workflow-failed)
+           (dag-orch/extract-sub-workflow-error {})))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -88,19 +88,12 @@
     "Dashboard" :dashboard
     :task-status))
 
-(defn- ^{:stratum 0} event-item
-  [{:keys [icon text]}]
-  [:div.event-item
-   [:span.event-icon icon]
-   [:span.event-text text]])
-
 (defn- ^{:stratum 0} banner-left
   []
   [:div.banner-left
    [:div.logo-container
     [:img.banner-logo {:src "/img/miniforge_logo.png"
-                       :alt "Miniforge"}]
-    [:div.logo-tagline (messages/t :layout/logo-tagline)]]])
+                       :alt "Miniforge"}]]])
 
 (defn- ^{:stratum 0} share-button
   []
@@ -110,15 +103,12 @@
    (messages/t :layout/share-label)])
 
 (def ^{:stratum 0} ^:private theme-options
-  [["warm_light"    "Warm Light"]
-   ["cool_light"    "Cool Light"]
-   ["royal_light"   "Royal Light"]
-   ["aurora_light"  "Aurora Light"]
-   ["warm_dark"     "Warm Dark"]
-   ["cool_dark"     "Cool Dark"]
-   ["royal_dark"    "Royal Dark"]
-   ["aurora_dark"   "Aurora Dark"]
-   ["high-contrast" "High Contrast"]])
+  "Theme ids app.js accepts, in picker order, with their label keys. The
+   first is the default: auto follows the OS color scheme."
+  [["auto"          :layout/theme-auto]
+   ["light"         :layout/theme-light]
+   ["dark"          :layout/theme-dark]
+   ["high-contrast" :layout/theme-high-contrast]])
 
 (defn- ^{:stratum 0} refresh-button
   []
@@ -217,13 +207,6 @@
    [:script {:src htmx-script-path}]
    [:script {:src htmx-ws-script-path}]])
 
-(defn- ^{:stratum 1} event-banner
-  []
-  (let [event-items [{:icon "⚡" :text (messages/t :layout/event-build-passing)}
-                     {:icon "✓" :text (messages/t :layout/event-prs-merged)}]]
-    (into [:div.event-scroll {:id "event-banner"}]
-          (mapv event-item event-items))))
-
 (defn- ^{:stratum 1} theme-picker
   []
   [:div.theme-picker
@@ -231,8 +214,8 @@
    [:select#theme-select.theme-select
     {:onchange "window.miniforge.switchTheme(this.value)"
      :title    (messages/t :layout/theme-title)}
-    (for [[value label] theme-options]
-      [:option {:value value} label])]])
+    (for [[value label-key] theme-options]
+      [:option {:value value} (messages/t label-key)])]])
 
 (defn- ^{:stratum 1} global-filter-bar
   []
@@ -260,9 +243,10 @@
 (defn- ^{:stratum 2} banner-right
   []
   [:div.banner-right
+   ;; app.js opens the socket after load; until then it is connecting.
    [:div.ws-status
-    [:span#ws-indicator.status-dot.disconnected]
-    [:span#ws-text.ws-text (messages/t :layout/ws-connected)]]
+    [:span#ws-indicator.status-dot.connecting]
+    [:span#ws-text.ws-text (messages/t :ws/status-connecting)]]
    (share-button)
    (theme-picker)
    (refresh-button)])
@@ -281,7 +265,6 @@
   [:header.top-banner
    [:div.banner-content
     (banner-left)
-    [:div.banner-center (event-banner)]
     (banner-right)]])
 
 ;------------------------------------------------------------------------------ Layer 4

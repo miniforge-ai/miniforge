@@ -665,6 +665,7 @@
 
 (def ^{:stratum 0} attempt-merge
   "Attempt to merge a PR, handling common failure cases.
+   Context :expected-head-sha pins external evidence to the merge candidate.
    Returns result with merge status and events."
   merge/attempt-merge)
 

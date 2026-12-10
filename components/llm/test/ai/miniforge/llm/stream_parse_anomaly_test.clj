@@ -132,6 +132,21 @@
         (is (= 1 (get-in (first warnings) [:data :count])))
         (is (= :codex (get-in (first warnings) [:data :backend])))))))
 
+(deftest ^{:stratum 1} parse-anomalies-are-logged-when-the-stream-throws-test
+  (testing "a stream that throws after a bad line still logs it, and the exception propagates"
+    (let [[logger entries] (log/collecting-logger)
+          client (records/create-client
+                  {:backend :codex
+                   :logger logger
+                   :stream-exec-fn (fn [_cmd on-line _opts]
+                                     (on-line not-json-line)
+                                     (throw (InterruptedException. "cancelled")))})]
+      (is (thrown? InterruptedException
+                   (llm/complete-stream client {:prompt "Answer."} (fn [_] nil))))
+      (let [warnings (filter #(= :agent/stream-parse-anomalies (:log/event %)) @entries)]
+        (is (= 1 (count warnings)))
+        (is (= 1 (get-in (first warnings) [:data :count])))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} streaming-response-reports-parse-anomalies-test

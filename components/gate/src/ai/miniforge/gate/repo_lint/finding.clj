@@ -1,0 +1,86 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.gate.repo-lint.finding
+  "What one declared linter's run means for the :repo-lint gate: nothing
+   when it exited 0, else one gate error naming the linter, the files it
+   was given, and its output verbatim, which the implementer's next prompt
+   renders as the repair instruction.
+
+   Every other ending denies too: a timeout, an overflow, an interrupt, a
+   command that could not start. A repo that declares a check gets it,
+   like the pre-commit hook a human commit runs."
+  (:require [ai.miniforge.gate.messages :as messages]
+            [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} max-output-chars
+  "Most characters of a linter's output one denial carries (64 Ki). The
+   host path already caps each stream; this also bounds an executor's
+   output, which arrives uncapped."
+  (* 64 1024))
+
+(def ^{:stratum 0} outcome-message-key
+  "The denial message for each way a run can end other than exit 0."
+  {:exited      :repo-lint/failed
+   :overflowed  :repo-lint/failed
+   :timed-out   :repo-lint/timed-out
+   :interrupted :repo-lint/interrupted
+   :not-started :repo-lint/not-started})
+
+(defn ^{:stratum 0} passed?
+  "True when RUN exited 0."
+  [run]
+  (and (= :exited (get run :outcome)) (zero? (get run :exit))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} output-text
+  "RUN's stdout then stderr, trimmed, cut to `max-output-chars`."
+  [run]
+  (let [text (str/trim (str/join "\n" (remove str/blank? [(get run :out) (get run :err)])))]
+    (if (> (count text) max-output-chars)
+      (str (subs text 0 max-output-chars) "\n" (messages/t :repo-lint/output-cut {:chars max-output-chars}))
+      text)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} run-error
+  "The gate error for LINTER's RUN over PATHS, or nil when it passed."
+  [linter paths run]
+  (when-not (passed? run)
+    ;; :output last: placeholders fill in map order, so a {linter} in the
+    ;; linter's own output is never filled.
+    (let [params  {:linter     (name (get linter :id))
+                   :command    (str/join " " (get linter :command))
+                   :timeout-ms (get run :timeout-ms)
+                   :output     (output-text run)}
+          message (messages/t (get outcome-message-key (get run :outcome)) params)]
+      {:type    :repo-lint-failed
+       :linter  (get linter :id)
+       :files   paths
+       :exit    (get run :exit)
+       :message (str/trim message)})))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (run-error {:id :stratum-lint :command ["bb" "lint:stratum-files"]}
+             ["src/a.clj"]
+             {:outcome :exited :exit 1
+              :out "src/a.clj:40:1: SL003 file uses 4 distinct layers (max 3); split the namespace or extract a component"})
+  :leave-this-here)

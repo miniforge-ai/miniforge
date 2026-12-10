@@ -140,7 +140,7 @@
    Returns the created DAG.
 
    Example:
-     (create-dag mgr \"kiddom-infra\" \"Kiddom infrastructure repos\")"
+     (create-dag mgr \"example-infra\" \"Example infrastructure repos\")"
   ([manager dag-name] (core/create-dag manager dag-name nil))
   ([manager dag-name description] (core/create-dag manager dag-name description)))
 
@@ -457,21 +457,21 @@
   (reset-manager! mgr)
 
   ;; --- DAG Creation ---
-  (def dag (create-dag mgr "kiddom-infra" "Kiddom infrastructure repos"))
+  (def dag (create-dag mgr "example-infra" "Example infrastructure repos"))
 
   ;; --- Add Repos ---
   (add-repo mgr (:dag/id dag)
-            {:repo/url "https://github.com/kiddom/terraform-modules"
+            {:repo/url "https://github.com/example-org/terraform-modules"
              :repo/name "terraform-modules"
              :repo/type :terraform-module})
 
   (add-repo mgr (:dag/id dag)
-            {:repo/url "https://github.com/kiddom/terraform"
+            {:repo/url "https://github.com/example-org/terraform"
              :repo/name "terraform-live"
              :repo/type :terraform-live})
 
   (add-repo mgr (:dag/id dag)
-            {:repo/url "https://github.com/kiddom/k8s-manifests"
+            {:repo/url "https://github.com/example-org/k8s-manifests"
              :repo/name "k8s-manifests"
              :repo/type :kubernetes})
 

@@ -16,11 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.ledger.disk
-  "File mechanics of the durable ledger store, each returning its result
+  "File mechanics of the durable ledger stores, each returning its result
    or a ledger-unavailable anomaly: a key's record and lock files, records
    in the `ledger.codec` EDN form, whole-record reads, publication forced to
-   stable storage before it returns, and a lock held against other threads
-   and processes. A ledger export is one such file, written and read whole."
+   stable storage before it returns, by replacement or create-only, and a
+   lock held against other threads and processes. A ledger export is one
+   such file, written and read whole."
   (:require
    [ai.miniforge.agent-environment.interface.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger.codec :as codec]
@@ -35,7 +36,8 @@
    [java.nio ByteBuffer]
    [java.nio.charset CodingErrorAction StandardCharsets]
    [java.nio.file Files NoSuchFileException Path StandardCopyOption StandardOpenOption]
-   [java.nio.file.attribute FileAttribute]))
+   [java.nio.file.attribute FileAttribute]
+   [java.security MessageDigest]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -67,11 +69,18 @@
   [explained]
   (mapv :path (:errors explained)))
 
-(defn- ^{:stratum 0} key-name
+(defn ^{:stratum 0} key-name
   "The file name stem for key `k`: one key names the same files in every
    process, whatever printer settings the caller has bound."
   [k]
   (printing/plain-content-hash k))
+
+(def ^{:stratum 0} LedgerKey
+  "The keys `key-name` names alike exactly when they are equal, given they
+   also read back as written. The content hash names 1N apart from 1, and a
+   Date like the Instant for its moment, a float like a double it does not
+   equal, a keyword printed with a space like two keywords."
+  [:vector [:or :uuid :string :keyword :int]])
 
 (defn- ^{:stratum 0} read-text
   "The UTF-8 text of `file`, or nil only when it does not exist. Malformed
@@ -119,6 +128,19 @@
               (into-array StandardCopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
   target)
 
+(defn- ^{:stratum 0} link-into-place!
+  "Link `tmp` as `target`, failing when `target` exists, so a file
+   published this way is never replaced."
+  ^File [^File tmp ^File target]
+  (Files/createLink (.toPath target) (.toPath tmp))
+  target)
+
+(defn ^{:stratum 0} bytes-digest
+  "The SHA-256 of `bytes`, as 64 lowercase hex digits: every byte counts,
+   so no two different encodings share one."
+  [^bytes bytes]
+  (format "%064x" (BigInteger. 1 (.digest (MessageDigest/getInstance "SHA-256") bytes))))
+
 (defn- ^{:stratum 0} locked-call
   "Hold `lock-file`'s file lock, blocking until it is free, while `thunk` runs."
   [^File lock-file thunk]
@@ -129,6 +151,16 @@
     (thunk)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+;; Plain try: this component has no slingshot dependency (rule 211, exemption 1).
+(defn ^{:stratum 1} nameable-key?
+  "True for a key `key-name` names apart from every unequal key: a
+   `LedgerKey` that encodes and reads back as itself. A string holding an
+   unpaired surrogate has no UTF-8 form, and the content hash reads it as `?`."
+  [k]
+  (try
+    (and (m/validate LedgerKey k) (some? (lossless-bytes k)))
+    (catch Exception _ false)))
 
 (defn- ^{:stratum 1} mismatch
   [^File target record decoded]
@@ -147,15 +179,24 @@
       (unavailable operation file (ex-message e)))))
 
 (defn- ^{:stratum 1} written-via-temp!
-  "Publish `bytes` as `target` through a fresh temporary file; the
-   temporary is removed whether or not the rename happened."
-  [^File dir ^File target bytes record]
+  "Publish `bytes` as `target` through a fresh temporary file, placed by
+   `place!` of the temporary and `target`; the temporary is removed
+   whether or not it was placed."
+  [^File dir ^File target bytes record place!]
   (.mkdirs dir)
   (let [tmp (.toFile (Files/createTempFile (.toPath dir) temp-prefix temp-suffix (into-array FileAttribute [])))]
     (try
-      (let [published (durability/publish-bytes! tmp bytes (partial move-into-place! tmp target))]
+      (let [published (durability/publish-bytes! tmp bytes (partial place! tmp target))]
         (if (anomaly/anomaly? published) (unavailable :write target (:anomaly/message published)) record))
       (finally (.delete tmp)))))
+
+(defn ^{:stratum 1} confirm-file!
+  "Force `file`, already in place, and its directory ancestry to stable
+   storage as a publish does: nil once it is durable, else the refusal."
+  [^File file]
+  (let [confirmed (durability/confirm! file)]
+    (when (anomaly/anomaly? confirmed)
+      (unavailable :confirm file (:anomaly/message confirmed)))))
 
 (defn ^{:stratum 1} record-file ^File [dir k] (File. ^File dir (str (key-name k) record-suffix)))
 
@@ -197,6 +238,14 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} key-refusal
+  "nil for a key a durable store can name, else the refusal: `key-name`
+   would give an equal key another file, or an unequal key the same one."
+  [k]
+  (when-not (nameable-key? k)
+    (refusal/reason-anomaly :anomalies.agent-environment/invalid-input
+                            {:ledger/key k :ledger/detail :ledger/unnameable-key})))
+
 (defn ^{:stratum 2} record-files
   "Every record file under `dir`; none before the first write, and the
    store's anomaly when the directory cannot be listed."
@@ -216,7 +265,7 @@
    entry before `record` is returned. A record that cannot be encoded
    losslessly is refused before anything is written."
   [^File dir ^File target record]
-  (with-io-failure :write target #(written-via-temp! dir target (codec/encode record) record)))
+  (with-io-failure :write target #(written-via-temp! dir target (codec/encode record) record move-into-place!)))
 
 (defn ^{:stratum 2} write-document!
   "Write `value` alone as `file`, forced to stable storage with its
@@ -226,14 +275,53 @@
   (let [target (.getAbsoluteFile file)]
     (with-io-failure :write target
       #(if-let [bytes (lossless-bytes value)]
-         (written-via-temp! (.getParentFile target) target bytes value)
+         (written-via-temp! (.getParentFile target) target bytes value move-into-place!)
          (unavailable :encode target :ledger/round-trip-mismatch)))))
+
+(defn ^{:stratum 2} publish-new!
+  "Write `value` alone as `file`, which must not exist yet, forced to
+   stable storage with its directory entry before the SHA-256 of the bytes
+   written is returned. An existing `file` is never replaced: the write is
+   refused instead, as is a value that does not read back as written."
+  [^File file value]
+  (let [target (.getAbsoluteFile file)]
+    (with-io-failure :write target
+      #(if-let [bytes (lossless-bytes value)]
+         (written-via-temp! (.getParentFile target) target bytes (bytes-digest bytes) link-into-place!)
+         (unavailable :encode target :ledger/round-trip-mismatch)))))
+
+(defn ^{:stratum 2} directory-entries
+  "Every entry directly under `dir`; none when `dir` does not exist, and
+   the store's anomaly when it cannot be listed."
+  [^File dir]
+  (with-io-failure :list dir #(directory-files dir)))
 
 (defn ^{:stratum 2} read-document
   "The one EDN value `file` holds, or the anomaly when it is missing,
    unreadable, or holds anything else."
   [^File file]
   (with-io-failure :read file #(document file (read-text file))))
+
+(defn ^{:stratum 2} read-digested
+  "`{:ledger/document v :ledger/digest d :ledger/text t}`: the one EDN
+   value `file` holds, the SHA-256 of its bytes, and its text; or the
+   anomaly `read-document` returns."
+  [^File file]
+  (with-io-failure :read file
+    #(let [text (read-text file)]
+       (anomaly/let-ok [value (document file text)]
+         {:ledger/document value
+          :ledger/digest (bytes-digest (.getBytes ^String text StandardCharsets/UTF_8))
+          :ledger/text text}))))
+
+(defn ^{:stratum 2} publish-text-new!
+  "Write `text` as new `file` as `publish-new!` writes a value, returning
+   the SHA-256 of its UTF-8 bytes; text with no UTF-8 form is refused."
+  [^File file text]
+  (let [target (.getAbsoluteFile file)]
+    (with-io-failure :write target
+      #(let [bytes (codec/utf8-bytes text)]
+         (written-via-temp! (.getParentFile target) target bytes (bytes-digest bytes) link-into-place!)))))
 
 (defn ^{:stratum 2} with-lock
   "Run `thunk` holding key `k`'s lock in `dir` against every other writer,

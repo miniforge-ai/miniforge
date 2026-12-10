@@ -186,6 +186,7 @@
   [:map
    [:task-types {:optional true} [:set TaskType]]
    [:file-globs {:optional true} [:vector string?]]
+   [:exclude-globs {:optional true} [:vector string?]]
    [:resource-patterns {:optional true} [:vector [:or string? [:fn {:error/message "should be a regex pattern"} #(instance? java.util.regex.Pattern %)]]]]
    [:repo-types {:optional true} [:set RepoType]]
    [:phases {:optional true} [:set keyword?]]])
