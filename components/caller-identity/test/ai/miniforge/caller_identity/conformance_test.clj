@@ -1,0 +1,82 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.caller-identity.conformance-test
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.caller-identity.interface :as ci]
+   [ai.miniforge.caller-identity.interface.protocol :as protocol]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} refusal (anomaly/sub-anomaly :unauthorized :x/refused "refused" {}))
+
+(def ^{:stratum 0} check-keys #{:check/id :check/passed? :check/expected :check/actual})
+
+(def ^{:stratum 0} refusal-checks
+  #{:authenticate/unknown-caller :authenticate/principal-not-delegated
+    :authenticate/principal-in-another-tenant :authenticate/principal-unknown
+    :authenticate/same-refusal-whether-or-not-the-principal-exists})
+
+(def ^{:stratum 0} allow
+  {:decision/allowed? true :decision/reason :x/allowed :decision/policy-revision "r1"})
+
+(def ^{:stratum 0} permissive-checks
+  #{:authenticate/principal-unknown :authenticate/tenant-a-principal :authenticate/tenant-b-principal
+    :authorize/alice-submit-alice-run-in-tenant-a :authorize/alice-read-alice-run-in-tenant-a
+    :authorize/alice-control-alice-run-in-tenant-a :authorize/carol-read-alice-run-in-tenant-a
+    :authorize/erin-approve-erin-run-in-tenant-b :revision/stable-for-the-same-scenario})
+
+(defn ^{:stratum 0} material [_ principal-id] {:material/principal-id principal-id})
+
+(defn ^{:stratum 0} accept
+  "Authenticates any principal the scenario defines, whichever caller asks."
+  [asserted]
+  (let [{:directory/keys [tenants members]} ci/conformance-scenario
+        principal (get-in members [(:material/principal-id asserted) :member/principal])]
+    {:identity/caller "app-a"
+     :identity/tenant (get tenants (:principal/tenant-id principal))
+     :identity/principal principal}))
+
+(defn ^{:stratum 0} adapter
+  "An adapter that answers authentication with `(answer material)` and every
+   authorization with `decision`."
+  [answer decision]
+  (reify
+    protocol/Authenticator
+    (authenticate [_ asserted] (answer asserted))
+
+    protocol/Authorizer
+    (authorize [_ _ _ _] decision)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} checks [adapter] (ci/check-adapter {:build (constantly adapter) :material material}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-the-checks-report-what-an-adapter-gets-wrong
+  (let [passed (fn [results] (set (map :check/id (filter :check/passed? results))))
+        refusing (checks (adapter (constantly refusal) refusal))]
+    (testing "every check is data: an id, a verdict, and what was expected and found"
+      (is (every? #(= check-keys (set (keys %))) refusing))
+      (is (= 24 (count (set (map :check/id refusing))))))
+    (testing "given an adapter that refuses everything → only the refusal checks pass"
+      (is (= refusal-checks (passed refusing))))
+    (testing "given an adapter that accepts any principal and allows any action → refusals and denials fail"
+      (is (= permissive-checks (passed (checks (adapter accept allow))))))))

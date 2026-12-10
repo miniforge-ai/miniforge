@@ -18,9 +18,12 @@
 (ns ai.miniforge.caller-identity.interface
   "API surface class 1 (internal EDN). The identity ports (`interface.protocol`): which
    caller is calling and which principal, in which tenant, it acts for; and whether an
-   acting context may take a run action. An identity adapter supplies the identity model.
-   Functions return a value or an anomaly; none throws."
+   acting context may take a run action. An identity adapter supplies the identity model,
+   and `check-adapter` checks one against the conformance scenario. Functions return a
+   value or an anomaly; none throws."
   (:require
+   [ai.miniforge.caller-identity.conformance :as conformance]
+   [ai.miniforge.caller-identity.conformance-scenario :as scenario]
    [ai.miniforge.caller-identity.port :as port]
    [ai.miniforge.caller-identity.schema :as schema]))
 
@@ -47,3 +50,17 @@
    output."
   [authorizer acting action resource]
   (port/authorize authorizer acting action resource))
+
+(def ^{:stratum 0} conformance-scenario
+  "The world `check-adapter` runs in: tenants, members with their grants, and the
+   principals each caller acts for."
+  scenario/scenario)
+
+(defn ^{:stratum 0} check-adapter
+  "Every conformance check against the adapter `harness` builds, as a vector of
+   `{:check/id kw :check/passed? b :check/expected x :check/actual y}`; the adapter
+   conforms when every check passed. `harness` is `{:build f :material g}`:
+   `(f conformance-scenario)` returns one value implementing both ports, and
+   `(g caller-id principal-id)` returns that caller's authentication material."
+  [harness]
+  (conformance/check-adapter harness))
