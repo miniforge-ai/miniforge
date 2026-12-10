@@ -32,8 +32,10 @@ own examples, and a pattern using one matched nothing.
 1. **`policy-pack/glob` (new).** One left-to-right translation of `*`, `?`, `**`, `**/`, `{a,b}`, `[abc]` and
    `[!abc]` to a regex, memoized. No wildcard crosses `/` except `**`. A class never matches `/`, negated or not.
    A class containing `/` is rejected, so the pattern matches nothing, as `PathMatcher` refuses it. Inside a
-   class every character is literal: `\`, `&`, `^`, `[` and `]` are escaped. An uncompilable pattern matches
-   nothing instead of throwing.
+   class every character is literal: `\`, `&`, `^`, `[` and `]` are escaped. Outside a class, `\` makes the next
+   character literal, as in `PathMatcher`, so `src/file\?.clj` matches only `src/file?.clj`. A literal outside the
+   BMP, such as an emoji, is quoted as one code point rather than two surrogate halves, so it matches itself. An
+   uncompilable pattern, including one ending in `\`, matches nothing instead of throwing.
 2. **`registry.support`.** `glob-matches?` delegates to `glob`. `artifact-matches-globs?` is the one scope
    implementation: an include glob (any path when there are none) and no exclude glob. `rule-applies?` and
    `applicability/rule-applies-to-artifact?` already call it. `path-in-scope?` (new, Layer 2) is its single-path
@@ -71,7 +73,8 @@ Measured over this repo's 6,439 tracked paths and the 63 rules of the shipped pa
 2. `clj-kondo` and stratum lint on every changed Clojure file: clean.
 3. New and changed tests:
    1. `glob_test`: each syntax form, and agreement with `PathMatcher` over a pattern × path table outside `**/`.
-      It pins the `**/` divergence and tests regex-special characters inside a class (`[a^b]`, `[a&&b]`, `[+-0]`).
+      It pins the `**/` divergence and tests regex-special characters inside a class (`[a^b]`, `[a&&b]`, `[+-0]`),
+      escapes outside a class (`src/file\?.clj`, `{a\,b,c}`, `x\{y\}`) and a literal outside the BMP.
    2. `path_scope_test`: `path-in-scope?`, `rule-applies?` and `rule-applies-to-artifact?` agree, and
       `filter-applicable-rules` drops an excluded path.
    3. `mdc_compiler_test`: `excludeGlobs` in list, inline-array and bare-string form, with and without `globs`.

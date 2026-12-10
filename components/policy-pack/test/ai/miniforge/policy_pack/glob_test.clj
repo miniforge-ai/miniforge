@@ -77,6 +77,9 @@
       ;; does; it matches nothing instead of throwing.
       "a[b/c]d"     "a/d"      false
       "a[b/c]d"     "abd"      false
+      ;; a trailing `\` escapes nothing; PathMatcher rejects it too
+      "a\\"         "a\\"      false
+      "a\\"         "a"        false
       ;; nor can a range that spans `/`
       "x[+-0]y"     "x/y"      false
       "x[+-0]y"     "x-y"      true
@@ -142,12 +145,16 @@
                      "examples/**" "**/*.{js,ts}" "src/**/*.{js,jsx,ts,tsx}"
                      "[abc]/x" "[!abc]/x" "src[!x]foo" "[a&&b]" "[a&b]"
                      "[^a]" "[!^a]" "[[a]" "[!-a]" "x[+-0]y"
-                     "docs/**/*.md" "components/**/src/**/*.clj"]
+                     "docs/**/*.md" "components/**/src/**/*.clj"
+                     "src/file\\?.clj" "{a\\,b,c}" "x\\{y\\}" "x\\*y" "[\\a]"
+                     "src/🧪.clj" "src/?.clj" "[🧪]"]
             path    ["bb.edn" "src/a.clj" "src/ab.clj" "src/a/b.clj" "src/a/b"
                      "tools/a/b.clj" "examples/d/x.sh" "src/a.ts" "src/a.js"
                      "src/a/b.tsx" "a/x" "d/x" "src/foo" "srcyfoo" "srcxfoo"
                      "a" "b" "c" "&" "^" "[" "-" "5" "abd" "acd" "a/d" "x/y" "x-y"
-                     "docs/a/b.md" "components/c/src/a/b.clj" "build.clj"]
+                     "docs/a/b.md" "components/c/src/a/b.clj" "build.clj"
+                     "src/file?.clj" "src/filex.clj" "a,b" "x{y}" "x*y" "xzy" "\\"
+                     "🧪" "src/🧪.clj"]
             ;; `**/` anywhere in the pattern is the one deliberate
             ;; divergence — covered below.
             :when   (not (str/includes? pattern "**/"))]

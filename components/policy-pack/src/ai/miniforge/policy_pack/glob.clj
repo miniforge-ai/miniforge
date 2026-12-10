@@ -33,6 +33,7 @@
    | `**/`     | zero or more leading segments                        |
    | `{a,b}`   | either alternative (no nesting)                      |
    | `[abc]`   | one of the listed characters; `[!abc]` negates        |
+   | `\\x`     | the character `x` itself (outside a class)           |
 
    No wildcard crosses a segment boundary. `*`, `?` and a character
    class — negated or not — all stop at `/`; only `**` and `**/` cross.
@@ -84,6 +85,15 @@
         (let [c    (.charAt pattern i)
               next (when (< (inc i) n) (.charAt pattern (inc i)))]
           (cond
+            ;; `\` makes the next character literal, as in PathMatcher.
+            ;; A trailing `\` escapes nothing, so the pattern is malformed.
+            (= c \\)
+            (if next
+              (let [cp (.codePointAt pattern (inc i))]
+                (recur (+ i 1 (Character/charCount cp)) in-group?
+                       (.append out (java.util.regex.Pattern/quote (String. (Character/toChars cp))))))
+              (throw (IllegalArgumentException. (str "glob ends with an escape: " pattern))))
+
             ;; `**/` is zero or more segments; bare `**` crosses them
             (and (= c \*) (= next \*))
             (if (and (< (+ i 2) n) (= (.charAt pattern (+ i 2)) \/))
@@ -147,9 +157,12 @@
                 ;; Unterminated class: a literal `[`
                 (recur (inc i) in-group? (.append out "\\["))))
 
+            ;; One whole code point: quoting the two halves of a character
+            ;; outside the BMP separately would never match it.
             :else
-            (recur (inc i) in-group?
-                   (.append out (java.util.regex.Pattern/quote (str c))))))))))
+            (let [cp (.codePointAt pattern i)]
+              (recur (+ i (Character/charCount cp)) in-group?
+                     (.append out (java.util.regex.Pattern/quote (String. (Character/toChars cp))))))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
