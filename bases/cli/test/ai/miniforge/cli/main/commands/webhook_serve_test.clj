@@ -30,7 +30,8 @@
    [ai.miniforge.workflow.interface :as workflow]
    [babashka.fs :as fs]
    [clojure.test :refer [deftest is testing]]
-   [org.httpkit.client :as http-client]))
+   [org.httpkit.client :as http-client]
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -57,14 +58,14 @@
    captured. Returns {:exit code-or-nil :errors [...] :infos [...]}."
   [opts]
   (let [errors (atom []) infos (atom []) real-stream es/create-event-stream]
-    (with-redefs [shared/exit! (fn [code] (throw (ex-info "exit" {:code code})))
+    (with-redefs [shared/exit! (fn [code] (throw+ {:exit/test true :code code}))
                   display/print-error #(swap! errors conj %)
                   display/print-info #(swap! infos conj %)
                   messages/t (fn ([k] (name k)) ([k _] (name k)))
                   execution/create-artifact-store (constantly nil)
                   es/create-event-stream (fn [opts] (real-stream (assoc opts :sinks [])))]
-      {:exit (try (sut/webhook-serve-cmd opts) nil
-                  (catch clojure.lang.ExceptionInfo e (:code (ex-data e))))
+      {:exit (try+ (sut/webhook-serve-cmd opts) nil
+                   (catch [:exit/test true] {:keys [code]} code))
        :errors @errors
        :infos @infos})))
 

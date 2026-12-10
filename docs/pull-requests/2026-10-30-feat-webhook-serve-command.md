@@ -18,9 +18,9 @@ GitHub webhooks into `workflow/create-event-trigger`.
 ## Changes in Detail
 
 1. `webhook-intake/listener/start!`: http-kit on 127.0.0.1 unless a host is given, bodies capped at
-   5 MiB, refuses to start without a webhook secret; stop waits up to 5 s for requests in flight. GitHub cannot send a
-     custom token header, so the
-   signature is the token required for a public bind (the dashboard's rule from #2096 and #2226).
+   5 MiB, refuses to start without a webhook secret; stop waits up to 5 s for requests in flight.
+   GitHub cannot send a custom token header, so the signature is the token required for a public
+   bind (the dashboard's rule from #2096 and #2226).
 2. `mf webhook serve --triggers rules.edn --secret-file F [--host] [--port]`: rules use
    `create-event-trigger`'s `{:triggers [...]}` format. Each must be `:on` an event type the intake
    publishes (`:pr/merged`, `:pr/opened`, `:pr/ci-failed`), name its `:repo` (a rule without one
@@ -45,9 +45,10 @@ narrow (`:repo`, `:branch-pattern`).
 
 `listener-test`: refuses a blank secret, tells http-kit to bind 127.0.0.1, signed and unsigned
 deliveries over real HTTP. `webhook-serve-test`: rule validation (event type, repo, pattern,
-workflow), exit 1 without a file, with a bad or missing file, or without a secret file; end to end, a signed delivery
-POSTed to the running intake reaches the stream the
-trigger subscribes to (trigger stubbed, stream without sinks).
+workflow), exit 1 without a file, with a bad or missing file, or without a secret file; end to end,
+a signed delivery POSTed to the running intake reaches the stream the trigger subscribes to (trigger
+stubbed, stream without sinks). After merging main through `feat/webhook-intake`, every
+webhook-intake test namespace, `webhook-serve-test` and `main-test` pass.
 
 ## Deployment Plan
 
@@ -62,4 +63,4 @@ listener.
 ## Checklist
 
 - [x] Stratum lint, clj-kondo, commit and PR budgets pass
-- [ ] Copilot review comments answered
+- [ ] Copilot review comments answered (no Copilot review yet)
