@@ -207,7 +207,7 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    The sixteenth mutant, routing def'd names, changed nothing: a
    carrier's keywords never hold a def'd name, so the guard it removed
    was dropped.
-4. All 326 gate tests pass, with 1273 assertions; the two namespaces
+4. All 339 gate tests pass, with 1305 assertions; the two namespaces
    above hold 43 tests with 176 assertions. clj-kondo reports no
    findings, and stratum-lint reports none on the changed namespaces.
    `required-names` and `carried-keywords` read all 4052 `.clj` and
