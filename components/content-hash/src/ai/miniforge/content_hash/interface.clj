@@ -26,7 +26,7 @@
    miniforge-family repo (thesium-workflows, miniforge-fleet, etc.) that
    needs tamper-evident hashing of arbitrary EDN-shaped data."
   (:require
-   [ai.miniforge.content-hash.core :as core]))
+   [ai.miniforge.content-hash.digest :as digest]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,7 +39,8 @@
    instants render as `#inst` literals whether they arrive as a
    `java.time.Instant` or a `java.util.Date`; other scalars pass
    through. Logically equal inputs produce identical output regardless
-   of original insertion order.
+   of original insertion order, and regardless of the caller's printer
+   bindings except `*print-namespace-maps*`.
 
    Throws `IllegalArgumentException` in two cases, rather than hashing
    a value under a rendering nothing has checked or quietly losing one:
@@ -53,7 +54,7 @@
      (canonical-edn {:b 2 :a 1}) ;; => \"{:a 1, :b 2}\"
      (canonical-edn {:a 1 :b 2}) ;; => \"{:a 1, :b 2}\""
   [x]
-  (core/canonical-edn x))
+  (digest/canonical-edn x))
 
 ;; SHA-256 content hash
 (defn ^{:stratum 0} content-hash
@@ -71,4 +72,4 @@
      (content-hash {:a 1 :b 2})
      ;; => \"c7e0...\" (64-char hex string)"
   [x]
-  (core/content-hash x))
+  (digest/content-hash x))

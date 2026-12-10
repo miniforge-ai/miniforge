@@ -16,11 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.content-hash.core
-  "Implementation of content hashing primitives.
+  "Canonical form for content hashing.
 
    Domain-free: no SDLC, workflow, or evidence schema is referenced here.
-   Computes a canonical EDN serialization (with deterministically ordered map
-   keys) and a SHA-256 digest over that serialization.
+   `->canonical` walks a value into a form with deterministically ordered
+   map keys; `digest` prints that form and takes its SHA-256 digest.
 
    Instants are normalized by ACTUAL type before serialization — see
    `inst->literal`."
@@ -80,14 +80,32 @@
     :else
     (String/format Locale/ROOT "%09d" (object-array [nanos]))))
 
-;; SHA-256 digest
-(defn- ^{:stratum 0} sha256-hex
-  "Compute the SHA-256 digest of the given UTF-8 string and return it as a
-   lowercase hex string (64 characters)."
-  [s]
-  (let [digest (java.security.MessageDigest/getInstance "SHA-256")
-        bytes  (.digest digest (.getBytes ^String s "UTF-8"))]
-    (apply str (map #(format "%02x" %) bytes))))
+;; Printing
+(defn ^{:stratum 0} pinned-pr-str
+  "`pr-str` with the printer vars that change its text pinned to their
+   root values, whatever the calling thread has bound.
+
+   A digest is a hash of printed text, so a caller's binding reaches it.
+   Under `*print-length*` 1, `[:tag {:a 1}]` and `[:tag {:a 2}]` both
+   print `[:tag ...]` and share one digest. `*print-level*` truncates the
+   same way. `*print-meta*` prints metadata into the text, and
+   `*print-dup*` and `*print-readably*` change the rendering. A default
+   process already holds these values, so no digest it computes moves.
+
+   `*print-namespace-maps*` is not pinned, because digests are already
+   stored under both values. The calling thread sees true under
+   babashka, under clojure.main and in the test runners. A thread the
+   JVM starts without conveying bindings, and a gen-class main, see the
+   root value false, and some callers bind false themselves. Pinning
+   either value would move the digests stored under the other; which
+   form is canonical is an open decision."
+  ^String [x]
+  (binding [*print-length*   nil
+            *print-level*    nil
+            *print-meta*     false
+            *print-dup*      false
+            *print-readably* true]
+    (pr-str x)))
 
 ;; Comparator
 (defn- ^{:stratum 0} type-rank
@@ -99,7 +117,8 @@
    Date and Instant ranks stay as defense for direct comparator use;
    `->canonical` no longer reaches them. The `#inst` test is inlined
    rather than named so this stays a leaf — a named predicate would
-   push every layer above it up one, on a file already over budget."
+   push every layer above it up one, on a file already at the
+   three-layer limit."
   [x]
   (cond
     (nil? x) 0
@@ -132,8 +151,8 @@
    is not rewritten, so a guard keyed on rewriting would let it silently
    overwrite an `Instant` for the same moment, or not, by iteration
    order. The literal test is inlined for the reason given on
-   `type-rank` — naming it would cost a layer on a file already over
-   the SL003 budget."
+   `type-rank` — naming it would cost a layer on a file already at the
+   SL003 limit."
   [what normalized]
   (let [insts (filterv #(and (tagged-literal? %) (= 'inst (:tag %))) normalized)]
     (when-let [dup (some (fn [[v n]] (when (> n 1) v)) (frequencies insts))]
@@ -188,7 +207,12 @@
 (defn- ^{:stratum 1} canonical-compare
   "Total-order comparator for canonical EDN. Same-type values use natural
    compare; cross-type values fall back to string representation comparison
-   under a stable type rank."
+   under a stable type rank.
+
+   The fallback prints through `pinned-pr-str`. Under a caller's
+   `*print-length*` 1, map keys `{:a 1 :b 2}` and `{:a 1 :b 3}` would
+   both print `{:a 1, ...}`, compare equal, and the sorted map would
+   keep only one of them."
   [a b]
   (let [ra (type-rank a)
         rb (type-rank b)]
@@ -197,12 +221,12 @@
       (try
         (compare a b)
         (catch Exception _
-          (compare (pr-str a) (pr-str b)))))))
+          (compare (pinned-pr-str a) (pinned-pr-str b)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Canonical EDN
-(defn- ^{:stratum 2} ->canonical
+(defn ^{:stratum 2} ->canonical
   "Walk a value into a canonical form: maps become sorted-maps, sets become
    sorted-sets, sequential collections become vectors, instants become
    `#inst` literals. Other scalars pass through.
@@ -252,33 +276,3 @@
     (coll? x)      (mapv ->canonical x)
     (inst? x)      (inst->literal x)
     :else          x))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn ^{:stratum 3} canonical-edn
-  "Return a deterministic EDN string for `x`.
-
-   Maps are emitted with keys sorted under a stable comparator; sets are
-   sorted; sequential collections preserve order; instants render as
-   `#inst` literals. The output is suitable as input to a content hash
-   because logically equal values produce identical strings regardless
-   of original insertion order.
-
-   Throws `IllegalArgumentException` on an unsupported `inst?` type, and
-   on a map or set whose entries would collapse onto one instant — see
-   `inst->literal` and `refuse-collapse!`."
-  [x]
-  (pr-str (->canonical x)))
-
-;------------------------------------------------------------------------------ Layer 4
-
-(defn ^{:stratum 4} content-hash
-  "Compute the SHA-256 digest of the canonical EDN of `x`.
-
-   Returns a lowercase 64-character hex string. Logically equal values
-   (e.g. maps with identical keys/values regardless of insertion order)
-   produce identical hashes.
-
-   Throws whatever `canonical-edn` throws — it is the same walk."
-  [x]
-  (sha256-hex (canonical-edn x)))
