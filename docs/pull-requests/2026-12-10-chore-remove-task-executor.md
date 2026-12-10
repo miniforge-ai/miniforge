@@ -20,13 +20,17 @@ Issue #2739 found that `task-executor.runner/run-pr-lifecycle!` calls
 throws before the lifecycle starts, and has done so since #120. No base or
 component requires a task-executor namespace.
 
-The issue asked whether to wire the component in or remove it. The job it
-was written for is already done elsewhere: the software factory's PR
-monitor phase (`phase-software-factory.pr-monitor`) calls
-`workflow.dag-monitor/monitor-dag-prs`, which gives each DAG task's PR a
-pr-lifecycle controller, runs the fix loop on CI failures and change
-requests, and merges in train order. Wiring task-executor in would add a
-second path for the same work.
+The issue asked whether to wire the component in or remove it. Nothing
+calls it, and the no-dead-code standard deletes an unused, broken parallel
+path.
+
+No other code drives the PR lifecycle yet either. The software factory's
+PR monitor phase (`phase-software-factory.pr-monitor`) calls
+`workflow.dag-monitor/monitor-dag-prs`, which creates a pr-lifecycle
+controller for each DAG task's PR. Its loop merges only controllers
+already marked ready, and nothing marks them ready or runs a fix loop.
+Issue #2750 tracks that gap. Its fix belongs in that loop, where DAG task
+PRs are monitored, not in a second runner.
 
 ## Changes in Detail
 
@@ -69,6 +73,7 @@ None. No running code path reached the component.
 
 1. Closes #2739.
 2. #2740 added the fix-session test that moves here.
+3. #2750: the PR monitor phase never advances its controllers.
 
 ## Checklist
 
