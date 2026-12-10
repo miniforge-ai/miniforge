@@ -32,7 +32,9 @@
    it returned a rejection (e.g. a quiesced workflow) or an anomaly, which
    it does before any sink or subscriber sees the event; :unknown when it
    threw, which can happen after subscribers already received it (a
-   subscriber filter throwing, or logging after delivery)."
+   subscriber filter throwing, or logging after delivery). A thrown
+   ex-info or throw+ map is caught by `map?`: try+ does not match it
+   against `Exception`."
   [stream event]
   (try+
     (let [result (event-stream/publish! stream event)]
@@ -42,6 +44,8 @@
         :published
         :refused))
     (catch Exception _
+      :unknown)
+    (catch map? _
       :unknown)))
 
 ;------------------------------------------------------------------------------ Layer 1

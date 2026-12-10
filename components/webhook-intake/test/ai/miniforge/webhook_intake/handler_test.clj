@@ -19,6 +19,7 @@
   "The intake publishes signed GitHub deliveries to its event stream and
    refuses everything else."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.event-stream.interface :as event-stream]
    [ai.miniforge.webhook-intake.deliveries :as deliveries]
    [ai.miniforge.webhook-intake.handler :as sut]
@@ -115,6 +116,18 @@
       (is (= 409 (:status (handler (delivery-request merged-body)))))
       (is (= 1 (count @published))))))
 
+(deftest ^{:stratum 2} thrown-ex-info-publish-is-not-retried-test
+  (testing "a publish that throws an ex-info is handled like any other throw: 500, then 409 publish-outcome-unknown"
+    (let [{:keys [intake published]} (intake-with-collector)
+          handler (sut/create-handler intake)]
+      (is (= 500 (:status (with-redefs [event-stream/publish! (fn [_ event]
+                                                                (swap! published conj event)
+                                                                (throw (ex-info "filter threw" {:reason :filter})))]
+                            (handler (delivery-request merged-body))))))
+      (is (= [409 {:error "publish-outcome-unknown"}]
+             ((juxt :status #(json/parse-string (:body %) true)) (handler (delivery-request merged-body)))))
+      (is (= 1 (count @published))))))
+
 (deftest ^{:stratum 2} in-flight-redelivery-is-not-acknowledged-test
   (testing "a redelivery while the delivery is still being published is 409, not 200"
     (let [{:keys [intake published]} (intake-with-collector)]
@@ -127,6 +140,13 @@
     (let [{:keys [intake published]} (intake-with-collector)
           handler (sut/create-handler intake)]
       (is (= 500 (:status (with-redefs [event-stream/publish! (fn [& _] {:rejected? true :reason :workflow-quiesced})]
+                            (handler (delivery-request merged-body))))))
+      (is (= 202 (:status (handler (delivery-request merged-body)))))
+      (is (= 1 (count @published)))))
+  (testing "publish! returning an anomaly (a current-profile stream refusing the event) is also 500 and retryable"
+    (let [{:keys [intake published]} (intake-with-collector)
+          handler (sut/create-handler intake)]
+      (is (= 500 (:status (with-redefs [event-stream/publish! (fn [& _] (anomaly/anomaly :unsupported "refused" {}))]
                             (handler (delivery-request merged-body))))))
       (is (= 202 (:status (handler (delivery-request merged-body)))))
       (is (= 1 (count @published))))))
