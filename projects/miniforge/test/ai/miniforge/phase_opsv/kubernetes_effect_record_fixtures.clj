@@ -18,7 +18,8 @@
 
 (defn ^{:stratum 1} propose! [{:keys [ctx request runtime] :as fixture} proposal issued]
   (let [options (cond-> (assoc (commit/proposal issued proposal) :proposal proposal)
-                  (:effect/envelope-id fixture) (assoc :envelope-id (:effect/envelope-id fixture)))
+                  (:effect/envelope fixture) (assoc :envelope-id (get-in fixture [:effect/envelope :envelope/id])
+                                                    :envelope (:effect/envelope fixture)))
         record (effect/propose! (:effects-directory runtime) options clock/now)]
     (is (= :proposed (:effect/state record)))
     (when (= :proposed (:effect/state record))
