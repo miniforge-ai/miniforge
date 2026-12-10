@@ -66,6 +66,11 @@ Chosen over delegating to the pre-verify linter runner:
   It validates verify's output, `{:verify/tests-passed? bool}`, which
   carries no `:code/files`, so it detects no technology.
 
+Since #2716, implement's default gates and canonical-sdlc's override also
+include `:repo-lint`, which runs the lint commands a repository declares
+in `.miniforge/config.edn` over the changed files. Removing `:lint` leaves
+that gate to run a repository's linters.
+
 The follow-up removes `:lint` from implement's default gates, the
 canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
