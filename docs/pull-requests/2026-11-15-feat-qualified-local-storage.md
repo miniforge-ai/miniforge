@@ -25,7 +25,7 @@ or a power-loss guarantee beyond the storage/runtime contract.
 PR #2530's remaining BLUE finding requests independent storage/runtime qualification.
 The approved boundary needs implementation and evidence, not an approval bypass.
 
-## Changes in detail
+## Changes in Detail
 
 Foundation layer in file-durability; publication and ACL probes are in
 merged PRs #2532 and #2533; read-only backend observations are separated into
@@ -33,8 +33,8 @@ merged PR #2552. This branch is based on main with those prerequisites included.
 The internal API (surface class 1) requires a supported profile, an existing
 canonical protected root, and the other runtime's absolute launcher and classpath.
 There is no fallback based on POSIX permissions alone.
-Qualification requires explicit finite pin acquisition, pin shutdown and peer-lock
-limits, in separate pin and lock sections of the host configuration.
+Qualification requires explicit finite pin, peer-lock and probe limits,
+in separate pin, lock and probe sections of the host configuration.
 After a read-only storage preflight, it captures native identity before acquiring
 the directory pin and compares that identity with the authoritative observation
 under the pin. The resulting opaque handle owns the pin for its entire lifetime.
@@ -64,13 +64,18 @@ ownership, verified non-granting ACLs, and internal Apple Fabric backing.
 Unknown or unsupported topology refuses. The host must configure storage
 retained across restarts; workloads must not control the volume or its ownership.
 
-Both runtimes must verify forced publication on the root. The probe verifies
-mutual lock exclusion in both directions, then reacquires the lock after clean
-peer exit. The opaque handle binds to one root and its device and inode.
+The proof runs in a child process started by the native launcher from PR #2603.
+The launcher opens the root without following links and compares its device and
+inode with the pinned identity. Only on a match does the child run.
+The child checks the storage profile, forced publication and peer locks,
+using paths relative to that directory. If the path names another directory
+during the proof, the child gets no permit and qualification refuses.
+The lock check verifies mutual exclusion in both directions, then reacquires
+the lock after clean peer exit. The opaque handle binds to one root and its device and inode.
 Resolving the handle and attaching a direct child recheck macOS ACLs.
 The kernel adoption is separate. No broker or effect authority is added.
 
-## Testing plan
+## Testing Plan
 
 Cover unknown and mismatched profiles, temporary and remote mount types,
 ambiguous mount data, no peer proof, and root replacement. Test actual
@@ -109,7 +114,17 @@ the composed packet retains its fatal/interruption and cleanup-provenance
 regressions. Repeat proof if dependency resolution changes source. No current-head
 review or merge gate is waived by these local results.
 
-## Deployment plan
+The counts above were recorded before the descriptor-bound proof.
+After it, on macOS with Java 21, the file-durability component suite passed
+50 tests/308 assertions. The file-durability project integration namespaces
+passed 109 tests/433 assertions, with zero failures and errors.
+The new after-admission swap regression replaces the root after the observation
+under the pin and restores it before confirmation. It requires refusal, no child
+permit and pin release. With the old pathname proof swapped back in, the old code
+issues a handle and the regression fails 2 assertions (refusal and pin release)
+with zero errors.
+
+## Deployment Plan
 
 Host-only opt-in with trusted, installed launchers and a persistent root.
 Requalify after a controller restart. No cluster access, runtime shutdown,
@@ -127,9 +142,11 @@ identical to its locally validated composition. Composing that squash preserves
 this branch's exact source tree, including the descriptor-binding guard and
 post-ACL identity checks; all current-head CI and review gates still apply.
 
-## Related issues/PRs
+## Related Issues/PRs
 
-PR #2530 consumes this prerequisite. PR #2528 owns the full-stop contract.
+PR #2603 supplies the descriptor-bound probe runner; this branch merges it,
+so PR #2603 must merge first. PR #2530 does not call qualified roots yet.
+PR #2528 owns the full-stop contract.
 
 ## Checklist
 
