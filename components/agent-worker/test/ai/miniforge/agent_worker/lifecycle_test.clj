@@ -76,9 +76,7 @@
   (let [w (fresh)
         session (fx/start! w fake-config 1 prompt)
         _ (env/release! (:ec w) (:acting w) (:lease w))
-        renewed (env/acquire! (:ec w) (:acting w)
-                              (fx/issue (:acting w) :effect/provision (:provision-scope w) {} (:now w))
-                              (:request w))
+        renewed (env/acquire! (:ec w) (:acting w) (fx/provision-grant w) (:request w))
         stale-start (worker/start! (:wc w) (:acting w) (:spend w) (:environment/lease renewed)
                                    (fx/submission w fake-config 2 prompt))]
     (is (= :anomalies.agent-worker/stale-lease (reason stale-start)))
