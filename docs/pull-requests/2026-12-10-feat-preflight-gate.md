@@ -59,13 +59,14 @@ Criteria and the acceptance rows they cover:
 3. `:preflight/explicit-pass-through` (row 3): declared pass-through runs
    with `:pass-through? true` on its stage run, on both paths and for a
    spawned child; undeclared stages are refused; a spawned child with no
-   processing fails as a configuration error and nothing publishes.
+   processing fails as a configuration error, and its recorded sink calls
+   hold no publish.
 4. `:preflight/rule-execution-error` (row 4): each broken rule fails its
    stage with `:error-kind :execution` and only the expected rule-error
-   kind, and nothing publishes; the accepting and rejecting rules complete
-   and publish with no rule errors, and their quality reports cover every
-   input record and reject exactly the fixture's `:fixture/rejected`
-   records.
+   kind, and its recorded sink calls hold no publish; a missing sink-call
+   record fails. The accepting and rejecting rules complete and publish
+   with no rule errors, and their quality reports cover every input record
+   and reject exactly the fixture's `:fixture/rejected` records.
 5. `:preflight/shipped-packs` (row 5, packs): every listed pack has
    exactly one validation result and validates through the ETL entry
    point, and no pack on disk is left out of the list.
@@ -81,7 +82,7 @@ Criteria and the acceptance rows they cover:
    2. `run-gate!` with a pinned clean build writes a report with verdict
       pass and every criterion passing in gate order. This runs the
       harness's own check that the output is plain data.
-   3. Twenty-six tampered observations each fail their criterion with a
+   3. Twenty-eight tampered observations each fail their criterion with a
       reason. They cover each check: a missing or failed control, a source
       opened, a fault scheduled, a sink opened, an ETL run that published,
       named no problem or named a non-UUID stage id, a missing receipt on
@@ -90,8 +91,8 @@ Criteria and the acceptance rows they cover:
       nothing, a missing quality report, a missing source or sink call
       recording, a missing ETL `:published?`, a missing, invalid or
       unlisted pack, an undocumented problem kind and no user guide.
-      Against the criteria before this change, each of the seven rows
-      added for review findings passes when it should fail.
+      Against the criteria before this change, each of the nine rows added
+      for review findings passes when it should fail.
 2. By hand: `bb qualify pipeline/preflight` on a clean tree at 93fba9b8b
    reports verdict pass, 6 of 6 criteria passed, exits 0 and writes the
    EDN and JSON report under `target/qualification/pipeline.preflight/`.

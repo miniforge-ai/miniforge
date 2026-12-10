@@ -122,6 +122,8 @@
              [criteria/structured-refusal [:runner :unresolved-transform] drop-sink-calls "sink calls not recorded"]
              [criteria/before-io [:runner :sink-without-publish-role] drop-sink-calls "refusal sink calls not recorded"]
              [criteria/structured-refusal [:etl :unresolved-transform] drop-published "ETL output not recorded"]
+             [criteria/explicit-pass-through [:runner :spawned-child-without-processing] drop-sink-calls "refused child sink calls not recorded"]
+             [criteria/rule-execution-error [:runner :rule-throws] drop-sink-calls "rule fault sink calls not recorded"]
              [criteria/shipped-packs [:packs] rest "a pack's result missing"]
              [criteria/shipped-packs [:packs 0 :valid?] (constantly false) "pack invalid"]
              [criteria/shipped-packs [:unlisted-packs] (constantly ["packs/data-foundry/new/pipelines/new.edn"]) "unlisted pack"]

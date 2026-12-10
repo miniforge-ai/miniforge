@@ -59,6 +59,13 @@
   (or (true? (:published? run))
       (boolean (some #{:publish} (:sink-calls run)))))
 
+(defn- ^{:stratum 0} sink-unused?
+  "A runner run's sink-call log is recorded and holds no publish. A missing
+   log is no evidence that nothing published."
+  [run]
+  (and (vector? (:sink-calls run))
+       (not-any? #{:publish} (:sink-calls run))))
+
 (defn- ^{:stratum 0} stage-run [run stage-name]
   (some #(when (= stage-name (:stage/name %)) %) (:stage-runs run)))
 
@@ -150,23 +157,24 @@
          (= rejected (mapv :record-index (:violations quality))))))
 
 (defn- ^{:stratum 1} child-refused?
-  "The spawned child failed as a configuration error and nothing published."
+  "The spawned child failed as a configuration error, and the recorded sink
+   calls hold no publish."
   [runs fixture]
   (let [run   (get runs (:fixture/id fixture))
         child (stage-run run (get-in fixture [:fixture/spawn :spawn/name]))]
     (and (false? (:success? run))
-         (not (published? run))
+         (sink-unused? run)
          (= :failed (:status child))
          (= :configuration (:error-kind child)))))
 
 (defn- ^{:stratum 1} rule-error?
   "The validate stage failed as an execution error with only the expected
-   rule-error kind, and nothing published."
+   rule-error kind, and the recorded sink calls hold no publish."
   [runs fixture]
   (let [run    (get runs (:fixture/id fixture))
         middle (stage-run run (:middle fx/stage-names))]
     (and (false? (:success? run))
-         (not (published? run))
+         (sink-unused? run)
          (= :failed (:status middle))
          (= :execution (:error-kind middle))
          (= #{(:fixture/rule-error fixture)} (set (:rule-errors middle))))))
