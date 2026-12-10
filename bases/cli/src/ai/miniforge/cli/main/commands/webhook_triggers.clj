@@ -35,19 +35,31 @@
   (or (nil? pattern)
       (try+ (boolean (re-pattern pattern)) (catch Exception _ false))))
 
+(defn ^{:stratum 0} optional-map?
+  "True when `x` is absent or a map."
+  [x]
+  (or (nil? x) (map? x)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} valid-rule?
-  "True when a trigger rule is :on an event type the intake publishes,
-   names the :repo it applies to (a rule without one would act on every
-   repository delivering to the hook), has a :branch-pattern that
-   compiles if any, and names the :run :workflow-id."
-  [{:keys [on repo branch-pattern run]}]
-  (boolean (and (contains? intake-event-types on)
-                (string? repo)
-                (not (str/blank? repo))
-                (valid-pattern? branch-pattern)
-                (some? (:workflow-id run)))))
+  "True when a trigger rule is a map :on an event type the intake
+   publishes, names the :repo it applies to (a rule without one would act
+   on every repository delivering to the hook), has a :branch-pattern
+   that compiles and a :match map if any, and a :run map with a keyword
+   :workflow-id and an :input-from-event map if any. Any other rule would
+   fail only when it matches, extracts input or loads its workflow, with
+   the listener already running."
+  [rule]
+  (let [{:keys [on repo branch-pattern match run]} (when (map? rule) rule)]
+    (boolean (and (contains? intake-event-types on)
+                  (string? repo)
+                  (not (str/blank? repo))
+                  (valid-pattern? branch-pattern)
+                  (optional-map? match)
+                  (map? run)
+                  (keyword? (:workflow-id run))
+                  (optional-map? (:input-from-event run))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

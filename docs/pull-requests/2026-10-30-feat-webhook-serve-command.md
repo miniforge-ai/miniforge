@@ -22,15 +22,16 @@ GitHub webhooks into `workflow/create-event-trigger`.
    GitHub cannot send a custom token header, so the signature is the token required for a public
    bind (the dashboard's rule from #2096 and #2226).
 2. `mf webhook serve --triggers rules.edn --secret-file F [--host] [--port]`: rules use
-   `create-event-trigger`'s `{:triggers [...]}` format. Each must be `:on` an event type the intake
-   publishes (`:pr/merged`, `:pr/opened`, `:pr/ci-failed`), name its `:repo` (a rule without one
-   would act on every repository delivering to the hook), have a `:branch-pattern` that compiles if
-   given, and name `:run :workflow-id` (`webhook-triggers` namespace). The secret comes only from
-   `--secret-file`: not argv, which other users can read, nor an environment variable, which every
-   subprocess of a triggered workflow would inherit. A trigger or secret file that cannot be read is
-   reported like a missing one (exit 1), not as an uncaught `IOException`. The trigger subscribes
-   before the intake starts listening, so no delivery is accepted with no trigger; on SIGINT/SIGTERM
-   the intake stops first.
+   `create-event-trigger`'s `{:triggers [...]}` format. Each must be a map `:on` an event type the
+   intake publishes (`:pr/merged`, `:pr/opened`, `:pr/ci-failed`), name its `:repo` (a rule without
+   one would act on every repository delivering to the hook), name a keyword `:run :workflow-id`, and
+   when given have a `:branch-pattern` that compiles and `:match` and `:run :input-from-event` maps
+   (`webhook-triggers` namespace). Any other rule would fail only when an event matches it, with the
+   listener running. The secret comes only from `--secret-file`: not argv, which other users can
+   read, nor an environment variable, which every subprocess of a triggered workflow would inherit.
+   A trigger or secret file that cannot be read is reported like a missing one (exit 1), not as an
+   uncaught `IOException`. The trigger subscribes before the intake starts listening, so no
+   delivery is accepted with no trigger; on SIGINT/SIGTERM the intake stops first.
    The shared event stream uses bounded retention. Each triggered run gets what `mf run` passes
    `run-pipeline`, from the same `workflow-runner.context` functions (`webhook-serve/run-options`):
    artifact store, event stream, the loaded workflow's LLM client, the acting operator resolved as
@@ -58,10 +59,10 @@ stays in its future. Keep trigger rules narrow (`:repo`, `:branch-pattern`).
 
 `listener-test`: refuses a blank secret, tells http-kit to bind 127.0.0.1, signed and unsigned
 deliveries over real HTTP. `webhook-serve-test`: rule validation (event type, repo, pattern,
-workflow), exit 1 without a file, with a bad, missing or unreadable file, or without a readable
-secret file; end to end,
-a signed delivery POSTed to the running intake reaches the stream the trigger subscribes to (trigger
-stubbed, stream without sinks) and the trigger is handed `run-options`; `run-options-test`: the
+workflow id type, `:match` and `:input-from-event` shape), exit 1 without a file, with a bad,
+missing or unreadable file, or without a readable secret file; end to end, a signed delivery POSTed
+to the running intake reaches the stream the trigger subscribes to (trigger stubbed, stream without
+sinks) and the trigger is handed `run-options`; `run-options-test`: the
 workflow's client, the operator and `:require-operator?` from config, and a refusal when config
 requires an operator and names none. `trigger-test`: `fire-workflow` applies `:prepare-run-opts` and
 returns nil; `handle-trigger-event` drops a finished run's future. After merging main through

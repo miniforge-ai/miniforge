@@ -90,11 +90,18 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} trigger-config-test
-  (testing "a rule needs an intake event type, a :repo, a :workflow-id, and a pattern that compiles"
+  (testing "a rule needs an intake event type, a :repo, a keyword :workflow-id, and well-formed optional fields"
     (is (= {:triggers [rule]} (triggers/trigger-config (pr-str {:triggers [rule]}))))
     (is (some? (triggers/trigger-config (pr-str {:triggers [(assoc rule :branch-pattern "feat/.*")]}))))
+    (is (some? (triggers/trigger-config
+                (pr-str {:triggers [(-> rule
+                                        (assoc :match {:pr/base-branch "main"})
+                                        (assoc-in [:run :input-from-event] {:branch :pr/branch}))]}))))
     (doseq [bad [(dissoc rule :on) (assoc rule :on :pr/ci-passed) (dissoc rule :repo)
-                 (assoc rule :branch-pattern "feat/(") (update rule :run dissoc :workflow-id)]]
+                 (assoc rule :branch-pattern "feat/(") (update rule :run dissoc :workflow-id)
+                 (assoc-in rule [:run :workflow-id] 42) (assoc-in rule [:run :workflow-id] "release-notes")
+                 (assoc rule :match true) (assoc-in rule [:run :input-from-event] true)
+                 (assoc rule :run :release-notes)]]
       (is (nil? (triggers/trigger-config (pr-str {:triggers [bad]}))) (pr-str bad)))
     (is (nil? (triggers/trigger-config (pr-str {:triggers []}))))
     (is (nil? (triggers/trigger-config "{:triggers")))))
