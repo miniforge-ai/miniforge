@@ -17,6 +17,11 @@ the environment, which stops it and its children there at the deadline. It
 also moves `kubectl exec` onto the deadline-bound transport, which caps
 output.
 
+The host keeps the supervisor's stdin open and closes it at the caller's
+deadline. The supervisor stops the command at that end of input. So the
+time the runtime CLI takes to start the supervisor counts against the
+deadline.
+
 ## Motivation
 
 Verify's capsule test run and the `:repo-lint` gate pass a deadline through
@@ -27,54 +32,79 @@ checkout after the caller had moved on.
 ## Changes in Detail
 
 1. `runtime/environment_deadline.clj` (new): the supervisor, a POSIX sh
-   script run as `sh -c <script> sh <seconds> <whole-seconds> <argv>`.
+   script run as `sh -c <script> sh <seconds> <whole-seconds> <argv>`, with
+   the host's stdin.
    1. It starts the command with `setsid`, when the image has it, so the
       command leads its own process group.
-   2. A watchdog sleeps until the deadline, to the millisecond, then sends
-      TERM to that group, and KILL two seconds later. Where the image's
-      `sleep` takes no fractions, it fails at once, and the watchdog sleeps
-      the deadline rounded up to whole seconds instead. The deadline is
+   2. A timer sleeps until the deadline, to the millisecond. Where the
+      image's `sleep` takes no fractions, a probe at start fails, and the
+      timer sleeps the deadline rounded up to whole seconds. The deadline is
       written in ASCII digits whatever the JVM's default locale. Under
       `ar-EG` the default gave `٠.٣٠٠`, which `sleep` rejects.
-   3. A command the watchdog stopped exits 124, the timeout code. The
-      supervisor learns this from the watchdog's exit status, so it writes
-      no files and needs no writable `$TMPDIR`.
-   4. A command that exits first keeps its own exit status and output. The
-      supervisor then kills what is left of its process group, so a
-      background job it started cannot run on past the deadline.
-   5. When the command finishes first, the supervisor sends TERM to the
-      watchdog. The watchdog's trap stops its sleep with KILL and waits for
-      it. It names the sleep by `$!`, which the shell sets as the sleep
-      forks, before any trap can run.
-   6. A TERM to a sleep that is still forking can be lost, so the trap uses
-      KILL. The previous script sent TERM by a variable set after the fork.
-      It left the sleep running on over a third of fast commands. On about 1
-      in 50 it held a finished command until its deadline, then reported a
-      timeout.
-   7. The wait also reaps the sleep, so a container whose PID 1 reaps
-      nothing (the default `sleep infinity`) is left no zombie.
-   8. bash ignores a TERM that arrives while its `trap` builtin is setting
-      the handler. So the watchdog checks, right after setting its trap,
-      that the command is still running, and exits if not. The supervisor
-      sends TERM only after it has reaped the command, so a TERM lost
-      during `trap` is caught by that check. The test used macOS's
-      `/bin/sh` (bash 3.2) and a `sleep` slow to start. There, 4 of 800
-      fast commands waited for the deadline without the check, and none
-      with it.
-   9. Once the command has started, the supervisor's own stderr goes to
-      `/dev/null`. A notice of a stopped job cannot reach the command's
-      stderr, whenever the shell prints it. The command, started first,
-      keeps the caller's stderr.
-   10. `host-timeout-ms` bounds the host's CLI ten seconds past the
+   3. A `cat` reads the host's stdin and ends at its end. Background jobs
+      get `/dev/null` as stdin, so `exec 3<&0` keeps the host's on fd 3.
+   4. The timer and the `cat` each run under a background subshell. That
+      subshell writes to one pipe the pid it started, then a line when that
+      process ends. The command runs in the foreground, under an `sh` that
+      writes its own pid to the pipe and then execs the command. Its end goes
+      on the pipe too. The pipe's reader acts on the first end.
+   5. At the timer's end or the end of input, the reader sends TERM to the
+      command's group, and KILL two seconds later. It then exits 124, the
+      timeout code. The supervisor writes no files and needs no writable
+      `$TMPDIR`.
+   6. When the command ends first, the reader kills the timer and the `cat`
+      with KILL. It kills what is left of the command's process group, so a
+      background job cannot run on past the deadline. It then exits with the
+      command's status.
+   7. The supervisor waits for the two subshells, and each waits for what
+      it started. So a container whose PID 1 reaps nothing (the default
+      `sleep infinity`) gets no zombie from the supervisor. A child the
+      command leaves behind still goes to PID 1 when the stop orphans it.
+      Runs under podman and kind left no other zombie.
+   8. No shell in the script sets a trap. An earlier version of this PR
+      stopped each watchdog with TERM and a trap. bash can hold a trapped
+      signal that lands as it starts `wait` until that wait ends. On macOS's
+      `/bin/sh` (bash 3.2), 1 in 20 to 1 in 100 fast commands then waited
+      out their whole deadline. The new script had none in 1,000 runs.
+   9. The command runs in the foreground because a background job starts
+      with INT and QUIT ignored. Started in the background, a test run or
+      linter would ignore an INT, and could exit 0. Under the earlier
+      versions of this PR, `kill -INT $$` in the command left it running.
+   10. The script sets every variable it reads, so none comes from the
+       environment. An `e` in the environment would otherwise have ended
+       the call at once, with that value as the status.
+   11. The supervisor's own stdout and stderr go to `/dev/null`, so a notice
+      of a stopped job cannot reach the command's output. The command keeps
+      the caller's stdout and stderr, through fds 4 and 5.
+   12. `host-timeout-ms` bounds the host's CLI ten seconds past the
        deadline, so the supervisor normally ends the call.
+   13. The end of input normally stops the command. The timer is the
+       fallback, where that end never arrives. Killing `kubectl exec` did not
+       close the Pod-side stdin on a local kind cluster.
+   14. Before any `kill`, the reader checks each pid it read. An empty,
+       non-numeric, 0 or 1 pid makes it exit 125 without signalling. The
+       supervisor's own pids are never any of those. `kill -KILL -1` would
+       reach every process the user owns. A mutation run of this PR without
+       the item 10 reset sent that kill on a development host.
 2. OCI `exec-in-container` runs every bounded command under the supervisor.
    Its default deadline (five minutes) is unchanged, and `:timeout-ms nil`
    still means no deadline.
+   1. It passes `-i`, and closes the CLI's stdin at the deadline, counted
+      from when the call starts.
+   2. `run-runtime-process-timed` takes `:close-stdin-at` for this. Past
+      it, the CLI is not started, and the result is the timeout's.
 3. `kubernetes_exec.clj` (new) replaces `exec-in-pod` in `kubernetes.clj`.
    It runs the supervisor in the Pod when the caller sets `:timeout-ms`, and
-   runs `kubectl exec` through `deadline-command/run!`. That transport caps
-   each stream at the subprocess capture limit (64 MiB). A call with no
-   deadline gets a one-week host bound, which the transport needs.
+   runs `kubectl exec` through the deadline-command transport. That
+   transport caps each stream at the subprocess capture limit (64 MiB). A
+   call with no deadline gets a one-week host bound, which the transport
+   needs.
+   1. With a deadline it passes `-i` and runs `kubectl` through the new
+      `deadline-command/run-held!`. That holds stdin open, writing nothing,
+      and closes it at the deadline.
+   2. `run-held!` does not start `kubectl` once the deadline has passed.
+   3. `run!` and `run-held!` share their admission and error handling
+      (`launch!`). `deadline-exchange/run!` now takes the child last.
 4. A call the transport ends says why on stderr: four new
    `:kubernetes/exec-*` messages.
 5. `kubernetes-client/executable` is public, for the new namespace.
@@ -83,12 +113,16 @@ checkout after the caller had moved on.
 
 1. `environment_deadline_test.clj` (dag-executor) pins the argv each
    adapter starts, and the deadline's digits under `ar-EG`. These tests run
-   in milliseconds. The locale test fails against the previous format.
+   in milliseconds. The locale test fails against the previous format. A
+   test checks that the script's pid check (item 1.14) comes before its
+   first `kill`.
 2. `environment_deadline_integration_test.clj` (projects/miniforge) runs
    the supervisor on the host's `sh`. Each test takes up to a few seconds,
    so it sits with the other project integration tests. Stand-in `docker`
    and `kubectl` scripts run the environment's argv locally. Where the host
-   has no `setsid` (macOS), a Perl stand-in takes its place.
+   has no `setsid` (macOS), a Perl stand-in takes its place. The tests hold
+   the supervisor's stdin through `run-held!`, as the adapters do. Most
+   hold it past the supervisor's own deadline, so they test that timer.
    1. A command whose child ignores TERM is stopped with that child, and
       exits 124 well before the host bound. Covered for the supervisor alone,
       for OCI exec and for Kubernetes exec.
@@ -97,40 +131,50 @@ checkout after the caller had moved on.
    4. The deadline holds with an unwritable `$TMPDIR`.
    5. Kubernetes exec output past the capture limit ends the call with exit
       141 and says why.
-   6. 100 fast commands in a row all exit 0 and print no job notice.
-   7. Every sleep those 100 watchdogs started has stopped. A stand-in
-      `sleep` records each pid. Each command sleeps 0 to 9 ms, so most
-      watchdogs have started their sleep when the TERM comes.
+   6. 100 fast commands in a row all exit 0 and print no job notice. Together
+      they end before one 30 s deadline, so no run waited it out.
+   7. Every sleep and `cat` those runs started has stopped. Stand-ins record
+      each pid. Each command sleeps 0 to 9 ms, so most runs have started
+      theirs when the command ends.
    8. A 300 ms deadline stops a command before the file write it makes at
       0.6 s.
    9. Where `sleep` takes no fractions, the same command finishes: its
       deadline rounds up to one second instead of firing at once.
-   10. No test pins the reaping in item 1.7. A stand-in `sleep` stopped
-       with KILL cannot record that it was reaped.
-3. Mutations, each run once against the integration test:
-   1. Caught, seven:
-      1. no supervisor in OCI exec;
-      2. no supervisor in Kubernetes exec;
-      3. no KILL step;
-      4. `kubectl exec` through uncapped `shell/sh`;
-      5. the supervisor's stderr kept;
-      6. a whole-second sleep in place of the millisecond deadline;
-      7. no whole-second fallback for a `sleep` that takes no fractions.
-   2. Not caught, three:
-      1. TERM in place of KILL in the watchdog's trap;
-      2. naming the sleep by a variable set after the fork;
-      3. no `kill -0` check after the trap.
-
-      Each reopens a race measured with separate stress runs (items
-      1.6 and 1.8). The suite's 100 runs per test did not reach any of the
-      three in this run.
-4. The full dag-executor suite passes (580 tests, 2500 assertions), and so
-   does the integration test, twice in a row (12 tests, 35 assertions).
+   10. No test pins the reaping in item 1.7, because the host's PID 1 reaps
+       orphans. It was checked by hand under podman and kind.
+   11. The host closing stdin at 1 s stops a command whose supervisor
+       deadline is 30 s.
+   12. Neither transport starts its CLI past the caller's deadline.
+   13. A stand-in CLI that takes 0.8 s to start the supervisor gets no
+       extra time. A 1 s deadline stops the command before its write at
+       0.6 s, for OCI exec and for Kubernetes exec.
+   14. A command that sends itself INT or QUIT exits 130 or 131, not 0.
+   15. Variables named like the script's own, set in the environment,
+       change nothing: the deadline still stops the command. They name a
+       decoy process the test owns, never pid 0 or 1, and the test checks
+       the decoy is still alive.
+3. Mutations, each run once against the integration test. Mutations of
+   the script ran before the pid check (item 1.14) was added, and were not
+   rerun after it.
+   1. Caught, script: no KILL step; the supervisor's stderr kept; a
+      whole-second timer; no whole-second fallback; the command run in the
+      background; the end of input ignored; the earlier trap-based script.
+   2. Caught, adapters, on the final code: no supervisor in OCI exec; no
+      supervisor in Kubernetes exec; stdin never closed; no launch refusal
+      in the transport; no launch refusal in OCI exec.
+   3. Caught against an earlier version and not rerun: `kubectl exec`
+      through uncapped `shell/sh`.
+   4. Not caught: no reaping of the subshells, which item 2.10 explains.
+   5. Not run: the script's variable reset removed. Run on a developer's
+      Mac, that mutation sent `kill -KILL -1`, before the pid check
+      existed. Mutations of the script now run only in a container.
+4. The full dag-executor suite passes (582 tests, 2503 assertions), and so
+   does the integration test (17 tests, 53 assertions).
 
 ## Deployment Plan
 
-Every OCI exec now needs `sh` in the image, even when the command is an
-argv. The packaged task-runner images (Alpine, Temurin) have `sh` and
+Every OCI exec now needs `sh` and `cat` in the image, even when the
+command is an argv. The packaged task-runner images (Alpine, Temurin) have `sh` and
 `setsid`. An image without `setsid` still gets the deadline, but only the
 command itself is stopped, not its children. An image whose `sleep` takes
 no fractions gets the deadline rounded up to whole seconds.
@@ -140,11 +184,19 @@ command. A process that starts its own session (`setsid`, most daemons)
 is not in that group and is not affected. No capsule caller starts
 background jobs.
 
-The supervisor counts the deadline from its own start. The time the
-runtime CLI takes to start it is not counted, so a command can run that
-much past the caller's deadline. The host waits ten seconds past the
-deadline. If starting takes more than eight of them, the host returns
-before the command is stopped.
+The deadline now runs from the start of the adapter call, not from the
+supervisor's start. Three cases differ:
+
+1. A launch still in flight at the deadline starts the command. The
+   supervisor then finds its input already ended, and stops the command
+   at once.
+2. If the end of input never reaches the environment, the supervisor's
+   own deadline applies, counted from its start. One example is the host
+   CLI dying before the deadline. That fallback was this PR's only
+   behavior before.
+3. A supervisor started with no stdin at all refuses to run. One started
+   with `/dev/null` as stdin stops its command at once. Both adapters
+   pass `-i`, so neither case arises through them.
 
 ## Related Issues/PRs
 

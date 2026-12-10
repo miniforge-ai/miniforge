@@ -93,12 +93,11 @@
    would reach every process the user owns.
 
    A timer and a reader of the host's stdin each run under a background
-   subshell, and the command in the foreground: a background job ignores INT
-   and QUIT, and so would the command. Each writes to one pipe the pid it
-   started, then that process's end. The pipe's reader acts on the first
-   end. No shell here sets a trap: one that lands as a shell starts `wait`
-   can be held until the wait ends, which kept a finished command waiting
-   out its whole deadline."
+   subshell, and the command in the foreground, since a background job
+   ignores INT and QUIT. Each writes to one pipe the pid it started, then
+   that process's end; the pipe's reader acts on the first end. No shell
+   here may set a trap: bash can hold a trapped signal that lands as `wait`
+   starts until that wait ends."
   (str/join
    "\n"
    ["d=$1; D=$2; shift 2"
