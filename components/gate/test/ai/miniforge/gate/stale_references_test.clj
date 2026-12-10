@@ -552,6 +552,7 @@
                                              ["(defn header [n] (hash-map :skipped n))" "(defn header [n] {:skipped n})"]
                                              ["(defn header [n] {n :skipped})" "(defn header [n] (assoc {} n :skipped))"]
                                              ["(defn header [{:keys [skipped]}] skipped)" "(defn header [skipped] {:skipped skipped})"]
+                                             ["(defn header [{:keys #?(:clj [skipped] :cljs [other])}] skipped)" "(defn header [skipped] {:skipped skipped})"]
                                              (repeat 2 "(def sample #my/config {:skipped 0})")
                                              ["(defn f [x] (case x (comment {:skipped 0}) 1 2))" "(defn f [x] (case x ({:skipped 0} comment) 1 2))"]]]
                                    (map #(str "(ns ai.m.c.report)\n" %) pair))

@@ -161,12 +161,12 @@
    declare `ns-name`, when it does (`declared-ns`), else nil -- nil too
    when several can, since which one Clojure loads turns on the
    classpath. After is the keywords it writes; before, every one its
-   base names in all it reads (`produced/named-keywords`), so no write
-   the reading misses seems a gain. Before is nil, unknown, unless the
-   base tree's one such source declares `ns-name`; it is read from
-   wherever the base held the namespace, so a carrier moved from .cljc
-   to .clj gains nothing. A changed path's after is `after-of`'s (nil
-   when deleted); an unchanged path's is its base content."
+   base names as written and as each platform reads it (as
+   `produced/names` reads them), so no write the reading misses seems a
+   gain. Before is nil, unknown, unless the base tree's one such source
+   declares `ns-name`, read from wherever the base held it, so a carrier
+   moved from .cljc to .clj gains nothing. A changed path's after is
+   `after-of`'s (nil when deleted); an unchanged path's, its base's."
   [{:keys [worktree base changed after-of sources base-sources]} ns-name]
   (let [base-paths (ns-source-paths @base-sources ns-name)
         befores (zipmap base-paths (map #(repo/before-content worktree base %) base-paths))
@@ -178,5 +178,5 @@
                                  (ns-source-paths @sources ns-name)))]
     (when (declares? after)
       {:path path :ns ns-name
-       :before (when (declares? before) (carried-keywords #(mapcat produced/named-keywords %) before))
+       :before (when (declares? before) (carried-keywords #(mapcat produced/named-keywords (concat % (platform/platform-forms %))) before))
        :after (carried-keywords after)})))
