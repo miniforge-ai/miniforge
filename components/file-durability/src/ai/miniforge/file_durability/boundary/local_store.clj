@@ -18,20 +18,20 @@
   {[:linux-block-posix "Linux"] linux/observe
    [:macos-apfs-internal "Mac OS X"] mac/observe})
 
-(defn- ^{:stratum 0} observe-root [observe root]
-  (let [before (identity/read-identity root)
-        store (when before (observe root))
-        after (identity/read-identity root)]
-    (when (and store (= before after))
+(defn- ^{:stratum 0} observe-root [observe root before]
+  (let [store (observe root)]
+    (when (and store (identity/matches? before root))
       (merge store before {:storage/root root}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} protected-observation [native-probe ^File root]
-  (let [path (directory/existing! root)]
+  (let [before (identity/read-identity (.toPath root))
+        path (directory/existing! root)]
     (when (and (= path (.toPath root))
-               (= :posix (permissions/filesystem-profile path)))
-      (observe-root native-probe path))))
+               (= :posix (permissions/filesystem-profile path))
+               before (identity/matches? before path))
+      (observe-root native-probe path before))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

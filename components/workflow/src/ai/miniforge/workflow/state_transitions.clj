@@ -20,7 +20,8 @@
         terminal {:target :failed :guard :verdict/terminal?}
         fallback {:target :failed}]
     (if redirect?
-      [retry terminal {:target :failed :guard :budget/redirects-spent?}
+      [retry terminal
+       {:target :failed :guard :budget/redirects-spent? :actions [:redirect/mark-spent]}
        {:target target :actions [:redirect/inc-count]} fallback]
       [retry terminal fallback])))
 

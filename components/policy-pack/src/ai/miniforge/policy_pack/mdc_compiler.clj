@@ -269,8 +269,10 @@
           ;; ── Applicability ───────────────────────────────────────────────
           phases       (dewey/dewey->phases dewey)
           globs        (normalize-globs (get fm "globs"))
+          exclude-globs (normalize-globs (get fm "excludeGlobs"))
           applies-to   (cond-> {:phases phases}
-                         (seq globs) (assoc :file-globs globs))
+                         (seq globs) (assoc :file-globs globs)
+                         (seq exclude-globs) (assoc :exclude-globs exclude-globs))
 
           ;; ── Detection & remediation ─────────────────────────────────────
           detection    (rule-config/build-detection-config (get fm "detection"))

@@ -114,7 +114,73 @@
        "Ran 7 tests containing 16 assertions.\n1 failures, 0 errors.\n\n"
        "\u001b[31mTest results: 15 passes, 1 failures, 0 errors.\u001b[0m\n"))
 
+(def ^{:stratum 0} ^:private clean-counts
+  "Per-namespace counts with nothing failing: all a run prints when it is
+   killed after its last finished namespace."
+  "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors.\n")
+
+(def ^{:stratum 0} ^:private cut-after-failure
+  "A run stopped after a namespace's FAIL block, before that namespace's
+   summary line: every summed count is clean, but a test failed."
+  (str "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors.\n\n"
+       "Testing demo.cut-test\n\n"
+       "FAIL in (cut-off-test) (cut_test.clj:7)\n"
+       "expected: 1\n  actual: 2\n"))
+
+(def ^{:stratum 0} ^:private cut-in-first-namespace
+  "A run stopped inside its first namespace, after a FAIL block and before
+   any summary line."
+  (str "Testing demo.first-test\n\n"
+       "FAIL in (first-test) (first_test.clj:4)\n"
+       "expected: 1\n  actual: 2\n"))
+
+(def ^{:stratum 0} ^:private cut-after-many-blocks
+  "A run stopped after one more FAIL block than verify keeps, then an ERROR
+   block, before that namespace's summary line."
+  (str "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors.\n\n"
+       (str/join (repeat (inc output-config/max-failure-blocks)
+                         "FAIL in (many-test) (many_test.clj:3)\nexpected: 1\n  actual: 2\n\n"))
+       "ERROR in (boom-test) (many_test.clj:9)\njava.lang.Exception: boom\n"))
+
+(def ^{:stratum 0} ^:private passing-run-printing-a-header
+  "A passing run whose test printed a failure header of its own, as a test
+   of a test runner can when it logs its fixture: no test of this run failed."
+  (str "Testing demo.runner-test\n"
+       "FAIL in (fixture-test) (fixture.clj:1)\n\n"
+       "Ran 5 tests containing 10 assertions.\n0 failures, 0 errors.\n"))
+
+(def ^{:stratum 0} ^:private sigkill
+  "SIGKILL's signal number, the one the kernel's out-of-memory killer sends."
+  9)
+
+(def ^{:stratum 0} ^:private rate-limit-test-failed
+  "A run whose one failing test is named for rate limits. Verify's summary
+   names that test."
+  (str "Testing demo.client-test\n\n"
+       "FAIL in (rate-limit-retry-test) (client_test.clj:9)\n"
+       "expected: 1\n  actual: 2\n\n"
+       "Ran 1 tests containing 1 assertions.\n1 failures, 0 errors.\n"))
+
+(def ^{:stratum 0} ^:private failed-429-times
+  "A run that counts 429 failures. Verify's summary states the count."
+  "Ran 429 tests containing 429 assertions.\n429 failures, 0 errors.\n")
+
+(def ^{:stratum 0} ^:private oom-killed-exit
+  "The exit code of a run SIGKILL stopped: `output-config/signal-exit-base`
+   plus `sigkill`."
+  137)
+
+(def ^{:stratum 0} ^:private highest-exit-code
+  "The highest exit code. Less the signal base it is 127, past the last
+   signal number, so it names no signal."
+  255)
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private killed-after-printed-header
+  "A run stopped in its next namespace after a namespace that printed a
+   failure header and then reported no failure."
+  (str passing-run-printing-a-header "\nTesting demo.next-test\n"))
 
 (deftest ^{:stratum 1} parse-test-output-sums-every-cargo-summary-test
   (testing "every Cargo test binary's summary counts, not just the first, so a
@@ -342,7 +408,58 @@
   (testing "a clean run has no failure blocks"
     (is (= [] (:failures (verify/parse-test-output "Ran 3 tests containing 4 assertions.\n0 failures, 0 errors.\n" 0))))))
 
+(defn- ^{:stratum 1} entered-result
+  "verify's :enter phase result when run-tests! returns `test-results`."
+  [test-results]
+  (let [enter (:enter (phase/get-phase-interceptor {:phase :verify}))
+        ctx   (assoc (create-base-context) :phase-config {:phase :verify})]
+    (with-redefs-fn {run-tests-var (fn [_ & _opts] test-results)}
+      #(get-in (enter ctx) [:phase :result]))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} parse-test-output-marks-an-uncounted-exit-test
+  ;; Dogfood 2026-12-04: the OOM killer stopped a 7 GB test JVM after seven
+  ;; clean projects. The run exited 137 with every count clean, and verify
+  ;; reported "0 failure(s), 1 error(s)", naming nothing.
+  (testing "given clean counts and a non-zero exit → one error no test reported"
+    (let [r (verify/parse-test-output clean-counts oom-killed-exit)]
+      (is (= 1 (:error-count r)) "a failed run still never reports 0 errors")
+      (is (true? (:uncounted-error? r)))
+      (is (= oom-killed-exit (:exit-code r)))))
+  (testing "given a failed run with nothing to test → uncounted"
+    (is (true? (:uncounted-error? (verify/parse-test-output "nothing to test" 1)))))
+  (testing "given output that cannot be parsed → uncounted"
+    (is (true? (:uncounted-error? (verify/parse-test-output "Syntax error compiling" 1)))))
+  (testing "given counted failures → not uncounted"
+    (is (not (:uncounted-error? (verify/parse-test-output multi-namespace-run 1)))))
+  (testing "given a run stopped after a FAIL block, before its summary → the block counts"
+    (let [r (verify/parse-test-output cut-after-failure oom-killed-exit)]
+      (is (not (:uncounted-error? r)))
+      (is (= 1 (:fail-count r)))
+      (is (= 0 (:error-count r)))
+      (is (= ["cut-off-test"] (map :test (:failures r))))))
+  (testing "given more failure blocks than verify keeps → every header counts"
+    (let [r (verify/parse-test-output cut-after-many-blocks oom-killed-exit)]
+      (is (= (inc output-config/max-failure-blocks) (:fail-count r)))
+      (is (= 1 (:error-count r)))
+      (is (= output-config/max-failure-blocks (count (:failures r))))))
+  (testing "given a passing run that printed a failure header → nothing counts"
+    (let [r (verify/parse-test-output passing-run-printing-a-header 0)]
+      (is (true? (:passed? r)))
+      (is (= 0 (:fail-count r)))
+      (is (= [] (:failures r)))))
+  (testing "given a run stopped in its first namespace after a FAIL block → the block counts"
+    (let [r (verify/parse-test-output cut-in-first-namespace oom-killed-exit)]
+      (is (not (:uncounted-error? r)))
+      (is (not (:parse-error? r)))
+      (is (= 1 (:fail-count r)))
+      (is (= ["first-test"] (map :test (:failures r))))))
+  (testing "given a killed run after a namespace that printed a header → uncounted"
+    (let [r (verify/parse-test-output killed-after-printed-header oom-killed-exit)]
+      (is (true? (:uncounted-error? r)))
+      (is (= 0 (:fail-count r)))
+      (is (= [] (:failures r))))))
 
 ;------------------------------------------------------------------------------ Enter Tests
 (deftest ^{:stratum 2} verify-succeeds-when-tests-pass-test
@@ -379,6 +496,40 @@
 
           (is (pos? (get-in result [:phase :result :metrics :fail-count]))
               "Fail count captured in metrics when tests fail"))))))
+
+(deftest ^{:stratum 2} verify-reports-the-exit-of-an-uncounted-run-test
+  (testing "given clean counts and a signal's exit → the summary names the signal"
+    (let [result (entered-result (verify/parse-test-output clean-counts oom-killed-exit))]
+      (is (= (messages/t :verify/killed-by-signal {:exit-code oom-killed-exit :signal sigkill})
+             (:summary result)))))
+  (testing "given another non-zero exit → the summary names the exit code"
+    (doseq [exit [1 highest-exit-code]]
+      (is (= (messages/t :verify/exited-without-failure {:exit-code exit})
+             (:summary (entered-result (verify/parse-test-output clean-counts exit)))))))
+  (testing "given an uncounted run → no failing test is counted"
+    (let [result (entered-result (verify/parse-test-output clean-counts oom-killed-exit))]
+      (is (= :error (:status result)))
+      (is (= 0 (get-in result [:metrics :fail-count])))))
+  (testing "given a counted failure → it still counts"
+    (let [result (entered-result (verify/parse-test-output multi-namespace-run 1))]
+      (is (= 1 (get-in result [:metrics :fail-count])))))
+  (testing "given a run stopped after a FAIL block → that test counts as failed"
+    (let [result (entered-result (verify/parse-test-output cut-after-failure oom-killed-exit))]
+      (is (= 1 (get-in result [:metrics :fail-count])))
+      (is (= ["cut-off-test"] (map :test (get-in result [:metrics :failures])))))))
+
+(deftest ^{:stratum 2} a-counted-failure-is-never-read-as-a-rate-limit-test
+  ;; A counted failure's summary holds test names and counts, never a
+  ;; provider's reply, so matching them against the rate-limit pattern ends
+  ;; the workflow for a test that only needs fixing.
+  (doseq [[given output] [["a failing test named for rate limits" rate-limit-test-failed]
+                          ["429 failing tests" failed-429-times]]]
+    (testing (str "given " given " → the run redirects to implement")
+      (let [entered (entered-result (verify/parse-test-output output 1))
+            left    (verify/leave-verify (make-leave-ctx entered :implement))]
+        (is (re-find #"429|rate-limit" (get-in entered [:error :message]))
+            "the summary holds text the rate-limit pattern matches")
+        (is (= :repair-requested (get-in left [:phase :verdict])))))))
 
 (use-fixtures :each
   (fn [f]

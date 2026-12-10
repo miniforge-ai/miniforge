@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.reviewer.llm-response
   "Reviewer LLM response processing.
 
@@ -42,35 +41,25 @@
    - Enumeration-retry validator + recovery (`enumeration-retry?`,
      `well-formed-recovery?`, `recover-review-enumeration`) — re-runs
      the LLM once when a rejection lands without inline blockers"
-  (:require [ai.miniforge.agent.messages :as msg]
+  (:require [ai.miniforge.agent.edn-response :as edn-response]
+            [ai.miniforge.agent.messages :as msg]
             [ai.miniforge.agent.result-boundary :as result-boundary]
             [ai.miniforge.agent.reviewer.issues :as issues]
             [ai.miniforge.agent.reviewer.prompts :as reviewer-prompts]
             [ai.miniforge.llm.interface :as llm]
-            [clojure.edn :as edn]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Parsing
 
-(defn parse-review-response
+;; Parsing
+(defn ^{:stratum 0} parse-review-response
   "Parse the LLM response to extract review feedback.
    Handles EDN in code blocks and plain EDN."
   [response-content]
-  (try
-    (let [parsed (if-let [match (re-find #"```(?:clojure|edn)?\s*\n([\s\S]*?)\n```" response-content)]
-                   (edn/read-string (second match))
-                   (edn/read-string response-content))]
-      (when (and (map? parsed)
-                 (issues/valid-review-issues? parsed))
-        parsed))
-    (catch Exception _
-      nil)))
+  (edn-response/read-response-map issues/valid-review-issues? response-content))
 
-;------------------------------------------------------------------------------ Layer 1
 ;; Failure messages
-
-(defn review-failure-message
+(defn ^{:stratum 0} review-failure-message
   "Derive the blocking-issue text recorded when the reviewer LLM response
    cannot be converted into a canonical review artifact.
 
@@ -93,7 +82,7 @@
       :else
       (msg/t :reviewer.llm-response/invocation-failed-pre-parse))))
 
-(defn backend-failure-message
+(defn ^{:stratum 0} backend-failure-message
   "Derive the backend failure message when the reviewer LLM response parsed
    but the underlying invocation still flagged failure.
 
@@ -106,10 +95,8 @@
     (or (first (:review/blocking-issues llm-review))
         (msg/t :reviewer.llm-response/invocation-failed-post-parse))))
 
-;------------------------------------------------------------------------------ Layer 2
 ;; Backend-timeout detection
-
-(defn backend-timeout-issue?
+(defn ^{:stratum 0} backend-timeout-issue?
   "True when `message` looks like a reviewer-backend timeout / stagnation
    message rather than a code-review finding. Matched as a regex against
    the strings the runner / progress-monitor emit."
@@ -119,7 +106,53 @@
         (re-find #"(?i)(adaptive timeout|stagnation timeout|timed out|stream-idle|timeout)"
                  message))))
 
-(defn timeout-only-review?
+;; Enumeration-retry validator + recovery
+;;
+;; A rejection without enumerated :blocking findings is malformed (the
+;; implementer cannot act on it). Mirrors the planner/implementer
+;; submission-recovery pattern but for the reviewer's *output shape* — re-runs
+;; the reviewer once with an enumeration-retry prompt that demands the inline
+;; list. The reviewer doesn't use artifact-session/worktree-promotion, so the
+;; retry is a direct LLM call (not the session-wrapped run-recovery-session).
+(defn ^{:stratum 0} enumeration-retry?
+  "True when the LLM's review decision is a rejection but it enumerated NO
+   :blocking findings AND the deterministic gates have no blocking issues
+   either — a malformed rejection the implementer cannot act on. The
+   validator rejects this review and demands a re-enumeration."
+  [llm-decision llm-issues gate-blocking]
+  (and (contains? issues/rejection-decisions llm-decision)
+       (not (issues/review-has-blocking? llm-issues))
+       (empty? gate-blocking)))
+
+(defn ^{:stratum 0} well-formed-recovery?
+  "True when a re-reviewed ReviewArtifact resolves the malformed-rejection
+   case: either it now enumerates :blocking findings, OR it correctly
+   concludes :approved / :conditionally-approved (the retry template
+   explicitly allows that — discarding it would leave the original
+   malformed rejection in place and re-introduce the churn the validator
+   exists to eliminate).
+
+   The raw `:review/decision` is read directly (not re-normalized) to
+   keep this insulated from future `issues/normalize-llm-decision`
+   changes — but the decision MUST be one of the ReviewArtifact enums
+   first (`parse-review-response` doesn't check), otherwise a typo or
+   nil decision would slip past as 'non-rejection' and get collapsed
+   downstream to `:changes-requested` — defeating the whole validator."
+  [re-review]
+  (let [dec (:review/decision re-review)]
+    (and (contains? issues/valid-decisions dec)
+         (or (not (contains? issues/rejection-decisions dec))
+             (issues/review-has-blocking? (get re-review :review/issues []))))))
+
+(def ^{:stratum 0} ^:private default-enumeration-retry-max-turns
+  "Fallback when reviewer.edn omits :prompt/enumeration-retry-max-turns.
+   Authority is the EDN; this constant only protects against malformed
+   prompt resources."
+  6)
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} timeout-only-review?
   "True when the reviewer's outcome reflects the reviewer backend's own
    timeout rather than actionable code-review findings.
 
@@ -160,53 +193,7 @@
          (empty? issue-vec)
          (every? backend-timeout-issue? blocking-issues))))
 
-;------------------------------------------------------------------------------ Layer 3
-;; Enumeration-retry validator + recovery
-;;
-;; A rejection without enumerated :blocking findings is malformed (the
-;; implementer cannot act on it). Mirrors the planner/implementer
-;; submission-recovery pattern but for the reviewer's *output shape* — re-runs
-;; the reviewer once with an enumeration-retry prompt that demands the inline
-;; list. The reviewer doesn't use artifact-session/worktree-promotion, so the
-;; retry is a direct LLM call (not the session-wrapped run-recovery-session).
-
-(defn enumeration-retry?
-  "True when the LLM's review decision is a rejection but it enumerated NO
-   :blocking findings AND the deterministic gates have no blocking issues
-   either — a malformed rejection the implementer cannot act on. The
-   validator rejects this review and demands a re-enumeration."
-  [llm-decision llm-issues gate-blocking]
-  (and (contains? issues/rejection-decisions llm-decision)
-       (not (issues/review-has-blocking? llm-issues))
-       (empty? gate-blocking)))
-
-(defn well-formed-recovery?
-  "True when a re-reviewed ReviewArtifact resolves the malformed-rejection
-   case: either it now enumerates :blocking findings, OR it correctly
-   concludes :approved / :conditionally-approved (the retry template
-   explicitly allows that — discarding it would leave the original
-   malformed rejection in place and re-introduce the churn the validator
-   exists to eliminate).
-
-   The raw `:review/decision` is read directly (not re-normalized) to
-   keep this insulated from future `issues/normalize-llm-decision`
-   changes — but the decision MUST be one of the ReviewArtifact enums
-   first (`parse-review-response` doesn't check), otherwise a typo or
-   nil decision would slip past as 'non-rejection' and get collapsed
-   downstream to `:changes-requested` — defeating the whole validator."
-  [re-review]
-  (let [dec (:review/decision re-review)]
-    (and (contains? issues/valid-decisions dec)
-         (or (not (contains? issues/rejection-decisions dec))
-             (issues/review-has-blocking? (get re-review :review/issues []))))))
-
-(def ^:private default-enumeration-retry-max-turns
-  "Fallback when reviewer.edn omits :prompt/enumeration-retry-max-turns.
-   Authority is the EDN; this constant only protects against malformed
-   prompt resources."
-  6)
-
-(defn recover-review-enumeration
+(defn ^{:stratum 1} recover-review-enumeration
   "Run ONE bounded enumeration-retry turn and return the re-parsed
    ReviewArtifact when the recovery is well-formed (enumerates blockers
    OR corrects to a non-rejection decision), or nil when recovery ALSO

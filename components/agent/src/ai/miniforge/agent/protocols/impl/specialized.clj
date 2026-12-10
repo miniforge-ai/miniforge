@@ -15,19 +15,19 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.protocols.impl.specialized
   "Implementation functions for specialized agents.
 
    These functions implement the logic for the FunctionalAgent record."
   (:require
    [ai.miniforge.logging.interface :as log]
-   [ai.miniforge.response.interface :as response]))
+   [ai.miniforge.response.interface :as response]
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Helper functions for cycle-agent
 
-(defn handle-first-iteration
+;; Helper functions for cycle-agent
+(defn ^{:stratum 0} handle-first-iteration
   "Handle the first iteration: invoke the agent and validate output.
    Returns either the successful result or continues to repair loop."
   [agent context input max-iterations]
@@ -46,7 +46,7 @@
              :iteration 1
              :output (:output result)}))))))
 
-(defn handle-repair-iteration
+(defn ^{:stratum 0} handle-repair-iteration
   "Handle a repair iteration: validate output and attempt repair if needed.
    Returns either success, error, or continuation signal."
   [agent current-output iteration max-iterations context]
@@ -65,17 +65,15 @@
              :iteration (inc iteration)
              :output (:output repair-result)}))))))
 
-;------------------------------------------------------------------------------ Layer 1
 ;; Protocol implementations for FunctionalAgent
-
-(defn invoke-impl
+(defn ^{:stratum 0} invoke-impl
   "Implementation of invoke protocol method for FunctionalAgent."
   [agent task context]
   (let [role (:role agent)
         logger (:logger agent)
         invoke-fn (:invoke-fn agent)
         start-time (System/currentTimeMillis)]
-    (try
+    (try+
       (log/debug logger :agent :agent/invoke-started
                  {:data {:role role :task-type (:task/type task)}})
       (let [result (invoke-fn context task)]
@@ -84,20 +82,29 @@
                           :duration-ms (- (System/currentTimeMillis) start-time)
                           :status (:status result)}})
         result)
-      (catch Exception e
-        (let [duration-ms (- (System/currentTimeMillis) start-time)]
+      (catch Error _
+        (throw+))
+      ;; `Object` also matches ex-info, which an `Exception` selector misses.
+      (catch Object _
+        (let [e (:throwable &throw-context)
+              duration-ms (- (System/currentTimeMillis) start-time)]
           (log/error logger :agent :agent/invoke-failed
                      {:message (ex-message e)
                       :data {:role role :duration-ms duration-ms}})
+          ;; A role that threw (the stall watchdog's or a run stop's
+          ;; interrupt, a stream read failure) left no usage report, though
+          ;; its LLM call may have run for minutes: its usage is unknown,
+          ;; not zero (#2378).
           (response/error e {:data (assoc (ex-data e) :role role)
+                             :metrics {:usage-unavailable? true}
                              :duration-ms duration-ms}))))))
 
-(defn validate-impl
+(defn ^{:stratum 0} validate-impl
   "Implementation of validate protocol method for FunctionalAgent."
   [agent output _context]
   ((:validate-fn agent) output))
 
-(defn repair-impl
+(defn ^{:stratum 0} repair-impl
   "Implementation of repair protocol method for FunctionalAgent."
   [agent output errors context]
   (let [role (:role agent)
@@ -110,10 +117,10 @@
                 {:data {:role role :status (:status result)}})
       result)))
 
-;------------------------------------------------------------------------------ Layer 2
-;; Orchestration functions
+;------------------------------------------------------------------------------ Layer 1
 
-(defn cycle-agent-impl
+;; Orchestration functions
+(defn ^{:stratum 1} cycle-agent-impl
   "Execute a full invoke-validate-repair cycle on a specialized agent.
    Returns the final result after up to max-iterations of repair attempts."
   [agent context input max-iterations]

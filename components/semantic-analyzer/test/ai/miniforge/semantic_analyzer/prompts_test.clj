@@ -21,6 +21,12 @@
       (is (.contains (:user result) "src/core.clj"))
       (is (.contains (:user result) "(defn foo [] 42)"))))
 
+  (testing "both judges are asked to grade each violation"
+    (doseq [{:keys [system]} [(sut/build-judge-prompt {} "f.clj" "code")
+                              (sut/build-batched-prompt [{:rule/id :std/a}] "f.clj" "code")]]
+      (is (.contains system ":grade    <:critical, :major or :minor>"))
+      (is (.contains system "- :minor: worth noting but not worth holding the change for"))))
+
   (testing "handles missing rule fields gracefully"
     (let [result (sut/build-judge-prompt {} "f.clj" "code")]
       (is (string? (:system result)))

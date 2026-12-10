@@ -22,26 +22,23 @@
 
 ;; Dashboard fragments
 (defn ^{:stratum 0} stats-fragment
-  "Stats cards fragment for htmx updates."
+  "Stats cards fragment for htmx updates. Current counts only: no earlier
+   snapshot is kept, so there is no trend to show (ui-restraint UI-002)."
   [stats]
   (html
    [:div.stats-grid
     (c/stat-card (str (get-in stats [:workflows :running] 0))
                  (msg/t :dash/stat-running-workflows)
-                 {:trend (if (> (get-in stats [:workflows :running] 0) 0) :up :neutral)
-                  :href "/workflows"})
+                 {:href "/workflows"})
     (c/stat-card (str (get-in stats [:workflows :total] 0))
                  (msg/t :dash/stat-total-workflows)
-                 {:trend (if (> (get-in stats [:workflows :completed] 0) 0) :up :neutral)
-                  :href "/workflows"})
+                 {:href "/workflows"})
     (c/stat-card (str (get-in stats [:trains :active]))
                  (msg/t :dash/stat-active-trains)
-                 {:trend (if (> (get-in stats [:trains :active]) 0) :up :neutral)
-                  :href "/fleet"})
+                 {:href "/fleet"})
     (c/stat-card (str (get-in stats [:health :critical]))
                  (msg/t :dash/stat-critical-risks)
-                 {:trend (if (> (get-in stats [:health :critical]) 0) :down :neutral)
-                  :href "/dag"})]))
+                 {:href "/dag"})]))
 
 (defn ^{:stratum 0} risk-analysis-fragment
   "Risk analysis fragment for htmx updates."
