@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.runner-events-test
   "Tests for workflow lifecycle event publishing.
    Verifies that workflow-run/* entity fields are merged into lifecycle events
@@ -28,9 +27,10 @@
    [ai.miniforge.event-stream.interface :as event-stream]
    [org.httpkit.server :as http]))
 
-;------------------------------------------------------------------------------ Helpers
+;------------------------------------------------------------------------------ Layer 0
 
-(defn- test-context
+;------------------------------------------------------------------------------ Helpers
+(defn- ^{:stratum 0} test-context
   "Minimal execution context for event publishing tests."
   []
   {:execution/id            (random-uuid)
@@ -43,18 +43,39 @@
    :execution/current-phase :plan
    :execution/phase-index   0})
 
-(defn- create-stream []
+(defn- ^{:stratum 0} create-stream []
   (event-stream/create-event-stream {:sinks []}))
 
-(defn- first-event [stream]
+(defn- ^{:stratum 0} first-event [stream]
   (first (:events @stream)))
 
-(defn- all-events [stream]
+(defn- ^{:stratum 0} all-events [stream]
   (:events @stream))
 
-;------------------------------------------------------------------------------ publish-workflow-started!
+;------------------------------------------------------------------------------ publish-workflow-resumed!
+(def ^{:stratum 0} ^:private resume-from
+  {:from-state :checkpointed :from-phase :implement :skipping [:plan]})
 
-(deftest publish-workflow-started-includes-entity-fields-test
+(deftest ^{:stratum 0} publish-event-websocket-stream-sends-json-test
+  (testing "WebSocket event streams send serialized events to the channel"
+    (let [sent (atom nil)
+          ch (Object.)
+          event {:event/type :workflow/phase-started
+                 :workflow/id (random-uuid)}]
+      (with-redefs [http/send! (fn [channel payload]
+                                 (reset! sent {:channel channel
+                                               :payload payload})
+                                 true)]
+        (events/publish-event! {:websocket ch} event))
+      (is (= ch (:channel @sent)))
+      (is (= {:event/type "workflow/phase-started"
+              :workflow/id (str (:workflow/id event))}
+             (json/parse-string (:payload @sent) true))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+;------------------------------------------------------------------------------ publish-workflow-started!
+(deftest ^{:stratum 1} publish-workflow-started-includes-entity-fields-test
   (testing "publish-workflow-started! merges workflow-run/* fields"
     (let [stream (create-stream)
           ctx    (test-context)]
@@ -69,7 +90,7 @@
         (is (inst? (:workflow-run/started-at ev)))
         (is (inst? (:workflow-run/updated-at ev)))))))
 
-(deftest correlation-id-defaults-to-execution-id-test
+(deftest ^{:stratum 1} correlation-id-defaults-to-execution-id-test
   (testing "a standalone run (no inherited id) correlates to its own execution id"
     (let [stream (create-stream)
           ctx    (test-context)]
@@ -77,7 +98,7 @@
       (is (= (:execution/id ctx)
              (:workflow-run/correlation-id (first-event stream)))))))
 
-(deftest correlation-id-honors-inherited-id-test
+(deftest ^{:stratum 1} correlation-id-honors-inherited-id-test
   (testing "an inherited :workflow-run/correlation-id wins over the per-run execution id"
     (let [stream (create-stream)
           shared (random-uuid)
@@ -87,7 +108,7 @@
         (is (= shared (:workflow-run/correlation-id ev)))
         (is (not= (:execution/id ctx) (:workflow-run/correlation-id ev)))))))
 
-(deftest publish-workflow-started-timestamps-same-instant-test
+(deftest ^{:stratum 1} publish-workflow-started-timestamps-same-instant-test
   (testing "started-at and updated-at are bound to the same instant"
     (let [stream (create-stream)
           ctx    (test-context)]
@@ -96,11 +117,11 @@
         (is (= (:workflow-run/started-at ev)
                (:workflow-run/updated-at ev)))))))
 
-(deftest publish-workflow-started-nil-stream-is-noop-test
+(deftest ^{:stratum 1} publish-workflow-started-nil-stream-is-noop-test
   (testing "nil event-stream does not throw"
     (is (nil? (events/publish-workflow-started! nil (test-context))))))
 
-(deftest publish-workflow-started-threads-routing-trigger-event-id-test
+(deftest ^{:stratum 1} publish-workflow-started-threads-routing-trigger-event-id-test
   (testing "context carrying :routing/trigger-event-id emits it onto the envelope"
     (let [stream  (create-stream)
           trigger (random-uuid)
@@ -120,9 +141,26 @@
             (str "operator-initiated workflows omit the field; correlator falls "
                  "back to the heuristic-correlation path (§3.5 case 2)"))))))
 
-;------------------------------------------------------------------------------ publish-workflow-completed!
+(deftest ^{:stratum 1} publish-workflow-resumed-carries-facts-and-run-fields-test
+  (testing "one :workflow/resumed event names where the run continues and carries the run fields"
+    (let [stream (create-stream)
+          ctx    (test-context)]
+      (events/publish-workflow-resumed! stream ctx resume-from)
+      (let [ev (first-event stream)]
+        (is (= 1 (count (all-events stream))))
+        (is (= :workflow/resumed (:event/type ev)))
+        (is (= resume-from (select-keys ev (keys resume-from))))
+        (is (= (:execution/id ctx) (:workflow-run/id ev)))
+        (is (= (:execution/id ctx) (:workflow-run/correlation-id ev)))
+        (is (= :running (:workflow-run/status ev)))
+        (is (= "implement" (:workflow-run/current-phase ev)))))))
 
-(deftest publish-workflow-completed-success-entity-fields-test
+(deftest ^{:stratum 1} publish-workflow-resumed-nil-stream-is-noop-test
+  (testing "nil event-stream does not throw"
+    (is (nil? (events/publish-workflow-resumed! nil (test-context) resume-from)))))
+
+;------------------------------------------------------------------------------ publish-workflow-completed!
+(deftest ^{:stratum 1} publish-workflow-completed-success-entity-fields-test
   (testing "publish-workflow-completed! merges workflow-run/* on success"
     (let [stream (create-stream)
           ctx    (assoc (test-context) :execution/status :completed)]
@@ -132,7 +170,7 @@
         (is (= :completed (:workflow-run/status ev)))
         (is (= "plan" (:workflow-run/current-phase ev)))))))
 
-(deftest publish-workflow-completed-emits-pr-created-for-owned-prs-test
+(deftest ^{:stratum 1} publish-workflow-completed-emits-pr-created-for-owned-prs-test
   (testing "workflow completion emits canonical pr/created events for workflow-owned PRs"
     (let [stream (create-stream)
           ctx    (assoc (test-context)
@@ -152,7 +190,7 @@
         (is (= 42 (:pr/number pr-created)))
         (is (= "feature/widget" (:pr/branch pr-created)))))))
 
-(deftest publish-workflow-completed-failed-entity-fields-test
+(deftest ^{:stratum 1} publish-workflow-completed-failed-entity-fields-test
   (testing "publish-workflow-completed! merges workflow-run/* on failure"
     (let [stream (create-stream)
           ctx    (assoc (test-context) :execution/status :failed)]
@@ -162,8 +200,7 @@
         (is (= :failed (:workflow-run/status ev)))))))
 
 ;------------------------------------------------------------------------------ publish-phase-started!
-
-(deftest publish-phase-started-includes-entity-fields-test
+(deftest ^{:stratum 1} publish-phase-started-includes-entity-fields-test
   (testing "publish-phase-started! merges workflow-run/* fields with phase as current-phase"
     (let [stream (create-stream)
           ctx    (test-context)]
@@ -173,34 +210,17 @@
         (is (= :running (:workflow-run/status ev)))
         (is (= "implement" (:workflow-run/current-phase ev)))))))
 
-(deftest publish-phase-started-nil-stream-is-noop-test
+(deftest ^{:stratum 1} publish-phase-started-nil-stream-is-noop-test
   (testing "nil event-stream does not throw"
     (is (nil? (events/publish-phase-started! nil (test-context) :plan)))))
 
-(deftest publish-event-websocket-stream-sends-json-test
-  (testing "WebSocket event streams send serialized events to the channel"
-    (let [sent (atom nil)
-          ch (Object.)
-          event {:event/type :workflow/phase-started
-                 :workflow/id (random-uuid)}]
-      (with-redefs [http/send! (fn [channel payload]
-                                 (reset! sent {:channel channel
-                                               :payload payload})
-                                 true)]
-        (events/publish-event! {:websocket ch} event))
-      (is (= ch (:channel @sent)))
-      (is (= {:event/type "workflow/phase-started"
-              :workflow/id (str (:workflow/id event))}
-             (json/parse-string (:payload @sent) true))))))
-
-(deftest start-phase-heartbeat-websocket-stream-is-noop-test
+(deftest ^{:stratum 1} start-phase-heartbeat-websocket-stream-is-noop-test
   (testing "heartbeats require a durable stream because the scheduler derefs it"
     (is (nil? (events/start-phase-heartbeat! {:websocket :fake} (test-context) :plan
                                              {:interval-ms 10})))))
 
 ;------------------------------------------------------------------------------ publish-phase-completed!
-
-(deftest publish-phase-completed-includes-transition-request-test
+(deftest ^{:stratum 1} publish-phase-completed-includes-transition-request-test
   (testing "phase completion events include transition requests when present"
     (let [stream (create-stream)
           ctx (test-context)
@@ -216,8 +236,7 @@
 ;; es/phase-completed stores data under namespaced keys:
 ;;   :outcome → :phase/outcome
 ;;   :meta    → :phase/meta   (added by this PR to core.clj)
-
-(deftest phase-completed-failure-includes-meta-stop-reason-test
+(deftest ^{:stratum 1} phase-completed-failure-includes-meta-stop-reason-test
   (testing "failure events carry :phase/meta with stop-reason and num-turns from error-data"
     ;; result-boundary/error-response → response/error produces:
     ;;   {:status :error
@@ -242,7 +261,7 @@
         (is (= :max-tokens (:stop-reason meta)))
         (is (= 12 (:turn-count meta)))))))
 
-(deftest phase-completed-failure-meta-omitted-when-no-diagnostic-fields-test
+(deftest ^{:stratum 1} phase-completed-failure-meta-omitted-when-no-diagnostic-fields-test
   (testing "failure events without LLM diagnostic fields do not carry :phase/meta"
     (let [stream (create-stream)
           ctx    (test-context)
@@ -255,7 +274,7 @@
         (is (= :failure (:phase/outcome event)))
         (is (nil? (:phase/meta event)) ":phase/meta must be absent when no diagnostic fields are present")))))
 
-(deftest phase-completed-success-has-no-meta-test
+(deftest ^{:stratum 1} phase-completed-success-has-no-meta-test
   (testing "success events do not carry :phase/meta diagnostic fields"
     ;; Planner success shape (response/success) puts stop-reason under :metrics.
     ;; Even with diagnostics present, :phase/meta must be absent on success.
@@ -275,7 +294,7 @@
         (is (= :success (:phase/outcome event)))
         (is (nil? (:phase/meta event)) ":phase/meta must not appear on success events")))))
 
-(deftest phase-completed-failure-partial-meta-fields-test
+(deftest ^{:stratum 1} phase-completed-failure-partial-meta-fields-test
   (testing "partial LLM diagnostic fields (only stop-reason) yield partial :phase/meta"
     ;; When only stop-reason made it into the error data (num-turns absent),
     ;; :phase/meta should carry :stop-reason but no :turn-count.
@@ -297,7 +316,7 @@
         (is (nil? (:turn-count meta)))
         (is (nil? (:tool-call-count meta)))))))
 
-(deftest phase-completed-blocked-carries-refusal-test
+(deftest ^{:stratum 1} phase-completed-blocked-carries-refusal-test
   (testing "a blocked phase result emits :phase/outcome :blocked with its reason"
     (let [stream (create-stream)
           ctx    (test-context)
@@ -309,7 +328,7 @@
         (is (= :blocked (:phase/outcome event)))
         (is (= :missing-input (:phase/blocked-reason event)))))))
 
-(deftest phase-completed-redirected-names-the-act-test
+(deftest ^{:stratum 1} phase-completed-redirected-names-the-act-test
   (testing "a successful phase requesting a redirect emits :phase/outcome :redirected"
     (let [stream (create-stream)
           ctx    (test-context)
