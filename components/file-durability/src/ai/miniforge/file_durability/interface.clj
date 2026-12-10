@@ -50,7 +50,8 @@
 (defn ^{:stratum 0} qualify-local-root!
   "Return an opaque, process-local root or an anomaly. Call from trusted host
    configuration with the other installed runtime and its absolute classpath.
-   Caller supplies finite pin and lock limits and must release the handle after use.
+   Caller supplies finite pin, lock and probe limits and must release the handle after use.
+   The proof runs in a child process bound to the pinned directory's identity.
    The host must separately establish persistence of the configured store."
   [root profile peer limits]
   (if (m/validate spec/QualificationArguments [root profile peer limits])

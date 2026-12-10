@@ -4,11 +4,10 @@
 (ns ai.miniforge.file-durability.qualification-fixtures
   "Substitute deployment probes while retaining the real opaque root binding."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.file-durability.boundary.anchored-probe :as anchored]
             [ai.miniforge.file-durability.boundary.local-store :as store]
             [ai.miniforge.file-durability.boundary.directory-lease :as lease]
             [ai.miniforge.file-durability.boundary.native-directory-pin :as pin]
-            [ai.miniforge.file-durability.boundary.lock-probe :as locks]
-            [ai.miniforge.file-durability.boundary.publication-probe :as publication]
             [ai.miniforge.file-durability.boundary.root-identity :as identity]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.file-durability.runtime-peer-fixtures :as peer-runtime]
@@ -24,12 +23,16 @@
     :unsupported))
 
 (def ^{:stratum 0} limits
-  "Three seconds admit cold pin/ACL setup; cleanup shares the peer fixture's exit budget."
+  "Three seconds admit cold pin/ACL setup; cleanup shares the peer fixture's exit budget.
+   The probe deadline covers a cold child runtime plus the peer's lock handshake."
   (let [pin-acquisition-timeout-ms 3000
-        pin-shutdown-timeout-ms (:lock/exit-timeout-ms peer-runtime/limits)]
-    {:qualification/pin-limits {:pin/exit-timeout-ms pin-shutdown-timeout-ms
+        probe-timeout-ms 35000
+        shutdown-timeout-ms (:lock/exit-timeout-ms peer-runtime/limits)]
+    {:qualification/pin-limits {:pin/exit-timeout-ms shutdown-timeout-ms
                                :pin/timeout-ms pin-acquisition-timeout-ms}
-     :qualification/lock-limits peer-runtime/limits}))
+     :qualification/lock-limits peer-runtime/limits
+     :qualification/probe-limits {:probe/timeout-ms probe-timeout-ms
+                                  :probe/exit-timeout-ms shutdown-timeout-ms}}))
 
 (def ^{:stratum 0 :private true} native-release! lease/release!)
 
@@ -48,8 +51,7 @@
 
 (defn ^{:stratum 0} with-probes! [observe proof f]
   (with-redefs [store/observe observe
-                publication/check! (constantly :publication-verified)
-                locks/check! proof]
+                anchored/qualify! proof]
     (f)))
 
 ;------------------------------------------------------------------------------ Layer 1

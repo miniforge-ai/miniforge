@@ -23,13 +23,13 @@
   (Files/delete (fs/path root))
   (durability/prepare-protected-directory! (fs/file root)))
 
-(defn ^{:stratum 0} close-before-confirmation! [held _root _peer _limits]
+(defn ^{:stratum 0} close-before-confirmation! [held _profile _root _expected _peer _lock-limits _budget]
   (lease/release! @held)
   true)
 
-(defn ^{:stratum 0} fail-proof! [_held _root _peer _limits] false)
+(defn ^{:stratum 0} fail-proof! [_held _profile _root _expected _peer _lock-limits _budget] false)
 
-(defn ^{:stratum 0} throw-proof! [_held _root _peer _limits] (throw (IOException.)))
+(defn ^{:stratum 0} throw-proof! [_held _profile _root _expected _peer _lock-limits _budget] (throw (IOException.)))
 
 (defn ^{:stratum 0} reject-io! [& _] (throw (AssertionError.)))
 
@@ -37,7 +37,11 @@
   (swap! reads inc)
   original)
 
-(defn ^{:stratum 0} mark-proof! [ready _root _peer _limits]
+(defn ^{:stratum 0} count-permit! [permits permit! child]
+  (swap! permits inc)
+  (permit! child))
+
+(defn ^{:stratum 0} mark-proof! [ready _profile _root _expected _peer _lock-limits _budget]
   (reset! ready true)
   true)
 
@@ -47,6 +51,14 @@
       (fs/move path previous)
       (durability/prepare-protected-directory! (fs/file path)))
     result))
+
+(defn ^{:stratum 0} swap-around-proof! [calls original substitute profile root]
+  ;; Call 2 is the observation under the pin, call 3 its confirmation.
+  (let [call (swap! calls inc)]
+    (when (= 3 call) (fs/move root substitute) (fs/move original root))
+    (let [observed (qualification/candidate profile root)]
+      (when (= 2 call) (fs/move root original) (durability/prepare-protected-directory! (fs/file root)))
+      observed)))
 
 (defn ^{:stratum 0} swap-around-open! [original alternate open! root until shutdown-ms]
   (fs/move root original)

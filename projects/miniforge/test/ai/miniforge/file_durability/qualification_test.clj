@@ -3,11 +3,10 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.qualification-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.file-durability.boundary.anchored-probe :as anchored]
             [ai.miniforge.file-durability.boundary.local-store :as store]
-            [ai.miniforge.file-durability.boundary.lock-probe :as locks]
             [ai.miniforge.file-durability.boundary.macos-acl :as acl]
             [ai.miniforge.file-durability.boundary.native-probe :as probe]
-            [ai.miniforge.file-durability.boundary.publication-probe :as publication]
             [ai.miniforge.file-durability.boundary.root-identity :as identity]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.file-durability.publication-support :as support]
@@ -16,13 +15,13 @@
             [clojure.test :refer [deftest is use-fixtures]])
   (:import [java.io File]))
 
-;------------------------------------------------------------------------------ Layer 0
-
 (use-fixtures :each fixtures/with-lifetimes!)
+
+;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} reject-probe! [& _] (throw (AssertionError.)))
 
-(defn- ^{:stratum 0} replace-during-proof! [previous root _ _limits]
+(defn- ^{:stratum 0} replace-during-proof! [previous _profile root _expected _peer _lock-limits _budget]
   (fs/move root previous)
   (durability/prepare-protected-directory! (fs/file root))
   true)
@@ -41,8 +40,7 @@
 
 (defn- ^{:stratum 0} verify-peer-proof-required! [root]
   (with-redefs [store/observe fixtures/candidate
-                publication/check! (constantly :publication-verified)
-                locks/check! (constantly false)]
+                anchored/qualify! (constantly false)]
     (is (anomaly/anomaly? (durability/qualify-local-root! root fixtures/profile (fixtures/peer root) fixtures/limits)))))
 
 (defn- ^{:stratum 0} verify-forged-handle! [root]
@@ -97,7 +95,7 @@
         (is (anomaly/anomaly? (durability/qualify-local-root! alias fixtures/profile (fixtures/peer parent) fixtures/limits)))))))
 
 (defn- ^{:stratum 1} verify-unsupported-store! [root]
-  (with-redefs [publication/check! reject-probe! locks/check! reject-probe!]
+  (with-redefs [anchored/qualify! reject-probe!]
     (let [result (durability/qualify-local-root! root :unknown (fixtures/peer root) fixtures/limits)]
       (is (= :unavailable (:anomaly/type result)))
       (is (empty? (fs/list-dir root))))))

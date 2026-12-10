@@ -34,6 +34,7 @@
                        ai.miniforge.file-durability.qualified-root-lifetime-integration-test
                        ai.miniforge.file-durability.qualified-root-boundary-test
                        ai.miniforge.file-durability.qualified-root-acl-race-integration-test
+                       ai.miniforge.file-durability.qualified-root-probe-binding-integration-test
                        ai.miniforge.file-durability.runtime-lock-boundary-test
                        ai.miniforge.file-durability.runtime-lock-refusal-integration-test
                        ai.miniforge.file-durability.runtime-peer-fixtures-test

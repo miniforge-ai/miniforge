@@ -3,11 +3,11 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.qualified-root-lifetime-integration-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.file-durability.boundary.anchored-probe :as anchored]
             [ai.miniforge.file-durability.boundary.directory-lease :as lease]
             [ai.miniforge.file-durability.boundary.native-directory-pin :as pin]
             [ai.miniforge.file-durability.boundary :as boundary]
             [ai.miniforge.file-durability.boundary.local-store :as store]
-            [ai.miniforge.file-durability.boundary.publication-probe :as publication]
             [ai.miniforge.file-durability.boundary.root-identity :as identity]
             [ai.miniforge.file-durability.interface :as durability]
             [ai.miniforge.file-durability.publication-support :as support]
@@ -70,13 +70,16 @@
                     (assoc-in fixtures/limits [:qualification/pin-limits :pin/timeout-ms] Double/NaN)
                     (dissoc fixtures/limits :qualification/lock-limits)
                     (assoc-in fixtures/limits [:qualification/lock-limits :lock/timeout-ms] 0)
+                    (dissoc fixtures/limits :qualification/probe-limits)
+                    (assoc-in fixtures/limits [:qualification/probe-limits :probe/timeout-ms] 0)
+                    (update fixtures/limits :qualification/probe-limits dissoc :probe/exit-timeout-ms)
                     (assoc fixtures/limits :unknown/limit 1)]]
       (is (= :invalid-input
              (:anomaly/type (durability/qualify-local-root! root fixtures/profile (fixtures/peer root) limits)))))))
 
 (defn- ^{:stratum 0} verify-wrong-os-before-pin! [root]
   (let [other (if (= :macos-apfs-internal fixtures/profile) :linux-block-posix :macos-apfs-internal)]
-    (with-redefs [pin/open! race/reject-io! publication/check! race/reject-io!]
+    (with-redefs [pin/open! race/reject-io! anchored/qualify! race/reject-io!]
       (is (= :unavailable
              (:anomaly/type (durability/qualify-local-root! root other (fixtures/peer root) fixtures/limits)))))
     (is (empty? (fs/list-dir root)))))
@@ -97,7 +100,7 @@
   (let [refused (boundary/unqualified-store root fixtures/profile)]
     (with-redefs [store/observe (constantly refused)
                   pin/open! race/reject-io!
-                  publication/check! race/reject-io!]
+                  anchored/qualify! race/reject-io!]
       (is (identical? refused
                       (durability/qualify-local-root! root fixtures/profile (fixtures/peer root) fixtures/limits))))
     (is (empty? (fs/list-dir root)))))

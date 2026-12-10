@@ -5,11 +5,10 @@
   "Qualify only the root whose inode stays pinned through observation and proof."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.file-durability.boundary :as boundary]
+            [ai.miniforge.file-durability.boundary.anchored-probe :as anchored]
             [ai.miniforge.file-durability.boundary.directory-lease :as lease]
             [ai.miniforge.file-durability.boundary.local-store :as store]
-            [ai.miniforge.file-durability.boundary.lock-probe :as locks]
             [ai.miniforge.file-durability.boundary.root-access :as access]
-            [ai.miniforge.file-durability.boundary.publication-probe :as publication]
             [ai.miniforge.file-durability.boundary.qualified-root :as root]
             [ai.miniforge.file-durability.boundary.root-pin-admission :as admission]))
 
@@ -28,13 +27,18 @@
         (root/->QualifiedRoot (assoc current :storage/root protected) pin)
         (boundary/unqualified-store directory profile)))))
 
+(defn- ^{:stratum 0} proven? [profile observation before peer limits]
+  ;; The child opens the path itself and runs only while it names the pinned identity;
+  ;; profile, publication and lock checks then use paths relative to that directory.
+  (true? (anchored/qualify! profile (:storage/root observation) before peer
+                            (:qualification/lock-limits limits)
+                            (:qualification/probe-limits limits))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} prove! [directory profile peer limits before pin]
-  (anomaly/let-ok [observation (observed! directory profile before)
-                  published (publication/check! (:storage/root observation))]
-    (if (and (= :publication-verified published)
-             (true? (locks/check! (:storage/root observation) peer limits)))
+  (anomaly/let-ok [observation (observed! directory profile before)]
+    (if (proven? profile observation before peer limits)
       (confirmed! directory profile observation pin)
       (boundary/unqualified-store directory profile))))
 
@@ -44,7 +48,7 @@
   (if (contains? store/observers [profile (System/getProperty "os.name")])
     (anomaly/let-ok [_ (store/observe profile directory)]
       (admission/call! directory (:qualification/pin-limits limits)
-                        (partial prove! directory profile peer (:qualification/lock-limits limits))))
+                        (partial prove! directory profile peer limits)))
     (boundary/unqualified-store directory profile)))
 
 (comment (keys store/observers))
