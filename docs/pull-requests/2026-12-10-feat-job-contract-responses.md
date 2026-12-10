@@ -36,7 +36,9 @@ key and same request hash, same run) needs a hash that does not change with JSON
       miniforge. Candidate and history hashes stay sha256 hex.
    4. Instants are `java.time.Instant` in EDN and ISO-8601 UTC strings on the wire.
 2. `digest`: the request hash is the content hash of a request's decoded value, tagged by request kind. Key order,
-   whitespace and uuid case leave it unchanged; a submit and a control never share one.
+   whitespace and uuid case leave it unchanged; a submit and a control never share one. The first PR decodes
+   decimals exactly, keeping their scale, so the hash drops a decimal's trailing zeros first: 2.5, 2.50 and 25e-1
+   hash alike, while 9007199254740992.0 and 9007199254740993.0 do not.
 3. `interface`: exports the four records and `request-hash`.
 4. Wiring: `content-hash` joins the component's deps, the `job-service` project and its `workspace.edn` entry. The
    first PR leaves it out because nothing there calls it.
@@ -46,7 +48,11 @@ key and same request hash, same run) needs a hash that does not change with JSON
 1. The state values are provisional until the run model PR confirms them, as the ADR records.
 2. `WorkflowDescriptor`'s `input-schema` stays empty until workflows can declare inputs, an open item in the ADR.
 3. The hash of the fixture submit is pinned in a test. Changing the hashed form would break retries of jobs admitted
-   before the change, so the pin makes such a change visible.
+   before the change, so the pin makes such a change visible. Exact decimal decoding moved it once, from
+   `ee03b281…` to `21d4ffd0…`, because the fixture's 2.5 now decodes as `2.5M`. No hash had been stored, so the
+   request tags stay at v1.
+4. `content-hash` encodes strings as UTF-8, which writes a lone surrogate as `?`. The first PR refuses unpaired
+   surrogates on reading, so two requests that differ only that way never reach the hash.
 
 ## Testing Plan
 
@@ -54,10 +60,13 @@ key and same request hash, same run) needs a hash that does not change with JSON
    instants and uuids are spelled as the ADR says; a job with an undeclared field or state is never written; an
    impossible date, an instant without a zone or a hyphenated key is refused on reading. The fixture job carries
    the policy revision `bundle-42`; a revision with a space, on the job or on its approval, is never written.
-2. `digest_test`: 5 tests and 7 assertions. The hash ignores JSON spelling, follows content and array order,
-   separates request kinds and matches the pinned value; an unknown kind is a programmer error.
+2. `digest_test`: 6 tests and 11 assertions. The hash ignores JSON spelling, including how a decimal is written,
+   follows content, array order and every digit of a decimal, separates request kinds and matches the pinned value;
+   an unknown kind is a programmer error. A prompt holding a lone surrogate is refused, where the same prompt with
+   `?` reads and hashes.
 3. Mutation checks against the brick tests: opening the `Job` map, skipping validation before a write, accepting an
-   instant without a zone, dropping the kind tag from the hash and hashing an unknown kind each fail named tests.
+   instant without a zone, dropping the kind tag from the hash and hashing an unknown kind each fail named tests. So
+   do hashing a decimal with its trailing zeros, or as a double.
    So do loosening a job's or an approval's policy revision to any string, or narrowing it to sha256 hex.
 4. clj-kondo and stratum-lint are clean.
 
