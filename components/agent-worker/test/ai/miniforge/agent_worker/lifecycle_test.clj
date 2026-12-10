@@ -22,6 +22,7 @@
    [ai.miniforge.agent-worker.fake :as fake]
    [ai.miniforge.agent-worker.fixtures :as fx]
    [ai.miniforge.agent-worker.interface :as worker]
+   [ai.miniforge.agent-worker.lifecycle :as lifecycle]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
@@ -152,6 +153,27 @@
   (let [w (fresh {:fake/final-state :state/unknown} {})
         session (fx/start! w fake-config 1 prompt)]
     (is (= :anomalies.agent-worker/turn-unsettled (reason (steer w (:wc w) (:acting w) session))))))
+
+(deftest ^{:stratum 1} test-steering-rechecks-that-the-worker-can-observe-the-budget
+  (let [w (fresh)
+        session (fx/start! w (fx/config :worker/fake :config/max-budget-usd budget-usd) 1 prompt)
+        blind (worker/fake-worker {:fake/capabilities (assoc fake/default-capabilities :capabilities/budget :budget/none)})
+        replaced (assoc-in (:wc w) [:worker/workers :worker/fake] blind)]
+    (is (= :anomalies.agent-worker/budget-unenforceable (reason (worker/send-input! replaced (:acting w) (:spend w) session "More."))))
+    (is (zero? (fake/starts blind)))))
+
+(deftest ^{:stratum 1} test-a-start-whose-checks-fail-after-an-identical-start-recorded-reconciles
+  (let [w (fresh)
+        real @#'lifecycle/launch-refusal
+        calls (atom 0)
+        other (atom nil)
+        not-ready (anomaly/anomaly :unavailable "environment not ready" {})
+        late-failure (fn [& args]
+                       (if (= 1 (swap! calls inc))
+                         (do (reset! other (fx/start! w fake-config 1 prompt)) not-ready)
+                         (apply real args)))]
+    (is (= (with-redefs-fn {#'lifecycle/launch-refusal late-failure} #(fx/start! w fake-config 1 prompt)) @other))
+    (is (= 1 (fake/starts (:worker w))))))
 
 (deftest ^{:stratum 1} test-artifacts-are-collected-after-the-environment-expires
   (let [w (fresh)

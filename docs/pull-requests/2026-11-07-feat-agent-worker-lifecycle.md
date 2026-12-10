@@ -34,14 +34,16 @@ that outlived its lease must not keep acting.
    not an environment controller fails as invalid input instead of later with an exception.
 3. `lifecycle`: `start!` admits, preflights the selected worker (never another), records and
    starts; an identical resubmission returns the recorded session or start failure without a new
-   preflight, or a retryable `start-in-flight` while the launch has not settled. Session calls check
+   preflight, or a retryable `start-in-flight` while the launch has not settled. A start whose launch
+   checks fail re-reads the record first, so an identical start that recorded a session meanwhile
+   is returned instead of that failure. Session calls check
    the session is the recorded one, its tenant and principal, that its worker is still registered
    (else `worker-unavailable`, with no other worker standing in), and that the lease is current; a
    new turn also needs a ready environment. Artifact collection skips the environment check, since
-   the environment allows it after expiry while the provision grant is live. Steering rechecks the
-   spend grant, needs inspection to show the turn ended, and reserves the turn so one caller starts
-   it. Cancel is a request that
-   `inspect` confirms; usage is normalized, and a worker's usage error is returned as is.
+   the environment allows it after expiry while the provision grant is live. Steering rechecks that
+   the worker can enforce or observe the configured budget (before calling it) and the spend grant,
+   needs inspection to show the turn ended, and reserves the turn so one caller starts it. Cancel is
+   a request that `inspect` confirms; usage is normalized, and a worker's usage error is returned as is.
    `persist-artifacts!` persists what every turn of the attempt wrote: steering replaces the
    recorded session, so the earlier turns' paths come from the record, not the latest session.
 4. `fake`: in-memory worker that writes its input into the environment; with
@@ -57,8 +59,10 @@ without steering, another tenant's or principal's session, a retry while startin
 starts failing, steering under an expired grant, an unsettled turn, an unready environment or
 another caller's reservation, a worker without cancellation, a usage error, artifacts after the
 environment expires, both turns' files persisted from a steered session, no prompt text in the
-ledger, and a worker controller refused for an `:environment` that is not an environment
-controller. The environment test checks a built controller matches `env/Controller`.
+ledger, a worker controller refused for an `:environment` that is not an environment
+controller, steering refused `budget-unenforceable` once the registered worker cannot observe the
+configured budget, and a start whose checks fail after an identical start recorded its session
+(forced by redefining the launch check) returning that session. The environment test checks a built controller matches `env/Controller`.
 
 Merging main: the environment controller now requires a ledger store and a grant lookup, so the
 test fixture passes `env/memory-ledger` and looks up the provision grants it issued. The
