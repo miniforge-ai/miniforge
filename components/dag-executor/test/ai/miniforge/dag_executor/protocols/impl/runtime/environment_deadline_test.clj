@@ -30,9 +30,10 @@
   "A deadline that is not a whole number of seconds, so rounding shows."
   1500)
 
-(def ^{:stratum 0 :private true} deadline-seconds-arg
-  "The supervisor's seconds argument for `deadline-ms`: rounded up."
-  "2")
+(def ^{:stratum 0 :private true} deadline-args
+  "The supervisor's arguments for `deadline-ms`: exact seconds, then whole
+   seconds rounded up for a `sleep` that takes no fractions."
+  ["1.500" "2"])
 
 (deftest ^{:stratum 0} command-argv-test
   (testing "a string runs under sh -c; an argv runs as it is"
@@ -45,10 +46,12 @@
   (testing "no deadline: the argv runs as it is"
     (is (= ["true"] (sut/supervised-argv nil ["true"])))
     (is (= ["true"] (sut/supervised-argv 0 ["true"]))))
-  (testing "a deadline: the supervisor runs the argv with whole seconds, at least one"
-    (is (= ["sh" "-c" sut/supervisor-script "sh" deadline-seconds-arg "echo" "a b"]
+  (testing "a deadline: the supervisor gets it to the millisecond, and as whole seconds"
+    (is (= (concat ["sh" "-c" sut/supervisor-script "sh"] deadline-args ["echo" "a b"])
            (sut/supervised-argv deadline-ms ["echo" "a b"])))
-    (is (= "1" (nth (sut/supervised-argv 1 ["true"]) 4))))
+    (is (= ["0.001" "1"] (subvec (sut/supervised-argv 1 ["true"]) 4 6)))
+    (is (= ["0.100" "1"] (subvec (sut/supervised-argv 99.5 ["true"]) 4 6))
+        "a fraction of a millisecond rounds up"))
   (testing "the host waits past the deadline, or not at all without one"
     (is (= (+ deadline-ms sut/host-grace-ms) (sut/host-timeout-ms deadline-ms)))
     (is (nil? (sut/host-timeout-ms nil)))))
@@ -58,7 +61,8 @@
     (is (= ["k" "exec" "p" "-n" "ns" "--" "sh" "-c" "ls"]
            (kubernetes-exec/exec-argv "k" "ns" "p" nil "ls"))))
   (testing "a deadline: kubectl runs it under the supervisor"
-    (is (= ["k" "exec" "p" "-n" "ns" "--" "sh" "-c" sut/supervisor-script "sh" deadline-seconds-arg "true"]
+    (is (= (concat ["k" "exec" "p" "-n" "ns" "--" "sh" "-c" sut/supervisor-script "sh"]
+                   deadline-args ["true"])
            (kubernetes-exec/exec-argv "k" "ns" "p" deadline-ms ["true"])))))
 
 (comment

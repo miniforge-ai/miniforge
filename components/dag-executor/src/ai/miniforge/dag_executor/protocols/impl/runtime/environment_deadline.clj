@@ -36,8 +36,8 @@
   10000)
 
 (def ^{:stratum 0} ms-per-second
-  "Milliseconds in a second: the supervisor's `sleep` takes whole seconds."
-  1000.0)
+  "Milliseconds in a second."
+  1000)
 
 (defn ^{:stratum 0} command-argv
   "A string `command` runs under `sh -c`; an argv runs as it is."
@@ -54,41 +54,55 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} deadline-seconds
-  "Whole seconds for `timeout-ms`, at least 1."
+  "`timeout-ms` as decimal seconds to the millisecond, rounded up."
   [timeout-ms]
-  (max 1 (long (Math/ceil (/ timeout-ms ms-per-second)))))
+  (let [ms (long (Math/ceil timeout-ms))]
+    (format "%d.%03d" (quot ms ms-per-second) (rem ms ms-per-second))))
+
+(defn ^{:stratum 1} whole-seconds
+  "`timeout-ms` as whole seconds, rounded up, at least 1: for a `sleep` that
+   takes no fractions."
+  [timeout-ms]
+  (max 1 (long (Math/ceil (/ timeout-ms (double ms-per-second))))))
 
 (def ^{:stratum 1} supervisor-script
-  "POSIX sh, run as `sh -c <script> sh <seconds> <argv>`. At the deadline it
-   sends TERM, then KILL `stop-grace-seconds` later, to the command's process
-   group and exits with the timeout code; otherwise it exits with the
-   command's status and kills what is left of the group. Without `setsid`
-   only the command itself is tracked. The command's stdin is empty, and the
-   script writes no files."
+  "POSIX sh, run as `sh -c <script> sh <seconds> <whole-seconds> <argv>`. At
+   the deadline (to the millisecond; to the second, rounded up, where `sleep`
+   takes no fractions) it sends TERM, then KILL `stop-grace-seconds` later, to
+   the command's process group and exits with the timeout code. Otherwise it
+   exits with the command's status and kills what is left of the group.
+   Without `setsid` only the command itself is tracked. The command's stdin is
+   empty, and the script writes no files."
   (str/join
    "\n"
-   ["d=$1; shift"
+   ["d=$1; D=$2; shift 2"
     ;; A background job is no group leader without job control; setsid makes it one.
     "if command -v setsid >/dev/null 2>&1; then setsid \"$@\" & else \"$@\" & fi"
     "c=$!"
+    ;; Job notices and other shell messages go nowhere; the started command keeps its stderr.
+    "exec 2>/dev/null"
     "("
-    ;; Reaps the killed sleep: a PID 1 that reaps nothing would keep it as a zombie.
-    "  trap 'kill \"$z\" 2>/dev/null; wait \"$z\" 2>/dev/null; exit 0' TERM"
-    "  sleep \"$d\" & z=$!; wait \"$z\""
+    ;; `$!` names a sleep as soon as it forks, before a trap can run; `p` is its value before any.
+    "  p=$!"
+    ;; KILL: a TERM to a sleep still forking is lost. The wait reaps it, as PID 1 may not.
+    "  trap '[ \"$!\" = \"$p\" ] || { kill -KILL \"$!\"; wait \"$!\"; }; exit 0' TERM"
+    ;; A TERM that lands while the trap is being set is dropped; one is sent only once the command is reaped.
+    "  kill -0 \"$c\" || exit 0"
+    ;; A `sleep` that takes no fractions fails at once; it then sleeps whole seconds.
+    "  sleep \"$d\" & wait \"$!\" || { sleep \"$D\" & wait \"$!\"; }"
     ;; Past the deadline, the supervisor's stop must not cut the KILL short.
     "  trap '' TERM"
-    "  kill -TERM -\"$c\" 2>/dev/null || kill -TERM \"$c\" 2>/dev/null"
+    "  kill -TERM -\"$c\" || kill -TERM \"$c\""
     (str "  sleep " stop-grace-seconds)
-    "  kill -KILL -\"$c\" 2>/dev/null || kill -KILL \"$c\" 2>/dev/null"
+    "  kill -KILL -\"$c\" || kill -KILL \"$c\""
     (str "  exit " process/timeout-exit-code)
     ;; The watchdog holds none of the runtime CLI's streams open.
-    ") </dev/null >/dev/null 2>&1 &"
+    ") </dev/null >/dev/null &"
     "w=$!"
-    ;; Each wait drops the shell's notice of a stopped job; the command's stderr is its own.
-    "wait \"$c\" 2>/dev/null; s=$?"
-    "kill \"$w\" 2>/dev/null"
-    "wait \"$w\" 2>/dev/null; t=$?"
-    "kill -KILL -\"$c\" 2>/dev/null"
+    "wait \"$c\"; s=$?"
+    "kill \"$w\""
+    "wait \"$w\"; t=$?"
+    "kill -KILL -\"$c\""
     (str "[ \"$t\" = " process/timeout-exit-code " ] && exit " process/timeout-exit-code)
     "exit \"$s\""]))
 
@@ -106,7 +120,9 @@
   "`argv` under the supervisor. Unchanged when `timeout-ms` sets no deadline."
   [timeout-ms argv]
   (if (bounded? timeout-ms)
-    (into ["sh" "-c" supervisor-script "sh" (str (deadline-seconds timeout-ms))] argv)
+    (into ["sh" "-c" supervisor-script "sh"
+           (deadline-seconds timeout-ms) (str (whole-seconds timeout-ms))]
+          argv)
     (vec argv)))
 
 (comment
