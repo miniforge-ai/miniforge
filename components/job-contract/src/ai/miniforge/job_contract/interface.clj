@@ -27,6 +27,7 @@
    refused before anything acts on it. Identity and authorization belong to
    ports outside this contract; it holds only the `actions` they decide on."
   (:require
+   [ai.miniforge.job-contract.record :as record]
    [ai.miniforge.job-contract.schema :as schema]
    [ai.miniforge.job-contract.wire :as wire]))
 
@@ -38,6 +39,14 @@
 (def ^{:stratum 0} SubmitRequest schema/SubmitRequest)
 
 (def ^{:stratum 0} ControlRequest schema/ControlRequest)
+
+(def ^{:stratum 0} Job record/Job)
+
+(def ^{:stratum 0} WorkflowDescriptor record/WorkflowDescriptor)
+
+(def ^{:stratum 0} ServiceDescriptor record/ServiceDescriptor)
+
+(def ^{:stratum 0} ErrorBody record/ErrorBody)
 
 ;; Actions
 (def ^{:stratum 0} actions schema/actions)
