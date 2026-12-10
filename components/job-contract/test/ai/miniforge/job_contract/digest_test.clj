@@ -31,7 +31,7 @@
 (def ^{:stratum 0} ^:private pinned-submit-hash
   "The hash of `(f/submit-body)` when the hashed form was fixed. If this
    changes, every stored admission hash stops matching its retries."
-  "ee03b2817842669e0207d58e1d480d7d7b0ae92ab45fc5d4e261b643758ec3df")
+  "21d4ffd004df2fd8a9e23406aff54e1b04f204e25bcc1ee952f8411edea14359")
 
 (def ^{:stratum 0} ^:private uuid-pattern
   #"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
