@@ -17,6 +17,8 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defrecord ^{:stratum 0} ^:private Point [x])
+
 (def ^{:stratum 0} grant
   {:grant/id #uuid "00000000-0000-0000-0000-000000000001"
    :grant/scope {:pr/repo "miniforge-ai/miniforge" :pr/number 7}
@@ -135,7 +137,16 @@
     (testing "an Instant and a Date at the same moment are unequal → never one signature"
       (is (not= (signing/sign k #{at}) (signing/sign k #{(Date/from at)})))
       (is (false? (signing/signed? k {:x (Date/from at)} (signing/sign k {:x at}))))
-      (is (string? (signing/sign k #{at (Date/from at)}))))))
+      (is (string? (signing/sign k #{at (Date/from at)}))))
+    (testing "a record is unequal to the map of its fields → refused, never that map's signature"
+      (is (not= (->Point 1) {:x 1}))
+      (is (thrown? IllegalArgumentException (signing/sign k (->Point 1))))
+      (is (thrown? IllegalArgumentException (signing/sign k {:nested [(->Point 1)]})))
+      (is (false? (signing/signed? k (->Point 1) (signing/sign k {:x 1})))))
+    (testing "a Float reads back from EDN as a different Double → refused"
+      (is (not= (float 0.1) (read-string (pr-str (float 0.1)))))
+      (is (thrown? IllegalArgumentException (signing/sign k {:x (float 0.1)})))
+      (is (string? (signing/sign k {:x 0.1}))))))
 
 (deftest ^{:stratum 1} signatures-bind-the-exact-value-test
   (let [k (signing/load-or-create-key! (key-file))
