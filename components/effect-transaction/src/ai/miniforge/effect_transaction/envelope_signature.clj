@@ -15,7 +15,9 @@
    The envelope signature covers `:envelope/at` as an Instant truncated to
    the millisecond, whatever `inst?` type the envelope holds. The OPSV PR
    receipt keeps a copy of the envelope whose `:envelope/at` is a
-   millisecond java.util.Date, and that copy still verifies."
+   millisecond java.util.Date, and that copy still verifies. The record
+   stores and binds the envelope in that form, the one the store reads
+   back, so an unchanged proposal still verifies at commit."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.messages :as msg]
@@ -33,18 +35,17 @@
   [:effect/id :effect/class :effect/grant-id :effect/envelope-id
    :effect/envelope :effect/proposal])
 
-(defn- ^{:stratum 0} unsigned-fields
-  "What the envelope signature covers: `envelope` without its signature,
-   with `:envelope/at`, the only `inst?` field in `DecisionEnvelope`, as an
-   Instant truncated to the millisecond. A value that is not `inst?` is
-   left as it is, so it fails verification instead of throwing."
+(defn- ^{:stratum 0} normalize-at
+  "`envelope` with `:envelope/at`, the only `inst?` field in
+   `DecisionEnvelope`, as an Instant truncated to the millisecond: the form
+   the envelope signature covers. A value that is not `inst?` is left as it
+   is, so it fails verification instead of throwing."
   [envelope]
-  (let [fields (dissoc envelope :envelope/signature)
-        at (:envelope/at fields)]
+  (let [at (:envelope/at envelope)]
     (cond
-      (instance? Instant at) (assoc fields :envelope/at (.truncatedTo ^Instant at ChronoUnit/MILLIS))
-      (inst? at) (assoc fields :envelope/at (Instant/ofEpochMilli (inst-ms at)))
-      :else fields)))
+      (instance? Instant at) (assoc envelope :envelope/at (.truncatedTo ^Instant at ChronoUnit/MILLIS))
+      (inst? at) (assoc envelope :envelope/at (Instant/ofEpochMilli (inst-ms at)))
+      :else envelope)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -62,16 +63,20 @@
       ;; case 1). signing/sign throws only for a value it cannot encode.
       (try
         (assoc envelope :envelope/signature
-               (signing/sign key-bytes (unsigned-fields envelope)))
+               (signing/sign key-bytes (normalize-at (dissoc envelope :envelope/signature))))
         (catch Exception _ envelope)))))
 
 (defn ^{:stratum 1} bind
-  "`t` carrying the runtime signature over its binding fields, or `t`
-   unchanged when the key cannot load (commit then refuses it). A binding
-   the signer cannot encode losslessly (a char, a path, a lone surrogate,
-   nesting past its depth bound) is an `:invalid-input` anomaly."
+  "`t`, its envelope's `:envelope/at` normalized as the envelope signature
+   covers it, carrying the runtime signature over its binding fields; `t`
+   so normalized but unsigned when the key cannot load (commit then
+   refuses it). The store reads a java.util.Date back as an Instant, so
+   binding the Date would not verify at commit. A binding the signer
+   cannot encode losslessly (a char, a path, a lone surrogate, nesting
+   past its depth bound) is an `:invalid-input` anomaly."
   [t]
-  (let [key-bytes (signing/load-or-create-key!)]
+  (let [key-bytes (signing/load-or-create-key!)
+        t (cond-> t (contains? t :effect/envelope) (update :effect/envelope normalize-at))]
     (if (anomaly/anomaly? key-bytes)
       t
       (try
@@ -93,7 +98,7 @@
   (let [key-bytes (signing/load-or-create-key!)]
     (and (map? envelope)
          (not (anomaly/anomaly? key-bytes))
-         (signing/signed? key-bytes (unsigned-fields envelope)
+         (signing/signed? key-bytes (normalize-at (dissoc envelope :envelope/signature))
                           (:envelope/signature envelope)))))
 
 ;------------------------------------------------------------------------------ Layer 2

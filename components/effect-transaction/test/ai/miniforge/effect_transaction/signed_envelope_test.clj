@@ -93,6 +93,23 @@
     (is (fx/envelope-signed? (:effect/envelope (fx/read-record dir (:effect/id t))))
         "the envelope's instant round-trips the store without breaking its signature")))
 
+(deftest ^{:stratum 1} the-stored-envelope-instant-is-the-one-the-binding-signs-test
+  (doseq [[label at stored-at]
+          [[:date (Date. (inst-ms fixture/now)) fixture/now]
+           [:nanosecond-instant (Instant/parse "2026-08-01T00:00:00.123456789Z")
+            (Instant/parse "2026-08-01T00:00:00.123Z")]]]
+    (testing (name label)
+      (let [dir (fixture/tmp-dir)
+            g (fixture/merge-grant)
+            envelope (fx/sign-envelope (assoc allowing :envelope/at at))
+            t (propose-with! dir g (:envelope/id envelope) envelope)
+            stored (fx/read-record dir (:effect/id t))
+            [done calls] (commit-calls dir t g)]
+        (is (= t stored) "propose! returns the record the store reads back")
+        (is (= stored-at (get-in stored [:effect/envelope :envelope/at])))
+        (is (= :succeeded (:effect/state done)) "the unchanged proposal commits")
+        (is (= 1 calls))))))
+
 (deftest ^{:stratum 1} a-proposal-that-cannot-be-signed-is-refused-test
   (doseq [[label value] [[:char \x] [:lone-surrogate (str (char 0xD800))]]]
     (testing (name label)
