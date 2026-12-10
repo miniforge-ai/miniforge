@@ -20,18 +20,35 @@
 # named outright: an absent version takes the cluster's default, which may
 # be older. Since Pod Security can exempt a RuntimeClass or a user, another
 # policy checks each pod the provider creates against the shape the
-# provider builds.
+# provider builds, placed where its placement parameter allows.
+#
+# The placement parameter is a ConfigMap the installer derives from the
+# provider's runtime settings, the ones the provider builds its pods from:
+# `install-access!` in the provider's interface. For each isolation level,
+# such as `shared-kernel`, it holds `<level>.runtime-class` (empty for the
+# node's default runtime, which then must stay unnamed),
+# `<level>.node-selector` and `<level>.tolerations`, with that
+# RuntimeClass's own scheduling added as the API server merges it into
+# each pod; the pod policy's comment gives their line formats. Without the
+# parameter the pod policy refuses every pod. After changing the settings
+# or a RuntimeClass's scheduling, install again.
 #
 # Needs Kubernetes 1.30 or later (ValidatingAdmissionPolicy v1). kubectl
 # apply goes on past an object it cannot create, so one apply on an older
-# cluster would bind the roles with nothing confining them. Apply the
-# policies, check that they and their bindings exist, and apply the grant
-# only if both steps succeed:
-#   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=policy &&
-#   kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding \
-#     miniforge-agent-environment-provider \
-#     miniforge-agent-environment-provider-pods \
-#     miniforge-agent-environment-provider-rolebindings &&
+# cluster would bind the roles with nothing confining them. The installer
+# applies the policy step and the parameter, checks that every policy, its
+# binding and the parameter exist, and applies the grant step only if each
+# of those succeeded:
+#   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=policy
+#   kubectl apply -f <the derived parameter>
+#   kubectl get -n miniforge-agent-environment \
+#     validatingadmissionpolicy/miniforge-agent-environment-provider \
+#     validatingadmissionpolicybinding/miniforge-agent-environment-provider \
+#     validatingadmissionpolicy/miniforge-agent-environment-provider-pods \
+#     validatingadmissionpolicybinding/miniforge-agent-environment-provider-pods \
+#     validatingadmissionpolicy/miniforge-agent-environment-provider-rolebindings \
+#     validatingadmissionpolicybinding/miniforge-agent-environment-provider-rolebindings \
+#     configmap/miniforge-agent-environment-provider-placement
 #   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=grant
 # The lookup shows that the objects exist, not that the API server enforces
 # them. A few seconds after the install (a new policy loads asynchronously),
@@ -134,6 +151,25 @@ spec:
 # node-local services: containers may carry only a readiness probe, by exec
 # or by TCP without a host, and no other probe or hook. It matches pod
 # creation only, so its expressions type-check against the Pod schema alone.
+#
+# Placement comes from the parameter. The pod's `miniforge.ai/isolation`
+# label picks a level's entry; a label the parameter does not name is
+# refused. Each entry is checked against the pod as validation sees it,
+# after the RuntimeClass admission plugin has merged the class's own
+# scheduling in and DefaultTolerationSeconds has added NoExecute
+# tolerations for not-ready and unreachable nodes. Those two stay allowed,
+# with a bound in seconds: they cannot place a pod on a node, which also
+# carries a NoSchedule taint for either condition. Every other toleration
+# must be exact: operator Equal on a named key, effect NoSchedule, no
+# seconds. Exists on a key tolerates every value of that taint, and Exists
+# on no key tolerates every taint, so neither is allowed whatever the
+# parameter says; between exact tolerations the class's merge only drops
+# duplicates. Tolerations compare as `key|operator|value|effect|seconds`
+# lines, absent fields empty, and node selectors as `key=value` lines;
+# neither a label key nor a value can hold `|`, `=` or a newline. The API
+# server defaults schedulerName, so only the default scheduler is allowed.
+# A pod mounts no service account token and runs as the namespace's
+# default account, the only one in a namespace the provider made.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -142,6 +178,9 @@ metadata:
   name: miniforge-agent-environment-provider-pods
 spec:
   failurePolicy: Fail
+  paramKind:
+    apiVersion: v1
+    kind: ConfigMap
   matchConstraints:
     resourceRules:
       - apiGroups: [""]
@@ -151,7 +190,67 @@ spec:
   matchConditions:
     - name: provider-account
       expression: "request.userInfo.username == 'system:serviceaccount:miniforge-agent-environment:provider'"
+  variables:
+    - name: level
+      expression: >-
+        has(object.metadata.labels) && 'miniforge.ai/isolation' in object.metadata.labels ?
+        object.metadata.labels['miniforge.ai/isolation'] : ''
+    - name: placed
+      expression: >-
+        has(params.data) &&
+        [variables.level + '.runtime-class', variables.level + '.node-selector', variables.level + '.tolerations'].all(k, k in params.data)
+    - name: selector
+      expression: >-
+        variables.placed && params.data[variables.level + '.node-selector'] != '' ?
+        params.data[variables.level + '.node-selector'].split('\n') : []
+    - name: tolerations
+      expression: >-
+        variables.placed && params.data[variables.level + '.tolerations'] != '' ?
+        params.data[variables.level + '.tolerations'].split('\n') : []
+    - name: podTolerations
+      expression: >-
+        has(object.spec.tolerations) ?
+        object.spec.tolerations.map(t,
+          (has(t.key) ? t.key : '') + '|' + (has(t.operator) ? t.operator : '') + '|' +
+          (has(t.value) ? t.value : '') + '|' + (has(t.effect) ? t.effect : '') + '|' +
+          (has(t.tolerationSeconds) ? string(t.tolerationSeconds) : '')) : []
+    - name: requested
+      expression: >-
+        variables.podTolerations.filter(t,
+          !t.matches('^node[.]kubernetes[.]io/(not-ready|unreachable)[|]Exists[|][|]NoExecute[|][0-9]+$'))
   validations:
+    - expression: "variables.placed"
+      message: "the provider may create only pods labelled with an isolation level its placement parameter names"
+    - expression: >-
+        variables.placed &&
+        (params.data[variables.level + '.runtime-class'] == '' ?
+         !has(object.spec.runtimeClassName) :
+         has(object.spec.runtimeClassName) &&
+         object.spec.runtimeClassName == params.data[variables.level + '.runtime-class'])
+      message: "the provider may create only pods on the RuntimeClass its placement parameter names for their isolation level"
+    - expression: >-
+        variables.placed &&
+        (has(object.spec.nodeSelector) ?
+         size(object.spec.nodeSelector) == size(variables.selector) &&
+         object.spec.nodeSelector.all(k, (k + '=' + object.spec.nodeSelector[k]) in variables.selector) :
+         size(variables.selector) == 0)
+      message: "the provider may create only pods with the node selector its placement parameter names for their isolation level"
+    - expression: >-
+        variables.requested.all(t, t.matches('^[^|]+[|]Equal[|][^|]*[|]NoSchedule[|]$'))
+      message: "the provider may create only pods whose tolerations are exact NoSchedule ones on a named key, beside the not-ready and unreachable defaults"
+    - expression: >-
+        variables.placed &&
+        variables.requested.all(t, t in variables.tolerations) &&
+        variables.tolerations.all(t, t in variables.requested)
+      message: "the provider may create only pods with the tolerations its placement parameter names for their isolation level"
+    - expression: >-
+        !has(object.spec.nodeName) && !has(object.spec.affinity) && !has(object.spec.topologySpreadConstraints) &&
+        (!has(object.spec.schedulerName) || object.spec.schedulerName == 'default-scheduler')
+      message: "the provider may create only pods that name no node, affinity, spread constraint or scheduler"
+    - expression: >-
+        has(object.spec.automountServiceAccountToken) && !object.spec.automountServiceAccountToken &&
+        (!has(object.spec.serviceAccountName) || object.spec.serviceAccountName == 'default')
+      message: "the provider may create only pods that mount no service account token and run as the default account"
     - expression: >-
         (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
         (!has(object.spec.hostPID) || !object.spec.hostPID) &&
@@ -198,7 +297,7 @@ spec:
           !has(c.securityContext.procMount) && !has(c.securityContext.windowsOptions) &&
           !has(c.livenessProbe) && !has(c.startupProbe) && !has(c.lifecycle) &&
           (!has(c.readinessProbe) ||
-           (!has(c.readinessProbe.httpGet) &&
+           (!has(c.readinessProbe.httpGet) && !has(c.readinessProbe.grpc) &&
             (!has(c.readinessProbe.tcpSocket) || !has(c.readinessProbe.tcpSocket.host) ||
              c.readinessProbe.tcpSocket.host == ''))))
       message: "the provider may create only containers that drop every capability, cannot escalate privilege, bind no host port, set no security option of their own, and probe only by exec or by TCP without a host"
@@ -211,6 +310,10 @@ metadata:
   name: miniforge-agent-environment-provider-pods
 spec:
   policyName: miniforge-agent-environment-provider-pods
+  paramRef:
+    name: miniforge-agent-environment-provider-placement
+    namespace: miniforge-agent-environment
+    parameterNotFoundAction: Deny
   validationActions: ["Deny"]
 ---
 # RBAC's bind check limits which role the provider can bind; it cannot say

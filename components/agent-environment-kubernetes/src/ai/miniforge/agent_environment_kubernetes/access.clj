@@ -16,21 +16,46 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.access
-  "The placement parameter the provider account's pod policy reads,
+  "Installing the provider account's access: the policies and grants in
+   `provider-rbac.yaml`, and the placement parameter its pod policy reads,
    derived from the runtime settings the provider builds its pods from,
    with each RuntimeClass's own scheduling merged in as the API server
-   merges it into a pod."
+   merges it into a pod. Cluster calls go through a `run` port shaped like
+   the provider's; failures are data."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [ai.miniforge.agent-environment-kubernetes.step :as step]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [cheshire.core :as json]
+   [clojure.java.io :as io]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} rbac-resource "config/agent-environment-kubernetes/provider-rbac.yaml")
 
 (def ^{:stratum 0} parameter-name
   "The ConfigMap the pod policy's binding names as its parameter."
   "miniforge-agent-environment-provider-placement")
 
 (def ^{:stratum 0} install-step-label "miniforge.ai/install-step")
+
+(def ^{:stratum 0} policies
+  "The admission policies in `provider-rbac.yaml`, each bound by a binding of the same name."
+  ["miniforge-agent-environment-provider"
+   "miniforge-agent-environment-provider-pods"
+   "miniforge-agent-environment-provider-rolebindings"])
+
+(defn ^{:stratum 0} step-applied
+  "`{:install/steps ...}` with `step-name` added: applied when `result` is
+   a successful call, else failed with `result` kept as the failure."
+  [install step-name result]
+  (if (cluster/ok? result)
+    (update install :install/steps conj (step/named step-name :outcome/applied))
+    (-> install
+        (update :install/steps conj (step/named step-name :outcome/failed))
+        (assoc :install/failure result))))
 
 (defn ^{:stratum 0} level-data
   "One isolation level's parameter entries: its RuntimeClass, empty for the
@@ -49,7 +74,24 @@
      (str level ".node-selector") (str/join "\n" (map (fn [[k v]] (str k "=" v)) (sort selector)))
      (str level ".tolerations") (str/join "\n" tolerations)}))
 
+(defn ^{:stratum 0} schedulings
+  "Each RuntimeClass `settings` name, by name, with its own scheduling as
+   `cluster/runtime-class-scheduling` reads it (nil when not installed); or
+   the first failed read's anomaly."
+  [run settings]
+  (let [classes (distinct (keep :runtime/class (vals (:kubernetes/runtimes settings))))
+        reads (mapv (juxt identity #(cluster/runtime-class-scheduling run %)) classes)]
+    (or (some (fn [[_ scheduling]] (when (anomaly/anomaly? scheduling) scheduling)) reads)
+        (into {} reads))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} installed
+  "What must exist before the grant step: each policy, its binding, and the parameter."
+  (conj (vec (for [policy policies
+                   kind ["validatingadmissionpolicy" "validatingadmissionpolicybinding"]]
+               (str kind "/" policy)))
+        (str "configmap/" parameter-name)))
 
 (defn ^{:stratum 1} parameter
   "The placement parameter for `settings`: a ConfigMap holding each offered
@@ -65,6 +107,29 @@
                 :namespace (:namespace manifests/provider-account)
                 :labels {install-step-label "policy"}}
      :data (into (sorted-map) entries)}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} install!
+  "Install the provider's access through `run`, stopping at the first step
+   that fails: read each RuntimeClass `settings` name, apply the policy
+   step, apply the parameter, look up every policy, binding and the
+   parameter, then apply the grant step. `{:install/steps [...]}`, with
+   `:install/failure` holding the failed call's result."
+  [run settings]
+  (let [found (schedulings run settings)
+        manifest (slurp (io/resource rbac-resource))
+        calls [[:step/policy-applied #(run ["apply" "-f" "-" "-l" (str install-step-label "=policy")] manifest)]
+               [:step/parameter-applied #(run ["apply" "-f" "-"] (json/generate-string (parameter settings found)))]
+               [:step/policy-found #(run (into ["get" "-n" (:namespace manifests/provider-account) "-o" "name"] installed) nil)]
+               [:step/grant-applied #(run ["apply" "-f" "-" "-l" (str install-step-label "=grant")] manifest)]]]
+    (if (anomaly/anomaly? found)
+      (step-applied {:install/steps []} :step/runtime-classes-read found)
+      (reduce (fn [install [step-name call]]
+                (let [done (step-applied install step-name (call))]
+                  (if (:install/failure done) (reduced done) done)))
+              {:install/steps [(step/named :step/runtime-classes-read :outcome/applied)]}
+              calls))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

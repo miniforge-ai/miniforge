@@ -26,7 +26,8 @@
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [clojure.walk :as walk]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -174,6 +175,21 @@
 
 (defn ^{:stratum 1} runtime-class? [run class-name]
   (ok? (run ["get" "runtimeclass" class-name "-o" "name"] nil)))
+
+(defn ^{:stratum 1} runtime-class-scheduling
+  "`class-name`'s own scheduling as `{:nodeSelector {key value}
+   :tolerations [toleration]}`, both empty when it sets none; nil when no
+   such class is installed; the read's anomaly when it failed. Selector
+   keys stay strings, since a label key's `/` would become a keyword
+   namespace."
+  [run class-name]
+  (let [result (run ["get" "runtimeclass" class-name "-o" "json" "--ignore-not-found=true"] nil)
+        found (when (ok? result) (not-empty (str/trim (str (:kubectl/out result)))))
+        scheduling (when found (get (json/parse-string found) "scheduling"))]
+    (cond
+      (not (ok? result)) (unreadable result)
+      found {:nodeSelector (get scheduling "nodeSelector" {})
+             :tolerations (mapv walk/keywordize-keys (get scheduling "tolerations"))})))
 
 (defn ^{:stratum 1} placement-available?
   "Require a successful node read. A runtime configured for scale-from-zero

@@ -19,18 +19,28 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.access :as access]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+   [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [cheshire.core :as json]
+   [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} kata-tolerations
-  "The class's own: one the settings name too, and one of its own."
-  [fx/workload-pool-toleration {:key "katacontainers.io/kata" :operator "Equal" :value "" :effect "NoSchedule"}])
+(def ^{:stratum 0} kata-scheduling
+  "The class's own scheduling: its selector, one toleration the settings name too, and one of its own."
+  {:nodeSelector {"katacontainers.io/kata-runtime" "true"}
+   :tolerations [fx/workload-pool-toleration {:key "katacontainers.io/kata" :operator "Equal" :value "" :effect "NoSchedule"}]})
 
 (def ^{:stratum 0} merged-tolerations "sandbox.example/pool|Equal|workloads|NoSchedule|\nkatacontainers.io/kata|Equal||NoSchedule|")
 
 (def ^{:stratum 0} node-default-entries
   {"shared-kernel.runtime-class" "" "shared-kernel.node-selector" "" "shared-kernel.tolerations" ""})
+
+(def ^{:stratum 0} step-names
+  [:step/runtime-classes-read :step/policy-applied :step/parameter-applied :step/policy-found :step/grant-applied])
+
+(defn- ^{:stratum 0} outcomes [install] (mapv (juxt :step/name :step/outcome) (:install/steps install)))
 
 (defn- ^{:stratum 0} pool-settings
   "The fixture settings with the dedicated kernel also tolerating the workload pool."
@@ -38,6 +48,15 @@
   (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/tolerations] [fx/workload-pool-toleration]))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} installed
+  "What `install-access!` returns on a scripted cluster answering `answers` first, then healthily:
+   the class read prints its scheduling as `kubectl get runtimeclass -o json` does."
+  [calls answers]
+  (let [class-json (json/generate-string {:metadata {:name fx/kata} :scheduling kata-scheduling})
+        healthy [[["config" "view"] (fx/result 0 fx/server)]
+                 [["get" "runtimeclass"] (fx/result 0 class-json)]]]
+    (kubernetes/install-access! (fx/settings) (fx/provider-runner calls (into answers healthy)))))
 
 (deftest ^{:stratum 1} test-the-node-default-runtime-is-named-as-empty
   (let [settings (assoc (fx/settings) :kubernetes/runtimes (select-keys (:kubernetes/runtimes (fx/settings)) [:isolation/shared-kernel]))
@@ -48,7 +67,7 @@
 
 (deftest ^{:stratum 1} test-a-runtime-class-scheduling-is-merged-as-the-api-server-merges-it
   (testing "given the class's own selector and tolerations → both selectors, each toleration once"
-    (let [by-class {fx/kata {:nodeSelector {"katacontainers.io/kata-runtime" "true"} :tolerations kata-tolerations}}]
+    (let [by-class {fx/kata kata-scheduling}]
       (is (= (merge node-default-entries
                     {"dedicated-kernel.runtime-class" fx/kata
                      "dedicated-kernel.node-selector" "katacontainers.io/kata-runtime=true\nsandbox.example/kata=true"
@@ -65,3 +84,40 @@
             "dedicated-kernel.tolerations" "sandbox.example/pool|Equal|workloads|NoSchedule|"}
            (select-keys (:data (access/parameter (pool-settings) {}))
                         ["dedicated-kernel.runtime-class" "dedicated-kernel.node-selector" "dedicated-kernel.tolerations"])))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-the-install-applies-policy-then-parameter-then-grant
+  (let [calls (atom [])
+        install (installed calls [])
+        writes (filterv #(#{"apply" "get"} (first (:args %))) @calls)
+        manifest (slurp (io/resource access/rbac-resource))]
+    (testing "given a healthy cluster → every step applied, in order"
+      (is (= (mapv #(vector % :outcome/applied) step-names) (outcomes install)))
+      (is (nil? (:install/failure install))))
+    (testing "the policy step, the parameter derived from the settings and the class read, the lookup, then the grant"
+      (is (= [["get" "runtimeclass" fx/kata "-o" "json" "--ignore-not-found=true"]
+              ["apply" "-f" "-" "-l" "miniforge.ai/install-step=policy"]
+              ["apply" "-f" "-"]
+              (into ["get" "-n" "miniforge-agent-environment" "-o" "name"] access/installed)
+              ["apply" "-f" "-" "-l" "miniforge.ai/install-step=grant"]]
+             (mapv :args writes)))
+      (is (= [manifest nil manifest] (mapv :stdin (keep-indexed #(when (#{1 3 4} %1) %2) writes))))
+      (is (= merged-tolerations (get-in (json/parse-string (:stdin (nth writes 2))) ["data" "dedicated-kernel.tolerations"]))))))
+
+(deftest ^{:stratum 2} test-the-install-stops-at-the-first-failed-step
+  (testing "given the lookup failing → no grant applied, and the failed call kept"
+    (let [calls (atom [])
+          install (installed calls [[["get" "-n"] fx/not-found]])]
+      (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/failed] (mapv second (outcomes install))))
+      (is (= fx/not-found (:install/failure install)))
+      (is (not-any? #(= "miniforge.ai/install-step=grant" (last (:args %))) @calls))))
+  (testing "given a RuntimeClass that cannot be read → nothing applied"
+    (let [calls (atom [])
+          install (installed calls [[["get" "runtimeclass"] fx/unreachable]])]
+      (is (= [[:step/runtime-classes-read :outcome/failed]] (outcomes install)))
+      (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (:install/failure install))))
+      (is (not-any? #(= "apply" (first (:args %))) @calls))))
+  (testing "given invalid settings → refused before any call"
+    (is (= :anomalies.agent-environment-kubernetes/invalid-settings
+           (anomaly/subtype (kubernetes/install-access! (kubernetes/default-settings) (fx/provider-runner (atom []) [])))))))
