@@ -55,8 +55,9 @@ language and are upgraded on their own schedule.
    ASCII, 1 to 256 characters, such as a content hash, a bundle version or an etag. Approvals and controls bind to
    it as given. A candidate hash, by contrast, is miniforge's own content hash.
 7. Requests are closed. An unknown field, including any field that names a tenant, role, scope, grant, entitlement,
-   approval or acceptance, gets 400 before anything acts on the request. A body is one JSON value with no repeated
-   key.
+   approval or acceptance, gets 400 before anything acts on the request. A body is one I-JSON value (RFC 7493): no
+   repeated key, no unpaired surrogate and no raw control character in a string. Numbers keep every digit; one
+   beyond a double's range is refused.
 8. Every request body, submit and control alike, names its revision in `api_version`. A revision the service
    does not accept gets 422; that check comes before the shape check, so an older service answers a body written
    to a later revision with an unsupported version, not with an unknown field.
