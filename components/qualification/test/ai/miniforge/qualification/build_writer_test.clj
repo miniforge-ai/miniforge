@@ -36,6 +36,15 @@
 (defn- ^{:stratum 0} temp-dir []
   (str (Files/createTempDirectory "qualification-test" (make-array FileAttribute 0))))
 
+(defn- ^{:stratum 0} read-only-on-call
+  "A `sync-ancestry!` stand-in that makes `dir` read-only on its `n`th
+   call, so deletes in `dir` after that call fail."
+  [dir n]
+  (let [calls (atom 0)]
+    (fn [d]
+      (when (= n (swap! calls inc)) (.setWritable (io/file dir) false))
+      d)))
+
 (def ^{:stratum 0} ^:private report
   {:report/gate-id    :fixture/gate
    :report/started-at "2026-11-08T12:00:00Z"
@@ -170,6 +179,20 @@
                     writer/unlink!            (fn [_ _] (throw (ex-info "rollback failed" {})))]
         (is (thrown? Exception (writer/write-report! dir report))))
       (is (not-any? #(.endsWith ^String % ".tmp") (.list gate-dir))))))
+
+(deftest ^{:stratum 1} test-undeletable-temp-file-does-not-fail-a-publish
+  (testing "given temp files that cannot be removed once both reports are linked → the paths, both reports in place, the temp files left"
+    (let [dir      (temp-dir)
+          paths    (writer/report-paths dir report)
+          gate-dir (.getParentFile (io/file (:edn paths)))]
+      (try
+        (with-redefs [durability/sync-ancestry! (read-only-on-call gate-dir 2)]
+          (is (= paths (writer/write-report! dir report))))
+        (is (= report (edn/read-string (slurp (:edn paths)))))
+        (is (.exists (io/file (:json paths))))
+        (when-not (= "root" (System/getProperty "user.name"))
+          (is (= 2 (count (filter #(.endsWith ^String % ".tmp") (.list gate-dir))))))
+        (finally (.setWritable gate-dir true))))))
 
 (deftest ^{:stratum 1} test-written-report-round-trips
   (testing "given a report → the EDN reads back equal, the JSON keeps namespaced names, no temp file stays"

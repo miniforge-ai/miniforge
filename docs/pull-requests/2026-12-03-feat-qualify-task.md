@@ -48,7 +48,10 @@ promised crash-safe report files once the command-line entry point existed.
    name and lose the JSON's. A link replaces nothing. On any failure,
    including a sync's anomaly (returned as the write failure), the files this
    call linked are removed newest first, with a directory sync after each
-   removal, stopping if a sync fails; temp files are always removed. A crash,
+   removal, stopping if a sync fails. Temp files are always discarded with
+   `File.delete`, which reports a failed delete instead of throwing, so a
+   temp file that cannot be removed stays and does not turn a published
+   pair into a write failure. A crash,
    or a failed write whose rollback sync also fails, can leave a temp file or
    a JSON without its EDN, never a partial report or an EDN without its JSON;
    the EDN is the record. A file system without hard links fails the write.
@@ -69,7 +72,10 @@ promised crash-safe report files once the command-line entry point existed.
    fails after either link returns its anomaly and leaves no report file,
    and when the rollback's own sync fails only the JSON stays; a rollback
    that throws still removes both temp files; a successful write leaves
-   exactly the two report files.
+   exactly the two report files; temp files that cannot be removed after
+   both links (directory made read-only) leave the write successful, both
+   reports in place and the two temp files beside them. Without the fix
+   that test fails with `AccessDeniedException`.
 3. Mutation checks: removing the environment stripping, the one-argument
    check, the JSON rollback, the temp-file deletion, the failed-write
    cleanup, the directory sync, or newest-first rollback each fails a test,

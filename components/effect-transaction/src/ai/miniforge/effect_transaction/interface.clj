@@ -18,6 +18,7 @@
 (ns ai.miniforge.effect-transaction.interface
   "API surface class 1: internal EDN durable effect transactions and commit-time authority."
   (:require
+   [ai.miniforge.effect-transaction.attempt :as attempt]
    [ai.miniforge.effect-transaction.boundary.provider-dispatch :as dispatch]
    [ai.miniforge.effect-transaction.boundary.current-commit :as current]
    [ai.miniforge.effect-transaction.core :as core]
@@ -68,6 +69,17 @@
 (def ^{:stratum 0} valid?
   "True when `t` satisfies the closed EffectTransaction schema."
   core/valid?)
+
+(def ^{:stratum 0} attempt-id
+  "The deterministic effect id of attempt n at an effect basis:
+   (attempt-id basis n)."
+  attempt/attempt-id)
+
+(def ^{:stratum 0} free-attempt-id
+  "The id of the first attempt at an effect basis with no record in a
+   store: (free-attempt-id dir basis). Returns an anomaly when the store
+   cannot be read or the attempts are exhausted."
+  attempt/free-attempt-id)
 
 (def ^{:stratum 0} propose!
   "Create a durable proposal without replacing an existing effect ID."
