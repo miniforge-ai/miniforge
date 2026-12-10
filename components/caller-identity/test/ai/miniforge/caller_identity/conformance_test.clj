@@ -18,6 +18,7 @@
 (ns ai.miniforge.caller-identity.conformance-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.caller-identity.conformance :as conformance]
    [ai.miniforge.caller-identity.interface :as ci]
    [ai.miniforge.caller-identity.interface.protocol :as protocol]
    [clojure.test :refer [deftest is testing]]))
@@ -41,7 +42,8 @@
   #{:authenticate/principal-unknown :authenticate/tenant-a-principal
     :authorize/alice-submit-alice-run-in-tenant-a :authorize/alice-read-alice-run-in-tenant-a
     :authorize/alice-control-alice-run-in-tenant-a :authorize/carol-read-alice-run-in-tenant-a
-    :authorize/erin-approve-erin-run-in-tenant-b :revision/stable-for-the-same-scenario})
+    :authorize/erin-approve-erin-run-in-tenant-b :authorize/dave-accept-dave-run-in-tenant-a
+    :revision/stable-for-the-same-scenario})
 
 (defn ^{:stratum 0} material [_ principal-id] {:material/principal-id principal-id})
 
@@ -82,7 +84,11 @@
   (let [refusing (checks (constantly (adapter (constantly refusal) (constantly refusal))))]
     (testing "every check is data: an id, a verdict, and what was expected and found"
       (is (every? #(= check-keys (set (keys %))) refusing))
-      (is (= 24 (count (set (map :check/id refusing))))))
+      (is (= 27 (count (set (map :check/id refusing))))))
+    (testing "every run action is both allowed and denied by some check"
+      (is (every? #(= #{true false} (set (keep (fn [[_ action _ _ allowed?]] (when (= % action) allowed?))
+                                                conformance/decisions)))
+                  ci/actions)))
     (testing "given an adapter that refuses everything → only the refusal checks pass"
       (is (= refusal-checks (passed refusing))))
     (testing "given an adapter that accepts any principal and allows any action → refusals and denials fail"
@@ -94,4 +100,9 @@
 (deftest ^{:stratum 2} test-each-check-catches-the-adapter-it-was-added-for
   (testing "given an adapter that answers app-b's login as app-a's → the tenant-b login check fails"
     (is (false? (verdict (checks (constantly (adapter (partial accept false) (constantly allow))))
-                         :authenticate/tenant-b-principal)))))
+                         :authenticate/tenant-b-principal))))
+  (testing "given an adapter that allows only acceptance → the acceptance denial fails, the grant passes"
+    (let [results (checks (constantly (adapter (partial accept false)
+                                               (fn [_ action] (if (= :run/accept action) allow refusal)))))]
+      (is (false? (verdict results :authorize/alice-accept-alice-run-in-tenant-a)))
+      (is (true? (verdict results :authorize/dave-accept-dave-run-in-tenant-a))))))

@@ -33,8 +33,12 @@
    :authenticate/principal-unknown ["app-a" "ghost"]})
 
 (def ^{:stratum 0} decisions
-  "Actor, action, run owner and run tenant, and whether every adapter allows it."
+  "Actor, action, run owner and run tenant, and whether every adapter allows it. Each
+   action is both allowed and denied at least once."
   [["alice" :run/submit "alice" "tenant-a" true]
+   ["carol" :run/submit "carol" "tenant-a" false]
+   ["dave" :run/accept "dave" "tenant-a" true]
+   ["alice" :run/accept "alice" "tenant-a" false]
    ["alice" :run/read "alice" "tenant-a" true]
    ["alice" :run/control "alice" "tenant-a" true]
    ["bob" :run/read "alice" "tenant-a" false]
