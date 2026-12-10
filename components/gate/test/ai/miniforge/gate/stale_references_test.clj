@@ -290,8 +290,9 @@
     (is (= #{"a.b"} (route/required-names "(do (ns x (:require [a.b])))"))))
   (testing "given code before the ns form → the ns form is still read"
     (is (= #{"a.b"} (route/required-names "(set! *warn-on-reflection* true)\n(ns x (:require [a.b]))"))))
-  (testing "given an alias-only binding, which loads nothing → none; beside :as → loaded"
-    (is (= #{"c.d"} (route/required-names "(ns x (:require [a.b :as-alias b] [c.d :as d :as-alias e]))"))))
+  (testing "given an alias-only binding, which loads nothing → none; beside :as, or reloaded → loaded"
+    (is (= #{"c.d"} (route/required-names "(ns x (:require [a.b :as-alias b] [c.d :as d :as-alias e]))")))
+    (is (= #{"a.b" "c.d"} (route/required-names "(ns x (:require [a.b :as-alias b :reload true]) (:require [c.d :as-alias d] :reload-all))"))))
   (testing "given a require only another platform loads → none"
     (is (= #{"a.b"} (route/required-names "(ns x (:require [a.b] #?(:cljs [c.d])))"))))
   (testing "given a require discarded, commented, called at run time or quoted as data → none"
@@ -300,10 +301,11 @@
                      "(require 'e.f)\n(def r 'g.h)\n(comment (require 'i.j))")))))
   (testing "given a later form holding #{::report/x :report/x}, two keywords → still read"
     (is (= #{"a.b"} (route/required-names "(ns x (:require [a.b :as report]))\n(def tags #{::report/x :report/x})"))))
-  (testing "given content edamame cannot read → unknown, nil; no ns form → none"
+  (testing "given content edamame cannot read, or no ns form ns-form finds → unknown, nil"
     (is (nil? (route/required-names "(ns x (:require [a.b]")))
     (is (nil? (route/required-names "(ns ^{:re #\"[\"} x (:require [a.b]))")))
-    (is (= #{} (route/required-names "{:requires ([a.b :as c])}")))))
+    (is (nil? (route/required-names "{:requires ([a.b :as c])}")))
+    (is (nil? (route/required-names "(let [] (ns x (:require [a.b])))")))))
 
 (deftest ^{:stratum 0} carried-keywords-are-produced-in-loaded-code
   (testing "given a keyword written → carried; only read, or destructured from an argument → not"
@@ -546,6 +548,9 @@
           (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
     (doseq [[base after] (concat (for [head ["(ns, ai.m.c.report)" ";; (ns ai.m.c.other)\n(ns ai.m.c.report)"]]
                                    (map #(str % "\n(defn header [n] {:skipped n})") [head "(ns ai.m.c.report)"]))
+                                 (for [pair [["(defn header [{:keys [r] :or {r {:skipped 0}}}] r)" "(defn header [o] (get o :r {:skipped 0}))"]
+                                             ["(defn header [n] (hash-map :skipped n))" "(defn header [n] {:skipped n})"]]]
+                                   (map #(str "(ns ai.m.c.report)\n" %) pair))
                                  [["(ns ai.m.c.report)\n(def sample '(comment {:skipped 0}))"
                                    "(ns ai.m.c.report)\n(def sample '{:skipped 0})"]
                                   ["(ns ai.m.c.report)\n(def sample `{:skipped 0})"
@@ -593,6 +598,12 @@
             "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"]
            ["an ns form unwrapped from a top-level do"
             "(do (ns ai.m.c.ledger (:require [ai.m.c.report :as report])))\n"
+            "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"]
+           ["an ns form unwrapped from a let, which ns-form does not read"
+            "(let [] (ns ai.m.c.ledger (:require [ai.m.c.report :as report])))\n"
+            "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"]
+           ["a reloaded alias-only binding rewritten as :as"
+            "(ns ai.m.c.ledger (:require [ai.m.c.report :as-alias report :reload-all true]))\n"
             "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"]
            ["a namespace quoted as data" "(ns ai.m.c.ledger)\n"
             "(ns ai.m.c.ledger)\n(def report-ns 'ai.m.c.report)\n"]

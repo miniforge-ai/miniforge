@@ -21,8 +21,8 @@
    change gave that namespace the keyword or gave the producer the
    require (`carries-route?`). The namespaces a file requires are read
    from its ns form (`required-names`); a namespace's keywords are those
-   it writes in the code Clojure loads (`carried-keywords`), before and
-   after the change (`carrier-of-ns`)."
+   it writes in the code Clojure loads after the change, and those it
+   names there before (`carried-keywords`, `carrier-of-ns`)."
   (:require [ai.miniforge.gate.stale-references :as refs]
             [ai.miniforge.gate.stale-references.platform :as platform]
             [ai.miniforge.gate.stale-references.positions :as positions]
@@ -38,8 +38,8 @@
    symbol, a vector whose second element is a keyword or absent, or each
    libspec of a prefix list or prefix vector under its prefix. `ns`
    quotes each clause, so `(quote a)` is a prefix list loading
-   `quote.a`. A :use clause's options carry `:use true`, as load-libs
-   passes them."
+   `quote.a`. A clause's keywords, :use or :reload among them, join each
+   of its libspecs' options, as load-libs passes them."
   [form]
   (letfn [(expand [prefix spec]
             (let [lib #(cond->> (str %) prefix (str prefix "."))]
@@ -49,12 +49,12 @@
                 [[(lib (first spec)) (into {} (map vec) (partition 2 (rest spec)))]]
                 (and (sequential? spec) (symbol? (first spec)))
                 (mapcat #(expand (lib (first spec)) %) (rest spec)))))]
-    (when (and (seq? form) (= 'ns (first form)))
-      (for [clause (drop 2 form)
-            :when (and (seq? clause) (contains? #{:require :use} (first clause)))
-            spec (rest clause)
-            [lib opts] (expand nil spec)]
-        [lib (cond-> opts (= :use (first clause)) (assoc :use true))]))))
+    (for [clause (drop 2 form)
+          :when (and (seq? clause) (contains? #{:require :use} (first clause)))
+          :let [flags (zipmap (filter keyword? clause) (repeat true))]
+          spec (rest clause)
+          [lib opts] (expand nil spec)]
+      [lib (merge opts flags)])))
 
 (defn- ^{:stratum 0} libspec-aliases
   "[alias namespace] for each alias a libspec binds: Clojure binds both
@@ -64,10 +64,10 @@
     [alias (symbol lib)]))
 
 (defn- ^{:stratum 0} loaded-lib
-  "The namespace a libspec loads, or nil for an alias-only binding
-   (`:as-alias` without `:as`, outside :use), which loads nothing."
-  [[lib {:keys [as as-alias use]}]]
-  (when (or as use (not as-alias))
+  "The namespace a libspec loads; nil for a lone `:as-alias`, which
+   loads nothing unless used or reloaded."
+  [[lib {:keys [as as-alias use reload reload-all]}]]
+  (when (or as use reload reload-all (not as-alias))
     lib))
 
 (defn- ^{:stratum 0} ns-form
@@ -88,6 +88,12 @@
     (when data? [form])
     (mapcat #(apply written-keywords %) (positions/children data? form))))
 
+(defn- ^{:stratum 0} named-keywords
+  "Every keyword `form` holds, even one `written-keywords` misses, as in
+   a `hash-map` call or a destructuring default."
+  [form]
+  (filter keyword? (tree-seq coll? seq form)))
+
 (defn- ^{:stratum 0} loaded-forms
   "What Clojure loads of `forms` (`platform/read-forms`): each reader
    conditional resolved to its `:clj` branch (`platform/platform-reads`),
@@ -104,11 +110,11 @@
 (defn ^{:stratum 0} carries-route?
   "Whether this change routed `token` through `carrier` ({:ns :before
    :after}, keyword sets), a namespace the producer now requires: the
-   carrier has the token now and either gained it or was not among
-   `required-before`, the namespaces the producer required before. A
-   carrier that already had it on a require that already existed is
-   coincidence. A nil `before` or `required-before`, unknown, gains or
-   adds nothing."
+   carrier writes the token now and either named it nowhere before or
+   was not among `required-before`, the namespaces the producer required
+   before. A carrier that already had it on a require that already
+   existed is coincidence. A nil `before` or `required-before`, unknown,
+   gains or adds nothing."
   [token required-before {:keys [ns before after]}]
   (and (contains? after token)
        (or (and before (not (contains? before token)))
@@ -127,12 +133,13 @@
 
 (defn ^{:stratum 1} required-names
   "The namespaces `content`'s ns form loads in the code Clojure loads
-   (`ns-libspecs`, `loaded-forms`, `loaded-lib`); nil when `content`
-   cannot be read. A require anywhere else -- discarded, commented,
-   called at run time or quoted as data -- routes nothing."
+   (`ns-libspecs`, `loaded-forms`, `loaded-lib`); nil, unknown, when
+   `content` cannot be read or `ns-form` finds none. A require anywhere
+   else -- discarded, commented, called at run time or quoted as data --
+   routes nothing."
   [content]
-  (when-let [forms (platform/read-forms (str content))]
-    (into #{} (keep loaded-lib) (ns-libspecs (ns-form (loaded-forms forms))))))
+  (when-let [decl (some-> (platform/read-forms (str content)) loaded-forms ns-form)]
+    (into #{} (keep loaded-lib) (ns-libspecs decl))))
 
 (defn- ^{:stratum 1} declared-ns
   "The namespace `content`'s ns form declares in the code Clojure loads,
@@ -140,26 +147,19 @@
   [content]
   (some-> (ns-form (loaded-forms (platform/read-forms (str content)))) second str))
 
-(defn- ^{:stratum 1} syntax-quoted?
-  "Whether `content`'s loaded code holds edamame's expansion of a
-   syntax-quoted collection, a `clojure.core/concat` call, whose keywords
-   `written-keywords` does not see as written."
-  [content]
-  (boolean (some #{'clojure.core/concat}
-                 (tree-seq coll? seq (loaded-forms (platform/read-forms (str content)))))))
-
 (defn ^{:stratum 1} carried-keywords
   "The keywords `content` writes (`written-keywords`) in the code Clojure
-   loads (`loaded-forms`), an auto-resolved one read through its ns
-   form's name and aliases; nil when `content` cannot be read. Public
-   for tests."
-  [content]
-  (let [decl (ns-form (loaded-forms (platform/read-forms (str content))))
-        aliases (into {:current (second decl)} (mapcat libspec-aliases) (ns-libspecs decl))]
-    (when-let [forms (platform/read-forms (str content) aliases)]
-      (into #{}
-            (comp (mapcat #(written-keywords false %)) (map str) (remove #(str/starts-with? % "::")))
-            (loaded-forms forms)))))
+   loads (`loaded-forms`) -- or those `keywords-of` finds there -- an
+   auto-resolved one read through its ns form's name and aliases; nil
+   when `content` cannot be read. Public for tests."
+  ([content] (carried-keywords #(written-keywords false %) content))
+  ([keywords-of content]
+   (let [decl (ns-form (loaded-forms (platform/read-forms (str content))))
+         aliases (into {:current (second decl)} (mapcat libspec-aliases) (ns-libspecs decl))]
+     (when-let [forms (platform/read-forms (str content) aliases)]
+       (into #{}
+             (comp (mapcat keywords-of) (map str) (remove #(str/starts-with? % "::")))
+             (loaded-forms forms))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -167,13 +167,13 @@
   "{:path :ns :before :after} for the one worktree source that can
    declare `ns-name`, when it does (`declared-ns`), else nil -- nil too
    when several can, since which one Clojure loads turns on the
-   classpath. Before and after are its `carried-keywords`. Before is
-   nil, unknown, unless the base tree's one such source declares
-   `ns-name` without syntax-quote output (`syntax-quoted?`); it is read
-   from wherever the base held the namespace, so a carrier moved from
-   .cljc to .clj does not seem to gain its keywords. A changed path's
-   after is `after-of`'s (nil when deleted); an unchanged path's is its
-   base content."
+   classpath. After is the keywords it writes; before, every one its
+   base names (`named-keywords`), so no write that reading misses seems
+   a gain. Before is nil, unknown, unless the base tree's one such source
+   declares `ns-name`; it is read from wherever the base held the
+   namespace, so a carrier moved from .cljc to .clj gains nothing. A
+   changed path's after is `after-of`'s (nil when deleted); an
+   unchanged path's is its base content."
   [{:keys [worktree base changed after-of sources base-sources]} ns-name]
   (let [base-paths (ns-source-paths @base-sources ns-name)
         befores (zipmap base-paths (map #(repo/before-content worktree base %) base-paths))
@@ -185,5 +185,5 @@
                                  (ns-source-paths @sources ns-name)))]
     (when (declares? after)
       {:path path :ns ns-name
-       :before (when (and (declares? before) (not (syntax-quoted? before))) (carried-keywords before))
+       :before (when (declares? before) (carried-keywords named-keywords before))
        :after (carried-keywords after)})))
