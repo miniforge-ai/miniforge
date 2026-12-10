@@ -25,21 +25,28 @@ attach those before `execute-stage` or `execute-pipeline` can run it.
 The existing path, `resolve-pipeline`, mints new random stage and pipeline
 ids on every call, so a pipeline resolved from raw EDN cannot be matched to
 an admitted plan or replayed under the same ids. Binding must also not
-run with an environment or inputs other than the ones admitted.
+run with an environment or inputs other than the ones admitted, and the
+only environment loader, `load-env-config`, interpolated `${VAR}`
+placeholders as it read, so a worker could not get the environment as
+written that admission hashes.
 
 ## Changes in Detail
 
 1. `resolver/resolve-stage-refs` is the per-stage resolution that
-   `resolve-pipeline` did inline: connector ref, input and output
-   datasets, the environment's stage config merged into the stage's own,
-   and quality pack rules. `resolve-pipeline` now maps dependency names to
-   its minted ids and then calls it. Its behavior is unchanged.
+   `resolve-pipeline` did inline: the environment's stage config merged
+   into the stage's own, then connector ref, input and output datasets and
+   quality pack rules. `resolve-pipeline` now maps dependency names to its
+   minted ids and then calls it. One behavior change: rule resolution used
+   to test the stage's own config before the merge, so a quality pack that
+   only the environment supplied stayed an unresolved descriptor. It now
+   runs on the merged config.
 2. `plan-binding/bind-plan plan supplied resolution-context`:
    1. `supplied` is `{:environment <as written> :inputs <map>}`. Each must
       content-hash to the plan's `:plan/hashes` entry. An absent value
       hashes as an empty map, as admission hashed it. A mismatch returns a
       schema failure whose anomaly is `:invalid-input` and whose
-      `:bind/mismatch` names `:environment` or `:inputs`.
+      `:bind/mismatch` names `:environment` or `:inputs`. Its text is in a
+      new system-locale catalog.
    2. Only after the check does it interpolate `${VAR}` placeholders in the
       environment, so credentials resolve on the worker and never enter the
       admitted plan or its hash.
@@ -49,10 +56,13 @@ run with an environment or inputs other than the ones admitted.
    4. The pipeline is `:plan/pipeline` with `:pipeline/id` set to the
       plan's run id and the resolved stages. Nothing is minted, so binding
       the same plan twice gives equal pipelines.
-3. The interface exports `bind-plan`. The interface had no `:stratum`
-   metadata, so editing it arms the stratum autofix on the whole file;
-   that autofix is its own commit with no behavior change.
-4. `pipeline-config` depends on `content-hash`, and its tests on
+3. `env/read-env-config` reads an environment file as written, without
+   interpolation. `load-env-config` is now `read-env-config` followed by
+   `resolve-env-vars`, with the same results and failures as before.
+4. The interface exports `bind-plan` and `read-env-config`. The interface
+   had no `:stratum` metadata, so editing it arms the stratum autofix on
+   the whole file; that autofix is its own commit with no behavior change.
+5. `pipeline-config` depends on `content-hash`, and its tests on
    `pipeline-plan`, so the fixture plan comes from `admit`.
 
 Not in this PR: a caller that binds a decoded plan and runs it. The ETL
@@ -63,24 +73,33 @@ runner keeps its `resolve-pipeline` path.
 1. `plan-binding-test`, with a plan from `pipeline-plan/admit`:
    1. The bound pipeline passes `validate-pipeline`, carries the plan's run
       id, stage ids and dependencies, and equals a second binding.
-   2. The connector ref, both stages' datasets, the environment's stage
-      config and a custom quality rule resolve against the worker's
-      context.
-   3. A changed or missing environment and changed or missing inputs are
-      each refused as `:invalid-input`, naming the field.
-2. The existing `pipeline-config` tests and the ETL base tests pass.
-3. Mutation checks: no hash check, inputs unchecked, refs left unresolved
-   and freshly minted stage ids each fail a test.
+   2. The connector ref, both stages' datasets and a custom quality rule
+      resolve against the worker's context, and the environment's
+      `${PATH}` placeholder is interpolated in the stage config.
+   3. An environment interpolated before binding, a missing environment,
+      and changed or missing inputs are each refused as `:invalid-input`,
+      naming the field.
+2. `resolver-test`: a quality pack supplied only by the environment
+   hydrates. `env-test`: `read-env-config` keeps a placeholder that
+   `load-env-config` resolves.
+3. The existing `pipeline-config` tests and the ETL base tests pass.
+4. Mutation checks: no hash check, inputs unchecked, hashing after
+   interpolation, no interpolation, a reader that interpolates, refs left
+   unresolved, the old rule-resolution order, freshly minted stage ids and
+   a `:fault` anomaly each fail a test.
 
 ## Deployment Plan
 
-None. Nothing calls `bind-plan` yet, and `resolve-pipeline` behaves as
-before.
+None. Nothing calls `bind-plan` or `read-env-config` yet. Pipelines
+resolved with `resolve-pipeline` change only when an environment supplies
+a quality pack for a stage that declares no config; those rules now
+resolve.
 
 ## Related Issues/PRs
 
-Part of #2435 (tracker #2421). Stacked on the A3 admission PR #2744, whose
-plan it binds; #2751 runs the bound stages.
+Part of #2435 (tracker #2421). Layer: application, below the worker that
+will call it. Stacked on the A3 admission PR #2744 (open), whose plan it
+binds; #2751 runs the bound stages.
 
 ## Checklist
 
@@ -88,3 +107,4 @@ plan it binds; #2751 runs the bound stages.
 - [x] The plan's ids carry through; binding mints nothing.
 - [x] An environment or inputs other than the admitted ones are refused.
 - [x] Placeholders resolve on the worker, after the hash check.
+- [x] A worker can read its environment as written.
