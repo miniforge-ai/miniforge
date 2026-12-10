@@ -7,7 +7,7 @@
 # N11 Delta 2 — Capsule Egress Control
 
 **Version:** 0.1.0-draft
-**Date:** 2026-11-08
+**Date:** 2026-12-09
 **Status:** Draft
 **Conformance:** MUST
 
@@ -84,13 +84,14 @@ Each governed capsule under `:restricted` or `:standard` has:
    address nor over IPv6.
 2. **An egress proxy sidecar**: a container from a pinned, fully qualified proxy image (N11-delta §5). It joins
    the internal network and one network with outbound access. It runs with the hardening flags the capsule
-   gets (`--cap-drop=ALL`, `--read-only`, `no-new-privileges`, non-root user, memory and CPU limits).
+   gets (`--cap-drop=ALL`, `--read-only`, `no-new-privileges`, non-root user, memory, CPU and process-count
+   limits).
 3. **Proxy routing in the capsule env**: `HTTPS_PROXY`, `HTTP_PROXY` and their lowercase forms name the
    sidecar on the internal network. `NO_PROXY` names loopback only.
 4. **No outside name resolution.** The capsule MUST NOT be able to resolve names beyond its internal network.
-   The proxy resolves upstream names. A resolver that forwards the capsule's queries outward, including a
-   runtime's embedded resolver, is an exfiltration channel: data encoded in query names reaches whoever runs the
-   queried domain's nameserver.
+   The proxy resolves upstream names. A resolver that forwards the capsule's queries outward is an
+   exfiltration channel, and a runtime's embedded resolver can be one. Data encoded in query names reaches
+   whoever runs the queried domain's nameserver.
 
 One sidecar serves one capsule, so the source of every connection identifies the capsule. The proxy needs no
 per-connection identity scheme.
@@ -119,12 +120,17 @@ plane on every capsule's network.
 The capsule MUST NOT start before step 2 completes. Before then it would have either no proxy or a route the
 proxy does not control.
 
-A failure at any step MUST fail the acquisition and remove what earlier steps created (N11.MD.1). It MUST NOT
+A failure at any step MUST fail the acquisition (N11.MD.1) and remove what earlier steps created. It MUST NOT
 retry the launch under a less restrictive profile.
 
 `release-environment!` MUST remove the capsule, the sidecar, and the internal network. It MUST succeed when any
 of them is already gone (N11 §10.2). Resource names carry the task-id slice the capsule name carries, so
 release can find each one.
+
+Full-stop containment (N11 §4.4) can use the sidecar as its egress control. Stopping the sidecar, or detaching it
+from its outbound network, leaves the capsule no route out. Discarding the sidecar's credential values voids
+every token the capsule holds. A credential listed under §5.5 is in the capsule itself, so containment revokes it
+at its issuer.
 
 ### 2.4 Substrate Selection
 
@@ -141,9 +147,9 @@ configuration (N11-delta §3) is not skipped: the acquisition fails.
 
 The allowlist of a capsule is the union of:
 
-1. **Derived hosts.** The hosts declared for each credential the launch carries (§5.2), and the host of the
-   launch's `:repo-url` with its forge API host (for `github.com`, `api.github.com`), declared as data. Derived
-   hosts come from declared data, not from `probe-endpoint-for`, whose fallbacks (an IP literal, localhost) are
+1. **Derived hosts.** The hosts declared for each credential the launch carries (§5.2). Also the host of the
+   launch's `:repo-url` and its forge API host (for `github.com`, `api.github.com`), declared as data. Derived
+   hosts come from declared data, not from `probe-endpoint-for`. Its fallbacks (an IP literal, localhost) are
    destinations this delta refuses.
 2. **Operator hosts.** Entries under `:miniforge/egress :allow` in user or repository configuration, and the
    `:network-policy :allow` entries of an operator-authored runtime specification (N11 §5.1).
@@ -187,8 +193,8 @@ allowlist (§9) names every host the capsule can reach.
 
 The proxy MUST refuse a connection whose dialed address is not public, under every profile that has a proxy.
 
-1. The check applies to the address the proxy actually connects to, resolved and checked in one step, so a DNS
-   answer that changes between check and connect cannot pass.
+1. The check applies to the address the proxy connects to. The name is resolved and checked in one step, so a
+   DNS answer that changes between check and connect cannot pass.
 2. Blocked IPv4 ranges: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`,
    `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`,
    `203.0.113.0/24`, and `224.0.0.0/3`.
@@ -220,8 +226,8 @@ is refused, at acquisition or at the exec that carries it.
 
 For a substituted credential the capsule env carries an opaque token under the credential's variable name in
 place of its value. The value MUST exist only in the miniforge host process and the sidecar. The executor MAY
-add a credential to a running sidecar through the runtime CLI, and the sidecar MUST apply it before the exec
-that carries the token runs.
+add a credential to a running sidecar through the runtime CLI. The sidecar MUST apply it before the exec that
+carries the token runs.
 
 1. A token MUST hold at least 128 bits from a CSPRNG and MUST be unique to the capsule.
 2. A token MUST keep the credential's public prefix (for example `sk-ant-api03-`) when the agent CLI checks the
@@ -235,11 +241,12 @@ that carries the token runs.
 
 Each credential is scoped to exact hosts and to the auth header names that carry it (for example `x-api-key`
 or `authorization`). For an agent credential both are declared in a new `backends.edn` field; for
-`ANTHROPIC_API_KEY` the host is `api.anthropic.com`. When the backend's endpoint route resolves to another host
-(a base-URL override in operator configuration), that host replaces the declared one. Subdomains are excluded.
+`ANTHROPIC_API_KEY` the host is `api.anthropic.com`. When the backend's endpoint route resolves to another host, that
+host replaces the declared one. The override is a base-URL variable such as `ANTHROPIC_BASE_URL` in the miniforge
+process env, named by the backend's `:probe-endpoint-routes`. Subdomains are excluded.
 
-Forge credentials (§5.7) are scoped to the launch's `:repo-url` host and its forge API host, never to a remote
-configured inside the capsule, which the agent can change.
+Forge credentials (§5.7) are scoped to the launch's `:repo-url` host and its forge API host. They are never
+scoped to a remote configured inside the capsule, which the agent can change.
 
 ### 5.3 Interception
 
@@ -292,8 +299,9 @@ credential, by mount or by env. The §5.5 operator list does not admit one.
 
 ### 5.7 Forge Credentials
 
-The git remote credential the executor passes to each capsule git command, and the `GH_TOKEN` release passes to
-each `gh` command, MUST be handled under §5.1–§5.4 in governed mode. Phases share one capsule (N11 §3). A process
+The git remote credential the executor passes to each capsule git command that contacts the remote MUST be
+handled under §5.1–§5.4 in governed mode. So MUST the `GH_TOKEN` that release passes to its `gh` commands and to
+its in-capsule `git push` and `ls-remote`. Phases share one capsule (N11 §3). A process
 started in one phase can read, through `/proc`, the environment of a later phase's `git push` while it runs.
 
 ---
@@ -308,8 +316,8 @@ started in one phase can read, through `/proc`, the environment of a later phase
 
 ### 6.2 Trust in the Capsule
 
-At step 4 of §2.3 the executor writes a combined bundle (the image's system roots plus the proxy CA) to a tmpfs
-path in the capsule and sets:
+At step 4 of §2.3 the executor writes a combined bundle to a tmpfs path in the capsule. The bundle holds the
+image's system roots plus the proxy CA. The executor then sets:
 
 | Variable | Read by |
 |----------|---------|
@@ -328,7 +336,7 @@ Each CLI backend MUST declare in `backends.edn` the variables through which it t
 no such declaration MUST NOT run in a capsule whose credentials are substituted.
 
 The Codex CLI's trust mechanism is not settled. Before Codex runs under this delta, a conformance test MUST show
-it completing one call through the intercepting proxy with only §6.2's variables set (Test Obligation 6).
+it completing one call through the intercepting proxy. Only §6.2's variables are set (Test Obligation 6).
 
 ---
 
@@ -364,8 +372,8 @@ The agent's task context MUST state, for a capsule with network access:
 
 1. the profile, and the allowed hosts;
 2. that each subdomain and redirect target needs its own entry;
-3. that a refusal is final: the agent names the refused host in its output as a blocker for the operator and
-   does not retry the request.
+3. that a refusal is final. The agent names the refused host in its output as a blocker for the operator. It does
+   not retry the request.
 
 Under `:none` it MUST state that the capsule has no network. The statement belongs to the system prompt, which
 N12 §5.4 treats as irreducible, so context shedding never removes it. Its text is a message-catalog entry.
@@ -405,8 +413,9 @@ entry and contains no per-kind `case`.
 
 ### 8.3 Images
 
-The proxy image is an `images.edn` entry with a fully qualified reference, resolved to a digest before launch
-(N11-delta §5). The security gate checks the sidecar's launch plan as it checks the capsule's.
+The proxy image is an `images.edn` entry with a fully qualified reference (N11-delta §5). It is resolved to a
+digest before launch, as `:runtime/require-image-digest-pin` (N11-delta §6) requires of the capsule's image. The
+security gate checks the sidecar's launch plan as it checks the capsule's.
 
 ---
 
@@ -441,7 +450,7 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    sent out through an allowed host and used against a public API endpoint.
 5. The proxy pod's ingress policy MUST admit only its task pod.
 
-The Kubernetes executor implements none of this. Until it does, a governed Kubernetes acquisition under
+No Kubernetes substrate implements this yet (Annex A). Until one does, a governed Kubernetes acquisition under
 `:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1), and selection moves on
 to the next substrate (§2.4).
 
@@ -461,7 +470,7 @@ to the next substrate (§2.4).
    capsule receives a token, and the value stays in the sidecar. A `:scope :file` secret follows §5.1 too: the
    mounted file holds a token, or the secret is refused unless §5.5 lists it.
 6. **§8.2.** The endpoint table becomes §3.1's derived and baseline hosts. Git over SSH (`github.com:22`) is
-   not reachable through the proxy. Governed capsules clone over HTTPS.
+   not reachable through the proxy. Governed capsules MUST clone and push over HTTPS.
 
 ---
 
@@ -488,9 +497,9 @@ to the next substrate (§2.4).
 
 ### Test Obligations
 
-1. From a `:restricted` capsule, with proxy variables unset, a direct TCP connection to a public address fails,
-   a connection to the internal network's gateway address and over IPv6 fails, and resolving a public name
-   fails.
+1. From a `:restricted` capsule with proxy variables unset, a direct TCP connection to a public address fails.
+   So do a connection to the internal network's gateway address, a connection over IPv6, and resolving a
+   public name.
 2. A CONNECT to an unlisted host gets `403`, an upstream stub records no connection, and a stub resolver
    records no query.
 3. A capsule whose allowlist is empty refuses every host.
@@ -518,17 +527,19 @@ to the next substrate (§2.4).
 
 ## Annex A — Current Implementation (informative)
 
-This annex records the code as of `ea407dfc3` (2026-11-08). Paths are under
-`components/dag-executor/src/ai/miniforge/dag_executor/` unless stated.
+This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
+`components/dag-executor/src/ai/miniforge/dag_executor/` unless stated. `oci_cli/` stands for
+`protocols/impl/runtime/oci_cli/`.
 
-- **Profiles.** `build-security-args` (`protocols/impl/runtime/oci_cli/container.clj`) adds `--network=none`
-  for `:none` and `:restricted`, and no network argument otherwise, so `:restricted` behaves as `:none`.
-  `network-profiles` (`execution_plan.clj`) documents `:restricted` as an allow-list and `:standard` as
-  default-deny with exceptions. Neither is enforced.
+- **Profiles.** `build-security-args` (`oci_cli/container.clj`) adds `--network=none` for `:none` and
+  `:restricted`, and no network argument otherwise, so `:restricted` behaves as `:none`. `network-profiles`
+  (`execution_plan.clj`) documents `:restricted` as an allow-list and `:standard` as default-deny with
+  exceptions. Neither is enforced. The capsule already gets `--pids-limit` from the registry's `:defaults`.
 - **Governed default.** `acquire-execution-environment!`
   (`components/workflow/src/ai/miniforge/workflow/runner_environment.clj`) passes an env-config holding only
-  `:repo-url`, `:branch`, and `:repo-path`. With no `:network-profile`, governed capsules run on the runtime's
-  default network with unrestricted egress.
+  `:repo-url`, `:branch`, and `:repo-path`. The CLI's `--sandbox` path (`prepare-sandbox`,
+  `bases/cli/src/ai/miniforge/cli/workflow_runner/sandbox.clj`) passes only `:repo-url` and `:branch`. With no
+  `:network-profile`, these capsules run on the runtime's default network with unrestricted egress.
 - **Destination guard.** `rg '169\.254|ssrf' components bases` finds nothing. No code blocks loopback, private,
   CGNAT, or link-local destinations.
 - **Agent placement.** `assemble-initial-context`
@@ -542,19 +553,31 @@ This annex records the code as of `ea407dfc3` (2026-11-08). Paths are under
   the names it keeps. A launch whose `:env` carries one puts its value in the container env, where every process
   can read it. The governed workflow path above passes no `:env`.
 - **Forge credentials.** `gh-exec-opts`
-  (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) passes `GH_TOKEN` on each `gh`
-  exec, and the executor passes the git remote credential on each capsule git command.
+  (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
+  each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git
+  remote credential only on git commands that contact the remote: the bootstrap clone, fetch, push and
+  `ls-remote` (`git-network-command?`, `oci_cli/capsule_git.clj`). It arrives as `GIT_CONFIG_*` env that sets an
+  `http.<origin>.extraheader`. `bootstrap-workspace!` clones over HTTPS only when a credential resolves; an SSH
+  `:repo-url` otherwise stays on SSH. The Kubernetes executor's `exec-in-pod` ignores exec options, so neither
+  credential reaches a Kubernetes pod.
 - **Proxy variables.** For an untrusted plan, `untrusted-env-blanks` gives every proxy variable an empty value,
   under any env-config value, which survives with its userinfo stripped. A trusted plan gets no blanks.
   `create-container` passes an untrusted plan's proxy variables with `-e`. §2.1's routing replaces them.
-- **Backend data.** `components/llm/resources/llm/backends.edn` declares `:credential-env` and
-  `:probe-endpoint` per backend. It declares no credential hosts or auth header names, which §5.2 adds.
+- **Backend data.** In `components/llm/resources/llm/backends.edn`, the CLI backends declare `:credential-env`
+  and the HTTP backends `:api-key-env`. `:claude` and `:codex` also declare `:probe-endpoint-routes`, whose
+  `:base-url-env` names the base-URL override. No backend declares credential hosts or auth header names,
+  which §5.2 adds.
 - **Registry.** `components/dag-executor/resources/config/dag-executor/runtime/registry.edn` advertises
   `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Neither capability of §8.1 is
-  declared.
-- **Kubernetes.** The Job spec in `protocols/impl/kubernetes.clj` carries no network restriction and does not
-  set `automountServiceAccountToken: false`. The executor creates no NetworkPolicy.
-  `components/kubernetes-target` holds an identity schema only.
+  declared. No code checks required capabilities before `acquire-environment!` yet. `descriptor/capable?` is
+  used only for the `:rootless` finding in `plan_security.clj`.
+- **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
+  (`protocols/impl/kubernetes.clj`) carries no network restriction and does not set
+  `automountServiceAccountToken: false`, and the executor creates no NetworkPolicy. The separate
+  `components/agent-environment-kubernetes` builds one Namespace and one Pod per environment. Its pod sets
+  `automountServiceAccountToken: false`, which meets §10 item 4, but it creates no NetworkPolicy or proxy pod.
+  Only `projects/agent-environments` uses it. `components/kubernetes-target` holds an identity schema and
+  controller identity, nothing network-related.
 
 N11 Annex A.2 already lists network policy enforcement (§8.2) as specified and not implemented.
 
@@ -577,6 +600,7 @@ N11 Annex A.2 already lists network policy enforcement (§8.2) as specified and 
 ## References
 
 - N11 §2.2, §5, §7.3, §8, §10 — base contract.
+- N11 §4.4 — full-stop containment, which isolates the runtime from egress and revokes credential authority.
 - N11-delta-runtime-adapter §2, §4, §5, §6 — runtime descriptor, capabilities, images, policies.
 - N3 §4.2, §8 — throttling and credential redaction.
 - PAODO-Workspaces `doc/adr/accepted/sandbox/adr-workspace-secrets-credential-proxy.md`,
@@ -585,8 +609,6 @@ N11 Annex A.2 already lists network policy enforcement (§8.2) as specified and 
 
 ---
 
-**Version History:**
-
-- 0.1.0-draft (2026-11-08): Initial egress-control delta: network profiles, per-capsule proxy topology, exact-host
-  allowlist, destination guard, credential substitution, per-capsule CA, refusal handling, registry mapping, and
-  Kubernetes fail-closed rule.
+**Version History:** 0.1.0-draft (2026-12-09), the initial egress-control delta. It covers network profiles,
+per-capsule proxy topology, the exact-host allowlist and the destination guard. It also covers credential
+substitution, the per-capsule CA, refusal handling, registry mapping, and the Kubernetes fail-closed rule.
