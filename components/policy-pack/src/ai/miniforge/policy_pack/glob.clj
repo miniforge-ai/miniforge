@@ -118,10 +118,11 @@
                             (str "glob character class may not contain '/': " pattern))))
                   (recur (inc close) in-group?
                          (-> out
-                             (.append "[")
-                             ;; A negated class must not match the separator
-                             ;; either: a regex `[^abc]` does.
-                             (.append (if (= next \!) "^/" ""))
+                             ;; No class matches the separator, negated or
+                             ;; not: a regex `[^abc]` does, and so does a
+                             ;; range such as `[+-0]`.
+                             (.append "(?!/)[")
+                             (.append (if (= next \!) "^" ""))
                              (.append (-> body
                                           (str/replace "\\" "\\\\")
                                           ;; `&&` is class intersection in a
@@ -131,7 +132,15 @@
                                           ;; instead of `a`, `&` or `b`,
                                           ;; which in an exclusion fails
                                           ;; open.
-                                          (str/replace "&" "\\&")))
+                                          (str/replace "&" "\\&")
+                                          ;; Glob-literal, regex-special: a
+                                          ;; leading `^` would negate
+                                          ;; `[^a]`, a `[` would open a
+                                          ;; nested class, and a leading `]`
+                                          ;; would close the class early.
+                                          (str/replace "^" "\\^")
+                                          (str/replace "[" "\\[")
+                                          (str/replace "]" "\\]")))
                              (.append "]"))))
                 ;; Unterminated class: a literal `[`
                 (recur (inc i) in-group? (.append out "\\["))))

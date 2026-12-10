@@ -73,10 +73,13 @@
       "src[!x]foo"  "src/foo"  false
       "src[!x]foo"  "srcyfoo"  true
       "src[!x]foo"  "srcxfoo"  false
-      ;; a `/` listed inside a positive class is stripped, so the class
-      ;; cannot match a separator either. PathMatcher rejects the pattern
-      ;; outright; matching nothing is the same outcome without a throw.
+      ;; a `/` listed inside a class rejects the pattern, as PathMatcher
+      ;; does; it matches nothing instead of throwing.
       "a[b/c]d"     "a/d"      false
+      "a[b/c]d"     "abd"      false
+      ;; nor can a range that spans `/`
+      "x[+-0]y"     "x/y"      false
+      "x[+-0]y"     "x-y"      true
       "a[bc]d"      "abd"      true
       ;; `*` and `?` were already segment-bound
       "src/*"       "src/a/b"  false
@@ -92,6 +95,26 @@
       "[a&&b]"  "b"  true
       "[a&&b]"  "c"  false
       "[a&b]"   "&"  true))
+
+  (testing "characters a regex treats specially are literal inside a class.
+            Passed through, a leading `^` turned `[^a]` into a negated class
+            that matched `b` and `/` and refused `a`; a `[` opened a nested
+            class, so `[[a]` matched nothing; a leading `]` after `!` closed
+            the class early"
+    (are [pattern path expected] (= expected (sut/matches? pattern path))
+      "[^a]"   "a"   true
+      "[^a]"   "^"   true
+      "[^a]"   "b"   false
+      "[^a]x"  "/x"  false
+      "[!^a]"  "^"   false
+      "[!^a]"  "b"   true
+      "[[a]"   "["   true
+      "[[a]"   "a"   true
+      "[[a]"   "b"   false
+      "[!]a]"  "]"   false
+      "[!]a]"  "b"   true
+      "[!-a]"  "-"   false
+      "[!-a]"  "5"   true))
 
   (testing "a dot is literal, not the regex wildcard"
     (is (false? (sut/matches? "src/*.clj" "src/aXclj"))))
@@ -110,11 +133,12 @@
     (doseq [pattern ["bb.edn" "src/*.clj" "src/?.clj" "src/*" "src/?" "tools/**"
                      "examples/**" "**/*.{js,ts}" "src/**/*.{js,jsx,ts,tsx}"
                      "[abc]/x" "[!abc]/x" "src[!x]foo" "[a&&b]" "[a&b]"
+                     "[^a]" "[!^a]" "[[a]" "[!-a]" "x[+-0]y"
                      "docs/**/*.md" "components/**/src/**/*.clj"]
             path    ["bb.edn" "src/a.clj" "src/ab.clj" "src/a/b.clj" "src/a/b"
                      "tools/a/b.clj" "examples/d/x.sh" "src/a.ts" "src/a.js"
                      "src/a/b.tsx" "a/x" "d/x" "src/foo" "srcyfoo" "srcxfoo"
-                     "a" "b" "c" "&" "abd" "acd" "a/d"
+                     "a" "b" "c" "&" "^" "[" "-" "5" "abd" "acd" "a/d" "x/y" "x-y"
                      "docs/a/b.md" "components/c/src/a/b.clj" "build.clj"]
             ;; `**/` anywhere in the pattern is the one deliberate
             ;; divergence — covered below.
