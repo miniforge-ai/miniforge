@@ -19,7 +19,9 @@
   "Bound a command run inside an environment (a container, a pod) by the
    caller's deadline there. Stopping the host's `docker exec` or `kubectl
    exec` leaves the command running, so a supervisor shell in the environment
-   stops the command's process group at the deadline."
+   stops the command's process group at the deadline. The host closes the
+   supervisor's stdin at that deadline, so time the runtime CLI takes to
+   start the supervisor counts; the supervisor's own timer is the fallback."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as process]
    [clojure.string :as str])
@@ -71,45 +73,66 @@
   (max 1 (long (Math/ceil (/ timeout-ms (double ms-per-second))))))
 
 (def ^{:stratum 1} supervisor-script
-  "POSIX sh, run as `sh -c <script> sh <seconds> <whole-seconds> <argv>`. At
-   the deadline (to the millisecond; to the second, rounded up, where `sleep`
-   takes no fractions) it sends TERM, then KILL `stop-grace-seconds` later, to
-   the command's process group and exits with the timeout code. Otherwise it
-   exits with the command's status and kills what is left of the group.
-   Without `setsid` only the command itself is tracked. The command's stdin is
-   empty, and the script writes no files."
+  "POSIX sh, run as `sh -c <script> sh <seconds> <whole-seconds> <argv>` with
+   the host's stdin, which the host closes at the caller's deadline. At that
+   EOF, or at its own deadline (to the millisecond; to the second, rounded
+   up, where `sleep` takes no fractions), whichever comes first, it sends
+   TERM, and KILL `stop-grace-seconds` later, to the command's process group
+   and exits with the timeout code. Otherwise it exits with the command's
+   status and kills what is left of the group. Without `setsid` only the
+   command itself is tracked. The command's stdin is empty, and the script
+   writes no files.
+
+   A timer and a reader of the host's stdin each run under a background
+   subshell, and the command in the foreground: a background job ignores INT
+   and QUIT, and so would the command. Each writes to one pipe the pid it
+   started, then that process's end. The pipe's reader acts on the first
+   end. No shell here sets a trap: one that lands as a shell starts `wait`
+   can be held until the wait ends, which kept a finished command waiting
+   out its whole deadline."
   (str/join
    "\n"
    ["d=$1; D=$2; shift 2"
-    ;; A background job is no group leader without job control; setsid makes it one.
-    "if command -v setsid >/dev/null 2>&1; then setsid \"$@\" & else \"$@\" & fi"
-    "c=$!"
-    ;; Job notices and other shell messages go nowhere; the started command keeps its stderr.
-    "exec 2>/dev/null"
-    "("
-    ;; `$!` names a sleep as soon as it forks, before a trap can run; `p` is its value before any.
-    "  p=$!"
-    ;; KILL: a TERM to a sleep still forking is lost. The wait reaps it, as PID 1 may not.
-    "  trap '[ \"$!\" = \"$p\" ] || { kill -KILL \"$!\"; wait \"$!\"; }; exit 0' TERM"
-    ;; A TERM that lands while the trap is being set is dropped; one is sent only once the command is reaped.
-    "  kill -0 \"$c\" || exit 0"
-    ;; A `sleep` that takes no fractions fails at once; it then sleeps whole seconds.
-    "  sleep \"$d\" & wait \"$!\" || { sleep \"$D\" & wait \"$!\"; }"
-    ;; Past the deadline, the supervisor's stop must not cut the KILL short.
-    "  trap '' TERM"
+    ;; fd 3 keeps the host's stdin (a background job's is /dev/null), 4 and 5 the command's
+    ;; stdout and stderr. Shell messages, job notices among them, go nowhere.
+    "exec 3<&0 4>&1 5>&2 >/dev/null 2>&1"
+    ;; A `sleep` that takes no fractions fails at once; the timer then sleeps whole seconds.
+    "sleep 0.001 || d=$D"
+    ;; Each line on the pipe is a start (`t`, `r` or `c`, then a pid) or an end.
+    "{"
+    "  ( exec 3<&- 4>&- 5>&-; sleep \"$d\" >/dev/null & echo \"t $!\"; wait \"$!\"; echo deadline ) &"
+    "  ( exec 4>&- 5>&-; cat <&3 >/dev/null 3<&- & exec 3<&-; echo \"r $!\"; wait \"$!\"; echo eof ) &"
+    ;; setsid makes the command a group leader, which no job is without job control.
+    "  s=; command -v setsid >/dev/null && s=setsid"
+    "  $s sh -c 'echo \"c $$\"; exec \"$@\" </dev/null 3<&- >&4 2>&5 4>&- 5>&-' sh \"$@\""
+    "  echo \"x $?\""
+    "  exec 3<&- 4>&- 5>&-"
+    ;; Reap the subshells here: PID 1 in a container may not.
+    "  wait"
+    "} | {"
+    "  exec 3<&- 4>&- 5>&-"
+    ;; Set here, so none comes from the environment.
+    "  c= t= r= e="
+    ;; A start comes before its end, but the three come in no set order.
+    "  while read k v; do"
+    "    case $k in c) c=$v;; t) t=$v;; r) r=$v;; *) e=${e:-$k$v};; esac"
+    "    [ -n \"$e\" ] && [ -n \"$c\" ] && [ -n \"$t\" ] && [ -n \"$r\" ] && break"
+    "  done"
+    ;; The timer and the stdin reader have nothing to clean up.
+    "  kill -KILL \"$t\" \"$r\""
+    "  case $e in x*) kill -KILL -\"$c\"; exit \"${e#x}\";; esac"
     "  kill -TERM -\"$c\" || kill -TERM \"$c\""
     (str "  sleep " stop-grace-seconds)
     "  kill -KILL -\"$c\" || kill -KILL \"$c\""
     (str "  exit " process/timeout-exit-code)
-    ;; The watchdog holds none of the runtime CLI's streams open.
-    ") </dev/null >/dev/null &"
-    "w=$!"
-    "wait \"$c\"; s=$?"
-    "kill \"$w\""
-    "wait \"$w\"; t=$?"
-    "kill -KILL -\"$c\""
-    (str "[ \"$t\" = " process/timeout-exit-code " ] && exit " process/timeout-exit-code)
-    "exit \"$s\""]))
+    "}"]))
+
+(defn ^{:stratum 1} stdin-args
+  "The runtime CLI flag that passes the host's stdin to the supervisor, when
+   `timeout-ms` sets a deadline. `kubectl exec` and the OCI runtimes all
+   spell it `-i`."
+  [timeout-ms]
+  (if (bounded? timeout-ms) ["-i"] []))
 
 (defn ^{:stratum 1} host-timeout-ms
   "Later than `timeout-ms`, so the supervisor stops the command before the

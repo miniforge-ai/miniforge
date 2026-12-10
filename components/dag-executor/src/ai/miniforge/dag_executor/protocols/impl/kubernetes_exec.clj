@@ -17,8 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.kubernetes-exec
   "Run a command in a capsule Pod with `kubectl exec`. The caller's
-   `:timeout-ms` bounds it in the Pod and bounds `kubectl` on the host a
-   little later; output past `subprocess/max-captured-bytes` stops it."
+   `:timeout-ms` bounds it in the Pod, from when the call starts, and bounds
+   `kubectl` on the host a little later; output past
+   `subprocess/max-captured-bytes` stops it."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
@@ -44,8 +45,10 @@
 
 (defn ^{:stratum 0} exec-argv
   [kubectl namespace pod-name timeout-ms command]
-  (into [kubectl "exec" pod-name "-n" namespace "--"]
-        (env-deadline/supervised-argv timeout-ms (env-deadline/command-argv command))))
+  (-> [kubectl "exec" pod-name "-n" namespace]
+      (into (env-deadline/stdin-args timeout-ms))
+      (conj "--")
+      (into (env-deadline/supervised-argv timeout-ms (env-deadline/command-argv command)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -79,7 +82,10 @@
         bound-ms (host-ms timeout-ms)
         argv (exec-argv (client/executable kubectl-path) namespace pod-name timeout-ms command)
         start (System/currentTimeMillis)
-        reply (command/run! (deadline/after-ms bound-ms) argv)]
+        until (deadline/after-ms bound-ms)
+        reply (if (env-deadline/bounded? timeout-ms)
+                (command/run-held! until (deadline/after-ms timeout-ms) argv)
+                (command/run! until argv))]
     (exec-result reply bound-ms (- (System/currentTimeMillis) start))))
 
 (comment

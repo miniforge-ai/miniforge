@@ -19,6 +19,7 @@
   "Container operations for the OCI-CLI executor: launch arguments, create,
    exec, copy, stop, remove and inspect."
   (:require
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
@@ -30,7 +31,7 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process
     :refer [default-copy-timeout-ms default-exec-timeout-ms default-release-timeout-ms
             default-stop-timeout run-runtime run-runtime-process run-runtime-process-timed
-            run-runtime-timed shell-quote]]
+            run-runtime-process-until run-runtime-timed shell-quote]]
    [ai.miniforge.dag-executor.protocols.impl.runtime.registry :as registry]
    [ai.miniforge.dag-executor.result :as result]
    [clojure.java.io]
@@ -160,13 +161,16 @@
    else `default-exec-timeout-ms`), the command runs under the in-container
    supervisor (`env-deadline/supervised-argv`), which stops it and its
    children at the deadline: stopping the runtime CLI on the host would
-   leave them running. The host bounds the runtime CLI a little later."
+   leave them running. The deadline runs from when the call starts: the
+   runtime CLI's stdin closes then. The host bounds the CLI a little later."
   [descriptor container-id command opts]
   (let [timeout-ms (get opts :timeout-ms default-exec-timeout-ms)
+        close-at (when (env-deadline/bounded? timeout-ms) (deadline/after-ms timeout-ms))
         cmd-args (env-deadline/supervised-argv timeout-ms (env-deadline/command-argv command))
         workdir-args (when (:workdir opts) ["-w" (:workdir opts)])
         env (prepare-runtime-env! (:env opts))
         full-args (concat ["exec"]
+                          (env-deadline/stdin-args timeout-ms)
                           workdir-args
                           (:args env)
                           [container-id]
@@ -174,7 +178,7 @@
         host-timeout-ms (env-deadline/host-timeout-ms timeout-ms)
         start-time (System/currentTimeMillis)
         result (run-with-runtime-env
-                env #(run-runtime-process-timed host-timeout-ms descriptor full-args))]
+                env #(run-runtime-process-until close-at host-timeout-ms descriptor full-args))]
     (result/ok {:exit-code (:exit result)
                 :stdout (:out result)
                 :stderr (:err result)
