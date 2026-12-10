@@ -15,93 +15,89 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.trigger-test
   (:require [clojure.test :refer [deftest is testing]]
-            [ai.miniforge.workflow.trigger :as trigger]))
+            [ai.miniforge.workflow.trigger :as trigger]
+            [ai.miniforge.workflow.trigger-match :as match]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; matches-trigger? tests
 
-(deftest matches-trigger?-exact-match-test
+;; matches-trigger? tests
+(deftest ^{:stratum 0} matches-trigger?-exact-match-test
   (testing "matches when event type and repo match"
     (let [t {:on :pr/merged :repo "org/repo"}
           e {:event/type :pr/merged :pr/repo "org/repo"}]
-      (is (true? (trigger/matches-trigger? t e))))))
+      (is (true? (match/matches-trigger? t e))))))
 
-(deftest matches-trigger?-generic-match-test
+(deftest ^{:stratum 0} matches-trigger?-generic-match-test
   (testing "matches generic event fields via :match"
     (let [t {:on :filing/acquired
              :match {:issuer "ACME" :source :sec}}
           e {:event/type :filing/acquired
              :issuer "ACME"
              :source :sec}]
-      (is (true? (trigger/matches-trigger? t e))))))
+      (is (true? (match/matches-trigger? t e))))))
 
-(deftest matches-trigger?-nil-repo-matches-any-test
+(deftest ^{:stratum 0} matches-trigger?-nil-repo-matches-any-test
   (testing "nil repo in trigger matches any event repo"
     (let [t {:on :pr/merged}
           e {:event/type :pr/merged :pr/repo "org/any-repo"}]
-      (is (true? (trigger/matches-trigger? t e))))))
+      (is (true? (match/matches-trigger? t e))))))
 
-(deftest matches-trigger?-repo-mismatch-test
+(deftest ^{:stratum 0} matches-trigger?-repo-mismatch-test
   (testing "does not match when repo differs"
     (let [t {:on :pr/merged :repo "org/repo-a"}
           e {:event/type :pr/merged :pr/repo "org/repo-b"}]
-      (is (false? (trigger/matches-trigger? t e))))))
+      (is (false? (match/matches-trigger? t e))))))
 
-(deftest matches-trigger?-event-type-mismatch-test
+(deftest ^{:stratum 0} matches-trigger?-event-type-mismatch-test
   (testing "does not match when event type differs"
     (let [t {:on :pr/merged}
           e {:event/type :pr/opened}]
-      (is (false? (trigger/matches-trigger? t e))))))
+      (is (false? (match/matches-trigger? t e))))))
 
-(deftest matches-trigger?-branch-pattern-match-test
+(deftest ^{:stratum 0} matches-trigger?-branch-pattern-match-test
   (testing "matches when branch-pattern matches event branch"
     (let [t {:on :pr/merged :branch-pattern "feat/.*"}
           e {:event/type :pr/merged :pr/branch "feat/cool-feature"}]
-      (is (true? (trigger/matches-trigger? t e))))))
+      (is (true? (match/matches-trigger? t e))))))
 
-(deftest matches-trigger?-branch-pattern-mismatch-test
+(deftest ^{:stratum 0} matches-trigger?-branch-pattern-mismatch-test
   (testing "does not match when branch-pattern does not match"
     (let [t {:on :pr/merged :branch-pattern "feat/.*"}
           e {:event/type :pr/merged :pr/branch "fix/hotfix-123"}]
-      (is (false? (trigger/matches-trigger? t e))))))
+      (is (false? (match/matches-trigger? t e))))))
 
-(deftest matches-trigger?-nil-branch-pattern-matches-any-test
+(deftest ^{:stratum 0} matches-trigger?-nil-branch-pattern-matches-any-test
   (testing "nil branch-pattern matches any branch"
     (let [t {:on :pr/merged}
           e {:event/type :pr/merged :pr/branch "anything"}]
-      (is (true? (trigger/matches-trigger? t e))))))
+      (is (true? (match/matches-trigger? t e))))))
 
-;------------------------------------------------------------------------------ Layer 1
 ;; extract-input tests
-
-(deftest extract-input-maps-event-keys-test
+(deftest ^{:stratum 0} extract-input-maps-event-keys-test
   (testing "extracts event values via input-from-event mapping"
     (let [t {:run {:input-from-event {:branch :pr/branch
                                        :repo   :pr/repo}}}
           e {:pr/branch "feat/x" :pr/repo "org/repo"}
-          result (trigger/extract-input t e)]
+          result (match/extract-input t e)]
       (is (= {:branch "feat/x" :repo "org/repo"} result)))))
 
-(deftest extract-input-nil-when-no-mapping-test
+(deftest ^{:stratum 0} extract-input-nil-when-no-mapping-test
   (testing "returns nil when no input-from-event mapping"
     (let [t {:run {:workflow-id :deploy}}
           e {:pr/branch "main"}]
-      (is (nil? (trigger/extract-input t e))))))
+      (is (nil? (match/extract-input t e))))))
 
-(deftest extract-input-missing-event-key-test
+(deftest ^{:stratum 0} extract-input-missing-event-key-test
   (testing "maps to nil when event lacks the key"
     (let [t {:run {:input-from-event {:branch :pr/branch}}}
           e {}
-          result (trigger/extract-input t e)]
+          result (match/extract-input t e)]
       (is (= {:branch nil} result)))))
 
-;------------------------------------------------------------------------------ Layer 2
 ;; create-event-trigger integration test
-
-(deftest create-event-trigger-fires-on-matching-event-test
+(deftest ^{:stratum 0} create-event-trigger-fires-on-matching-event-test
   (testing "trigger subscribes, fires workflow on matching event, and stops cleanly"
     (let [fired       (atom [])
           ;; Minimal event-stream stub: atom holding subscribers
@@ -120,8 +116,8 @@
                             sub-id       :event-trigger
                             callback     (fn [event]
                                            (doseq [t triggers]
-                                             (when (trigger/matches-trigger? t event)
-                                               (let [input (or (trigger/extract-input t event) {})]
+                                             (when (match/matches-trigger? t event)
+                                               (let [input (or (match/extract-input t event) {})]
                                                  (swap! fired conj {:workflow-id (get-in t [:run :workflow-id])
                                                                     :input       input})))))]
                         (swap! subscribers assoc sub-id callback)
@@ -143,7 +139,7 @@
           (trigger/stop-trigger! handle)
           (is (empty? @subscribers)))))))
 
-(deftest create-event-trigger-ignores-non-matching-event-test
+(deftest ^{:stratum 0} create-event-trigger-ignores-non-matching-event-test
   (testing "trigger does not fire for non-matching events"
     (let [fired       (atom [])
           subscribers (atom {})
@@ -157,7 +153,7 @@
                             sub-id   :event-trigger
                             callback (fn [event]
                                        (doseq [t triggers]
-                                         (when (trigger/matches-trigger? t event)
+                                         (when (match/matches-trigger? t event)
                                            (swap! fired conj {:workflow-id (get-in t [:run :workflow-id])}))))]
                         (swap! subscribers assoc sub-id callback)
                         {:subscriber-id sub-id

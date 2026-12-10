@@ -31,15 +31,18 @@ GitHub webhooks into `workflow/create-event-trigger`.
    listening, so no delivery is accepted with no trigger; on SIGINT/SIGTERM the intake stops first.
    The shared event stream uses bounded retention. Triggered workflows get the options `mf run`
    passes `run-pipeline` (artifact store, event stream).
-3. `bb.edn`: the `miniforge` task's classpath includes the component, so `bb miniforge` loads.
+3. `bb.edn`: the `miniforge` task's classpath includes the component's resources (#2266 adds its
+   `src`), so `bb miniforge` loads.
 4. The intake interface exports `sign` for clients and tests.
+5. `workflow/trigger.clj` split for rule 210: `event-value`, `matches-trigger?` and `extract-input`
+   move unchanged to `workflow/trigger-match`, so `trigger.clj` keeps three layers. Its unused
+   `create-merge-trigger` is removed; the interface's goes through `configurable`.
 
 ## Known limits
 
 Triggered runs do not get `mf run`'s per-run manifest and event drain, and each matching event
-starts its workflow at once with no concurrency limit. Both are fixed inside `create-event-trigger`;
-`workflow/trigger.clj` is over the rule-210 layer budget and needs a split first. Keep trigger rules
-narrow (`:repo`, `:branch-pattern`).
+starts its workflow at once with no concurrency limit. Both are fixed inside `create-event-trigger`.
+Keep trigger rules narrow (`:repo`, `:branch-pattern`).
 
 ## Testing Plan
 

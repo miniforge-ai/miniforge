@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.trigger
   "Event-driven workflow triggers.
 
@@ -24,57 +23,20 @@
   (:require [ai.miniforge.event-stream.interface :as event-stream]
             [ai.miniforge.workflow.loader :as loader]
             [ai.miniforge.workflow.runner :as runner]
+            [ai.miniforge.workflow.trigger-match :as match]
             [clojure.edn]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Trigger matching
 
-(defn event-value
-  [event key]
-  (or (get event key)
-      (case key
-        :repo (:pr/repo event)
-        :branch (:pr/branch event)
-        nil)))
-
-(defn matches-trigger?
-  "Check if an event matches a trigger rule."
-  [trigger event]
-  (boolean
-    (and (= (:on trigger) (:event/type event))
-         (or (nil? (:repo trigger))
-             (= (:repo trigger) (event-value event :repo)))
-         (or (nil? (:branch-pattern trigger))
-             (re-matches (re-pattern (:branch-pattern trigger))
-                         (or (event-value event :branch) "")))
-         (or (nil? (:match trigger))
-             (every? (fn [[k v]]
-                       (= v (event-value event k)))
-                     (:match trigger))))))
-
-(defn extract-input
-  "Extract input from event using trigger's :input-from-event mapping."
-  [trigger event]
-  (when-let [mapping (get-in trigger [:run :input-from-event])]
-    (reduce-kv
-      (fn [acc k event-key]
-        (assoc acc k (get event event-key)))
-      {}
-      mapping)))
-
-;------------------------------------------------------------------------------ Layer 1
 ;; Configuration loading
-
-(defn load-trigger-config
+(defn ^{:stratum 0} load-trigger-config
   "Load trigger configuration from an EDN file.
    Returns {:triggers [trigger-rule...]}."
   [path]
   (clojure.edn/read-string (slurp path)))
 
-;------------------------------------------------------------------------------ Layer 2
 ;; Trigger execution
-
-(defn fire-workflow
+(defn ^{:stratum 0} fire-workflow
   "Load and run a workflow from a trigger's run-spec. Returns the future."
   [run-spec input opts load-wf run-pipeline]
   (let [{:keys [workflow-id version] :or {version :latest}} run-spec
@@ -82,27 +44,34 @@
         workflow  (:workflow wf-result)]
     (run-pipeline workflow input opts)))
 
-(defn handle-trigger-event
-  "Process a single event against all trigger rules, firing matching workflows."
-  [triggers opts futures-atom load-wf run-pipeline event]
-  (doseq [trigger triggers]
-    (when (matches-trigger? trigger event)
-      (let [input    (or (extract-input trigger event) {})
-            run-spec (:run trigger)
-            f        (future (fire-workflow run-spec input opts load-wf run-pipeline))]
-        (swap! futures-atom conj f)))))
-
-(defn cancel-futures!
+(defn ^{:stratum 0} cancel-futures!
   "Cancel all pending futures and clear the atom."
   [futures-atom]
   (doseq [f @futures-atom]
     (future-cancel f))
   (reset! futures-atom []))
 
-;------------------------------------------------------------------------------ Layer 3
-;; Trigger lifecycle
+(defn ^{:stratum 0} stop-trigger!
+  "Stop an event trigger. Unsubscribes and cancels pending work."
+  [{:keys [stop-fn]}]
+  (when stop-fn (stop-fn)))
 
-(defn create-event-trigger
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} handle-trigger-event
+  "Process a single event against all trigger rules, firing matching workflows."
+  [triggers opts futures-atom load-wf run-pipeline event]
+  (doseq [trigger triggers]
+    (when (match/matches-trigger? trigger event)
+      (let [input    (or (match/extract-input trigger event) {})
+            run-spec (:run trigger)
+            f        (future (fire-workflow run-spec input opts load-wf run-pipeline))]
+        (swap! futures-atom conj f)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+;; Trigger lifecycle
+(defn ^{:stratum 2} create-event-trigger
   "Create an event trigger that subscribes to an event stream.
 
    Arguments:
@@ -124,13 +93,3 @@
     {:subscriber-id sub-id
      :stop-fn       #(do (event-stream/unsubscribe! stream sub-id)
                          (cancel-futures! futures-atom))}))
-
-(defn create-merge-trigger
-  "Compatibility alias for PR-merge triggered workflows."
-  [event-stream trigger-config opts]
-  (create-event-trigger event-stream trigger-config opts))
-
-(defn stop-trigger!
-  "Stop an event trigger. Unsubscribes and cancels pending work."
-  [{:keys [stop-fn]}]
-  (when stop-fn (stop-fn)))
