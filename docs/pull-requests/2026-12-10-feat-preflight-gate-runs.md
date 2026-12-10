@@ -9,13 +9,15 @@
 ## Overview
 
 The fixtures and runs behind the `pipeline/preflight` qualification gate
-for #2422. Each fixture runs through the pipeline runner and through the
-ETL entry point, and the result is plain data: connector calls, preflight
-problems, stage runs, receipts, rule errors, quality-report counts with
-each rejected record's index, and whether anything was published. The
-shipped Data Foundry packs are validated, and the user guide and pack
-files are read for the config hash. A follow-up PR judges
-this data against the #2422 acceptance rows and registers the gate.
+for #2422. Every fixture runs through the pipeline runner. The four named
+faults and the validate pass-through control also run through the ETL
+entry point; the other refusals, the spawned-stage cases and the rule
+fixtures run through the runner only. Each run's result is plain data:
+connector calls, preflight problems, stage runs, receipts, rule errors,
+quality-report counts with each rejected record's index, and whether
+anything was published. The shipped Data Foundry packs are validated, and
+the user guide and pack files are read for the config hash. A follow-up PR
+judges this data against the #2422 acceptance rows and registers the gate.
 
 ## Motivation
 
