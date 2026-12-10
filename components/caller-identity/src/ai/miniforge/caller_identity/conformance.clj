@@ -33,8 +33,12 @@
    :authenticate/principal-unknown ["app-a" "ghost"]})
 
 (def ^{:stratum 0} decisions
-  "Actor, action, run owner and run tenant, and whether every adapter allows it."
+  "Actor, action, run owner and run tenant, and whether every adapter allows it. Each
+   action is both allowed and denied at least once."
   [["alice" :run/submit "alice" "tenant-a" true]
+   ["carol" :run/submit "carol" "tenant-a" false]
+   ["dave" :run/accept "dave" "tenant-a" true]
+   ["alice" :run/accept "alice" "tenant-a" false]
    ["alice" :run/read "alice" "tenant-a" true]
    ["alice" :run/control "alice" "tenant-a" true]
    ["bob" :run/read "alice" "tenant-a" false]
@@ -61,9 +65,9 @@
   {:check/id id :check/passed? (= expected actual) :check/expected expected :check/actual actual})
 
 (defn- ^{:stratum 0} outcome
-  "The value at `path` in `result`, or the subtype when `result` is an anomaly."
-  [result path]
-  (if (anomaly/anomaly? result) (anomaly/subtype result) (get-in result path)))
+  "`(f result)`, or `[:refused type subtype]` when `result` is an anomaly."
+  [f result]
+  (if (anomaly/anomaly? result) [:refused (:anomaly/type result) (anomaly/subtype result)] (f result)))
 
 (defn- ^{:stratum 0} revisions
   "Each tenant's policy revision, as a decision on one of its principals' own runs carries it."
@@ -78,33 +82,36 @@
 (defn- ^{:stratum 1} check-authentication [{:keys [build material]}]
   (let [adapter (build s/scenario)
         login (fn [caller principal] (port/authenticate adapter (material caller (s/id principal))))
-        tenant-of (fn [caller principal] (outcome (login caller principal) [:identity/tenant :tenant/id]))
-        refusal (fn [result] (if (anomaly/anomaly? result) [:refused (anomaly/subtype result)] [:accepted result]))
+        signed-in (fn [caller principal]
+                    (outcome (juxt (comp :tenant/id :identity/tenant) :identity/caller) (login caller principal)))
+        refusal (fn [result] (outcome (fn [answer] [:accepted answer]) result))
         unknown (login "app-a" "ghost")
-        same (anomaly/subtype unknown)]
+        same (outcome (constantly :a-refusal) unknown)]
     (conj (vec (for [[id [caller principal]] refused-logins
                      :let [result (login caller principal)]]
                  (check id :refused (if (anomaly/anomaly? result) :refused result))))
           (check :authenticate/same-refusal-whether-or-not-the-principal-exists
-                 {:principal-unknown [:refused same] :principal-in-another-tenant [:refused same]}
+                 {:principal-unknown same :principal-in-another-tenant same}
                  {:principal-unknown (refusal unknown)
                   :principal-in-another-tenant (refusal (login "app-a" "erin"))})
-          (check :authenticate/tenant-a-principal (s/id "tenant-a") (tenant-of "app-a" "alice"))
-          (check :authenticate/tenant-b-principal (s/id "tenant-b") (tenant-of "app-b" "erin")))))
+          (check :authenticate/tenant-a-principal [(s/id "tenant-a") "app-a"] (signed-in "app-a" "alice"))
+          (check :authenticate/tenant-b-principal [(s/id "tenant-b") "app-b"] (signed-in "app-b" "erin")))))
 
 (defn- ^{:stratum 1} check-authorization [{:keys [build] :as harness}]
   (let [adapter (build s/scenario)]
     (vec (for [[actor action owner tenant allowed?] decisions
                :let [id (keyword "authorize" (str actor "-" (name action) "-" owner "-run-in-" tenant))
                      acting (s/acting adapter harness actor)]]
-           (check id allowed? (outcome (port/authorize adapter acting action (s/run owner tenant))
-                                       [:decision/allowed?]))))))
+           (check id allowed? (outcome :decision/allowed?
+                                       (port/authorize adapter acting action (s/run owner tenant))))))))
 
 (defn- ^{:stratum 1} check-revision [{:keys [build] :as harness}]
   (let [before (revisions (build s/scenario) harness)
         moved-by (fn [[f & args]]
                    (let [after (revisions (build (apply f s/scenario args)) harness)]
-                     (set (remove #(= (before %) (after %)) (keys before)))))]
+                     (if (every? string? (concat (vals before) (vals after)))
+                       (set (remove #(= (before %) (after %)) (keys before)))
+                       {:revisions-before before :revisions-after after})))]
     (into [(check :revision/stable-for-the-same-scenario
                   (if (every? string? (vals before)) before :a-revision-for-each-tenant)
                   (revisions (build s/scenario) harness))]
