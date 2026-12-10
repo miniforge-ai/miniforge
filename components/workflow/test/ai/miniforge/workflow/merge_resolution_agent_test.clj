@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.merge-resolution-agent-test
   "Stage 2C: tests for the resolution-prompt builders and the
    agent-driven `agent-edit-fn` closure. The implementer agent itself
@@ -28,13 +27,15 @@
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.merge-resolution :as sut]
+   [ai.miniforge.workflow.merge-resolution.prompt :as prompt]
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
-;------------------------------------------------------------------------------ Test data
+;------------------------------------------------------------------------------ Layer 0
 
-(def ^:private sample-conflict-input
+;------------------------------------------------------------------------------ Test data
+(def ^{:stratum 0} ^:private sample-conflict-input
   {:task/id "task-c"
    :merge/parents [{:task/id :a :branch "task-a" :commit-sha "aaa1111" :order 0}
                    {:task/id :b :branch "task-b" :commit-sha "bbb2222" :order 1}]
@@ -43,19 +44,23 @@
    :merge/conflicts [{:path "src/conflict.txt" :stages ["1" "2" "3"]}
                      {:path "src/other.clj"    :stages ["1" "2"]}]})
 
-;; Internal helpers reach in via the namespace's vars so we can test
-;; them directly without making them public. Using `var-get` keeps the
+;; The prompt builder is private; reach in via its var so we can test it
+;; directly without making it public. Using `var-get` keeps the
 ;; namespace's `^:private` posture intact while letting the tests
-;; assert on their behaviour.
-(def ^:private build-resolution-prompt
-  (var-get #'sut/build-resolution-prompt))
+;; assert on its behaviour.
+(def ^{:stratum 0} ^:private build-resolution-prompt
+  (var-get #'prompt/build-resolution-prompt))
 
-(def ^:private build-resolution-task
-  (var-get #'sut/build-resolution-task))
+;------------------------------------------------------------------------------ Helpers
+(defn- ^{:stratum 0} write-file! [worktree rel-path content]
+  (let [f (java.io.File. ^String worktree ^String rel-path)]
+    (.mkdirs (.getParentFile f))
+    (spit f content)))
+
+;------------------------------------------------------------------------------ Layer 1
 
 ;------------------------------------------------------------------------------ Pure-data: prompt builder
-
-(deftest build-resolution-prompt-includes-all-sections-test
+(deftest ^{:stratum 1} build-resolution-prompt-includes-all-sections-test
   (testing "Built prompt includes header (parent count), iteration
             line, strategy, parents block, conflicts block, and the
             instructions. Each section's content comes from the
@@ -82,26 +87,20 @@
       (is (str/includes? prompt "Edit and Write")
           "instructions block carries the tool names the agent should use"))))
 
-(deftest build-resolution-prompt-iteration-zero-shows-attempt-one-test
+(deftest ^{:stratum 1} build-resolution-prompt-iteration-zero-shows-attempt-one-test
   (testing "Iteration counter is 1-indexed in the prompt so the agent
             sees 'attempt 1 of N' on its first turn rather than '0 of N'."
     (let [prompt (build-resolution-prompt sample-conflict-input 0 3)]
       (is (str/includes? prompt "Resolution attempt 1 of 3")))))
 
-(deftest build-resolution-prompt-later-iteration-test
+(deftest ^{:stratum 1} build-resolution-prompt-later-iteration-test
   (testing "Iteration count increments as the loop advances; budget
             stays fixed."
     (let [prompt (build-resolution-prompt sample-conflict-input 2 5)]
       (is (str/includes? prompt "Resolution attempt 3 of 5")))))
 
 ;------------------------------------------------------------------------------ Pure-data: task builder
-
-(defn- write-file! [worktree rel-path content]
-  (let [f (java.io.File. ^String worktree ^String rel-path)]
-    (.mkdirs (.getParentFile f))
-    (spit f content)))
-
-(deftest build-resolution-task-shape-test
+(deftest ^{:stratum 1} build-resolution-task-shape-test
   (testing "Task map carries the description, type :merge-resolution,
             existing-files (as `{:path :content :truncated?}` maps —
             the shape the implementer's format-existing-files and
@@ -114,8 +113,8 @@
                      "<<<<<<< a\nfrom a\n=======\nfrom b\n>>>>>>> b\n")
         (write-file! worktree "src/other.clj"
                      ";; another conflict\n")
-        (let [task (build-resolution-task sample-conflict-input
-                                          worktree 0 5)
+        (let [task (prompt/build-resolution-task sample-conflict-input
+                                                 worktree 0 5)
               files (:task/existing-files task)]
           (is (string? (:task/description task)))
           (is (= :merge-resolution (:task/type task)))
@@ -134,7 +133,7 @@
               "second file's content is independently slurped"))
         (finally (fs/delete-tree worktree))))))
 
-(deftest build-resolution-task-skips-unreadable-files-test
+(deftest ^{:stratum 1} build-resolution-task-skips-unreadable-files-test
   (testing "If a conflicted file can't be read (gone or unreadable),
             it's skipped rather than producing a {:path X :content nil}
             entry that would feed nil into the context-cache. The
@@ -144,8 +143,8 @@
       (try
         (write-file! worktree "src/conflict.txt" "real content\n")
         ;; src/other.clj intentionally absent
-        (let [task (build-resolution-task sample-conflict-input
-                                          worktree 0 5)
+        (let [task (prompt/build-resolution-task sample-conflict-input
+                                                 worktree 0 5)
               files (:task/existing-files task)]
           (is (= 1 (count files)))
           (is (= "src/conflict.txt" (:path (first files)))
@@ -153,8 +152,7 @@
         (finally (fs/delete-tree worktree))))))
 
 ;------------------------------------------------------------------------------ agent-driven-edit-fn — happy path
-
-(deftest agent-driven-edit-fn-invokes-implementer-with-task-test
+(deftest ^{:stratum 1} agent-driven-edit-fn-invokes-implementer-with-task-test
   (testing "agent-driven-edit-fn returns a closure that calls
             agent/invoke with a task derived from the conflict-input.
             We mock create-implementer and invoke; we assert that the
@@ -180,13 +178,14 @@
             (is (= :merge-resolution (:task/type task)))
             (is (str/includes? (:task/description task) ":a"))
             (is (str/includes? (:task/description task) "src/conflict.txt"))
+            (is (str/includes? (:task/description task) "Resolution attempt 1 of 5")
+                "no :max-iterations given, so the prompt shows the default budget's cap")
             (is (= "/tmp/wt" (:execution/worktree-path ctx)))
             (is (= ::mock-backend (:llm-backend ctx))
                 "llm-backend is forwarded to the agent invocation context")))))))
 
 ;------------------------------------------------------------------------------ agent-driven-edit-fn — failure paths
-
-(deftest agent-driven-edit-fn-wraps-thrown-exception-test
+(deftest ^{:stratum 1} agent-driven-edit-fn-wraps-thrown-exception-test
   (testing "If agent/invoke throws (LLM client crash, transport error,
             etc.), the closure catches it and returns response/error
             with an exception-class data tag. Lets the resolution
@@ -206,8 +205,7 @@
               "iteration index preserved for telemetry"))))))
 
 ;------------------------------------------------------------------------------ agent-driven-edit-fn — implementer construction
-
-(deftest agent-driven-edit-fn-constructs-implementer-once-test
+(deftest ^{:stratum 1} agent-driven-edit-fn-constructs-implementer-once-test
   (testing "create-implementer fires once at closure construction,
             not once per iteration — constructing an implementer
             loads the system prompt and validates config and shouldn't
