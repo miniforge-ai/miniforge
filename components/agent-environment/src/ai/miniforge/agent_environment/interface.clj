@@ -24,6 +24,7 @@
    [ai.miniforge.agent-environment.conformance :as conformance]
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake :as fake]
+   [ai.miniforge.agent-environment.judge-settings :as judge-settings]
    [ai.miniforge.agent-environment.ledger.file :as file-ledger]
    [ai.miniforge.agent-environment.ledger.history-transfer :as history-transfer]
    [ai.miniforge.agent-environment.ledger.journal :as journal-ledger]
@@ -75,9 +76,14 @@
    controller is the layer that checks authority: every call after acquire
    must come from the principal that acquired the environment, and exec,
    copy and export also need the acquire's grant to still authorize it
-   when they run. Providers check no authority of their own."
+   when they run. Providers check no authority of their own. `:judge`
+   overrides the readiness judge's bounds in `judge.edn`, and `:sleep!`
+   waits between its snapshots: `(sleep! ms)`, false when cut short
+   (default: the calling thread sleeps). A bound that is not a positive
+   integer, or an unknown one, is invalid input naming its key."
   [opts]
-  (or (v/check v/ControllerOptions opts) (controller/create opts)))
+  (or (v/check v/ControllerOptions opts judge-settings/Settings (judge-settings/resolved (:judge opts)))
+      (controller/create opts)))
 
 (defn ^{:stratum 0} preflight
   "Whether the provider can supply `request` now: `{:preflight/failures

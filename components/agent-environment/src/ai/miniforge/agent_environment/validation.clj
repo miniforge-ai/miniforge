@@ -20,6 +20,7 @@
    `:invalid-input` anomaly naming the schema it failed, and no receipt."
   (:require
    [ai.miniforge.agent-environment.interface.ledger :as ledger]
+   [ai.miniforge.agent-environment.judge-settings :as judge-settings]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.messages :as msg]
    [ai.miniforge.agent-environment.schema :as schema]
@@ -69,7 +70,9 @@
    [:persist! fn?]
    [:ledger [:fn ledger?]]
    [:current-grant fn?]
-   [:claim-ttl-ms {:optional true} pos-int?]])
+   [:claim-ttl-ms {:optional true} pos-int?]
+   [:sleep! {:optional true} fn?]
+   [:judge {:optional true} :map]])
 
 (def ^{:stratum 1} Controller
   "What `create-controller` returns: its id and the ports every call uses."
@@ -81,7 +84,9 @@
    [:controller/persist! fn?]
    [:controller/ledger [:fn ledger?]]
    [:controller/current-grant fn?]
-   [:controller/claim-ttl-ms pos-int?]])
+   [:controller/claim-ttl-ms pos-int?]
+   [:controller/sleep! fn?]
+   [:controller/judge judge-settings/Settings]])
 
 (defn- ^{:stratum 1} pair-failure
   [[schema value]]
