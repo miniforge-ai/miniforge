@@ -31,12 +31,13 @@
   ["projects/miniforge" "projects/miniforge-core" "projects/data-foundry"])
 
 (def ^{:stratum 0} opt-in-projects
-  "Each opt-in project and the opt-in bricks it must carry. No default
-   project may reach any of those bricks."
-  {"projects/agent-environments"
-   #{"components/agent-environment" "components/agent-environment-kubernetes" "components/agent-worker"}
-   "projects/job-service"
-   #{"components/job-contract"}})
+  "The projects that carry opt-in profiles."
+  ["projects/agent-environments" "projects/job-service"])
+
+(def ^{:stratum 0} opt-in-bricks
+  "Bricks only an opt-in project may contain."
+  #{"components/agent-environment" "components/agent-environment-kubernetes" "components/agent-worker"
+    "components/caller-identity" "components/job-contract"})
 
 (defn- ^{:stratum 0} local-roots
   "Repo-relative directories `dir`'s deps.edn names as `:local/root`."
@@ -50,10 +51,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} opt-in-bricks
-  "Bricks only an opt-in project may contain."
-  (apply set/union (vals opt-in-projects)))
-
 (defn- ^{:stratum 1} reachable
   "Every brick `project` reaches through `:local/root` dependencies."
   [project]
@@ -65,10 +62,8 @@
         (contains? seen dir) (recur seen more)
         :else (recur (conj seen dir) (concat more (local-roots dir)))))))
 
-(deftest ^{:stratum 1} test-opt-in-projects-carry-their-bricks
-  (doseq [[project bricks] opt-in-projects]
-    (testing (str "given " project " → it carries " bricks)
-      (is (set/subset? bricks (set (local-roots project)))))))
+(deftest ^{:stratum 1} test-opt-in-projects-carry-every-opt-in-brick
+  (is (set/subset? opt-in-bricks (set (mapcat local-roots opt-in-projects)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
