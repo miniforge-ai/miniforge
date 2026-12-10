@@ -44,13 +44,13 @@ language and are upgraded on their own schedule.
 5. A submit names a workflow by `id` and `version` and carries `inputs`, a JSON object the service checks against
    the inputs that workflow declares. It may ask for `cpu_millicores` and `memory_mib` limits, the two that OCI
    runtimes and Kubernetes both take. A limit above the service's ceiling is refused, never lowered quietly.
-6. Every request goes through `Authenticator`, then `Authorizer`. The material asserts the principal it acts for
-   in `:material/principal-id`; each adapter adds and checks its own keys. `Authenticator` answers
-   `{:identity/caller :identity/tenant :identity/principal}`, and the tenant comes from that answer, never from
-   the request. `Authorizer` answers `{:decision/allowed? :decision/reason :decision/policy-revision}`. The
-   reference adapter, for local use and tests, reads a static directory and trusts the caller id it is given.
-   Signed-request authentication is planned in #2508 as an adapter concern; its scheme is not settled. TLS
-   terminates at the platform ingress.
+6. Every request except the health checks goes through `Authenticator`, then `Authorizer`. The material asserts
+   the principal it acts for in `:material/principal-id`; each adapter adds and checks its own keys.
+   `Authenticator` answers `{:identity/caller :identity/tenant :identity/principal}`, and the tenant comes from
+   that answer, never from the request. `Authorizer` answers
+   `{:decision/allowed? :decision/reason :decision/policy-revision}`. The reference adapter, for local use and
+   tests, reads a static directory and trusts the caller id it is given. Signed-request authentication is planned
+   in #2508 as an adapter concern; its scheme is not settled. TLS terminates at the platform ingress.
 7. Requests are closed. An unknown field, including any field that names a tenant, role, scope, grant, entitlement,
    approval or acceptance, gets 400 before anything acts on the request. A body is one JSON value with no repeated
    key.
