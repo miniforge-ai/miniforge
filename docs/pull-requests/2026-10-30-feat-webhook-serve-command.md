@@ -32,7 +32,7 @@ GitHub webhooks into `workflow/create-event-trigger`.
    A trigger or secret file that cannot be read is reported like a missing one (exit 1), not as an
    uncaught `IOException`. The trigger subscribes before the intake starts listening, so no
    delivery is accepted with no trigger; on SIGINT/SIGTERM the intake stops first, then the trigger,
-   which waits for its runs (item 6). Runs still running when that wait ends are printed by workflow
+   which waits for its runs (item 7). Runs still running when that wait ends are printed by workflow
    (`:webhook/runs-unfinished`) and the shutdown hook returns.
    The shared event stream uses bounded retention. Each triggered run gets what `mf run` passes
    `run-pipeline`, from the same `workflow-runner.context` functions (`webhook-serve/run-options`):
@@ -89,12 +89,13 @@ fails at once instead of passing vacuously or starting the real listener and blo
 `trigger-test`: `fire-workflow` applies `:prepare-run-opts`, returns nil, hands a throw from the run
 or from `:prepare-run-opts` to `:on-run-failure`, and rethrows without one; it calls
 `:release-run-opts` with the run's options after a run that returns and after one that throws, and
-not when `:prepare-run-opts` refused the run; `handle-trigger-event`
-drops a finished run; `stop-runs!` returns only after a cancelled run's own cleanup ends, returns a
-run that ignores interruption when the wait ends, and a run cancelled before it begins never runs;
-the shipped trigger defaults pass their schema. `stop-all-reports-unfinished-runs-test`: runs still
-running after the wait are printed by workflow, and nothing is printed when all ended. After merging main through
-`feat/webhook-intake`, every webhook-intake test namespace, `webhook-serve-test` and `main-test` pass.
+not when `:prepare-run-opts` refused the run; `handle-trigger-event` drops a finished run;
+`stop-runs!` returns only after a cancelled run's own cleanup ends, returns a run that ignores
+interruption when the wait ends, and a run cancelled before it begins never runs; the shipped
+trigger defaults pass their schema. `stop-all-reports-unfinished-runs-test`: runs still running
+after the wait are printed by workflow, and nothing is printed when all ended. After merging main
+through `feat/webhook-intake`, every webhook-intake test namespace, `webhook-serve-test` and
+`main-test` pass.
 
 ## Deployment Plan
 
@@ -109,4 +110,4 @@ listener.
 ## Checklist
 
 - [x] Stratum lint, clj-kondo, commit and PR budgets pass
-- [ ] Copilot review comments answered (no Copilot review yet)
+- [ ] Copilot review comments answered (three findings fixed locally; replies not yet posted)
