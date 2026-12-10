@@ -14,6 +14,7 @@
         ai.miniforge/policy-clause {:local/root "../../components/policy-clause"}
         ai.miniforge/decision-envelope {:local/root "../../components/decision-envelope"}
         ai.miniforge/execution-grant {:local/root "../../components/execution-grant"}
+        ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
         ai.miniforge/file-durability {:local/root "../../components/file-durability"}
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
         ai.miniforge/tenancy {:local/root "../../components/tenancy"}
@@ -66,7 +67,6 @@
         ai.miniforge/dag-executor {:local/root "../../components/dag-executor"}
         ai.miniforge/subprocess {:local/root "../../components/subprocess"}
         ai.miniforge/pr-lifecycle {:local/root "../../components/pr-lifecycle"}
-        ai.miniforge/task-executor {:local/root "../../components/task-executor"}
         ai.miniforge/repo-dag {:local/root "../../components/repo-dag"}
         ai.miniforge/pr-train {:local/root "../../components/pr-train"}
         ai.miniforge/policy-pack {:local/root "../../components/policy-pack"}
