@@ -35,15 +35,15 @@
 (defn- ^{:stratum 0} ns-libspecs
   "[lib options] for each namespace an (ns ...) `form`'s :require and
    :use clauses load, read as clojure.core/load-libs reads them: a
-   symbol, a vector whose second element is a keyword or absent, a
-   quoted libspec, or each libspec of a prefix list or prefix vector
-   under its prefix."
+   symbol, a vector whose second element is a keyword or absent, or each
+   libspec of a prefix list or prefix vector under its prefix. `ns`
+   quotes each clause, so `(quote a)` is a prefix list loading
+   `quote.a`."
   [form]
   (letfn [(expand [prefix spec]
             (let [lib #(cond->> (str %) prefix (str prefix "."))]
               (cond
                 (symbol? spec) [[(lib spec) {}]]
-                (and (seq? spec) (= 'quote (first spec))) (expand prefix (second spec))
                 (and (vector? spec) (symbol? (first spec)) (or (nil? (second spec)) (keyword? (second spec))))
                 [[(lib (first spec)) (into {} (map vec) (partition 2 (rest spec)))]]
                 (and (sequential? spec) (symbol? (first spec)))
@@ -139,6 +139,14 @@
   [content]
   (some-> (ns-form (loaded-forms (platform/read-forms (str content)))) second str))
 
+(defn- ^{:stratum 1} syntax-quoted?
+  "Whether `content`'s loaded code holds edamame's expansion of a
+   syntax-quoted collection, a `clojure.core/concat` call, whose keywords
+   `written-keywords` does not see as written."
+  [content]
+  (boolean (some #{'clojure.core/concat}
+                 (tree-seq coll? seq (loaded-forms (platform/read-forms (str content)))))))
+
 (defn ^{:stratum 1} carried-keywords
   "The keywords `content` writes (`written-keywords`) in the code Clojure
    loads (`loaded-forms`), an auto-resolved one read through its ns
@@ -157,7 +165,8 @@
 (defn ^{:stratum 2} carrier-of-ns
   "{:path :ns :before :after} for the worktree source whose ns form
    declares `ns-name` (`declared-ns`), or nil; before and after are its
-   `carried-keywords`, before nil when no base source declares it. A
+   `carried-keywords`, before nil when no base source declares it or the
+   base holds syntax-quote output (`syntax-quoted?`), unknown. A
    changed path's after is `after-of`'s (nil when deleted); an unchanged
    path's is its base content. The before is the namespace's in `base`'s
    tree, wherever it was declared, so a carrier moved from .cljc to .clj
@@ -170,5 +179,7 @@
     (some (fn [path]
             (let [after (if (contains? changed path) (get after-of path) (get befores path))]
               (when (declares? after)
-                {:path path :ns ns-name :before (carried-keywords before) :after (carried-keywords after)})))
+                {:path path :ns ns-name
+                 :before (when-not (syntax-quoted? before) (carried-keywords before))
+                 :after (carried-keywords after)})))
           (ns-source-paths @sources ns-name))))
