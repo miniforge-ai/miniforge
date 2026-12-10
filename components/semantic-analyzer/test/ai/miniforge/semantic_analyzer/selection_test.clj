@@ -4,6 +4,7 @@
 (ns ai.miniforge.semantic-analyzer.selection-test
   "Tests for behavioral-rule and file selection."
   (:require
+   [clojure.java.io :as io]
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.semantic-analyzer.selection :as sut]))
 
@@ -23,6 +24,11 @@
           files  (sut/select-files-for-rule "." rule)]
       (is (seq files))
       (is (every? #(.endsWith (.getName %) ".clj") files)))))
+
+(deftest ^{:stratum 0} relativize-test
+  (testing "a nested file → its '/'-delimited path under the root, whatever the platform separator"
+    (is (= "src/ai/core.clj"
+           (sut/relativize "repo" (io/file "repo" "src" "ai" "core.clj"))))))
 
 ;; ============================================================================
 ;; Behavioral rule filtering

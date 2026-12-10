@@ -18,7 +18,8 @@
   (:require
    [ai.miniforge.policy-pack.interface :as policy-pack]
    [ai.miniforge.semantic-analyzer.limits :as limits]
-   [clojure.java.io :as io]))
+   [clojure.java.io :as io]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,9 +37,10 @@
   (policy-pack/path-in-scope? (get rule :rule/applies-to) file-path))
 
 (defn ^{:stratum 0} relativize
-  "Get the relative path of a file from a root directory."
+  "The '/'-delimited path of a file relative to a root directory, the form
+   `policy-pack/path-in-scope?` matches on every platform."
   [repo-path f]
-  (.toString (.relativize (.toPath (io/file repo-path)) (.toPath f))))
+  (str/join "/" (map str (.relativize (.toPath (io/file repo-path)) (.toPath f)))))
 
 (defn- ^{:stratum 0} under-size-limit?
   "True when a file is under the max size limit."

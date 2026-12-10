@@ -41,7 +41,9 @@ own examples, and a pattern using one matched nothing.
 3. **`compliance-scanner`.** `:file-pred` is `policy-pack/path-in-scope?`. The `java.nio` matcher is gone.
 4. **`semantic-analyzer`.** `selection/in-rule-scope?` replaces `file-matches-globs?` and its `PathMatcher`.
    `select-files-for-rule`, `analyze-rule-on-files` and the batched judge's per-file rule choice call it. The
-   `["**/*"]` default is gone: no file globs means every path, as at the gate.
+   `["**/*"]` default is gone: no file globs means every path, as at the gate. `selection/relativize` joins path
+   elements with `/`, the form `path-in-scope?` matches, so whole-repo selection does not depend on the platform
+   separator.
 5. **Docs and examples.** The `:exclude-globs` schema docstring, and a rich-comment example in `applicability`.
 
 ## Behavior Changes
@@ -75,7 +77,8 @@ Measured over this repo's 6,439 tracked paths and the 63 rules of the shipped pa
    3. `mdc_compiler_test`: `excludeGlobs` in list, inline-array and bare-string form, with and without `globs`.
    4. `scan_test`: `scan-repo` over a temp git repo, with and without the exclusion, and a root-level script.
    5. `selection_test` and `changed_files_test`: a root-level file reaches a rule with no file globs. An exclude
-      glob keeps a file out, including one in a root-level `fixtures/` directory.
+      glob keeps a file out, including one in a root-level `fixtures/` directory. `relativize-test`: a nested
+      file's relative path is `/`-delimited.
 4. The behavior-change counts above come from a Babashka script that runs both selections over `git ls-files`.
 
 ## Deployment Plan
