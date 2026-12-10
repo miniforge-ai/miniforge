@@ -138,6 +138,21 @@
       (is (str/includes? @printed ":deploy"))
       (is (str/includes? @printed "no operator resolves")))))
 
+(deftest ^{:stratum 0} listening-url-test
+  (let [port sut/default-port
+        url-for (fn [url-host] (str "http://" url-host ":" port intake/github-path))]
+    (testing "an IPv4 address or a hostname goes in as given"
+      (is (= (url-for "127.0.0.1") (sut/listening-url "127.0.0.1" port)))
+      (is (= (url-for "hooks.example.com") (sut/listening-url "hooks.example.com" port))))
+    (testing "an IPv6 literal goes in brackets, so the URL parses with its port"
+      (doseq [[host url-host] [["::1" "[::1]"] ["::" "[::]"]]]
+        (let [url (sut/listening-url host port)]
+          (is (= (url-for url-host) url))
+          (is (= port (.getPort (java.net.URI. url))))
+          (is (= url-host (.getHost (java.net.URI. url)))))))
+    (testing "a host already in brackets is not bracketed again"
+      (is (= (url-for "[::1]") (sut/listening-url "[::1]" port))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} release-run-outlasts-a-late-cancel-test

@@ -89,6 +89,10 @@ GitHub webhooks into `workflow/create-event-trigger`.
    and `max-body-bytes`. The `default-` defs apply when the resource is absent or fails the schema,
    as `workflow/trigger-defaults` does for the run stop wait. The component's `deps.edn` now names
    `config` and `malli`, which its source requires.
+9. `mf webhook serve` prints the URL it listens on through `webhook-serve/listening-url`, which
+   puts an IPv6 literal in brackets: `--host ::1` prints `http://[::1]:8788/webhooks/github`, not
+   `http://::1:8788/...`, which is not a URL. Hostnames and IPv4 addresses go in as given, and a
+   host already in brackets is not bracketed again.
 
 ## Known limits
 
@@ -150,6 +154,9 @@ limit over the ceiling, a string and an unknown key. `start-uses-configured-limi
 256-byte limit configured, the merged fixture gets 413 and a 2-byte body reaches the handler (401),
 and stop hands http-kit the configured wait. Five mutants each fail a test: `start!` ignoring either
 configured value, either lookup ignoring config, and the schema without its ceiling.
+`listening-url-test`: an IPv4 address and a hostname go in as given; `::1` and `::` are bracketed and
+`java.net.URI` reads the port and host back; `[::1]` is not bracketed twice. Dropping the brackets
+fails 6 assertions, bracketing every host 3, and bracketing an already bracketed host 1.
 
 ## Deployment Plan
 

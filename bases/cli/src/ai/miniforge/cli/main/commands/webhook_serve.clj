@@ -56,6 +56,18 @@
   "Port when --port is absent."
   8788)
 
+(defn ^{:stratum 0} listening-url
+  "The URL the intake serves GitHub deliveries on at `host` and `port`.
+   An IPv6 literal (any host with a colon; hostnames and IPv4 addresses
+   have none) goes in brackets, as URLs require (RFC 3986), so --host ::1
+   prints http://[::1]:<port>/..., not http://::1:<port>/.... A host
+   already in brackets is left as given."
+  [host port]
+  (let [url-host (if (and (str/includes? host ":") (not (str/starts-with? host "[")))
+                   (str "[" host "]")
+                   host)]
+    (str "http://" url-host ":" port intake/github-path)))
+
 (defn ^{:stratum 0} read-file
   "Contents of the file at `path`, or nil when there is none, or it
    cannot be read (no read permission, an I/O error)."
@@ -182,7 +194,7 @@
         (let [{:keys [host port stop-fn]} (start! config (some-> (read-file secret-file) str/trim) opts)]
           (add-shutdown-hook! (partial announce-stop! stop-fn))
           (display/print-info (messages/t :webhook/listening
-                                          {:url (str "http://" host ":" port intake/github-path)
+                                          {:url (listening-url host port)
                                            :count (count (:triggers config))}))
           (block-forever!))
         (catch [:anomaly/type :invalid-input] refusal
