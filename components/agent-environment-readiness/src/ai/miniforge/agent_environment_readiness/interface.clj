@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.agent-environment-readiness.declaration :as declaration]
    [ai.miniforge.agent-environment-readiness.observed :as observed]
+   [ai.miniforge.agent-environment-readiness.reasons :as reasons]
    [ai.miniforge.agent-environment-readiness.verdict :as verdict]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -39,7 +40,12 @@
 
 (def ^{:stratum 0} Verdict "Ready, or the reason that decides it and its exit code." verdict/Verdict)
 
+(defn ^{:stratum 0} reasons
+  "Each reason and its exit code, in precedence order."
+  []
+  @reasons/table)
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  contract-version
+  (map :reason/key (reasons))
   :rcf)
