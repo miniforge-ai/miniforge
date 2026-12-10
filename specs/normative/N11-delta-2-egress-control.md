@@ -170,11 +170,15 @@ A prompt-injected plan could otherwise open its own exfiltration route.
    upstream connection. A lookup of an unlisted name would itself carry data to that name's nameserver.
 2. The check applies to each `CONNECT` and to each plain HTTP request, including later requests on a reused
    client connection. A plain HTTP request whose absolute-URI host differs from its `Host` header MUST be refused.
-3. On a plain tunnel the proxy MUST read the TLS ClientHello before forwarding it. It MUST refuse the connection
-   when the SNI is absent, differs from the CONNECT host, or the ClientHello offers Encrypted Client Hello.
-4. A refused request gets HTTP `403` (§7.1). No upstream sees it.
+3. On a plain tunnel the proxy MUST read the TLS ClientHello before forwarding it. It MUST refuse the tunnel
+   when the SNI is absent, differs from the CONNECT host, or the ClientHello offers Encrypted Client Hello. The
+   client sends its ClientHello only after the proxy answers `200 Connection Established`. This refusal
+   therefore closes the tunnel and its upstream connection before any client byte is forwarded. It is not an
+   HTTP response (§7.1).
+4. The proxy completes items 1–2 and the destination guard (§4) before it answers `200`. Each of those refusals
+   gets HTTP `403` (§7.1). No upstream receives a refused request.
 
-A credential's hosts (§5.2) are not exempt from the list: they enter it as derived hosts, so the recorded
+A credential's hosts (§5.2) are not exempt from the list. They enter it as derived hosts, so the recorded
 allowlist (§9) names every host the capsule can reach.
 
 ---
@@ -208,9 +212,11 @@ That list follows §3.1's rule: agent-produced artifacts cannot extend it.
 
 Every credential that reaches the capsule MUST be substituted under §5.1–§5.4 or be listed under §5.5. A
 credential is an env entry whose name or value the redaction policy marks as one, or whose name has a
-`credential-word-pattern` word. Its source does not matter: the agent's credentials (`agent-credential-names`,
-`llm/backend-credential-env`), `:env-passthrough`, a trusted plan's env, or the env of one exec (release's
-`GH_TOKEN`). Any other credential is refused, at acquisition or at the exec that carries it.
+`credential-word-pattern` word. A secret that the runtime specification delivers as a file (`:scope :file`,
+N11 §5.1, §8.1) is a credential too. Its source does not matter. It can be one of the agent's credentials
+(`agent-credential-names`, `llm/backend-credential-env`) or an `:env-passthrough` name. It can come from a
+trusted plan's env, a mounted secret file, or the env of one exec (release's `GH_TOKEN`). Any other credential
+is refused, at acquisition or at the exec that carries it.
 
 For a substituted credential the capsule env carries an opaque token under the credential's variable name in
 place of its value. The value MUST exist only in the miniforge host process and the sidecar. The executor MAY
@@ -221,6 +227,9 @@ that carries the token runs.
 2. A token MUST keep the credential's public prefix (for example `sk-ant-api03-`) when the agent CLI checks the
    format locally. The prefix is not secret.
 3. A token MUST NOT be derivable from the value, and the value MUST NOT be derivable from the token.
+4. A file secret is substituted only when the whole file is one credential value, with at most a trailing
+   newline. The mounted file then holds the token. A file with other content, such as a JSON key file or a CLI
+   login with several fields, falls under §5.5.
 
 ### 5.2 Credential Hosts
 
@@ -236,16 +245,17 @@ configured inside the capsule, which the agent can change.
 
 1. The proxy MUST terminate TLS only for a host that some credential is scoped to. Every other allowed host is a
    plain tunnel, with no interception.
-2. On an intercepted connection the proxy MUST negotiate HTTP/1.1 only, and MUST check each request on it: the
-   `Host` header MUST equal the CONNECT host and the SNI, and the port MUST equal the CONNECT port. A mismatch
-   closes the connection.
+2. On an intercepted connection the proxy MUST negotiate HTTP/1.1 only, and MUST check each request on it. The
+   `Host` header MUST equal the CONNECT host and the SNI. The port MUST equal the CONNECT port. A mismatch is
+   refused with `host-mismatch` (§7.1), and the connection is closed.
 3. The proxy MUST replace a token with its value only in that credential's declared auth headers, including
    inside a `Basic` envelope there. It MUST NOT substitute in the request target, in other headers, or in the
    body.
-4. A request to a credential host MUST be refused when an issued token appears anywhere but a declared auth
-   header, or when a declared auth header carries a value other than an issued token. The first stops an API
-   from echoing the value back in a form redaction cannot match (reversed, re-encoded). The second stops the
-   agent from using an outside account's key on an allowed host to deliver workspace data to that account.
+4. A request to a credential host MUST be refused in two cases. One is an issued token anywhere but a declared
+   auth header. The other is a declared auth header carrying a value other than an issued token. The first stops
+   an API from echoing the value back in a form redaction cannot match (reversed, re-encoded). The second stops
+   the agent from using an outside account's key on an allowed host. That key would deliver workspace data to
+   its account.
 5. The proxy MUST re-encrypt to the upstream with full certificate verification against the sidecar's system
    roots.
 6. Plain HTTP MUST NOT be substituted. The token travels as-is, and the upstream rejects it.
@@ -253,17 +263,20 @@ configured inside the capsule, which the agent can change.
 ### 5.4 Redaction
 
 On an intercepted connection the proxy MUST replace each credential value, and each `Basic` envelope it built,
-with the token, in response headers and bodies. Bodies MUST stream: the proxy holds back at most the length of
-the longest value minus one byte, so a value split across chunks is caught and server-sent events are not
-buffered. The proxy MUST remove `Accept-Encoding` from intercepted requests. A response that arrives encoded
-anyway MUST be decoded before redaction, or refused when the proxy cannot decode it.
+with the token, in response headers and bodies. Bodies MUST stream. The proxy holds back at most the length of
+the longest byte sequence it replaces, minus one byte. That sequence is the longest credential value or the
+longest `Basic` envelope the proxy built, whichever is longer. A value or envelope split across chunks is then
+caught, and server-sent events are not buffered. The proxy MUST remove `Accept-Encoding` from intercepted
+requests. A response that arrives encoded anyway MUST be decoded before redaction. When the proxy cannot decode
+it, the response is refused with `response-undecodable` (§7.1).
 
 ### 5.5 Credentials the Proxy Cannot Substitute
 
 Signed requests (AWS SigV4 for Bedrock, Google service-account signing for Vertex) carry no token to swap.
 
-1. Such a credential, or any credential with no declared hosts, MUST NOT reach a governed capsule unless the
-   operator lists its variable name under `:miniforge/egress :in-capsule-credentials`. Otherwise the
+1. This covers such a credential, a credential with no declared hosts, and a file secret that §5.1 item 4 cannot
+   substitute. None of them may reach a governed capsule unless the operator lists its variable or secret name
+   under `:miniforge/egress :in-capsule-credentials`. Otherwise the
    acquisition fails with `:egress/credential-not-substitutable`.
 2. A credential injected under that list MUST be recorded by name in evidence (N11 §8.1 permits names).
 
@@ -275,7 +288,7 @@ an API key under §5.1–§5.4.
 A credential that refreshes itself MUST NOT enter a governed capsule. A credential file with a refresh token
 (an interactive CLI login) would receive a new access token in a response body. The proxy does not know that
 value, so it cannot redact it, and the capsule would hold a real credential. No launch path may deliver such a
-credential, by mount or by env.
+credential, by mount or by env. The §5.5 operator list does not admit one.
 
 ### 5.7 Forge Credentials
 
@@ -323,9 +336,27 @@ it completing one call through the intercepting proxy with only §6.2's variable
 
 ### 7.1 Proxy Response
 
-A refused request gets HTTP `403` with header `X-Miniforge-Egress-Refused` set to `host-not-allowed`,
-`port-not-allowed`, `ip-literal`, or `destination-blocked`. The plain-text body names the refused host and the
-reason in one sentence. The proxy MUST record each refusal for the run (§9).
+The proxy answers a refusal in HTTP when the connection can carry one. That covers a CONNECT refused before
+`200`, a plain HTTP request, and a request on an intercepted connection. The answer is HTTP `403` with header
+`X-Miniforge-Egress-Refused` set to the reason. The plain-text body names the refused host and the reason in one
+sentence. A response refused under §5.4 is replaced by `502` with the same header.
+
+A plain tunnel refused after `200` (§3.3 item 3) cannot carry HTTP. The proxy closes it, and MAY first send a
+TLS `access_denied` alert.
+
+The proxy MUST record each refusal and its reason for the run (§9), whichever way it was delivered.
+
+| Reason | Refused |
+|--------|---------|
+| `host-not-allowed` | A host not on the allowlist (§3.2) |
+| `port-not-allowed` | A port not listed for the host (§3.2) |
+| `ip-literal` | A destination given as an IP literal (§3.2) |
+| `destination-blocked` | A dialed address that is not public (§4) |
+| `host-mismatch` | A `Host`, absolute-URI host or port that differs from the CONNECT target or the SNI (§3.3, §5.3) |
+| `sni-refused` | A plain tunnel with no SNI, another SNI, or Encrypted Client Hello (§3.3); recorded, not sent |
+| `token-misplaced` | An issued token outside a declared auth header (§5.3) |
+| `credential-not-issued` | A declared auth header holding a value the proxy did not issue (§5.3) |
+| `response-undecodable` | An encoded response the proxy cannot decode (§5.4) |
 
 ### 7.2 Agent Context
 
@@ -401,10 +432,11 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
 1. The proxy runs in its own pod. Containers in one pod share a network namespace, so a NetworkPolicy cannot
    separate a capsule from a sidecar in the same pod.
 2. A per-task NetworkPolicy denies all egress from the task pod except to its proxy pod, including DNS. The
-   proxy pod's policy permits egress to public addresses and to the cluster's DNS service only.
-3. NetworkPolicy takes effect only when the cluster's network plugin enforces it. Before reporting a capsule
-   acquired under `:restricted` or `:standard`, the executor MUST show that a direct connection from the task
-   pod to a public address fails.
+   proxy pod's policy permits egress to public addresses, to the cluster's DNS service, and to the CIDRs under
+   `:miniforge/egress :private-allow` (§4), and nothing else. The task pod's policy never includes those CIDRs.
+3. NetworkPolicy takes effect only when the cluster's network plugin enforces it. The executor MUST show that a
+   direct connection from the task pod to a public address fails. It does so before reporting a capsule acquired
+   under `:restricted` or `:standard`.
 4. The task pod MUST set `automountServiceAccountToken: false`. A service-account token in the pod could be
    sent out through an allowed host and used against a public API endpoint.
 5. The proxy pod's ingress policy MUST admit only its task pod.
@@ -426,7 +458,8 @@ to the next substrate (§2.4).
    applies only when named.
 4. **§5.3.** The `:network-policy/mode` default is removed. In governed mode the default profile is `:standard`.
 5. **§8.1.** The sentence naming `ANTHROPIC_API_KEY` as injected into the capsule is replaced by §5.1: the
-   capsule receives a token, and the value stays in the sidecar.
+   capsule receives a token, and the value stays in the sidecar. A `:scope :file` secret follows §5.1 too: the
+   mounted file holds a token, or the secret is refused unless §5.5 lists it.
 6. **§8.2.** The endpoint table becomes §3.1's derived and baseline hosts. Git over SSH (`github.com:22`) is
    not reachable through the proxy. Governed capsules clone over HTTPS.
 
@@ -442,15 +475,16 @@ to the next substrate (§2.4).
 | N11D2.EG.4 | MUST | Match hosts exactly; refuse every host on an empty list; check before any DNS lookup or connect (§3). |
 | N11D2.EG.5 | MUST NOT | Let agent-produced artifacts widen the profile or add allowlist or private-allow entries (§1, §3.1, §4). |
 | N11D2.EG.6 | MUST | Refuse non-public dialed addresses, including embedded IPv4 forms; fail closed on bad input (§4). |
-| N11D2.EG.7 | MUST | Give the capsule a token, never the value, for every credential not listed in-capsule (§5.1, §5.7). |
+| N11D2.EG.7 | MUST | Give the capsule a token, never the value, for every env or file credential not listed in-capsule (§5.1, §5.7). |
 | N11D2.EG.8 | MUST | Intercept TLS only on a credential's exact hosts; bind each request to the CONNECT host; verify the upstream (§5.3). |
-| N11D2.EG.9 | MUST | Redact credential values from responses without buffering streams (§5.4). |
-| N11D2.EG.10 | MUST | Refuse non-substitutable and self-refreshing credentials unless the operator lists them (§5.5, §5.6). |
+| N11D2.EG.9 | MUST | Redact credential values and built envelopes from responses without buffering streams (§5.4). |
+| N11D2.EG.10 | MUST | Refuse non-substitutable credentials unless the operator lists them; refuse self-refreshing ones always (§5.5, §5.6). |
 | N11D2.EG.11 | MUST | Use a per-capsule CA whose private key never leaves the sidecar (§6.1). |
 | N11D2.EG.12 | MUST | State the profile, allowed hosts, and refusal handling in the agent context (§7.2). |
 | N11D2.EG.13 | MUST NOT | Branch on `:runtime/kind` or call a daemon API for egress (§8). |
 | N11D2.EG.14 | MUST | Refuse a plain tunnel whose SNI is absent, differs from the CONNECT host, or uses ECH (§3.3). |
 | N11D2.EG.15 | MUST | Substitute only in declared auth headers; refuse a token elsewhere or an outside credential there (§5.3). |
+| N11D2.EG.16 | MUST | Record every refusal with a §7.1 reason; answer in HTTP only when the connection can carry it (§3.3, §7.1). |
 
 ### Test Obligations
 
@@ -472,10 +506,13 @@ to the next substrate (§2.4).
 9. A planner-generated task definition naming an extra host, or a wider profile, leaves both unchanged.
 10. With Kubernetes alone registered, a governed `:standard` acquisition fails with
     `:egress/unsupported-substrate`; with Kubernetes and Podman registered, it selects Podman.
-11. On an intercepted connection, a second request with another `Host` is refused. A tunnel whose SNI differs
-    from the CONNECT host is refused.
-12. A request to a credential host carrying the token in its body, or an outside key in its auth header, is
-    refused.
+11. On an intercepted connection, a second request with another `Host` gets `403` with `host-mismatch`. A tunnel
+    whose SNI differs from the CONNECT host is closed after `200`, and the run records `sni-refused`.
+12. A request to a credential host carrying the token in its body gets `403` with `token-misplaced`. One carrying
+    an outside key in its auth header gets `403` with `credential-not-issued`.
+13. A response that splits a built `Basic` envelope across two chunks arrives with the envelope replaced.
+14. A `:scope :file` secret holding one API key is mounted holding the token. A JSON key file not listed under
+    §5.5 fails the acquisition with `:egress/credential-not-substitutable`.
 
 ---
 
