@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.merge-resolution-test
   "Tests for the v2 multi-parent merge-resolution iteration loop.
 
@@ -34,69 +33,27 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing use-fixtures]]))
 
+;------------------------------------------------------------------------------ Layer 0
+
 ;------------------------------------------------------------------------------ Fixture: temp git repo with conflict
+(def ^{:stratum 0} ^:dynamic *repo* nil)
 
-(def ^:dynamic *repo* nil)
-(def ^:dynamic *worktree* nil)
+(def ^{:stratum 0} ^:dynamic *worktree* nil)
 
-(defn- run-git! [cwd & args]
+(defn- ^{:stratum 0} run-git! [cwd & args]
   (let [r (apply shell/sh "git" "-C" cwd args)]
     (when-not (zero? (:exit r))
       (throw (ex-info (str "git " (str/join " " args) " failed: " (:err r))
                       {:cwd cwd :args args :result r})))
     r))
 
-(defn- write-file! [cwd path content]
+(defn- ^{:stratum 0} write-file! [cwd path content]
   (let [f (java.io.File. ^String cwd ^String path)]
     (.mkdirs (.getParentFile f))
     (spit f content)))
 
-(defn- commit-file! [cwd path content message]
-  (write-file! cwd path content)
-  (run-git! cwd "add" path)
-  (run-git! cwd "commit" "-m" message))
-
-(defn- conflict-fixture [f]
-  (let [host (str (fs/create-temp-dir {:prefix "mr-test-host-"}))]
-    (try
-      (run-git! host "init" "-b" "main")
-      (run-git! host "config" "user.email" "test@miniforge.ai")
-      (run-git! host "config" "user.name" "miniforge-test")
-      (run-git! host "config" "commit.gpgsign" "false")
-      (commit-file! host "README.md" "initial\n" "init")
-      ;; Two branches that conflict on the same file
-      (run-git! host "checkout" "-b" "task-a" "main")
-      (commit-file! host "src/conflict.txt" "from a\n" "a edit")
-      (run-git! host "checkout" "-b" "task-b" "main")
-      (commit-file! host "src/conflict.txt" "from b\n" "b edit")
-      (run-git! host "checkout" "main")
-      ;; Stage the merge worktree off task-a, attempt the merge — it
-      ;; will conflict, leaving markers in src/conflict.txt
-      (let [worktree (str (fs/create-temp-dir {:prefix "mr-test-worktree-"}))]
-        (try
-          (fs/delete-tree worktree)
-          (run-git! host "worktree" "add" "--detach" worktree "task-a")
-          (let [merge-r (shell/sh "git" "-C" worktree "merge" "-s" "ort"
-                                  "--no-edit" "--no-gpg-sign" "--no-verify"
-                                  "--no-ff" "-m" "induced-conflict" "task-b")]
-            ;; merge exits non-zero on conflict; that's expected — the
-            ;; worktree now has conflict markers in src/conflict.txt.
-            (assert (not (zero? (:exit merge-r)))
-                    "fixture setup expected merge to conflict"))
-          (binding [*repo* host *worktree* worktree]
-            (f))
-          (finally
-            (try (run-git! host "worktree" "remove" "--force" worktree)
-                 (catch Throwable _ nil))
-            (try (fs/delete-tree worktree) (catch Throwable _ nil)))))
-      (finally
-        (try (fs/delete-tree host) (catch Throwable _ nil))))))
-
-(use-fixtures :each conflict-fixture)
-
 ;------------------------------------------------------------------------------ Helpers
-
-(defn- conflict-input
+(defn- ^{:stratum 0} conflict-input
   "Build the conflict-anomaly shape that resolve-conflict! expects."
   []
   {:task/id "task-c"
@@ -106,7 +63,14 @@
    :merge/input-key "test-key"
    :merge/conflicts [{:path "src/conflict.txt" :stages ["1" "2" "3"]}]})
 
-(defn- write-resolved-content!
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} commit-file! [cwd path content message]
+  (write-file! cwd path content)
+  (run-git! cwd "add" path)
+  (run-git! cwd "commit" "-m" message))
+
+(defn- ^{:stratum 1} write-resolved-content!
   "Helper: an agent-edit-fn that resolves the conflict by overwriting
    the marker file with deterministic content. Mirrors what a real LLM
    agent would do for a trivial conflict."
@@ -117,32 +81,8 @@
                      :edits/files ["src/conflict.txt"]}
                     nil))
 
-;------------------------------------------------------------------------------ Tests: success path
-
-(deftest mock-agent-resolves-on-first-iteration-test
-  (testing "When the agent's edits clear the conflict markers and
-            verify passes, the loop returns dag/ok wrapping the
-            resolution commit's SHA. Verifies the integration-level
-            contract: agent fix → curator success → verify success →
-            commit lands → ok result."
-    (let [result (sut/resolve-conflict!
-                  {:conflict-input (conflict-input)
-                   :host-repo *repo*
-                   :worktree-path *worktree*
-                   :task-id "task-c"
-                   :agent-edit-fn write-resolved-content!})]
-      (is (dag/ok? result))
-      (let [data (:data result)]
-        (is (string? (:commit-sha data)))
-        (is (= 40 (count (:commit-sha data)))
-            "full-length git SHA")
-        (is (= 1 (:iterations data))
-            "first-iteration success")
-        (is (true? (:resolved? data)))))))
-
 ;------------------------------------------------------------------------------ Tests: terminal anomalies
-
-(deftest no-op-stub-agent-recurring-conflict-test
+(deftest ^{:stratum 1} no-op-stub-agent-recurring-conflict-test
   (testing "With the default no-op stub agent, the curator finds the
             same conflict path each iteration; recurring-conflict
             fires on iteration 2 and the loop terminates. The
@@ -160,7 +100,7 @@
       (is (= :curator/recurring-conflict
              (:resolution/reason result))))))
 
-(deftest budget-exhausted-test
+(deftest ^{:stratum 1} budget-exhausted-test
   (testing "When the agent edits 'something' but never resolves the
             conflict — and the conflict path set keeps shifting so
             recurring-conflict doesn't fire — the loop runs to
@@ -200,31 +140,8 @@
       (is (= 3 (:resolution/iterations result))
           "iteration count matches the budget cap"))))
 
-(deftest verify-failure-counts-as-no-progress-test
-  (testing "When the agent clears markers but verify fails, the loop
-            doesn't immediately terminate — it tries again. With a
-            verify that always fails AND markers always cleared, the
-            loop reaches budget exhaustion (the recurring-conflict
-            path requires markers to remain)."
-    (let [result (sut/resolve-conflict!
-                  {:conflict-input (conflict-input)
-                   :host-repo *repo*
-                   :worktree-path *worktree*
-                   :task-id "task-c"
-                   :agent-edit-fn write-resolved-content!
-                   ;; Use response/error so the loop's response/success?
-                   ;; check sees the failure, matching how a real
-                   ;; verify-fn (Stage 4) will signal a failed test run.
-                   :verify-fn (fn always-fails [_]
-                                (response/error "tests failed" nil))
-                   :budget {:max-iterations 2 :stagnation-cap 2}})]
-      (is (= :anomalies/dag-multi-parent-unresolvable
-             (:anomaly/category result)))
-      (is (= :budget-exhausted (:resolution/reason result))))))
-
 ;------------------------------------------------------------------------------ Tests: agent makes partial progress
-
-(deftest progress-then-stuck-test
+(deftest ^{:stratum 1} progress-then-stuck-test
   (testing "An agent that makes progress on the first iteration but
             then gets stuck still surfaces recurring-conflict — the
             curator fires on the SECOND no-progress iteration, not
@@ -257,6 +174,91 @@
              (:resolution/reason result))
           "second iteration sees the same {src/new.txt} set as the
            first iteration left behind ⇒ recurring"))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn- ^{:stratum 2} conflict-fixture [f]
+  (let [host (str (fs/create-temp-dir {:prefix "mr-test-host-"}))]
+    (try
+      (run-git! host "init" "-b" "main")
+      (run-git! host "config" "user.email" "test@miniforge.ai")
+      (run-git! host "config" "user.name" "miniforge-test")
+      (run-git! host "config" "commit.gpgsign" "false")
+      (commit-file! host "README.md" "initial\n" "init")
+      ;; Two branches that conflict on the same file
+      (run-git! host "checkout" "-b" "task-a" "main")
+      (commit-file! host "src/conflict.txt" "from a\n" "a edit")
+      (run-git! host "checkout" "-b" "task-b" "main")
+      (commit-file! host "src/conflict.txt" "from b\n" "b edit")
+      (run-git! host "checkout" "main")
+      ;; Stage the merge worktree off task-a, attempt the merge — it
+      ;; will conflict, leaving markers in src/conflict.txt
+      (let [worktree (str (fs/create-temp-dir {:prefix "mr-test-worktree-"}))]
+        (try
+          (fs/delete-tree worktree)
+          (run-git! host "worktree" "add" "--detach" worktree "task-a")
+          (let [merge-r (shell/sh "git" "-C" worktree "merge" "-s" "ort"
+                                  "--no-edit" "--no-gpg-sign" "--no-verify"
+                                  "--no-ff" "-m" "induced-conflict" "task-b")]
+            ;; merge exits non-zero on conflict; that's expected — the
+            ;; worktree now has conflict markers in src/conflict.txt.
+            (assert (not (zero? (:exit merge-r)))
+                    "fixture setup expected merge to conflict"))
+          (binding [*repo* host *worktree* worktree]
+            (f))
+          (finally
+            (try (run-git! host "worktree" "remove" "--force" worktree)
+                 (catch Throwable _ nil))
+            (try (fs/delete-tree worktree) (catch Throwable _ nil)))))
+      (finally
+        (try (fs/delete-tree host) (catch Throwable _ nil))))))
+
+;------------------------------------------------------------------------------ Tests: success path
+(deftest ^{:stratum 2} mock-agent-resolves-on-first-iteration-test
+  (testing "When the agent's edits clear the conflict markers and
+            verify passes, the loop returns dag/ok wrapping the
+            resolution commit's SHA. Verifies the integration-level
+            contract: agent fix → curator success → verify success →
+            commit lands → ok result."
+    (let [result (sut/resolve-conflict!
+                  {:conflict-input (conflict-input)
+                   :host-repo *repo*
+                   :worktree-path *worktree*
+                   :task-id "task-c"
+                   :agent-edit-fn write-resolved-content!})]
+      (is (dag/ok? result))
+      (let [data (:data result)]
+        (is (string? (:commit-sha data)))
+        (is (= 40 (count (:commit-sha data)))
+            "full-length git SHA")
+        (is (= 1 (:iterations data))
+            "first-iteration success")
+        (is (true? (:resolved? data)))))))
+
+;------------------------------------------------------------------------------ Tests: terminal anomalies
+(deftest ^{:stratum 2} verify-failure-counts-as-no-progress-test
+  (testing "When the agent clears markers but verify fails, the loop
+            doesn't immediately terminate — it tries again. With a
+            verify that always fails AND markers always cleared, the
+            loop reaches budget exhaustion (the recurring-conflict
+            path requires markers to remain)."
+    (let [result (sut/resolve-conflict!
+                  {:conflict-input (conflict-input)
+                   :host-repo *repo*
+                   :worktree-path *worktree*
+                   :task-id "task-c"
+                   :agent-edit-fn write-resolved-content!
+                   ;; Use response/error so the loop's response/success?
+                   ;; check sees the failure, matching how a real
+                   ;; verify-fn (Stage 4) will signal a failed test run.
+                   :verify-fn (fn always-fails [_]
+                                (response/error "tests failed" nil))
+                   :budget {:max-iterations 2 :stagnation-cap 2}})]
+      (is (= :anomalies/dag-multi-parent-unresolvable
+             (:anomaly/category result)))
+      (is (= :budget-exhausted (:resolution/reason result))))))
+
+(use-fixtures :each conflict-fixture)
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
