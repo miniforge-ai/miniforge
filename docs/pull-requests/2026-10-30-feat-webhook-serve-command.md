@@ -95,6 +95,8 @@ with the printed `ex-data` as the error message (`{}` when the data is empty), s
 for such a failure says little; `mf run`'s failure event carries the same text. Each run's stream
 has the default file sink, which, as in `mf run`, starts the background pass that deletes event
 files older than 7 days, so the server runs that pass once per triggered run.
+Triggers see only the server's stream, where the intake publishes. An event a triggered run publishes
+goes to that run's own stream, so no trigger rule fires on it.
 
 ## Testing Plan
 
