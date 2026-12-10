@@ -281,6 +281,9 @@ Decision source for §5.5 and N10 §1.5:
 Recovery timing clarification for §5.5 and N10 §1.5:
 [bounded plan and just-in-time exact grants approval](../docs/pull-requests/2026-11-06-docs-opsv-recovery-authority-timing.md#approval-record).
 
+Decision source for §5.4, §7.3, and N10 §1.6:
+[separate permanent-apply authority approval](../docs/pull-requests/2026-12-09-feat-opsv-permanent-apply-contract.md#approval-record).
+
 ### N8 — Observability Control Interface 🆕
 
 **File:** [normative/N8-observability-control-interface.md](normative/N8-observability-control-interface.md)

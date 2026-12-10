@@ -41,6 +41,15 @@ Specification only. No provider calls, runtime changes, or new live authority.
 
 `work/n07-opsv-governed-actuation.spec.edn`; N7 §5.4 and §7.3.
 
+## Approval Record
+
+On 2026-12-09, the operator selected “Use a distinct permanent-apply class
+(recommended)” in the N7 implementation session.
+The approval covered a separate `:effect/policy-apply` class with exact
+verified candidate, target, payload, and rollback bindings.
+The operator approved specification and implementation only, not live apply.
+Full stop still forbids rollback under the stopped run.
+
 ## Checklist
 
 - [x] Verify the authority, rollback, and evidence ordering by cross-reference.
