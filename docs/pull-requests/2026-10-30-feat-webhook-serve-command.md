@@ -75,7 +75,7 @@ GitHub webhooks into `workflow/create-event-trigger`.
 7. Stopping a trigger only cancelled its futures. A cancelled future reports done at once while its
    body may still be releasing a worktree or capsule or closing its artifact store. `stop-trigger!`
    now cancels each run, then waits up to `:run-stop-timeout-ms` (20 s, in
-   `config/workflow/trigger/defaults.edn`, read by `workflow/trigger-defaults`) for runs already
+   `config/workflow/trigger/defaults.edn`, read when the trigger is created, item 8) for runs already
    running to end, signalled by each run body's own `finally`. It returns the run-specs of runs
    still running at the deadline. A run cancelled before its body begins never runs it, so it does
    not hold up the wait. A run joins the trigger's runs in the same step that checks the trigger
@@ -90,8 +90,11 @@ GitHub webhooks into `workflow/create-event-trigger`.
    and `max-body-bytes`. The `default-` defs apply only when the resource is absent. A file that
    fails its schema throws an `:invalid-input` anomaly whose message (`:intake/config-invalid`)
    names each failing key from malli's humanized errors; `listener-config/load-config` checks it
-   before `start!` binds a port, so a bad file refuses `mf webhook serve` through its
-   `:invalid-input` catch (`:webhook/start-refused`) before it accepts a delivery.
+   before `start!` binds a port. `workflow/trigger-defaults/load-defaults` does the same for
+   `:trigger/defaults` (`:trigger/defaults-invalid`), and `create-event-trigger` reads it once,
+   before it subscribes, so a bad file refuses the trigger and the stop reads no config.
+   `mf webhook serve` creates the trigger and then the intake before it accepts a delivery, so
+   either bad file refuses the start through its `:invalid-input` catch (`:webhook/start-refused`).
    That message no longer ends with the `--secret-file` hint; a missing or unreadable secret file
    is now its own refusal, `:webhook/secret-required`, checked before anything starts. The
    component's `deps.edn` now names `config`, `malli` and `slingshot`, which its source requires.
@@ -163,12 +166,14 @@ limit over the ceiling, a string and an unknown key. `start-uses-configured-limi
 256-byte limit configured, the merged fixture gets 413 and a 2-byte body reaches the handler (401),
 and stop hands http-kit the configured wait. Five mutants each fail a test: `start!` ignoring either
 configured value, either lookup ignoring config, and the schema without its ceiling.
-`load-config-test`: a value failing the schema (a zero, a body limit over the ceiling, an unknown
-key) throws an `:invalid-input` anomaly whose message names the key, and an absent file gives the
-defaults. `start-refuses-a-bad-config-test`: the listener refuses before `run-server` is called.
-`bad-config-refuses-the-start-test`: a bad listener file makes `mf webhook serve` print
-`start-refused` and exit 1 with no port bound. Restoring the silent fallback in `load-config` gives
-10 failures and errors.
+`load-config-test` and `trigger-defaults-test`: a value failing each schema (a zero, a body limit over
+the ceiling, an unknown key) throws an `:invalid-input` anomaly whose message names the key, and an
+absent file gives the defaults. `start-refuses-a-bad-config-test`: the listener refuses before
+`run-server` is called. `trigger-reads-its-defaults-at-creation-test`: a bad defaults file refuses the
+trigger before it subscribes, and the stop reads no config. `bad-config-refuses-the-start-test`: each
+bad file makes `mf webhook serve` print `start-refused` and exit 1 with no port bound. Restoring the
+silent fallback gives 10 failures and errors for the listener reader and 6 for the trigger reader;
+reading the defaults again at the stop gives 1, and reading them only at the stop 4.
 `listening-url-test`: an IPv4 address and a hostname go in as given; `::1` and `::` are bracketed and
 `java.net.URI` reads the port and host back; `fe80::1%en0` prints `[fe80::1%25en0]`; `[::1]` is not
 bracketed twice. Dropping the brackets fails 7 assertions, bracketing every host 3, bracketing an

@@ -441,7 +441,8 @@
    :release-run-opts (fn [run-opts]) is called with those options when
    the run ends, however it ends, and an optional :on-run-failure
    (fn [run-spec throwable]) is called when a run throws or returns a
-   failed context. Returns
+   failed context. Throws an :invalid-input anomaly, before subscribing,
+   when config/workflow/trigger/defaults.edn fails its schema. Returns
    {:subscriber-id keyword :stop-fn (fn [])}."
   configurable/create-event-trigger)
 

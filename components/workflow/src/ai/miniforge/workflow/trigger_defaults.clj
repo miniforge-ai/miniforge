@@ -18,10 +18,14 @@
 (ns ai.miniforge.workflow.trigger-defaults
   "Configuration-as-data for event triggers. The values live in
    config/workflow/trigger/defaults.edn under :trigger/defaults; the defs
-   here are the fallbacks when that resource is absent or fails
-   defaults-schema."
-  (:require [ai.miniforge.config.interface :as config]
-            [malli.core :as m]))
+   here are the fallbacks when that resource is absent. A resource that
+   fails defaults-schema refuses the trigger."
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.config.interface :as config]
+            [ai.miniforge.workflow.messages :as messages]
+            [malli.core :as m]
+            [malli.error :as me]
+            [slingshot.slingshot :refer [throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -43,16 +47,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} defaults
-  "The :trigger/defaults map, read once; {} when the resource is absent,
-   unreadable or fails defaults-schema, so the fallbacks apply."
-  (delay
-    (let [loaded (:trigger/defaults (config/read-config-resource-or defaults-resource {}))]
-      (if (m/validate defaults-schema loaded) loaded {}))))
+(defn ^{:stratum 1} load-defaults
+  "The :trigger/defaults map from defaults-resource, or `defaults` when
+   given; {} when the resource is absent or unreadable, so the fallbacks
+   apply. Throws an :invalid-input anomaly naming each key that fails
+   defaults-schema."
+  ([] (load-defaults (get (config/read-config-resource-or defaults-resource {}) :trigger/defaults {})))
+  ([defaults]
+   (when-let [errors (me/humanize (m/explain defaults-schema defaults))]
+     (let [listed (binding [*print-namespace-maps* false] (pr-str errors))
+           message (messages/system :trigger/defaults-invalid {:resource defaults-resource :errors listed})]
+       (throw+ (anomaly/anomaly :invalid-input message {:config/resource defaults-resource :config/errors errors})
+               message)))
+   defaults))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} run-stop-timeout-ms
+(defn ^{:stratum 1} run-stop-timeout-ms
   "How long stopping a trigger waits for its cancelled runs to end."
-  []
-  (get @defaults :run-stop-timeout-ms default-run-stop-timeout-ms))
+  [defaults]
+  (get defaults :run-stop-timeout-ms default-run-stop-timeout-ms))

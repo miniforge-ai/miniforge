@@ -58,7 +58,8 @@
 (def ^{:stratum 0} bad-config-files
   "A value failing its schema in each config file the server reads at
    startup, by classpath resource."
-  {"config/webhook-intake/listener.edn" {:webhook-intake/max-body-bytes 0}})
+  {"config/webhook-intake/listener.edn" {:webhook-intake/max-body-bytes 0}
+   "config/workflow/trigger/defaults.edn" {:trigger/defaults {:run-stop-timeout-ms 0}}})
 
 (def ^{:stratum 0} wait-ms
   "Upper bound for a step a test waits on, so one that never happens

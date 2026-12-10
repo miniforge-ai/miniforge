@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.workflow.trigger-test
   (:require [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.config.interface :as config]
             [ai.miniforge.event-stream.interface :as event-stream]
             [ai.miniforge.workflow.loader :as loader]
             [ai.miniforge.workflow.messages :as messages]
@@ -25,7 +26,9 @@
             [ai.miniforge.workflow.runner-loop :as runner-loop]
             [ai.miniforge.workflow.trigger :as trigger]
             [ai.miniforge.workflow.trigger-defaults :as defaults]
-            [ai.miniforge.workflow.trigger-match :as match])
+            [ai.miniforge.workflow.trigger-match :as match]
+            [clojure.string :as str]
+            [slingshot.slingshot :refer [try+]])
   (:import [java.util.concurrent Semaphore]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -261,8 +264,17 @@
 
 (deftest ^{:stratum 0} trigger-defaults-test
   (testing "the shipped config/workflow/trigger/defaults.edn passes its schema"
-    (is (contains? @defaults/defaults :run-stop-timeout-ms))
-    (is (pos-int? (defaults/run-stop-timeout-ms)))))
+    (is (contains? (defaults/load-defaults) :run-stop-timeout-ms))
+    (is (pos-int? (defaults/run-stop-timeout-ms (defaults/load-defaults)))))
+  (testing "a value that fails the schema refuses with an :invalid-input anomaly naming the key"
+    (let [refusal (try+ (defaults/load-defaults {:run-stop-timeout-ms 0})
+                        (catch [:anomaly/type :invalid-input] refusal refusal))]
+      (is (= :invalid-input (:anomaly/type refusal)))
+      (is (str/includes? (:anomaly/message refusal) ":run-stop-timeout-ms"))))
+  (testing "an absent file gives the fallback"
+    (with-redefs [config/read-config-resource-or (fn [_path fallback] fallback)]
+      (is (= {} (defaults/load-defaults)))
+      (is (= defaults/default-run-stop-timeout-ms (defaults/run-stop-timeout-ms (defaults/load-defaults)))))))
 
 (deftest ^{:stratum 0} cancel-run-before-it-begins-test
   (testing "a run stopped before its body begins is done at once and never runs the body"
@@ -274,6 +286,21 @@
       (is (false? @ran)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} trigger-reads-its-defaults-at-creation-test
+  (testing "a defaults file that fails its schema refuses the trigger before it subscribes"
+    (let [subscribed (atom false)]
+      (with-redefs [config/read-config-resource-or (constantly {:trigger/defaults {:run-stop-timeout-ms 0}})
+                    event-stream/subscribe! (fn [& _] (reset! subscribed true))]
+        (is (= :refused (try+ (trigger/create-event-trigger :stream {:triggers [deploy-rule]} {})
+                              (catch [:anomaly/type :invalid-input] _ :refused)))))
+      (is (false? @subscribed))))
+  (testing "the stop uses the wait read at creation and reads no config"
+    (let [handle (with-redefs [event-stream/subscribe! (constantly nil)]
+                   (trigger/create-event-trigger :stream {:triggers [deploy-rule]} {}))]
+      (with-redefs [event-stream/unsubscribe! (constantly nil)
+                    config/read-config-resource-or (fn [& _] (throw (ex-info "config read at the stop" {})))]
+        (is (= [] (trigger/stop-trigger! handle)))))))
 
 (defn ^{:stratum 1} interruptible-run
   "A run-pipeline that signals `started`, blocks until interrupted, then
@@ -299,11 +326,10 @@
 (deftest ^{:stratum 1} stop-runs-reports-runs-past-the-wait-test
   (testing "a run still running when the wait ends is returned instead of waited for"
     (let [started (promise) gate (Semaphore. 0) runs (atom {:open? true :runs []})]
-      (with-redefs [defaults/run-stop-timeout-ms (constantly short-stop-timeout-ms)]
-        (trigger/handle-trigger-event [deploy-rule] {} runs load-stub (uninterruptible-run started gate)
-                                      {:event/type :pr/merged})
-        (is (deref started start-wait-ms false) "premise: the run began")
-        (is (= [{:workflow-id :deploy}] (trigger/stop-runs! runs))))
+      (trigger/handle-trigger-event [deploy-rule] {} runs load-stub (uninterruptible-run started gate)
+                                    {:event/type :pr/merged})
+      (is (deref started start-wait-ms false) "premise: the run began")
+      (is (= [{:workflow-id :deploy}] (trigger/stop-runs! runs short-stop-timeout-ms)))
       (.release gate))))
 
 (deftest ^{:stratum 1} stop-refuses-a-run-it-did-not-take-test
@@ -353,5 +379,5 @@
       (trigger/handle-trigger-event [deploy-rule] {} runs load-stub (interruptible-run started cleaned)
                                     {:event/type :pr/merged})
       (is (deref started start-wait-ms false) "premise: the run began")
-      (is (= [] (trigger/stop-runs! runs)))
+      (is (= [] (trigger/stop-runs! runs defaults/default-run-stop-timeout-ms)))
       (is (realized? cleaned) "the run's cleanup ended before stop returned"))))

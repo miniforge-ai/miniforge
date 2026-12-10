@@ -156,14 +156,14 @@
 
 (defn ^{:stratum 1} stop-runs!
   "Stop `runs-atom` admitting runs and take the runs in it, in one step,
-   then cancel each and wait up to the configured run-stop-timeout-ms for
+   then cancel each and wait up to `stop-timeout-ms` for
    those already running to end: a cancelled future reports done at once
    while its body may still be releasing a worktree or closing its
    artifact store. Returns the run-specs of runs still running when the
    wait ended."
-  [runs-atom]
+  [runs-atom stop-timeout-ms]
   (let [[{:keys [runs]}] (reset-vals! runs-atom {:open? false :runs []})
-        deadline (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS (defaults/run-stop-timeout-ms)))]
+        deadline (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS stop-timeout-ms))]
     (run! cancel-run! runs)
     (into [] (keep (partial await-run deadline)) runs)))
 
@@ -183,10 +183,13 @@
      optional :on-run-failure (fn [run-spec throwable]) is called when a
      run throws or returns a failed context (see `fire-workflow`).
 
+   Reads the trigger defaults before it subscribes: a defaults file that
+   fails its schema throws its :invalid-input anomaly here, not at the stop.
    Returns {:subscriber-id keyword, :stop-fn (fn [])}; stop-fn returns
    what stop-runs! returns."
   [stream trigger-config opts]
-  (let [triggers     (:triggers trigger-config)
+  (let [stop-timeout-ms (defaults/run-stop-timeout-ms (defaults/load-defaults))
+        triggers     (:triggers trigger-config)
         runs-atom    (atom {:open? true :runs []})
         run-pipeline runner/run-pipeline
         load-wf      loader/load-workflow
@@ -197,4 +200,4 @@
       (partial handle-trigger-event triggers opts runs-atom load-wf run-pipeline))
     {:subscriber-id sub-id
      :stop-fn       #(do (event-stream/unsubscribe! stream sub-id)
-                         (stop-runs! runs-atom))}))
+                         (stop-runs! runs-atom stop-timeout-ms))}))
