@@ -26,6 +26,7 @@
    A body that claims one has an unknown field and is refused. Caller
    `inputs` and control values are data, never authority."
   (:require
+   [ai.miniforge.caller-identity.interface :as caller-identity]
    [ai.miniforge.job-contract.messages :as msg]
    [ai.miniforge.job-contract.spelling :as spelling]
    [clojure.set :as set]
@@ -110,12 +111,14 @@
 (def ^{:stratum 1} Expected
   "The job state a control was decided against. The service refuses the
    control when that state has moved; a binding beyond what the kind
-   needs only adds a reason to refuse."
+   needs only adds a reason to refuse. The policy revision is the
+   Authorizer's own label, opaque to miniforge; the candidate hash is
+   miniforge's content hash."
   [:map {:closed true}
    [:job-revision Revision]
    [:approval-id {:optional true} :uuid]
    [:candidate-hash {:optional true} Sha256Hex]
-   [:policy-revision {:optional true} Sha256Hex]])
+   [:policy-revision {:optional true} caller-identity/PolicyRevision]])
 
 (def ^{:stratum 1} ControlPayload
   [:map {:closed true}

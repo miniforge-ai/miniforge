@@ -45,7 +45,8 @@ Two boundaries shape the contract:
    1. `SubmitRequest` holds `workflow` (`id` and a `MAJOR.MINOR.PATCH` version), `inputs` (any JSON object) and
       optional `resources` (`cpu_millicores`, `memory_mib`).
    2. `ControlRequest` holds a control id, a kind, the expected job state and a payload. Each kind fixes which
-      payload fields it takes, which state it binds to and which action it needs.
+      payload fields it takes, which state it binds to and which action it needs. The expected policy revision is
+      `caller-identity`'s `PolicyRevision`, opaque to miniforge; the candidate hash stays a sha256 hex digest.
    3. JSON numbers must be finite, and text fields hold more than whitespace.
 3. `wire`: reads a body as exactly one JSON value with no repeated key, then decodes and validates it against its
    schema. An unsupported `api_version` is refused before the shape check. Writing validates first, so an undeclared
@@ -54,9 +55,10 @@ Two boundaries shape the contract:
    `write-value`.
 5. Wiring. The base PR creates the opt-in `job-service` project. This PR adds `job-contract` to the project's deps,
    its `workspace.edn` entry, the root dev and test paths, and the opt-in brick set in `opt_in_profile_test`.
-   `caller-identity` is a test-only dependency, in the component's `:test` alias.
+   `caller-identity` is a `src` dependency, for `PolicyRevision`.
 6. `docs/architecture/job-service-api.md`: the class-3 ADR.
-   1. The boundary between miniforge and the `Authenticator` and `Authorizer` ports, and what each answers.
+   1. The boundary between miniforge and the `Authenticator` and `Authorizer` ports, what each answers, and the
+      policy revision as the `Authorizer`'s opaque label.
    2. The endpoint list, closed requests and responses, idempotency and the error body.
    3. The versioning plan, with six months proposed as the deprecation window for the first stable version.
    4. Provisional state values, to be confirmed by the run model PR, and the open item on workflow inputs.
@@ -70,15 +72,20 @@ Two boundaries shape the contract:
 3. The instant reader in `spelling` is used only by the response records in the second PR. It has its own test here.
 4. The run actions are defined once, in `caller-identity`. A test checks that every control kind's action is one of
    them, so a new kind cannot introduce an action the `Authorizer` does not know.
+5. The policy revision is defined once too. A third-party `Authorizer` may name its policy with a bundle version or
+   an etag, so the contract takes `PolicyRevision` (visible ASCII, 1 to 256 characters) rather than requiring a
+   hash. The port refuses any revision outside it, so every revision a decision carries fits on the wire.
 
 ## Testing Plan
 
-1. Brick tests: 12 tests and 147 assertions, passing on the JVM and under Babashka. They cover forged authority and
+1. Brick tests: 13 tests and 155 assertions, passing on the JVM and under Babashka. They cover forged authority and
    entitlement fields at every level of both request bodies, unknown fields and other spellings, version-first
    refusal for submits and controls, workflow and limit shapes, control kinds and their actions, one-value JSON
-   bodies, write-back of every request kind and strict instant reading.
+   bodies, write-back of every request kind, strict instant reading, and policy revisions: `bundle-42` and 256
+   characters read and write back, while a space or 257 characters is refused on reading and on writing.
 2. Mutation checks: each mutant of a refusal guard is run against the brick tests. All but one fail named tests,
-   including a new control kind whose action `caller-identity` does not own. Opening `ControlPayload` survives,
+   including a new control kind whose action `caller-identity` does not own, and an expected policy revision
+   loosened to any string or narrowed to sha256 hex. Opening `ControlPayload` survives,
    because the per-kind payload check refuses the same unknown keys.
 3. `opt_in_profile_test`: 2 tests and 7 assertions. Dropping `job-contract` from the project, or adding it to the
    `miniforge` project, each fails a test.

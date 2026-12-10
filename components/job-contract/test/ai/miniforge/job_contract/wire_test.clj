@@ -29,6 +29,11 @@
 
 (def ^{:stratum 0} ^:private control-kinds ["cancel" "input" "approval_decision" "acceptance_decision"])
 
+(defn- ^{:stratum 0} with-policy-revision
+  "An approval decision bound to `revision`, the Authorizer's own label."
+  [revision]
+  (assoc-in (f/control-body "approval_decision") ["expected" "policy_revision"] revision))
+
 (defn- ^{:stratum 0} rewritten
   "`text` read with `read-fn`, written back as `schema`, then parsed as plain JSON."
   [read-fn schema text]
@@ -60,3 +65,18 @@
     (doseq [kind control-kinds
             :let [body (f/control-body kind)]]
       (is (= body (rewritten contract/read-control contract/ControlRequest (f/->json body))) kind))))
+
+(deftest ^{:stratum 1} test-policy-revision-is-opaque
+  (testing "given a revision the Authorizer chose, up to 256 visible characters → read and written back as sent"
+    (doseq [revision ["bundle-42" (apply str (repeat 256 "a"))]
+            :let [body (with-policy-revision revision)]]
+      (is (= revision (get-in (contract/read-control (f/->json body)) [:expected :policy-revision])))
+      (is (= body (rewritten contract/read-control contract/ControlRequest (f/->json body))) revision)))
+  (testing "given a revision with a space, or of 257 characters → refused on reading and on writing"
+    (let [control (contract/read-control (f/->json (with-policy-revision "bundle-42")))]
+      (doseq [revision ["bundle 42" (apply str (repeat 257 "a"))]]
+        (is (= :invalid-input (:anomaly/type (contract/read-control (f/->json (with-policy-revision revision)))))
+            revision)
+        (is (= :fault (:anomaly/type (contract/write-value contract/ControlRequest
+                                                           (assoc-in control [:expected :policy-revision] revision))))
+            revision)))))
