@@ -19,6 +19,7 @@ GitHub webhooks into `workflow/create-event-trigger`.
 
 1. `webhook-intake/listener/start!`: http-kit on 127.0.0.1 unless a host is given, bodies capped at
    5 MiB, refuses to start without a webhook secret; stop waits up to 5 s for requests in flight.
+   Both limits are configuration (item 8).
    GitHub cannot send a custom token header, so the signature is the token required for a public
    bind (the dashboard's rule from #2096 and #2226).
 2. `mf webhook serve --triggers rules.edn --secret-file F [--host] [--port]`: rules use
@@ -81,6 +82,13 @@ GitHub webhooks into `workflow/create-event-trigger`.
    and takes the runs in one `reset-vals!`. Unsubscribing does not wait for a callback
    `event-stream/publish!` already started, so such a callback can reach the trigger after the
    stop; its run is refused, cancelled and never begins, and the stop's report stays true.
+8. The listener's limits are configuration (rule 007). `config/webhook-intake/listener.edn` holds
+   `:webhook-intake/stop-timeout-ms` (5000) and `:webhook-intake/max-body-bytes` (5 MiB), checked
+   against `listener-config/config-schema`: positive ints, the body limit at most 25 MiB, which
+   covers GitHub's 25 MB payload cap. `start!` reads them through `listener-config/stop-timeout-ms`
+   and `max-body-bytes`. The `default-` defs apply when the resource is absent or fails the schema,
+   as `workflow/trigger-defaults` does for the run stop wait. The component's `deps.edn` now names
+   `config` and `malli`, which its source requires.
 
 ## Known limits
 
@@ -135,6 +143,13 @@ test 2 failures, the failed-context test 1, the late-cancel test 2 and `release-
 `stop-all-reports-unfinished-runs-test`: runs still running after the wait are printed by workflow, and
 nothing is printed when all ended. With these fixes, every webhook-intake test namespace, `trigger-test`
 and `webhook-serve-test` pass.
+
+`listener-config-test`: the shipped listener file passes its schema and is what loads, a configured
+value wins over the fallback and silent config gets the fallbacks, and the schema rejects zero, a body
+limit over the ceiling, a string and an unknown key. `start-uses-configured-limits-test`: with a
+256-byte limit configured, the merged fixture gets 413 and a 2-byte body reaches the handler (401),
+and stop hands http-kit the configured wait. Five mutants each fail a test: `start!` ignoring either
+configured value, either lookup ignoring config, and the schema without its ceiling.
 
 ## Deployment Plan
 

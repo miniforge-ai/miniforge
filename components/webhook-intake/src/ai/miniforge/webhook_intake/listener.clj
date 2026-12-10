@@ -24,6 +24,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.webhook-intake.deliveries :as deliveries]
    [ai.miniforge.webhook-intake.handler :as handler]
+   [ai.miniforge.webhook-intake.listener-config :as listener-config]
    [ai.miniforge.webhook-intake.messages :as messages]
    [clojure.string :as str]
    [org.httpkit.server :as http]
@@ -36,30 +37,21 @@
    or reverse proxy."
   "127.0.0.1")
 
-(def ^{:stratum 0} stop-timeout-ms
-  "How long stop waits for requests in flight to finish (5 s), so a
-   delivery being handled is not cut off when the trigger is stopped."
-  5000)
-
-(def ^{:stratum 0} max-body-bytes
-  "Largest request body accepted (5 MiB; http-kit answers 413 above it).
-   GitHub caps payloads at 25 MB, but the deliveries mapped here are a few
-   KB."
-  (* 5 1024 1024))
-
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} start!
+(defn ^{:stratum 0} start!
   "Start the intake on `:host` (default loopback) and `:port` (0 picks a
-   free one), publishing to `:stream`. Throws an :invalid-input anomaly
-   when `:secret` is blank. Returns {:host :port :stop-fn}."
+   free one), publishing to `:stream`. The body limit and the stop wait
+   come from listener-config. Throws an :invalid-input anomaly when
+   `:secret` is blank. Returns {:host :port :stop-fn}."
   [{:keys [host port secret stream] :or {host default-host port 0}}]
   (when (str/blank? secret)
     (let [refusal (anomaly/anomaly :invalid-input (messages/system-t :intake/secret-required) {})]
       (throw+ refusal (:anomaly/message refusal))))
-  (let [intake {:secret secret :stream stream :seen (deliveries/new-seen)}
+  (let [config @listener-config/loaded
+        stop-timeout-ms (listener-config/stop-timeout-ms config)
+        intake {:secret secret :stream stream :seen (deliveries/new-seen)}
         server (http/run-server (handler/create-handler intake)
-                                {:ip host :port port :max-body max-body-bytes
+                                {:ip host :port port
+                                 :max-body (listener-config/max-body-bytes config)
                                  :legacy-return-value? false})]
     {:host host
      :port (http/server-port server)

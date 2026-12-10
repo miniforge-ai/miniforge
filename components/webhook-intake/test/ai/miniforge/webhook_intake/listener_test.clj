@@ -16,12 +16,13 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.webhook-intake.listener-test
-  "The listener needs a secret, binds loopback by default, and serves
-   signed deliveries over real HTTP."
+  "The listener needs a secret, binds loopback by default, serves signed
+   deliveries over real HTTP, and takes its limits from listener-config."
   (:require
    [ai.miniforge.event-stream.interface :as event-stream]
    [ai.miniforge.webhook-intake.handler :as handler]
    [ai.miniforge.webhook-intake.listener :as sut]
+   [ai.miniforge.webhook-intake.listener-config :as listener-config]
    [ai.miniforge.webhook-intake.signature :as signature]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]
@@ -39,6 +40,12 @@
   "A real-shaped pull_request (closed, merged) delivery body."
   (slurp (io/resource "ai/miniforge/webhook_intake/github-fixtures/pull_request.closed.merged.json")))
 
+(def ^{:stratum 0} small-limits
+  "Listener limits far under the fallbacks: a body limit the merged
+   fixture exceeds, and a stop wait the fallback does not equal."
+  {:webhook-intake/max-body-bytes 256
+   :webhook-intake/stop-timeout-ms 750})
+
 (deftest ^{:stratum 0} start-requires-a-secret-test
   (testing "the intake does not start without a secret"
     (is (= :invalid-input
@@ -55,6 +62,25 @@
    "X-GitHub-Delivery" delivery-id
    "X-Hub-Signature-256" (signature/sign secret (.getBytes (str body) "UTF-8"))
    "Content-Type" "application/json"})
+
+(deftest ^{:stratum 1} start-uses-configured-limits-test
+  (testing "the body limit and the stop wait come from the listener config"
+    (let [stopped (atom nil)
+          real-stop http/server-stop!
+          {:keys [port stop-fn]} (with-redefs [listener-config/loaded (delay small-limits)]
+                                   (sut/start! {:secret secret
+                                                :stream (event-stream/create-event-stream {:sinks []})}))
+          url (str "http://127.0.0.1:" port handler/github-path)]
+      (try
+        (is (< (:webhook-intake/max-body-bytes small-limits) (count (.getBytes ^String merged-body "UTF-8")))
+            "premise: the fixture is over the configured limit")
+        (is (= 413 (:status @(http-client/post url {:headers {"X-GitHub-Delivery" "d-big"} :body merged-body}))))
+        (is (= 401 (:status @(http-client/post url {:headers {"X-GitHub-Delivery" "d-small"} :body "{}"})))
+            "a body under the limit reaches the handler")
+        (finally
+          (with-redefs [http/server-stop! (fn [server opts] (reset! stopped opts) (real-stop server opts))]
+            (stop-fn))))
+      (is (= (:webhook-intake/stop-timeout-ms small-limits) (:timeout @stopped))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
