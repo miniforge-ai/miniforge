@@ -38,7 +38,7 @@
   "Analyze one rule against an explicit set of changed files (changed-files
    scope) instead of scanning the repo.
    Args: llm-client, complete-fn, rule, files (vector of {:path :content}).
-   Filters by the rule's globs + size limit, judges per file. Returns the same
+   Filters by the rule's path scope + size limit, judges per file. Returns the same
    map shape as analyze-rule."
   changed-files/analyze-rule-on-files)
 
@@ -64,7 +64,8 @@
   core/analyze-rules-parallel)
 
 (def ^{:stratum 0} select-files-for-rule
-  "Select repo files matching a rule's :rule/applies-to file globs.
+  "Select repo files in a rule's :rule/applies-to path scope (file globs minus
+   exclude globs, as policy-pack/path-in-scope? decides).
    Args: repo-path (string repo root), rule (policy-pack rule map).
    Returns a lazy/clojure sequence of java.io.File, capped at the per-rule file
    limit, excluding files over the max size limit."

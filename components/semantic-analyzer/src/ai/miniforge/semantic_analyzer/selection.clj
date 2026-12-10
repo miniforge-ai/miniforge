@@ -5,11 +5,18 @@
   "What the analyzer judges: which rules need an LLM at all, and which
    files are in a rule's path scope and small enough to send.
 
-   Layer 0: behavioral-rule filtering, glob matching, path relativization,
+   A rule's path scope is `policy-pack/path-in-scope?`, the test the
+   workflow gate applies through `filter-applicable-rules`. A second glob
+   implementation here would judge a different file set than the gate
+   counts: java.nio's `**/*` skips root-level files, so a rule with no
+   globs was reported passed for a root file nobody judged.
+
+   Layer 0: behavioral-rule filtering, path scope, path relativization,
      size predicates
    Layer 1: the per-file judgeability predicates (over Layer 0)
    Layer 2: repo file selection for one rule (over Layer 1)"
   (:require
+   [ai.miniforge.policy-pack.interface :as policy-pack]
    [ai.miniforge.semantic-analyzer.limits :as limits]
    [clojure.java.io :as io]))
 
@@ -21,12 +28,12 @@
   [pack-rules]
   (filterv :rule/knowledge-content pack-rules))
 
-;; NOTE: This mirrors compliance-scanner.scan/globs->file-pred.
-;; Glob matching should be extracted to repo-index component.
-(defn- ^{:stratum 0} glob-matcher
-  "Create a PathMatcher for a glob pattern."
-  [glob]
-  (.getPathMatcher (java.nio.file.FileSystems/getDefault) (str "glob:" glob)))
+(defn ^{:stratum 0} in-rule-scope?
+  "True when `file-path` is inside `rule`'s path scope: it matches one of the
+   rule's `:file-globs` (every path does when there are none) and none of its
+   `:exclude-globs`."
+  [rule file-path]
+  (policy-pack/path-in-scope? (get rule :rule/applies-to) file-path))
 
 (defn ^{:stratum 0} relativize
   "Get the relative path of a file from a root directory."
@@ -47,34 +54,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} file-matches-globs?
-  "Check if a file path matches any of the rule's file globs and none of its
-   exclude globs. Nil when no file glob matches, false when an exclude glob
-   does."
-  [file-path globs exclude-globs]
-  (let [path     (java.nio.file.Paths/get file-path (into-array String []))
-        matches? #(.matches (glob-matcher %) path)]
-    (when (some matches? globs)
-      (not-any? matches? exclude-globs))))
-
 (defn ^{:stratum 1} judgeable-file?
   "True when a changed-file entry has the string path/content shape the judge
-   needs and is under the size limit. (A non-string path would throw in the glob
-   match, so this guards it.)"
+   needs and is under the size limit."
   [{:keys [path content]}]
   (and (string? path) (string? content) (file-under-size-limit? content)))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} select-files-for-rule
-  "Select files from repo that match a rule's file globs and none of its
-   exclude globs. Limits to max-files-per-rule, skips files over
-   max-file-size-bytes."
+(defn ^{:stratum 1} select-files-for-rule
+  "Select files from repo that are in the rule's path scope. Limits to
+   max-files-per-rule, skips files over max-file-size-bytes."
   [repo-path rule]
-  (let [globs    (get-in rule [:rule/applies-to :file-globs] ["**/*"])
-        excludes (get-in rule [:rule/applies-to :exclude-globs])]
-    (->> (file-seq (io/file repo-path))
-         (filter #(.isFile %))
-         (filter under-size-limit?)
-         (filter #(file-matches-globs? (relativize repo-path %) globs excludes))
-         (take limits/max-files-per-rule))))
+  (->> (file-seq (io/file repo-path))
+       (filter #(.isFile %))
+       (filter under-size-limit?)
+       (filter #(in-rule-scope? rule (relativize repo-path %)))
+       (take limits/max-files-per-rule)))

@@ -27,11 +27,10 @@
    Layer 0: parse-datever, glob-matches? (a delegate to the `glob`
      namespace, which owns the pattern syntax), decode-signature,
      dedupe-by-id, artifact-paths
-   Layer 1: compare-versions (over parse-datever), path-in-scope? (over
-     glob-matches?), artifact-matches-globs? (over glob-matches? and
-     artifact-paths)
-   Layer 2: latest-version (over compare-versions), rule-applies? (over
-     artifact-matches-globs?)"
+   Layer 1: compare-versions (over parse-datever), artifact-matches-globs?
+     (over glob-matches? and artifact-paths)
+   Layer 2: latest-version (over compare-versions), rule-applies? and
+     path-in-scope? (over artifact-matches-globs?)"
   (:require
    [ai.miniforge.policy-pack.glob :as glob]
    [clojure.string :as str]))
@@ -97,35 +96,14 @@
         vb (or (parse-datever b) [0 0 0])]
     (compare va vb)))
 
-(defn ^{:stratum 1} path-in-scope?
-  "Whether `path` is inside a rule's `:rule/applies-to` path scope.
-
-   Scope is `:file-globs` minus `:exclude-globs`. Absent or empty
-   `:file-globs` means every path is included, as before. `:exclude-globs`
-   is checked in either case and wins — a rule scoped by `alwaysApply`
-   alone is still path-tested here, and the carve-out has to reach it.
-
-   This is the ONE place the two-sided rule lives. Both `rule-applies?`
-   below and `applicability/rule-applies-to-artifact?` call it, so an
-   exclusion cannot be honoured on one path and ignored on the other.
-
-   Arguments:
-   - applies-to - A rule's :rule/applies-to map (may be nil)
-   - path       - Artifact path, '/'-delimited (nil is treated as \"\")
-
-   Returns:
-   - true when the rule's path scope covers `path`"
-  [applies-to path]
-  (let [{:keys [file-globs exclude-globs]} applies-to
-        p (or path "")]
-    (and (or (empty? file-globs)
-             (boolean (some #(glob-matches? % p) file-globs)))
-         (not-any? #(glob-matches? % p) exclude-globs))))
-
 (defn ^{:stratum 1} artifact-matches-globs?
   "True when any of the artifact's paths is in scope: it matches one of
    `file-globs` (any path does when they are empty) and none of
-   `exclude-globs`."
+   `exclude-globs`. An exclusion wins, with or without `file-globs`.
+
+   This is the one implementation of a rule's path scope. `rule-applies?`,
+   `applicability/rule-applies-to-artifact?` and `path-in-scope?` all call
+   it, so an exclusion cannot hold on one path and not on another."
   [file-globs exclude-globs artifact]
   (letfn [(matches-any? [globs path] (some #(glob-matches? % path) globs))
           (in-scope? [path]
@@ -165,6 +143,23 @@
      (or (nil? phases)
          (empty? phases)
          (contains? phases (:phase context))))))
+
+(defn ^{:stratum 2} path-in-scope?
+  "Whether one `path` is inside a rule's `:rule/applies-to` path scope:
+   `artifact-matches-globs?` for a single-path artifact. For callers that
+   test files one at a time, such as the compliance scanner and the
+   semantic judge.
+
+   Arguments:
+   - applies-to - A rule's :rule/applies-to map (may be nil)
+   - path       - '/'-delimited path (nil is treated as \"\")
+
+   Returns:
+   - true when the rule's path scope covers `path`"
+  [applies-to path]
+  (let [{:keys [file-globs exclude-globs]} applies-to]
+    (artifact-matches-globs? file-globs exclude-globs
+                             {:artifact/path (or path "")})))
 
 (defn ^{:stratum 2} latest-version
   "Get the latest version from a collection of version strings."

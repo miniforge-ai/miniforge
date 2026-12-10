@@ -23,8 +23,8 @@
    category selector matching lives in `scan-rule-selector`.
 
    File selection is NOT implemented here: `:file-pred` delegates to
-   `policy-pack/path-in-scope?`, the same predicate the workflow gate
-   reaches through `filter-applicable-rules`. Two glob implementations
+   `policy-pack/path-in-scope?`, the single-path form of the scope test the
+   workflow gate reaches through `filter-applicable-rules`. Two glob implementations
    would give a rule's declared `:exclude-globs` different meanings in the
    gate and in a scan — `**/*.sh` covers a root-level `build.sh` under
    policy-pack's matcher and not under java.nio's.

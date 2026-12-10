@@ -170,10 +170,10 @@
    empty means everything) minus `:exclude-globs`, with an exclusion
    winning.
 
-   This is THE path-scope question for a rule. Every consumer that decides
-   whether a rule covers a file goes through it, so a declared
-   `:exclude-globs` cannot mean one thing to the workflow gate and another
-   to a scanner."
+   It is the single-path form of the scope test `filter-applicable-rules`
+   applies for the workflow gate. The compliance scanner and the semantic
+   judge select files with it, so a declared `:exclude-globs` means the same
+   thing to all three."
   registry/path-in-scope?)
 
 (def ^{:stratum 0} compare-versions

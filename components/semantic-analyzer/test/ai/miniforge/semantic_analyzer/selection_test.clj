@@ -12,22 +12,10 @@
 ;; ============================================================================
 ;; File selection
 ;; ============================================================================
-(deftest ^{:stratum 0} file-matches-globs-test
-  (testing "matches Clojure globs"
-    (is (some? (sut/file-matches-globs? "src/core.clj" ["**/*.clj"] []))))
-
-  (testing "rejects non-matching extensions"
-    (is (nil? (sut/file-matches-globs? "src/core.py" ["**/*.clj"] []))))
-
-  (testing "matches nested directory patterns"
-    (is (some? (sut/file-matches-globs? "components/foo/src/bar.clj"
-                                        ["**/*.clj"] []))))
-
-  (testing "an exclude glob removes a file the include globs match"
-    (is (false? (sut/file-matches-globs? "test/fixtures/bar.clj"
-                                         ["**/*.clj"] ["**/fixtures/**"])))
-    (is (true? (sut/file-matches-globs? "test/unit/bar.clj"
-                                        ["**/*.clj"] ["**/fixtures/**"])))))
+(defn- ^{:stratum 0} scoped
+  "A rule whose :rule/applies-to is `applies-to`."
+  [applies-to]
+  {:rule/id :r :rule/applies-to applies-to})
 
 (deftest ^{:stratum 0} select-files-for-rule-test
   (testing "selects files matching rule globs from current repo"
@@ -52,3 +40,32 @@
 
   (testing "returns empty for empty input"
     (is (= [] (sut/behavioral-rules [])))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} in-rule-scope-test
+  (testing "matches Clojure globs"
+    (is (true? (sut/in-rule-scope? (scoped {:file-globs ["**/*.clj"]}) "src/core.clj"))))
+
+  (testing "rejects non-matching extensions"
+    (is (false? (sut/in-rule-scope? (scoped {:file-globs ["**/*.clj"]}) "src/core.py"))))
+
+  (testing "matches nested directory patterns"
+    (is (true? (sut/in-rule-scope? (scoped {:file-globs ["**/*.clj"]})
+                                   "components/foo/src/bar.clj"))))
+
+  (testing "an exclude glob removes a file the include globs match"
+    (let [rule (scoped {:file-globs ["**/*.clj"] :exclude-globs ["**/fixtures/**"]})]
+      (is (false? (sut/in-rule-scope? rule "test/fixtures/bar.clj")))
+      (is (true? (sut/in-rule-scope? rule "test/unit/bar.clj")))
+      (testing "including a directory at the repo root"
+        (is (false? (sut/in-rule-scope? rule "fixtures/bar.clj"))))))
+
+  (testing "a rule with no file globs covers root-level files"
+    (is (true? (sut/in-rule-scope? (scoped nil) "deps.edn")))
+    (is (true? (sut/in-rule-scope? (scoped {}) "build.clj"))))
+
+  (testing "a rule with no file globs still honours its exclude globs"
+    (let [rule (scoped {:exclude-globs ["docs/**"]})]
+      (is (false? (sut/in-rule-scope? rule "docs/readme.md")))
+      (is (true? (sut/in-rule-scope? rule "src/core.clj"))))))
