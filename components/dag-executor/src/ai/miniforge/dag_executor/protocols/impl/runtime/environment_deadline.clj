@@ -72,7 +72,8 @@
     "if command -v setsid >/dev/null 2>&1; then setsid \"$@\" & else \"$@\" & fi"
     "c=$!"
     "("
-    "  trap 'kill \"$z\" 2>/dev/null; exit 0' TERM"
+    ;; Reaps the killed sleep: a PID 1 that reaps nothing would keep it as a zombie.
+    "  trap 'kill \"$z\" 2>/dev/null; wait \"$z\" 2>/dev/null; exit 0' TERM"
     "  sleep \"$d\" & z=$!; wait \"$z\""
     ;; Past the deadline, the supervisor's stop must not cut the KILL short.
     "  trap '' TERM"
@@ -83,10 +84,10 @@
     ;; The watchdog holds none of the runtime CLI's streams open.
     ") </dev/null >/dev/null 2>&1 &"
     "w=$!"
-    ;; Drops the shell's notice of a stopped job; the command's stderr is its own.
+    ;; Each wait drops the shell's notice of a stopped job; the command's stderr is its own.
     "wait \"$c\" 2>/dev/null; s=$?"
     "kill \"$w\" 2>/dev/null"
-    "wait \"$w\"; t=$?"
+    "wait \"$w\" 2>/dev/null; t=$?"
     "kill -KILL -\"$c\" 2>/dev/null"
     (str "[ \"$t\" = " process/timeout-exit-code " ] && exit " process/timeout-exit-code)
     "exit \"$s\""]))

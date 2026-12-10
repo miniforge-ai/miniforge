@@ -38,7 +38,12 @@ checkout after the caller had moved on.
    4. A command that exits first keeps its own exit status and output. The
       supervisor then kills what is left of its process group, so a
       background job it started cannot run on past the deadline.
-   5. `host-timeout-ms` bounds the host's CLI ten seconds past the deadline,
+   5. The watchdog waits for the sleep it kills. A container whose PID 1
+      reaps nothing (the default `sleep infinity`) is left no zombie.
+   6. Both of the supervisor's waits drop the shell's notice of a stopped
+      job. A fast command can finish before the watchdog sets its trap,
+      and the notice would otherwise land in the command's stderr.
+   7. `host-timeout-ms` bounds the host's CLI ten seconds past the deadline,
       so the supervisor normally ends the call.
 2. OCI `exec-in-container` runs every bounded command under the supervisor.
    Its default deadline (five minutes) is unchanged, and `:timeout-ms nil`
@@ -69,16 +74,22 @@ checkout after the caller had moved on.
    4. The deadline holds with an unwritable `$TMPDIR`.
    5. Kubernetes exec output past the capture limit ends the call with exit
       141 and says why.
-3. Six mutations each fail a test:
+   6. 100 fast commands in a row print no job notice; the previous script
+      printed one on about half.
+   7. The watchdog's `sleep` still has the watchdog as its parent when it
+      exits. A stand-in `sleep` records its parent at start and at exit.
+3. Seven mutations each fail a test:
    1. no supervisor in OCI exec;
    2. no supervisor in Kubernetes exec;
    3. no KILL step;
    4. the supervisor's job notice kept;
    5. `kubectl exec` through uncapped `shell/sh`;
    6. the first version's supervisor, which used a marker file and left a
-      finished command's background jobs running.
+      finished command's background jobs running;
+   7. the second version's, which left the killed sleep unreaped and kept
+      one job notice.
 4. The full dag-executor suite passes (580 tests, 2499 assertions), and so
-   does the integration test (8 tests, 26 assertions).
+   does the integration test (10 tests, 30 assertions).
 
 ## Deployment Plan
 

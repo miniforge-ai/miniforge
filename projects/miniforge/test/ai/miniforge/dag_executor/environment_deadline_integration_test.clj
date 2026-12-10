@@ -59,6 +59,20 @@
   "Bytes written past the capture limit, so the cap must trip."
   1024)
 
+(def ^{:stratum 0 :private true} race-runs
+  "How many fast commands to supervise back to back: the first script
+   printed a job notice on about half of them."
+  100)
+
+(def ^{:stratum 0 :private true} sleep-exit-delay
+  "Seconds the stand-in `sleep` takes to exit after TERM, so a watchdog
+   that does not wait for it has exited first."
+  "0.5")
+
+(def ^{:stratum 0 :private true} poll-seconds
+  "How often a fixture command checks for the file it waits on."
+  "0.05")
+
 (def ^{:stratum 0 :private true} missing-tmpdir
   "A TMPDIR that does not exist, so nothing can be written there."
   "/nonexistent/miniforge-tmp")
@@ -88,6 +102,16 @@
   (parse-long (str/trim (slurp file))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} parent-recording-sleep! [dir]
+  (executable! (io/file dir "sleep")
+               (str "#!/bin/sh\n"
+                    "trap 'kill \"$k\" 2>/dev/null; /bin/sleep " sleep-exit-delay "; "
+                    "ps -o ppid= -p $$ > \"" dir "/ppid-at-exit\"; exit 0' TERM\n"
+                    "ps -o ppid= -p $$ > \"" dir "/ppid-at-start\"\n"
+                    "/bin/sleep \"$1\" & k=$!\n"
+                    ": > \"" dir "/started\"\n"
+                    "wait \"$k\"\n")))
 
 (defn ^{:stratum 1} stopped-within-reap-wait? [pid]
   (let [handle (.orElse (java.lang.ProcessHandle/of pid) nil)]
@@ -124,6 +148,15 @@
                     "while [ \"$1\" != -- ]; do shift; done; shift\n"
                     "exec \"$@\"\n")))
 
+(deftest ^{:stratum 1} a-fast-command-gets-no-job-notice-test
+  (testing "the watchdog is cancelled before or after it sets its trap: either way stderr stays silent"
+    (let [loop-script (str "i=0; while [ $i -lt " race-runs " ]; do "
+                           "sh -c \"$1\" sh " (sut/deadline-seconds roomy-deadline-ms) " true || exit 1; "
+                           "i=$((i+1)); done")
+          reply (shell/sh "sh" "-c" loop-script "sh" sut/supervisor-script)]
+      (is (= 0 (:exit reply)))
+      (is (= "" (:err reply))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} a-command-past-its-deadline-is-stopped-with-its-children-test
@@ -149,6 +182,21 @@
     (is (= 0 (:exit reply)))
     (is (< (:elapsed-ms reply) sut/host-grace-ms))
     (is (stopped-within-reap-wait? (pid-in pid-file)) "a job left in the command's group does not run on to the deadline")))
+
+(deftest ^{:stratum 2} the-watchdog-reaps-its-sleep-test
+  (testing "the watchdog waits for the sleep it kills, so no zombie is left for PID 1"
+    (let [dir (temp-dir)
+          started (io/file dir "started")
+          wait-for-sleep ["sh" "-c" (str "while [ ! -e '" started "' ]; do /bin/sleep " poll-seconds "; done")]]
+      (parent-recording-sleep! dir)
+      (run-supervised dir roomy-deadline-ms wait-for-sleep
+                      {"PATH" (str dir ":" (path-with-setsid dir))})
+      (let [exit-file (io/file dir "ppid-at-exit")
+            exited? (.exists exit-file)]
+        (is exited? "the sleep exited before the supervisor returned")
+        (is (= (str/trim (slurp (io/file dir "ppid-at-start")))
+               (when exited? (str/trim (slurp exit-file))))
+            "the sleep's parent was still the watchdog when it exited")))))
 
 (deftest ^{:stratum 2} the-deadline-holds-without-a-writable-tmpdir-test
   (let [dir (temp-dir)
