@@ -516,7 +516,10 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    such as the task's Job, is deleted before the pod. Teardown MUST NOT force-delete a pod with a zero grace
    period. That removes the pod object before the kubelet reports its containers stopped, and they may still
    run (N11 §4.4: an acknowledged request is not confirmed termination). A graceful delete keeps the object
-   until that report. While a selected pod remains, its policy stays and release fails, as in §2.3. Teardown
+   until that report. While a selected pod remains, its policy stays and release fails, as in §2.3. A pod
+   that full stop (N11 §4.4) deleted with a zero grace period still counts as remaining: nothing on the API
+   server then shows whether its containers stopped. Its policy stays and release fails, naming the pod, until
+   an operator records that the node no longer runs its containers. Teardown
    does not rely on deleting a namespace. §10 gives a task's objects no namespace of their own, and namespace
    deletion sets no order among the objects it removes, so a policy could go while its pod still terminates. A
    substrate that does give each environment a namespace deletes the pods first all the same.
@@ -568,7 +571,7 @@ substrate (§2.4).
 | N11D2.EG.16 | MUST | Record every refusal with a §7.1 reason; answer in HTTP only when the connection can carry it (§3.3, §7.1). |
 | N11D2.EG.17 | MUST | Remove the capsule, then the sidecar, then the network; remove only resources labeled with this acquisition's ownership id; fail release while one remains (§2.3). |
 | N11D2.EG.18 | MUST | Remove `Range` and `If-Range` from intercepted requests; refuse a `206`; remove digest fields from intercepted responses (§5.4). |
-| N11D2.EG.19 | MUST | On Kubernetes, create the NetworkPolicies before the pods; delete one only when no pod it selects remains; never force-delete a pod in teardown (§10). |
+| N11D2.EG.19 | MUST | On Kubernetes, create the NetworkPolicies before the pods; delete one only when no pod it selects remains; never force-delete a pod in teardown; keep the policy of a pod full stop force-deleted until its stop is confirmed (§10). |
 
 ### Test Obligations
 
@@ -611,7 +614,8 @@ substrate (§2.4).
     stub `206` response is refused with `502` and `response-partial`. A stub response with `Content-Digest`
     and `Repr-Digest` headers and a `Content-Digest` trailer arrives without them.
 17. On Kubernetes, a task pod held in deletion keeps its NetworkPolicy, and release fails until the pod is gone.
-    No NetworkPolicy is deleted while a pod it selects remains.
+    No NetworkPolicy is deleted while a pod it selects remains. After full stop force-deletes the task pod,
+    its policy stays and release fails until the operator's record that its containers stopped.
 
 ---
 
