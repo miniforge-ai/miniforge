@@ -7,7 +7,7 @@
 # N13-delta — Rule Graph Query for Policy Delivery
 
 **Version:** 0.1.0-draft
-**Date:** 2026-10-19
+**Date:** 2026-12-09
 **Status:** Draft
 **Conformance:** MUST / SHOULD
 **Amends:** N13 §4, §5.4, §6.2, §7.2, §9–§11
@@ -49,8 +49,8 @@ This delta defines:
 ### 1.1 Non-Goals
 
 1. No change to which rules the policy gates select. D8 records a gate pack-set gap that N4 owns.
-2. No change to how Claude Code or Cursor read `.mdc` files. That path stays frontmatter-driven.
-3. No fix for the blocked standards re-pin. §7.7 adds the diff that makes a re-pin reviewable.
+2. No change to how Claude Code or Cursor load rules (§2.1 item 7). Those paths stay frontmatter-driven.
+3. No change to the standards pin. §7.7 adds the diff that makes a re-pin reviewable.
 4. No dependency on thesium-workflows. Cross-cutting infrastructure stays in miniforge.
 5. No free-form Datalog for agents. Agents call named queries with bounded results.
 
@@ -60,6 +60,7 @@ This delta defines:
 
 Measured on `main` at `a16f06778` on 2026-10-19 by calling the shipped functions in a REPL. Tokens are characters
 divided by 4. The run loaded 62 rules: 59 from the standards pack and 3 built-ins. No user or repo packs existed.
+§2.1–§2.4 report that run. §2.5 records what main has changed since, re-checked at `21deea8fe` on 2026-12-09.
 
 ### 2.1 Paths
 
@@ -82,7 +83,9 @@ divided by 4. The run loaded 62 rules: 59 from the standards pack and 3 built-in
 6. **Compiler.** `mdc->rule` maps `alwaysApply: true` to `:rule/always-inject? true`. The same flag sets the default
    action (`:warn`, else `:audit`) and severity (`:high`, else `:low`). An explicit `enforcement.action` overrides
    the action. Phases come from the Dewey range, not from frontmatter.
-7. **IDE.** Claude Code and Cursor read `alwaysApply` and `globs` from the submodule's `.mdc` files directly.
+7. **IDE.** Neither IDE reads the submodule. At `21deea8fe`, Cursor reads `.cursor/rules/**/*.mdc`, a checked-in
+   copy of 17 rules, 13 of which differ from the pinned standards. Claude Code reads `.claude/CLAUDE.md`, which
+   imports `agents.md`, and `.claude/rules/ui.md`, which carries its own `paths:` globs.
 
 ### 2.2 Size per Phase
 
@@ -132,12 +135,35 @@ gate never checks.
    `clojure-exception-handling` and `header-copyright`.
 8. **D8.** No single rule resolution. Delivery concatenates packs without override-by-id, so a duplicate id yields
    two entries. The always-inject branch skips `:rule/enabled?`. Delivery honors `:disabled-pack-ids` and the gate
-   does not. The standards pack id is a string, while the documented config uses keywords. Applicability has two
+   does not. The gate compiles each pack's checks on its own and never resolves rules across packs. The standards
+   pack id is a string, while N4 §2.2 and the documented config use keywords. Applicability has two
    predicates: `filter-applicable-rules`, used by the gate and delivery, ignores `:repo-types`. The registry's
    `rule-applies?` checks it. No compiled standards rule declares repo types today.
 9. **D9.** The semantic judge skips files. The batched judge drops any changed file of 50,000 bytes or more without
    a call. The gate still reports the rule `:passed`, because it counts glob applicability, not judged files.
    Fixing that report belongs to the gate (open question 8).
+
+### 2.5 Re-check at `21deea8fe`
+
+The standards pack now holds 63 rules. The four new ones are `ui-restraint` (060), `ruby-rails` (280),
+`ruby-stratified-files` (281) and `pr-merge-gate` (723).
+
+1. **D7.** Closed. The submodule moved to `ab861d1`, standards `main`, on 2026-12-08. The four predicted
+   enforcement changes shipped with it.
+2. **D1, glob part.** Closed. Review passes the changed paths as `:artifact/paths`, and release passes its file
+   paths. Glob-scoped rules reach the reviewer and the releaser, and exclude globs apply. Test Obligation 1
+   already passes. §2.3 items 2 and 3 still hold.
+3. **D4.** It happened. `:std/clojure` is now `:audit`/`:low`. Rule 211 kept `:hard-halt` but lost always-inject.
+   Both still reach review through their globs, and both stay in the seed.
+4. **D5.** Release now also receives the glob-matched rules for its files, so §2.2's release size is a floor.
+5. **Coverage.** 11 rules have an acting check: 9 semantic `:hard-halt` (003–009, 050, 211) and 2 content scans
+   (212, 740). Three content scans do not block (210, 730, 810). The other 49 are semantic, 18 `:warn` and 31
+   `:audit`. 26 rules are always-inject.
+6. **Gate demotion.** The gate blocks on a judge finding only inside the forms a change edits
+   (`gate.policy-pack.scope`). A finding the judge grades minor does not block (`gate.policy-pack.demotion`).
+7. **D10, new.** The semantic judge matches globs with `java.nio` PathMatcher, whose `**/*` needs a directory. A
+   rule with no file globs, such as 003–009 and 050, is never judged on a root-level file like `deps.edn`. The
+   gate still reports the rule `:passed`, as in D9.
 
 ---
 
@@ -150,8 +176,8 @@ gate never checks.
 5. **Manifest entry.** Rule id, Dewey code, title and enforcement class, without behavior text.
 6. **Unfold.** Fetching a rule's behavior or body by id (N12 §6.2).
 
-The rule graph is a derived index of N1 §2.7 policy packs. A delivery set is the policy part of an N1 §2.28 context
-pack: ids and behavior first, bodies only on demand.
+The rule graph is a derived index of N1 §2.7 policy packs. A delivery set is a new part of an N1 §2.28 context pack:
+ids and behavior first, bodies only on demand. It is not `:context/policy`, which carries the policy envelope.
 
 ---
 
@@ -170,7 +196,8 @@ Every attribute is a projection of pack or ledger data. Whether a check acts dep
 its detector. So the static check kind (§7.7) is a rule attribute, and the shared detector node records only its
 kind. Rule text, meaning title, behavior and body, resolves from
 the pack by id (§4.4). The graph reads `:rule/applies-to` as the compiled map of
-`:phases`, `:file-globs` and `:task-types`, not as the N4 §2.3 vector.
+`:phases`, `:file-globs`, `:exclude-globs` and `:task-types`, not as the N4 §2.3 vector. `:repo-types` and
+`:resource-patterns` add no edges; the §4.6 predicate tests them.
 
 ### 4.2 Edges
 
@@ -178,6 +205,7 @@ the pack by id (§4.4). The graph reads `:rule/applies-to` as the compiled map o
 |---|---|---|
 | `:in-category` | rule → category | Dewey code |
 | `:governs` | rule → glob scope | `:rule/applies-to :file-globs` |
+| `:excludes` | rule → glob scope | `:rule/applies-to :exclude-globs` |
 | `:applies-in` | rule → phase scope | `:rule/applies-to :phases` |
 | `:applies-to-task` | rule → task-type scope | `:rule/applies-to :task-types` |
 | `:checked-by` | rule → detector | `:rule/detection` |
@@ -205,7 +233,9 @@ differently. An inferred edge MUST record a digest of the matched text, so a sca
 5. A shipped graph is a reviewable build output, never an authority. A matching recorded digest does not
    authenticate the graph content. The runtime MUST NOT use a shipped graph unless it is byte-identical to the
    load-time rebuild. When the two differ, the runtime MUST use the rebuild and emit a fact. Trust comes from the
-   signed pack (N4 §8) through the rebuild, so the graph needs no signature of its own.
+   signed pack (N4 §8) through the rebuild, so the graph needs no signature of its own. The shipped standards pack
+   is unsigned today, and no load path verifies a signature. Until one does, the rebuild is only as trusted as the
+   pack file.
 6. The graph MUST NOT store rule text: no title, behavior or body. Rule text resolves from the pack by id.
 7. The graph MUST NOT be edited by hand. Corrections go to the standards source or the compiler.
 8. The graph SHOULD ship as a separate artifact beside its pack, `packs/<pack>.graph.edn`. Pack bytes then stay
@@ -215,16 +245,18 @@ differently. An inferred edge MUST record a digest of the matched text, so a sca
 
 Queries MUST be pure functions over in-memory data in the `policy-pack` component. They MUST run under both
 Babashka and the JVM, because the CLI project runs on Babashka without the Datalevin pod. The standards graph is
-small: 59 rules and about 100 rule-to-rule edges. The ledger is per-repo runtime state under a gitignored path (N13
-§5.3). A store built on the existing `datalevin` component MAY serve the cross-repo stage (N13 §6) in Fleet.
+small: 63 rules and about 100 rule-to-rule edges. The ledger is per-repo runtime state (N13 §5.3), kept under a
+gitignored path. A store built on the existing `datalevin` component MAY serve the cross-repo stage (N13 §6) in Fleet.
 
 ### 4.6 One Resolver
 
 Delivery and classification MUST consume one resolved rule set from one `policy-pack` function. That function
-applies the pack set, `:disabled-pack-ids` with one normalized id type, override-by-id (`resolve-rules`) and
-`:rule/enabled?`. Applicability MUST use one predicate for every `:rule/applies-to` field, the one the gates use.
-Delivery then never filters on a field the gates ignore, or the reverse. This fixes D8 for delivery. Whether the
-gates adopt the same pack set, or check `:repo-types`, is for N4 (open question 7).
+applies the pack set, `:disabled-pack-ids` with one normalized id type, N4 §5.3.2 conflict resolution and
+`:rule/enabled?`. Today's `resolve-rules` differs from N4 §5.3.2. It keeps the later pack's fields, where N4 keeps
+the owning pack's, and it escalates the action as well as the severity. Applicability MUST use one predicate for
+every `:rule/applies-to` field, the one the gates use. Delivery then never filters on a field the gates ignore, or
+the reverse. This fixes D8 for delivery. Whether the gates adopt the same pack set, or check `:repo-types`, is for
+N4 (open question 7).
 
 ---
 
@@ -258,7 +290,8 @@ availability.
 
 At review and release, `:changeset` MUST come from the artifact resolution the policy gates use. It MUST NOT come
 from `:files-in-scope`, which describes intended scope rather than the change. An empty resolved changeset stays
-empty at those phases.
+empty at those phases. Today review (`resolve-implement-artifact`), release (`release-file-paths`) and the gates
+(`policy-artifact`) each resolve the artifact their own way.
 
 The query runs these steps in order:
 
@@ -272,10 +305,12 @@ The query runs these steps in order:
 2. **Classify.** Compute each candidate's enforcement class (§7.2).
 3. **Rank.** Always-on rules come first, then failed rules, then rules one edge from a failed rule. Next comes ledger
    rank (N13 §5.4), once the ledger is confident. Ties break on the number of matching paths, then on citations from
-   other candidates. Then come the bootstrap prior and rule id. The prior is the N13 Appendix A order, held as data.
+   other candidates. Then come the bootstrap prior and rule id. The prior is the order of
+   `bootstrap-seed-rule-order`, which maps N13 Appendix A to rule ids, held as data (§9 item 2).
 4. **Fit.** Emit behavior text in rank order up to the behavior budget. Emit the remaining candidates as manifest
    entries up to the manifest budget. Report the rest as a count. The behavior budget defaults to N13 §4.5's
-   `:guidance/max-tokens`.
+   `:guidance/max-tokens`. No code reads that key yet; today's cap is the private `guidance-max-chars`, 12,000
+   characters.
 
 Edges shape rank and serve the `related` query. The push block lists candidates only, so an edge never pulls an
 out-of-scope rule into a prompt.
@@ -334,17 +369,18 @@ Also applicable (ids only):
 ```
 
 1. Every delivered rule MUST show its id. This fixes D3.
-2. The block MUST name the pack versions and the graph digest. This is the N13.PI.1 provenance record.
+2. The block MUST name each rule's pack and version, the phase's tier, and the graph digest. This is the
+   N13.PI.1 provenance record: origin, tier and version per rule.
 3. The always-on part SHOULD be byte-stable across sessions, so it can sit in a cached system-prompt prefix.
 
 ### 6.2 Pull Tools
 
-The MCP context server registers four tools in `tool-registry.edn`: `rules_get` (`rule`), `rules_related`
+The MCP context server adds four tools to the six in `tool-registry.edn`: `rules_get` (`rule`), `rules_related`
 (`related`), `rules_for_paths` (`rules-for-paths`) and `rules_search` (`search`). Each result MUST be bounded in
 size. The push block MUST be complete without the tools, since every candidate is listed or counted. An agent CLI
 without MCP loses detail, not coverage. The tools supersede the `lookup_policy` plan in
-`work/knowledge-mcp-query.spec.edn`. That plan's backing function, `knowledge/lookup-policy-rules`, exists, but its
-MCP tool was never built.
+`work/knowledge-mcp-query.spec.edn`. That plan backs its tool with a new `policy-pack/query-rules`, and neither
+exists. The separate `knowledge/lookup-policy-rules` searches rule notes, and no tool exposes it.
 
 ### 6.3 Per Phase
 
@@ -356,7 +392,8 @@ MCP tool was never built.
 | review | enforcement | every rule applicable to the changeset, matched per file, with behavior; bodies per §7.4 |
 | release | guidance | rules about the branch, commit or PR (Dewey 7xx with `:release`), behavior only |
 
-Per-file matching at review closes the glob part of D1, as the gate already matches per file. The release narrowing
+Main already passes the changed paths to review, which closed the glob part of D1 (§2.5 item 2). Per-file
+matching adds which file each rule matched, for attribution. The release narrowing
 fixes D5. The releaser writes the branch, commits and PR text after review has run. Rules about those artifacts
 (710, 715, 721, 722) therefore have no reviewer. They are `:unenforced` for release artifacts until a release-phase
 check exists (open question 6).
@@ -391,8 +428,9 @@ Those gates evaluate the complete applicable set (N13 §2.1). Coverage checks ru
 Classification covers every resolved rule (§4.6), not only the rules the gates load. It reads gate coverage and
 reviewer availability from the `:enforcement` snapshot (§5.1).
 
-1. The gate's predicates for whether a check runs MUST move into the `policy-pack` interface. Today they are private
-   to the gate. Gate and graph then call one definition.
+1. The gate's predicates for whether a check runs MUST move into the `policy-pack` interface. Today they live in
+   `gate.policy-pack.rules`, some public and some private, and none is in that interface. Gate and graph then
+   call one definition.
 2. A rule from a pack the gates do not load is `:judged` at best. The built-ins `:400-check-existing-work` and
    `:420-structural-validity` are examples. Both apply at implement only, so both are `:unenforced`. A rule whose
    resolved definition differs from the one the gates check is also `:judged` at best (§5.1).
@@ -402,6 +440,8 @@ reviewer availability from the `:enforcement` snapshot (§5.1).
    path, as the judge does for large files (D9), the rule is `:judged` for that changeset.
 5. A `:checked` rule's detector often covers one pattern of a longer rule. `:std/clojure` is an example. The rest of
    such a rule is enforced only through the reviewer.
+6. `:gated` means the check can block, not that every finding does. The gate demotes some judge findings (§2.5
+   item 6).
 
 The classes describe what the gate does today, including semantic rules gated by an LLM judge. N13 §8 describes
 which rules should gate. This delta changes neither.
@@ -424,13 +464,13 @@ Moving reviewer rule bodies behind `rules_get` MUST wait for a calibration resul
 component. Judge recall with on-demand bodies MUST be non-inferior to recall with full bodies on a fixed review set.
 Until then, the bodies of `:checked` and `:judged` rules stay in the reviewer prompt. Overflow keeps the existing
 multi-session split in `review-session-systems`. That split MUST cut on rule boundaries, so each rule's id stays with
-its text.
+its text. Today it cuts on blank-line paragraphs (`agent/reviewer/addendum.clj`), so a rule can span two sessions.
 
 ### 7.5 Correction to N13 §9
 
 N13 §9 says a pruned rule can never escape enforcement. That holds for `:gated` rules only. For `:checked` and
-`:judged` rules, the safety net is review delivery (§7.3). Ledger demotion (N13 §5.4, §6.2) MUST NOT remove such a
-rule from review delivery.
+`:judged` rules, the safety net is review delivery (§7.3). Ledger demotion (N13 §5.4) and cross-repo demotion (N13
+§6.2) MUST NOT remove such a rule from review delivery.
 
 ### 7.6 Frontmatter Decoupling
 
@@ -446,9 +486,9 @@ The end state: the compiler takes enforcement action and severity only from expl
    compiler MUST NOT derive either value from `alwaysApply`.
 
 An explicit action alone does not hold severity. With `enforcement.action: warn` and `alwaysApply: false`, today's
-compiler yields `:warn`/`:low`. Under this rule, D4's downgrade of `:std/clojure` shows in the re-pin diff. The fix
-is explicit `enforcement.action: warn` and `severity: high` upstream, after Stage 1 compiler support, before that
-re-pin.
+compiler yields `:warn`/`:low`. D4's downgrade of `:std/clojure` shipped in the December re-pin with no such diff
+(§2.5 item 3). Restoring `:warn`/`:high` takes explicit `enforcement.action: warn` and `severity: high` upstream,
+after Stage 1 compiler support.
 
 ### 7.7 Pack Diff
 
@@ -469,7 +509,7 @@ configuration. The v0 proposal follows. Its behavior text totals 3,054 character
 
 | Rule | Dewey | Reason |
 |---|---|---|
-| `:std/localization` | 050 | Required always-on; the 2026-06-08 dogfood failed 0/4 when it was buried |
+| `:std/localization` | 050 | `:hard-halt` on user-facing text; in today's seed |
 | `:std/result-handling` | 003 | `:hard-halt` on any source change; a miss costs a repair cycle |
 | `:std/validation-boundaries` | 004 | same |
 | `:std/exceptions-as-data` | 005 | same |
@@ -490,9 +530,11 @@ A separate standards PR SHOULD add two things to the rule format. First, a `rela
 optional edge type. Second, an explicit `enforcement.action` and severity on every rule. Neither reaches miniforge
 until the re-pin. Stage 1 works on the pinned content, using inferred edges.
 
-Miniforge matches globs with `registry.support/glob-matches?`, which differs from IDE matchers at edges. `**/*`
-matches the empty path, and a brace glob such as `**/*.{clj,cljc}` matches nothing. The graph and the gate MUST
-share this one function. The compiler MUST reject a glob that this function cannot match as written.
+On main, the gates and delivery match globs with `registry.support/glob-matches?`. The semantic judge and the
+compliance scanner use `java.nio` PathMatcher. Both differ from IDE matchers at edges. With the regex function,
+`**/*` matches the empty path, and a brace glob such as `**/*.{clj,cljc}` matches nothing. PathMatcher supports
+braces, but its `**/*` needs a directory (D10). The graph, the gates, the judge and the scanner MUST share one
+function. The compiler MUST reject a glob that this function cannot match as written.
 
 ---
 
@@ -549,7 +591,8 @@ These extend N13 §10:
 5. Plan-phase scope when the intent names no paths. All tracked files may be too broad.
 6. A release-phase check for branch, commit and PR rules (§6.3).
 7. Whether the gates should load the same pack set as delivery (D8, §4.6). That change belongs to N4.
-8. Whether the gate should report a file the judge skipped instead of `:passed` (D9). That change belongs to N4.
+8. What the gate reports when the judge skipped some applicable files (D9, D10). N3 defines `:passed` as evaluated
+   and clean, so a rule with no judged file already may not report it.
 
 ---
 
@@ -562,7 +605,7 @@ These extend N13 §10:
 | N13D.RG.3 | MUST | 1 | Resolve rules for delivery and classification with one `policy-pack` function (§4.6). |
 | N13D.RG.4 | MUST | 1, 2 | Select delivered rules with `delivery-set`: review and release in Stage 1, plan and implement in Stage 2 (§5.1, §10). |
 | N13D.RG.5 | MUST | 1, 2 | Account for every candidate as behavior, manifest entry or count, on the RG.4 schedule (§5.1). |
-| N13D.RG.6 | MUST | 1 | Show the id of every delivered rule, plus pack versions and the graph digest (§6.1). |
+| N13D.RG.6 | MUST | 1 | Show the id of every delivered rule, plus pack versions, tier and the graph digest (§6.1). |
 | N13D.RG.7 | MUST | 1 | Match review and release rules per changed file, with the gate's glob function (§5.1, §8). |
 | N13D.RG.8 | MUST NOT | 1 | Let `:policy-verify` or `:policy-review` rule selection read graph, delivery set or ledger (§7.1). |
 | N13D.RG.9 | MUST | 1 | Deliver every applicable `:checked` and `:judged` rule to review, with behavior text (§7.3). |
@@ -617,4 +660,5 @@ action, always-inject, detector and globs per rule.
 
 ---
 
-**Version History:** 0.1.0-draft (2026-10-19), initial proposal.
+**Version History:** 0.1.0-draft (2026-12-09), initial proposal. §2 was measured on 2026-10-19, and §2.5 re-checks
+it against main.
