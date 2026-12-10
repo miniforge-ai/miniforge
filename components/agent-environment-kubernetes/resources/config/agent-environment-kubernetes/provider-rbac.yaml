@@ -30,7 +30,8 @@
 # `<level>.node-selector` and `<level>.tolerations`, with that
 # RuntimeClass's own scheduling added as the API server merges it into
 # each pod; the pod policy's comment gives their line formats. Without the
-# parameter the pod policy refuses every pod. After changing the settings
+# parameter the pod policy refuses every pod in a namespace labelled as the
+# provider's. After changing the settings
 # or a RuntimeClass's scheduling, install again.
 #
 # Needs Kubernetes 1.30 or later (ValidatingAdmissionPolicy v1). kubectl
@@ -302,6 +303,11 @@ spec:
              c.readinessProbe.tcpSocket.host == ''))))
       message: "the provider may create only containers that drop every capability, cannot escalate privilege, bind no host port, set no security option of their own, and probe only by exec or by TCP without a host"
 ---
+# The API server reads a binding's parameter before it evaluates the
+# policy's match conditions, so with the parameter missing this binding
+# would refuse every pod created anywhere, during an install and after a
+# deletion. It therefore matches only namespaces labelled as the
+# provider's; the first policy keeps the provider's pods inside those.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
 metadata:
@@ -314,6 +320,10 @@ spec:
     name: miniforge-agent-environment-provider-placement
     namespace: miniforge-agent-environment
     parameterNotFoundAction: Deny
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: miniforge-agent-environment
   validationActions: ["Deny"]
 ---
 # RBAC's bind check limits which role the provider can bind; it cannot say

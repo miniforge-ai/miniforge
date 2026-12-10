@@ -56,6 +56,11 @@
 
 (def ^{:stratum 0} control-plane "node-role.kubernetes.io/control-plane")
 
+(def ^{:stratum 0} unmanaged-pod
+  "A pod an administrator makes in a namespace the provider did not make."
+  {:apiVersion "v1" :kind "Pod" :metadata {:name "confinement-unmanaged" :namespace "default"}
+   :spec {:containers [{:name "c" :image "docker.io/library/busybox:1.36"}]}})
+
 (defn- ^{:stratum 0} request [isolation]
   {:environment/isolation isolation :environment/tenant-id (random-uuid) :environment/run-id (random-uuid)
    :environment/task-id (random-uuid)
@@ -223,13 +228,16 @@
         (testing (str "given " shape " → refused")
           (is (refused-by? binding-policy (dry-run binding))))))))
 
-(deftest ^{:stratum 2} test-without-the-parameter-every-pod-is-refused
+(deftest ^{:stratum 2} test-without-the-parameter-every-provider-pod-is-refused
   (when kind-cluster
-    (let [own (probe-pod :isolation/shared-kernel)]
-      (is (admitted? (admin (:cluster/settings kind-cluster) ["delete" "configmap" "miniforge-agent-environment-provider-placement"
-                                                              "-n" "miniforge-agent-environment"] nil)))
+    (let [own (probe-pod :isolation/shared-kernel)
+          as-admin #(admin (:cluster/settings kind-cluster) % %2)]
+      (is (admitted? (as-admin ["delete" "configmap" "miniforge-agent-environment-provider-placement"
+                                "-n" "miniforge-agent-environment"] nil)))
       (testing "given the placement parameter deleted → the provider's own pod refused"
         (is (str/includes? (str (:kubectl/err (polled (complement admitted?) #(dry-run own)))) "no params found")))
+      (testing "given the placement parameter deleted → an administrator's pod outside the provider's namespaces admitted"
+        (is (admitted? (as-admin ["create" "-f" "-" "--dry-run=server" "-o" "name"] (json/generate-string unmanaged-pod)))))
       (testing "given it installed again → admitted"
         (is (installed? (kubernetes/install-access! (:settings *confined*) admin)))
         (is (admitted? (polled admitted? #(dry-run own))))))))
