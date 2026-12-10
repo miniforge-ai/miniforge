@@ -16,8 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.pr-monitor-primitives
-  "Constants and shell primitives for the PR monitor command."
+  "Constants, shell primitives and the operator logger for the PR monitor
+   command."
   (:require
+   [ai.miniforge.logging.interface :as logging]
    [babashka.process :as process]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -38,3 +40,13 @@
   "Run a command; babashka.process/sh, kept as one seam for tests."
   [& args]
   (apply process/sh args))
+
+(defn ^{:stratum 0} operator-logger
+  "Logger for the monitor: warnings and errors, human-readable, on stderr.
+   The handlers report a skipped comment (a fix refused because the
+   worktree is not at the PR's head or is dirty, an exhausted budget, a
+   failed fix) only through the monitor's :logger, so without one the
+   operator never sees it."
+  []
+  (logging/create-logger {:min-level :warn
+                          :config {:observability {:log-sinks [:stderr]}}}))

@@ -21,6 +21,7 @@
    the fix this monitor pushed on top of it."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
    [ai.miniforge.pr-lifecycle.monitor-fix-guard :as sut]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
@@ -99,17 +100,20 @@
       (is (nil? (sut/pushed-head state (assoc pr-x :pr/number 8)))))))
 
 (deftest ^{:stratum 1} change-request-on-wrong-branch-is-not-fixed-test
-  (testing "the handler refuses before spending budget or calling generate-fn"
+  (testing "the handler refuses before spending budget or calling generate-fn, and logs a warning"
     (let [calls (atom 0)
           budget-changed (atom false)
-          monitor (atom {:config (config calls)})]
+          [logger entries] (log/collecting-logger)
+          monitor (atom {:config (assoc (config calls) :logger logger)})]
       (with-redefs [sut/checked-out-branch (constantly {:branch "main" :sha "c1"})
                     state/get-or-create-budget (fn [_ pr-number] (budget/create-budget pr-number {}))
                     state/change-budget! (fn [& _] (reset! budget-changed true))]
         (is (= :worktree-not-on-pr-branch
                (:reason (handlers/handle-change-request monitor pr-x (change-request 1))))))
       (is (zero? @calls))
-      (is (false? @budget-changed)))))
+      (is (false? @budget-changed))
+      (is (= [[:warn :handler/worktree-not-on-pr-branch]]
+             (map (juxt :log/level :log/event) @entries))))))
 
 (deftest ^{:stratum 1} fixes-in-one-cycle-test
   (testing "after a pushed fix, the next change request on the same polled head may build on it; another commit may not"

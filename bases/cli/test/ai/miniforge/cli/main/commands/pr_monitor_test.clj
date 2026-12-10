@@ -26,20 +26,24 @@
      (e) prune anomaly path                → shared/exit! 1
      (f) nil-author path                   → shared/exit! 1
      (g) fresh --author path               → run-monitor!, no work-list load
-   Both paths that start a monitor hand it a generate-fn and the
-   --trusted-authors set; the LLM client is a mock, never the host's config."
+   Both paths that start a monitor hand it a generate-fn, the
+   --trusted-authors set and the operator logger; the LLM client is a
+   mock, never the host's config."
   (:require
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [babashka.process :as process]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.app-config :as app-config]
    [ai.miniforge.cli.config :as config]
    [ai.miniforge.cli.main.commands.pr-monitor :as sut]
+   [ai.miniforge.cli.main.commands.pr-monitor-primitives :as prim]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.logging.interface :as logging]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.schema.interface :as schema]))
 
@@ -95,6 +99,20 @@
       (when (= "exit!" (ex-message e))
         (:code (ex-data e))))))
 
+(deftest ^{:stratum 0} operator-logger-prints-warnings-on-stderr-test
+  (testing "a fix refusal reaches the operator on stderr; info entries and stdout stay quiet"
+    (let [err (java.io.StringWriter.)
+          out (with-out-str
+                (binding [*err* err]
+                  (let [logger (prim/operator-logger)]
+                    (logging/warn logger :pr-monitor :handler/worktree-dirty
+                                  {:message "Not fixing: /repo has uncommitted changes"})
+                    (logging/info logger :pr-monitor :handler/approval
+                                  {:message "Approval received on PR #7"}))))]
+      (is (str/includes? (str err) "[warn] pr-monitor/worktree-dirty - Not fixing: /repo"))
+      (is (not (str/includes? (str err) "Approval")))
+      (is (= "" out)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private sample-worklist
@@ -144,6 +162,7 @@
                                                         (reset! loop-author author)
                                                         {:comments-received 0})
                     pr-lifecycle/stop-pr-monitor-loop (fn [_] nil)
+                    prim/operator-logger              (constantly ::operator-logger)
                     context/create-llm-client         mock-llm-client
                     config/load-config                (constantly {})
                     app-config/pr-monitor-config      (constantly cli-cfg)
@@ -156,7 +175,8 @@
       (is (= "/some/repo" (:worktree-path @monitor-opts-seen)))
       (is (= "alice" (:self-author @monitor-opts-seen)))
       (is (fn? (:generate-fn @monitor-opts-seen)) "fixes need a generate-fn")
-      (is (= #{"jane" "bob"} (:trusted-authors @monitor-opts-seen))))))
+      (is (= #{"jane" "bob"} (:trusted-authors @monitor-opts-seen)))
+      (is (= ::operator-logger (:logger @monitor-opts-seen)) "refusals reach the operator"))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -239,6 +259,7 @@
                                                         (reset! loop-ran true)
                                                         {:comments-received 0})
                     pr-lifecycle/stop-pr-monitor-loop (fn [_] nil)
+                    prim/operator-logger              (constantly ::operator-logger)
                     context/create-llm-client         mock-llm-client
                     config/load-config                (constantly {})
                     ;; gh api user → return the configured default
@@ -257,7 +278,8 @@
       (is (= (* 60 1000) (:poll-interval-ms @monitor-opts-seen))
           "poll-interval-ms should derive from the PR entry's :pr/poll-interval (60 s)")
       (is (fn? (:generate-fn @monitor-opts-seen)) "the resume path gets a generate-fn too")
-      (is (= #{} (:trusted-authors @monitor-opts-seen))))))
+      (is (= #{} (:trusted-authors @monitor-opts-seen)))
+      (is (= ::operator-logger (:logger @monitor-opts-seen))))))
 
 (comment
   (clojure.test/run-tests 'ai.miniforge.cli.main.commands.pr-monitor-test)

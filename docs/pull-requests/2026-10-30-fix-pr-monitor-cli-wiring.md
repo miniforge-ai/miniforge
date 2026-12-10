@@ -43,16 +43,23 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    implementer collects every dirty file into its fix. The guard's git probes run in
    `release/local-git-env`, as the fix loop's git commands do, so an inherited `GIT_DIR` cannot
    point them at another repository.
+5. Both CLI paths give the monitor `pr-monitor-primitives/operator-logger`: warnings and errors,
+   human-readable, on stderr, configured as the CLI's preflight retry logger is. The handlers report
+   a skipped change request (a guard refusal, an exhausted budget, a failed fix) only through the
+   monitor's `:logger`, and neither path set one, so `mf pr monitor` never showed those refusals.
 
 ## Testing Plan
 
-1. `pr-monitor-test`: both monitor-starting paths receive a `generate-fn` and the parsed trusted
-   set (fails on main); the LLM client and config are stubbed, so no test reads host state.
+1. `pr-monitor-test`: both monitor-starting paths receive a `generate-fn`, the parsed trusted
+   set and the operator logger (fails on main); the LLM client and config are stubbed, so no test
+   reads host state. `operator-logger-prints-warnings-on-stderr-test`: a refusal warning is printed
+   on stderr; an info entry is not, and nothing goes to stdout.
 2. `pr-monitor-agent-test`: flag parsing, text arity on an HTTP backend, nil on failure, agent
    backends never called, fix arity delegates to the implementer; with `anthropic-api` and no
    `llm.model` the prompt's client carries the policy's model.
 3. `monitor-fix-guard-test`: refusals for no generate-fn, another branch, the same branch name at
-   another commit; the handler refuses before spending budget. On a real temporary git repository:
+   another commit; the handler refuses before spending budget and logs the refusal as a warning on
+   the monitor's logger. On a real temporary git repository:
    an untracked file or a modified tracked file is refused, an unpushed local commit on the PR's
    head is refused and the same commit recorded as this monitor's push is not, and the probes use
    the environment `release/local-git-env` gives. A second change request in one cycle builds on

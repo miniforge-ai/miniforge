@@ -83,11 +83,13 @@
 ;; Monitor session — compose the primitives with pr-lifecycle calls
 (defn- ^{:stratum 0} run-monitor!
   "Create a PR monitor from `mon-opts` plus the generate-fn and trusted
-   authors built from `cmd-opts`, install a shutdown hook, run the loop.
-   Single implementation shared by the fresh-monitor and resume paths."
+   authors built from `cmd-opts` and the operator logger, install a
+   shutdown hook, run the loop. Single implementation shared by the
+   fresh-monitor and resume paths."
   [mon-opts author cmd-opts]
   (let [monitor (pr-lifecycle/create-pr-monitor
-                 (merge mon-opts (pr-agent/monitor-agent-opts cmd-opts)))
+                 (merge mon-opts (pr-agent/monitor-agent-opts cmd-opts)
+                        {:logger (prim/operator-logger)}))
         ;; Guard nil: create-pr-monitor may not populate [:config :poll-interval-ms]
         ;; before the atom is first deref'd. Fall back to default-poll-interval-ms.
         eff-ms  (or (get-in @monitor [:config :poll-interval-ms])
