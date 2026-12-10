@@ -167,13 +167,16 @@
    check fails. Records each cluster call's server, TLS hostname and first
    two arguments in `calls`."
   [calls server tls-name]
-  (let [run (fx/provider-runner (atom []) healthy)]
+  (let [run  (fx/provider-runner (atom []) healthy)
+        view (cond-> server tls-name (str "\n" tls-name))]
     (fn [settings args stdin]
-      (if (= ["config" "view"] (take 2 args))
-        (fx/result 0 (cond-> server tls-name (str "\n" tls-name)))
-        (let [pinned [(:kubernetes/server settings) (:kubernetes/tls-server-name settings)]]
-          (swap! calls conj (conj pinned (vec (take 2 args))))
-          (if (= pinned [server tls-name]) (run settings args stdin) certificate-mismatch))))))
+      (let [config? (= ["config" "view"] (take 2 args))
+            pinned  [(:kubernetes/server settings) (:kubernetes/tls-server-name settings)]]
+        (when-not config? (swap! calls conj (conj pinned (vec (take 2 args)))))
+        (cond
+          config?                      (fx/result 0 view)
+          (= pinned [server tls-name]) (run settings args stdin)
+          :else                        certificate-mismatch)))))
 
 (defn- ^{:stratum 1} file-calls
   "Exec, write and read through `p` on the fixture target."
