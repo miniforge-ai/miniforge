@@ -76,7 +76,7 @@ None. Test code only.
 ## Related Issues/PRs
 
 Gate evidence for #2422 (tracker #2421). Stacked on #2578. The criteria,
-scenario and `gates.edn` entry follow in a second PR stacked on this one.
+scenario and `gates.edn` entry follow in #2738, stacked on this one.
 
 ## Checklist
 
