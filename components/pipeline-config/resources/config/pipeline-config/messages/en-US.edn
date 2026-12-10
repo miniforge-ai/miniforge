@@ -10,6 +10,9 @@
   :resolve/missing-stage-dep  "Stage dependency not found: {name}"
   :resolve/unknown-rule-type  "Unknown rule type: {type}"
 
+  ;; Plan binding
+  :bind/hash-mismatch         "The supplied {field} does not hash to the admitted plan's {field} hash."
+
   ;; Discovery
   :discover/scanning          "Scanning for pipelines in: {path}"
   :discover/found             "Found {count} pipeline(s)"

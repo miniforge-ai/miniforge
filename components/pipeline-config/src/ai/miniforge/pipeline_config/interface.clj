@@ -20,6 +20,7 @@
    Bridges raw pipeline EDN definitions and runnable pipeline maps."
   (:require [ai.miniforge.pipeline-config.discovery :as discovery]
             [ai.miniforge.pipeline-config.loader :as loader]
+            [ai.miniforge.pipeline-config.plan-binding :as plan-binding]
             [ai.miniforge.pipeline-config.resolver :as resolver]
             [ai.miniforge.pipeline-config.connector-registry :as conn-reg]
             [ai.miniforge.pipeline-config.rule-registry :as rule-reg]
@@ -66,6 +67,16 @@
    Takes a resolution context (see create-resolution-context)."
   [edn-config resolution-context]
   (resolver/resolve-pipeline edn-config resolution-context))
+
+(defn ^{:stratum 0} bind-plan
+  "Bind an admitted plan for execution: its stages, with the plan's ids and
+   dependencies, resolved against this worker's connector refs, dataset refs
+   and rule registry, with stage configs from the environment. `supplied` is
+   {:environment <as written> :inputs <map>}; each must hash to the plan's
+   hash, or the result is schema/failure. Returns schema/success with
+   :pipeline."
+  [plan supplied resolution-context]
+  (plan-binding/bind-plan plan supplied resolution-context))
 
 (defn ^{:stratum 0} load-and-resolve
   "Load a pipeline from path, then resolve with the given context.
