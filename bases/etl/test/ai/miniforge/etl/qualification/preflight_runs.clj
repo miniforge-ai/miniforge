@@ -88,6 +88,16 @@
            :rule-errors rule-errors)))
 
 ;; Files
+(defn ^{:stratum 0} workspace-root
+  "The nearest directory at or above the current one holding
+   workspace.edn, or \".\" when none does."
+  []
+  (loop [dir (.getAbsoluteFile (io/file "."))]
+    (cond
+      (nil? dir)                              "."
+      (.exists (io/file dir "workspace.edn")) (.getPath dir)
+      :else                                   (recur (.getParentFile dir)))))
+
 (defn- ^{:stratum 0} write-edn! [dir file-name value]
   (let [f (io/file dir file-name)]
     (spit f (pr-str value))

@@ -34,16 +34,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} repo-root
-  "The workspace root: the nearest directory up from here holding
-   workspace.edn."
-  []
-  (loop [dir (.getAbsoluteFile (io/file "."))]
-    (cond
-      (nil? dir)                              "."
-      (.exists (io/file dir "workspace.edn")) (.getPath dir)
-      :else                                   (recur (.getParentFile dir)))))
-
 (def ^{:stratum 0} ^:private pinned-build
   "A clean build at a fixed commit, so the harness can give a pass verdict
    on a dirty working tree."
@@ -64,7 +54,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} ^:private observed (delay (observe/observe (repo-root))))
+(def ^{:stratum 1} ^:private observed (delay (observe/observe (runs/workspace-root))))
 
 (defn- ^{:stratum 1} on-middle
   "Apply `f` to the middle stage's run."
@@ -73,7 +63,7 @@
 
 (deftest ^{:stratum 1} test-gate-is-registered
   (testing "the gate is valid, and bb qualify launches this namespace for its id"
-    (let [registry (edn/read-string (slurp (io/file (repo-root) "resources/qualification/gates.edn")))
+    (let [registry (edn/read-string (slurp (io/file (runs/workspace-root) "resources/qualification/gates.edn")))
           entry    (get registry (:gate/id preflight/gate))]
       (is (m/validate qualification/Gate preflight/gate))
       (is (= 'ai.miniforge.etl.qualification.preflight (:ns entry)))
@@ -83,7 +73,7 @@
   (testing "given this workspace and a clean build → the harness accepts the output and every criterion passes, in gate order"
     (runs/with-temp-dir
       (fn [dir]
-        (let [scenario #(preflight/scenario (repo-root))
+        (let [scenario #(preflight/scenario (runs/workspace-root))
               opts     {:out-dir  (str dir)
                         :build-fn (constantly pinned-build)
                         :command  ["bb" "qualify" "pipeline/preflight"]}

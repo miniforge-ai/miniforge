@@ -9,11 +9,11 @@
 ## Overview
 
 The first registered qualification gate. `bb qualify pipeline/preflight` runs
-fault fixtures through the pipeline runner and the ETL entry point, validates
-the shipped Data Foundry packs, checks the pipeline-stages user guide, and
-writes a report with one result per #2422 acceptance row. Each result holds
-the fixtures it judged and what they did: connector call counts, preflight
-problems, stage runs and whether anything was published.
+the preflight fixtures (added in the PR this one is stacked on), judges what
+they did against each #2422 acceptance row, and writes a report with one
+result per row. Each result holds the fault fixtures it judged and the runs
+it judged them by: connector calls, preflight problems, stage runs and
+whether anything was published.
 
 ## Motivation
 
@@ -26,35 +26,17 @@ criterion. Unit tests alone do not provide that record.
 ## Changes in Detail
 
 1. Gate scenario, in `bases/etl/test/ai/miniforge/etl/qualification/`:
-   1. `preflight-fixtures`: plain-data fixtures with fixed ids, so the
-      fixture hash is stable. The four named faults (unresolved transform,
-      unresolved spawn fn, unknown quality rule, validator with no pack); a
-      transform-family stage with no processing; a sink bound to a
-      source-only connector; controls that must run (a resolved transform,
-      declared pass-through on a normalize stage, a validate stage and a
-      spawned child; a rule that accepts every record and one that rejects
-      one); and faults preflight cannot see (a spawned stage with no
-      processing, rules that throw, throw `AssertionError` or return a
-      malformed verdict). Also the rule check fns, keyed by `:fixture/rule`.
-   2. `preflight-pipelines`: builds the pipeline and context the runner
-      executes, and the pipeline EDN and file env the ETL entry point loads.
-   3. `preflight-runs`: runs a fixture through
-      `pipeline-runner/execute-pipeline` with recording connectors that log
-      connect, extract, publish and close, or through `etl.runner/run-pack`
-      with file connectors, where the output file's existence shows whether
-      the sink ran. Validates each shipped pack and lists any pipeline under
-      `packs/data-foundry` the fixtures leave out. The config hashed into the
-      report includes the text of each shipped pack and the user guide.
-   4. `preflight-observe`: runs every fixture and gathers what the criteria
-      judge.
-   5. `preflight-criteria`: one result per criterion. A missing run fails
+   1. `preflight-fixtures`: the groupings the criteria and the report use:
+      every refusal fixture, the broken-rule fixtures, and the fixture map
+      hashed into the report.
+   2. `preflight-criteria`: one result per criterion. A missing run fails
       its criterion. `:criterion/faults` lists only fault fixtures; control
       runs go in the observed state. On the ETL path the resolver mints
       stage ids, so the id is checked to be a UUID; on the runner path it
       must equal the fixture's.
-   6. `preflight`: the gate (`:pipeline/preflight`, issue 2422, six
+   3. `preflight`: the gate (`:pipeline/preflight`, issue 2422, six
       criteria), the scenario, and `-main` per the registry contract.
-   7. `messages` and a test-resources catalog for the gate title, criterion
+   4. `messages` and a test-resources catalog for the gate title, criterion
       descriptions and failure reasons (rule 050).
 2. `resources/qualification/gates.edn`: the first entry,
    `:pipeline/preflight`, with aliases `[:dev :test]`.
@@ -120,8 +102,9 @@ None. Test code and a registry entry.
 
 ## Related Issues/PRs
 
-Gate evidence for #2422 (tracker #2421). Stacked on #2578, which adds
-`bb qualify` and the registry.
+Gate evidence for #2422 (tracker #2421). Stacked on the PR that adds the
+preflight fixtures and runs, which is stacked on #2578 (`bb qualify` and
+the registry).
 
 ## Checklist
 
