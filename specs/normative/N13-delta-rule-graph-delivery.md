@@ -197,7 +197,10 @@ its detector. So the static check kind (§7.7) is a rule attribute, and the shar
 kind. Rule text, meaning title, behavior and body, resolves from
 the pack by id (§4.4). The graph reads `:rule/applies-to` as the compiled map of
 `:phases`, `:file-globs`, `:exclude-globs` and `:task-types`, not as the N4 §2.3 vector. `:repo-types` and
-`:resource-patterns` add no edges; the §4.6 predicate tests them.
+`:resource-patterns` add no edges and no filter in this delta. The gates' predicate tests neither:
+`:resource-patterns` scopes a check inside `detection`, and `:repo-types` is ignored (D8). No compiled standards
+rule declares either, and §5.1 carries no repository-type or resource input. Adding them to the gates and to
+delivery together is for N4 (open question 7).
 
 ### 4.2 Edges
 
@@ -232,10 +235,10 @@ differently. An inferred edge MUST record a digest of the matched text, so a sca
 4. Each graph MUST record the id, version and content digest of its pack, and the standards commit.
 5. A shipped graph is a reviewable build output, never an authority. A matching recorded digest does not
    authenticate the graph content. The runtime MUST NOT use a shipped graph unless it is byte-identical to the
-   load-time rebuild. When the two differ, the runtime MUST use the rebuild and emit a fact. Trust comes from the
-   signed pack (N4 §8) through the rebuild, so the graph needs no signature of its own. The shipped standards pack
-   is unsigned today, and no load path verifies a signature. Until one does, the rebuild is only as trusted as the
-   pack file.
+   load-time rebuild. When the two differ, the runtime MUST use the rebuild and emit `policy/graph-rebuilt`
+   (§6.4). Trust comes from the signed pack (N4 §8) through the rebuild, so the graph needs no signature of its
+   own. The shipped standards pack is unsigned today, and no load path verifies a signature. Until one does, the
+   rebuild is only as trusted as the pack file.
 6. The graph MUST NOT store rule text: no title, behavior or body. Rule text resolves from the pack by id.
 7. The graph MUST NOT be edited by hand. Corrections go to the standards source or the compiler.
 8. The graph SHOULD ship as a separate artifact beside its pack, `packs/<pack>.graph.edn`. Pack bytes then stay
@@ -254,9 +257,9 @@ Delivery and classification MUST consume one resolved rule set from one `policy-
 applies the pack set, `:disabled-pack-ids` with one normalized id type, N4 §5.3.2 conflict resolution and
 `:rule/enabled?`. Today's `resolve-rules` differs from N4 §5.3.2. It keeps the later pack's fields, where N4 keeps
 the owning pack's, and it escalates the action as well as the severity. Applicability MUST use one predicate for
-every `:rule/applies-to` field, the one the gates use. Delivery then never filters on a field the gates ignore, or
-the reverse. This fixes D8 for delivery. Whether the gates adopt the same pack set, or check `:repo-types`, is for
-N4 (open question 7).
+the `:rule/applies-to` fields of §4.1, the one the gates use. Delivery then never filters on a field the gates
+ignore, or the reverse. This fixes D8 for delivery. Whether the gates adopt the same pack set, or filter on
+`:repo-types` or `:resource-patterns`, is for N4 (open question 7).
 
 ---
 
@@ -400,12 +403,14 @@ check exists (open question 6).
 
 ### 6.4 Facts
 
-This delta defines no payload. It needs three facts, whose payload contracts MUST be registered in N3 before Stage 1
+This delta defines no payload. It needs four facts, whose payload contracts MUST be registered in N3 before Stage 1
 code:
 
 1. `policy/guidance-delivered`: delivered ids, each one's placement (behavior, manifest or overflow) and class.
 2. `policy/rules-queried`: each pull-tool call, with the query and the returned ids.
 3. `policy/rule-unenforced`: each applicable rule classed `:unenforced` (§7.3).
+4. `policy/graph-rebuilt`: a shipped graph that differs from its load-time rebuild (§4.4 item 5), with the pack id
+   and version and both digests.
 
 ---
 
@@ -423,7 +428,7 @@ Those gates evaluate the complete applicable set (N13 §2.1). Coverage checks ru
 | `:gated` | The gates load the rule and run a check with `:hard-halt` or `:require-approval` |
 | `:checked` | The gates load the rule and run a deterministic check whose findings do not block |
 | `:judged` | No check runs: the gate reports `:guidance` (N3 `gate/rule-applied`), or the gates do not load the rule |
-| `:unenforced` | A `:checked` or `:judged` rule that no reviewer receives for this changeset |
+| `:unenforced` | A rule that needs review (item 5) and that no reviewer receives for this changeset |
 
 Classification covers every resolved rule (§4.6), not only the rules the gates load. It reads gate coverage and
 reviewer availability from the `:enforcement` snapshot (§5.1).
@@ -434,12 +439,16 @@ reviewer availability from the `:enforcement` snapshot (§5.1).
 2. A rule from a pack the gates do not load is `:judged` at best. The built-ins `:400-check-existing-work` and
    `:420-structural-validity` are examples. Both apply at implement only, so both are `:unenforced`. A rule whose
    resolved definition differs from the one the gates check is also `:judged` at best (§5.1).
-3. A rule is applicable when it applies to the changeset at any phase of the run. A `:checked` or `:judged` rule
-   whose phases exclude `:review` has no reviewer, so it is `:unenforced`. `:std/standards` is an example.
+3. A rule is applicable when it applies to the changeset at any phase of the run. A rule that needs review (item
+   5) and whose phases exclude `:review` has no reviewer, so it is `:unenforced`. `:std/standards` is an example.
 4. A rule is `:gated` or `:checked` only for the paths its check covered. If the check skipped an applicable changed
    path, as the judge does for large files (D9), the rule is `:judged` for that changeset.
-5. A `:checked` rule's detector often covers one pattern of a longer rule. `:std/clojure` is an example. The rest of
-   such a rule is enforced only through the reviewer.
+5. A rule needs review unless one check covers all of it. A deterministic detector covers only its pattern, and
+   the rest of the rule reaches only the reviewer. So every `:checked` and `:judged` rule needs review, and so
+   does a `:gated` rule whose blocking check is deterministic. `:std/clojure` (210) and `:std/bb-over-shell` (740)
+   are examples: 740's scan blocks one shebang pattern and leaves shims and bootstraps to review. A `:gated` rule
+   checked by the semantic judge against its full text needs no review. The detector kind comes from the rule
+   (§4.1), so the need is tracked apart from the action, and a blocking check never hides it.
 6. `:gated` means the check can block, not that every finding does. The gate demotes some judge findings (§2.5
    item 6).
 
@@ -451,9 +460,9 @@ which rules should gate. This delta changes neither.
 Authoring phases MAY show a rule as a manifest entry or count it in the overflow, without behavior text. That is safe
 only because review and the gates still hold the rule.
 
-1. Review delivery MUST include, with behavior text, every `:checked` and `:judged` rule applicable to the changeset.
+1. Review delivery MUST include, with behavior text, every applicable rule that needs review (§7.2 item 5).
 2. Each applicable `:unenforced` rule MUST produce a `policy/rule-unenforced` fact. It MUST NOT be reported as passed.
-3. A review without an LLM backend makes every applicable `:checked` and `:judged` rule `:unenforced`.
+3. A review without an LLM backend makes every applicable rule that needs review `:unenforced`.
 4. A separate `:policy-coverage` gate reads the classes and the facts. In Stage 1 it reports only.
 5. From Stage 2, `:policy-coverage` MUST fail closed on an `:unenforced` rule unless a recorded waiver names it. The
    switch waits until a reference workload shows zero `:unenforced` rules.
@@ -462,14 +471,14 @@ only because review and the gates still hold the rule.
 
 Moving reviewer rule bodies behind `rules_get` MUST wait for a calibration result from the `policy-calibration`
 component. Judge recall with on-demand bodies MUST be non-inferior to recall with full bodies on a fixed review set.
-Until then, the bodies of `:checked` and `:judged` rules stay in the reviewer prompt. Overflow keeps the existing
+Until then, the bodies of rules that need review stay in the reviewer prompt. Overflow keeps the existing
 multi-session split in `review-session-systems`. That split MUST cut on rule boundaries, so each rule's id stays with
 its text. Today it cuts on blank-line paragraphs (`agent/reviewer/addendum.clj`), so a rule can span two sessions.
 
 ### 7.5 Correction to N13 §9
 
-N13 §9 says a pruned rule can never escape enforcement. That holds for `:gated` rules only. For `:checked` and
-`:judged` rules, the safety net is review delivery (§7.3). Ledger demotion (N13 §5.4) and cross-repo demotion (N13
+N13 §9 says a pruned rule can never escape enforcement. That holds only for rules that need no review (§7.2 item 5).
+For the others, the safety net is review delivery (§7.3). Ledger demotion (N13 §5.4) and cross-repo demotion (N13
 §6.2) MUST NOT remove such a rule from review delivery.
 
 ### 7.6 Frontmatter Decoupling
@@ -608,7 +617,7 @@ These extend N13 §10:
 | N13D.RG.6 | MUST | 1 | Show the id of every delivered rule, plus pack versions, tier and the graph digest (§6.1). |
 | N13D.RG.7 | MUST | 1 | Match review and release rules per changed file, with the gate's glob function (§5.1, §8). |
 | N13D.RG.8 | MUST NOT | 1 | Let `:policy-verify` or `:policy-review` rule selection read graph, delivery set or ledger (§7.1). |
-| N13D.RG.9 | MUST | 1 | Deliver every applicable `:checked` and `:judged` rule to review, with behavior text (§7.3). |
+| N13D.RG.9 | MUST | 1 | Deliver every applicable rule that needs review to review, with behavior text (§7.2, §7.3). |
 | N13D.RG.10 | MUST | 1 | Emit `policy/rule-unenforced` for each applicable `:unenforced` rule; never report it passed (§7.3). |
 | N13D.RG.11 | MUST | 2 | Fail `:policy-coverage` closed on an unwaived `:unenforced` rule (§7.3). |
 | N13D.RG.12 | MUST NOT | 3 | Move reviewer rule bodies on demand before calibration shows non-inferior recall (§7.4). |
@@ -628,13 +637,14 @@ Each obligation names the stage from which it applies.
 4. Stage 1. A fixture rule with explicit `enforcement.action: warn` and `severity: high` keeps `:warn`/`:high`
    when `alwaysApply` flips. A fixture rule without explicit values gets a compiler warning and a §7.7 diff entry.
 5. Stage 2. Both fixtures in item 4 keep their action and severity when `alwaysApply` flips.
-6. Stage 1. A review without an LLM backend emits `policy/rule-unenforced` for applicable `:checked` and `:judged`
-   rules. It reports none of them as passed.
+6. Stage 1. A review without an LLM backend emits `policy/rule-unenforced` for each applicable rule that needs
+   review, `:std/bb-over-shell` included when a changed script mentions `bb`. It reports none of them as passed.
 7. Stage 1. The same inputs, graph digest, enforcement snapshot and ledger snapshot give byte-identical output.
    Inputs include the resolved always-on set.
 8. Stage 1. `:policy-verify` and `:policy-review` verdicts are identical with the graph present and absent.
 9. Stage 1. A recompile of unchanged rules keeps every graph digest.
-10. Stage 1. A shipped graph edited to drop a rule is not used; the load-time rebuild is, and a fact is emitted.
+10. Stage 1. A shipped graph edited to drop a rule is not used; the load-time rebuild is, and
+    `policy/graph-rebuilt` is emitted.
 11. Stage 1. A repo override of a gated rule id with a non-acting detector is not classed `:gated`.
 12. Stage 1. An empty review changeset selects no file-scoped rule and reports no file-scoped rule `:unenforced`.
 13. Stage 1. A semantic `:hard-halt` rule whose only changed file exceeds the judge's size limit is `:judged` and

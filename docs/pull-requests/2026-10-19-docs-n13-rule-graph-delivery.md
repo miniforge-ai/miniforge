@@ -41,7 +41,11 @@ Specification. Branched from `main` at `a16f06778`; main merged in at `21deea8fe
 2. Claims about code were corrected against `21deea8fe`. These include the IDE rule paths, `resolve-rules`
    against N4 §5.3.2, the three artifact resolutions, and the gate predicates' location. Also the
    `lookup_policy` plan's backing function, the reviewer split, and which matcher each consumer uses.
-3. `SPEC_INDEX.md`: applicability row, amendment table row, N13 summary line, version 0.30.0-draft.
+3. Review need is tracked apart from the blocking action (§7.2 item 5). A rule whose blocking check is
+   deterministic, such as 740, still needs review, and it is `:unenforced` without a reviewer. §6.4 adds a fourth
+   fact, `policy/graph-rebuilt`, for §4.4's shipped-graph mismatch. `:repo-types` and `:resource-patterns` are
+   deferred to N4, since the gates test neither.
+4. `SPEC_INDEX.md`: applicability row, amendment table row, N13 summary line, version 0.30.0-draft.
 
 ## Testing Plan
 
