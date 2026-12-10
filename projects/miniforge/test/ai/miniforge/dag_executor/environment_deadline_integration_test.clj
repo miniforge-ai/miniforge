@@ -20,12 +20,16 @@
    caller's deadline, alone and through each adapter. Stand-in `docker` and
    `kubectl` CLIs run the environment's argv on the host's `sh`; where the
    host has no `setsid` (macOS), a stand-in built on Perl's POSIX::setsid
-   takes its place."
+   takes its place. The host holds the supervisor's stdin through the real
+   transport (`command/run-held!`), as the adapters do."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-exec :as kubernetes-exec]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-command :as command]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as sut]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as process]
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.subprocess.interface :as subprocess]
@@ -51,6 +55,12 @@
    before one second."
   "0.6")
 
+(def ^{:stratum 0 :private true} launch-delay-seconds
+  "How long a slow stand-in CLI takes to start the supervisor: most of
+   `short-deadline-ms`, so a write `late-write-seconds` into the command
+   lands past the caller's deadline and before the supervisor's own."
+  "0.8")
+
 (def ^{:stratum 0 :private true} roomy-deadline-ms
   "A deadline no command here reaches: the call must end on its own."
   30000)
@@ -71,12 +81,13 @@
 
 (def ^{:stratum 0 :private true} race-runs
   "How many fast commands to supervise back to back: earlier scripts printed
-   a job notice on about half, and left a sleep running on about a third."
+   a job notice on about half, left a sleep running on about a third, and
+   kept a few waiting out their whole deadline."
   100)
 
 (def ^{:stratum 0 :private true} staggered-command
-  "Commands that end 0 to 9 ms after they start, so some cancels land while
-   the watchdog forks its sleep."
+  "Commands that end 0 to 9 ms after they start, so some stops land while
+   the supervisor forks its sleep or cat."
   "/bin/sleep 0.00$((i % 10))")
 
 (def ^{:stratum 0 :private true} missing-tmpdir
@@ -107,7 +118,30 @@
 (defn ^{:stratum 0} pid-in [file]
   (parse-long (str/trim (slurp file))))
 
+(defn ^{:stratum 0} env-argv
+  "`argv` run by `env` with `env`'s assignments."
+  [env argv]
+  (into ["env"] (concat (map (partial str/join "=") env) argv)))
+
+(def ^{:stratum 0 :private true} decoy-seconds
+  "How long a decoy process sleeps: past any test's deadline, so it is alive
+   unless something signalled it."
+  60)
+
+(defn ^{:stratum 0} held-run
+  "Run `argv` as the adapters do, its stdin held open for `stdin-ms` and
+   the call bounded `host-grace-ms` after that."
+  [stdin-ms argv]
+  (command/run-held! (deadline/after-ms (+ stdin-ms sut/host-grace-ms))
+                     (deadline/after-ms stdin-ms)
+                     (vec argv)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} start-decoy!
+  "A process this test owns, for pids handed to the supervisor as decoys."
+  ^Process []
+  (.start (ProcessBuilder. ^java.util.List ["sleep" (str decoy-seconds)])))
 
 (defn ^{:stratum 1} fraction-rejecting-sleep! [dir]
   (executable! (io/file dir "sleep")
@@ -115,19 +149,21 @@
                     "case \"$1\" in *.*) echo \"sleep: invalid time interval\" >&2; exit 1;; esac\n"
                     "exec /bin/sleep \"$1\"\n")))
 
-(defn ^{:stratum 1} pid-recording-sleep! [dir]
-  (executable! (io/file dir "sleep")
+(defn ^{:stratum 1} pid-recording! [dir program]
+  (executable! (io/file dir program)
                (str "#!/bin/sh\n"
-                    "echo $$ >> \"" dir "/sleep-pids\"\n"
-                    "exec /bin/sleep \"$1\"\n")))
+                    "echo $$ >> \"" dir "/" program "-pids\"\n"
+                    "exec /bin/" program " \"$@\"\n")))
 
 (defn ^{:stratum 1} supervise-fast-commands [env command]
-  (let [loop-script (str "i=0; while [ $i -lt " race-runs " ]; do "
+  (let [start (System/currentTimeMillis)
+        loop-script (str "i=0; while [ $i -lt " race-runs " ]; do "
                          "sh -c \"$1\" sh " (sut/deadline-seconds roomy-deadline-ms) " "
                          (sut/whole-seconds roomy-deadline-ms) " " command " || exit 1; "
                          "i=$((i+1)); done")]
-    (shell/sh "sh" "-c" loop-script "sh" sut/supervisor-script
-              :env (merge (into {} (System/getenv)) env))))
+    (-> (held-run roomy-deadline-ms
+                  (env-argv env ["sh" "-c" loop-script "sh" sut/supervisor-script]))
+        (assoc :elapsed-ms (- (System/currentTimeMillis) start)))))
 
 (defn ^{:stratum 1} stopped-within-reap-wait? [pid]
   (let [handle (.orElse (java.lang.ProcessHandle/of pid) nil)]
@@ -141,47 +177,75 @@
   ["sh" "-c" (str "sleep " outliving-seconds " >/dev/null 2>&1 & echo $! > '" pid-file "'; exit 0")])
 
 (defn ^{:stratum 1} run-supervised
+  "Run `argv` under the supervisor with a `timeout-ms` deadline. The host
+   holds its stdin open for `stdin-ms`: by default past that deadline, so
+   the supervisor's own timer is what stops the command."
   ([dir timeout-ms argv] (run-supervised dir timeout-ms argv {}))
-  ([dir timeout-ms argv env]
+  ([dir timeout-ms argv env] (run-supervised dir timeout-ms argv env roomy-deadline-ms))
+  ([dir timeout-ms argv env stdin-ms]
    (let [start (System/currentTimeMillis)
-         full-env (merge (into {} (System/getenv)) {"PATH" (path-with-setsid dir)} env)
-         reply (apply shell/sh (concat (sut/supervised-argv timeout-ms argv) [:env full-env]))]
+         full-env (merge {"PATH" (path-with-setsid dir)} env)
+         reply (held-run stdin-ms (env-argv full-env (sut/supervised-argv timeout-ms argv)))]
      (assoc reply :elapsed-ms (- (System/currentTimeMillis) start)))))
 
-(defn ^{:stratum 1} runtime-running-on-host [dir]
-  (executable! (io/file dir "runtime")
-               (str "#!/bin/sh\n"
-                    "PATH='" (path-with-setsid dir) "'; export PATH\n"
-                    "shift\n"
-                    "while [ $# -gt 0 ]; do case \"$1\" in -w|--env-file) shift 2;; -*) shift;; *) break;; esac; done\n"
-                    "shift\n"
-                    "exec \"$@\"\n")))
+(defn ^{:stratum 1} late-write-command [written]
+  ["sh" "-c" (str "sleep " late-write-seconds "; : > '" written "'")])
 
-(defn ^{:stratum 1} kubectl-running-on-host [dir]
-  (executable! (io/file dir "kubectl")
-               (str "#!/bin/sh\n"
-                    "PATH='" (path-with-setsid dir) "'; export PATH\n"
-                    "while [ \"$1\" != -- ]; do shift; done; shift\n"
-                    "exec \"$@\"\n")))
+(defn ^{:stratum 1} runtime-running-on-host
+  "A stand-in runtime CLI; with `launch-delay`, it waits that many seconds
+   before starting the command."
+  ([dir] (runtime-running-on-host dir nil))
+  ([dir launch-delay]
+   (executable! (io/file dir "runtime")
+                (str "#!/bin/sh\n"
+                     (when launch-delay (str "/bin/sleep " launch-delay "\n"))
+                     "PATH='" (path-with-setsid dir) "'; export PATH\n"
+                     "shift\n"
+                     "while [ $# -gt 0 ]; do case \"$1\" in -w|--env-file) shift 2;; -*) shift;; *) break;; esac; done\n"
+                     "shift\n"
+                     "exec \"$@\"\n"))))
+
+(defn ^{:stratum 1} kubectl-running-on-host
+  "A stand-in `kubectl`; with `launch-delay`, as `runtime-running-on-host`."
+  ([dir] (kubectl-running-on-host dir nil))
+  ([dir launch-delay]
+   (executable! (io/file dir "kubectl")
+                (str "#!/bin/sh\n"
+                     (when launch-delay (str "/bin/sleep " launch-delay "\n"))
+                     "PATH='" (path-with-setsid dir) "'; export PATH\n"
+                     "while [ \"$1\" != -- ]; do shift; done; shift\n"
+                     "exec \"$@\"\n"))))
+
+(defn ^{:stratum 1} exec-in-container-via [cli command]
+  (let [runtime (descriptor/make-descriptor {:runtime-kind :podman :executable (str cli)})]
+    (oci-ctr/exec-in-container runtime "c" command {:timeout-ms short-deadline-ms})))
+
+(defn ^{:stratum 1} exec-in-pod-via [cli command]
+  (kubernetes-exec/exec-in-pod (str cli) "ns" "p" command {:timeout-ms short-deadline-ms}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} a-fast-command-gets-no-job-notice-test
-  (testing "the watchdog is cancelled before or after it sets its trap: either way stderr stays silent"
+  (testing "a command that ends at once leaves stderr silent, and no run waits out its deadline"
     (let [reply (supervise-fast-commands {} "true")]
       (is (= 0 (:exit reply)))
-      (is (= "" (:err reply))))))
+      (is (= "" (:err reply)))
+      (is (< (:elapsed-ms reply) roomy-deadline-ms)))))
 
-(deftest ^{:stratum 2} a-cancelled-watchdog-leaves-no-sleep-running-test
-  (testing "a cancel that lands just as the watchdog forks its sleep still stops that sleep"
+(deftest ^{:stratum 2} a-finished-run-leaves-no-sleep-or-cat-running-test
+  (testing "a stop that lands just as the supervisor forks its sleep or cat still stops it"
     (let [dir (temp-dir)]
-      (pid-recording-sleep! dir)
-      (is (= 0 (:exit (supervise-fast-commands {"PATH" (str dir ":" (System/getenv "PATH"))}
-                                               staggered-command))))
-      (let [pid-file (io/file dir "sleep-pids")
-            pids (when (.exists pid-file) (map parse-long (str/split-lines (slurp pid-file))))]
-        (is (seq pids) "some watchdogs started their sleep before the cancel")
-        (is (empty? (remove stopped-within-reap-wait? pids)) "no sleep outlived its watchdog")))))
+      (run! (partial pid-recording! dir) ["sleep" "cat"])
+      (let [reply (supervise-fast-commands {"PATH" (str dir ":" (System/getenv "PATH"))}
+                                           staggered-command)]
+        (is (= 0 (:exit reply)))
+        (is (< (:elapsed-ms reply) roomy-deadline-ms) "no run waited out its deadline"))
+      (doseq [program ["sleep" "cat"]]
+        (let [pid-file (io/file dir (str program "-pids"))
+              pids (when (.exists pid-file) (map parse-long (str/split-lines (slurp pid-file))))]
+          (is (seq pids) (str "some runs started their " program " before the stop"))
+          (is (empty? (remove stopped-within-reap-wait? pids))
+              (str "no " program " outlived its run")))))))
 
 (deftest ^{:stratum 2} a-command-past-its-deadline-is-stopped-with-its-children-test
   (let [dir (temp-dir)
@@ -192,22 +256,44 @@
     (is (< (:elapsed-ms reply) sut/host-grace-ms) "stopped at the deadline, not when the child would end")
     (is (stopped-within-reap-wait? (pid-in pid-file)) "the child that ignores TERM is stopped too")))
 
+(deftest ^{:stratum 2} the-host-closing-stdin-stops-the-command-test
+  (testing "the host's deadline stops the command, though the supervisor's own is later"
+    (let [dir (temp-dir)
+          pid-file (io/file dir "child.pid")
+          reply (run-supervised dir roomy-deadline-ms (term-ignoring-child-command pid-file)
+                                {} short-deadline-ms)]
+      (is (= process/timeout-exit-code (:exit reply)))
+      (is (< (:elapsed-ms reply) sut/host-grace-ms))
+      (is (stopped-within-reap-wait? (pid-in pid-file))))))
+
+(deftest ^{:stratum 2} a-launch-past-the-deadline-is-refused-test
+  (testing "neither transport starts the CLI once the caller's deadline has passed"
+    (let [dir (temp-dir)
+          started (io/file dir "started")
+          runtime (descriptor/make-descriptor {:runtime-kind :podman
+                                               :executable (str (runtime-running-on-host dir))})
+          reply (command/run-held! (deadline/after-ms roomy-deadline-ms) (System/nanoTime)
+                                   ["touch" (str started)])]
+      (is (= :deadline (:reason reply)))
+      (is (= process/timeout-exit-code
+             (:exit (oci-run/run-runtime-process-until (System/nanoTime) roomy-deadline-ms runtime
+                                                       ["exec" "c" "touch" (str started)]))))
+      (is (not (.exists started))))))
+
 (deftest ^{:stratum 2} a-sub-second-deadline-is-not-rounded-up-test
   (testing "a command that would write after the deadline but within the second is stopped first"
     (let [dir (temp-dir)
           written (io/file dir "written")
-          reply (run-supervised dir sub-second-deadline-ms
-                                ["sh" "-c" (str "sleep " late-write-seconds "; : > '" written "'")])]
+          reply (run-supervised dir sub-second-deadline-ms (late-write-command written))]
       (is (= process/timeout-exit-code (:exit reply)))
       (is (not (.exists written)) "the write after the deadline never happened"))))
 
 (deftest ^{:stratum 2} a-sleep-without-fractions-rounds-up-to-whole-seconds-test
-  (testing "where sleep rejects a fraction, the watchdog sleeps whole seconds instead of firing at once"
+  (testing "where sleep rejects a fraction, the timer sleeps whole seconds instead of firing at once"
     (let [dir (temp-dir)
           written (io/file dir "written")]
       (fraction-rejecting-sleep! dir)
-      (let [reply (run-supervised dir sub-second-deadline-ms
-                                  ["sh" "-c" (str "/bin/sleep " late-write-seconds "; : > '" written "'")]
+      (let [reply (run-supervised dir sub-second-deadline-ms (late-write-command written)
                                   {"PATH" (str dir ":" (path-with-setsid dir))})]
         (is (= 0 (:exit reply)))
         (is (.exists written) "the command ran to its end within the rounded-up second")))))
@@ -217,7 +303,7 @@
     (is (= 3 (:exit reply)))
     (is (= "out\n" (:out reply)))
     (is (= "err\n" (:err reply)) "no notice from the supervisor itself")
-    (is (< (:elapsed-ms reply) sut/host-grace-ms) "the watchdog does not hold the call open")))
+    (is (< (:elapsed-ms reply) sut/host-grace-ms) "the supervisor does not hold the call open")))
 
 (deftest ^{:stratum 2} a-command-that-exits-first-takes-its-background-jobs-with-it-test
   (let [dir (temp-dir)
@@ -226,6 +312,26 @@
     (is (= 0 (:exit reply)))
     (is (< (:elapsed-ms reply) sut/host-grace-ms))
     (is (stopped-within-reap-wait? (pid-in pid-file)) "a job left in the command's group does not run on to the deadline")))
+
+(deftest ^{:stratum 2} a-command-keeps-default-int-and-quit-test
+  (testing "INT and QUIT still stop the command, so an interrupted run cannot report success"
+    (doseq [[signal status] [["INT" 130] ["QUIT" 131]]]
+      (is (= status (:exit (run-supervised (temp-dir) roomy-deadline-ms
+                                           ["sh" "-c" (str "kill -" signal " $$; exit 0")])))
+          signal))))
+
+(deftest ^{:stratum 2} the-environment-does-not-steer-the-supervisor-test
+  (testing "given variables named like the supervisor's own, naming a decoy → the deadline holds and the decoy lives"
+    ;; The pid passed in is a process this test owns, never 0 or 1: a supervisor
+    ;; that took it from the environment signals only the decoy.
+    (let [decoy (start-decoy!)
+          pid (str (.pid decoy))]
+      (try
+        (let [reply (run-supervised (temp-dir) short-deadline-ms ["sleep" "5"]
+                                    {"e" "x0" "c" pid "t" pid "r" pid "s" "echo"})]
+          (is (= process/timeout-exit-code (:exit reply)))
+          (is (.isAlive decoy) "no pid from the environment was signalled"))
+        (finally (.destroyForcibly decoy))))))
 
 (deftest ^{:stratum 2} the-deadline-holds-without-a-writable-tmpdir-test
   (let [dir (temp-dir)
@@ -260,6 +366,18 @@
       (is (= process/timeout-exit-code (:exit-code (:data reply))))
       (is (< (:duration-ms (:data reply)) sut/host-grace-ms) "the supervisor, not the host bound, ended it")
       (is (stopped-within-reap-wait? (pid-in pid-file))))))
+
+(deftest ^{:stratum 2} a-slow-launch-does-not-extend-the-deadline-test
+  (testing "the deadline runs from the call: a CLI slow to start the supervisor gets no extra time"
+    (doseq [[adapter stand-in exec-via] [["runtime exec" runtime-running-on-host exec-in-container-via]
+                                         ["kubectl exec" kubectl-running-on-host exec-in-pod-via]]]
+      (testing adapter
+        (let [dir (temp-dir)
+              written (io/file dir "written")
+              cli (stand-in dir launch-delay-seconds)
+              reply (exec-via cli (late-write-command written))]
+          (is (= process/timeout-exit-code (:exit-code (:data reply))))
+          (is (not (.exists written)) "the write due past the caller's deadline never happened"))))))
 
 (deftest ^{:stratum 2} exec-in-pod-caps-output-test
   (testing "output past the capture limit stops kubectl and says why"
