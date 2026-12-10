@@ -40,6 +40,14 @@
   [inputs escape]
   (str/replace (f/->json (f/submit-body "inputs" inputs)) "@@" escape))
 
+(defn- ^{:stratum 0} decimal-trip
+  "The input `n` of a submit carrying the JSON number `literal`: as read,
+   then as read again after writing it back."
+  [literal]
+  (let [first-read  (contract/read-submit (str/replace (f/->json (f/submit-body "inputs" {"n" "@@"})) "\"@@\"" literal))
+        second-read (contract/read-submit (contract/write-value contract/SubmitRequest first-read))]
+    [(get-in first-read [:inputs "n"]) (get-in second-read [:inputs "n"])]))
+
 (defn- ^{:stratum 0} rewritten
   "`text` read with `read-fn`, written back as `schema`, then parsed as plain JSON."
   [read-fn schema text]
@@ -119,3 +127,11 @@
             :let [submit (contract/read-submit text)]]
       (is (= "Ship it \ud83d\ude80" (get-in submit [:inputs "prompt"])) text)
       (is (= submit (contract/read-submit (contract/write-value contract/SubmitRequest submit))) text))))
+
+(deftest ^{:stratum 1} test-decimals-keep-every-digit
+  (testing "given 2^53 and the next decimal up → distinct through reading, writing and reading again"
+    (let [low  (decimal-trip "9007199254740992.0")
+          high (decimal-trip "9007199254740993.0")]
+      (is (= [9007199254740992.0M 9007199254740992.0M] low))
+      (is (= [9007199254740993.0M 9007199254740993.0M] high))
+      (is (not= (first low) (first high))))))

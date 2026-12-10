@@ -59,7 +59,7 @@
   (testing "given a valid body → its EDN value, with caller inputs left as sent"
     (is (= {:api-version "1.0"
             :workflow    {:id "widget-fix" :version "1.2.0"}
-            :inputs      {"prompt" "Add a health check" "options" {"strict" true "retries" [1 2.5 nil]}}
+            :inputs      {"prompt" "Add a health check" "options" {"strict" true "retries" [1 2.5M nil]}}
             :resources   {:cpu-millicores 500 :memory-mib 512}}
            (read-submit (f/submit-body)))))
   (testing "given no resources, or only some limits → the limits sent, the rest left to the server"

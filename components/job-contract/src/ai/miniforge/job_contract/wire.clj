@@ -28,12 +28,13 @@
    [ai.miniforge.job-contract.spelling :as spelling]
    [cheshire.core :as json]
    [cheshire.factory :as factory]
+   [clojure.data.json :as exact-json]
    [malli.core :as m]
    [malli.error :as me]
    [malli.transform :as mt]
    [slingshot.slingshot :refer [try+]])
   (:import
-   [java.io IOException StringReader]))
+   [java.io StringReader]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -75,13 +76,19 @@
 
 (defn- ^{:stratum 1} json-values
   "The first two JSON values `text` holds, keys as strings, or none when
-   the text is malformed or an object in it repeats a key. Nil reads as
-   empty."
+   the text is malformed, holds a raw control character in a string, or
+   repeats a key in an object. Nil reads as empty. Cheshire checks the
+   text; a single value is then read with clojure.data.json, decimals as
+   BigDecimal, so no digit is lost. Babashka does not expose Cheshire's
+   decimal setting, so this works the same there."
   [text]
   (try+
    (binding [factory/*json-factory* strict-factory]
-     (vec (take 2 (json/parsed-seq (StringReader. (str text))))))
-   (catch IOException _ [])))
+     (let [values (vec (take 2 (json/parsed-seq (StringReader. (str text)))))]
+       (if (= 1 (count values))
+         [(exact-json/read-str (str text) :bigdec true)]
+         values)))
+   (catch Exception _ [])))
 
 (defn- ^{:stratum 1} only-value
   "The one value in `values`, or an :invalid-input anomaly when there is

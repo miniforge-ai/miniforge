@@ -66,8 +66,9 @@
 
 (def ^{:stratum 0} Json
   "Any JSON value as the wire reader returns it: string keys, vector
-   arrays, finite numbers. A number too large for a double reads as
-   infinity, which JSON cannot carry back, so it is refused."
+   arrays, integers as longs or bigints, decimals as BigDecimal so no
+   digit is lost. A number beyond a double's range is refused, since a
+   client reading numbers as doubles would get infinity."
   [:schema {:registry {::json [:or :nil :boolean [:and number? [:> ##-Inf] [:< ##Inf]] :string
                                [:vector [:ref ::json]]
                                [:map-of :string [:ref ::json]]]}}
