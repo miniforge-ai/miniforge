@@ -18,5 +18,10 @@
                  :backend-switch-cooldown-ms 1800000
                  :allowed-failover-backends [:opencode]
                  :max-cost-per-workflow nil}
+  :execution {:require-governed? false}
+  ;; How many of a DAG run's tasks may run their verify test command at
+  ;; once. A test command can be a JVM of several GB; raise this on a host
+  ;; with the memory for more.
+  :workflow {:max-concurrent-test-runs 1}
   :dashboard {:port 7878
               :auto-open false}}}

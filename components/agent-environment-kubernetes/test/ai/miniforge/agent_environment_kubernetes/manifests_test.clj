@@ -1,0 +1,103 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.manifests-test
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} kata-runtime {:runtime/class fx/kata :runtime/node-selector fx/kata-nodes})
+
+(def ^{:stratum 0} default-runtime {:runtime/class nil :runtime/node-selector {}})
+
+(deftest ^{:stratum 0} test-namespace-is-labelled-with-its-owner-and-generation
+  (let [labels (get-in (manifests/namespace-manifest fx/placed fx/request fx/stale-profile) [:metadata :labels])]
+    (is (= manifests/managed-by (get labels "app.kubernetes.io/managed-by")))
+    (is (= "1" (get labels "miniforge.ai/lease-generation")))
+    (is (= (str (:environment/tenant-id fx/request)) (get labels "miniforge.ai/tenant-id")))))
+
+(deftest ^{:stratum 0} test-namespace-records-its-profile-hash-when-it-has-one
+  (is (= {"miniforge.ai/profile-hash" fx/stale-profile} (get-in (manifests/namespace-manifest fx/placed fx/request fx/stale-profile) [:metadata :annotations])))
+  (is (not (contains? (:metadata (manifests/namespace-manifest fx/placed fx/request nil)) :annotations))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-pod-names-the-runtime-class-it-requires
+  (let [spec (:spec (manifests/pod-manifest (fx/settings) kata-runtime fx/placed fx/request))]
+    (testing "given a dedicated-kernel runtime → its RuntimeClass and nodes, never the node default"
+      (is (= fx/kata (:runtimeClassName spec)))
+      (is (= fx/kata-nodes (:nodeSelector spec))))
+    (testing "given any pod → no token, no host paths, non-root, no privilege escalation"
+      (is (false? (:automountServiceAccountToken spec)))
+      (is (every? :emptyDir (:volumes spec)))
+      (is (true? (get-in spec [:securityContext :runAsNonRoot])))
+      (is (false? (get-in spec [:containers 0 :securityContext :allowPrivilegeEscalation]))))
+    (is (= {:cpu "500m" :memory "512Mi" :ephemeral-storage "1024Mi"} (get-in spec [:containers 0 :resources :limits])))))
+
+(deftest ^{:stratum 1} test-every-mount-is-a-declared-scratch-volume
+  (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request))
+        declared (set (map :name (:volumes spec)))
+        container (get-in spec [:containers 0])
+        mounted (set (map :mountPath (:volumeMounts container)))]
+    (is (every? (comp declared :name) (:volumeMounts container)))
+    (is (contains? mounted (:workingDir container)))
+    (is (= declared (set (map :name (:volumeMounts container)))))))
+
+(deftest ^{:stratum 1} test-the-pod-name-is-bound-to-the-namespace-uid
+  (is (= fx/pod (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request) [:metadata :name]))))
+
+(deftest ^{:stratum 1} test-the-pod-is-owned-by-the-namespace-uid-it-was-made-for
+  (is (= [{:apiVersion "v1" :kind "Namespace" :name (:target/namespace fx/placed) :uid (:target/uid fx/placed)}]
+         (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request) [:metadata :ownerReferences]))))
+
+(deftest ^{:stratum 1} test-node-default-runtime-omits-the-runtime-class
+  (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request))]
+    (is (not (contains? spec :runtimeClassName)))
+    (is (not (contains? spec :nodeSelector)))))
+
+(deftest ^{:stratum 1} test-pod-tolerates-only-the-runtime-specified-taint
+  (let [tolerations [fx/workload-pool-toleration]
+        runtime (assoc kata-runtime :runtime/tolerations tolerations)
+        spec (:spec (manifests/pod-manifest (fx/settings) runtime fx/placed fx/request))]
+    (is (= tolerations (:tolerations spec)))
+    (is (not (contains? (manifests/placement kata-runtime) :tolerations)))))
+
+(deftest ^{:stratum 1} test-each-declared-service-is-a-probed-container-with-its-own-tmp
+  (let [spec (:spec (manifests/pod-manifest (assoc (fx/settings) :kubernetes/services fx/services) default-runtime fx/placed fx/request))
+        [workload db cache] (:containers spec)
+        tmp-of #(set (map :name (:volumeMounts %)))]
+    (testing "given two services → the workload first, then each service by name"
+      (is (= ["workload" "db" "cache"] (mapv :name (:containers spec)))))
+    (testing "given a command probe and a TCP probe → each container's readiness probe, on the settings' timing"
+      (is (= (get-in fx/services [0 :service/ready :probe/exec]) (get-in db [:readinessProbe :exec :command])))
+      (is (= (get-in fx/services [1 :service/ready :probe/tcp-port]) (get-in cache [:readinessProbe :tcpSocket :port])))
+      (is (= (:kubernetes/probe-period-seconds (fx/settings)) (get-in cache [:readinessProbe :periodSeconds])))
+      (is (= (:kubernetes/probe-timeout-seconds (fx/settings)) (get-in cache [:readinessProbe :timeoutSeconds]))))
+    (testing "given a command and environment variables → both, the variables in name order"
+      (is (= (get-in fx/services [0 :service/command]) (:command db)))
+      (is (= [{:name "A_USER" :value "agent"} {:name "Z_MODE" :value "test"}] (:env db)))
+      (is (not (contains? cache :command))))
+    (testing "given any service → hardened as the workload, with a /tmp no other container mounts"
+      (is (= (:securityContext workload) (:securityContext db)))
+      (is (= #{"tmp-db"} (tmp-of db)))
+      (is (= #{"tmp-cache"} (tmp-of cache)))
+      (is (not-any? #{"tmp-db" "tmp-cache"} (tmp-of workload)))
+      (is (every? :emptyDir (:volumes spec)))
+      (is (= {:cpu "100m" :memory "128Mi" :ephemeral-storage "64Mi"} (get-in cache [:resources :limits]))))))

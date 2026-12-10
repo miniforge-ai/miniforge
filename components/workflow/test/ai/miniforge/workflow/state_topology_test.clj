@@ -32,7 +32,8 @@
     (is (= [:verdict/infra-retriable? :verdict/terminal? :budget/redirects-spent? nil nil]
            (mapv :guard branches)))
     (is (= [:phase-1-review :failed :failed :phase-0-implement :failed] (mapv :target branches)))
-    (is (= [[:infra/inc-count] nil nil [:redirect/inc-count] nil] (mapv :actions branches)))))
+    (is (= [[:infra/inc-count] nil [:redirect/mark-spent] [:redirect/inc-count] nil]
+           (mapv :actions branches)))))
 
 (deftest ^{:stratum 1} unguarded-failure-and-terminal-phase-keep-declared-targets
   (let [table (states [{:phase :plan :terminal? true :on-fail :done} {:phase :done}])]

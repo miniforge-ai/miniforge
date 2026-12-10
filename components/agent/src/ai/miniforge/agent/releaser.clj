@@ -22,6 +22,7 @@
   (:require
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.budget :as budget]
+   [ai.miniforge.agent.edn-response :as edn-response]
    [ai.miniforge.agent.model :as model]
    [ai.miniforge.agent.prompts :as prompts]
    [ai.miniforge.agent.result-boundary :as result-boundary]
@@ -32,7 +33,6 @@
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.response.interface :as response]
    [clojure.string :as str]
-   [clojure.edn :as edn]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -74,15 +74,7 @@
    Handles both EDN in code blocks and plain EDN.
    Returns nil if the parsed result is not a map."
   [response-content]
-  (try
-    (let [parsed (if-let [match (re-find #"```(?:clojure|edn)?\s*\n([\s\S]*?)\n```" response-content)]
-                   (edn/read-string (second match))
-                   ;; Try to parse the whole response as EDN
-                   (edn/read-string response-content))]
-      (when (map? parsed)
-        parsed))
-    (catch Exception _
-      nil)))
+  (edn-response/read-response-map any? response-content))
 
 (defn ^{:stratum 0} slugify
   "Convert a string to a URL-safe slug.

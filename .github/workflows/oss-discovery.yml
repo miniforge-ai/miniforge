@@ -1,0 +1,119 @@
+name: OSS discovery
+
+on:
+  pull_request:
+    paths:
+      - 'eval/oss-adoption/discovery/**'
+      - '.github/workflows/oss-discovery.yml'
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        options: [refresh, decide]
+        default: refresh
+        description: Refresh the catalog or record a review decision
+      card_key:
+        type: string
+        description: Card key for a decision
+      decision:
+        type: choice
+        options: [table, adopt, reopen]
+        default: table
+      reason:
+        type: string
+        description: Public decision reason or revisit condition
+  schedule:
+    - cron: '23 9 * * 2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: oss-improvement-catalog
+  cancel-in-progress: false
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m unittest discover -s eval/oss-adoption/discovery -p 'test_*.py'
+  catalog:
+    needs: contracts
+    if: >-
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (github.event_name == 'workflow_dispatch' || vars.OSS_DISCOVERY_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      OSS_DISCOVERY_MODEL: ${{ vars.OSS_DISCOVERY_MODEL || 'openai/gpt-6.1-terra' }}
+      OSS_DISCOVERY_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
+      OSS_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      OSS_CARD_KEY: ${{ inputs.card_key }}
+      OSS_DECISION: ${{ inputs.decision }}
+      OSS_REASON: ${{ inputs.reason }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify worker contracts
+        run: python3 -m unittest discover -s eval/oss-adoption/discovery -p 'test_*.py'
+      - name: Check model credential availability
+        if: inputs.action != 'decide'
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
+        run: |
+          test -n "$OPENROUTER_API_KEY" || { echo 'Grant this repository access to OSS_DISCOVERY_OPENROUTER_API_KEY or OPENROUTER_API_KEY.'; exit 1; }
+      - name: Checkout durable catalog state
+        id: state
+        uses: actions/checkout@v4
+        with:
+          ref: oss-catalog-state
+          path: .oss-state
+      - name: Refresh or record a decision
+        id: refresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPENROUTER_API_KEY: ${{ secrets.OSS_DISCOVERY_OPENROUTER_API_KEY || secrets.OPENROUTER_API_KEY }}
+          CATALOG_ACTION: ${{ inputs.action || 'refresh' }}
+        run: python3 eval/oss-adoption/discovery/catalog.py .oss-state --action "$CATALOG_ACTION"
+      - name: Persist checkpoints and completed results
+        if: ${{ !cancelled() && steps.state.outcome == 'success' }}
+        env:
+          REFRESH_OUTCOME: ${{ steps.refresh.outcome }}
+        working-directory: .oss-state
+        run: |
+          git config user.name 'Miniforge catalog'
+          git config user.email 'catalog@miniforge.ai'
+          test ! -d cache || git add cache
+          if [ "$REFRESH_OUTCOME" = success ]; then
+            git add site
+            test ! -d history || git add history
+          fi
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh catalog state for run $OSS_DISCOVERY_RUN"
+            git push origin HEAD:oss-catalog-state
+          fi
+      - name: Publish run summary
+        run: cat .oss-state/site/SUMMARY.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .oss-state/site
+      - name: Deploy catalog
+        id: deployment
+        uses: actions/deploy-pages@v4

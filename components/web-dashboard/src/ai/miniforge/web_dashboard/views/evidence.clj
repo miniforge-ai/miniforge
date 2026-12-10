@@ -63,7 +63,6 @@
         has-items (or (seq trains) (seq workflows))]
     (if-not has-items
       [:div.empty-state
-       [:div.empty-icon "§"]
        [:h3 (msg/t :evidence/none-heading)]
        [:p (msg/t :evidence/none-body)]]
       [:div.evidence-list

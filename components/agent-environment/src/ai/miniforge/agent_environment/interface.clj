@@ -1,0 +1,306 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment.interface
+  "API surface class 1: the versioned agent-environment contract. A
+   controller owns the lease ledger and drives any provider through one
+   lifecycle; every call emits a receipt marked `:profile/unqualified`.
+   Invalid inputs return an `:invalid-input` anomaly without a receipt."
+  (:require
+   [ai.miniforge.agent-environment.conformance :as conformance]
+   [ai.miniforge.agent-environment.controller :as controller]
+   [ai.miniforge.agent-environment.fake :as fake]
+   [ai.miniforge.agent-environment.ledger.file :as file-ledger]
+   [ai.miniforge.agent-environment.ledger.history-transfer :as history-transfer]
+   [ai.miniforge.agent-environment.ledger.journal :as journal-ledger]
+   [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
+   [ai.miniforge.agent-environment.ledger.transfer :as transfer]
+   [ai.miniforge.agent-environment.lifecycle :as lifecycle]
+   [ai.miniforge.agent-environment.lifecycle.sweep :as sweep]
+   [ai.miniforge.agent-environment.schema :as schema]
+   [ai.miniforge.agent-environment.validation :as v]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} contract-version
+  "The revision every request and receipt names; any other is refused."
+  schema/contract-version)
+
+(def ^{:stratum 0} isolation-levels
+  "Kernel boundaries a request may require; none is ever substituted."
+  schema/isolation-levels)
+
+(def ^{:stratum 0} Request "What a run asks for." schema/Request)
+
+(def ^{:stratum 0} Environment "An acquired environment and its current lease." schema/Environment)
+
+(def ^{:stratum 0} Lease "The fencing token every call after acquire presents." schema/Lease)
+
+(def ^{:stratum 0} Receipt "One lifecycle call's record, refusals included." schema/Receipt)
+
+(def ^{:stratum 0} Capabilities "What a provider declares it can supply." schema/Capabilities)
+
+(def ^{:stratum 0} Command "One command to run inside an environment." schema/Command)
+
+(defn ^{:stratum 0} create-controller
+  "A controller over `:provider` that keeps its leases in `:ledger`, a
+   `LedgerStore` (see `interface.ledger`); controllers sharing one store
+   share its leases. `:clock` returns the current Instant, `:emit!`
+   receives every receipt, and `:persist!` stores one artifact `(persist!
+   lease path text)` outside the environment, returning its reference or
+   an anomaly. A call the ledger cannot record is refused or returns the
+   ledger's anomaly, never a result the ledger does not show. A reservation
+   carries this controller's claim for `:claim-ttl-ms` (default 15 minutes);
+   provisioning starts only while that claim is held, and past it an acquire
+   of the same request reconciles the reservation with what the provider
+   holds before submitting anything new. `:current-grant` is the trusted
+   grant authority: `(current-grant grant-id)` returns that grant as it
+   stands now, revocation included, nil when absent, or an anomaly. The
+   controller is the layer that checks authority: every call after acquire
+   must come from the principal that acquired the environment, and exec,
+   copy and export also need the acquire's grant to still authorize it
+   when they run. Providers check no authority of their own."
+  [opts]
+  (or (v/check v/ControllerOptions opts) (controller/create opts)))
+
+(defn ^{:stratum 0} preflight
+  "Whether the provider can supply `request` now: `{:preflight/failures
+   [reason]}`, empty when it can. Checks identity, not the grant."
+  [c acting request]
+  (or (v/check v/Acting acting schema/Request request) (lifecycle/preflight c acting request)))
+
+(defn ^{:stratum 0} acquire!
+  "The environment for `request`, or a refusal or failure anomaly. The same
+   request again returns the same environment; a different request for the
+   same run and task is refused. `grant` must be a live root
+   `:effect/provision` grant issued to the acting principal whose scope
+   covers the request's tenant, run and task. A provision that stops part
+   way is cleaned up and receipted, and returns `provisioning-failed`."
+  [c acting grant request]
+  (or (v/check v/Acting acting v/MaybeGrant grant schema/Request request)
+      (lifecycle/acquire! c acting grant request)))
+
+(defn ^{:stratum 0} readiness
+  "`{:readiness/ready? bool}` for the leased environment; refused when its
+   namespace now carries another UID."
+  [c acting lease]
+  (or (v/check v/Acting acting schema/Lease lease) (lifecycle/readiness c acting lease)))
+
+(defn ^{:stratum 0} exec!
+  "Run `command` in the leased environment: `{:exec/exit :exec/stdout :exec/stderr}`.
+   Refused, with no provider call, unless `acting` is the principal that
+   acquired it and the grant that authorized the acquire still does now.
+   The call is recorded on the lease's ledger entry before it reaches the
+   provider and cleared after: when the ledger cannot record it, nothing is
+   sent; when it cannot clear it, the entry keeps the call in flight, its
+   outcome unknown, and a value the call returned is replaced by the
+   ledger's anomaly. A failure the provider marks `:call/may-still-run?`
+   also stays in flight, until a confirmed stop or a verified release."
+  [c acting lease command]
+  (or (v/check v/Acting acting schema/Lease lease schema/Command command)
+      (lifecycle/exec! c acting lease command)))
+
+(defn ^{:stratum 0} write-file!
+  "Write UTF-8 `text` at absolute `path` inside the leased environment,
+   under the same checks and ledger record as `exec!`."
+  [c acting lease path text]
+  (or (v/check v/Acting acting schema/Lease lease schema/AbsolutePath path :string text)
+      (lifecycle/write-file! c acting lease path text)))
+
+(defn ^{:stratum 0} read-file
+  "The UTF-8 text at `path` inside the leased environment, or an anomaly;
+   under the same checks and ledger record as `exec!`."
+  [c acting lease path]
+  (or (v/check v/Acting acting schema/Lease lease schema/AbsolutePath path)
+      (lifecycle/read-file c acting lease path)))
+
+(defn ^{:stratum 0} persist-artifacts!
+  "Copy each path out of the environment to the controller's artifact store
+   and record every reference the store accepted on the lease's ledger
+   entry. Returns the references in path order, or the first anomaly; when
+   the ledger did not record the accepted ones, its anomaly. Under the same
+   checks and ledger record as `exec!`."
+  [c acting lease paths]
+  (or (v/check v/Acting acting schema/Lease lease [:vector schema/AbsolutePath] paths)
+      (lifecycle/persist-artifacts! c acting lease paths)))
+
+(defn ^{:stratum 0} artifacts
+  "Every artifact reference the ledger accepted from the acting principal
+   for the lease's tenant, run and task, in the order stored, including
+   earlier generations it held; they travel with the ledger through export
+   and restore. Only the principal that acquired the environment may read
+   them, and never another principal's; no live grant is needed."
+  [c acting lease]
+  (or (v/check v/Acting acting schema/Lease lease) (lifecycle/artifacts c acting lease)))
+
+(defn ^{:stratum 0} cancel!
+  "Stop admitting new work and ask the provider to stop running work.
+   Returns `{:call/outcome o}`: what the provider confirmed, and uncertain
+   while an exec or copy admitted before the cancel has not ended; a retry
+   stops it again. A stop the provider confirms ends the calls whose end
+   was unseen. Only the principal that acquired the environment may
+   cancel; no live grant is needed, so work can be stopped after its grant
+   is revoked."
+  [c acting lease]
+  (or (v/check v/Acting acting schema/Lease lease) (lifecycle/cancel! c acting lease)))
+
+(defn ^{:stratum 0} release!
+  "Deprovision the environment. `{:call/outcome :outcome/applied}` only when
+   the provider confirmed every delete; otherwise the ledger keeps it as
+   cleanup-uncertain and a later release retries. Only the principal that
+   acquired it may release; no live grant is needed, as with `cancel!`."
+  [c acting lease]
+  (or (v/check v/Acting acting schema/Lease lease) (lifecycle/release! c acting lease)))
+
+(defn ^{:stratum 0} memory-ledger
+  "An empty ledger store held in memory. It does not survive its process:
+   use it for tests and fake-backed runs only."
+  []
+  (memory-ledger/create))
+
+(defn ^{:stratum 0} file-ledger
+  "A durable ledger store keeping one record file per key under `dir`,
+   created on first write. A write returns only once its record is on
+   stable storage, and controllers in any process sharing `dir` share its
+   leases. Instants in entries read back as Instants. Each write replaces
+   the key's record; `journal-ledger` keeps every revision. A key is a
+   vector of UUIDs, strings, keywords and integers other than BigInts that
+   reads back as written; any other is refused as invalid input, since its
+   file name could be another key's."
+  [dir]
+  (or (v/check v/LocalPath dir) (file-ledger/create dir)))
+
+(defn ^{:stratum 0} journal-ledger
+  "A durable ledger store under `dir` that keeps every revision as a
+   hash-chained series of record files per key, appended and never
+   replaced. Controllers sharing `dir` share its leases, as with
+   `file-ledger`, and refuses the same keys; a record changed, missing or
+   out of place makes that key's ledger unavailable."
+  [dir]
+  (or (v/check v/LocalPath dir) (journal-ledger/create dir)))
+
+(defn ^{:stratum 0} ledger-history
+  "Every revision of key `k` in the journal ledger under `dir`, oldest
+   first, as records with `:history/previous` and `:history/hash`, the
+   whole chain verified; or the refusal naming the first record that does
+   not hold."
+  [dir k]
+  (or (v/check v/LocalPath dir) (journal-ledger/history dir k)))
+
+(defn ^{:stratum 0} export-ledger-history!
+  "Write every key's history in the journal ledger under `dir` to `file`:
+   each chain's records as stored, oldest first, with a digest over them
+   all, each chain verified whole first. Entries are copied as the journal
+   holds them; restore checks them. Stop every controller using `dir`
+   first, and keep `file` out of `dir`, which the journal reads as chains.
+   Returns `{:ledger-history/keys n :ledger-history/records m
+   :ledger-history/digest d}`, or the refusal for a chain that does not
+   verify or a directory that cannot be read."
+  [dir file]
+  (or (v/check v/LocalPath dir v/LocalPath file) (history-transfer/export! dir file)))
+
+(defn ^{:stratum 0} restore-ledger-history!
+  "Replay the history export in `file` into the journal ledger under `dir`,
+   every writer to `dir` stopped first: append the records `dir` lacks as
+   the same bytes, keeping digests and links, after confirming those it
+   held are on stable storage. Nothing is written for an export that
+   cannot be trusted (`ledger-export-invalid`, naming key and revision
+   where one applies), for a `dir` holding a record that differs from the
+   export's, or more of them (`ledger-restore-conflict`, each key and revision
+   under `:ledger-history/conflicts`), or for a `dir` a journal would
+   refuse. Returns `{:ledger-history/written [k] :ledger-history/unchanged
+   [k]}`; a refused write returns its anomaly with both lists so far, and
+   restoring again finishes the job."
+  [dir file]
+  (or (v/check v/LocalPath dir v/LocalPath file) (history-transfer/restore! dir file)))
+
+(defn ^{:stratum 0} sweep-orphans!
+  "Delete every environment the provider holds at one of `acting`'s
+   tenant's ledger keys that no generation of the key's entry owns: an
+   older generation's, or the entry's own once it is released, as a
+   controller that paused after its dispatch check and submitted late
+   leaves behind. Each delete is by the observed UID, verified gone, and
+   receipted as `:environment/sweep`. Returns `{:sweep/orphans [{:orphan/namespace
+   :orphan/uid :orphan/generation :orphan/outcome}] :sweep/unobserved
+   [namespace]}`, the second listing namespaces the provider could not be
+   asked about, or the ledger's anomaly. Any principal of the tenant may
+   sweep; a newer generation and an environment this contract did not make
+   are never deleted."
+  [c acting]
+  (or (v/check v/Acting acting) (sweep/sweep-orphans! c acting)))
+
+(defn ^{:stratum 0} reconcile-stale!
+  "Settle every entry of `acting`'s tenant that a replayed acquire would
+   reconcile now, without waiting for one: a reservation or cleanup whose
+   claim expired, or a cleanup left uncertain. Adopts the ready environment
+   a lost response created, deletes what the key left behind under a
+   cleanup intent, or releases the reservation; each settle is receipted as
+   `:environment/reconcile`. Returns `{:sweep/settled [{:stale/key k
+   :stale/state s}]}`, an entry the provider or ledger could not answer for
+   carrying `:stale/anomaly` in place of its state, or the ledger's
+   anomaly. Any principal of the tenant may run it; a claim still held is
+   left to its owner."
+  [c acting]
+  (or (v/check v/Acting acting) (sweep/reconcile-stale! c acting)))
+
+(defn ^{:stratum 0} export-ledger!
+  "Write every entry in ledger store `store` to `file`, one EDN document
+   forced to stable storage, with a digest of its records, so a fresh
+   service can restore the ledger. Stop every controller using `store`
+   first: an entry written after the export is not in it. Keep `file` out
+   of every file ledger's directory, whose `.edn` files that store reads
+   as its records. Returns
+   `{:ledger-export/count n :ledger-export/digest d}`, or a ledger anomaly:
+   the store's own, or one for an entry with no single EDN form to write
+   or digest."
+  [store file]
+  (or (v/check v/LedgerStore store v/LocalPath file) (transfer/export! store file)))
+
+(defn ^{:stratum 0} restore-ledger!
+  "Restore the export in `file` into ledger store `store`, overwriting
+   nothing. Every record is checked and every key read before the first
+   write, so nothing is written when the export cannot be read, was
+   changed after export, or stores an entry under a key its request or
+   lease does not name (`ledger-export-invalid`); when `store` holds
+   another entry for one of its keys (`ledger-restore-conflict`); or when
+   `store` cannot answer. A key already holding the same entry is written
+   again, so every key a restore reports was acknowledged by `store` in
+   that restore. Returns `{:ledger-restore/written [k]
+   :ledger-restore/unchanged [k]}`. A write the store refuses returns its
+   anomaly carrying both lists so far, and restoring the same export again
+   finishes the job."
+  [store file]
+  (or (v/check v/LedgerStore store v/LocalPath file) (transfer/restore! store file)))
+
+(defn ^{:stratum 0} fake-provider
+  "An in-memory provider; `ai.miniforge.agent-environment.fake` documents
+   the fault options."
+  ([] (fake/create {}))
+  ([opts] (fake/create opts)))
+
+(defn ^{:stratum 0} fake-commands
+  "Every command a fake provider ran in `namespace`, in order."
+  [provider namespace]
+  (fake/commands provider namespace))
+
+(defn ^{:stratum 0} run-conformance
+  "Run the contract suite. `:make-provider` returns a fresh provider; the
+   optional `:make-partial-provider` returns one whose provision fails after
+   its first step, and `:await-ready` wraps a readiness thunk until ready.
+   Returns one `{:check/id :check/outcome :check/detail}` per check."
+  [opts]
+  (conformance/run opts))
