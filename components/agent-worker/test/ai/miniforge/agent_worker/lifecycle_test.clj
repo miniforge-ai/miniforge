@@ -53,6 +53,11 @@
 
 (defn- ^{:stratum 0} after-expiry [w] (.plusSeconds ^Instant (:now w) (* 2 fx/ttl-seconds)))
 
+(defn- ^{:stratum 0} after-environment-expiry
+  "After the environment expires and before its provision grant does."
+  [w]
+  (.plusSeconds ^Instant (:now w) (inc fx/environment-ttl-seconds)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} over-ceiling-usd (inc ceiling-usd))
@@ -151,9 +156,10 @@
 (deftest ^{:stratum 1} test-artifacts-are-collected-after-the-environment-expires
   (let [w (fresh)
         session (fx/start! w fake-config 1 prompt)
-        expired (assoc (:wc w) :worker/environment (assoc (:ec w) :controller/clock (constantly (after-expiry w))))]
+        expired (assoc (:wc w) :worker/environment (assoc (:ec w) :controller/clock (constantly (after-environment-expiry w))))]
     (is (= :anomalies.agent-environment/environment-expired (reason (worker/inspect expired (:acting w) session))))
-    (is (= 1 (count (worker/persist-artifacts! expired (:acting w) session))))))
+    (is (= [(str fx/workdir "/.miniforge/fake-worker-1-1.txt")]
+           (mapv :artifact/path (worker/persist-artifacts! expired (:acting w) session))))))
 
 (deftest ^{:stratum 1} test-another-tenant-cannot-use-the-session
   (let [w (fresh)

@@ -60,6 +60,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} environment-ttl-seconds
+  "Shorter than the grants' TTL: the environment exports artifacts after it
+   expires only while the provision grant still authorizes the export."
+  (quot ttl-seconds 2))
+
 (defn- ^{:stratum 1} environment-request [acting run-id expires-at]
   {:environment/contract-version env/contract-version
    :environment/tenant-id (:acting/tenant-id acting)
@@ -110,7 +115,7 @@
                                    :persist! store-artifact
                                    :ledger (env/memory-ledger)
                                    :current-grant (partial grant-in grants)})
-        request (environment-request acting run-id (.plusSeconds now ttl-seconds))
+        request (environment-request acting run-id (.plusSeconds now environment-ttl-seconds))
         provision (recorded grants (issue acting :effect/provision scope {} now))
         environment (env/acquire! ec acting provision request)
         spend (issue acting :effect/spend {:worker/tenant-id (:acting/tenant-id acting) :worker/run-id run-id}
