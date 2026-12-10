@@ -52,14 +52,19 @@ The conformance checks live in `src`, not `test`, because adapter owners outside
    2. `schema.clj`: the run actions and the closed schemas for the authenticated answer, the run acted on
       and a decision. Authentication material is an open map that must assert `:material/principal-id`;
       each adapter adds and checks its own keys. The authenticated answer is a tenancy `Identity` plus
-      `:identity/caller`, so `tenancy/establish-acting` takes it as is.
+      `:identity/caller`, so `tenancy/establish-acting` takes it as is. A decision's revision is a
+      `PolicyRevision`. It is opaque to miniforge, so an adapter may name its policy with a content hash, a
+      bundle version or an etag. It must be visible ASCII, 1 to 256 characters, because the job API echoes
+      it on the wire, binds approvals to it and logs it. `max-policy-revision-length` names the bound.
    3. `port.clj`: checks inputs before the adapter is called and outputs after. An authentication answer
       must be for the principal the material asserted, and that principal's own tenant. A decision that
-      allows an action on another tenant's run is refused, whatever the adapter says. An adapter that throws
+      allows an action on another tenant's run, or names a revision that is not a `PolicyRevision`, is
+      refused, whatever the adapter says. An adapter that throws
       an exception, or returns a value outside the contract, gives an anomaly; a JVM `Error` propagates.
    4. `refusal.clj` and `resources/config/caller-identity/messages/system.edn`: anomalies with catalog
       messages.
-   5. `interface.clj`: `actions`, `authenticate`, `authorize`, `conformance-scenario` and `check-adapter`.
+   5. `interface.clj`: `actions`, `PolicyRevision`, `authenticate`, `authorize`, `conformance-scenario` and
+      `check-adapter`.
 2. Conformance checks:
    1. `conformance_scenario.clj`: a two-tenant world as data (tenants, members with their grants on their
       own runs and on any run in their tenant, and the principals each caller acts for), and helpers to
@@ -121,7 +126,9 @@ The adapter's test then runs:
 1. Port tests, with stub adapters: invalid material and an invalid action; an answer for another principal,
    placing the principal in another tenant, missing the caller, or not a map; a decision without its revision,
    or allowing an action on another tenant's run; a thrown ex-info or exception; a value that is not an
-   adapter; an adapter's anomaly passed through as is.
+   adapter; an adapter's anomaly passed through as is; a revision of 257 characters, with a space, a control
+   character or a trailing newline, or empty (refused), and one of 256 characters spanning `!` to `~` or a
+   64-character hex hash (passed).
 2. Conformance tests, with stub adapters:
    1. every check is a map with the four keys, and the 27 check ids are distinct;
    2. every run action is both allowed and denied by some check;
@@ -137,14 +144,15 @@ The adapter's test then runs:
       without a subtype, fails the same-refusal check;
    9. one that fails authorization in each tenant whose part of the scenario was edited fails every revision
       edit check.
-3. `port-test`, `conformance-test` and `opt-in-profile-test`: 6 tests, 33 assertions, 0 failures.
-4. Mutation check: 21 mutants, each removing or bypassing one guard in the port or one comparison in the
-   conformance library. 20 made at least one test fail. They include one per review fix that restores the
-   old check: the tenant-only login compare, the scenario without acceptance rows or a submit denial, the
-   subtype-only refusal signature, edit checks that take a missing revision as a change, and the older
-   subtype-only same-refusal check. The survivor makes the revision check count every tenant as moved by an
-   edit. No stub here has a revision that moves for one tenant only, so this PR cannot catch it; the reference
-   adapter's run in the stacked PR fails on it.
+3. `port-test`, `conformance-test` and `opt-in-profile-test`: 7 tests, 47 assertions, 0 failures.
+4. Mutation check: 25 mutants, each removing or bypassing one guard in the schema or the port, or one
+   comparison in the conformance library. 24 made at least one test fail. They include one per review fix that
+   restores the old check: the tenant-only login compare, the scenario without acceptance rows or a submit
+   denial, the subtype-only refusal signature, edit checks that take a missing revision as a change, and the
+   older subtype-only same-refusal check. Four loosen the revision: `NonBlank` in its place, `$` for `\z`, a
+   257-character bound, and a space let into the character class. The survivor makes the revision check
+   count every tenant as moved by an edit. No stub here has a revision that moves for one tenant only, so this
+   PR cannot catch it; the reference adapter's run in the stacked PR fails on it.
 5. clj-kondo and stratum-lint are clean on the changed files.
 
 ## Deployment Plan

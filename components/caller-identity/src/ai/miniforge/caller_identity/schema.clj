@@ -30,6 +30,11 @@
 
 (def ^{:stratum 0} NonBlank [:and :string [:fn (complement str/blank?)]])
 
+(def ^{:stratum 0} max-policy-revision-length
+  "The longest policy revision miniforge accepts. The job API echoes a revision on the wire,
+   where approvals bind to it, and in logs, so its size has a bound."
+  256)
+
 (def ^{:stratum 0} Material
   "OPEN. A request's authentication material. Every request asserts the principal it
    acts for; each adapter adds, and checks, the keys it authenticates with."
@@ -45,6 +50,12 @@
 
 (def ^{:stratum 1} Action (into [:enum] actions))
 
+(def ^{:stratum 1} PolicyRevision
+  "Opaque to miniforge: whatever the adapter names its policy version with, such as a
+   content hash, a bundle version or an etag. Visible ASCII only, 1 to
+   `max-policy-revision-length` characters, so the job API can carry it."
+  [:re (re-pattern (format "\\A[\\x21-\\x7E]{1,%d}\\z" max-policy-revision-length))])
+
 (def ^{:stratum 1} Authenticated
   "CLOSED. A tenancy Identity plus the authenticated caller that acts for its principal,
    so `tenancy/establish-acting` takes it as is."
@@ -53,9 +64,11 @@
    [:identity/tenant tenancy/Tenant]
    [:identity/principal tenancy/Principal]])
 
-(def ^{:stratum 1} Decision
+;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} Decision
   "CLOSED. Whether the action is allowed, why, and the policy revision that decided it."
   [:map {:closed true}
    [:decision/allowed? :boolean]
    [:decision/reason :keyword]
-   [:decision/policy-revision NonBlank]])
+   [:decision/policy-revision PolicyRevision]])

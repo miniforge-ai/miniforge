@@ -37,6 +37,11 @@
   "Miniforge's run actions: `:run/submit`, `read`, `control`, `approve` and `accept`."
   schema/actions)
 
+(def ^{:stratum 0} PolicyRevision
+  "Malli schema for a decision's `:decision/policy-revision`. Opaque to miniforge: visible
+   ASCII only, 1 to 256 characters. The job API carries it and binds approvals to it."
+  schema/PolicyRevision)
+
 (defn ^{:stratum 0} authenticate
   "`{:identity/caller id :identity/tenant t :identity/principal p}` from `authenticator`
    for `material`, which asserts `:material/principal-id`; else an anomaly. The answer is
@@ -49,9 +54,9 @@
 (defn ^{:stratum 0} authorize
   "`{:decision/allowed? b :decision/reason kw :decision/policy-revision s}` from
    `authorizer` for the tenancy ActingContext `acting` taking `action`, one of `actions`,
-   on `resource` (`:resource/tenant-id`, `:resource/owner-id`); else an anomaly. An
-   adapter that allows an action on another tenant's run is refused as invalid adapter
-   output."
+   on `resource` (`:resource/tenant-id`, `:resource/owner-id`); else an anomaly. `s` is a
+   `PolicyRevision`. An adapter that allows an action on another tenant's run, or names a
+   revision outside `PolicyRevision`, is refused as invalid adapter output."
   [authorizer acting action resource]
   (port/authorize authorizer acting action resource))
 
