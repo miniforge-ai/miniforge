@@ -34,6 +34,12 @@
   "Seconds between TERM and KILL to the command's process group."
   2)
 
+(def ^{:stratum 0} supervisor-failure-exit-code
+  "The supervisor's status when its pipe names a pid it cannot have started:
+   it then signals nothing. 125, as coreutils `timeout` uses for its own
+   failure."
+  125)
+
 (def ^{:stratum 0} host-grace-ms
   "How much longer the host waits for the runtime CLI than the command's
    deadline: time for the supervisor to stop the command and exit."
@@ -81,7 +87,10 @@
    and exits with the timeout code. Otherwise it exits with the command's
    status and kills what is left of the group. Without `setsid` only the
    command itself is tracked. The command's stdin is empty, and the script
-   writes no files.
+   writes no files. Before any `kill` it checks each pid it read: one that
+   is empty, not a number, 0 or 1 makes it exit
+   `supervisor-failure-exit-code` without signalling, since `kill -KILL -1`
+   would reach every process the user owns.
 
    A timer and a reader of the host's stdin each run under a background
    subshell, and the command in the foreground: a background job ignores INT
@@ -118,6 +127,8 @@
     "    case $k in c) c=$v;; t) t=$v;; r) r=$v;; *) e=${e:-$k$v};; esac"
     "    [ -n \"$e\" ] && [ -n \"$c\" ] && [ -n \"$t\" ] && [ -n \"$r\" ] && break"
     "  done"
+    (str "  for p in \"$c\" \"$t\" \"$r\"; do case $p in ''|*[!0-9]*|0|1) exit "
+         supervisor-failure-exit-code ";; esac; done")
     ;; The timer and the stdin reader have nothing to clean up.
     "  kill -KILL \"$t\" \"$r\""
     "  case $e in x*) kill -KILL -\"$c\"; exit \"${e#x}\";; esac"
