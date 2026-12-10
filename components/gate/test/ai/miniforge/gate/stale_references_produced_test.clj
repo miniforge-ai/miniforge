@@ -27,9 +27,10 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} produced-in
-  "The tokens of SRC that SRC produces."
+  "The tokens of SRC that SRC produces, of those found in it outside its
+   rich comments, as `stale/removed-tokens` reads them."
   [src]
-  (produced/tokens src (stale/content-tokens src)))
+  (produced/tokens src (stale/content-tokens (produced/code-outside-comments src))))
 
 (def ^{:stratum 0} unreadable-tails
   "Text edamame cannot read after a readable form: an unclosed form, a bad
@@ -101,6 +102,17 @@
    `:tokens` and `:syntax` in its own data, and defs a `workflow` of its
    own."
   "(ns cli.gates (:require [phase.api :as api]))\n(def workflow {:gates [:syntax] :budget {:tokens 1}})")
+
+(deftest ^{:stratum 0} code-outside-comments-blanks-each-rich-comment
+  (testing "given rich comments over several rows → each is spaces, line breaks and the rest kept"
+    (is (= "(def a 1)\n        \n            \n(def c 3)              "
+           (produced/code-outside-comments "(def a 1)\n(comment\n  (def b 2))\n(def c 3) (comment #_x)"))))
+  (testing "given \\r\\n and lone \\r line breaks → the span is the reader's"
+    (is (= "(def a 1)\r\n           \r(def c 3)"
+           (produced/code-outside-comments "(def a 1)\r\n(comment 2)\r(def c 3)"))))
+  (testing "given a comment form nested in a defn, or unreadable content → unchanged"
+    (is (= "(defn f [] (comment (def b 2)))" (produced/code-outside-comments "(defn f [] (comment (def b 2)))")))
+    (is (= "(comment (def b 2)" (produced/code-outside-comments "(comment (def b 2)")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -192,6 +204,9 @@
     (is (= #{":kind" "limits"} (produced-in "(def limits {:kind 1})\n(comment (def limits {:kind 2}))"))))
   (testing "given a rich comment deleted → no token is removed"
     (is (= [] (stale/removed-tokens [rich-comment-src] [rich-comment-removed]))))
+  (testing "given a rich comment holding a discarded def deleted → its name is not removed"
+    (is (= [] (stale/removed-tokens ["(ns a)\n(defn run [] 1)\n(comment #_(def workflow {}))"]
+                                    ["(ns a)\n(defn run [] 1)"]))))
   (testing "given a key the code stops writing beside a deleted rich comment → that key is removed"
     (is (= [":phase"] (stale/removed-tokens [rich-comment-src]
                                             ["(ns phase.api)\n(defn interceptor [m] {:stage m})"])))))

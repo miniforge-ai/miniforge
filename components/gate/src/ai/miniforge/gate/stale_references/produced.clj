@@ -24,15 +24,16 @@
    `(comment ...)` form produces nothing: nothing evaluates it."
   (:require [ai.miniforge.gate.stale-references.platform :as platform]
             [ai.miniforge.gate.stale-references.positions :as positions]
-            [clojure.set :as set]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} def-heads
-  "The heads after which `stale-references/def-name-pattern` takes a
-   def'd name."
-  '#{def defn defn- defmacro defmulti})
+(defn ^{:stratum 0} row-offsets
+  "The offset in CONTENT at which each row the reader counts starts, row 1
+   first. A row ends at `\\n`, or at `\\r` with a `\\n` or `\\f` after
+   it, which the reader reads as one line break."
+  [content]
+  (vec (reductions + 0 (map count (re-seq #"[^\r\n]*+(?:\r[\n\f]?|\n)" content)))))
 
 (defn ^{:stratum 0} comment-form?
   "Whether FORM is a `(comment ...)` form, which the reader reads but
@@ -60,14 +61,23 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} def-names
-  "The names FORMS def at any depth, as strings: the symbol after a
-   `def-heads` head."
-  [forms]
-  (set (for [form  (mapcat #(tree-seq platform/nested? platform/elements %) forms)
-             :when (and (seq? form) (symbol? (second form)))
-             :when (contains? def-heads (positions/core-name (first form)))]
-         (str (second form)))))
+(defn ^{:stratum 1} code-outside-comments
+  "CONTENT with each top-level `(comment ...)` form (`comment-form?`)
+   blanked, every character but a line break a space, by the span the
+   reader records for it. So text such as a def a comment form holds,
+   discarded (`#_`) or not, is gone, and the rest keeps its place.
+   CONTENT itself when edamame cannot read it."
+  [content]
+  (let [rows   (row-offsets content)
+        offset (fn [row col] (+ (nth rows (dec row)) (dec col)))
+        spans  (for [form  (platform/read-forms content)
+                     :when (comment-form? form)
+                     :let  [{:keys [row col end-row end-col]} (meta form)]]
+                 [(offset row col) (offset end-row end-col)])]
+    (reduce (fn [text [start end]]
+              (str (subs text 0 start) (str/replace (subs text start end) #"[^\r\n]" " ") (subs text end)))
+            content
+            spans)))
 
 (defn ^{:stratum 1} names
   "The keywords CONTENT names (`named-keywords`), as written and as each
@@ -78,24 +88,21 @@
   (let [forms (platform/read-forms content)]
     (into #{} (comp (mapcat named-keywords) (map str)) (concat forms (platform/platform-forms forms)))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(defn ^{:stratum 2} tokens
+(defn ^{:stratum 1} tokens
   "The tokens CONTENT produces: the def'd names among CANDIDATES (the
-   keywords and def'd names found in it), and each keyword
+   keywords and def'd names found in its code outside its rich comments,
+   `code-outside-comments`), and each keyword
    `form-keywords` finds in CONTENT as some platform reads it
    (`platform/platform-forms`), named in its text or not
    (`{:keys [status]}`), an auto-resolved one (`::k`), whose namespace
    the read leaves as `::` and its alias, aside. A top-level
-   `(comment ...)` form (`comment-form?`) adds neither its keywords nor a
-   name only it defs. All of CANDIDATES when edamame cannot read CONTENT."
+   `(comment ...)` form (`comment-form?`) adds none of its keywords. All
+   of CANDIDATES when edamame cannot read CONTENT."
   [content candidates]
   (if-let [forms (platform/read-forms content)]
-    (let [code         (remove comment-form? forms)
-          example-defs (set/difference (def-names (filter comment-form? forms)) (def-names code))
-          keywords     (map str (mapcat #(form-keywords false %) (platform/platform-forms code)))
-          produced     (remove #(str/starts-with? % "::") keywords)]
-      (into (set produced) (comp (remove #(str/starts-with? % ":")) (remove example-defs)) candidates))
+    (let [keywords (map str (mapcat #(form-keywords false %) (platform/platform-forms (remove comment-form? forms))))
+          produced (remove #(str/starts-with? % "::") keywords)]
+      (into (set produced) (remove #(str/starts-with? % ":")) candidates))
     candidates))
 
 ;------------------------------------------------------------------------------ Rich Comment
@@ -120,8 +127,12 @@
   (tokens "(defn f [m] {:status (:k m)" #{":status" ":k"})
   ;; => #{":k" ":status"}
 
-  ;; A rich comment's keywords and defs are examples, not produced
-  (tokens "(def limits {:a 1})\n(comment (def sample {:b 2}))" #{":a" ":b" "limits" "sample"})
+  ;; A rich comment's keywords are examples, not produced
+  (tokens "(def limits {:a 1})\n(comment {:b 2})" #{":a" ":b" "limits"})
   ;; => #{":a" "limits"}
+
+  ;; Its defs, discarded or not, leave the code a def'd name is found in
+  (code-outside-comments "(def limits 1)\n(comment #_(def sample 2))")
+  ;; => "(def limits 1)\n                          "
 
   :leave-this-here)

@@ -36,19 +36,28 @@ PR #2680 stopped the gate reading strings and `;` comments as code. A
 1. `components/gate/src/ai/miniforge/gate/stale_references/produced.clj`:
    1. `comment-form?`: a list headed by `comment` (unqualified or
       `clojure.core`).
-   2. `def-heads` and `def-names`: the names a set of forms
-      defs, with the same heads `stale-references/def-name-pattern`
-      matches (`def`, `defn`, `defn-`, `defmacro`, `defmulti`).
+   2. `row-offsets` and `code-outside-comments`: the content with each
+      top-level comment form blanked to spaces, line breaks kept, by the
+      row and column span the reader records for it. Rows end where the
+      reader ends them (`\n`, `\r\n`, a lone `\r`). Unreadable content
+      is returned as is.
    3. `tokens` reads keywords from the top-level forms that are not
-      comment forms, and drops a def'd-name candidate when only a comment
-      form defs it. A keyword or name the code also writes or defs is
-      still produced.
-2. `components/gate/test/ai/miniforge/gate/stale_references_produced_test.clj`:
-   1. `rich-comment-produces-nothing`: comment-only keywords and defs are
+      comment forms. A keyword the code also writes is still produced.
+2. `components/gate/src/ai/miniforge/gate/stale_references.clj`:
+   `removed-tokens` finds the before side's def'd-name candidates in
+   `code-outside-comments`, so a name only a comment form defs, discarded
+   with `#_` or not, is not a candidate. A name the code also defs still
+   is.
+3. `components/gate/test/ai/miniforge/gate/stale_references_produced_test.clj`:
+   1. `produced-in` finds candidates as `removed-tokens` does.
+   2. `rich-comment-produces-nothing`: comment-only keywords and defs are
       not produced; ones the code also has are; deleting the comment
-      removes nothing; a key the code stops writing beside a deleted
-      comment is still removed.
-   2. `check-passes-a-deleted-rich-comment`: the whole gate, in a temp
+      removes nothing, also when it holds a `#_` def; a key the code
+      stops writing beside a deleted comment is still removed.
+   3. `code-outside-comments-blanks-each-rich-comment`: the exact blanked
+      text over several rows, with `\r\n` and lone `\r` breaks, and
+      unchanged text for a nested comment form and unreadable content.
+   4. `check-passes-a-deleted-rich-comment`: the whole gate, in a temp
       repo with an importer that writes the same keywords, passes a
       deleted rich comment.
 
@@ -58,15 +67,20 @@ Scope limits, unchanged by this PR:
   or inside a reader conditional, is still read.
 - The after side is unchanged. A key the code stops writing but a comment
   form still shows counts as still named, as it did before this change.
+- A `#_` discarded def outside a comment form is still a candidate, as on
+  `main`: the reader records no span for a discarded form.
 
 ## Testing Plan
 
 - On `main`, the new tests fail. The gate check denies `workflow`,
   `:budget`, `:syntax`, `:tokens` and `:gates` for a deleted rich comment.
 - With this change: the four stale-references test namespaces plus
-  `gate.interface-test`, 74 tests and 299 assertions, 0 failures. The
-  whole gate component, 31 namespaces, 329 tests and 1251 assertions, 0
+  `gate.interface-test`, 75 tests and 304 assertions, 0 failures. The
+  whole gate component, 31 namespaces, 330 tests and 1256 assertions, 0
   failures.
+- Deleting `(comment #_(def workflow {}))`: `removed-tokens` gives
+  `["workflow"]` on this PR's first commit, which dropped a comment-only
+  def by reading it, and `[]` with this change.
 - Replay of the two runs through `stale-references/removed-tokens` with the
   real before and after `interface.clj`. Run 50 round 4 gives the five
   tokens above on `main` and `[]` with this change. Run 30 round 2 gives
