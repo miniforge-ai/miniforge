@@ -239,6 +239,11 @@ N11 §5.1, §8.1) is a credential too. Its source does not matter. It can be one
 trusted plan's env, a mounted secret file, or the env of one exec (release's `GH_TOKEN`). Any other credential
 is refused, at acquisition or at the exec that carries it.
 
+An entry is not a credential by its name alone when its value is empty, as are the blanks `untrusted-env-blanks`
+sets over an image's credential variables (`MYSQL_PWD=`). Nor is a `GIT_CONFIG_KEY_n` of the `GIT_CONFIG_*`
+tuple the executor builds for git (`git-credential-env`): it names a config key such as `core.hooksPath`. Values
+are still checked, so a `GIT_CONFIG_VALUE_n` holding the `Basic` header stays a credential (item 5).
+
 For a substituted credential the capsule env carries an opaque token under the credential's variable name in
 place of its value. The value MUST exist only in the miniforge host process and the sidecar. The executor MAY
 add a credential to a running sidecar through the runtime CLI, as for release's `GH_TOKEN`. The sidecar MUST
@@ -331,7 +336,10 @@ trailers. A digest the upstream computed over the unredacted content would not m
 Redaction and §5.3's checks read HTTP messages only. After `101 Switching Protocols` the connection carries
 another protocol, such as WebSocket frames, that neither reads. An intercepted request that carries `Upgrade`
 MUST be refused with `403` and `upgrade-refused` (§7.1). A `101` that arrives anyway gets `502` with the same
-reason, and the proxy closes both connections.
+reason, and the proxy closes both connections. A `2xx` answer to a `CONNECT` sent inside the intercepted
+connection would open an opaque tunnel the same way (RFC 9110 §9.3.6). Such a request MUST be refused with
+`403` and `inner-connect` before substitution or forwarding. The outer `CONNECT` that opened the connection is
+not affected.
 
 ### 5.5 Credentials the Proxy Cannot Substitute
 
@@ -428,6 +436,7 @@ The proxy MUST record each refusal and its reason for the run (§9), whichever w
 | `response-undecodable` | An encoded response the proxy cannot decode: `502` before headers, else a closed connection (§5.4) |
 | `response-partial` | A `206` response on an intercepted connection, refused with `502` (§5.4) |
 | `upgrade-refused` | A request carrying `Upgrade` on an intercepted connection; a `101` that arrives anyway gets `502` (§5.4) |
+| `inner-connect` | A request with method `CONNECT` inside an intercepted connection (§5.4) |
 
 ### 7.2 Agent Context
 
@@ -575,7 +584,7 @@ plugin is not named under item 8. Selection then moves on to the next substrate 
 | N11D2.EG.4 | MUST | Match hosts exactly; refuse every host on an empty list; check before any DNS lookup or connect (§3). |
 | N11D2.EG.5 | MUST NOT | Let agent-produced artifacts widen the profile or add allowlist or private-allow entries (§1, §3.1, §4). |
 | N11D2.EG.6 | MUST | Refuse non-public dialed addresses, including embedded IPv4 forms; fail closed on bad input (§4). |
-| N11D2.EG.7 | MUST | Give the capsule a token, never the value, for every env or file credential not listed in-capsule (§5.1, §5.7). |
+| N11D2.EG.7 | MUST | Give the capsule a token, never the value, for every env or file credential not listed in-capsule; an empty value or an executor-built `GIT_CONFIG_KEY_n` is not a credential by name (§5.1, §5.7). |
 | N11D2.EG.8 | MUST | Intercept TLS on every credential host from the sidecar's start and on no other host; add no credential for a host outside that set; bind each request to the CONNECT host; verify the upstream (§5.1, §5.3). |
 | N11D2.EG.9 | MUST | Redact credential values and built envelopes from response headers, bodies and trailers without buffering streams; send every intercepted response body chunked, without `Content-Length` (§5.4). |
 | N11D2.EG.10 | MUST | Refuse non-substitutable credentials unless the operator lists them; refuse self-refreshing ones always (§5.5, §5.6). |
@@ -588,7 +597,7 @@ plugin is not named under item 8. Selection then moves on to the next substrate 
 | N11D2.EG.17 | MUST | Remove the capsule, then the sidecar, then the network; remove only resources labeled with this acquisition's ownership id; fail release while one remains (§2.3). |
 | N11D2.EG.18 | MUST | Remove `Range` and `If-Range` from intercepted requests; refuse a `206`; remove digest fields from intercepted responses (§5.4). |
 | N11D2.EG.19 | MUST | On Kubernetes, create the NetworkPolicies before the pods; delete one only when no pod it selects remains; never force-delete a pod in teardown; keep the policy of a pod full stop force-deleted until its stop is confirmed (§10). |
-| N11D2.EG.20 | MUST | Refuse an `Upgrade` request and a `101` response on an intercepted connection (§5.4). |
+| N11D2.EG.20 | MUST | Refuse an `Upgrade` request, an inner `CONNECT` request, and a `101` response on an intercepted connection (§5.4). |
 | N11D2.EG.21 | MUST | On Kubernetes, count an isolation probe only when a control connection shows its target listening; fail acquisition on an inconclusive probe (§10). |
 | N11D2.EG.22 | MUST | On Kubernetes, create the task pod only after a sentinel pod its NetworkPolicies select passes the probes on its node, under a plugin named as isolating new pods from their start (§10). |
 
@@ -630,10 +639,14 @@ plugin is not named under item 8. Selection then moves on to the next substrate 
 15. A capsule `git clone` over HTTPS succeeds, and its `GIT_CONFIG_VALUE_n` holds a `Basic` envelope of the
     token. A listed SigV4 credential's signed request passes on its host. A listed credential sharing a
     substituted credential's host and auth header fails the launch with `:egress/credential-header-conflict`.
+    The clone's `GIT_CONFIG_KEY_n` entries reach git unchanged. An untrusted launch whose image sets
+    `MYSQL_PWD`, which the executor blanks, is not refused.
 16. A request to a credential host carrying `Range` and `If-Range` reaches the upstream stub without them. A
     stub `206` response is refused with `502` and `response-partial`. A stub response with `Content-Digest`
     and `Repr-Digest` headers and a `Content-Digest` trailer arrives without them. A request carrying
     `Upgrade: websocket` gets `403` with `upgrade-refused`, and a stub `101` gets `502` with the same reason.
+    A `CONNECT` to the same credential host and port sent inside an intercepted connection gets `403` with
+    `inner-connect`, and the upstream stub receives nothing.
 17. On Kubernetes, a task pod held in deletion keeps its NetworkPolicy, and release fails until the pod is gone.
     No NetworkPolicy is deleted while a pod it selects remains. After full stop force-deletes the task pod,
     its policy stays and release fails until the operator's record that its containers stopped.
