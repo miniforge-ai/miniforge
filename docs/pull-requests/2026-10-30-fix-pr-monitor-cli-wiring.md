@@ -96,6 +96,8 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     3. The guard's `dirty?` runs `git status` with the pathspec `:(exclude).miniforge/session-id` and
        `--no-literal-pathspecs`, so `GIT_LITERAL_PATHSPECS` cannot turn the exclusion into a path that matches
        nothing and make every worktree look clean.
+11. `monitor-fix-guard/fix-refusal` builds the set of allowed head commits with `hash-set`. The `#{sha pushed}`
+    literal threw `Duplicate key` when the two were equal: both nil, or a push recorded at the polled head.
 
 ## Testing Plan
 
@@ -139,6 +141,8 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    the untracked checkpoint alone, or a committed one the next session rewrote, leaves the worktree clean; another
    untracked file makes it dirty, also under `GIT_LITERAL_PATHSPECS`. Each test fails with its half of change 10
    reverted.
+10. `monitor-fix-guard-test/fix-refusal-test`: a push recorded at the polled head is not refused, and a PR map with
+    no `:pr/sha` and no recorded push is refused as `:worktree-not-on-pr-branch`. Both throw with the literal.
 
 ## Deployment Plan
 

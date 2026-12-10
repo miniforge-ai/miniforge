@@ -158,9 +158,11 @@
       (not generate-fn)
       (refuse logger :no-generate-fn :monitor/fix-without-generate-fn {} {})
 
+      ;; hash-set, not a #{} literal: a literal of two equal values (both
+      ;; nil, or a push recorded at the polled head) throws Duplicate key.
       (or (str/blank? branch)
           (not= branch (:branch head))
-          (not (contains? (disj #{sha pushed} nil) (:sha head))))
+          (not (contains? (disj (hash-set sha pushed) nil) (:sha head))))
       (refuse logger :worktree-not-on-pr-branch :monitor/worktree-not-on-pr-branch
               {:branch branch :checked-out (:branch head) :sha sha :head (:sha head)
                :path worktree-path}

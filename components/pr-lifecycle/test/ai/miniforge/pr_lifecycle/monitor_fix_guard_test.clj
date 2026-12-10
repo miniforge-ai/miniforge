@@ -73,10 +73,10 @@
 
 (deftest ^{:stratum 1} fix-refusal-test
   (let [calls (atom 0)
-        refusal (fn [head pushed]
+        refusal (fn [head pushed & [pr-info]]
                   (with-redefs [sut/checked-out-branch (constantly head)
                                 sut/dirty? (constantly false)]
-                    (:reason (sut/fix-refusal (config calls) pr-x pushed))))]
+                    (:reason (sut/fix-refusal (config calls) (or pr-info pr-x) pushed))))]
     (testing "no generate-fn"
       (is (= :no-generate-fn (:reason (sut/fix-refusal {:worktree-path "/repo"} pr-x nil)))))
     (testing "another branch checked out"
@@ -89,6 +89,11 @@
       (is (nil? (refusal {:branch "feat/x" :sha "f1"} "f1"))))
     (testing "git cannot read the checkout"
       (is (= :worktree-not-on-pr-branch (refusal nil nil))))
+    (testing "given a recorded push equal to the polled head → no refusal, and no throw"
+      (is (nil? (refusal {:branch "feat/x" :sha "c1"} "c1"))))
+    (testing "given no polled head and no recorded push → refused, not thrown"
+      (is (= :worktree-not-on-pr-branch
+             (refusal {:branch "feat/x" :sha "c1"} nil (assoc pr-x :pr/sha nil)))))
     (is (zero? @calls))))
 
 (deftest ^{:stratum 1} pushed-head-test
