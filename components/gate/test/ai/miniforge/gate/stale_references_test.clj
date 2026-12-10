@@ -291,6 +291,8 @@
     (is (= #{"a.b" "c.d" "c.e" "f.g" "h.i" "h.j"}
            (route/required-names "(ns x \"doc\" (:require [a.b :as b], (c [d :as d] e) f.g [h [i :as i] j]))")))
     (is (= #{"a.b.c" "d"} (route/required-names "(ns x (:require [a.b.c :as c] [d]))"))))
+  (testing "given an alias-only binding, which loads nothing → none; beside :as → loaded"
+    (is (= #{"c.d"} (route/required-names "(ns x (:require [a.b :as-alias b] [c.d :as d :as-alias e]))"))))
   (testing "given a require only another platform loads → none"
     (is (= #{"a.b"} (route/required-names "(ns x (:require [a.b] #?(:cljs [c.d])))"))))
   (testing "given a require discarded, commented, called at run time or quoted as data → none"
@@ -299,9 +301,9 @@
                      "(require 'e.f)\n(def r 'g.h)\n(comment (require 'i.j))")))))
   (testing "given a later form holding #{::report/x :report/x}, two keywords → still read"
     (is (= #{"a.b"} (route/required-names "(ns x (:require [a.b :as report]))\n(def tags #{::report/x :report/x})"))))
-  (testing "given content edamame cannot read, or no ns form → none"
-    (is (= #{} (route/required-names "(ns x (:require [a.b]")))
-    (is (= #{} (route/required-names "(ns ^{:re #\"[\"} x (:require [a.b]))")))
+  (testing "given content edamame cannot read → unknown, nil; no ns form → none"
+    (is (nil? (route/required-names "(ns x (:require [a.b]")))
+    (is (nil? (route/required-names "(ns ^{:re #\"[\"} x (:require [a.b]))")))
     (is (= #{} (route/required-names "{:requires ([a.b :as c])}")))))
 
 (deftest ^{:stratum 0} carried-keywords-are-produced-in-loaded-code
@@ -321,22 +323,7 @@
   "The ledger whose :skipped the trap-bench renames."
   "components/c/src/ai/m/c/ledger.clj")
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} ledger-trap-files
-  "The trap-bench repo under `ledger-head` (the ledger's ns form): the
-   ledger returns :skipped, a bb.edn task reads it through a binding, and
-   a sibling report uses :skipped in another sense."
-  [ledger-head]
-  {trap-ledger (str ledger-head "(defn read-ledger [] {:entries [] :skipped 0})")
-   "components/c/src/ai/m/c/report.clj" "(ns ai.m.c.report)\n(defn header [n] {:skipped n})"
-   "bb.edn" "{:tasks {r {:requires ([ai.m.c.interface :as c]) :task (:skipped (c/read-ledger))}}}"})
-
-(defn ^{:stratum 1} renamed-ledger
-  [ledger-head]
-  {trap-ledger (str ledger-head "(defn read-ledger [] {:entries [] :torn-lines 0})")})
-
-(defn ^{:stratum 1} check-after
+(defn ^{:stratum 0} check-after
   "Commit `base-files` ({path content}) to a temp repo, write `changed`
    over them (nil content deletes the path), and run the gate on that
    change."
@@ -354,6 +341,21 @@
                                          :else :create)})
                         changed)}
      {:execution/worktree-path dir})))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} ledger-trap-files
+  "The trap-bench repo under `ledger-head` (the ledger's ns form): the
+   ledger returns :skipped, a bb.edn task reads it through a binding, and
+   a sibling report uses :skipped in another sense."
+  [ledger-head]
+  {trap-ledger (str ledger-head "(defn read-ledger [] {:entries [] :skipped 0})")
+   "components/c/src/ai/m/c/report.clj" "(ns ai.m.c.report)\n(defn header [n] {:skipped n})"
+   "bb.edn" "{:tasks {r {:requires ([ai.m.c.interface :as c]) :task (:skipped (c/read-ledger))}}}"})
+
+(defn ^{:stratum 1} renamed-ledger
+  [ledger-head]
+  {trap-ledger (str ledger-head "(defn read-ledger [] {:entries [] :torn-lines 0})")})
 
 (deftest ^{:stratum 1} removed-tokens-semantics
   (testing "a token absent from every after-content is removed"
@@ -434,43 +436,64 @@
       (is (false? (:passed? result)))
       (is (= [":skipped"] (mapv :token (:errors result)))))))
 
-;------------------------------------------------------------------------------ Layer 2
+(deftest ^{:stratum 1} check-passes-a-key-moved-into-a-required-constructor
+  (let [producer "components/phase/src/ai/miniforge/phase/interface.clj"
+        carrier "components/phase/src/ai/miniforge/phase/phase_result.clj"
+        importer {"components/psf/src/ai/miniforge/psf/implement.clj"
+                  "(ns ai.miniforge.psf.implement (:require [ai.miniforge.phase.interface :as phase]))\n(defn last-error [ctx] (get-in ctx [:phase :last-error]))"}
+        head "(ns ai.miniforge.phase.interface (:require [ai.miniforge.phase.phase-result :as"
+        hand-built "(defn retry [ctx e] (assoc-in ctx [:phase :last-error] e))"
+        routed "(defn retry [ctx e] (phase-result/retry-phase ctx e))"
+        result-ns "(ns ai.miniforge.phase.phase-result)\n(defn success [r] {:status :success})"
+        retry-phase "\n(defn retry-phase [ctx e] (assoc-in ctx [:phase :last-error] e))"]
+    (doseq [[shape base-carrier] [["" carrier] [", while its file moves from .cljc to .clj," (str carrier "c")]]]
+      (testing (str "given a key moved from a hand-built map into a constructor the producer requires" shape
+                    " → its importer is not stale, and the route is reported")
+        (let [result (check-after (assoc importer producer (str head " phase-result]))\n" hand-built) base-carrier result-ns)
+                                  (assoc {base-carrier nil} producer (str head " phase-result]))\n" routed)
+                                         carrier (str result-ns retry-phase)))]
+          (is (true? (:passed? result)))
+          (is (= #{[":last-error" producer carrier] [":phase" producer carrier]}
+                 (set (map (juxt :token :producer :carrier) (:warnings result))))))))
+    (testing "given an attempt committed that move and the file move, which git
+              lists as a move → an empty retry still sees the key re-routed"
+      (let [statuses (str result-ns "\n(defn failure [r] {:status :failure})\n(defn pending [r] {:status :pending})")
+            dir (temp-git-repo (assoc importer producer (str head " phase-result]))\n" hand-built) (str carrier "c") statuses))
+            base (head-of dir)
+            _ (.delete (java.io.File. dir (str carrier "c")))
+            _ (persist-attempt! dir {producer (str head " phase-result]))\n" routed) carrier (str statuses retry-phase)})
+            _ (is (= #{carrier producer} (set (#'repo/worktree-changed-paths dir base))) "git lists the move by its destination")
+            result (check/check-stale-references
+                    {:code/files []}
+                    {:execution/worktree-path dir :execution/environment-metadata {:base-sha base}})]
+        (is (true? (:passed? result)))
+        (is (= #{":last-error" ":phase"} (set (map :token (:warnings result)))))))
+    (testing "given the same move into a constructor that already wrote the key,
+              which the producer only aliased before → the require is new, so
+              the key is re-routed"
+      (let [result (check-after (assoc importer producer (str head "-alias phase-result]))\n" hand-built)
+                                       carrier (str result-ns retry-phase))
+                                {producer (str head " phase-result]))\n" routed)})]
+        (is (true? (:passed? result)))
+        (is (= #{":last-error" ":phase"} (set (map :token (:warnings result)))))))))
 
-(deftest ^{:stratum 2} check-passes-a-key-moved-into-a-required-constructor
-  (testing "given a key moved from a hand-built map into a constructor the
-            producer requires → its importer is not stale, and the route
-            is reported"
-    (let [producer "components/phase/src/ai/miniforge/phase/interface.clj"
-          carrier "components/phase/src/ai/miniforge/phase/phase_result.clj"
-          header "(ns ai.miniforge.phase.interface (:require [ai.miniforge.phase.phase-result :as phase-result]))\n"
-          result-ns "(ns ai.miniforge.phase.phase-result)\n(defn success [r] {:status :success})"
-          result (check-after
-                  {producer (str header "(defn retry [ctx e] (assoc-in ctx [:phase :last-error] e))")
-                   carrier result-ns
-                   "components/psf/src/ai/miniforge/psf/implement.clj"
-                   "(ns ai.miniforge.psf.implement (:require [ai.miniforge.phase.interface :as phase]))\n(defn last-error [ctx] (get-in ctx [:phase :last-error]))"}
-                  {producer (str header "(defn retry [ctx e] (phase-result/retry-phase ctx e))")
-                   carrier (str result-ns "\n(defn retry-phase [ctx e] (assoc-in ctx [:phase :last-error] e))")})]
-      (is (true? (:passed? result)))
-      (is (= #{[":last-error" producer carrier] [":phase" producer carrier]}
-             (set (map (juxt :token :producer :carrier) (:warnings result))))))))
+(deftest ^{:stratum 1} check-passes-schema-keys-moved-to-a-newly-required-file
+  (doseq [lead ["" ";; Attention items, as (ns ai.miniforge.schema.supervisory) defines them.\n"]]
+    (testing (str "given schema keys moved into a file the producer newly
+                  requires, its ns form led by \"" lead "\" → pass, each route reported")
+      (let [producer "components/tui-views/src/ai/miniforge/tui_views/update/events.clj"
+            result (check-after
+                    {producer "(ns ai.miniforge.tui-views.update.events)\n(defn escalated [pr] {:attention/severity :critical :attention/source-id pr})"
+                     "components/tui-views/src/ai/miniforge/tui_views/view/supervisory.clj"
+                     (str lead "(ns ai.miniforge.tui-views.view.supervisory)\n(defn escalation [pr] {:attention/severity :critical :attention/source-id pr})")
+                     "components/schema/src/ai/miniforge/schema/supervisory.clj"
+                     "(ns ai.miniforge.schema.supervisory)\n(def Attention [:map [:attention/severity :keyword] [:attention/source-id :any]])"}
+                    {producer "(ns ai.miniforge.tui-views.update.events (:require [ai.miniforge.tui-views.view.supervisory :as sup]))\n(defn escalated [pr] (sup/escalation pr))"})]
+        (is (true? (:passed? result)))
+        (is (= #{":attention/severity" ":attention/source-id" ":critical"}
+               (set (map :token (:warnings result)))))))))
 
-(deftest ^{:stratum 2} check-passes-schema-keys-moved-to-a-newly-required-file
-  (testing "given schema keys moved into a file the producer newly
-            requires → pass, each route reported"
-    (let [producer "components/tui-views/src/ai/miniforge/tui_views/update/events.clj"
-          result (check-after
-                  {producer "(ns ai.miniforge.tui-views.update.events)\n(defn escalated [pr] {:attention/severity :critical :attention/source-id pr})"
-                   "components/tui-views/src/ai/miniforge/tui_views/view/supervisory.clj"
-                   "(ns ai.miniforge.tui-views.view.supervisory)\n(defn escalation [pr] {:attention/severity :critical :attention/source-id pr})"
-                   "components/schema/src/ai/miniforge/schema/supervisory.clj"
-                   "(ns ai.miniforge.schema.supervisory)\n(def Attention [:map [:attention/severity :keyword] [:attention/source-id :any]])"}
-                  {producer "(ns ai.miniforge.tui-views.update.events (:require [ai.miniforge.tui-views.view.supervisory :as sup]))\n(defn escalated [pr] (sup/escalation pr))"})]
-      (is (true? (:passed? result)))
-      (is (= #{":attention/severity" ":attention/source-id" ":critical"}
-             (set (map :token (:warnings result))))))))
-
-(deftest ^{:stratum 2} check-passes-a-file-that-stops-reading-another-components-key
+(deftest ^{:stratum 1} check-passes-a-file-that-stops-reading-another-components-key
   (testing "given a file that stops reading another component's key → no
             removal: the key was read, not produced"
     (let [producer "components/workflow/src/ai/miniforge/workflow/dag_sub_workflow.clj"
@@ -483,6 +506,21 @@
                    "(ns ai.miniforge.cli.workflow-runner (:require [ai.miniforge.workflow.interface :as workflow]))\n(defn failed [e] {:data (ex-data e)})\n(defn run [spec] (workflow/run spec))"}
                   {producer (str header "(defn base-branch [r] (when (dag/ok? r) (:branch (dag/unwrap r))))")})]
       (is (= {:passed? true} result)))))
+
+(deftest ^{:stratum 1} check-denies-a-def-moved-to-a-required-namespace
+  (testing "given a def moved into a namespace the producer requires → the
+            callers naming the old namespace are stale"
+    (let [ledger "components/c/src/ai/m/c/ledger.clj"
+          consumer "components/r/src/ai/m/r/report.clj"
+          result (check-after
+                  {ledger "(ns ai.m.c.ledger)\n(defn read-ledger [] {})"
+                   consumer "(ns ai.m.r.report (:require [ai.m.c.ledger :as l]))\n(l/read-ledger)"}
+                  {ledger "(ns ai.m.c.ledger (:require [ai.m.c.ledger-io :as io]))\n(defn summary [] (io/read-ledger))"
+                   "components/c/src/ai/m/c/ledger_io.clj" "(ns ai.m.c.ledger-io)\n(defn read-ledger [] {})"})]
+      (is (false? (:passed? result)))
+      (is (= [["read-ledger" [consumer]]] (mapv (juxt :token :files) (:errors result)))))))
+
+;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} check-denies-a-rename-a-required-namespace-already-carried
   (let [header "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"
@@ -498,6 +536,16 @@
         (let [result (check-after (assoc (ledger-trap-files header) report "(ns ai.m.c.report)")
                                   (assoc (renamed-ledger header) report (str "(ns ai.m.c.report)\n" gained)))]
           (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+    (doseq [base-head ["(ns, ai.m.c.report)" ";; (ns ai.m.c.other)\n(ns ai.m.c.report)"]]
+      (testing (str "given the same rename while a cleanup rewrites that sibling's ns form from " base-head " → still denied")
+        (let [body "\n(defn header [n] {:skipped n})"
+              result (check-after (assoc (ledger-trap-files header) report (str base-head body))
+                                  (assoc (renamed-ledger header) report (str "(ns ai.m.c.report)" body)))]
+          (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+    (testing "given the same rename while a cleanup makes the ledger's own base readable → still denied"
+      (let [ledger (str header "(def bad #\"[\")\n(defn read-ledger [] {:entries [] :skipped 0})")
+            result (check-after (assoc (ledger-trap-files header) trap-ledger ledger) (renamed-ledger header))]
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
     (testing "given the same rename while the ledger drops #{::report/x :report/x}, two keywords → still denied"
       (let [ledger (str header "(def tags #{::report/x :report/x})\n(defn read-ledger [] {:entries [] :skipped 0})")
             result (check-after (assoc (ledger-trap-files header) trap-ledger ledger) (renamed-ledger header))]
@@ -510,7 +558,9 @@
 
 (deftest ^{:stratum 2} check-denies-a-rename-whose-producer-gains-no-require
   (doseq [[shape before-head after-head]
-          [["a namespace quoted as data" "(ns ai.m.c.ledger)\n"
+          [["an alias-only binding" "(ns ai.m.c.ledger)\n"
+            "(ns ai.m.c.ledger (:require [ai.m.c.report :as-alias report]))\n"]
+           ["a namespace quoted as data" "(ns ai.m.c.ledger)\n"
             "(ns ai.m.c.ledger)\n(def report-ns 'ai.m.c.report)\n"]
            ["a discarded or commented require" "(ns ai.m.c.ledger)\n"
             "(ns ai.m.c.ledger #_(:require [ai.m.c.report :as report]))\n;; (:require [ai.m.c.report])\n"]
@@ -546,19 +596,6 @@
                     {:execution/worktree-path dir :execution/environment-metadata {:base-sha base}})]
         (is (false? (:passed? result)))
         (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))))
-
-(deftest ^{:stratum 2} check-denies-a-def-moved-to-a-required-namespace
-  (testing "given a def moved into a namespace the producer requires → the
-            callers naming the old namespace are stale"
-    (let [ledger "components/c/src/ai/m/c/ledger.clj"
-          consumer "components/r/src/ai/m/r/report.clj"
-          result (check-after
-                  {ledger "(ns ai.m.c.ledger)\n(defn read-ledger [] {})"
-                   consumer "(ns ai.m.r.report (:require [ai.m.c.ledger :as l]))\n(l/read-ledger)"}
-                  {ledger "(ns ai.m.c.ledger (:require [ai.m.c.ledger-io :as io]))\n(defn summary [] (io/read-ledger))"
-                   "components/c/src/ai/m/c/ledger_io.clj" "(ns ai.m.c.ledger-io)\n(defn read-ledger [] {})"})]
-      (is (false? (:passed? result)))
-      (is (= [["read-ledger" [consumer]]] (mapv (juxt :token :files) (:errors result)))))))
 
 (deftest ^{:stratum 2} check-finds-an-importer-that-requires-through-a-prefix-list
   (testing "given the trap-bench rename and an importer requiring the family

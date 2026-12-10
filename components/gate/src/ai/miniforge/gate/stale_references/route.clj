@@ -60,6 +60,13 @@
   (when-let [alias (or as as-alias)]
     [alias (symbol lib)]))
 
+(defn- ^{:stratum 0} loaded-lib
+  "The namespace a libspec loads, or nil for an alias-only binding
+   (`:as-alias` without `:as`), which loads nothing."
+  [[lib {:keys [as as-alias]}]]
+  (when (or as (not as-alias))
+    lib))
+
 (defn- ^{:stratum 0} ns-symbol
   "The namespace an (ns ...) `form` declares, else nil."
   [form]
@@ -90,11 +97,12 @@
    carrier has the token now and either gained it or was not among
    `required-before`, the namespaces the producer required before. A
    carrier that already had it on a require that already existed is
-   coincidence. A nil `before`, unreadable, gained nothing."
+   coincidence. A nil `before` or `required-before`, unknown, gains or
+   adds nothing."
   [token required-before {:keys [ns before after]}]
   (and (contains? after token)
        (or (and before (not (contains? before token)))
-           (not (contains? required-before ns)))))
+           (and required-before (not (contains? required-before ns))))))
 
 (defn- ^{:stratum 0} ns-source-paths
   "The non-test paths of `sources` that can declare `ns-name`, sorted."
@@ -109,21 +117,29 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} required-names
-  "The namespaces `content`'s ns form requires in the code Clojure loads
-   (`ns-libspecs`, `loaded-forms`). A require anywhere else -- discarded,
-   commented, called at run time or quoted as data -- routes nothing."
+  "The namespaces `content`'s ns form loads in the code Clojure loads
+   (`ns-libspecs`, `loaded-forms`, `loaded-lib`); nil when `content`
+   cannot be read. A require anywhere else -- discarded, commented,
+   called at run time or quoted as data -- routes nothing."
   [content]
-  (into #{} (map first) (ns-libspecs (first (loaded-forms (platform/read-forms (str content)))))))
+  (when-let [forms (platform/read-forms (str content))]
+    (into #{} (keep loaded-lib) (ns-libspecs (first (loaded-forms forms))))))
+
+(defn- ^{:stratum 1} declared-ns
+  "The namespace `content`'s ns form declares in the code Clojure loads,
+   or nil."
+  [content]
+  (some-> (ns-symbol (first (loaded-forms (platform/read-forms (str content))))) str))
 
 (defn ^{:stratum 1} carried-keywords
   "The keywords `content` writes (`written-keywords`) in the code Clojure
    loads (`loaded-forms`), an auto-resolved one read through its ns
-   form's name and aliases; nil when `content` cannot be read. Public for
-   tests."
+   form's name and aliases; nil when `content` is absent or cannot be
+   read. Public for tests."
   [content]
   (let [ns-form (first (loaded-forms (platform/read-forms (str content))))
         aliases (into {:current (ns-symbol ns-form)} (keep libspec-alias) (ns-libspecs ns-form))]
-    (when-let [forms (platform/read-forms (str content) aliases)]
+    (when-let [forms (some-> content str (platform/read-forms aliases))]
       (into #{}
             (comp (mapcat #(written-keywords false %)) (map str) (remove #(str/starts-with? % "::")))
             (loaded-forms forms)))))
@@ -131,8 +147,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} carrier-of-ns
-  "{:path :ns :before :after} for the worktree source that declares
-   `ns-name`, or nil; before and after are its `carried-keywords`. A
+  "{:path :ns :before :after} for the worktree source whose ns form
+   declares `ns-name` (`declared-ns`), or nil; before and after are its
+   `carried-keywords`, before nil when no base source declares it. A
    changed path's after is `after-of`'s (nil when deleted); an unchanged
    path's is its base content. The before is the namespace's in `base`'s
    tree, wherever it was declared, so a carrier moved from .cljc to .clj
@@ -140,7 +157,7 @@
   [{:keys [worktree base changed after-of sources base-sources]} ns-name]
   (let [base-paths (ns-source-paths @base-sources ns-name)
         befores (zipmap base-paths (map #(repo/before-content worktree base %) base-paths))
-        declares? #(= ns-name (refs/ns-name-of %))
+        declares? #(= ns-name (declared-ns %))
         before (first (filter declares? (map befores base-paths)))]
     (some (fn [path]
             (let [after (if (contains? changed path) (get after-of path) (get befores path))]
