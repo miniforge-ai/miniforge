@@ -36,7 +36,7 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} test-check-targets-stay-inside-the-environment
+(deftest ^{:stratum 1} test-check-targets-are-named-services-only
   (testing "a host, an address or a host and port is not a Service name"
     (doseq [target ["api.example.com" "10.0.0.1" "api:3000" "API" "localhost.localdomain"]]
       (is (refused? (on-check 1 assoc :check/service target)) target)))

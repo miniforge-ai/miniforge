@@ -17,9 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-readiness.declaration
   "The readiness checks an environment's requester declares, as data. A
-   check reaches a Service inside the environment by name and port, or runs
+   check names a Service in the environment's namespace and a port, or runs
    a command, or runs a digest-pinned check image; it never names a host or
-   a host port."
+   a host port. Naming a Service does not confine where traffic goes; that
+   is runtime policy's job."
   (:require
    [ai.miniforge.agent-environment-readiness.schema :as schema]))
 

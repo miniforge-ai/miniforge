@@ -88,9 +88,13 @@ required, so a verdict can never be ready on an empty declaration.
 
 A check target is a Service name, not a full DNS name. The judge resolves it as
 `<service>.<namespace>.svc.<cluster domain>` in the environment's own namespace, which the requester
-does not choose, so a check cannot reach another namespace, a node or an outside host. Endpoint names
-are built the same way from the observed cluster domain; the endpoint reference schema checks their
-shape, not which domain they name.
+does not choose. This restricts how a check names its target, not where its traffic goes. An
+ExternalName Service, or a Service without a selector whose endpoints are outside addresses, can
+lead out of the namespace, and neither the declaration nor the observed state refuses one. Trusted
+runtime policy confines destinations: a NetworkPolicy on the environment's namespace, and an
+admission policy that refuses ExternalName and selectorless Services. This PR adds neither. Endpoint
+names are built the same way from the observed cluster domain; the endpoint reference schema checks
+their shape, not which domain they name.
 
 Object names (pods, Jobs, workloads) follow Kubernetes' subdomain check, which caps only the total
 length. The cluster domain and endpoint names also cap each label at 63 characters, as DNS does.
