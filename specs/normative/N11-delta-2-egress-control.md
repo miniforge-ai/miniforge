@@ -246,8 +246,10 @@ is refused, at acquisition or at the exec that carries it.
 
 For a substituted credential the capsule env carries an opaque token under the credential's variable name in
 place of its value. The value MUST exist only in the miniforge host process and the sidecar. The executor MAY
-add a credential to a running sidecar through the runtime CLI. The sidecar MUST apply it before the exec that
-carries the token runs.
+add a credential to a running sidecar through the runtime CLI, as for release's `GH_TOKEN`. The sidecar MUST
+apply it before the exec that carries the token runs. Each of its hosts MUST already be intercepted (§5.3 item
+1), or that exec fails with `:egress/credential-not-substitutable`. A tunnel opened to a plain-tunnel host
+before the addition would stay opaque, and §5.3's checks could not run on it.
 
 1. A token MUST hold at least 128 bits from a CSPRNG and MUST be unique to the capsule.
 2. A token MUST keep the credential's public prefix (for example `sk-ant-api03-`) when the agent CLI checks the
@@ -270,46 +272,52 @@ or `authorization`). For an agent credential both are declared in a new `backend
 host replaces the declared one. The override is a base-URL variable such as `ANTHROPIC_BASE_URL` in the miniforge
 process env, named by the backend's `:probe-endpoint-routes`. Subdomains are excluded.
 
+Each credential host also declares, as data, every header it accepts a credential in, whichever credentials the
+launch carries: `x-api-key` and `authorization` for `api.anthropic.com`, `authorization` for a forge host. These
+are the host's auth headers (§5.3 item 4).
+
 Forge credentials (§5.7) are scoped to the launch's `:repo-url` host and its forge API host. They are never
 scoped to a remote configured inside the capsule, which the agent can change.
 
 ### 5.3 Interception
 
-1. The proxy MUST terminate TLS only for a host that some credential is scoped to. Every other allowed host is a
-   plain tunnel, with no interception.
+1. The proxy MUST terminate TLS for every credential host from its start, and for no other host. The credential
+   hosts are fixed at acquisition: the hosts of every credential the launch can carry, the forge hosts (§5.7)
+   included before any forge credential is issued. Every other allowed host is a plain tunnel.
 2. On an intercepted connection the proxy MUST negotiate HTTP/1.1 only, and MUST check each request on it. The
    `Host` header MUST equal the CONNECT host and the SNI. The port MUST equal the CONNECT port. A mismatch is
    refused with `host-mismatch` (§7.1), and the connection is closed.
 3. The proxy MUST replace a token with its value only in that credential's declared auth headers, including
    inside a `Basic` envelope there. It MUST NOT substitute in the request target, in other headers, or in the
    body.
-4. A request to a credential host MUST be refused in two cases. One is an issued token anywhere but a declared
-   auth header. The other is a declared auth header carrying a value other than an issued token. The first stops
-   an API from echoing the value back in a form redaction cannot match (reversed, re-encoded). The second stops
-   the agent from using an outside account's key on an allowed host. That key would deliver workspace data to
-   its account.
+4. A request to a credential host MUST be refused in two cases. One is an issued token anywhere but its
+   credential's auth headers. The other is one of the host's auth headers (§5.2) carrying a value other than a
+   token issued for that header, even when no credential for that header was issued. The first stops an API
+   from echoing the value back in a form redaction cannot match (reversed, re-encoded). The second stops the
+   agent from using an outside account's key on an allowed host, such as an OAuth token in `authorization`
+   beside an issued `x-api-key`. That key would deliver workspace data to its account.
 5. The proxy MUST re-encrypt to the upstream with full certificate verification against the sidecar's system
    roots.
 6. Plain HTTP MUST NOT be substituted. The token travels as-is, and the upstream rejects it.
 
-Credential hosts and declared auth headers here are those of substituted credentials only. A credential listed
-under §5.5 has no token, so it adds no interception and no item 4 check. A SigV4 request to Bedrock carries a
-generated signature in `Authorization`, and the proxy passes it as sent.
+A credential listed under §5.5 has no token, so it adds no credential host. On a credential host, the header a
+listed credential is carried in is exempt from item 4's second case, and no other header is. A SigV4 request
+to Bedrock carries a generated signature in `Authorization`, and the proxy passes it as sent.
 
 ### 5.4 Redaction
 
 On an intercepted connection the proxy MUST replace each credential value, and each `Basic` envelope it built,
-with the token, in response headers and bodies. Bodies MUST stream. The proxy holds back at most the length of
-the longest byte sequence it replaces, minus one byte. That sequence is the longest credential value or the
-longest `Basic` envelope the proxy built, whichever is longer. A value or envelope split across chunks is then
-caught, and server-sent events are not buffered.
+with the token, in response headers, bodies and trailers. Bodies MUST stream. The proxy holds back at most the
+length of the longest byte sequence it replaces, minus one byte. That sequence is the longest credential value
+or the longest `Basic` envelope the proxy built, whichever is longer. A value or envelope split across chunks
+is then caught, and server-sent events are not buffered.
 
 A token can differ in length from the value or envelope it replaces, so redaction can change a body's length.
 The proxy MUST therefore remove `Content-Length` from every intercepted response that has a body, and frame
 that body with chunked transfer coding. The client side of an intercepted connection is HTTP/1.1 only (§5.3
 item 2), so HTTP/2 framing never applies there. A response that has no body keeps its other headers,
 `Content-Length` included, apart from redaction of their values and the digest fields below. Those are
-responses to `HEAD` and responses with status `1xx`, `204` or `304`.
+responses to `HEAD` and responses with status `1xx` other than `101` (refused below), `204` or `304`.
 
 The proxy MUST remove `Accept-Encoding` from intercepted requests. A response that arrives encoded anyway MUST
 be decoded before redaction. The proxy forwards it decoded, without `Content-Encoding`, and chunked as above.
@@ -324,6 +332,11 @@ a conforming client accepts a full `200` in its place. A `206` response that arr
 `502` and `response-partial` (§7.1). The proxy MUST also remove the digest fields `Content-Digest`,
 `Repr-Digest` (RFC 9530), `Digest` and `Content-MD5` from every intercepted response, in headers and in
 trailers. A digest the upstream computed over the unredacted content would not match what the client receives.
+
+Redaction and §5.3's checks read HTTP messages only. After `101 Switching Protocols` the connection carries
+another protocol, such as WebSocket frames, that neither reads. An intercepted request that carries `Upgrade`
+MUST be refused with `403` and `upgrade-refused` (§7.1). A `101` that arrives anyway gets `502` with the same
+reason, and the proxy closes both connections.
 
 ### 5.5 Credentials the Proxy Cannot Substitute
 
@@ -415,10 +428,11 @@ The proxy MUST record each refusal and its reason for the run (§9), whichever w
 | `destination-blocked` | A dialed address that is not public (§4) |
 | `host-mismatch` | A `Host`, absolute-URI host or port that differs from the CONNECT target or the SNI (§3.3, §5.3) |
 | `sni-refused` | A plain tunnel with no SNI, another SNI, or Encrypted Client Hello (§3.3); recorded, not sent |
-| `token-misplaced` | An issued token outside a declared auth header (§5.3) |
-| `credential-not-issued` | A declared auth header holding a value the proxy did not issue (§5.3) |
+| `token-misplaced` | An issued token outside its credential's auth headers (§5.3) |
+| `credential-not-issued` | One of a credential host's auth headers holding a value the proxy did not issue for it (§5.2, §5.3) |
 | `response-undecodable` | An encoded response the proxy cannot decode: `502` before headers, else a closed connection (§5.4) |
 | `response-partial` | A `206` response on an intercepted connection, refused with `502` (§5.4) |
+| `upgrade-refused` | A request carrying `Upgrade` on an intercepted connection; a `101` that arrives anyway gets `502` (§5.4) |
 
 ### 7.2 Agent Context
 
@@ -501,7 +515,10 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    `:miniforge/egress :private-allow` (§4), and nothing else. The task pod's policy never includes those CIDRs.
 3. NetworkPolicy takes effect only when the cluster's network plugin enforces it. The executor MUST show that a
    direct connection from the task pod to a public address fails. It does so before reporting a capsule acquired
-   under `:restricted` or `:standard`.
+   under `:restricted` or `:standard`. A connection also fails when nothing listens, so a probe of this item or
+   item 4 counts only when a control connection to the same address and port succeeds just before and after it,
+   from where the isolation under test does not apply: the proxy pod here, the node's host network for item 4.
+   A control that fails or cannot run makes the probe inconclusive, which fails the acquisition.
 4. NetworkPolicy does not isolate a pod from its own node. The Kubernetes documentation says traffic to and from
    that node is always allowed. The substrate therefore MUST name a separate node-isolation control, such as a
    host firewall or a plugin's host-endpoint policy. Before reporting acquisition, the executor MUST also show
@@ -519,15 +536,22 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    until that report. While a selected pod remains, its policy stays and release fails, as in §2.3. A pod
    that full stop (N11 §4.4) deleted with a zero grace period still counts as remaining: nothing on the API
    server then shows whether its containers stopped. Its policy stays and release fails, naming the pod, until
-   an operator records that the node no longer runs its containers. Teardown
-   does not rely on deleting a namespace. §10 gives a task's objects no namespace of their own, and namespace
-   deletion sets no order among the objects it removes, so a policy could go while its pod still terminates. A
-   substrate that does give each environment a namespace deletes the pods first all the same.
+   an operator records that the node no longer runs its containers. Teardown does not rely on deleting a
+   namespace. §10 gives a task's objects no namespace of their own, and namespace deletion sets no order among
+   the objects it removes, so a policy could go while its pod still terminates. A substrate that does give each
+   environment a namespace deletes the pods first all the same.
+8. A pod created before the network plugin has processed its NetworkPolicy may start unprotected, its init containers
+   included, and the API server does not show when processing ends. Before creating the task pod, the executor MUST
+   therefore create a sentinel pod that the task pod's NetworkPolicies select, on the node the task pod will be bound
+   to. It runs only miniforge's probe, holds no credential, and counts as the task pod under items 6 and 7. The task pod
+   is created only after the item 3 and item 4 probes pass from the sentinel. A conformant plugin that has processed a
+   policy isolates each new pod it selects from its first container's start. The substrate's configuration MUST name its
+   network plugin as one that does so.
 
 No Kubernetes substrate implements this yet (Annex A). Until one does, a governed Kubernetes acquisition under
 `:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster
-where the item 3 or item 4 probe does not show the connection fails. Selection then moves on to the next
-substrate (§2.4).
+where an item 3 or item 4 probe, from the sentinel or the task pod, does not show the connection fails, or whose
+plugin is not named under item 8. Selection then moves on to the next substrate (§2.4).
 
 ---
 
@@ -560,18 +584,21 @@ substrate (§2.4).
 | N11D2.EG.5 | MUST NOT | Let agent-produced artifacts widen the profile or add allowlist or private-allow entries (§1, §3.1, §4). |
 | N11D2.EG.6 | MUST | Refuse non-public dialed addresses, including embedded IPv4 forms; fail closed on bad input (§4). |
 | N11D2.EG.7 | MUST | Give the capsule a token, never the value, for every env or file credential not listed in-capsule (§5.1, §5.7). |
-| N11D2.EG.8 | MUST | Intercept TLS only on a credential's exact hosts; bind each request to the CONNECT host; verify the upstream (§5.3). |
-| N11D2.EG.9 | MUST | Redact credential values and built envelopes from responses without buffering streams; send every intercepted response body chunked, without `Content-Length` (§5.4). |
+| N11D2.EG.8 | MUST | Intercept TLS on every credential host from the sidecar's start and on no other host; add no credential for a host outside that set; bind each request to the CONNECT host; verify the upstream (§5.1, §5.3). |
+| N11D2.EG.9 | MUST | Redact credential values and built envelopes from response headers, bodies and trailers without buffering streams; send every intercepted response body chunked, without `Content-Length` (§5.4). |
 | N11D2.EG.10 | MUST | Refuse non-substitutable credentials unless the operator lists them; refuse self-refreshing ones always (§5.5, §5.6). |
 | N11D2.EG.11 | MUST | Use a per-capsule CA whose private key never leaves the sidecar (§6.1). |
 | N11D2.EG.12 | MUST | State the profile, allowed hosts, and refusal handling in the agent context (§7.2). |
 | N11D2.EG.13 | MUST NOT | Branch on `:runtime/kind` or call a daemon API for egress (§8). |
 | N11D2.EG.14 | MUST | Refuse a plain tunnel whose SNI is absent, differs from the CONNECT host, or uses ECH (§3.3). |
-| N11D2.EG.15 | MUST | Substitute only in declared auth headers; refuse a token elsewhere or an outside credential there (§5.3). |
+| N11D2.EG.15 | MUST | Substitute only in a credential's auth headers; refuse a token elsewhere, or any value but an issued token in a host's declared auth headers, except a §5.5 credential's header (§5.2, §5.3). |
 | N11D2.EG.16 | MUST | Record every refusal with a §7.1 reason; answer in HTTP only when the connection can carry it (§3.3, §7.1). |
 | N11D2.EG.17 | MUST | Remove the capsule, then the sidecar, then the network; remove only resources labeled with this acquisition's ownership id; fail release while one remains (§2.3). |
 | N11D2.EG.18 | MUST | Remove `Range` and `If-Range` from intercepted requests; refuse a `206`; remove digest fields from intercepted responses (§5.4). |
 | N11D2.EG.19 | MUST | On Kubernetes, create the NetworkPolicies before the pods; delete one only when no pod it selects remains; never force-delete a pod in teardown; keep the policy of a pod full stop force-deleted until its stop is confirmed (§10). |
+| N11D2.EG.20 | MUST | Refuse an `Upgrade` request and a `101` response on an intercepted connection (§5.4). |
+| N11D2.EG.21 | MUST | On Kubernetes, count an isolation probe only when a control connection shows its target listening; fail acquisition on an inconclusive probe (§10). |
+| N11D2.EG.22 | MUST | On Kubernetes, create the task pod only after a sentinel pod its NetworkPolicies select passes the probes on its node, under a plugin named as isolating new pods from their start (§10). |
 
 ### Test Obligations
 
@@ -599,12 +626,13 @@ substrate (§2.4).
 11. On an intercepted connection, a second request with another `Host` gets `403` with `host-mismatch`. A tunnel
     whose SNI differs from the CONNECT host is closed after `200`, and the run records `sni-refused`.
 12. A request to a credential host carrying the token in its body gets `403` with `token-misplaced`. One carrying
-    an outside key in its auth header gets `403` with `credential-not-issued`.
+    an outside key in its auth header gets `403` with `credential-not-issued`. With only `ANTHROPIC_API_KEY`
+    issued, a request to `api.anthropic.com` with an outside bearer token in `authorization` gets the same.
 13. A response that splits a built `Basic` envelope across two chunks arrives with the envelope replaced. A gzip
     response whose checksum fails after its headers were sent ends without its final chunk, and the run records
     `response-undecodable`. An unencoded response with `Content-Length` whose body echoes a credential value
     longer than its token arrives whole, chunked and without `Content-Length`. A `HEAD` response keeps its
-    `Content-Length`.
+    `Content-Length`. A chunked response whose trailer echoes a credential value arrives with the token there.
 14. A `:scope :file` secret holding one API key is mounted holding the token. A JSON key file not listed under
     §5.5 fails the acquisition with `:egress/credential-not-substitutable`.
 15. A capsule `git clone` over HTTPS succeeds, and its `GIT_CONFIG_VALUE_n` holds a `Basic` envelope of the
@@ -612,10 +640,17 @@ substrate (§2.4).
     substituted credential's host and auth header fails the launch with `:egress/credential-header-conflict`.
 16. A request to a credential host carrying `Range` and `If-Range` reaches the upstream stub without them. A
     stub `206` response is refused with `502` and `response-partial`. A stub response with `Content-Digest`
-    and `Repr-Digest` headers and a `Content-Digest` trailer arrives without them.
+    and `Repr-Digest` headers and a `Content-Digest` trailer arrives without them. A request carrying
+    `Upgrade: websocket` gets `403` with `upgrade-refused`, and a stub `101` gets `502` with the same reason.
 17. On Kubernetes, a task pod held in deletion keeps its NetworkPolicy, and release fails until the pod is gone.
     No NetworkPolicy is deleted while a pod it selects remains. After full stop force-deletes the task pod,
     its policy stays and release fails until the operator's record that its containers stopped.
+18. Before any forge credential is issued, a request to the forge API host carrying an outside token in
+    `authorization` gets `403` with `credential-not-issued`. An exec carrying a credential scoped to a
+    plain-tunnel host fails with `:egress/credential-not-substitutable`.
+19. On Kubernetes, an item 3 probe whose target does not listen is inconclusive, and the acquisition fails with
+    `:egress/unsupported-substrate`. Under a plugin that ignores NetworkPolicy, the sentinel's direct connection
+    succeeds, and the acquisition fails without creating the task pod.
 
 ---
 
