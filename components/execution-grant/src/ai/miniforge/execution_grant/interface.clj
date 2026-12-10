@@ -224,8 +224,9 @@
 
 (defn ^{:stratum 1} issue
   "Issue a root grant signed by the runtime key; id and issued-at are
-   runtime-owned. Invalid boundary data is returned as an `:invalid-input`
-   anomaly, and a key that cannot load as its anomaly."
+   runtime-owned. Invalid boundary data, or a scope value the signature
+   cannot encode, is returned as an `:invalid-input` anomaly, and a key
+   that cannot load as its anomaly."
   ([opts] (issue opts (Instant/now)))
   ([opts now]
    (let [arguments [opts now]]
@@ -236,7 +237,8 @@
 (defn ^{:stratum 1} delegate
   "Cut an attenuated child grant from a runtime-signed parent, or refuse
    with a `:unauthorized` anomaly naming the widened axis. A parent the
-   runtime did not sign is refused: signing its child would launder it."
+   runtime did not sign is refused: signing its child would launder it. A
+   scope value the signature cannot encode is an `:invalid-input` anomaly."
   ([parent opts] (delegate parent opts (Instant/now)))
   ([parent opts now]
    (let [arguments [opts now]]

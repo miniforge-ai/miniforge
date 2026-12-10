@@ -24,21 +24,29 @@ contents, so a process that can write those stores can write authority.
 1. `sign` returns the hex HMAC-SHA256 of `canonical/encode` of a value; the encoder refuses values nested deeper than 64
   levels, so untrusted input cannot overflow a verifier's stack. The encoder sorts map entries and set members by their
   own encodings, prints strings readably under any caller printer binding, and refuses (throws) a map or set whose
-  entries would encode alike instead of collapsing them, so distinct values never share an encoding. `signed?` compares
-  in constant time and returns false instead of throwing on untrusted input.
+  entries would encode alike instead of collapsing them, so distinct values never share an encoding. An Instant and a
+  Date at the same moment are unequal values, so they carry different tags (`#inst`, `#date`). `signed?` compares in
+  constant time and returns false instead of throwing on untrusted input.
 2. `load-or-create-key!` reads `<miniforge-home>/keys/runtime-signing.key` (or a given file), creating it when absent:
-   1. The 32-byte key is written to a temporary file that `Files/createTempFile` creates `rw-------` (a `java.io.File`
-     write would apply the umask), forced to disk, then hard-linked into place. An existing or concurrently created key
-     is never replaced.
+   1. The key directory is checked (see 2) before anything is created in it. The 32-byte key is written through the
+     channel that creates its temporary file `rw-------` with `CREATE_NEW` (a `java.io.File` write would apply the
+     umask), so the key never lands in a file someone else put at that name. It is forced to disk, then hard-linked
+     into place. An existing or concurrently created key is never replaced. A parent of the key directory replaced
+     between the check and the write is not detected.
    2. Refused with an anomaly: a key directory that is a link, not owned by this process's owner, or writable by group
      or others; a key file that is a link, not a regular file (a FIFO would block the read), not owned by this process's
      owner, or open to other users; a file over 256 bytes or not exactly 64 hex characters after trimming. The file is
-     read to EOF through a channel opened with NOFOLLOW_LINKS. "This process's owner" is the owner of a temporary file
-     the process creates in the key directory, compared as a principal, so a container run as a bare UID with no passwd
-     entry still works and no other directory (such as `java.io.tmpdir`) has to be writable. A found owner is remembered
-     for the process; a failed probe is not.
-   3. On a file system without POSIX permissions the key is created without them.
-3. Registered on the dev and test classpaths. Projects pick it up when execution-grant depends on it.
+     read to EOF through a channel opened with NOFOLLOW_LINKS. "This process's owner" is the owner of a fresh directory
+     the process creates under `java.io.tmpdir` (`rwx------`), compared as a principal, so a container run as a bare UID
+     with no passwd entry still works. The probe never goes in the key directory: that directory's owner could replace
+     it before its owner is read, and a privileged runtime would then accept their directory and key. `java.io.tmpdir`
+     must be writable; one other users can write without the sticky bit leaves that race open. A found owner is
+     remembered for the process; a failed probe is not.
+   3. Where the file system provider has no POSIX modes (Windows), the key is created without them. A Unix volume
+     without POSIX modes, such as a FAT mount, is checked against the owner and modes the mount reports, and the key is
+     refused when they open it to other users.
+3. Registered on the dev and test classpaths and added to the `miniforge` project, so CI runs its tests (CI rejects a
+  component that no project tests). The other projects pick it up when execution-grant depends on it.
 
 Limits, stated in the namespace docstrings: only POSIX owner and mode bits are checked, so an ACL granting another user
 access is not detected. And a worker that can write the grant or effect stores but cannot read the key file cannot forge
@@ -50,9 +58,13 @@ authority. A process running as the same user can read the key, so this alone do
   malformed key file, a padded key with trailing garbage, and a world-writable key directory are refused; a signature
   verifies, survives key reordering, and fails for a changed value, another key, nil, or a wrong signature; printer
   bindings (`*print-length* 0`, `*print-readably* false`) change nothing; `#{1 1.0}` and `#{1}` sign differently; a set
-  of an Instant and a Date at the same moment is refused; an owner probe that fails (no key directory yet) is not
-  remembered, and a later probe finds the owner.
-2. Babashka: with the dev classpath, `bb` created a key `rw-------`, read it back unchanged, and verified a signature.
+  of two NaNs is refused; an Instant and a Date at the same moment sign differently and neither verifies the other's
+  signature; an owner probe that fails is not remembered, and a later probe finds the owner. Review fixes, each
+  checked by reverting it: a key directory other users can write is refused with nothing written in it; the temporary
+  key is never written into a file already at its name; a key in a directory this process cannot write loads with no
+  remembered owner. 10 tests, 44 assertions with the classpath test, 0 failures.
+2. Babashka: with the dev classpath, `bb` created a key `rw-------`, read it back unchanged, verified a signature, and
+  signed an Instant and a Date differently (rerun after the review fixes).
   The existing graalvm compatibility test requires every component under bb, this one included, and passes. That test
   file is already over the stratum limit on main, so I did not add a call-path test to it.
 

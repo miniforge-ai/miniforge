@@ -4,10 +4,14 @@
 (ns ai.miniforge.runtime-signing.key-file
   "Create-only runtime signing key file, readable only by its owner.
 
-   The key is written to a temporary file that NIO creates with owner-only
-   permissions, then hard-linked into place, so an existing key is never
-   replaced. `java.io.File` creation applies the process umask, which can
-   leave a new file readable by other users.
+   The key directory is checked before anything is created in it. The key
+   is written through the channel that creates its temporary file with
+   owner-only permissions, and only if nothing had that name, then
+   hard-linked into place, so an existing key is never replaced and the
+   key bytes never reach a file another user made. `java.io.File` creation
+   applies the process umask, which can leave a new file readable by other
+   users. A parent of the key directory replaced between the check and
+   the write is not detected.
 
    Only POSIX owner and mode bits are checked. An ACL that grants another
    user access to the key directory or file is not detected."
@@ -20,6 +24,7 @@
    [java.io File]
    [java.nio.charset StandardCharsets]
    [java.nio ByteBuffer]
+   [java.nio.channels FileChannel]
    [java.nio.file FileAlreadyExistsException Files LinkOption OpenOption Path
     StandardOpenOption]))
 
@@ -35,6 +40,17 @@
   (try (Files/createLink path tmp)
        (catch FileAlreadyExistsException _ nil))
   (durability/sync-ancestry! (.toFile (.getParent path))))
+
+(defn- ^{:stratum 0} write-new!
+  "Create `path` owner-only, failing if anything already has that name,
+   and write and force `content` through the same channel, so the bytes
+   cannot land in a file someone else put there."
+  [posix? ^Path path ^bytes content]
+  (with-open [channel (FileChannel/open path #{StandardOpenOption/CREATE_NEW StandardOpenOption/WRITE}
+                                        (material/owner-only posix? "rw-------"))]
+    (let [buffer (ByteBuffer/wrap content)]
+      (while (.hasRemaining buffer) (.write channel buffer))
+      (.force channel true))))
 
 (defn- ^{:stratum 0} read-no-follow
   "The file's whole text, opened without following a final symbolic link,
@@ -53,23 +69,22 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} publish!
-  "Write a fresh key beside `path` and link it into place. When another
-   process linked its key first, that key stands."
-  [posix? ^Path path]
-  (let [dir (.getParent path)
-        _ (Files/createDirectories dir (material/owner-only posix? "rwx------"))
-        tmp (Files/createTempFile dir ".runtime-signing-" ".tmp"
-                                  (material/owner-only posix? "rw-------"))]
-    (try
-      (let [written (durability/write-temporary-bytes!
-                     (.toFile tmp) (.getBytes ^String (material/fresh-key-text)
-                                              StandardCharsets/UTF_8))]
-        (if (anomaly/anomaly? written) written (link-into-place! path tmp)))
-      (finally (Files/deleteIfExists tmp)))))
+  "Write a fresh key beside `path` and link it into place, or refuse a key
+   directory `owner` cannot keep to itself before anything is created in
+   it. When another process linked its key first, that key stands."
+  [posix? owner ^Path path]
+  (let [dir (.getParent path)]
+    (Files/createDirectories dir (material/owner-only posix? "rwx------"))
+    (if-not (material/safe-directory? posix? owner dir)
+      (failure :key/unsafe-directory)
+      (let [tmp (.resolve dir (str ".runtime-signing-" (random-uuid) ".tmp"))]
+        (try
+          (write-new! posix? tmp (.getBytes ^String (material/fresh-key-text) StandardCharsets/UTF_8))
+          (link-into-place! path tmp)
+          (finally (Files/deleteIfExists tmp)))))))
 
-(defn- ^{:stratum 1} read-key [posix? ^Path path]
-  (let [dir (.getParent path)
-        owner (when posix? (material/process-owner dir))]
+(defn- ^{:stratum 1} read-key [posix? owner ^Path path]
+  (let [dir (.getParent path)]
     (cond
       (not (material/safe-directory? posix? owner dir)) (failure :key/unsafe-directory)
       (Files/isSymbolicLink path) (failure :key/linked)
@@ -88,11 +103,12 @@
   (try
     (let [path (.toAbsolutePath (.toPath file))
           posix? (material/posix-file-system? path)
+          owner (when posix? (material/process-owner))
           published (when-not (Files/exists path material/no-follow)
-                      (publish! posix? path))]
+                      (publish! posix? owner path))]
       (if (anomaly/anomaly? published)
         published
-        (read-key posix? path)))
+        (read-key posix? owner path)))
     (catch Exception _ (failure :key/unreadable))))
 
 (comment

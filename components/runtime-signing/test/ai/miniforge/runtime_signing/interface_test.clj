@@ -5,13 +5,15 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.runtime-signing.interface :as signing]
+   [ai.miniforge.runtime-signing.key-file :as key-file]
    [ai.miniforge.runtime-signing.key-material :as material]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
   (:import
-   [java.nio.file Files LinkOption]
+   [java.nio.file FileAlreadyExistsException Files LinkOption]
    [java.nio.file.attribute FileAttribute PosixFilePermissions]
-   [java.time Instant]))
+   [java.time Instant]
+   [java.util Date]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -32,6 +34,11 @@
 (defn- ^{:stratum 0} key-file []
   (io/file (.toFile (Files/createTempDirectory "signing" (into-array FileAttribute [])))
            "keys" "runtime-signing.key"))
+
+(defn- ^{:stratum 0} nan
+  "A NaN boxed afresh on each call, so two of them are distinct objects."
+  []
+  (Double/valueOf (/ 0.0 (double (count [])))))
 
 (defn- ^{:stratum 0} mode [file]
   (PosixFilePermissions/toString
@@ -66,6 +73,13 @@
       (Files/setPosixFilePermissions (.toPath (.getParentFile file))
                                      (PosixFilePermissions/fromString "rwxrwxrwx"))
       (is (anomaly/anomaly? (signing/load-or-create-key! file)))))
+  (testing "given no key yet and a key directory other users can write → refused before anything is written in it"
+    (let [file (key-file)
+          dir (.getParentFile file)]
+      (.mkdirs dir)
+      (Files/setPosixFilePermissions (.toPath dir) (PosixFilePermissions/fromString "rwxrwxrwx"))
+      (is (anomaly/anomaly? (signing/load-or-create-key! file)))
+      (is (empty? (.list dir)))))
   (testing "given a FIFO in place of the key → refused without blocking"
     (let [file (key-file)]
       (.mkdirs (.getParentFile file))
@@ -113,10 +127,15 @@
       (is (thrown? IllegalArgumentException (signing/sign k deep)))
       (is (false? (signing/signed? k deep (apply str (repeat 64 "0"))))
           "deeply nested untrusted input is refused, not a stack overflow"))
-    (is (thrown? IllegalArgumentException
-                 (signing/sign k #{at (java.util.Date/from at)}))
-        "entries that would encode alike are refused, not collapsed")
-    (is (false? (signing/signed? k #{at (java.util.Date/from at)} (apply str (repeat 64 "0")))))))
+    (let [nans (hash-set (nan) (nan))]
+      (is (= 2 (count nans)) "NaN is not equal to itself, so the set keeps both")
+      (is (thrown? IllegalArgumentException (signing/sign k nans))
+          "entries that would encode alike are refused, not collapsed")
+      (is (false? (signing/signed? k nans (apply str (repeat 64 "0"))))))
+    (testing "an Instant and a Date at the same moment are unequal → never one signature"
+      (is (not= (signing/sign k #{at}) (signing/sign k #{(Date/from at)})))
+      (is (false? (signing/signed? k {:x (Date/from at)} (signing/sign k {:x at}))))
+      (is (string? (signing/sign k #{at (Date/from at)}))))))
 
 (deftest ^{:stratum 1} signatures-bind-the-exact-value-test
   (let [k (signing/load-or-create-key! (key-file))
@@ -134,8 +153,25 @@
   (with-redefs [material/known-owner (atom nil)]
     (let [dir (.getParent (.toPath (key-file)))]
       (is (thrown? Exception (material/process-owner dir))
-          "no key directory yet, so the probe cannot be written")
+          "no such directory yet, so the probe cannot be created")
       (Files/createDirectories dir (into-array FileAttribute []))
       (is (= (Files/getOwner dir (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
              (material/process-owner dir))
           "a later probe in a writable directory still finds the owner"))))
+
+(deftest ^{:stratum 1} the-owner-probe-stays-out-of-the-key-directory-test
+  (testing "given a key in a directory this process cannot write and no remembered owner → the key loads"
+    (let [file (key-file)
+          created (signing/load-or-create-key! file)]
+      (Files/setPosixFilePermissions (.toPath (.getParentFile file)) (PosixFilePermissions/fromString "r-x------"))
+      (with-redefs [material/known-owner (atom nil)]
+        (is (= (seq created) (seq (signing/load-or-create-key! file))))))))
+
+(deftest ^{:stratum 1} a-key-is-never-written-into-an-existing-file-test
+  (testing "given a file already at the temporary name → creation fails and the file is untouched"
+    (let [file (key-file)
+          _ (.mkdirs (.getParentFile file))
+          _ (spit file "placed")]
+      (is (thrown? FileAlreadyExistsException
+                   (#'key-file/write-new! true (.toPath file) (.getBytes "secret"))))
+      (is (= "placed" (slurp file))))))

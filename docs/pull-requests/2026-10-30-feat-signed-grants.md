@@ -28,7 +28,10 @@ ceilings were edited after issue, authorized an effect exactly like one the runt
   (`phase-opsv/pr_authority`) and the OPSV Kubernetes experiment and recovery effects
   (`phase-opsv/boundary/kubernetes_forward_authority`). Revocation fields are outside the signature because the store
   records revocation as a separate marker after issue; a revoked grant still verifies as the grant the runtime issued.
-  A runtime key that cannot load fails issuance with its anomaly.
+  A runtime key that cannot load fails issuance with its anomaly. The signed timestamps are converted to Instants
+  first, so a `java.sql.Date` or `java.sql.Time` timestamp signs, and a grant verifies after the store reads its
+  timestamps back as Instants. A scope value the encoder cannot represent (a character, an arbitrary object, a lone
+  surrogate) makes issue and delegate return an `:invalid-input` anomaly instead of throwing.
 3. `grant/signed?` verifies a grant against the runtime key; false when the key cannot load.
 4. `grant/delegate` refuses a parent the runtime did not sign, so a forged parent cannot get a signed child.
 5. `effect-transaction/authorization/evaluate` checks the signature after the grant id and class match and before
@@ -55,12 +58,16 @@ Known limits:
 2. `execution-grant/signature_test`: issued grants are signed; a changed scope or a removed signature does not verify;
   revocation keeps the signature valid; a delegated child gets its own signature; an unsigned parent is not delegated
   from; grants from `issue-for-effect` are signed for a merge request and for the OPSV experiment profile
-  (trial-apply, start-load). The last test fails with 3 failures when `issuance/issue` does not sign.
+  (trial-apply, start-load). The last test fails with 3 failures when `issuance/issue` does not sign. A
+  `java.util.Date`, `java.sql.Date` or `java.sql.Time` timestamp issues and delegates grants that verify after a store
+  round trip (6 failures without the Instant conversion). A scope holding a character, an object or a lone surrogate
+  returns `:invalid-input` from issue and delegate (6 errors without the catch).
 3. Ran locally: every test namespace in execution-grant, effect-transaction, opsv-actuation, phase-opsv,
   phase-deployment, decision-envelope, runtime-signing, and pr-lifecycle's merge tests: 803 tests, 0 failures. The
   miniforge project's execution-grant and phase-opsv integration tests: 390 tests, 0 failures. `opsv-provider-test` with
   the agent-environment and agent-worker component tests: 206 tests, 0 failures. Pre-commit graalvm suite passes
-  (execution-grant loads runtime-signing under bb).
+  (execution-grant loads runtime-signing under bb). After the review fixes, execution-grant's suite: 96 tests, 752
+  assertions, 0 failures.
 
 ## Deployment Plan
 
