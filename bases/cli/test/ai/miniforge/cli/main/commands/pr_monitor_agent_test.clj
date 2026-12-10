@@ -19,10 +19,15 @@
   "The PR monitor's generate-fn answers both ways the monitor calls it,
    and --trusted-authors parses to a set of logins."
   (:require
+   [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.cli.main.commands.pr-monitor-agent :as sut]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
+   [ai.miniforge.pr-lifecycle.monitor-fix-guard :as fix-guard]
+   [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
+   [ai.miniforge.pr-lifecycle.monitor-state :as state]
    [ai.miniforge.task-executor.interface :as task-executor]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -78,6 +83,21 @@
             result ((generate-fn (llm/mock-client {})) task {:worktree-path "/repo"})]
         (is (= task (get-in result [:artifact :task])))
         (is (= "/repo" (get-in result [:artifact :ctx :worktree-path])))))))
+
+(deftest ^{:stratum 1} fix-session-runs-in-the-monitor-worktree-test
+  (testing "a change request's implementer session is created in the monitor's worktree, not the process's cwd"
+    (let [worktree (System/getProperty "java.io.tmpdir")
+          workdir (atom :not-created)
+          monitor (atom {:config {:worktree-path worktree :generate-fn (generate-fn (llm/mock-client {}))}})]
+      ;; The stubbed session stops the attempt before the agent runs or anything is written.
+      (with-redefs [fix-guard/checked-out-branch (constantly {:branch "feat/x" :sha "c1"})
+                    fix-guard/dirty? (constantly false)
+                    state/get-or-create-budget (fn [_ pr-number] (budget/create-budget pr-number {}))
+                    state/change-budget! (fn [_ _ pr-budget f & _] (f pr-budget))
+                    session/create-session! (fn [opts] (reset! workdir (:workdir opts)) (throw (ex-info "stop" {})))]
+        (handlers/handle-change-request monitor {:pr/number 7 :pr/branch "feat/x" :pr/sha "c1"}
+                                        {:comment {:comment/id 1 :comment/body "Rename foo"}}))
+      (is (= worktree @workdir)))))
 
 (deftest ^{:stratum 1} http-prompts-get-the-policy-model-test
   (testing "anthropic-api with no llm.model: prompts carry the agent policy's model"

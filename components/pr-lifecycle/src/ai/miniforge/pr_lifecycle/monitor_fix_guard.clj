@@ -33,7 +33,11 @@
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.schema.interface :as schema]
    [babashka.process :as process]
-   [clojure.string :as str]))
+   [clojure.java.io :as io]
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   [java.io RandomAccessFile]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,6 +50,14 @@
                                   "git" args)]
     (when (zero? exit)
       (str/trim out))))
+
+(def ^{:stratum 0} lock-file-name
+  "The fix lock's file in the worktree's git dir (`with-fix-lock`)."
+  "miniforge-pr-monitor-fix.lock")
+
+;; Fix lock files this process holds. Closing any channel on a file drops the
+;; process's OS lock on it, so a file held here is never opened a second time.
+(defonce ^{:stratum 0} held-locks (atom #{}))
 
 (defn ^{:stratum 0} pushed-head
   "The commit this monitor pushed to the PR in `pr-info` on top of the
@@ -81,6 +93,35 @@
         sha (git-output worktree-path "rev-parse" "HEAD")]
     (when (and branch sha)
       {:branch branch :sha sha})))
+
+;; Two monitors of one checkout could otherwise both pass `fix-refusal`
+;; before either agent writes, and one would commit and push the other's
+;; unfinished edits. The OS drops the lock when its process dies, so a
+;; killed monitor leaves nothing to clean up.
+(defn ^{:stratum 1} with-fix-lock
+  "`(thunk)` holding the fix lock of the monitor's worktree: an OS lock on
+   `lock-file-name` in its own git dir, so a linked worktree has its own,
+   taken without waiting and released when the thunk returns or throws.
+   When another monitor holds it, or git cannot name the git dir, the
+   result is a refusal and the thunk does not run."
+  [{:keys [worktree-path logger]} pr-info thunk]
+  (let [file (some-> (git-output worktree-path "rev-parse" "--absolute-git-dir")
+                     (io/file lock-file-name) .getCanonicalPath)
+        busy #(refuse logger :worktree-locked :monitor/worktree-locked {:path worktree-path}
+                      {:pr-number (:pr/number pr-info)})]
+    (if (or (nil? file) (contains? (first (swap-vals! held-locks conj file)) file))
+      (busy)
+      (try
+        (with-open [lock-file (RandomAccessFile. ^String file "rw")]
+          ;; Closing the file releases the lock. tryLock throws, not returns
+          ;; nil, for a lock this JVM holds through another channel, and
+          ;; babashka cannot name that exception's class; any failure to take
+          ;; the lock refuses. A lock file that cannot be opened throws, and
+          ;; the monitor loop logs it as a cycle error.
+          (if (try+ (.tryLock (.getChannel lock-file)) (catch Exception _ nil))
+            (thunk)
+            (busy)))
+        (finally (swap! held-locks disj file))))))
 
 (defn ^{:stratum 1} dirty?
   "True when `worktree-path` has uncommitted changes or untracked files,

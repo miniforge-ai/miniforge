@@ -220,8 +220,12 @@
                                                   [(:comment/path comment)])
                                 :comment-id comment-id
                                 :parent-pr-number pr-number}
+                  ;; The implementer's session reads only
+                  ;; :execution/worktree-path; without it the session's
+                  ;; context tools and hook root are the process's cwd.
                   context {:logger logger
-                           :worktree-path worktree-path}
+                           :worktree-path worktree-path
+                           :execution/worktree-path worktree-path}
                   fix-result (fix-loop/run-fix-loop
                               task pr-info failure-info generate-fn context
                               :worktree-path worktree-path
@@ -269,7 +273,9 @@
                                             (decision-action category)
                                             category (:confidence classified)))
     (case category
-      :change-request (handle-change-request monitor pr-info classified)
+      ;; Held from the guard through the push: see fix-guard/with-fix-lock.
+      :change-request (fix-guard/with-fix-lock (:config @monitor) pr-info
+                                               #(handle-change-request monitor pr-info classified))
       :question (handle-question monitor pr-info classified)
       :bot-comment (handle-bot-comment monitor pr-info classified)
       :approval (handle-approval monitor pr-info classified)

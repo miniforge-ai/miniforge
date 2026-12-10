@@ -47,6 +47,18 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    human-readable, on stderr, configured as the CLI's preflight retry logger is. The handlers report
    a skipped change request (a guard refusal, an exhausted budget, a failed fix) only through the
    monitor's `:logger`, and neither path set one, so `mf pr monitor` never showed those refusals.
+6. The change-request handler gives the fix loop `:execution/worktree-path` as well as `:worktree-path`.
+   The implementer's artifact session (`artifact-session/with-session`) reads only the former; without it
+   the session was created with the process's cwd as its workdir, so with `--repo` elsewhere its context
+   tools, PreToolUse hook root and pre-session snapshot pointed at a checkout the guard never checked.
+7. New `monitor-fix-guard/with-fix-lock`: `route-comment` runs each change request holding an OS file lock
+   on `miniforge-pr-monitor-fix.lock` in the worktree's own git dir (`git rev-parse --absolute-git-dir`, so
+   each linked worktree has its own), taken with `tryLock` before the guard and held through generation,
+   commit and push. Two monitors of one checkout could otherwise both pass the clean-worktree check, and
+   one would commit and push the other agent's unfinished edits. When the lock is held elsewhere, or git
+   cannot name the git dir, the comment is refused (`:worktree-locked`) before any budget is reserved. The
+   OS drops the lock when its process dies. Lock files held in this process are tracked, so a second
+   monitor here never opens and closes the file (closing any descriptor drops the process's POSIX lock).
 
 ## Testing Plan
 
@@ -64,7 +76,14 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    head is refused and the same commit recorded as this monitor's push is not, and the probes use
    the environment `release/local-git-env` gives. A second change request in one cycle builds on
    the first fix; a commit the monitor did not push is refused.
-4. After merging main: every pr-lifecycle test namespace, `pr-monitor-test`,
+4. `pr-monitor-agent-test/fix-session-runs-in-the-monitor-worktree-test`: a change request run through the
+   real fix loop, the CLI generate-fn and the implementer creates its session with the monitor's worktree
+   as `:workdir` (fails without change 6: the session gets no workdir).
+5. `monitor-fix-guard-test/fix-lock-test`: on a real repository, while the test holds the fix lock a change
+   request is refused with no budget reserved and no fix loop started; once released, the next one runs
+   (fails without change 7, and fails if the lock is not released). Checked by hand: a lock held by a
+   separate `bb` process refuses, under the JVM and under babashka.
+6. After merging main: every pr-lifecycle test namespace, `pr-monitor-test`,
    `pr-monitor-agent-test`, `main-test` and the agent model tests pass.
 
 ## Deployment Plan
@@ -72,7 +91,8 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
 No migration. Operators who want LLM classification and answers configure an HTTP backend.
 `anthropic-api` needs no `llm.model`; `openai-api`, `gemini-api`, `openrouter` and `openai-compat`
 still do, because the model policy has no default for them. Change-request fixes need the monitor to
-run in a clean checkout of the PR's head.
+run in a clean checkout of the PR's head. Only one monitor fixes in a checkout at a time; while it does, another
+monitor's change requests for that checkout are refused and not retried.
 
 ## Related Issues/PRs
 

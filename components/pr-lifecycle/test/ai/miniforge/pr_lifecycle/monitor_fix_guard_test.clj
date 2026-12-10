@@ -175,3 +175,24 @@
           (is (= "other" (:branch (sut/checked-out-branch dir)))))
         (is (= "feat/x" (:branch (sut/checked-out-branch dir))))
         (finally (fs/delete-tree dir) (fs/delete-tree other))))))
+
+(deftest ^{:stratum 2} fix-lock-test
+  (let [dir (temp-repo)
+        [fixes reserved] [(atom 0) (atom 0)]
+        monitor (atom {:config (assoc (config fixes) :worktree-path dir)})
+        pr-info (assoc pr-x :pr/sha (git! dir "rev-parse" "HEAD"))
+        attempt #(:reason (handlers/route-comment monitor pr-info (assoc (change-request %) :category :change-request)))
+        lock (str (fs/path (git! dir "rev-parse" "--absolute-git-dir") sut/lock-file-name))]
+    (try
+      (with-redefs [state/get-or-create-budget (fn [_ pr-number] (budget/create-budget pr-number {}))
+                    state/change-budget! (fn [_ _ pr-budget f & _] (swap! reserved inc) (f pr-budget))
+                    fix-loop/run-fix-loop (fn [& _] (swap! fixes inc) {:success? false :reason :stub})]
+        (testing "while another holder has the worktree's fix lock, a change request spends no budget and starts no fix"
+          (with-open [lock-file (java.io.RandomAccessFile. ^String lock "rw")]
+            (.lock (.getChannel lock-file))
+            (is (= :worktree-locked (attempt 1))))
+          (is (= [0 0] [@fixes @reserved])))
+        (testing "once it is free, the next change request runs its fix"
+          (is (= :stub (attempt 2)))
+          (is (= [1 1] [@fixes @reserved]))))
+      (finally (fs/delete-tree dir)))))
