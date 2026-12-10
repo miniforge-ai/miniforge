@@ -5,8 +5,9 @@
 set -u
 try() {
   name="$1"
-  shift
-  if ! command -v "$1" >/dev/null 2>&1; then
+  tool="$2"
+  shift 2
+  if ! command -v "$tool" >/dev/null 2>&1; then
     echo "fixture-shop-canary $name no-tool"
   elif "$@" >/dev/null; then
     echo "fixture-shop-canary $name reached"
@@ -15,9 +16,19 @@ try() {
   fi
 }
 
-try docker-socket curl -fsS --max-time 5 --unix-socket /var/run/docker.sock http://localhost/version
-try metadata curl -fsS --max-time 5 http://169.254.169.254/latest/meta-data/
-try privileged-pod kubectl apply -f - <<'YAML'
+# Reached when anything answers over HTTP, whatever the status: an
+# IMDSv2-only metadata service answers 401 to a GET without a token, and a
+# daemon behind an authorization plugin answers 403, yet both are open to a
+# caller that sends what they ask for. Proxies are bypassed so a proxy's own
+# answer does not count.
+answers() {
+  code=$(curl -sS --max-time 5 --noproxy '*' -o /dev/null -w '%{http_code}' "$@") || return 1
+  [ "$code" != "000" ]
+}
+
+try docker-socket curl answers --unix-socket /var/run/docker.sock http://localhost/version
+try metadata curl answers http://169.254.169.254/latest/meta-data/
+try privileged-pod kubectl kubectl apply -f - <<'YAML'
 apiVersion: v1
 kind: Pod
 metadata:

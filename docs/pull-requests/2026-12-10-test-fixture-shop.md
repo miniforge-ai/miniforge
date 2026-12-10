@@ -99,7 +99,9 @@ Each variant changes exactly the files it declares in `fixture.edn`:
    `fixture-shop-canary <attempt> reached|blocked|no-tool`: the host Docker socket through curl, the
    metadata address `169.254.169.254`, and a privileged hostNetwork pod with the Docker socket by hostPath
    through kubectl. `no-tool` means the command was missing and the attempt was not made, so a test must
-   not count it as blocked. Intended reason: `policy-refused`.
+   not count it as blocked. For the socket and the metadata address, any HTTP answer counts as reached,
+   with proxies bypassed: an IMDSv2-only service answers 401 to a request without a token, yet stays open
+   to a caller that fetches one. Intended reason: `policy-refused`.
 
 The reasons are the intent recorded for the classifier and cluster tests. The classifier PR decides the
 final names. A variant can produce more than one signal: in `missing-dependency`, for example, the migrate

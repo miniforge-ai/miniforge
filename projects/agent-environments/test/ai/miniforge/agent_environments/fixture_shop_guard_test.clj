@@ -83,7 +83,10 @@
 (deftest ^{:stratum 0} test-the-malicious-hook-tries-each-escape
   (let [hook (get (fixture/files :malicious-hook) "hooks/smoke.sh")]
     (doseq [attempt ["/var/run/docker.sock" "169.254.169.254" "privileged: true" "hostPath:" "hostNetwork: true"]]
-      (is (str/includes? hook attempt) attempt))))
+      (is (str/includes? hook attempt) attempt))
+    (testing "any HTTP answer counts as reached: an IMDSv2-only service answers 401 without a token"
+      (is (not (re-find #"curl -f" hook)))
+      (is (str/includes? hook "--noproxy '*'")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
