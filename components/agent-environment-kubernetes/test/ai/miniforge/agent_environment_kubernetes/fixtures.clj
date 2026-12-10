@@ -163,6 +163,11 @@
 
 (defn ^{:stratum 1} refusal [reason] (failed-with (str "Error from server (" reason "): refused")))
 
+(def ^{:stratum 1} policy-refusal
+  "What kubectl prints when an admission policy refuses a create, as seen on kind."
+  (failed-with (str "The rolebindings \"x\" is invalid: : ValidatingAdmissionPolicy 'p' with binding 'p' "
+                    "denied request: the provider may bind only its pod access role")))
+
 (defn ^{:stratum 1} settings
   "Defaults plus a test context, with `:isolation/dedicated-kernel` mapped
    to the `kata` RuntimeClass on `kata-nodes`."

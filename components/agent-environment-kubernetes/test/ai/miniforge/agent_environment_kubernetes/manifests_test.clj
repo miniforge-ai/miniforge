@@ -39,6 +39,17 @@
   (is (= {"miniforge.ai/profile-hash" fx/stale-profile} (get-in (manifests/namespace-manifest fx/placed fx/request fx/stale-profile) [:metadata :annotations])))
   (is (not (contains? (:metadata (manifests/namespace-manifest fx/placed fx/request nil)) :annotations))))
 
+(deftest ^{:stratum 0} test-pod-access-binds-the-pod-role-to-the-providers-own-account
+  (let [binding (manifests/pod-access-manifest fx/placed fx/request)]
+    (testing "given an environment → a RoleBinding in its namespace, labelled as the provider's"
+      (is (= "RoleBinding" (:kind binding)))
+      (is (= (:target/namespace fx/placed) (get-in binding [:metadata :namespace])))
+      (is (= manifests/managed-by (get-in binding [:metadata :labels "app.kubernetes.io/managed-by"]))))
+    (testing "the role and the one subject the admission policy allows"
+      (is (= {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole" :name "miniforge-agent-environment-provider-pods"}
+             (:roleRef binding)))
+      (is (= [{:kind "ServiceAccount" :name "provider" :namespace "miniforge-agent-environment"}] (:subjects binding))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-pod-names-the-runtime-class-it-requires

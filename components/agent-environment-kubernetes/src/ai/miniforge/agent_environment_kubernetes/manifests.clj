@@ -16,11 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.manifests
-  "The namespace and pod one environment is made of: the workload and each
-   declared service, non-root, with no host path or service-account token,
-   on the RuntimeClass its isolation level maps to, so a missing one fails
-   admission instead of running on the node default. `:target/uid` here is
-   the namespace's own UID, not the environment UID."
+  "The namespace, pod access and pod one environment is made of: the
+   workload and each declared service, non-root, with no host path or
+   service-account token, on the RuntimeClass its isolation level maps to,
+   so a missing one fails admission instead of running on the node default.
+   `:target/uid` here is the namespace's own UID, not the environment UID."
   (:require
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]))
 
@@ -59,6 +59,17 @@
    may be an older standard."
   {"pod-security.kubernetes.io/enforce" "restricted"
    "pod-security.kubernetes.io/enforce-version" "latest"})
+
+(def ^{:stratum 0} pod-access-role
+  "The ClusterRole holding the provider's pod access. `provider-rbac.yaml`
+   grants it only through the RoleBinding the provider makes in each
+   namespace it creates."
+  "miniforge-agent-environment-provider-pods")
+
+(def ^{:stratum 0} provider-account
+  "The service account `provider-rbac.yaml` installs for the provider, as a
+   RoleBinding subject."
+  {:kind "ServiceAccount" :name "provider" :namespace "miniforge-agent-environment"})
 
 (def ^{:stratum 0} container-security
   {:allowPrivilegeEscalation false
@@ -170,6 +181,18 @@
     {:apiVersion "v1"
      :kind "Namespace"
      :metadata metadata}))
+
+(defn ^{:stratum 2} pod-access-manifest
+  "The RoleBinding giving the provider's own account `pod-access-role` in
+   the environment's namespace, made before the pod, so the provider reads,
+   waits on and execs into pods only in namespaces it made. Deleting the
+   namespace deletes it."
+  [target request]
+  {:apiVersion "rbac.authorization.k8s.io/v1"
+   :kind "RoleBinding"
+   :metadata {:name pod-access-role :namespace (:target/namespace target) :labels (labels target request)}
+   :roleRef {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole" :name pod-access-role}
+   :subjects [provider-account]})
 
 (defn ^{:stratum 2} pod-manifest
   "The environment's single long-lived pod: the workload, then each declared

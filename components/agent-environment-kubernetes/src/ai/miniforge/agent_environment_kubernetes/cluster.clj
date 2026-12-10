@@ -35,8 +35,10 @@
 
 (def ^{:stratum 0} refusal-reasons
   "kubectl error reasons by which the API server refused a request outright,
-   so nothing was created or deleted."
-  ["(AlreadyExists)" "(Forbidden)" "(Invalid)" "(BadRequest)"])
+   so nothing was created or deleted. An admission policy's refusal is
+   Invalid by default, which kubectl prints as `The <kind> \"<name>\" is
+   invalid: ...`."
+  ["(AlreadyExists)" "(Forbidden)" "(Invalid)" "(BadRequest)" " is invalid: "])
 
 (defn ^{:stratum 0} selector-arg [selector]
   (str/join "," (map (fn [[k v]] (str k "=" v)) (sort selector))))

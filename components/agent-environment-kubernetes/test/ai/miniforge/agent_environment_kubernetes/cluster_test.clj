@@ -91,7 +91,8 @@
 (deftest ^{:stratum 1} test-only-an-answered-refusal-counts-as-refused
   (testing "given the API server refusing → refused"
     (is (cluster/refused? (fx/refusal "AlreadyExists")))
-    (is (cluster/refused? (fx/refusal "Forbidden"))))
+    (is (cluster/refused? (fx/refusal "Forbidden")))
+    (is (cluster/refused? fx/policy-refusal) "an admission policy's refusal"))
   (testing "given a lost answer, success or not-found → not refused"
     (is (not (cluster/refused? lost)))
     (is (not (cluster/refused? (fx/result 0 ""))))
