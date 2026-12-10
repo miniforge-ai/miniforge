@@ -4,10 +4,25 @@
 (ns ai.miniforge.file-durability.anchored-probe-spec-test
   (:require [ai.miniforge.file-durability.anchored-probe-spec :as spec]
             [ai.miniforge.file-durability.anchored-probe-test-fixtures :as fixture]
+            [ai.miniforge.file-durability.boundary :as boundary]
+            [ai.miniforge.file-durability.boundary.anchored-probe-peer :as peer]
+            [ai.miniforge.file-durability.boundary.lock-probe :as locks]
+            [ai.miniforge.file-durability.boundary.publication-probe :as publication]
+            [ai.miniforge.file-durability.boundary.root-identity :as identity]
             [clojure.test :refer [deftest is]]
-            [malli.core :as m]))
+            [malli.core :as m]
+            [slingshot.slingshot :refer [throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} unreaped-lock-peer! [& _]
+  (throw+ (boundary/unreaped-peer "miniforge-lock-probe-retained")))
+
+(defn- ^{:stratum 0} child-status [lock-check]
+  (with-redefs [identity/read-identity (constantly (identity/value 0 1))
+                publication/check! (constantly :publication-verified)
+                locks/check! lock-check]
+    (#'peer/status [(pr-str (fixture/request))])))
 
 (deftest ^{:stratum 0} test-native-request-is-closed-and-peer-paths-are-transport-strings
   (let [request (fixture/request)
@@ -32,5 +47,12 @@
                      (assoc budget :probe/exit-timeout-ms Long/MAX_VALUE)
                      (assoc budget :probe/retry true)]]
       (is (false? (m/validate spec/Budget invalid))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-child-reports-unresolved-lock-peer-cleanup-with-its-own-exit-status
+  (is (= spec/unresolved-cleanup-status (child-status unreaped-lock-peer!)))
+  (is (= 1 (child-status (constantly false))))
+  (is (= 0 (child-status (constantly true)))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.anchored-probe-spec-test))
