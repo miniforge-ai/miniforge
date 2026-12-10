@@ -230,7 +230,9 @@
 ;; contract:
 ;;
 ;; - :curator/markers-not-resolved — git's conflict markers
-;;   (`<<<<<<<`, `=======`, `>>>>>>>`) are still present in the worktree.
+;;   (`<<<<<<<`, `=======`, `>>>>>>>`) remain in the merge's conflicted
+;;   files (`:scan-paths`). Other files are not scanned: a tracked file
+;;   can hold a marker-like line, such as a `====` comment banner.
 ;;   The agent terminated but didn't finish the job. The loop above
 ;;   should re-prompt or, on persistent recurrence, terminate.
 ;; - :curator/recurring-conflict — the conflicted path set this
@@ -252,28 +254,33 @@
   #"(?m)^(?:<{7,}|={7,}|>{7,})")
 
 (defn ^{:stratum 0} conflicted-paths-via-git-grep
-  "Use `git grep` to find tracked files containing conflict markers.
-   When the worktree is a git tree (always true for v2 merge-resolution
-   runs — `merge-parent-branches!` creates the worktree via
-   `git worktree add`), this is much faster than walking the
-   filesystem: git grep skips ignored / untracked files, uses its own
-   indexed grep, and avoids slurping vendor / build dirs.
+  "Use `git grep` to find tracked files containing conflict markers,
+   among `paths` (worktree-relative) or, when `paths` is empty, the
+   whole tree. When the worktree is a git tree (always true for v2
+   merge-resolution runs — `merge-parent-branches!` creates the
+   worktree via `git worktree add`), this is much faster than walking
+   the filesystem: git grep skips ignored / untracked files, uses its
+   own indexed grep, and avoids slurping vendor / build dirs.
+   `--literal-pathspecs` keeps a `[` or `*` in a path from acting as a
+   glob, and `-z` keeps the reported paths verbatim.
 
    Returns the set of relative paths on success, or nil to signal
    'fall back to the file walk' (worktree isn't a git tree, git grep
    isn't available, or some other failure mode)."
-  [worktree-path]
-  (let [r (try
-            (shell/sh "git" "-C" (str worktree-path)
-                      "grep" "--no-color" "-lE"
-                      "^(<<<<<<<|=======|>>>>>>>)")
+  [worktree-path paths]
+  (let [argv (cond-> ["git" "-C" (str worktree-path) "--literal-pathspecs"
+                      "grep" "--no-color" "-z" "-lE"
+                      "^(<<<<<<<|=======|>>>>>>>)"]
+               (seq paths) (into (cons "--" paths)))
+        r (try
+            (apply shell/sh argv)
             (catch Throwable _ nil))]
     (cond
       ;; git grep convention: exit 0 = matches found; 1 = no matches.
       ;; Both are valid 'this worktree is grep-scannable' outcomes.
       (and r (zero? (:exit r)))
-      (->> (str/split-lines (str (:out r)))
-           (remove str/blank?)
+      (->> (str/split (str (:out r)) #"\u0000")
+           (remove empty?)
            set)
 
       (and r (= 1 (:exit r)))

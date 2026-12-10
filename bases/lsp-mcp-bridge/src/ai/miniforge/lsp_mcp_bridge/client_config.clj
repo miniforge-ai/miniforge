@@ -21,6 +21,7 @@
    and a preview of all of them."
   (:require
    [ai.miniforge.lsp-mcp-bridge.config-file :as config-file]
+   [ai.miniforge.lsp-mcp-bridge.config-io :as config-io]
    [ai.miniforge.lsp-mcp-bridge.installer :as installer]
    [ai.miniforge.lsp-mcp-bridge.toml :as toml]
    [babashka.fs :as fs]
@@ -109,11 +110,10 @@
   (let [path (codex-config-path)
         entry (mcp-server-entry-claude-desktop)
         block (render-codex-mcp-block entry)
-        existing (if (fs/exists? path) (slurp path) "")
+        existing (or (config-io/read-config-text path) "")
         cleaned (toml/remove-toml-block existing "mcp_servers.miniforge-lsp")
         updated (toml/append-toml-block cleaned block)]
-    (fs/create-dirs (fs/parent path))
-    (spit path updated)
+    (config-io/write-file-atomically! path updated)
     (println (str "  Wrote: " path))
     (println "  Codex configured. Restart Codex to pick up changes.")))
 
