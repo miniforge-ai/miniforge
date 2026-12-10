@@ -10,7 +10,7 @@ IMPORTANT: Return ONLY a valid EDN vector of violation maps. No prose, no explan
 Report every violation, one map per place: when the code breaks the rule in several places, return each place, not one example of it. The author fixes everything you return in one pass, so a violation you leave out costs the change another full round.
 
 Each violation map:
-{:line    <integer line number>
+{:line     <integer line number>
  :current  <quoted code snippet, max 120 chars>
  :message  <concise explanation of the violation>
  :grade    <:critical, :major or :minor>}
