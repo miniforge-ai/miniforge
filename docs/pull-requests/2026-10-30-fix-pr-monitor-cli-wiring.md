@@ -59,6 +59,22 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    cannot name the git dir, the comment is refused (`:worktree-locked`) before any budget is reserved. The
    OS drops the lock when its process dies. Lock files held in this process are tracked, so a second
    monitor here never opens and closes the file (closing any descriptor drops the process's POSIX lock).
+8. A successful change-request fix gets one reply, naming the pushed commit. The fix loop's follow-up replied
+   "Fixed in PR #N", N from the PR map's `:pr/id`, and the handler then posted its own "Addressed in commit"
+   comment on the PR. The monitor's PR map comes from the poller and has `:pr/number`, not `:pr/id`, so the
+   thread reply read "Fixed in PR #" with no number, and one fix got two replies. The fix loop never opens a
+   separate PR (every fix is a commit pushed to the PR's own branch), so the controller's reply also named the
+   PR it was posted on. Now:
+   1. The follow-up (`fix-loop/resolve-comment-thread`) replies in the comment's review thread with "Fixed in
+      commit `<sha>`." and resolves the thread as before. `github-conversation/link-fix-pr-to-comment` and its
+      message template become `reply-and-resolve`, which posts the message it is given; the interface export is
+      renamed with it (nothing outside the component called it).
+   2. `run-fix-loop` returns `:reply-posted?`. The handler posts its PR comment only when the follow-up posted
+      no reply (an issue comment has no review thread, or GitHub refused the thread reply), and emits
+      `:pr-monitor/reply-posted` only when a reply was posted.
+   3. The handler renames the poller's `:pr/number` to `:pr/id` where the map enters the fix loop
+      (`monitor-handlers/fix-loop-pr`). The fix loop and the event stream key a PR by `:pr/id`, as the monitor's
+      own events already do; without the rename the fix loop's `:pr/fix-pushed` event carried `:pr/id nil`.
 
 ## Testing Plan
 
@@ -85,6 +101,13 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    separate `bb` process refuses, under the JVM and under babashka.
 6. After merging main: every pr-lifecycle test namespace, `pr-monitor-test`,
    `pr-monitor-agent-test`, `main-test` and the agent model tests pass.
+7. `monitor-fix-reply-test`: a change request routed through the real monitor (fix lock and guard, budget files,
+   fix loop and its follow-up), with git committing and pushing to a local origin; only the generate-fn and gh
+   are faked. gh is asked to write exactly one thread reply, "Fixed in commit `<sha>`.", and to resolve that
+   thread; nothing is posted on the PR, and the `:pr/fix-pushed` event carries `:pr/id 7`. Both assertions fail
+   without change 8 (the thread got "Fixed in PR #", the PR a second reply, the event `:pr/id nil`). When
+   GitHub refuses the thread reply, the PR gets the one reply. `fix-loop-test` checks that the follow-up gets
+   the commit sha; `github-conversation-test` follows the rename.
 
 ## Deployment Plan
 
@@ -101,7 +124,8 @@ monitor's change requests for that checkout are refused and not retried.
   `{:body :path :line}` review comments (`fix-prompt/review-change`).
 - Follow-ups: cross-repository detection from `isCrossRepository` in the poller; retrying refused
   comments (the loop advances its watermark before routing; `monitor_loop.clj` needs a split first);
-  a tool-disabled completion API in the llm component.
+  a tool-disabled completion API in the llm component; skipping the thread reply for an issue comment,
+  which has no thread (the reply fails and the PR comment is posted instead).
 
 ## Checklist
 
