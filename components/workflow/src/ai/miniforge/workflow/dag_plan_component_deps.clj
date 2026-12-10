@@ -74,10 +74,14 @@
   [dag-tasks]
   (into {} (map (juxt :task/id (comp set :task/deps))) dag-tasks))
 
-(defn ^{:stratum 0} with-deps
-  "DAG-TASKS with each task's `:task/deps` taken from DEPS-MAP."
-  [dag-tasks deps-map]
-  (mapv #(assoc % :task/deps (get deps-map (:task/id %))) dag-tasks))
+(defn ^{:stratum 0} with-creators
+  "DAG-TASKS with the creator of each ADDED entry appended to its task's
+   `:task/deps`, after the deps the task already has, which keep the
+   order they come in."
+  [dag-tasks added]
+  (let [added-by-task (group-by :task/id added)]
+    (mapv #(update % :task/deps into (map :creator) (get added-by-task (:task/id %)))
+          dag-tasks)))
 
 (defn ^{:stratum 0} add-edge
   "STATE with CANDIDATE's task depending on its creator, and CANDIDATE
@@ -121,16 +125,16 @@
    the base the tasks start from.
 
    Returns `{:tasks [...] :added [...] :skipped [...]}`. Each `:added` or
-   `:skipped` entry is `{:task/id <id> :creator <task id> :brick <dir>}`."
+   `:skipped` entry is `{:task/id <id> :creator <task id> :brick <dir>}`.
+   A task's added creators follow its own deps in `:task/deps`."
   [dag-tasks existing-brick?]
   (let [plan-deps (task-deps-map dag-tasks)
         writers (brick-writers dag-tasks existing-brick?)
         creators (update-vals writers #(first-writers plan-deps %))
         candidates (creator-candidates dag-tasks writers creators)
         initial {:deps-map plan-deps :added [] :skipped []}
-        {:keys [deps-map added skipped]} (reduce add-candidate initial candidates)
-        tasks (with-deps dag-tasks deps-map)]
-    {:tasks tasks
+        {:keys [added skipped]} (reduce add-candidate initial candidates)]
+    {:tasks (with-creators dag-tasks added)
      :added added
      :skipped skipped}))
 

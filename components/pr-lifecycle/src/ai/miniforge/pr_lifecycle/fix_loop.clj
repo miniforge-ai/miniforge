@@ -317,7 +317,8 @@
    - context: Execution context
 
    Options:
-   - :worktree-path - Path to git worktree (required)
+   - :worktree-path - Path to git worktree (required); generate-fn gets it
+     in its context as :execution/worktree-path
    - :max-attempts - Max fix attempts before giving up (default 3)
    - :event-bus - Event bus for publishing events
    - :run-gates-locally - Whether to run gates before push (default true)
@@ -334,7 +335,13 @@
         run-id (:run/id context)
         task-id (:task/id task)
         pr-id (:pr/id pr-info)
-        branch (:pr/branch pr-info)]
+        branch (:pr/branch pr-info)
+        ;; The implementer's artifact session reads only
+        ;; :execution/worktree-path; without it the session's context tools,
+        ;; hook root and snapshot are the process's cwd, not the worktree
+        ;; this loop applies and commits the fix in.
+        agent-context (cond-> context
+                        worktree-path (assoc :execution/worktree-path worktree-path))]
 
     (when logger
       (log/info logger :pr-lifecycle :fix-loop/starting
@@ -370,7 +377,7 @@
                                               :previous-fixes previous-fixes)
 
               ;; Generate fix
-              fix-result (generate-fix fix-context generate-fn context)
+              fix-result (generate-fix fix-context generate-fn agent-context)
 
               ;; Update metrics
               new-metrics (merge-with + total-metrics

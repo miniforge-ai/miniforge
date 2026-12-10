@@ -19,14 +19,22 @@
       (require 'clojure.test 'ai.miniforge.file-durability.runtime-peer-fixtures)
       (try
         (ai.miniforge.file-durability.runtime-peer-fixtures/require-peer!)
-        (let [suites '[ai.miniforge.file-durability.macos-acl-integration-test
+        (let [suites '[ai.miniforge.file-durability.wire-text-test
+                       ai.miniforge.file-durability.macos-acl-integration-test
                        ai.miniforge.file-durability.retained-peer-integration-test
                        ai.miniforge.file-durability.runtime-classpath-integration-test
                        ai.miniforge.file-durability.descriptor-acl-integration-test
                        ai.miniforge.file-durability.local-store-integration-test
                        ai.miniforge.file-durability.publication-probe-integration-test
                        ai.miniforge.file-durability.publication-integration-test
+                       ai.miniforge.file-durability.anchored-probe-integration-test
+                       ai.miniforge.file-durability.relative-publication-integration-test
                        ai.miniforge.file-durability.native-probe-integration-test
+                       ai.miniforge.file-durability.qualification-test
+                       ai.miniforge.file-durability.qualified-root-lifetime-integration-test
+                       ai.miniforge.file-durability.qualified-root-boundary-test
+                       ai.miniforge.file-durability.qualified-root-acl-race-integration-test
+                       ai.miniforge.file-durability.qualified-root-probe-binding-integration-test
                        ai.miniforge.file-durability.runtime-lock-boundary-test
                        ai.miniforge.file-durability.runtime-lock-refusal-integration-test
                        ai.miniforge.file-durability.runtime-peer-fixtures-test

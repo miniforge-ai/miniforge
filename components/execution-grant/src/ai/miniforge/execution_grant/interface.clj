@@ -32,7 +32,10 @@
    [ai.miniforge.execution-grant.messages :as msg]
    [ai.miniforge.execution-grant.opsv-scope-schema :as opsv-schema]
    [ai.miniforge.execution-grant.revocation :as revocation]
+   [ai.miniforge.execution-grant.run-authority :as run-authority]
+   [ai.miniforge.execution-grant.run-schema :as run-schema]
    [ai.miniforge.execution-grant.schema :as schema]
+   [ai.miniforge.execution-grant.signature :as signature]
    [ai.miniforge.execution-grant.store :as store]
    [ai.miniforge.execution-grant.store-schema :as store-schema]
    [malli.core :as m])
@@ -111,6 +114,11 @@
   "Every axis on which a child fails to attenuate its parent."
   attenuation/violations)
 
+(def ^{:stratum 0} signed?
+  "True only when a grant carries this runtime's signature over its issued
+   fields. Effect commit refuses a grant for which this is false."
+  signature/signed?)
+
 (def ^{:stratum 0} authorize
   "The one check site: is this effect within its grant, as of now?
    Called at decide() and AGAIN at commit — a grant live at the first
@@ -165,6 +173,36 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} register-run-authority!
+  "Reserve a fresh run identity, or confirm its existing active record.
+   Missing state in a reserved directory and full stop cannot be re-registered.
+   POSIX protection is required. This is storage, not authorization or dispatch."
+  [dir id now]
+  (let [args [dir id now]]
+    (if (valid-input? run-schema/RegisterArguments args)
+      (run-authority/register! dir id now)
+      (invalid :run/invalid run-schema/RegisterArguments args))))
+
+(defn ^{:stratum 1} read-run-authority
+  "Return the current :active/:full-stop record, or an anomaly; never infer
+   permission from missing state. Consumers must check this again at dispatch."
+  [dir id]
+  (let [args [dir id]]
+    (if (valid-input? run-schema/LookupArguments args)
+      (run-authority/current dir id)
+      (invalid :run/invalid run-schema/LookupArguments args))))
+
+(defn ^{:stratum 1} full-stop-run-authority!
+  "Persist a dominant irreversible stop, including before late registration.
+   Concurrent transitions return conflict; retry confirms the retained stop.
+   The trusted host must first authorize and audit the intervention. This does
+   not stop a runtime, recall requests, or itself fence existing dispatchers."
+  [dir request]
+  (let [args [dir request]]
+    (if (valid-input? run-schema/StopArguments args)
+      (run-authority/stop! dir request)
+      (invalid :run/invalid run-schema/StopArguments args))))
+
 (defn ^{:stratum 1} register!
   "API surface class 1: register a runtime-issued grant in trusted local storage.
    Create-only; a duplicate UUID returns conflict, never replaces authority.
@@ -217,18 +255,22 @@
                arguments))))
 
 (defn ^{:stratum 1} issue
-  "Issue a root grant; id and issued-at are runtime-owned. Invalid
-   boundary data is returned as an `:invalid-input` anomaly."
+  "Issue a root grant signed by the runtime key; id and issued-at are
+   runtime-owned. Invalid boundary data, or a scope value the signature
+   cannot encode, is returned as an `:invalid-input` anomaly, and a key
+   that cannot load as its anomaly."
   ([opts] (issue opts (Instant/now)))
   ([opts now]
    (let [arguments [opts now]]
      (if (valid-input? schema/IssueArguments arguments)
-       (core/issue opts now)
+       (signature/sign (core/issue opts now))
        (invalid :grant/input-invalid schema/IssueArguments arguments)))))
 
 (defn ^{:stratum 1} delegate
-  "Cut an attenuated child grant from a parent, or refuse with a
-   `:unauthorized` anomaly naming the widened axis."
+  "Cut an attenuated child grant from a runtime-signed parent, or refuse
+   with a `:unauthorized` anomaly naming the widened axis. A parent the
+   runtime did not sign is refused: signing its child would launder it. A
+   scope value the signature cannot encode is an `:invalid-input` anomaly."
   ([parent opts] (delegate parent opts (Instant/now)))
   ([parent opts now]
    (let [arguments [opts now]]
@@ -239,7 +281,12 @@
        (not (valid-input? schema/DelegationArguments arguments))
        (invalid :grant/delegated-invalid schema/DelegationArguments arguments)
 
-       :else (core/delegate parent opts now)))))
+       (not (signature/signed? parent))
+       (anomaly/anomaly :unauthorized (msg/t :grant/parent-unsigned)
+                        {:grant/id (:grant/id parent)})
+
+       :else (let [child (core/delegate parent opts now)]
+               (if (anomaly/anomaly? child) child (signature/sign child)))))))
 
 (defn ^{:stratum 1} revoke
   "Revoke a grant for a reason, preserving the record."
