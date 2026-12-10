@@ -46,6 +46,12 @@
   [literal]
   (str/replace (f/->json (f/submit-body "inputs" {"n" "@@"})) "\"@@\"" literal))
 
+(defn- ^{:stratum 0} prompt-submit
+  "JSON of a submit whose prompt is `escape`, a JSON string escape, spelled
+   as a client sent it."
+  [escape]
+  (str/replace (f/->json (f/submit-body "inputs" {"prompt" "@@"})) "@@" escape))
+
 (deftest ^{:stratum 0} test-kinds-never-share-a-hash
   (testing "given one value hashed as a submit and as a control → two hashes"
     (let [value (contract/read-submit (f/->json (f/submit-body)))]
@@ -83,6 +89,14 @@
   (testing "given two decimals one double cannot tell apart → two hashes"
     (is (not= (submit-hash (number-submit "9007199254740992.0"))
               (submit-hash (number-submit "9007199254740993.0"))))))
+
+(deftest ^{:stratum 1} test-lone-surrogate-is-refused-before-hashing
+  (testing "given prompts that differ only by a lone surrogate versus ? → the first is refused, the second hashes"
+    ;; content-hash encodes strings as UTF-8, which turns a lone surrogate
+    ;; into ?, so only the refusal on read keeps the two hashes apart.
+    (is (= [:invalid-input :anomalies.job-contract/unpaired-surrogate]
+           ((juxt :anomaly/type :anomaly/subtype) (contract/read-submit (prompt-submit "\\ud800")))))
+    (is (re-matches #"[0-9a-f]{64}" (submit-hash (prompt-submit "?"))))))
 
 (deftest ^{:stratum 1} test-hashed-form-is-pinned
   (testing "given the fixture submit → the pinned hash"
