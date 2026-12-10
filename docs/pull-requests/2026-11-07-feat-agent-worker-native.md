@@ -32,6 +32,8 @@ expose real capability differences.
    in files under `<workdir>/.miniforge/worker/<attempt>-<turn>/`. Every argument is single-quoted;
    the prompt never appears on a command line; credential checks print nothing. A launch that
    prints no pid failed. The workdir must be absolute. A cancel that signals nothing reports false.
+   A session's `artifact-paths` names its own turn's `out.jsonl` and `err.log`; the lifecycle PR
+   persists those of every turn of the attempt.
 3. The backend's own stream parser reads the native session id and usage. Claude reports tokens and
    cost; Codex reports tokens only, so its cost stays nil. A Claude turn cut before its result
    frame reports the tokens its messages billed, once per message, with cost nil. Its next turn
