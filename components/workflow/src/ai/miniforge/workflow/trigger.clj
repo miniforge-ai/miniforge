@@ -21,11 +21,14 @@
    Subscribes to event streams and fires workflows or chains
    when matching events occur."
   (:require [ai.miniforge.event-stream.interface :as event-stream]
+            [ai.miniforge.workflow.context :as context]
             [ai.miniforge.workflow.loader :as loader]
+            [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner :as runner]
             [ai.miniforge.workflow.trigger-defaults :as defaults]
             [ai.miniforge.workflow.trigger-match :as match]
             [clojure.edn]
+            [clojure.string :as str]
             [slingshot.slingshot :refer [throw+ try+]])
   (:import [clojure.lang Agent]
            [java.util.concurrent FutureTask TimeUnit]))
@@ -47,25 +50,36 @@
    When `opts` holds :release-run-opts, a (fn [run-opts]), it is called
    with the options the run got once the run ends, however it ends, so
    what :prepare-run-opts opened for the run is closed with it.
-   When loading, preparing, running or releasing throws and `opts` holds
-   :on-run-failure, a (fn [run-spec throwable]), it is called instead of
-   the throw ending unseen in the run's future. Returns nil: nothing reads
-   a run's result, and a finished future would keep it."
+   When `opts` holds :on-run-failure, a (fn [run-spec throwable]), it is
+   called once when loading, preparing, running or releasing throws,
+   instead of the throw ending unseen in the run's future, and when the
+   run returns a context `context/run-outcome` classes :failed, as the
+   runner's execution boundary does when a phase throws. For that context
+   the throwable is an ex-info whose message joins the messages of its
+   :execution/errors and whose data holds its id, status and errors.
+   Returns nil: nothing reads a run's result, and a finished future would
+   keep it."
   [run-spec input opts load-wf run-pipeline]
   (let [{:keys [workflow-id version] :or {version :latest}} run-spec
         {:keys [prepare-run-opts release-run-opts on-run-failure]} opts
-        opts (dissoc opts :prepare-run-opts :release-run-opts :on-run-failure)]
-    (try+
-      (let [workflow (:workflow (load-wf workflow-id version opts))
-            run-opts (if prepare-run-opts (prepare-run-opts workflow opts) opts)]
-        (try+
-          (run-pipeline workflow input run-opts)
-          (finally
-            (when release-run-opts (release-run-opts run-opts)))))
-      (catch Object _
-        (if on-run-failure
-          (on-run-failure run-spec (:throwable &throw-context))
-          (throw+))))
+        opts (dissoc opts :prepare-run-opts :release-run-opts :on-run-failure)
+        failure (try+
+                  (let [workflow (:workflow (load-wf workflow-id version opts))
+                        run-opts (if prepare-run-opts (prepare-run-opts workflow opts) opts)
+                        result (try+
+                                 (run-pipeline workflow input run-opts)
+                                 (finally
+                                   (when release-run-opts (release-run-opts run-opts))))
+                        errors (:execution/errors result)]
+                    (when (= :failed (context/run-outcome result))
+                      (ex-info (if (seq errors)
+                                 (str/join "; " (map #(or (:message %) (str %)) errors))
+                                 (messages/t :status/failed))
+                               (select-keys result [:execution/id :execution/status :execution/errors]))))
+                  (catch Object _
+                    (if on-run-failure (:throwable &throw-context) (throw+))))]
+    (when (and failure on-run-failure)
+      (on-run-failure run-spec failure))
     nil))
 
 (defn ^{:stratum 0} new-run
@@ -164,9 +178,10 @@
    - trigger-config: {:triggers [{:on :event/type :match {...} :run {...}}]}
    - opts: Options map, passed to workflow execution. An optional
      :prepare-run-opts (fn [workflow opts]) returns the options for one
-     run of the loaded workflow, and an optional :release-run-opts
-     (fn [run-opts]) is called with them when that run ends (see
-     `fire-workflow`).
+     run of the loaded workflow, an optional :release-run-opts
+     (fn [run-opts]) is called with them when that run ends, and an
+     optional :on-run-failure (fn [run-spec throwable]) is called when a
+     run throws or returns a failed context (see `fire-workflow`).
 
    Returns {:subscriber-id keyword, :stop-fn (fn [])}; stop-fn returns
    what stop-runs! returns."

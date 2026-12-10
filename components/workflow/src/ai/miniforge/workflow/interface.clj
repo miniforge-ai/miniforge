@@ -437,9 +437,11 @@
   "Subscribe to an event stream and fire workflows on matching events. Args:
    [event-stream trigger-config opts]; `opts` reach each run, an
    optional :prepare-run-opts (fn [workflow opts]) in them returns the
-   options for one run of the loaded workflow, and an optional
+   options for one run of the loaded workflow, an optional
    :release-run-opts (fn [run-opts]) is called with those options when
-   the run ends, however it ends. Returns
+   the run ends, however it ends, and an optional :on-run-failure
+   (fn [run-spec throwable]) is called when a run throws or returns a
+   failed context. Returns
    {:subscriber-id keyword :stop-fn (fn [])}."
   configurable/create-event-trigger)
 

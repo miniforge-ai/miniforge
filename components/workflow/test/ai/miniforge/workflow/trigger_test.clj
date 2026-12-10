@@ -19,7 +19,10 @@
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.event-stream.interface :as event-stream]
             [ai.miniforge.workflow.loader :as loader]
+            [ai.miniforge.workflow.messages :as messages]
             [ai.miniforge.workflow.runner :as runner]
+            [ai.miniforge.workflow.runner-execution-boundary :as execution-boundary]
+            [ai.miniforge.workflow.runner-loop :as runner-loop]
             [ai.miniforge.workflow.trigger :as trigger]
             [ai.miniforge.workflow.trigger-defaults :as defaults]
             [ai.miniforge.workflow.trigger-match :as match])
@@ -58,6 +61,14 @@
   (fn [_ _ _]
     (deliver started true)
     (.acquireUninterruptibly gate)))
+
+(defn ^{:stratum 0} phase-threw-context
+  "The context the runner's execution boundary returns when a phase
+   throws an exception with `message`: :failed, with the throw in
+   :execution/errors."
+  [message]
+  (with-redefs [runner-loop/execute-pipeline-loop (fn [& _] (throw (IllegalStateException. ^String message)))]
+    (execution-boundary/execute-with-exception-handling [] {:execution/errors []} {} (atom {}) 1 (volatile! nil))))
 
 ;; matches-trigger? tests
 (deftest ^{:stratum 0} matches-trigger?-exact-match-test
@@ -318,6 +329,21 @@
           (deref publishing start-wait-ms nil)
           (is (= :cancelled (some-> run :state deref)) "the stop refused the run")
           (is (not (realized? began)) "its workflow never ran"))))))
+
+(deftest ^{:stratum 1} fire-workflow-reports-a-failed-context-test
+  (testing "a run that returns a failed context reaches :on-run-failure with its errors; others do not"
+    (let [reported (atom [])
+          report (fn [run-spec e] (swap! reported conj [run-spec (ex-message e) (:execution/errors (ex-data e))]))
+          fire #(trigger/fire-workflow {:workflow-id :deploy} {} {:on-run-failure report} load-stub (constantly %))
+          failed (phase-threw-context "plan phase threw")]
+      (is (= :failed (:execution/status failed)) "premise: the boundary returned a failed context")
+      (is (nil? (fire failed)) "the run's future still returns nil")
+      (fire {:execution/status :completed})
+      (fire {:execution/status :cancelled})
+      (fire {:execution/status :failed :execution/errors []})
+      (is (= [[{:workflow-id :deploy} "plan phase threw" (:execution/errors failed)]
+              [{:workflow-id :deploy} (messages/t :status/failed) []]]
+             @reported)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
