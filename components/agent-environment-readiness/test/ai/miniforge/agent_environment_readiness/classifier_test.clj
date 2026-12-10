@@ -64,6 +64,19 @@
          (anomaly/subtype (readiness/classify {} fx/evidence))))
   (is (= :anomalies.agent-environment-readiness/invalid-evidence (anomaly/subtype (verdict {})))))
 
+(deftest ^{:stratum 1} test-endpoints-use-the-observed-cluster-domain
+  (let [v (verdict (assoc-in fx/evidence [:evidence/observed :observed/cluster-domain] "tenant-a.internal"))]
+    (is (m/validate readiness/Verdict v))
+    (is (= (str "api." fx/namespace-name ".svc.tenant-a.internal") (:endpoint/dns (second (:readiness/endpoints v)))))))
+
+(deftest ^{:stratum 1} test-workloads-of-two-kinds-may-share-a-name
+  (let [twin (assoc (get-in fx/evidence [:evidence/observed :observed/workloads 1]) :workload/kind "statefulset")
+        v (verdict (update-in fx/evidence [:evidence/observed :observed/workloads] conj twin))
+        names (map :step/name (:readiness/steps v))]
+    (is (= #{:workload-ready/deployment.api :workload-ready/statefulset.api}
+           (set (filter #{:workload-ready/deployment.api :workload-ready/statefulset.api} names))))
+    (is (apply distinct? names))))
+
 (deftest ^{:stratum 1} test-each-reason-decides-alone
   (doseq [[reason trigger] triggers
           :let [v (verdict (trigger fx/evidence))]]
@@ -98,9 +111,9 @@
                          (assoc-in [:evidence/observed :observed/workloads 2 :workload/ready] 0)
                          (assoc-in [:evidence/observed :observed/workloads 2 :workload/pods 0 :pod/waiting-reasons]
                                    #{"CrashLoopBackOff"})))]
-      (is (= {:step/name :workload-ready/queue-worker :step/outcome :outcome/failed
+      (is (= {:step/name :workload-ready/deployment.queue-worker :step/outcome :outcome/failed
               :step/reason :reason/dependency-unready :step/causes #{"CrashLoopBackOff"}}
-             (some #(when (= :workload-ready/queue-worker (:step/name %)) %) (:readiness/steps v))))))
+             (some #(when (= :workload-ready/deployment.queue-worker (:step/name %)) %) (:readiness/steps v))))))
   (testing "a Job still running leaves a dependency unready"
     (is (= :reason/dependency-unready
            (:readiness/reason (verdict (assoc-in fx/evidence [:evidence/observed :observed/jobs 0 :job/status]

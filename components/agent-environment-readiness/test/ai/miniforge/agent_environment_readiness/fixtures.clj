@@ -43,8 +43,8 @@
 
 (defn ^{:stratum 0} workload
   "One ready replica on an amd64 node, its image built for amd64 and arm64."
-  [workload-name]
-  {:workload/name workload-name :workload/desired 1 :workload/ready 1
+  [kind workload-name]
+  {:workload/name workload-name :workload/kind kind :workload/desired 1 :workload/ready 1
    :workload/pods [{:pod/name (str workload-name "-0") :pod/node-architecture "amd64"
                     :pod/images [{:image/digest (str "sha256:" (apply str (repeat 64 "2")))
                                   :image/architectures #{"amd64" "arm64"}}]
@@ -67,8 +67,10 @@
 (def ^{:stratum 1} observed
   {:observed/environment-uid environment-uid
    :observed/namespace namespace-name
+   :observed/cluster-domain "cluster.local"
    :observed/refusals []
-   :observed/workloads (mapv workload ["frontend" "api" "queue-worker" "db"])
+   :observed/workloads [(workload "deployment" "frontend") (workload "deployment" "api")
+                        (workload "deployment" "queue-worker") (workload "statefulset" "db")]
    :observed/services [(service "frontend" 8080) (service "api" 3000) (service "db" 5432)]
    :observed/jobs [{:job/name "migrate" :job/status :job/succeeded}]})
 

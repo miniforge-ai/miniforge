@@ -32,6 +32,15 @@
                 [:observed/workloads 0 :workload/pods 0 :pod/images 0] [:observed/services 0] [:observed/jobs 0]]]
     (is (not (m/validate readiness/ObservedState (update-in fx/observed path assoc :x/node-port 30000))) (str path))))
 
+(deftest ^{:stratum 0} test-the-cluster-domain-and-workload-kinds-are-dns-names
+  (is (not (m/validate readiness/ObservedState (dissoc fx/observed :observed/cluster-domain))))
+  (doseq [domain ["" ".cluster.local" "Cluster.local" "cluster..local" "cluster.local."]]
+    (is (not (m/validate readiness/ObservedState (assoc fx/observed :observed/cluster-domain domain))) domain))
+  (testing "a workload kind is required and has no dot"
+    (doseq [workload [(dissoc (first (:observed/workloads fx/observed)) :workload/kind)
+                      (assoc (first (:observed/workloads fx/observed)) :workload/kind "apps.deployment")]]
+      (is (not (m/validate readiness/ObservedState (assoc-in fx/observed [:observed/workloads 0] workload)))))))
+
 (deftest ^{:stratum 0} test-endpoints-are-cluster-dns-names
   (let [endpoint {:endpoint/service "frontend" :endpoint/dns (str "frontend." fx/namespace-name ".svc.cluster.local")
                   :endpoint/port 8080 :environment/uid fx/environment-uid}]
@@ -39,7 +48,7 @@
     (doseq [[k v] [[:endpoint/host-port 30080] [:endpoint/node-port 30080] [:endpoint/host "10.0.0.1"]]]
       (is (not (m/validate readiness/EndpointRef (assoc endpoint k v))) (str k)))
     (doseq [dns ["frontend" "frontend.example.com" "10.0.0.1"
-                 (str "frontend." fx/namespace-name ".svc.cluster.local.example.com")]]
+                 (str "frontend." fx/namespace-name ".cluster.local")]]
       (is (not (m/validate readiness/EndpointRef (assoc endpoint :endpoint/dns dns))) dns))))
 
 ;------------------------------------------------------------------------------ Layer 1

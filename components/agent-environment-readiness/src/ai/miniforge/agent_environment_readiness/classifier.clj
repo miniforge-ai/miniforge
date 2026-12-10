@@ -23,7 +23,8 @@
    exiting nonzero fails it."
   (:require
    [ai.miniforge.agent-environment-readiness.reasons :as reasons]
-   [ai.miniforge.agent-environment-readiness.schema :as schema]))
+   [ai.miniforge.agent-environment-readiness.schema :as schema]
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,10 +47,16 @@
   [{arch :pod/node-architecture images :pod/images}]
   (when arch (remove #(contains? (:image/architectures %) arch) images)))
 
+(defn- ^{:stratum 0} workload-subject
+  "A workload's kind and name, such as `deployment.api`. A kind has no dot, so each pair gives its own subject."
+  [{kind :workload/kind workload :workload/name}]
+  (str kind "." workload))
+
 (defn- ^{:stratum 0} endpoints
-  [{uid :observed/environment-uid ns-name :observed/namespace services :observed/services}]
+  [{uid :observed/environment-uid ns-name :observed/namespace domain :observed/cluster-domain
+    services :observed/services}]
   (vec (for [{service :service/name ports :service/ports} services, port (sort ports)]
-         {:endpoint/service service :endpoint/dns (str service "." ns-name schema/cluster-dns-suffix)
+         {:endpoint/service service :endpoint/dns (str/join "." [service ns-name schema/service-dns-label domain])
           :endpoint/port port :environment/uid uid})))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -59,9 +66,9 @@
   (step :step/admission (when (seq refusals) :reason/policy-refused) refusals))
 
 (defn- ^{:stratum 1} architecture-step
-  [{workload :workload/name pods :workload/pods}]
+  [{pods :workload/pods :as workload}]
   (let [foreign (mapcat foreign-images pods)]
-    (step (keyword "architecture" workload) (when (seq foreign) :reason/image-architecture-mismatch)
+    (step (keyword "architecture" (workload-subject workload)) (when (seq foreign) :reason/image-architecture-mismatch)
           (map :image/digest foreign))))
 
 (defn- ^{:stratum 1} service-step
@@ -69,8 +76,8 @@
   (step (keyword "service-endpoints" service) (when (empty? ready) :reason/service-without-endpoints) []))
 
 (defn- ^{:stratum 1} workload-step
-  [{workload :workload/name :workload/keys [desired ready pods]}]
-  (step (keyword "workload-ready" workload) (when (< ready desired) :reason/dependency-unready)
+  [{:workload/keys [desired ready pods] :as workload}]
+  (step (keyword "workload-ready" (workload-subject workload)) (when (< ready desired) :reason/dependency-unready)
         (mapcat #(concat (:pod/waiting-reasons %) (:pod/terminated-reasons %)) pods)))
 
 (defn- ^{:stratum 1} job-step

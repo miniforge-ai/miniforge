@@ -29,7 +29,7 @@
   "A pod: its node's architecture (nil until scheduled), the architectures
    each of its images was built for, and its containers' reasons."
   [:map {:closed true}
-   [:pod/name schema/ObjectName]
+   [:pod/name schema/DnsSubdomain]
    [:pod/node-architecture [:maybe schema/Architecture]]
    [:pod/images [:vector [:map {:closed true}
                           [:image/digest schema/ImageDigest]
@@ -46,14 +46,16 @@
 
 (def ^{:stratum 0} Job
   [:map {:closed true}
-   [:job/name schema/ObjectName]
+   [:job/name schema/DnsSubdomain]
    [:job/status [:enum :job/running :job/succeeded :job/failed]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Workload
+  "A workload of a kind such as `deployment` or `statefulset`; a namespace may hold two kinds with one name."
   [:map {:closed true}
-   [:workload/name schema/ObjectName]
+   [:workload/name schema/DnsSubdomain]
+   [:workload/kind schema/DnsLabel]
    [:workload/desired nat-int?]
    [:workload/ready nat-int?]
    [:workload/pods [:vector Pod]]])
@@ -61,10 +63,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} ObservedState
-  "One read of an environment. A refusal is admission's message for an object it refused."
+  "One read of an environment. A refusal is admission's message for an object it refused; the cluster
+   domain is the one the cluster's DNS serves, `cluster.local` unless the cluster sets another."
   [:map {:closed true}
    [:observed/environment-uid schema/NonBlank]
    [:observed/namespace schema/NamespaceName]
+   [:observed/cluster-domain schema/DnsSubdomain]
    [:observed/refusals [:vector schema/NonBlank]]
    [:observed/workloads [:vector Workload]]
    [:observed/services [:vector Service]]

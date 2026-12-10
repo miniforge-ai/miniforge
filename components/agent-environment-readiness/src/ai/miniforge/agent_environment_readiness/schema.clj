@@ -27,15 +27,15 @@
    name a Service in the environment's own namespace."
   [:re #"\A[a-z]([-a-z0-9]{0,61}[a-z0-9])?\z"])
 
-(def ^{:stratum 0} ObjectName
-  "An RFC 1123 subdomain, at most 253 characters, as most Kubernetes object names are."
+(def ^{:stratum 0} DnsSubdomain
+  "An RFC 1123 subdomain, at most 253 characters: most Kubernetes object names, and a cluster domain."
   [:and [:string {:max 253}] [:re #"\A[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*\z"]])
 
 (def ^{:stratum 0} NamespaceName "An RFC 1123 label." [:re #"\A[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\z"])
 
-(def ^{:stratum 0} cluster-dns-suffix
-  "What follows a Service's namespace in its DNS name, in the default cluster domain."
-  ".svc.cluster.local")
+(def ^{:stratum 0} service-dns-label
+  "The label Kubernetes puts between a Service's namespace and the cluster domain in its DNS name."
+  "svc")
 
 (def ^{:stratum 0} Architecture "A platform architecture such as `amd64` or `arm64`." [:re #"\A[a-z0-9]+\z"])
 
@@ -59,13 +59,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ClusterDns
-  "A Service's name in the cluster: `<service>.<namespace>` and the suffix."
-  [:re (re-pattern (str "\\A[a-z]([-a-z0-9]{0,61}[a-z0-9])?\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?"
-                        (java.util.regex.Pattern/quote cluster-dns-suffix) "\\z"))])
+  "A Service's name in the cluster: `<service>.<namespace>.svc.<cluster domain>`."
+  [:and [:string {:max 253}]
+   [:re (re-pattern (str "\\A[a-z]([-a-z0-9]{0,61}[a-z0-9])?\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\."
+                         (java.util.regex.Pattern/quote service-dns-label)
+                         "(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+\\z"))]])
 
 (def ^{:stratum 1} Argv "The executable, then its arguments." [:and vector? [:cat NonBlank [:* :string]]])
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (re-find (second ClusterDns) "api.mf-env-1.svc.cluster.local")
+  (require '[malli.core :as m])
+  (m/validate ClusterDns "api.mf-env-1.svc.cluster.local")
   :rcf)
