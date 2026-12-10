@@ -17,8 +17,8 @@ so they report the run's consumption and not only the agents' own calls.
 
 ## Layer
 
-Adapter (CLI). Depends on #2590 (the ledger in the llm component); this
-branch is stacked on it.
+Adapter (CLI). Builds on #2590 (the ledger in the llm component), now
+merged.
 
 ## Motivation
 
@@ -85,12 +85,12 @@ Phase metrics are unchanged: they still hold each agent's own calls.
 
 ## Deployment Plan
 
-Merge after #2590.
+No special steps; #2590 has merged.
 
 ## Related Issues/PRs
 
 1. Refs #2378 (defect 2 of the 2026-12-04 rerun).
-2. Depends on #2590.
+2. Builds on #2590 (merged).
 
 ## Checklist
 
