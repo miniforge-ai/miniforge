@@ -65,7 +65,10 @@ purpose, and no gate ran stratum-lint.
   - The result is projected onto `:phase/gate-failures`, exactly as
     `execution-transition/apply-gate-validation` does.
   - `implement/build-implement-task` and `agent/implementer-task->text`
-    render a prompt with `[repo-lint]`, the SL003 line, and the file.
+    render a prompt with `[repo-lint]`, the SL003 line, and the
+    structured `files to fix: src/privacy_filter.clj` line. The SL003
+    line names the path too, so the test matches the whole `:files`
+    line; it fails when the renderer drops `:files`.
 - The denial lands in implement, before verify, because both gate lists
   name `:repo-lint`: `repo_lint_wiring_test.clj` (workflow) checks
   canonical-sdlc's implement phase, and `implement_test.clj` pins the

@@ -105,4 +105,5 @@
     (testing "the redirect prompt carries the linter's output and the file to fix"
       (is (str/includes? text "[repo-lint]"))
       (is (str/includes? text sl003-line))
-      (is (str/includes? text "src/privacy_filter.clj")))))
+      ;; sl003-line names the path too, so match the structured :files line.
+      (is (str/includes? text "\n  files to fix: src/privacy_filter.clj")))))
