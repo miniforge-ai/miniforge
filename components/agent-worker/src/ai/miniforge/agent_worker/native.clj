@@ -54,10 +54,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} create
-  "The native worker for `kind` (`:worker/claude` or `:worker/codex`), or a
-   `worker-unavailable` anomaly for a kind with no settings."
+  "The native worker for `kind` (`:worker/claude` or `:worker/codex`), a
+   `worker-unavailable` anomaly for a kind with no settings, or the
+   `native-config-invalid` anomaly when the settings resource is invalid."
   [kind]
-  (if-let [native (settings/for-kind kind)]
-    (->NativeWorker native)
-    (anomaly/sub-anomaly :unavailable :anomalies.agent-worker/worker-unavailable
-                         (msg/t :anomalies.agent-worker/worker-unavailable) {:worker kind})))
+  (let [native (settings/for-kind kind)]
+    (cond
+      (anomaly/anomaly? native) native
+      native (->NativeWorker native)
+      :else (anomaly/sub-anomaly :unavailable :anomalies.agent-worker/worker-unavailable
+                                 (msg/t :anomalies.agent-worker/worker-unavailable) {:worker kind}))))

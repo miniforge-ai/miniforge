@@ -101,6 +101,15 @@
    [:worker/config-digest Sha256Hex]
    [:worker/attempt pos-int?]])
 
+(def ^{:stratum 1} NativeSettings
+  "One native worker kind's settings in config/agent-worker/native.edn: the
+   llm backend that runs it, its tool allowances and its capabilities."
+  [:map {:closed true}
+   [:native/backend [:enum :claude :codex]]
+   [:native/settings-file? :boolean]
+   [:native/allowed-tools [:vector NonBlank]]
+   [:native/capabilities Capabilities]])
+
 (def ^{:stratum 1} Config
   "What was selected. `:config/worker` names exactly one worker; an
    unavailable one fails rather than being replaced."
@@ -111,6 +120,12 @@
    [:config/max-budget-usd {:optional true} [:and Cost [:> 0]]]])
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} NativeConfig
+  "The whole native settings resource, validated when it is first read."
+  [:map {:closed true}
+   [:agent-worker/command-timeout-ms {:optional true} pos-int?]
+   [:agent-worker/native [:map-of [:enum :worker/claude :worker/codex] NativeSettings]]])
 
 (def ^{:stratum 2} Usage
   [:and

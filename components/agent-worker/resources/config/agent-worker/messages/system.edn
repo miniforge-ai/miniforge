@@ -9,6 +9,7 @@
   :anomalies.agent-worker/binding-mismatch "The binding names another run, task or environment than the lease"
   :anomalies.agent-worker/stale-lease "The binding names an older lease generation than the lease"
   :anomalies.agent-worker/config-digest-mismatch "The binding's config digest is not the digest of the submitted config"
+  :anomalies.agent-worker/native-config-invalid "The native worker settings failed validation; no native worker starts"
   :anomalies.agent-worker/worker-unavailable "The selected worker is not installed; no other worker is substituted"
   :anomalies.agent-worker/worker-preflight-failed "The selected worker cannot run in this environment"
   :anomalies.agent-worker/grant-absent "No spend grant was presented"

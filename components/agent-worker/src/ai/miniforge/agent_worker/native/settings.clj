@@ -17,10 +17,16 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-worker.native.settings
   "Per-kind native worker settings and the command timeout, read from
-   config/agent-worker/native.edn."
+   config/agent-worker/native.edn and validated against `schema/NativeConfig`
+   when first read."
   (:require
+   [ai.miniforge.agent-worker.messages :as msg]
+   [ai.miniforge.agent-worker.schema :as schema]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.edn :as edn]
-   [clojure.java.io :as io]))
+   [clojure.java.io :as io]
+   [malli.core :as m]
+   [malli.error :as me]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -31,16 +37,32 @@
    (the harness itself runs in the background)."
   30000)
 
+(defn ^{:stratum 0} validated
+  "`config` when it matches `schema/NativeConfig`; otherwise an anomaly whose
+   `:errors` name each invalid key, so no worker starts on a bad config."
+  [resource config]
+  (if (m/validate schema/NativeConfig config)
+    config
+    (anomaly/sub-anomaly :unavailable :anomalies.agent-worker/native-config-invalid
+                         (msg/t :anomalies.agent-worker/native-config-invalid)
+                         {:config/resource resource :errors (me/humanize (m/explain schema/NativeConfig config))})))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} native-config
-  "The native settings, read once. A missing resource leaves no settings, so
-   `create` answers worker-unavailable rather than throwing."
-  (delay (some-> (io/resource config-resource) slurp edn/read-string)))
+  "The native settings, read and validated once. A missing resource leaves no
+   settings, so `create` answers worker-unavailable rather than throwing; an
+   invalid one is the anomaly `validated` returns."
+  (delay (some->> (io/resource config-resource) slurp edn/read-string (validated config-resource))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} timeout-ms []
   (get @native-config :agent-worker/command-timeout-ms default-command-timeout-ms))
 
-(defn ^{:stratum 2} for-kind [kind] (get-in @native-config [:agent-worker/native kind]))
+(defn ^{:stratum 2} for-kind
+  "`kind`'s settings, nil when there are none, or the anomaly an invalid
+   config gave."
+  [kind]
+  (let [config @native-config]
+    (if (anomaly/anomaly? config) config (get-in config [:agent-worker/native kind]))))

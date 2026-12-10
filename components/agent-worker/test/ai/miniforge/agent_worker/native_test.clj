@@ -21,6 +21,7 @@
    [ai.miniforge.agent-worker.fixtures :as fx]
    [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.agent-worker.native-fixtures :as nf]
+   [ai.miniforge.agent-worker.native.settings :as settings]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -50,6 +51,18 @@
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-the-native-config-is-validated-when-read
+  (let [shipped @settings/native-config
+        claude-capabilities [:agent-worker/native :worker/claude :native/capabilities]
+        bad-timeout (settings/validated settings/config-resource (assoc shipped :agent-worker/command-timeout-ms -1))
+        no-budget (settings/validated settings/config-resource (update-in shipped claude-capabilities dissoc :capabilities/budget))]
+    (testing "given the shipped settings → valid"
+      (is (not (anomaly/anomaly? shipped))))
+    (testing "given a bad timeout or a missing capability → refused, naming the key"
+      (is (= :anomalies.agent-worker/native-config-invalid (reason bad-timeout) (reason no-budget)))
+      (is (contains? (get-in bad-timeout [:anomaly/data :errors]) :agent-worker/command-timeout-ms))
+      (is (some? (get-in no-budget [:anomaly/data :errors :agent-worker/native :worker/claude]))))))
 
 (def ^{:stratum 1} claude-message-a (claude-message "msg-a" 3 2))
 

@@ -31,7 +31,9 @@ expose real capability differences.
 2. A turn runs in the background inside the environment; its stream, errors and exit status land
    in files under `<workdir>/.miniforge/worker/<attempt>-<turn>/`. Every argument is single-quoted;
    the prompt never appears on a command line; credential checks print nothing. A launch that
-   prints no pid failed. The workdir must be absolute. A cancel that signals nothing reports false.
+   prints no pid failed. The workdir must be absolute; trailing separators are dropped from the turn
+   directory, so `/work/` gives no empty path segment for the environment's file scope to refuse. A
+   cancel that signals nothing reports false.
    A session's `artifact-paths` names its own turn's `out.jsonl` and `err.log`; the lifecycle PR
    persists those of every turn of the attempt.
 3. The backend's own stream parser reads the native session id and usage. Claude reports tokens and
@@ -42,17 +44,22 @@ expose real capability differences.
    read, so the default product's resume and tool-call events are unchanged.
 4. Capabilities differ: Claude steers between turns (`--resume`) and observes a budget; Codex does
    neither, so a spend grant with a cost ceiling refuses it.
-5. Preflight checks the CLI and a credential inside the environment; either missing fails the
-   selected worker.
+5. Preflight checks the CLI, a credential and the cancel tool (`pkill`, which is not POSIX) inside
+   the environment; any one missing fails the selected worker.
+6. `config/agent-worker/native.edn` is validated against `schema/NativeConfig` when first read:
+   backend, settings-file flag, tool list, every capability and a positive command timeout. An
+   invalid file makes `create` return `native-config-invalid` with the failing keys; a missing one
+   still gives `worker-unavailable`.
 
 ## Testing Plan
 
 A scripted fake environment answers the worker's shell lines: Claude and Codex command lines,
 prompt, settings and MCP files, Claude usage and resume from its stream, per-message tokens from a
-cut Claude turn and its resume from the init frame, Codex tokens without cost and no steering, missing CLI or
-credential, a launch with
-no pid, and a relative workdir. Shell quoting, status mapping and credential-name filtering
-are unit-tested. The llm parser test checks the init frame's id is announced and is not the
+cut Claude turn and its resume from the init frame, Codex tokens without cost and no steering, a
+missing CLI, credential or cancel tool, a launch with no pid, and a relative workdir. Shell quoting,
+status mapping, credential-name filtering and the turn directory of a workdir with a trailing slash
+are unit-tested. The shipped native settings validate; a bad timeout and a missing capability are
+refused with the key named. The llm parser test checks the init frame's id is announced and is not the
 resumable `:session-id`. No real harness runs in CI.
 
 ## Deployment Plan

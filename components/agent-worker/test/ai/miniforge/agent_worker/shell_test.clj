@@ -30,6 +30,9 @@
 (deftest ^{:stratum 0} test-a-cancel-that-signals-nothing-is-not-forced-to-succeed
   (is (not (str/includes? (shell/cancel-script "4242") "true"))))
 
+(deftest ^{:stratum 0} test-a-workdir-with-a-trailing-slash-gives-no-empty-segment
+  (is (= "/work/.miniforge/worker/1-1" (shell/run-dir "/work/" 1 1) (shell/run-dir "/work" 1 1))))
+
 (deftest ^{:stratum 0} test-a-process-ref-splits-at-its-last-hash
   (is (= ["/work#1/.miniforge/worker/1-1" "4242"] (shell/split-ref (shell/process-ref "/work#1/.miniforge/worker/1-1" "4242")))))
 

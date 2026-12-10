@@ -59,8 +59,11 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} run-dir
+  "A turn's directory under `workdir`. Trailing separators are dropped, so a
+   workdir such as `/work/` gives no empty path segment, which the
+   environment's file scope refuses."
   [workdir attempt turn]
-  (str workdir "/" run-root "/" attempt "-" turn))
+  (str (str/replace workdir #"/+\z" "") "/" run-root "/" attempt "-" turn))
 
 (defn ^{:stratum 1} status-of
   "A Status from the status script's output."
