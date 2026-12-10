@@ -147,14 +147,14 @@
                      "[^a]" "[!^a]" "[[a]" "[!-a]" "x[+-0]y"
                      "docs/**/*.md" "components/**/src/**/*.clj"
                      "src/file\\?.clj" "{a\\,b,c}" "x\\{y\\}" "x\\*y" "[\\a]"
-                     "src/🧪.clj" "src/?.clj" "[🧪]"]
+                     "src/🧪.clj" "src/?.clj" "[🧪]" "a}b" "{a,b}}" "x}"]
             path    ["bb.edn" "src/a.clj" "src/ab.clj" "src/a/b.clj" "src/a/b"
                      "tools/a/b.clj" "examples/d/x.sh" "src/a.ts" "src/a.js"
                      "src/a/b.tsx" "a/x" "d/x" "src/foo" "srcyfoo" "srcxfoo"
                      "a" "b" "c" "&" "^" "[" "-" "5" "abd" "acd" "a/d" "x/y" "x-y"
                      "docs/a/b.md" "components/c/src/a/b.clj" "build.clj"
                      "src/file?.clj" "src/filex.clj" "a,b" "x{y}" "x*y" "xzy" "\\"
-                     "🧪" "src/🧪.clj"]
+                     "🧪" "src/🧪.clj" "a}b" "a}" "b}" "x}" "ab"]
             ;; `**/` anywhere in the pattern is the one deliberate
             ;; divergence — covered below.
             :when   (not (str/includes? pattern "**/"))]

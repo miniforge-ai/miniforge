@@ -104,7 +104,9 @@
             (= c \?) (recur (inc i) in-group? (.append out "[^/]"))
 
             (= c \{) (recur (inc i) true (.append out "(?:"))
-            (= c \}) (recur (inc i) false (.append out ")"))
+            ;; Outside a group `}` is a literal, as under PathMatcher; a
+            ;; bare `)` would unbalance the regex and drop the rule.
+            (and (= c \}) in-group?) (recur (inc i) false (.append out ")"))
             (and (= c \,) in-group?) (recur (inc i) in-group? (.append out "|"))
 
             ;; A character class passes through, with `!` negation
