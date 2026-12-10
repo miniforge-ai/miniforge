@@ -1,0 +1,40 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:pipeline-plan/messages
+ {:admit/invalid-request
+  "The admission request needs a non-empty key and a pipeline whose stages each have a name and a family."
+
+  :admit/not-plain-data
+  "The pipeline, environment or inputs hold a value that is not plain data, such as a function or a connector instance."
+
+  :admit/duplicate-stage
+  "More than one stage is named {name}."
+
+  :admit/unknown-dependency
+  "Stage {stage} depends on {dependency}, which is not a stage of this pipeline."
+
+  :admit/invalid-prior
+  "The earlier plan given for this request is not an admitted plan."
+
+  :admit/dependency-cycle
+  "Stages {names} cannot be ordered: their dependencies form a cycle."
+
+  :admit/key-mismatch
+  "The earlier plan was admitted under request {prior}, not {key}."
+
+  :admit/conflict
+  "Request {key} was already admitted with a different pipeline, environment or inputs."
+
+  :wire/unreadable
+  "The plan is not readable as JSON, or a stage's data is not readable as EDN."
+
+  :wire/invalid
+  "The decoded plan does not match the admitted-plan schema."
+
+  :wire/fields-disagree
+  "Stage {name}'s JSON fields disagree with its EDN."
+
+  :wire/identity-mismatch
+  "The plan's run and stage ids do not derive from its request key and stage names."}}
