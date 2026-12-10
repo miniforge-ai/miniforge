@@ -44,7 +44,6 @@ proxy, so a tool that ignores `HTTPS_PROXY` has no route out.
 - This delta does NOT inspect traffic inside a plain tunnel. SNI is checked (§3.3), but a request whose inner
   Host names another site on the same CDN (domain fronting) is not.
 - This delta does NOT defend against a capsule escape through the shared host kernel.
-- This delta does NOT add a Docker Engine or Podman HTTP API client (N11-delta §1.1).
 - This delta does NOT change local mode (N11 §7.1).
 
 ---
@@ -141,11 +140,10 @@ stop, detach or remove a container, so a network that another environment's cont
 
 Release MUST report success only when none of this acquisition's labeled resources remains. A labeled network
 that still has a container attached after the capsule and the sidecar are gone is such a remainder. Release
-then fails with `:egress/network-in-use`, naming the network and the attached containers. That state is a
-fault: only the executor attaches containers to the network, and only the capsule and its proxy belong there
-(§2.1). Reporting success would hide both the leftover network and the container that joined it. A release
-called again after that container has left removes the network and succeeds, and so does every release after
-it (N11 §10.2). A failed acquisition that meets the same remainder names it in its own error.
+then fails with `:egress/network-in-use`, naming the network and the attached containers, since only the
+capsule and its proxy belong there (§2.1). A release called again after that container has left removes the
+network and succeeds, and so does every release after it (N11 §10.2). A failed acquisition that meets the same
+remainder names it in its own error.
 
 Full-stop containment (N11 §4.4) can use the sidecar as its egress control. Stopping the sidecar, or detaching it
 from its outbound network, leaves the capsule no route out. Discarding the sidecar's credential values voids
@@ -203,9 +201,6 @@ A prompt-injected plan could otherwise open its own exfiltration route.
    HTTP response (§7.1).
 4. The proxy completes items 1–2 and the destination guard (§4) before it answers `200`. Each of those refusals
    gets HTTP `403` (§7.1). No upstream receives a refused request.
-
-A credential's hosts (§5.2) are not exempt from the list. They enter it as derived hosts, so the recorded
-allowlist (§9) names every host the capsule can reach.
 
 ---
 
@@ -519,11 +514,10 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    item 4 counts only when a control connection to the same address and port succeeds just before and after it,
    from where the isolation under test does not apply: the proxy pod here, the node's host network for item 4.
    A control that fails or cannot run makes the probe inconclusive, which fails the acquisition.
-4. NetworkPolicy does not isolate a pod from its own node. The Kubernetes documentation says traffic to and from
-   that node is always allowed. The substrate therefore MUST name a separate node-isolation control, such as a
-   host firewall or a plugin's host-endpoint policy. Before reporting acquisition, the executor MUST also show
-   that the task pod cannot connect to its node. The probe covers the node's addresses and a port served by a
-   host-network pod.
+4. NetworkPolicy always allows traffic between a pod and its own node (Kubernetes documentation). The substrate
+   therefore MUST name a separate node-isolation control, such as a host firewall or a plugin's host-endpoint
+   policy. Before reporting acquisition, the executor MUST also show that the task pod cannot connect to its
+   node's addresses or to a port served by a host-network pod.
 5. The task pod MUST set `automountServiceAccountToken: false`. A service-account token in the pod could be
    sent out through an allowed host and used against a public API endpoint.
 6. The proxy pod's ingress policy MUST admit only its task pod.
@@ -536,17 +530,15 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    until that report. While a selected pod remains, its policy stays and release fails, as in §2.3. A pod
    that full stop (N11 §4.4) deleted with a zero grace period still counts as remaining: nothing on the API
    server then shows whether its containers stopped. Its policy stays and release fails, naming the pod, until
-   an operator records that the node no longer runs its containers. Teardown does not rely on deleting a
-   namespace. §10 gives a task's objects no namespace of their own, and namespace deletion sets no order among
-   the objects it removes, so a policy could go while its pod still terminates. A substrate that does give each
-   environment a namespace deletes the pods first all the same.
-8. A pod created before the network plugin has processed its NetworkPolicy may start unprotected, its init containers
-   included, and the API server does not show when processing ends. Before creating the task pod, the executor MUST
-   therefore create a sentinel pod that the task pod's NetworkPolicies select, on the node the task pod will be bound
-   to. It runs only miniforge's probe, holds no credential, and counts as the task pod under items 6 and 7. The task pod
-   is created only after the item 3 and item 4 probes pass from the sentinel. A conformant plugin that has processed a
-   policy isolates each new pod it selects from its first container's start. The substrate's configuration MUST name its
-   network plugin as one that does so.
+   an operator records that the node no longer runs its containers. Teardown does not rely on namespace
+   deletion, which sets no order among the objects it removes, even on a substrate with a namespace per task.
+8. A pod created before the network plugin has processed its NetworkPolicy may start unprotected, its init
+   containers included, and the API server does not show when processing ends. Before creating the task pod, the
+   executor MUST therefore create a sentinel pod that the task pod's NetworkPolicies select, and bind the task pod
+   to the sentinel's node. The sentinel runs only miniforge's probe, holds no credential, and counts as the task pod
+   under items 6 and 7. The task pod is created only after the item 3 and item 4 probes pass from the sentinel. A
+   conformant plugin that has processed a policy isolates each new pod it selects from its first container's start.
+   The substrate's configuration MUST name its network plugin as one that does so.
 
 No Kubernetes substrate implements this yet (Annex A). Until one does, a governed Kubernetes acquisition under
 `:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster
@@ -710,8 +702,7 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
   `automountServiceAccountToken: false`, and the executor creates no NetworkPolicy. The separate
   `components/agent-environment-kubernetes` builds one Namespace and one Pod per environment. Its pod sets
   `automountServiceAccountToken: false`, which meets §10 item 5. It creates no NetworkPolicy, proxy pod or node
-  isolation. Only `projects/agent-environments` uses it. `components/kubernetes-target` holds an identity
-  schema and controller identity, nothing network-related.
+  isolation. Only `projects/agent-environments` uses it.
 
 N11 Annex A.2 already lists network policy enforcement (§8.2) as specified and not implemented.
 
@@ -737,12 +728,8 @@ N11 Annex A.2 already lists network policy enforcement (§8.2) as specified and 
 - N11 §4.4 — full-stop containment, which isolates the runtime from egress and revokes credential authority.
 - N11-delta-runtime-adapter §2, §4, §5, §6 — runtime descriptor, capabilities, images, policies.
 - N3 §4.2, §8 — throttling and credential redaction.
-- PAODO-Workspaces `doc/adr/accepted/sandbox/adr-workspace-secrets-credential-proxy.md`,
-  `adr-workspace-domain-allowlist.md`, `adr-workspace-internet-access-toggle.md`; `lib/infra/proxy/`
-  `destinationGuard.ts` and `credentialProxy.ts`.
+- PAODO-Workspaces ADRs named under Source, and `lib/infra/proxy/` `destinationGuard.ts`, `credentialProxy.ts`.
 
 ---
 
-**Version History:** 0.1.0-draft (2026-12-09), the initial egress-control delta. It covers network profiles,
-per-capsule proxy topology, the exact-host allowlist and the destination guard. It also covers credential
-substitution, the per-capsule CA, refusal handling, registry mapping, and the Kubernetes fail-closed rule.
+**Version History:** 0.1.0-draft (2026-12-09), the initial egress-control delta.
