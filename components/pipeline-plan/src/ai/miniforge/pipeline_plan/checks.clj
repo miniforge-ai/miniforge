@@ -29,6 +29,9 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn- ^{:stratum 0} collection-key-map? [x]
+  (and (map? x) (some coll? (keys x))))
+
 (defn- ^{:stratum 0} plain-node?
   "True for a Clojure collection that is not a record, and for nil, strings,
    characters, keywords, symbols, booleans, numbers and UUIDs. Functions,
@@ -77,6 +80,13 @@
 (defn- ^{:stratum 1} plain-data? [x]
   (every? plain-node? (tree-seq coll? seq x)))
 
+(defn- ^{:stratum 1} collection-keyed?
+  "True when a map anywhere in `x` has a collection as a key. Content hashing
+   leaves such keys as they print, so equal maps keyed by `(1 2)` and
+   `[1 2]`, or by maps built in different orders, hash differently."
+  [x]
+  (some collection-key-map? (tree-seq coll? seq x)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} request-problem
@@ -85,6 +95,7 @@
   [request]
   (let [valid?  (schema/valid-request? request)
         plain?  (and valid? (plain-data? request) (reads-back? request))
+        keyed?  (and plain? (collection-keyed? request))
         stages  (when valid? (get-in request [:request/pipeline :pipeline/stages]))
         dup     (duplicate-name stages)
         unknown (unknown-dependency stages)
@@ -92,6 +103,7 @@
     (cond
       (not valid?) [:admit/invalid-request {}]
       (not plain?) [:admit/not-plain-data {}]
+      keyed?       [:admit/collection-key {}]
       dup          [:admit/duplicate-stage {:name dup}]
       unknown      [:admit/unknown-dependency unknown]
       cycle        [:admit/dependency-cycle {:names cycle}])))

@@ -126,6 +126,8 @@
              [:admit/not-plain-data (assoc-in request [:request/inputs :xs] (java.util.ArrayList. [1])) nil]
              [:admit/not-plain-data (assoc-in request [:request/inputs :k] (keyword "a b")) nil]
              [:admit/not-plain-data (assoc-in request [:request/inputs :x] ##NaN) nil]
+             [:admit/collection-key (assoc-in request [:request/inputs :by-pair] {[1 2] :v}) nil]
+             [:admit/collection-key (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config] {#{:a} :v}) nil]
              [:admit/key-mismatch request (assoc admitted :plan/request-key "other")]
              [:admit/invalid-prior request {:plan/version 1}]
              [:admit/invalid-prior request (assoc-in admitted [:plan/stages 0 :stage/config] {:changed true})]

@@ -9,6 +9,9 @@
   :admit/not-plain-data
   "The pipeline, environment or inputs hold a value that is not plain data, such as a function or a connector instance, or one that does not read back as the same EDN."
 
+  :admit/collection-key
+  "The pipeline, environment or inputs hold a map with a collection as a key; admission hashes only maps whose keys are not collections."
+
   :admit/duplicate-stage
   "More than one stage is named {name}."
 

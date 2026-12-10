@@ -78,7 +78,8 @@
     (doseq [[reason value]
             [[:wire/invalid (dissoc admitted :plan/run-id)]
              [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :state] (atom 0))]
-             [:wire/not-admitted (assoc admitted :plan/run-id (random-uuid))]]]
+             [:wire/not-admitted (assoc admitted :plan/run-id (random-uuid))]
+             [:wire/not-admitted (update-in admitted [:plan/stages 0 :stage/config :limit] inc)]]]
       (is (= reason (refusal-reason (plan/encode value))) (pr-str reason)))))
 
 ;------------------------------------------------------------------------------ Layer 2
