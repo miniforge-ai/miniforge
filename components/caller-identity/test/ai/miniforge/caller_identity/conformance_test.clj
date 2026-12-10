@@ -43,7 +43,7 @@
     :authorize/alice-submit-alice-run-in-tenant-a :authorize/alice-read-alice-run-in-tenant-a
     :authorize/alice-control-alice-run-in-tenant-a :authorize/carol-read-alice-run-in-tenant-a
     :authorize/erin-approve-erin-run-in-tenant-b :authorize/dave-accept-dave-run-in-tenant-a
-    :revision/stable-for-the-same-scenario})
+    :revision/stable-for-the-same-scenario :revision/stable-across-calls})
 
 (def ^{:stratum 0} edit-checks
   "The checks that each edit moves only the edited tenant's revision."
@@ -117,6 +117,13 @@
              (assoc allow :decision/policy-revision
                     (format "%08x" (hash (tenant-part scenario (:acting/tenant-id acting))))))))
 
+(defn ^{:stratum 1} counting
+  "Allows every action, under a revision that counts this adapter's authorization calls."
+  [_]
+  (let [calls (atom 0)]
+    (adapter (partial accept false)
+             (fn [_ _] (assoc allow :decision/policy-revision (str "call-" (swap! calls inc)))))))
+
 (defn ^{:stratum 1} checks [build] (ci/check-adapter {:build build :material material}))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -125,7 +132,7 @@
   (let [refusing (checks (constantly (adapter (constantly refusal) (constantly refusal))))]
     (testing "every check is data: an id, a verdict, and what was expected and found"
       (is (every? #(= check-keys (set (keys %))) refusing))
-      (is (= 27 (count (set (map :check/id refusing))))))
+      (is (= 28 (count (set (map :check/id refusing))))))
     (testing "every run action is both allowed and denied by some check"
       (is (every? #(= #{true false} (set (keep (fn [[_ action _ _ allowed?]] (when (= % action) allowed?))
                                                 conformance/decisions)))
@@ -138,7 +145,9 @@
       (is (= (disj permissive-checks :authenticate/principal-unknown)
              (passed (checks (constantly (adapter (partial accept true) (constantly allow))))))))
     (testing "given one whose revision follows each tenant's part of the scenario → the edit checks pass too"
-      (is (= (into permissive-checks edit-checks) (passed (checks revising)))))))
+      (is (= (into permissive-checks edit-checks) (passed (checks revising)))))
+    (testing "given one whose revision counts its calls → all the permissive checks but the across-calls one"
+      (is (= (disj permissive-checks :revision/stable-across-calls) (passed (checks counting)))))))
 
 (deftest ^{:stratum 2} test-each-check-catches-the-adapter-it-was-added-for
   (testing "given an adapter that answers app-b's login as app-a's → the tenant-b login check fails"
@@ -153,5 +162,5 @@
     (is (false? (verdict (checks (constantly (adapter typed-refusal (constantly refusal))))
                          :authenticate/same-refusal-whether-or-not-the-principal-exists))))
   (testing "given an adapter that fails authorization in each edited tenant → every edit check fails"
-    (is (= #{:revision/stable-for-the-same-scenario}
+    (is (= #{:revision/stable-for-the-same-scenario :revision/stable-across-calls}
            (set (filter #(= "revision" (namespace %)) (passed (checks failing-after-edit))))))))

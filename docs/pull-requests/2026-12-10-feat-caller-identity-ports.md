@@ -71,7 +71,7 @@ The conformance checks live in `src`, not `test`, because adapter owners outside
       authenticate an actor and name a run.
    2. `conformance.clj`: `check-adapter` runs every check against the adapter a harness builds and returns
       a vector of `{:check/id kw :check/passed? b :check/expected x :check/actual y}`. It uses no
-      `clojure.test`. The 27 checks:
+      `clojure.test`. The 28 checks:
       1. four logins every adapter refuses;
       2. the same refusal, compared by anomaly type and subtype, for a principal that does not exist and for
          one in another tenant;
@@ -79,7 +79,11 @@ The conformance checks live in `src`, not `test`, because adapter owners outside
       4. 15 authorization decisions, which allow and deny each run action at least once: dave may accept his
          own run, alice may not accept hers, and carol, with no submit grant, may not submit;
       5. a revision stable for the same scenario, and four edits that each move only the edited tenant's
-         revision. Both tenants must have a revision before and after each edit.
+         revision. Both tenants must have a revision before and after each edit;
+      6. a revision stable across calls on one adapter with no edit. One long-lived adapter answers an
+         approval and the later acceptance, and approvals bind to the revision. Each tenant's first and last
+         calls are the same call, with other actions, runs, actors and the other tenant's calls between, and
+         every call in a tenant must name the same revision. An anomaly fails the check.
 3. Opt-in wiring, following `projects/agent-environments`:
    1. `workspace.edn`: a `job-service` project entry.
    2. `projects/job-service/deps.edn`: new. It lists `caller-identity` and the bricks it uses, because the
@@ -130,7 +134,7 @@ The adapter's test then runs:
    character or a trailing newline, or empty (refused), and one of 256 characters spanning `!` to `~` or a
    64-character hex hash (passed).
 2. Conformance tests, with stub adapters:
-   1. every check is a map with the four keys, and the 27 check ids are distinct;
+   1. every check is a map with the four keys, and the 28 check ids are distinct;
    2. every run action is both allowed and denied by some check;
    3. an adapter that refuses every call passes only the five refusal checks;
    4. an adapter that authenticates any principal as app-a's and allows every action fails the refusal
@@ -145,15 +149,19 @@ The adapter's test then runs:
    9. one that fails authorization in each tenant whose part of the scenario was edited fails every revision
       edit check;
    10. one whose revision is a hash of the acting tenant's part of the scenario passes the four edit checks,
-       and otherwise passes exactly what the permissive stub passes.
-3. `port-test`, `conformance-test` and `opt-in-profile-test`: 7 tests, 48 assertions, 0 failures.
-4. Mutation check: 25 mutants, each removing or bypassing one guard in the schema or the port, or one
+       and otherwise passes exactly what the permissive stub passes;
+   11. one whose revision counts its own calls passes exactly what the permissive stub passes, except the
+       across-calls check.
+3. `port-test`, `conformance-test` and `opt-in-profile-test`: 7 tests, 49 assertions, 0 failures.
+4. Mutation check: 28 mutants, each removing or bypassing one guard in the schema or the port, or one
    comparison in the conformance library. Every mutant made at least one test fail. They include one per
    review fix that restores the old check: the tenant-only login compare, the scenario without acceptance rows
    or a submit denial, the subtype-only refusal signature, edit checks that take a missing revision as a
    change, and the older subtype-only same-refusal check. Four loosen the revision: `NonBlank` in its place,
    `$` for `\z`, a 257-character bound, and a space let into the character class. The mutant that counts every
-   tenant as moved by an edit survived until the hash-revision stub; that stub's test now fails on it.
+   tenant as moved by an edit survived until the hash-revision stub; that stub's test now fails on it. Three
+   weaken the across-calls check: dropping it, taking an anomaly as a revision, and comparing each call's
+   revision with itself.
 5. clj-kondo and stratum-lint are clean on the changed files.
 
 ## Deployment Plan
