@@ -549,7 +549,8 @@
     (doseq [[base after] (concat (for [head ["(ns, ai.m.c.report)" ";; (ns ai.m.c.other)\n(ns ai.m.c.report)"]]
                                    (map #(str % "\n(defn header [n] {:skipped n})") [head "(ns ai.m.c.report)"]))
                                  (for [pair [["(defn header [{:keys [r] :or {r {:skipped 0}}}] r)" "(defn header [o] (get o :r {:skipped 0}))"]
-                                             ["(defn header [n] (hash-map :skipped n))" "(defn header [n] {:skipped n})"]]]
+                                             ["(defn header [n] (hash-map :skipped n))" "(defn header [n] {:skipped n})"]
+                                             ["(defn header [n] {n :skipped})" "(defn header [n] (assoc {} n :skipped))"]]]
                                    (map #(str "(ns ai.m.c.report)\n" %) pair))
                                  [["(ns ai.m.c.report)\n(def sample '(comment {:skipped 0}))"
                                    "(ns ai.m.c.report)\n(def sample '{:skipped 0})"]
