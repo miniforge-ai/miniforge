@@ -22,7 +22,8 @@
    [ai.miniforge.caller-identity.interface :as ci]
    [ai.miniforge.caller-identity.interface.protocol :as protocol]
    [ai.miniforge.tenancy.interface :as tenancy]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,6 +45,16 @@
 
 (def ^{:stratum 0} decision
   {:decision/allowed? true :decision/reason :granted/own-run :decision/policy-revision "r1"})
+
+(def ^{:stratum 0} revisions
+  "A decision's policy revision, and whether the port lets it through."
+  {"256 characters spanning ! to ~" [(apply str (take 256 (cycle (map char (range 0x21 0x7F))))) true]
+   "a 64-character hex hash" [(apply str (repeat 8 "0123abcd")) true]
+   "257 characters" [(apply str (repeat 257 "a")) false]
+   "a space" ["bundle 2026.12" false]
+   "a control character" ["etag\u0007" false]
+   "a trailing newline" ["r1\n" false]
+   "no characters" ["" false]})
 
 (def ^{:stratum 0} run {:resource/tenant-id (s/id "tenant-a") :resource/owner-id (s/id "alice")})
 
@@ -85,6 +96,15 @@
     (is (= invalid-output (anomaly/subtype (ci/authorize (stub decision) acting :run/read
                                                          (assoc run :resource/tenant-id (s/id "tenant-b"))))))
     (is (= failed (anomaly/subtype (authorize (ex-info "boom" {}) :run/read))))))
+
+(deftest ^{:stratum 2} test-a-decision-names-a-revision-the-job-api-can-carry
+  (doseq [[label [revision passes?]] revisions]
+    (testing (str "given a revision of " label " → " (if passes? "passed" "refused"))
+      (let [answer (assoc decision :decision/policy-revision revision)
+            result (ci/authorize (stub answer) acting :run/read run)]
+        (is (= passes? (m/validate ci/PolicyRevision revision)))
+        (is (= (if passes? answer invalid-output)
+               (if (anomaly/anomaly? result) (anomaly/subtype result) result)))))))
 
 (deftest ^{:stratum 2} test-authentication-output-is-checked-against-the-material
   (doseq [[label [answer expected]] authentications]

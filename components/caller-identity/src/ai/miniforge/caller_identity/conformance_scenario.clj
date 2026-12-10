@@ -19,9 +19,9 @@
   "The world the conformance checks run in, as data: tenants by id; members by principal
    id, each with the actions it holds on its own runs and on any run in its tenant; and
    the principals each caller acts for. A harness translates it into its adapter's model.
-   tenant-a: alice and bob act on their own runs, carol reads any run, no caller acts for
-   frank. tenant-b: erin acts on her own runs and approves any. app-a acts for alice, bob
-   and carol; app-b for erin."
+   tenant-a: alice and bob act on their own runs, dave also accepts his own, carol reads
+   any run, no caller acts for frank. tenant-b: erin acts on her own runs and approves
+   any. app-a acts for alice, bob, carol and dave; app-b for erin."
   (:require
    [ai.miniforge.caller-identity.port :as port]
    [ai.miniforge.tenancy.interface :as tenancy])
@@ -53,7 +53,7 @@
   {:resource/tenant-id (id tenant-label) :resource/owner-id (id owner)})
 
 (def ^{:stratum 1} callers
-  {"app-a" #{(id "alice") (id "bob") (id "carol")}
+  {"app-a" #{(id "alice") (id "bob") (id "carol") (id "dave")}
    "app-b" #{(id "erin")}})
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -63,6 +63,7 @@
         members [(member "alice" "tenant-a" own-runs #{})
                  (member "bob" "tenant-a" own-runs #{})
                  (member "carol" "tenant-a" #{} #{:run/read})
+                 (member "dave" "tenant-a" (conj own-runs :run/accept) #{})
                  (member "frank" "tenant-a" own-runs #{})
                  (member "erin" "tenant-b" own-runs #{:run/approve})]
         tenants-by-id (zipmap (map :tenant/id tenants) tenants)

@@ -33,4 +33,4 @@
   (authorize [authorizer acting action resource]
     "`{:decision/allowed? b :decision/reason kw :decision/policy-revision s}`: whether the
      `acting` context may take `action` on `resource`, and the revision of the acting
-     tenant's policy that decided."))
+     tenant's policy that decided: visible ASCII, 1 to 256 characters."))

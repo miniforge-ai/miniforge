@@ -50,7 +50,10 @@ language and are upgraded on their own schedule.
    that answer, never from the request. `Authorizer` answers
    `{:decision/allowed? :decision/reason :decision/policy-revision}`. The reference adapter, for local use and
    tests, reads a static directory and trusts the caller id it is given. Signed-request authentication is planned
-   in #2508 as an adapter concern; its scheme is not settled. TLS terminates at the platform ingress.
+   in #2508 as an adapter concern; its scheme is not settled. TLS terminates at the platform ingress. A policy
+   revision is the `Authorizer`'s own label, opaque to miniforge: `PolicyRevision` in `caller-identity`, visible
+   ASCII, 1 to 256 characters, such as a content hash, a bundle version or an etag. Approvals and controls bind to
+   it as given. A candidate hash, by contrast, is miniforge's own content hash.
 7. Requests are closed. An unknown field, including any field that names a tenant, role, scope, grant, entitlement,
    approval or acceptance, gets 400 before anything acts on the request. A body is one JSON value with no repeated
    key.
