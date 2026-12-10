@@ -311,19 +311,22 @@ The query runs these steps in order:
    other candidates. Then come the bootstrap prior and rule id. The prior is the order of
    `bootstrap-seed-rule-order`, which maps N13 Appendix A to rule ids, held as data (§9 item 2).
 4. **Fit.** Emit behavior text in rank order up to the behavior budget. Emit the remaining candidates as manifest
-   entries up to the manifest budget. Report the rest as a count. The behavior budget defaults to N13 §4.5's
-   `:guidance/max-tokens`. No code reads that key yet; today's cap is the private `guidance-max-chars`, 12,000
-   characters.
+   entries up to the manifest budget. Put the rest in `:overflow`, which the push block shows as a count (§6.1).
+   The behavior budget defaults to N13 §4.5's `:guidance/max-tokens`. No code reads that key yet; today's cap is
+   the private `guidance-max-chars`, 12,000 characters.
 
 Edges shape rank and serve the `related` query. The push block lists candidates only, so an edge never pulls an
 out-of-scope rule into a prompt.
 
 The output map has the keys `:always`, `:selected`, `:manifest`, `:overflow`, `:graph/digest` and `:packs`. Each
 entry carries its id, Dewey code and class. It also carries the reason it matched: a glob, phase, failure or edge.
+`:overflow` holds entries of the same shape, so `policy/guidance-delivered` (§6.4) can record each overflowed
+rule's placement and class. Only the push block reduces overflow to a count.
 
 Budget rules:
 
-1. Every candidate MUST appear in the output as behavior text, a manifest entry or part of the overflow count.
+1. Every candidate MUST appear in the output as behavior text, a manifest entry or an overflow entry. The push
+   block shows the overflow entries as a count (§6.1).
 2. Always-on rules MUST NOT be cut. If they alone exceed the behavior budget, loading MUST fail with a configuration
    error.
 3. Failed rules MUST NOT be cut. When they push past the budget, the block exceeds it, and the delivery fact records
@@ -613,7 +616,7 @@ These extend N13 §10:
 | N13D.RG.2 | MUST NOT | 1 | Store rule text in the graph, or edit the graph by hand (§4.4). |
 | N13D.RG.3 | MUST | 1 | Resolve rules for delivery and classification with one `policy-pack` function (§4.6). |
 | N13D.RG.4 | MUST | 1, 2 | Select delivered rules with `delivery-set`: review and release in Stage 1, plan and implement in Stage 2 (§5.1, §10). |
-| N13D.RG.5 | MUST | 1, 2 | Account for every candidate as behavior, manifest entry or count, on the RG.4 schedule (§5.1). |
+| N13D.RG.5 | MUST | 1, 2 | Account for every candidate as behavior, manifest entry or overflow entry, on the RG.4 schedule (§5.1). |
 | N13D.RG.6 | MUST | 1 | Show the id of every delivered rule, plus pack versions, tier and the graph digest (§6.1). |
 | N13D.RG.7 | MUST | 1 | Match review and release rules per changed file, with the gate's glob function (§5.1, §8). |
 | N13D.RG.8 | MUST NOT | 1 | Let `:policy-verify` or `:policy-review` rule selection read graph, delivery set or ledger (§7.1). |
@@ -631,7 +634,8 @@ Each obligation names the stage from which it applies.
 
 1. Stage 1. A one-file `.py` changeset puts `:std/python` in review delivery. A Clojure-only changeset does not.
 2. Stage 2. At implement, with an empty always-on set, a one-token budget and no pull tools, every candidate
-   appears as a manifest entry or in the count.
+   appears as a manifest entry or an overflow entry. `policy/guidance-delivered` records each overflowed id with
+   its class.
 3. Stage 2. At implement, with a non-empty always-on set and a one-token budget, loading fails with a configuration
    error.
 4. Stage 1. A fixture rule with explicit `enforcement.action: warn` and `severity: high` keeps `:warn`/`:high`

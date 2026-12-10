@@ -45,7 +45,10 @@ Specification. Branched from `main` at `a16f06778`; main merged in at `21deea8fe
    deterministic, such as 740, still needs review, and it is `:unenforced` without a reviewer. §6.4 adds a fourth
    fact, `policy/graph-rebuilt`, for §4.4's shipped-graph mismatch. `:repo-types` and `:resource-patterns` are
    deferred to N4, since the gates test neither.
-4. `SPEC_INDEX.md`: applicability row, amendment table row, N13 summary line, version 0.30.0-draft.
+4. `:overflow` in the §5.1 output holds entries with id, Dewey code, class and match reason, not a count. §6.4's
+   `policy/guidance-delivered` needs each overflowed rule's placement and class. Only the push block shows overflow
+   as a count. Budget rule 1, `N13D.RG.5` and Test Obligation 2 say the same.
+5. `SPEC_INDEX.md`: applicability row, amendment table row, N13 summary line, version 0.30.0-draft.
 
 ## Testing Plan
 
