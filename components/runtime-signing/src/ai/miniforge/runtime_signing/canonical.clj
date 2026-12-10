@@ -10,11 +10,14 @@
    quoted strings, since their printed form is not escaped: the symbol
    `nil` and nil, or the symbol `a b` and the symbols `a` `b`, would
    otherwise encode alike. An Instant and a Date at the same moment are
-   unequal values, so they carry different tags (`#inst`, `#date`).
-   A map or set holding two entries that would encode alike (two NaNs,
-   which are not equal to each other) is refused rather than collapsed,
-   so two distinct values never share an encoding. Each key and value is
-   encoded once, so the work is linear in the size of the value."
+   unequal values, so they carry different tags (`#inst`, `#date`); a
+   Date subclass (java.sql.Timestamp, Date, Time) is unequal to the Date
+   at its moment and is refused. A NaN is unequal even to another NaN,
+   so any encoding would be shared by unequal values; it is refused. A
+   map or set holding two entries that would still encode alike is
+   refused rather than collapsed, so two distinct values never share an
+   encoding. Each key and value is encoded once, so the work is linear
+   in the size of the value."
   (:require
    [clojure.string :as str])
   (:import
@@ -49,9 +52,12 @@
     ;; A Float prints as its shortest decimal, which reads back as a
     ;; different Double, so a value stored as EDN would stop verifying.
     (instance? Float x) (refuse! x)
+    ;; Two NaNs are unequal, so no encoding of one can be its own.
+    (and (float? x) (Double/isNaN (double x))) (refuse! x)
     (float? x) (pr-str (double x))
     (instance? Instant x) (str "#inst " (pr-str (str x)))
-    (instance? Date x) (str "#date " (pr-str (str (.toInstant ^Date x))))
+    ;; A Timestamp is unequal to the Date at its moment; only a plain Date gets #date.
+    (= Date (class x)) (str "#date " (pr-str (str (.toInstant ^Date x))))
     :else (refuse! x)))
 
 (defn- ^{:stratum 1} distinct-sorted
