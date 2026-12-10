@@ -26,7 +26,6 @@
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.llm.interface :as llm]
-   [ai.miniforge.task-executor.interface :as task-executor]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -55,6 +54,20 @@
        (remove str/blank?)
        set))
 
+(defn ^{:stratum 0} fix-generate-fn
+  "generate-fn for a change-request fix: each call runs one implementer
+   session on `llm-client` in the worktree the fix loop's context names,
+   and returns its {:artifact :tokens}. The fix loop runs its own
+   generate, validate and repair loop around it. The implementer renders
+   its prompt from :task/description; the fix loop writes the prompt to
+   :description."
+  [llm-client]
+  (let [implementer (agent/create-implementer {:llm-backend llm-client})]
+    (fn [task ctx]
+      (let [result (agent/invoke implementer (assoc task :task/description (:description task)) ctx)]
+        {:artifact (:artifact result)
+         :tokens (get-in result [:metrics :tokens] 0)}))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} monitor-generate-fn
@@ -67,11 +80,10 @@
      comment's text drive an agent that can write files outside the fix
      loop;
    - with a fix task and loop context (fixing a change request): returns
-     the implementer agent's {:artifact :tokens} from `llm-client`, the
-     same generate-fn the PR lifecycle controller gets from the task
-     runner."
+     the implementer agent's {:artifact :tokens} from `llm-client`
+     (`fix-generate-fn`)."
   [llm-client text-client]
-  (let [fix-fn (task-executor/create-generate-fn llm-client)
+  (let [fix-fn (fix-generate-fn llm-client)
         text? (contains? completion-only-backends (llm/client-backend text-client))]
     (fn
       ([prompt]

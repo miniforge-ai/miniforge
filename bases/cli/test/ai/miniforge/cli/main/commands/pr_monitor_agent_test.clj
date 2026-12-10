@@ -20,6 +20,7 @@
    and --trusted-authors parses to a set of logins."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
+   [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.cli.main.commands.pr-monitor-agent :as sut]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.config.interface :as config]
@@ -28,7 +29,6 @@
    [ai.miniforge.pr-lifecycle.monitor-fix-guard :as fix-guard]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
-   [ai.miniforge.task-executor.interface :as task-executor]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
@@ -39,11 +39,11 @@
   [client]
   (sut/monitor-generate-fn client client))
 
-(defn- ^{:stratum 0} echo-fix-fn
-  "task-executor/create-generate-fn stub whose generate-fn echoes the
-   task and context it was called with as the artifact."
-  [& _]
-  (fn [task ctx] {:artifact {:task task :ctx ctx} :tokens 1}))
+(defn- ^{:stratum 0} echo-invoke
+  "agent/invoke stub: a success whose artifact is the task and context
+   the implementer was called with."
+  [_agent task ctx]
+  {:status :success :artifact {:task task :ctx ctx} :metrics {:tokens 1}})
 
 (deftest ^{:stratum 0} parse-trusted-authors-test
   (testing "comma-separated logins become a set; blanks and repeats drop"
@@ -51,38 +51,47 @@
   (testing "an absent flag trusts no extra logins"
     (is (= #{} (sut/parse-trusted-authors nil)))))
 
+(deftest ^{:stratum 0} http-prompts-get-the-policy-model-test
+  (testing "anthropic-api with no llm.model: prompts carry the agent policy's model"
+    (let [seen (atom nil)]
+      (with-redefs [config/load-merged-config (constantly {:llm {:backend :anthropic-api}})
+                    context/create-llm-client (fn [& _] (llm/create-client {:backend :anthropic-api}))
+                    llm/chat (fn [client _] (reset! seen client) {:success true :content "question"})]
+        (is (= "question" ((:generate-fn (sut/monitor-agent-opts {})) "classify this")))
+        (is (= :anthropic-api (llm/client-backend @seen)))
+        (is (not (str/blank? (llm/client-model @seen))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} prompt-arity-returns-model-text-test
   (testing "one argument, completion-only backend: the monitor gets the model's text"
-    (with-redefs [task-executor/create-generate-fn echo-fix-fn
-                  llm/client-backend (constantly :anthropic-api)]
+    (with-redefs [llm/client-backend (constantly :anthropic-api)]
       (is (= "change-request"
              ((generate-fn (llm/mock-client {:output "change-request"})) "classify this"))))))
 
 (deftest ^{:stratum 1} prompt-arity-returns-nil-on-failure-test
   (testing "a failed model call yields nil, which the classifier treats as no answer"
-    (with-redefs [task-executor/create-generate-fn echo-fix-fn
-                  llm/client-backend (constantly :anthropic-api)]
+    (with-redefs [llm/client-backend (constantly :anthropic-api)]
       (is (nil? ((generate-fn (llm/mock-client {:output "boom" :exit 1})) "classify this"))))))
 
 (deftest ^{:stratum 1} prompt-arity-skips-agent-backends-test
   (testing "one argument, agent backend: nil, and the agent is never called"
     (let [called (atom false)]
-      (with-redefs [task-executor/create-generate-fn echo-fix-fn
-                    llm/chat (fn [& _] (reset! called true) {:success true :content "x"})]
+      (with-redefs [llm/chat (fn [& _] (reset! called true) {:success true :content "x"})]
         (doseq [backend [:claude :codex :cursor :opencode]]
           (with-redefs [llm/client-backend (constantly backend)]
             (is (nil? ((generate-fn (llm/mock-client {})) "classify this")) (name backend)))))
       (is (false? @called)))))
 
 (deftest ^{:stratum 1} task-arity-runs-the-implementer-test
-  (testing "two arguments: the fix task goes to the task-executor generate-fn"
-    (with-redefs [task-executor/create-generate-fn echo-fix-fn]
+  (testing "two arguments: one implementer session gets the fix task, its prompt as :task/description"
+    (with-redefs [agent/invoke echo-invoke]
       (let [task {:task/id "t" :task/type :fix :description "Address review feedback"}
             result ((generate-fn (llm/mock-client {})) task {:worktree-path "/repo"})]
-        (is (= task (get-in result [:artifact :task])))
-        (is (= "/repo" (get-in result [:artifact :ctx :worktree-path])))))))
+        (is (= (assoc task :task/description "Address review feedback")
+               (get-in result [:artifact :task])))
+        (is (= "/repo" (get-in result [:artifact :ctx :worktree-path])))
+        (is (= 1 (:tokens result)))))))
 
 (deftest ^{:stratum 1} fix-session-runs-in-the-monitor-worktree-test
   (testing "a change request's implementer session is created in the monitor's worktree, not the process's cwd"
@@ -98,14 +107,3 @@
         (handlers/handle-change-request monitor {:pr/number 7 :pr/branch "feat/x" :pr/sha "c1"}
                                         {:comment {:comment/id 1 :comment/body "Rename foo"}}))
       (is (= worktree @workdir)))))
-
-(deftest ^{:stratum 1} http-prompts-get-the-policy-model-test
-  (testing "anthropic-api with no llm.model: prompts carry the agent policy's model"
-    (let [seen (atom nil)]
-      (with-redefs [config/load-merged-config (constantly {:llm {:backend :anthropic-api}})
-                    context/create-llm-client (fn [& _] (llm/create-client {:backend :anthropic-api}))
-                    task-executor/create-generate-fn echo-fix-fn
-                    llm/chat (fn [client _] (reset! seen client) {:success true :content "question"})]
-        (is (= "question" ((:generate-fn (sut/monitor-agent-opts {})) "classify this")))
-        (is (= :anthropic-api (llm/client-backend @seen)))
-        (is (not (str/blank? (llm/client-model @seen))))))))

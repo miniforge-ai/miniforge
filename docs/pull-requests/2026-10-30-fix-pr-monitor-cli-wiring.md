@@ -24,8 +24,10 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    constants and `sh!` seam lived with their callers; they move unchanged to `pr-monitor-primitives`.
 2. New `pr-monitor-agent`: `:generate-fn` from the configured LLM backend and `:trusted-authors`
    from a new `--trusted-authors a,b` flag, used by both the fresh (`--author`) and work-list
-   resume paths. The fix arity (fix task, loop context) runs the task-executor implementer, the same
-   generate-fn the PR lifecycle controller uses.
+   resume paths. The fix arity (fix task, loop context) runs one implementer session per call
+   (`fix-generate-fn`), inside the fix loop's own generate, validate and repair loop. It used
+   task-executor's generate-fn until main removed that component (#2747); that generate-fn also wrapped
+   each call in a second `loop/run-simple` loop (up to 10 iterations) inside the fix loop's own.
 3. The text arity (classify a comment, answer a question) calls only completion-only (HTTP)
    backends, with the reviewer role's model from the shared agent model policy
    (`agent/resolve-llm-client-for-role`, now exported from the agent interface): the user's
@@ -154,7 +156,8 @@ monitor's change requests for that checkout are refused and not retried.
 
 ## Related Issues/PRs
 
-- #2267 (merged): task-executor passes the task and worktree to the implementer.
+- #2267 (merged): task-executor passes the task and worktree to the implementer. #2747 (merged) removed
+  task-executor.
 - #2259 (merged): fills the fix task's `:description`. The fix prompt on main reads the monitor's
   `{:body :path :line}` review comments (`fix-prompt/review-change`).
 - Follow-ups: cross-repository detection from `isCrossRepository` in the poller; retrying refused
