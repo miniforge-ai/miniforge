@@ -9,9 +9,10 @@
    Keywords and symbols carry a type tag and their namespace and name as
    quoted strings, since their printed form is not escaped: the symbol
    `nil` and nil, or the symbol `a b` and the symbols `a` `b`, would
-   otherwise encode alike.
-   A map or set holding two entries that would encode alike (an Instant
-   and a Date at the same moment, say) is refused rather than collapsed,
+   otherwise encode alike. An Instant and a Date at the same moment are
+   unequal values, so they carry different tags (`#inst`, `#date`).
+   A map or set holding two entries that would encode alike (two NaNs,
+   which are not equal to each other) is refused rather than collapsed,
    so two distinct values never share an encoding. Each key and value is
    encoded once, so the work is linear in the size of the value."
   (:require
@@ -47,7 +48,7 @@
     (integer? x) (str (biginteger x))
     (float? x) (pr-str (double x))
     (instance? Instant x) (str "#inst " (pr-str (str x)))
-    (instance? Date x) (str "#inst " (pr-str (str (.toInstant ^Date x))))
+    (instance? Date x) (str "#date " (pr-str (str (.toInstant ^Date x))))
     :else (refuse! x)))
 
 (defn- ^{:stratum 1} distinct-sorted
