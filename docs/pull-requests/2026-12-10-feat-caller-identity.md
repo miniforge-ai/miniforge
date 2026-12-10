@@ -43,7 +43,8 @@ and shows that the conformance checks pass against a real model, not only stubs.
       appended to the file is never silently ignored. It returns an anomaly when it cannot read the file.
    2. `revision.clj`: the policy revision is a content hash of a versioned scheme tag and the tenant's
       policy fields: its id, its members' own-run and tenant-run grants, and the callers' delegations to
-      its members. Display names and kinds are left out, so editing them moves no revision.
+      its members. Display names and kinds are left out, so editing them moves no revision. The revision is
+      64 hex characters, so it fits the ports PR's `PolicyRevision`.
    3. `adapter.clj`: implements both ports. It refuses an unknown caller, then a principal the caller may
       not act for, and gives the same refusal whether or not that principal exists. It authorizes only a
       principal the current directory still places in the acting tenant and only a run in that tenant. On
@@ -76,11 +77,11 @@ and shows that the conformance checks pass against a real model, not only stubs.
    (refused) or whitespace and a comment after it (read); the reason each kind of decision gives; a principal
    moved to another tenant after it authenticated; a tenant removed after its principal authenticated;
    display-name edits leave the revision unchanged; two tenants with the same grants get different revisions.
-3. The whole component suite and `opt-in-profile-test`: 13 tests, 64 assertions, 0 failures.
+3. The whole component suite and `opt-in-profile-test`: 14 tests, 78 assertions, 0 failures.
 4. Mutation check: 25 mutants, each removing or bypassing one guard in the directory checks, the revision slice
    or the adapter. Every mutant made at least one test fail, including one that restores `read-string`, which
-   reads the first form and ignores the rest. With the reference adapter in place, the 21 port and
-   conformance mutants from the ports PR also fail, including the one that survives there: counting every
+   reads the first form and ignores the rest. With the reference adapter in place, the 25 schema, port
+   and conformance mutants from the ports PR also fail, including the one that survives there: counting every
    tenant as moved by an edit.
 5. clj-kondo and stratum-lint are clean on the changed files.
 
