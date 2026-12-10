@@ -26,7 +26,9 @@ PR closed then reopened) and could report a stale deploy success. This version d
 ## Changes in Detail
 
 1. effect-transaction `attempt-id basis n` (a name-based UUID of `[basis n]`) and `free-attempt-id dir basis` (the first
-  attempt with no record; `:exhausted` after 64).
+  attempt with no record; `:exhausted` after 64). `attempt-id` binds every printer setting that changes `pr-str` output
+  (`*print-readably*`, `*print-meta*`, `*print-dup*`, `*print-length*`, `*print-level*`, `*print-namespace-maps*`), as
+  execution-grant's `store-codec/wire-text` does, so a caller's bindings cannot change an id.
 2. Merge: `read-pr-head` returns the PR's head, state and merge commit from one `gh pr view`. `attempt-merge` asks
   GitHub first: MERGED reports the merge, also when readiness no longer passes; CLOSED reports `:merge-closed-unmerged`;
   only an OPEN PR goes on to readiness and a merge under the next free attempt id of `[:effect/merge run-id repo
@@ -61,7 +63,10 @@ PR closed then reopened) and could report a stale deploy success. This version d
 2. `deploy_effect_id_test`: two deploys in a run take attempts 0 and 1 of the basis and both apply; a changed manifest
   starts a new basis (fails on main: random ids).
 3. `attempt_test`: ids are stable per basis and attempt; `free-attempt-id` returns attempt 0, then 1 once attempt 0 has
-  a record in any state.
+  a record in any state. `attempt-id-is-pinned-test` pins one id to the value the code gave before the printer
+  bindings, so earlier records keep their ids. `attempt-id-ignores-caller-printer-bindings-test` gets that id for an
+  equal basis carrying metadata and an Integer, under `*print-readably* false`, `*print-length* 1`, `*print-level* 1`,
+  `*print-meta* true`, `*print-namespace-maps* true` and `*print-dup* true`; it fails on the previous commit.
 4. Ran locally under the shared JVM lock, after merging main: every test namespace of pr-lifecycle, effect-transaction
   and phase-deployment.
 

@@ -24,10 +24,14 @@
 
 (defn ^{:stratum 0} attempt-id
   "The effect id of attempt `n` at the effect `basis` names; the same in
-   every process. `basis` is plain data: keywords, strings, numbers, UUIDs."
+   every process. `basis` is plain data: keywords, strings, numbers, UUIDs.
+   Every printer setting that changes `pr-str` output is bound here, so a
+   caller's bindings cannot change the id."
   [basis n]
   (UUID/nameUUIDFromBytes
-   (.getBytes ^String (binding [*print-length* nil *print-level* nil]
+   (.getBytes ^String (binding [*print-length* nil *print-level* nil *print-dup* false
+                                *print-readably* true *print-meta* false
+                                *print-namespace-maps* false]
                         (pr-str [basis n]))
               StandardCharsets/UTF_8)))
 

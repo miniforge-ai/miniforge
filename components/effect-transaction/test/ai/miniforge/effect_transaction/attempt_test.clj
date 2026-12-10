@@ -24,6 +24,18 @@
   (is (not= (fx/attempt-id basis 0) (fx/attempt-id basis 1)))
   (is (not= (fx/attempt-id basis 0) (fx/attempt-id (assoc basis 3 8) 0))))
 
+(deftest ^{:stratum 1} attempt-id-is-pinned-test
+  (is (= #uuid "8984ad63-8fba-3444-b08d-466dde7d7b64" (fx/attempt-id basis 0))
+      "records written before the printer bindings were pinned keep their ids"))
+
+(deftest ^{:stratum 1} attempt-id-ignores-caller-printer-bindings-test
+  (is (= #uuid "8984ad63-8fba-3444-b08d-466dde7d7b64"
+         (binding [*print-readably* false *print-length* 1 *print-level* 1 *print-meta* true
+                   *print-namespace-maps* true *print-dup* true]
+           ;; Equal to `basis`, but carries metadata and an Integer, which
+           ;; *print-meta* and *print-dup* would print differently.
+           (fx/attempt-id (with-meta (assoc basis 3 (int 7)) {:origin :resume}) 0)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} free-attempt-id-takes-the-first-unrecorded-attempt-test
