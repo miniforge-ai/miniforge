@@ -98,6 +98,16 @@ tracks both gaps; until it lands, a governed repository on those
 executors should declare only linters that terminate on their own and do
 not write to the checkout.
 
+Only canonical-sdlc gives implement `:on-fail :implement`, so a denial
+there re-enters implement with the linter output in its prompt.
+quick-fix, simple, and simple-v2 take the phase-default gates with no
+`:on-fail`: `leave-implement` marks a gate-denied attempt `:failed`
+whatever its `:iterations` budget, and with no redirect branch the run
+fails. That already holds for `:lint` and `:syntax`; this PR adds
+`:repo-lint` as one more such denial for a repository that declares
+linters. Giving those workflows a repair loop changes their routing for
+every gate, so it is left to its own change.
+
 ## Related Issues/PRs
 
 - Dogfood finding 56.
