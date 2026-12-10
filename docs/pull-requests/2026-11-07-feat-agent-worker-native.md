@@ -47,7 +47,9 @@ expose real capability differences.
 5. Preflight checks the CLI, a credential and the cancel tool (`pkill`, which is not POSIX) inside
    the environment; any one missing fails the selected worker.
 6. `config/agent-worker/native.edn` is validated against `schema/NativeConfig` when first read:
-   backend, settings-file flag, tool list, every capability and a positive command timeout. An
+   backend, settings-file flag, tool list, every capability and a positive command timeout. Codex
+   may declare only `:budget/none` and `:steering/none`, since its llm command line takes neither a
+   budget nor a session to resume. An
    invalid file makes `create` return `native-config-invalid` with the failing keys; a missing one
    still gives `worker-unavailable`.
 
@@ -59,7 +61,8 @@ cut Claude turn and its resume from the init frame, Codex tokens without cost an
 missing CLI, credential or cancel tool, a launch with no pid, and a relative workdir. Shell quoting,
 status mapping, credential-name filtering and the turn directory of a workdir with a trailing slash
 are unit-tested. The shipped native settings validate; a bad timeout and a missing capability are
-refused with the key named. The llm parser test checks the init frame's id is announced and is not the
+refused with the key named, and so are Codex settings that claim a budget or steering. The llm parser test checks the
+init frame's id is announced and is not the
 resumable `:session-id`. No real harness runs in CI.
 
 ## Deployment Plan

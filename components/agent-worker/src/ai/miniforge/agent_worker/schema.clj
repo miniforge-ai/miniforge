@@ -62,6 +62,18 @@
    [:capabilities/budget [:enum :budget/hard-ceiling :budget/observed :budget/none]]
    [:capabilities/usage [:enum :usage/at-exit :usage/unavailable]]])
 
+(def ^{:stratum 0} backend-capability-limits
+  "Capability values a native backend's command line can honor, where it
+   cannot honor them all: the llm Codex args take neither a budget nor a
+   session to resume, so Codex may declare only no budget and no steering."
+  {:codex {:capabilities/budget #{:budget/none}
+           :capabilities/steering #{:steering/none}}})
+
+(defn ^{:stratum 0} honorable-capabilities?
+  "True when `settings` declare only capability values its backend honors."
+  [limits {:native/keys [backend capabilities]}]
+  (every? (fn [[k allowed]] (contains? allowed (get capabilities k))) (get limits backend)))
+
 (def ^{:stratum 0} usage-quantities [:usage/input-tokens :usage/output-tokens :usage/cost-usd])
 
 (def ^{:stratum 0} Cost
@@ -103,12 +115,16 @@
 
 (def ^{:stratum 1} NativeSettings
   "One native worker kind's settings in config/agent-worker/native.edn: the
-   llm backend that runs it, its tool allowances and its capabilities."
-  [:map {:closed true}
-   [:native/backend [:enum :claude :codex]]
-   [:native/settings-file? :boolean]
-   [:native/allowed-tools [:vector NonBlank]]
-   [:native/capabilities Capabilities]])
+   llm backend that runs it, its tool allowances and its capabilities, which
+   may not claim what the backend's command line cannot do."
+  [:and
+   [:map {:closed true}
+    [:native/backend [:enum :claude :codex]]
+    [:native/settings-file? :boolean]
+    [:native/allowed-tools [:vector NonBlank]]
+    [:native/capabilities Capabilities]]
+   [:fn {:error/message "declares a budget or steering its backend cannot honor"}
+    (partial honorable-capabilities? backend-capability-limits)]])
 
 (def ^{:stratum 1} Config
   "What was selected. `:config/worker` names exactly one worker; an

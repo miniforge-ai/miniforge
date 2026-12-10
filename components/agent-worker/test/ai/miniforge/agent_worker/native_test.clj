@@ -56,13 +56,19 @@
   (let [shipped @settings/native-config
         claude-capabilities [:agent-worker/native :worker/claude :native/capabilities]
         bad-timeout (settings/validated settings/config-resource (assoc shipped :agent-worker/command-timeout-ms -1))
-        no-budget (settings/validated settings/config-resource (update-in shipped claude-capabilities dissoc :capabilities/budget))]
+        no-budget (settings/validated settings/config-resource (update-in shipped claude-capabilities dissoc :capabilities/budget))
+        codex-capabilities [:agent-worker/native :worker/codex :native/capabilities]
+        codex-claims (fn [k v] (settings/validated settings/config-resource (assoc-in shipped (conj codex-capabilities k) v)))]
     (testing "given the shipped settings → valid"
       (is (not (anomaly/anomaly? shipped))))
     (testing "given a bad timeout or a missing capability → refused, naming the key"
       (is (= :anomalies.agent-worker/native-config-invalid (reason bad-timeout) (reason no-budget)))
       (is (contains? (get-in bad-timeout [:anomaly/data :errors]) :agent-worker/command-timeout-ms))
-      (is (some? (get-in no-budget [:anomaly/data :errors :agent-worker/native :worker/claude]))))))
+      (is (some? (get-in no-budget [:anomaly/data :errors :agent-worker/native :worker/claude]))))
+    (testing "given Codex claiming a budget or steering its command line ignores → refused"
+      (is (= :anomalies.agent-worker/native-config-invalid
+             (reason (codex-claims :capabilities/budget :budget/observed))
+             (reason (codex-claims :capabilities/steering :steering/between-turns)))))))
 
 (def ^{:stratum 1} claude-message-a (claude-message "msg-a" 3 2))
 
