@@ -196,7 +196,7 @@ order on the (possibly collapsed) parent set from §3.2.
 
 If `:task/dependencies` is a set rather than a vector (current schema
 allows either), the orchestrator sorts by `str` of the task-id before
-collapsing — same convention as `task-defs->forest-shape` today.
+collapsing (`dag-plan/plan-task->dag-task`).
 
 ### 3.2 Parent resolution and collapse algorithm
 
