@@ -102,8 +102,8 @@ None. Test code and a registry entry.
 
 ## Related Issues/PRs
 
-Gate evidence for #2422 (tracker #2421). Stacked on the PR that adds the
-preflight fixtures and runs, which is stacked on #2578 (`bb qualify` and
+Gate evidence for #2422 (tracker #2421). Stacked on #2737, which adds the
+preflight fixtures and runs and is stacked on #2578 (`bb qualify` and
 the registry).
 
 ## Checklist
