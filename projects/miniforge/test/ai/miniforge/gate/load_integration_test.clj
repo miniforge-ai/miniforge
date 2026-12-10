@@ -139,6 +139,15 @@
 
 (def ^{:stratum 0} ^:private dep-shadow-path "src/demo/dep_shadow.clj")
 
+(def ^{:stratum 0} ^:private dep-shadow-cljc-path
+  "A .cljc beside dep-shadow-path: requiring demo.dep-shadow loads
+   dep-shadow-path, as `load` tries .clj before .cljc."
+  "src/demo/dep_shadow.cljc")
+
+(def ^{:stratum 0} ^:private dep-shadow-cljc-source
+  "A file declaring demo.dep-shadow, the name dep-shadow-path's file does not."
+  "(ns demo.dep-shadow)\n")
+
 (def ^{:stratum 0} ^:private defining-caller
   "demo.caller defining old-fn."
   "(ns demo.caller)\n(defn old-fn [] :old)\n")
@@ -467,7 +476,17 @@
     (testing "given a user.clj that requires demo.dep-shadow before the program, and a written demo.caller → the gate fails, naming both"
       (let [result (check-in! (assoc project "src/user.clj" preloading-shadow-user-source) [caller])]
         (is (false? (:passed? result)))
-        (is (str/includes? (-> result :errors first :message) "{demo.dep-shadow demo.dep}"))))))
+        (is (str/includes? (-> result :errors first :message) "{demo.dep-shadow demo.dep}"))))
+    (testing "given demo.client, demo.caller and then a written demo.dep-shadow .cljc, whose load unloads the misnamed demo.dep-shadow → the gate still fails, naming both"
+      (let [cljc   (written-file dep-shadow-cljc-path dep-shadow-cljc-source :create)
+            result (check-in! (assoc project dep-shadow-cljc-path dep-shadow-cljc-source) [client caller cljc])]
+        (is (false? (:passed? result)))
+        (is (str/includes? (-> result :errors first :message) "{demo.dep-shadow demo.dep}"))))
+    (testing "given only that written .cljc, which nothing requires → the gate passes: the name it registers is its own"
+      (let [cljc   (written-file dep-shadow-cljc-path dep-shadow-cljc-source :create)
+            result (check-in! (assoc project dep-shadow-cljc-path dep-shadow-cljc-source) [cljc])]
+        (is (true? (:passed? result)))
+        (is (empty? (:errors result)))))))
 
 (deftest ^{:stratum 2} a-loaded-namespace-leaves-no-subprocess-test
   (doseq [[outcome then passed?] [["loads" "" true]

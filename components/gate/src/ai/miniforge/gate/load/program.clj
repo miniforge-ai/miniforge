@@ -149,14 +149,16 @@
    it holds only the vars its written source defines. When that namespace
    was loaded, each loaded one whose ns form loads it, directly or through
    others, is unloaded with it, so a later require loads that one again
-   against the fresh namespace, with the methods it adds. A loaded
-   namespace whose file declares another fails the load, whether it
-   loaded here or before the program: the declared name is registered as
-   loaded, so a later require skips the declared namespace's own file,
-   and loading that file into the reused namespace keeps the vars the
-   misnamed file defined. The files load in a thread that rebinds the vars
-   clojure.main binds, so a file can set! one as in clojure.main's own
-   thread. What they print to stdout, through *out* or System/out, is
+   against the fresh namespace, with the methods it adds. A namespace
+   whose file declares another fails the load when it loaded here or
+   before the program, also once it is unloaded: the declared name is
+   registered as loaded, so a later require skips the declared
+   namespace's own file, and loading that file into the reused namespace
+   keeps the vars the misnamed file defined. The name a written file that
+   goes last declares does not count when that file registered it: the
+   file is not the one the name resolves to. The files load in a thread
+   that rebinds the vars clojure.main binds, so a file can set! one as in
+   clojure.main's own thread. What they print to stdout, through *out* or System/out, is
    discarded: the report the gate reads, printed
    with the printer's defaults, is stdout's last line, and no flood of
    output reaches the run's capture limit.
@@ -229,8 +231,8 @@
                                                   [done seen] (reduce visit [done (conj seen path)] deps)]
                                               [(conj done path) seen])))]
                               (first (reduce visit [[] #{}] paths))))
-         misnamed (fn []
-                    (into {} (for [lib (loaded-libs)
+         misnamed (fn [libs]
+                    (into {} (for [lib libs
                                    :let [declared (some-> (resource-of lib) ns-form second)]
                                    :when (and (symbol? declared) (not= lib declared))]
                                [lib declared])))
@@ -255,12 +257,15 @@
                         (loop [found (set roots)]
                           (let [more (grow found)]
                             (if (= more found) found (recur more))))))
-         unload (fn [lib] (dosync (alter @#'clojure.core/*loaded-libs* disj lib)) (remove-ns lib))
-         clear (fn [path]
+         unloaded-misnamed (atom {})
+         unload (fn [libs own]
+                  (swap! unloaded-misnamed merge (misnamed (remove #{own} (filter (loaded-libs) libs))))
+                  (run! (fn [lib] (dosync (alter @#'clojure.core/*loaded-libs* disj lib)) (remove-ns lib)) libs))
+         clear (fn [path own]
                  (let [ns-sym (second (ns-form path))]
                    (when (symbol? ns-sym)
-                     (run! unload (if ((loaded-libs) ns-sym) (dependents #{ns-sym}) [ns-sym])))))
-         load-fresh (fn [path] (clear path) (load-file path))
+                     (unload (if ((loaded-libs) ns-sym) (dependents #{ns-sym}) [ns-sym]) own))))
+         load-fresh (fn [path] (clear path nil) (load-file path))
          stop-children (fn []
                          (run! (fn [child] (.destroyForcibly child))
                                (.toArray (.descendants (java.lang.ProcessHandle/current)))))
@@ -276,14 +281,16 @@
      (try
        (System/setOut quiet)
        (alter-var-root #'*out* (constantly (java.io.PrintWriter. quiet)))
-       (run! unload (dependents (filter (fn [lib] (compiled-over-source? (clojure.lang.RT/baseLoader)
-                                                                         (str (.replace (name lib) \- \_) "__init")))
-                                        (loaded-libs))))
+       (unload (dependents (filter (fn [lib] (compiled-over-source? (clojure.lang.RT/baseLoader)
+                                                                    (str (.replace (name lib) \- \_) "__init")))
+                                   (loaded-libs)))
+               nil)
        (let [loading (future (with-bindings (assoc (get-thread-bindings) clojure.lang.Compiler/LOADER (source-loader))
                                (let [paths (filter ns-form (filter on-cp? targets))]
                                  (run! load-fresh (dependency-order (filter named-here paths)))
-                                 (run! (fn [path] (load-fresh path) (clear path)) (remove named-here paths))
-                                 (when-let [pairs (not-empty (misnamed))]
+                                 (run! (fn [path] (load-fresh path) (clear path (second (ns-form path))))
+                                       (remove named-here paths))
+                                 (when-let [pairs (not-empty (merge @unloaded-misnamed (misnamed (loaded-libs))))]
                                    (throw (ex-info (str misnamed-message pairs) {})))))
                              true)
              loaded? (try (deref loading bound-ms false)

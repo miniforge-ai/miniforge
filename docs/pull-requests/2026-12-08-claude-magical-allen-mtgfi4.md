@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1269 reportable lines, over the 600-line budget; the override and its
+is 1293 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -146,8 +146,11 @@ rationale are in the PR description.
   the
   loads, a loaded namespace whose file declares another namespace fails
   the load. Every registered name is checked: one registered before the
-  program, as by a classpath `user.clj`, and one that already has a
-  namespace, which an `:as-alias` creates empty. The declared name is then
+  program, as by a classpath `user.clj`, one that already has a
+  namespace, which an `:as-alias` creates empty, and one unloaded since,
+  which is checked as it is unloaded. The name a written file that goes
+  last declares does not count when that file registered it, since the
+  file is not the one the name resolves to. The declared name is then
   registered as loaded, so a later `require` skips that namespace's own
   file, and `load-file` of that file reuses the namespace with the
   misnamed file's vars still in it. The program runs the loads in a future
@@ -340,7 +343,13 @@ rationale are in the PR description.
     names `demo.dep-shadow` with `:as-alias` before it requires it, and
     when a classpath `user.clj` requires `demo.dep-shadow` before the
     program and the written `demo.caller` requires `demo.dep`. The
-    `user.clj` case passed at the prior head. When
+    `user.clj` case passed at the prior head. It also fails when a
+    written `src/demo/dep_shadow.cljc` declaring `demo.dep-shadow` goes
+    last, whose load unloads the misnamed `demo.dep-shadow`; that `.cljc`
+    alone, which nothing requires, passes. At the prior head the first
+    passed. Mutation checks: without checking names as they are unloaded,
+    the first passes; counting the `.cljc`'s own name, or an unloaded
+    name that was not registered, the second fails. When
     `demo.dep`'s own file is written too, it loads into a fresh
     namespace, and `demo.caller` fails with `No such var: dep/absent`. A written
     namespace that catches a failed `require` of a namespace whose file
