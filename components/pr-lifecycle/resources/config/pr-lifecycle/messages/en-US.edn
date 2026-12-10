@@ -82,4 +82,8 @@
   :fsm/terminal-state
   "Cannot transition from terminal state: {status}"
   :fsm/invalid-transition
-  "No controller transition defined for [{from-status} -> {to-status}]"}}
+  "No controller transition defined for [{from-status} -> {to-status}]"
+
+  ;; Fix loop — reply to the review comment a fix addressed
+  :fix/fixed-in-commit
+  "Fixed in commit {sha}."}}

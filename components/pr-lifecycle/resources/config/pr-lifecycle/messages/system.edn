@@ -99,4 +99,14 @@
 
   ;; fix-loop — CI fix refused because there is no log text to fix from
   :fix/ci-logs-missing
-  "CI failed but no failed-job logs were fetched; the fixer is not run without them"}}
+  "CI failed but no failed-job logs were fetched; the fixer is not run without them"
+
+  ;; fix-loop — reply to the review comment with the pushed fix commit
+  :fix/replying-with-commit
+  "Replying to the review comment with the fix commit"
+  :fix/replied-with-commit
+  "Replied to the review comment with the fix commit"
+  :fix/reply-skipped
+  "Not replying to the review comment: no comment id or PR number"
+  :fix/follow-up-failed
+  "Conversation follow-up failed (non-fatal)"}}

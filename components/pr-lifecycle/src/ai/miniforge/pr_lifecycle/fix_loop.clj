@@ -251,20 +251,21 @@
 
 ;; Conversation follow-up
 (defn ^{:stratum 0} resolve-comment-thread
-  "Reply with a fix PR link and optionally resolve the conversation thread.
+  "Reply to the review comment with the commit the fix pushed to the PR's
+   own branch, and optionally resolve the conversation thread.
 
    Arguments:
    - worktree-path: Path to git worktree
    - fix-context: Fix context with comment metadata
-   - fix-pr-number: Fix PR number
+   - commit-sha: SHA of the pushed fix commit
    - logger: Logger instance
 
    Options:
    - :auto-resolve - Whether to resolve after replying (default true)
 
    Returns DAG result with reply and resolution status"
-  [worktree-path fix-context fix-pr-number logger & {:keys [auto-resolve]
-                                                      :or {auto-resolve true}}]
+  [worktree-path fix-context commit-sha logger & {:keys [auto-resolve]
+                                                   :or {auto-resolve true}}]
   (let [comment-id (:fix/comment-id fix-context)
         parent-pr-number (:fix/parent-pr-number fix-context)]
 
@@ -272,19 +273,20 @@
       (do
         (when logger
           (log/info logger :pr-lifecycle :fix/resolving-conversation
-                    {:message "Linking fix PR to review comment"
+                    {:message (messages/system-t :fix/replying-with-commit)
                      :data {:parent-pr parent-pr-number
                             :comment-id comment-id
-                            :fix-pr fix-pr-number
+                            :commit-sha commit-sha
                             :auto-resolve auto-resolve}}))
 
-        (let [result (conversation/link-fix-pr-to-comment
-                      worktree-path parent-pr-number comment-id fix-pr-number logger
+        (let [result (conversation/reply-and-resolve
+                      worktree-path parent-pr-number comment-id
+                      (messages/t :fix/fixed-in-commit {:sha commit-sha}) logger
                       :auto-resolve auto-resolve)]
           (when (dag/ok? result)
             (when logger
               (log/info logger :pr-lifecycle :fix/conversation-resolved
-                        {:message "Successfully linked fix PR to comment"
+                        {:message (messages/system-t :fix/replied-with-commit)
                          :data {:resolved (:resolved (:data result))
                                 :reply-url (:reply-url (:data result))}})))
           result))
@@ -293,7 +295,7 @@
       (do
         (when (and logger (or comment-id parent-pr-number))
           (log/debug logger :pr-lifecycle :fix/skipping-resolution
-                     {:message "Skipping fix PR conversation follow-up"
+                     {:message (messages/system-t :fix/reply-skipped)
                       :data {:reason (cond
                                        (not comment-id) "no comment-id"
                                        (not parent-pr-number) "no parent-pr-number")}}))
@@ -321,7 +323,9 @@
    - :run-gates-locally - Whether to run gates before push (default true)
    - :auto-resolve-comments - Whether to auto-resolve conversation threads (default true)
 
-   Returns {:success? bool :commit-sha string :attempts int :metrics {...}}"
+   Returns {:success? bool :commit-sha string :reply-posted? bool
+            :attempts int :metrics {...}}. :reply-posted? is true when
+   the follow-up replied to the review comment."
   [task pr-info failure-info generate-fn context
    & {:keys [worktree-path max-attempts event-bus _run-gates-locally auto-resolve-comments]
       :or {max-attempts 3 auto-resolve-comments true}}]
@@ -385,38 +389,41 @@
                 (let [commit-result (commit-fix worktree-path fix-context branch logger
                                                 (:code/files artifact))]
                   (if (dag/ok? commit-result)
-                    (do
+                    (let [commit-sha (:commit-sha (:data commit-result))]
                       (when logger
                         (log/info logger :pr-lifecycle :fix-loop/success
                                   {:message "Fix pushed successfully"
                                    :data {:task-id task-id
                                           :attempt attempt
-                                          :commit-sha (:commit-sha (:data commit-result))}}))
+                                          :commit-sha commit-sha}}))
 
-                      ;; Link the fix reply and optionally resolve (non-blocking).
-                      (when (:fix/comment-id fix-context)
-                        (try
-                          (resolve-comment-thread worktree-path fix-context pr-id logger
-                                                  :auto-resolve auto-resolve-comments)
-                          (catch Exception e
-                            ;; Unexpected follow-up failures do not fail the fix loop.
-                            (when logger
-                              (log/warn logger :pr-lifecycle :fix-loop/resolution-error
-                                        {:message "Conversation follow-up failed (non-fatal)"
-                                         :data {:error (.getMessage e)}})))))
+                      ;; Reply with the pushed commit and optionally resolve (non-blocking).
+                      ;; The fix is a commit on the PR's own branch, never a separate PR.
+                      (let [follow-up
+                            (when (:fix/comment-id fix-context)
+                              (try
+                                (resolve-comment-thread worktree-path fix-context commit-sha logger
+                                                        :auto-resolve auto-resolve-comments)
+                                (catch Exception e
+                                  ;; Unexpected follow-up failures do not fail the fix loop.
+                                  (when logger
+                                    (log/warn logger :pr-lifecycle :fix-loop/resolution-error
+                                              {:message (messages/system-t :fix/follow-up-failed)
+                                               :data {:error (.getMessage e)}})))))]
 
-                      ;; Publish fix-pushed event
-                      (when event-bus
-                        (events/publish! event-bus
-                                         (events/fix-pushed dag-id run-id task-id pr-id
-                                                            (:commit-sha (:data commit-result))
-                                                            (:fix/type fix-context))
-                                         logger))
+                        ;; Publish fix-pushed event
+                        (when event-bus
+                          (events/publish! event-bus
+                                           (events/fix-pushed dag-id run-id task-id pr-id
+                                                              commit-sha
+                                                              (:fix/type fix-context))
+                                           logger))
 
-                      {:success? true
-                       :commit-sha (:commit-sha (:data commit-result))
-                       :attempts attempt
-                       :metrics new-metrics})
+                        {:success? true
+                         :commit-sha commit-sha
+                         :reply-posted? (true? (get-in follow-up [:data :reply-posted]))
+                         :attempts attempt
+                         :metrics new-metrics}))
 
                     ;; Commit/push failed - retry
                     (recur (inc attempt)

@@ -21,13 +21,12 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.github :as github]
-   [ai.miniforge.pr-lifecycle.github-conversation-resolution :as resolution]
-   [clojure.string :as str]))
+   [ai.miniforge.pr-lifecycle.github-conversation-resolution :as resolution]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} reply-failure-result
-  [pr-number comment-id fix-pr-number reply-result logger]
+  [pr-number comment-id reply-result logger]
   (when logger
     (log/warn logger :pr-lifecycle :github/reply-failed
               {:message "Failed to post reply to comment"
@@ -37,7 +36,6 @@
            (get-in reply-result [:error :message]
                    "Failed to post reply to comment")
            {:pr-number pr-number :comment-id comment-id
-            :fix-pr-number fix-pr-number
             :cause (:error reply-result)}))
 
 (defn- ^{:stratum 0} continue-after-reply
@@ -51,22 +49,15 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} link-fix-pr-to-comment
-  "Reply with a fix PR link and optionally resolve the review thread."
-  [worktree-path pr-number comment-id fix-pr-number logger
-   & {:keys [auto-resolve message-template]
-      :or {auto-resolve true
-           message-template "Fixed in PR #{fix-pr-number}"}}]
-  (when logger
-    (log/info logger :pr-lifecycle :github/linking-fix-pr
-              {:message "Linking fix PR to comment"
-               :data {:pr-number pr-number :comment-id comment-id
-                      :fix-pr-number fix-pr-number}}))
-  (let [message (str/replace message-template "#{fix-pr-number}"
-                             (str "#" fix-pr-number))
-        reply-result (github/reply-to-comment worktree-path pr-number
+(defn ^{:stratum 1} reply-and-resolve
+  "Post `message` as a reply to review comment `comment-id` on PR
+   `pr-number`, then resolve its thread unless `:auto-resolve` is false.
+   A failed resolution keeps the reply's success."
+  [worktree-path pr-number comment-id message logger
+   & {:keys [auto-resolve] :or {auto-resolve true}}]
+  (let [reply-result (github/reply-to-comment worktree-path pr-number
                                               comment-id message)]
     (if (dag/err? reply-result)
-      (reply-failure-result pr-number comment-id fix-pr-number reply-result logger)
+      (reply-failure-result pr-number comment-id reply-result logger)
       (continue-after-reply worktree-path pr-number comment-id reply-result
                             auto-resolve logger))))

@@ -128,22 +128,23 @@
 (deftest ^{:stratum 0} resolve-comment-thread-skips-without-metadata-test
   (testing "Skips resolution when comment-id is missing"
     (let [ctx {:fix/comment-id nil :fix/parent-pr-number 123}
-          result (fix/resolve-comment-thread "/tmp" ctx 456 nil)]
+          result (fix/resolve-comment-thread "/tmp" ctx "abc123" nil)]
       (is (dag/ok? result))
       (is (true? (:skipped (:data result)))))))
 
 (deftest ^{:stratum 0} resolve-comment-thread-replies-when-resolution-disabled-test
-  (testing "Posts the fix link while leaving resolution disabled"
+  (testing "Replies with the fix commit while leaving resolution disabled"
     (let [call (atom nil)]
-      (with-redefs [conversation/link-fix-pr-to-comment
+      (with-redefs [conversation/reply-and-resolve
                     (fn [& args]
                       (reset! call args)
                       (dag/ok {:reply-posted true :resolved false}))]
         (let [ctx {:fix/comment-id 789 :fix/parent-pr-number 123}
-              result (fix/resolve-comment-thread "/tmp" ctx 456 nil
+              result (fix/resolve-comment-thread "/tmp" ctx "abc123" nil
                                                   :auto-resolve false)]
           (is (dag/ok? result))
-          (is (= [:auto-resolve false] (take-last 2 @call))))))))
+          (is (= ["/tmp" 123 789 "Fixed in commit abc123." nil :auto-resolve false]
+                 @call)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -223,6 +224,9 @@
                       :worktree-path "/tmp"
                       :auto-resolve-comments false)]
           (is (:success? result))
+          (is (:reply-posted? result))
+          (testing "the follow-up gets the pushed commit, not the PR"
+            (is (= "abc123" (nth @follow-up-call 2))))
           (is (= [:auto-resolve false]
                  (take-last 2 @follow-up-call))))))))
 
