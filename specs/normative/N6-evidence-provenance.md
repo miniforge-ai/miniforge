@@ -6,12 +6,13 @@
 
 # N6 — Evidence & Provenance Standard
 
-**Version:** 0.8.1-draft
-**Date:** 2026-10-01
+**Version:** 0.9.0-draft
+**Date:** 2026-12-09
 **Status:** Draft
 **Conformance:** MUST
 
-_v0.8.1 clarifies the portable resolved-rule and waiver-join fields required by
+_v0.9.0 adds an explicit unresolved OPSV rollback disposition (§2.8).
+v0.8.1 clarifies the portable resolved-rule and waiver-join fields required by
 N4 §5.5 and N6.GE.1. v0.8.0 supplies the sealing mechanism behind the spec's
 immutability claim (§2.14).
 It adds event-stream linkage (§2.12), gate-execution evidence (§2.13), retention
@@ -407,13 +408,23 @@ artifact, execution grant, and governed effect accumulated during the run.
    :pr-refs [string ...]              ; PR URLs if PR_ONLY
    :apply-refs [string ...]           ; Applied resource refs if APPLY_ALLOWED
    :postcondition-artifact-refs [uuid ...]
-   :rollback {:status keyword         ; :not-required, :not-triggered, :succeeded, :failed
+   :rollback {:status keyword         ; :not-required, :not-triggered, :succeeded, :failed, :unresolved
               :artifact-refs [uuid ...]}}
 
   :opsv/metric-query-artifact-refs [uuid ...]
   :opsv/metric-snapshot-artifact-refs [uuid ...]
   :opsv/diff-artifact-refs [uuid ...]}}
 ```
+
+Required rollback MUST be recorded as `:unresolved` when it cannot be
+authorized, an N8 fence forbids it, or its outcome remains unknown.
+The rollback entry MUST reference at least one artifact recording the
+unresolved disposition. That reference MUST appear in `:opsv/artifact-refs`.
+`:unresolved` MUST NOT imply that recovery executed, succeeded, or failed.
+It does not replace a confirmed `:failed` result.
+
+Decision source: the [full-stop approval record](../../docs/pull-requests/2026-11-15-docs-run-full-stop-contract.md#approval-record)
+and the resulting [N7 apply contract](N7-Operational-Policy-Synthesis.md#73-apply-emission-optional-gated).
 
 ### 2.9 Control Action Evidence (N8)
 
@@ -1445,6 +1456,8 @@ backing (N6.EB.5).
 
 **Version History:**
 
+- 0.9.0-draft (2026-12-09): Represent required OPSV rollback without a known
+  outcome as unresolved, with a linked disposition artifact.
 - 0.8.1-draft (2026-10-01): Clarify resolved-rule evidence, post-overlay proposals,
   evaluation identity, and captured waiver eligibility in §2.13.
   Fix prose lint without changing unrelated requirements or historical annex claims.

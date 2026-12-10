@@ -190,6 +190,11 @@
    :requires ([test-runner])
    :task (test-runner/kind-integration)}
 
+  test:native
+  {:doc  "Run the opt-in agent-environment tests against a native cluster named by its API server (needs MINIFORGE_NATIVE_CONTEXT, MINIFORGE_NATIVE_KUBECONFIG, MINIFORGE_NATIVE_SERVER; optional MINIFORGE_NATIVE_SETTINGS)"
+   :requires ([test-runner])
+   :task (test-runner/kind-integration)}
+
   test:dev
   {:doc  "Run development/test (task and tooling tests; poly test :all skips the development project)"
    :requires ([test-runner])
@@ -1078,6 +1083,7 @@
                  "components/opsv-provider-github/src"
                  "components/opsv-provider-github/resources"
                  "components/pr-label-watcher/src"
+                 "components/webhook-intake/src"
                  "components/workbench-orchestration-adapter/src"
                  "components/workbench-orchestration-adapter/resources"
                  "components/workflow-opsv/resources"]

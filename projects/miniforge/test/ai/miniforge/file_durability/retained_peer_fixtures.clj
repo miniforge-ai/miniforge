@@ -4,8 +4,7 @@
 (ns ai.miniforge.file-durability.retained-peer-fixtures
   "Pause the real host handshake only after the real sibling has initialized and excluded."
   (:require [ai.miniforge.file-durability.boundary.descriptor-process :as descriptor]
-            [ai.miniforge.file-durability.boundary.probe-runtime :as runtime]
-            [ai.miniforge.file-durability.boundary.retained-runtime :as retained]
+            [ai.miniforge.file-durability.native-runtime-fixtures :as native]
             [ai.miniforge.file-durability.runtime-peer-fixtures :as peer]
             [ai.miniforge.resource-cleanup.interface :as cleanup]
             [clojure.java.io :as io]))
@@ -28,14 +27,6 @@
   "The parent controls when the hot sibling may proceed after pathname substitution."
   "continue")
 
-(def ^{:stratum 0 :private true} launcher
-  "Test-only bootstrap retains cwd before starting the installed host runtime."
-  "use Fcntl qw(O_RDONLY O_NOFOLLOW); sysopen(my $root, shift @ARGV, O_RDONLY | O_NOFOLLOW) or exit 64; chdir($root) or exit 64; exec @ARGV; exit 64;")
-
-(def ^{:stratum 0 :private true} entrypoints
-  "Only the current installed runtime's supported invocation dialect is used."
-  {:jvm ["clojure.main" "-m"] :babashka ["-m"]})
-
 (def ^{:stratum 0 :private true} entry
   "This process barrier exists only on the project integration classpath."
   "ai.miniforge.file-durability.retained-peer-host")
@@ -49,15 +40,8 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} start! [root]
-  (let [{:runtime/keys [kind executable classpath]} (runtime/configuration)
-        selected (update (peer/require-peer!) :peer/executable str)
-        arguments (into [descriptor/executable "-f" "-e" launcher "--" (str root)
-                         executable "-Dsun.nio.fs.chdirAllowed=false" "-cp" classpath]
-                        (concat (entrypoints kind) [entry (pr-str selected)]))
-        builder (ProcessBuilder. ^java.util.List arguments)]
-    (.clear (.environment builder))
-    (.putAll (.environment builder) (retained/environment))
-    (.start builder)))
+  (let [selected (update (peer/require-peer!) :peer/executable str)]
+    (native/launch! root entry [(pr-str selected)])))
 
 (defn- ^{:stratum 1} close! [root child reader ready]
   (cleanup/finish! (partial descriptor/release! root shutdown-ms child)

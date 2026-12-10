@@ -92,6 +92,14 @@
   [message-key out-dir paths]
   (anomaly/anomaly :invalid-input (msg/t message-key) {:out-dir out-dir :paths paths}))
 
+(defn- ^{:stratum 0} discard-temp!
+  "Delete temp file `p`. `File.delete` reports a failed delete as false
+   rather than throwing, so a temp file that cannot be removed stays hidden
+   beside the reports, as after a crash, and neither fails a write that
+   published nor hides the exception of one that did not."
+  [p]
+  (.delete (.toFile ^java.nio.file.Path p)))
+
 (defn- ^{:stratum 0} write-temp!
   "Write `text` to a new hidden temp file in `dir`, synced to disk; returns
    its path. A write that fails deletes the temp file."
@@ -145,7 +153,8 @@
   "Write both bodies to temp files in `dir`, then link the JSON and then the
    EDN into place, syncing `dir` after each link. Returns nil, or the anomaly
    a sync returned. On any failure the files this call linked are removed
-   through `unlink!`; temp files always are. A crash can leave a temp file
+   through `unlink!`. Temp files are always discarded; one that cannot be
+   removed stays without failing the write. A crash can leave a temp file
    or a JSON without its EDN, never a partial report or an EDN without its
    JSON."
   [dir [json json-body] [edn edn-body]]
@@ -156,8 +165,8 @@
             result  (volatile! ::failed)]
         (try (try (vreset! result (or (link! json-tmp json dir linked) (link! edn-tmp edn dir linked)))
                   (finally (when (some? @result) (unlink! @linked dir))))
-             (finally (Files/deleteIfExists edn-tmp))))
-      (finally (Files/deleteIfExists json-tmp)))))
+             (finally (discard-temp! edn-tmp))))
+      (finally (discard-temp! json-tmp)))))
 
 (defn ^{:stratum 1} report-paths
   "{:edn path :json path} for `report` under `out-dir`."
