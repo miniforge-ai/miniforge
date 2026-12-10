@@ -27,6 +27,7 @@
    refused before anything acts on it. Identity and authorization belong to
    ports outside this contract; it holds only the `actions` they decide on."
   (:require
+   [ai.miniforge.job-contract.digest :as digest]
    [ai.miniforge.job-contract.record :as record]
    [ai.miniforge.job-contract.schema :as schema]
    [ai.miniforge.job-contract.wire :as wire]))
@@ -81,3 +82,11 @@
    `value-schema` value."
   [value-schema value]
   (wire/write-value value-schema value))
+
+;; Request hashes
+(defn ^{:stratum 0} request-hash
+  "SHA-256 hex identifying `request`, a value `read-submit` (`kind`
+   :submit) or `read-control` (`kind` :control) returned. Equal values
+   hash equal however their JSON was spelled."
+  [kind request]
+  (digest/request-hash kind request))

@@ -1,0 +1,78 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-contract.digest-test
+  "A request hash depends on the request's value only: JSON spelling does
+   not move it, any change of content or array order does, and the hashed
+   form is pinned so stored hashes stay comparable."
+  (:require
+   [ai.miniforge.job-contract.fixtures :as f]
+   [ai.miniforge.job-contract.interface :as contract]
+   [cheshire.core :as json]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private pinned-submit-hash
+  "The hash of `(f/submit-body)` when the hashed form was fixed. If this
+   changes, every stored admission hash stops matching its retries."
+  "ee03b2817842669e0207d58e1d480d7d7b0ae92ab45fc5d4e261b643758ec3df")
+
+(def ^{:stratum 0} ^:private uuid-pattern
+  #"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+(defn- ^{:stratum 0} submit-hash
+  [text]
+  (contract/request-hash :submit (contract/read-submit text)))
+
+(deftest ^{:stratum 0} test-kinds-never-share-a-hash
+  (testing "given one value hashed as a submit and as a control → two hashes"
+    (let [value (contract/read-submit (f/->json (f/submit-body)))]
+      (is (not= (contract/request-hash :submit value) (contract/request-hash :control value))))))
+
+(deftest ^{:stratum 0} test-unknown-kind-is-a-programmer-error
+  (is (thrown? IllegalArgumentException (contract/request-hash :query {}))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-hash-ignores-json-spelling
+  (testing "given one submit with keys reordered and whitespace added → one hash"
+    (is (= (submit-hash (f/->json (f/submit-body)))
+           (submit-hash (json/generate-string (into (sorted-map) (f/submit-body)) {:pretty true})))))
+  (testing "given one control with its uuids in capitals → one hash"
+    (let [text     (f/->json (f/control-body "cancel"))
+          capitals (str/replace text uuid-pattern str/upper-case)]
+      (is (not= text capitals))
+      (is (= (contract/request-hash :control (contract/read-control text))
+             (contract/request-hash :control (contract/read-control capitals)))))))
+
+(deftest ^{:stratum 1} test-hash-follows-content
+  (testing "given a changed field, a dropped limit, or the same input array in another order → another hash"
+    (let [hashes (map (comp submit-hash f/->json)
+                      [(f/submit-body "inputs" {"paths" ["src" "test"]})
+                       (f/submit-body "inputs" {"paths" ["test" "src"]})
+                       (f/submit-body "inputs" {"prompt" "Add a health check."})
+                       (f/submit-body "workflow" {"id" "widget-fix" "version" "1.2.1"})
+                       (f/submit-body "resources" {"cpu_millicores" 500})
+                       (dissoc (f/submit-body) "resources")
+                       (f/submit-body)])]
+      (is (apply distinct? hashes)))))
+
+(deftest ^{:stratum 1} test-hashed-form-is-pinned
+  (testing "given the fixture submit → the pinned hash"
+    (is (= pinned-submit-hash (submit-hash (f/->json (f/submit-body)))))))
