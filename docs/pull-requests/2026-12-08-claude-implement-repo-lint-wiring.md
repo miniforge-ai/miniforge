@@ -87,6 +87,17 @@ the config needs repair on the base branch. This repository ignores
 `.miniforge/` and declares nothing until the spec above lands, so its
 dogfood runs see no change yet.
 
+Rollout risk for a repository that declares linters and runs governed:
+the gate's `:timeout-ms` and output bounds hold on the host, but on the
+Kubernetes executor `exec-in-pod` ignores its options, so a linter has no
+deadline and its output arrives uncapped (the gate cuts it only for the
+prompt). On the OCI CLI executors the deadline stops the host CLI, while
+the command inside the container runs on until the container is released.
+The acceptance test runs on the host only. miniforge-ai/miniforge#2713
+tracks both gaps; until it lands, a governed repository on those
+executors should declare only linters that terminate on their own and do
+not write to the checkout.
+
 ## Related Issues/PRs
 
 - Dogfood finding 56.
