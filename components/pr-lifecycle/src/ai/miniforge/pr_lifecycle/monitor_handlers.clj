@@ -22,12 +22,14 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
+   [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-events :as mevents]
    [ai.miniforge.pr-lifecycle.monitor-fix-guard :as fix-guard]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]
-   [ai.miniforge.redaction.interface :as redaction]))
+   [ai.miniforge.redaction.interface :as redaction]
+   [clojure.set :as set]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -45,6 +47,12 @@
    :bot-comment    :skip
    :untrusted      :skip
    :noise          :skip})
+
+(defn- ^{:stratum 0} fix-loop-pr
+  "The poller's PR map as the fix loop takes it: the PR number under
+   :pr/id, the key the fix loop logs and puts on its fix-pushed event."
+  [pr-info]
+  (set/rename-keys pr-info {:pr/number :pr/id}))
 
 (defn- ^{:stratum 0} stop-unrecorded-attempt!
   "The fix attempt could not be saved to the budget file, so it is not
@@ -227,7 +235,7 @@
                            :worktree-path worktree-path
                            :execution/worktree-path worktree-path}
                   fix-result (fix-loop/run-fix-loop
-                              task pr-info failure-info generate-fn context
+                              task (fix-loop-pr pr-info) failure-info generate-fn context
                               :worktree-path worktree-path
                               :max-attempts 1
                               :event-bus event-bus
@@ -238,9 +246,12 @@
                                         #(budget/record-fix-pushed % attempt-id) :retry)
                   (swap! monitor fix-guard/record-pushed-head pr-info commit-sha)
                   (state/emit! monitor (mevents/fix-pushed pr-number comment-id commit-sha))
-                  (let [reply-body (str "Addressed in commit " commit-sha
-                                        ".\n\n---\n*Fixed by miniforge's autonomous PR monitor.*")]
-                    (poller/post-comment worktree-path pr-number reply-body)
+                  ;; One reply per fix: the fix loop's, in the comment's review
+                  ;; thread, or this one on the PR when the fix loop posted none.
+                  (when (or (:reply-posted? fix-result)
+                            (dag/ok? (poller/post-comment worktree-path pr-number
+                                                          (messages/t :monitor/fix-reply
+                                                                      {:sha commit-sha}))))
                     (state/emit! monitor (mevents/reply-posted pr-number comment-id
                                                                :fix-reply)))
                   (swap! monitor update-in [:evidence :fixes-pushed] conj
