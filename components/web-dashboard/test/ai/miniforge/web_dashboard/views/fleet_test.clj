@@ -114,10 +114,13 @@
 ;; train-list-fragment tests
 ;; ============================================================================
 (deftest ^{:stratum 0} train-list-fragment-empty-test
-  (testing "Empty trains renders empty state with emoji and actions"
+  (testing "Empty trains renders a text empty state with its actions, no emoji icon"
     (let [html-str (str (sut/train-list-fragment []))]
       (is (str/includes? html-str "No PR Trains Yet"))
-      (is (str/includes? html-str "🚂")))))
+      (is (str/includes? html-str "Run Workflow"))
+      (is (str/includes? html-str "Discover + Sync"))
+      (is (not (str/includes? html-str "🚂")))
+      (is (not (str/includes? html-str "empty-icon"))))))
 
 (deftest ^{:stratum 0} train-list-fragment-with-trains-test
   (testing "Trains render table with name, status, counts"

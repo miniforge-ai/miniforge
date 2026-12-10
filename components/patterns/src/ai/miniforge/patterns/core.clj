@@ -41,8 +41,8 @@
   #"\.(\w+)$")
 
 ;; EDN / structured content patterns
-(def ^{:stratum 0} edn-code-block
-  #"```(?:clojure|edn)?\s*\n([\s\S]*?)\n```")
+(def ^{:stratum 0} edn-fenced-form
+  #"```(?:clojure|edn)?\s*\n([\s\S]*)")
 
 (def ^{:stratum 0} inline-already-implemented
   #"\{:status\s+:already-implemented[^}]*\}")

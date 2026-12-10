@@ -2,7 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.execution-grant.store-codec
-  "Durable record timestamps and lossless EDN/UTF-8 encoding."
+  "Internal execution-grant serialization shared by sibling namespaces.
+   Public vars here are not component API; consumers outside this component use interface."
   (:require [ai.miniforge.execution-grant.temporal :as temporal])
   (:import [java.nio CharBuffer]
            [java.nio.charset CodingErrorAction StandardCharsets]
@@ -24,23 +25,16 @@
   [:grant/issued-at :grant/expires-at :grant/revoked-at
    :authority/created-at :authority/stopped-at])
 
-(defn- ^{:stratum 0} encode-instant
-  [record k]
+(defn- ^{:stratum 0} transform-instant
+  [convert record k]
   (if-some [value (get record k)]
-    (assoc record k (str (temporal/->instant value)))
+    (assoc record k (convert value))
     record))
 
-(defn- ^{:stratum 0} decode-instant
-  [record k]
-  (if-some [value (get record k)]
-    (assoc record k (Instant/parse value))
-    record))
+(defn- ^{:stratum 0} wire-instant [value]
+  (str (temporal/->instant value)))
 
-(defn- ^{:stratum 0} normalize-instant
-  [record k]
-  (if-some [value (get record k)]
-    (assoc record k (temporal/->instant value))
-    record))
+(defn- ^{:stratum 0} read-instant [value] (Instant/parse value))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -52,13 +46,13 @@
     bytes))
 
 (defn ^{:stratum 1} ->wire [record]
-  (reduce encode-instant record instant-keys))
+  (reduce (partial transform-instant wire-instant) record instant-keys))
 
 (defn ^{:stratum 1} <-wire [record]
-  (reduce decode-instant record instant-keys))
+  (reduce (partial transform-instant read-instant) record instant-keys))
 
 (defn ^{:stratum 1} normalize [record]
-  (reduce normalize-instant record instant-keys))
+  (reduce (partial transform-instant temporal/->instant) record instant-keys))
 
 (comment
   (<-wire (->wire {:grant/revoked-at nil})))

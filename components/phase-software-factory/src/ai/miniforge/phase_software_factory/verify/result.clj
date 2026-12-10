@@ -16,7 +16,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} test-error-result [message]
-  (summary false 0 0 0 1 message))
+(defn ^{:stratum 1} test-error-result
+  "A run that failed outside any test (timed out, unparseable, stopped). Its
+   one error stands for the failed run, so it is marked `:uncounted-error?`:
+   no test reported it."
+  [message]
+  (assoc (summary false 0 0 0 1 message) :uncounted-error? true))
 
 (comment ::test-result-values)

@@ -3,7 +3,7 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.interface
   "API surface class 1: trusted-process filesystem primitives using caller-owned Files.
-   Writes return the input File; directory operations return resolved Paths or profiles.
+   Writes return the input File; resolution returns Paths and probes return acknowledgements or profiles.
    Failures return anomalies and must propagate; native defaults are not protection proof.
    Stores own path authorization, publication atomicity, and record identity.
    Complete writes force file contents; publication needs a subsequent confirm!."
@@ -37,6 +37,16 @@
     (core/filesystem-profile file)
     (boundary/invalid-input :filesystem-profile)))
 
+(defn ^{:stratum 0} verify-publication!
+  "Probe a protected, existing POSIX root for forced create-only and atomic replacement.
+   On macOS, refuse ACLs granting additional permissions on the resolved path.
+   Returns :publication-verified or an anomaly. Does not establish backend
+   persistence or interoperability with another process."
+  [root]
+  (if (m/validate spec/DirectoryFile root)
+    (core/verify-publication! root)
+    (boundary/invalid-input :verify-publication)))
+
 (defn ^{:stratum 0} file-protection
   "Return boolean or anomaly: existing regular file, trusted owner, no non-owner writes; no-follow POSIX attributes."
   [file]
@@ -50,6 +60,26 @@
   (if (m/validate spec/TextWrite [file text])
     (core/write-new-text! file text)
     (boundary/invalid-input :write-new)))
+
+(defn ^{:stratum 0} verify-runtime-locks!
+  "Return :runtime-locks-verified or an anomaly for an existing canonical POSIX root.
+   Trusted host configuration supplies an opposite installed runtime, absolute
+   classpath and finite :lock/timeout-ms, :lock/poll-interval-ms, :lock/exit-timeout-ms.
+   Proof waits share a host deadline; cleanup has its own :lock/exit-timeout-ms budget.
+   Unconfirmed termination retains private scratch and returns an anomaly.
+   This disposable native proof does not qualify backend persistence or authorize effects."
+  [root peer limits]
+  (if (m/validate spec/RuntimeLockArguments [root peer limits])
+    (core/verify-runtime-locks! root peer limits)
+    (boundary/invalid-input :verify-runtime-locks)))
+
+(defn ^{:stratum 0} verify-attached-directory
+  "Return a canonical protected direct child on the parent's device, or refuse.
+   The caller must already have established qualification of the parent store."
+  [parent child]
+  (if (m/validate spec/AttachedDirectoryArguments [parent child])
+    (core/verify-attached-directory parent child)
+    (boundary/invalid-input :verify-attached-directory)))
 
 (defn ^{:stratum 0} write-temporary-bytes!
   "Fill and force an existing fresh temporary file without following a final symlink."
@@ -81,3 +111,7 @@
   (if (m/validate spec/File file)
     (core/confirm! file)
     (boundary/invalid-input :confirm)))
+
+(comment
+  (verify-runtime-locks! nil nil nil)
+  (verify-attached-directory nil nil))

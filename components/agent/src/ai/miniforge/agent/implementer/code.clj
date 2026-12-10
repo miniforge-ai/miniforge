@@ -20,12 +20,14 @@
    response and its code blocks into an artifact, validation, language
    detection, and summaries."
   (:require
+   [ai.miniforge.agent.edn-response :as edn-response]
    [ai.miniforge.agent.implementer.language :as impl-language]
    [ai.miniforge.patterns.interface :as patterns]
    [ai.miniforge.schema.interface :as schema]
    [clojure.edn :as edn]
    [clojure.string :as str]
-   [malli.core :as m]))
+   [malli.core :as m]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -56,21 +58,6 @@
   (last (re-find #"\.(\w+)$" path)))
 
 ;; Response parsing
-(defn- ^{:stratum 0} try-parse-edn-block
-  "Try to extract an EDN map from a fenced code block."
-  [text]
-  (when-let [match (re-find #"```(?:clojure|edn)?\s*\n([\s\S]*?)\n```" text)]
-    (let [parsed (edn/read-string (second match))]
-      (when (map? parsed) parsed))))
-
-(defn- ^{:stratum 0} try-parse-raw-edn
-  "Try to parse the entire text as EDN, returning a map or nil."
-  [text]
-  (try
-    (let [r (edn/read-string text)]
-      (when (map? r) r))
-    (catch Exception _ nil)))
-
 (defn- ^{:stratum 0} try-parse-inline-status
   "Scan for an inline {:status :already-implemented ...} EDN map."
   [text]
@@ -130,9 +117,8 @@
    Handles EDN in code blocks, plain EDN, and inline EDN maps.
    Returns nil if no parseable map is found."
   [response-content]
-  (try
-    (when-let [parsed (or (try-parse-edn-block response-content)
-                          (try-parse-raw-edn response-content)
+  (try+
+    (when-let [parsed (or (edn-response/read-response-map any? response-content)
                           (try-parse-inline-status response-content))]
       (when (map? parsed) parsed))
     (catch Exception _

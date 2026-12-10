@@ -3,9 +3,12 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.file-durability.core
   (:require [ai.miniforge.file-durability.boundary :as boundary]
+            [ai.miniforge.file-durability.boundary.attached-directory :as attached]
             [ai.miniforge.file-durability.io :as file-io]
             [ai.miniforge.file-durability.boundary.directory-policy :as directory-policy]
-            [ai.miniforge.file-durability.boundary.protected-directory :as directory]))
+            [ai.miniforge.file-durability.boundary.protected-directory :as directory]
+            [ai.miniforge.file-durability.boundary.runtime-locks :as locks]
+            [ai.miniforge.file-durability.boundary.publication-probe :as publication-probe]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -17,6 +20,18 @@
 
 (defn ^{:stratum 0} filesystem-profile [file]
   (boundary/call-with-exception-handling :filesystem-profile file (partial directory-policy/filesystem-profile file) identity))
+
+(defn ^{:stratum 0} verify-publication! [root]
+  (boundary/call-with-exception-handling :verify-publication root
+                                        #(publication-probe/check! (directory/existing! root)) identity))
+
+(defn ^{:stratum 0} verify-runtime-locks! [root peer limits]
+  (boundary/call-with-exception-handling :verify-runtime-locks root
+                                        (partial locks/verify! root peer limits) identity))
+
+(defn ^{:stratum 0} verify-attached-directory [parent child]
+  (boundary/call-with-exception-handling :verify-attached-directory child
+                                        (partial attached/check! parent child) identity))
 
 (defn ^{:stratum 0} file-protection [file]
   (boundary/call-with-exception-handling :file-protection file (partial directory-policy/protected-regular-file? file) identity))

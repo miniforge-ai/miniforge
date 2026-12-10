@@ -24,6 +24,7 @@
      - (fetch-prs only) analysis failure → exception propagates to caller"
   (:require
    [babashka.process]
+   [cheshire.core :as json]
    [clojure.test :refer [deftest testing is]]
    [clojure.string :as str]
    [ai.miniforge.cli.web.github :as sut]
@@ -64,7 +65,9 @@
 (deftest ^{:stratum 0} pr-chat-and-summary-run-claude-isolated-test
   (testing "the dashboard's Claude calls carry the llm client's isolation flags"
     (let [calls  (atom [])
-          record (fn [cmd opts] (swap! calls conj {:cmd cmd :opts opts}) {:out "answer" :err "" :exit 0})
+          ;; The CLI's result object, as a buffered Claude call reads it.
+          answer (json/generate-string {:type "result" :subtype "success" :result "answer"})
+          record (fn [cmd opts] (swap! calls conj {:cmd cmd :opts opts}) {:out answer :err "" :exit 0})
           create llm/create-client]
       (with-redefs [sut/check-claude-cli (constantly true)
                     sut/fetch-pr-diff    (constantly "diff --git a/x b/x")

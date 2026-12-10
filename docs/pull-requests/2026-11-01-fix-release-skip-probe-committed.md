@@ -24,7 +24,7 @@ clean, the skip check saw no changes, and release completed as skipped. Iteratio
 1's commits never reached a branch or a PR.
 
 This is the remaining drop path from the release-idempotency item (R3) of the
-Autodev readiness review; #2255 and #2261 closed the retry and duplicate-PR
+production-readiness review; #2255 and #2261 closed the retry and duplicate-PR
 parts.
 
 ## Changes in Detail

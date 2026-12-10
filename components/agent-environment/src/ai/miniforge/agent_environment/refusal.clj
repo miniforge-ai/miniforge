@@ -27,20 +27,24 @@
 (def ^{:stratum 0} reasons-by-type
   "Anomaly type of each refusal or failure reason; unlisted reasons are faults."
   {:unauthorized #{:anomalies.agent-environment/forged-tenant :anomalies.agent-environment/forged-principal
+                   :anomalies.agent-environment/foreign-principal
                    :anomalies.agent-environment/grant-absent :anomalies.agent-environment/grant-inactive
                    :anomalies.agent-environment/grant-scope-mismatch :anomalies.agent-environment/grant-exceeded
                    :anomalies.agent-environment/grant-wrong-effect :anomalies.agent-environment/grant-wrong-principal
                    :anomalies.agent-environment/grant-denied}
-   :invalid-input #{:anomalies.agent-environment/request-expired :anomalies.agent-environment/invalid-input}
+   :invalid-input #{:anomalies.agent-environment/request-expired :anomalies.agent-environment/invalid-input
+                   :anomalies.agent-environment/ledger-export-invalid}
    :unsupported #{:anomalies.agent-environment/preflight-failed :anomalies.agent-environment/isolation-unavailable
                  :anomalies.agent-environment/limits-exceeded}
    :conflict #{:anomalies.agent-environment/conflicting-request :anomalies.agent-environment/acquire-in-flight
                :anomalies.agent-environment/environment-cancelled :anomalies.agent-environment/environment-released
+               :anomalies.agent-environment/environment-releasing
                :anomalies.agent-environment/environment-expired :anomalies.agent-environment/cleanup-uncertain
                :anomalies.agent-environment/unknown-lease :anomalies.agent-environment/stale-lease
                :anomalies.agent-environment/uid-mismatch :anomalies.agent-environment/operation-not-admitted
-               :anomalies.agent-environment/ledger-conflict}
-   :unavailable #{:anomalies.agent-environment/ledger-unavailable}})
+               :anomalies.agent-environment/ledger-conflict :anomalies.agent-environment/claim-lost
+               :anomalies.agent-environment/ledger-restore-conflict}
+   :unavailable #{:anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable}})
 
 (def ^{:stratum 0} refusal-types
   "Anomaly types a provider result is receipted as refused, not failed."

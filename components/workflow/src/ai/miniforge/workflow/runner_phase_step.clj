@@ -11,6 +11,7 @@
             [ai.miniforge.workflow.runner-defaults :as defaults]
             [ai.miniforge.workflow.runner-environment :as env]
             [ai.miniforge.workflow.runner-events :as events]
+            [ai.miniforge.workflow.runner-failure-source :as failure-source]
             [ai.miniforge.workflow.runner-outcome :as outcome]
             [ai.miniforge.workflow.stop-signal :as stop-signal]))
 
@@ -36,6 +37,10 @@
   (-> phase-ctx
       (ctx/transition-to-failed)
       (update :execution/errors conj (outcome/make-execution-error :rate-limited error-msg))))
+
+(defn- ^{:stratum 0} ran-phase-rate-limit-message [ran phase-context control-state]
+  (when-not (or (outcome/terminal-state? phase-context) (stop-signal/stopped? control-state))
+    (failure-source/rate-limit-message ran (get-in phase-context [:execution/phase-results ran]))))
 
 (defn- ^{:stratum 0} apply-health-switch
   "Check backend health and apply switch result if needed."
@@ -83,7 +88,13 @@
 (defn ^{:stratum 2} execute-phase
   "Execute one phase; persist workspace before applying retry or health policy.
    A cancel (`control-state` stopped) before or during the retry backoff
-   ends the backoff at once."
+   ends the backoff at once.
+
+   The rate-limit check reads the error of the phase that ran
+   (`runner-failure-source/rate-limit-message`), not of the phase the step
+   moved to, whose entry is still its last attempt's. A step that ended the
+   run keeps its outcome, and a run stopped by now is left for the caller
+   to cancel: the check is skipped."
   [pipeline context callbacks control-state]
   (let [stepped (-> (exec/execute-phase-step pipeline context callbacks
                                            ctx/merge-metrics
@@ -92,10 +103,8 @@
                     (monitoring/clear-transient-state))
         phase-context (->> (env/persist-workspace-at-phase-boundary! context stepped)
                            (env/track-unpersisted context stepped))
-        error-message (get-in phase-context
-                              [:execution/phase-results
-                               (:execution/current-phase phase-context)
-                               :error :message] "")]
+        ran (:execution/current-phase context)
+        error-message (ran-phase-rate-limit-message ran phase-context control-state)]
     (if (rate-limited? error-message)
       (apply-rate-limit-failure phase-context error-message)
       (do (apply-backoff-if-retrying! phase-context control-state)

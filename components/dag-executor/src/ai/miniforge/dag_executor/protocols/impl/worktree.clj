@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.dag-executor.result :as result]
    [ai.miniforge.dag-executor.scratch-commit :as scratch-commit]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as timed-process]
    [clojure.java.shell :as shell]
    [clojure.string :as str])
   (:import
@@ -31,10 +32,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} run-git
-  "Execute a git command and return the result."
+  "Execute Git. An optional leading {:timeout-ms n} bounds the owned process tree."
   [& args]
   (try
-    (apply shell/sh "git" args)
+    (if (map? (first args))
+      (apply timed-process/run-runtime-timed (:timeout-ms (first args))
+             {:runtime/executable "git"} (rest args))
+      (apply shell/sh "git" args))
     (catch Exception e
       {:exit 1 :err (.getMessage e) :out ""})))
 
@@ -45,6 +49,23 @@
     (apply shell/sh args)
     (catch Exception e
       {:exit 1 :err (.getMessage e) :out ""})))
+
+(defn ^{:stratum 0} hook-free-git-args
+  "`run-git` args for `git -C worktree-path <args>` with hooks and
+   fsmonitor off, for every persist call that touches the index or a ref.
+
+   The task worktree shares `.git/config` with the host checkout, so a
+   hooks path or fsmonitor program set there, by the operator or by a task,
+   would otherwise run. `--no-verify` skips only pre-commit and commit-msg;
+   prepare-commit-msg, post-commit, post-checkout and reference-transaction
+   still run, and `status`, `add`, `commit` and `checkout` each start the
+   fsmonitor program."
+  [worktree-path args]
+  (let [hook-free-options ["-c" "core.hooksPath=/dev/null"
+                           "-c" "core.fsmonitor=false"]]
+    (-> ["-C" worktree-path]
+        (into hook-free-options)
+        (into args))))
 
 (defn- ^{:stratum 0} command-output
   "Return command stdout when it is a string; otherwise return empty text."
