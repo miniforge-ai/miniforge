@@ -104,7 +104,6 @@
    "components/pipeline-pack-store"
    "components/policy-calibration"
    "components/pr-scoring"
-   "components/release-executor"
    "components/workflow-security-compliance"])
 
 (def ^:private known-untested-location
