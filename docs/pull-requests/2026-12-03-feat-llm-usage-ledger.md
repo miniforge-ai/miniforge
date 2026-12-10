@@ -52,7 +52,11 @@ any future helper call, without threading usage through each caller.
    - `record-call!` makes one call and records its response. A call that
      throws, such as an interrupt from the stall watchdog or a run stop, is
      recorded as a call with unknown usage, then rethrown. Its CLI may have
-     run for minutes, and the throw leaves no usage report.
+     run for minutes, and the throw leaves no usage report. The call gets
+     a per-call recorder, `record-own!`: a call that makes more than one
+     backend invocation records each one itself, as soon as its outcome is
+     known, and `record-call!` then adds nothing more, whether the call
+     returns or throws.
 2. `CLIClient` gains a `usage-ledger` field. `complete*` and
    `complete-stream*` record each call through `record-call!` when it is
    set. `chat` goes through `complete`, so it is covered. A client without
@@ -60,16 +64,23 @@ any future helper call, without threading usage through each caller.
    main's system-prompt file wrapper (#2616): a failed write of that file
    starts no CLI and is not counted. When an empty stream is retried without
    streaming, `handle-streaming` records the empty first invocation as a
-   call too, before the retry, so a retry that throws still leaves both
-   counted. It exited 0, so the backend ran it, and it reported no usage:
-   it is unknown usage even when its stdout was blank. A cost it
-   reported (a Claude result frame with `total_cost_usd` and no usage)
-   is kept. Since #2589, the response returned after the retry carries
-   both invocations' costs. `handle-streaming` therefore records the
-   retry's own response and marks the returned one
-   `:usage-ledger/recorded?`; `record-call!` removes the mark and does not
-   add that response again, so the first invocation's cost is counted
-   once.
+   call too, before the retry. It exited 0, so the backend ran it, and
+   it reported no usage: it is unknown usage even when its stdout was
+   blank. A cost it reported (a Claude result frame with `total_cost_usd`
+   and no usage) is kept. The retry is recorded as soon as it returns
+   (its own response), or as unknown usage if it throws, before the final
+   `on-chunk` callback, so a callback that throws loses neither
+   invocation. `complete-stream*` hands `handle-streaming` the recorder on
+   the client. Since #2589, the response returned after the retry
+   carries both invocations' costs; it is not recorded again, so the
+   first invocation's cost is counted once. A stream that needs no retry
+   is recorded the same way: its response is built and recorded before
+   the final `on-chunk` callback, so a callback that throws does not turn
+   its measured usage into unknown usage. The non-streaming CLI path and
+   the HTTP path record their response before their final callback too
+   (`usage-recorder`). A Claude run that ends on the rate-limit notice
+   keeps the usage and cost it reported on its error response, as other
+   failed streaming calls do, so the ledger counts them.
 3. `responses/llm-success` marks a success built without a usage map, or
    with an empty one, `:usage-unavailable? true`. An HTTP provider that
    sends neither count produces the empty map. Its `:tokens` stays 0 so arithmetic holds,
@@ -103,17 +114,26 @@ any future helper call, without threading usage through each caller.
    - A Claude call whose system prompt goes by file counts once; a failed
      write of that file counts nothing.
    - After an empty-stream retry, the ledger counts the first
-     invocation's cost once, and the returned response, with or without
-     a ledger, carries no `:usage-ledger/recorded?` mark.
+     invocation's cost once. A final callback that throws after the retry
+     leaves both invocations with their measured usage and no third,
+     unknown call. A final callback that throws after a stream with no
+     retry leaves that call's measured tokens; so does one on the
+     non-streaming CLI path and on the HTTP path.
+   - A rate-limited Claude run that reported usage and cost keeps both,
+     on the response and in the ledger.
 2. Mutation check: without recording in `complete*`, the client test
    fails. Without recording the thrown call, the throw test fails. Treating
    failed calls as exact fails 3 assertions. Dropping the cache check or
    the first-invocation record fails its test. Wrapping the ledger
    around the system-prompt file instead fails the failed-write case.
-   Without the mark, the ledger counts the first cost twice (0.05, not
-   0.03); without removing it, two assertions fail.
+   Recording every throw even after a call recorded itself fails 3
+   assertions (a third call); not recording a thrown retry fails the
+   throwing-retry test. Recording the streamed response after the final
+   callback again fails the no-retry callback test. Dropping the record
+   on the non-streaming and HTTP paths, and the usage on the rate-limit
+   error, fails those three tests (5 assertions).
 3. All llm test namespaces under the shared JVM lock, after merging main:
-   322 tests, 1787 assertions, 0 failures.
+   329 tests, 1834 assertions, 0 failures.
 
 ## Deployment Plan
 

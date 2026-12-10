@@ -126,31 +126,69 @@
                       :stream-exec-fn (fn [_cmd _on-line _opts] {:out "" :err "" :exit 0})}))
 
 (deftest ^{:stratum 0} a-first-invocation-keeps-its-reported-cost-test
-  (testing "an empty Claude result that reported its cost keeps it in the ledger"
+  (let [result-line (json/generate-string {:type "result" :subtype "success"
+                                           :result "" :total_cost_usd 0.02})
+        priced-retry {:success true :content "retried" :tokens 10 :cost-usd 0.01
+                      :usage {:input-tokens 7 :output-tokens 3}}
+        stream-call (fn [ledger on-chunk]
+                      (with-redefs [llm-client/complete-impl (fn [_ _] priced-retry)]
+                        (llm/complete-stream
+                         (llm/create-client
+                          {:backend :claude
+                           :usage-ledger ledger
+                           :stream-exec-fn (fn [_cmd on-line _opts]
+                                             (on-line result-line)
+                                             {:out result-line :err "" :exit 0})})
+                         {:prompt "one"} on-chunk)))]
+    (testing "an empty Claude result that reported its cost keeps it in the ledger"
+      (let [ledger (llm/create-usage-ledger)
+            resp (stream-call ledger (fn [_] nil))
+            totals (llm/usage-totals ledger)]
+        (is (= 2 (:calls totals)))
+        (testing "the first invocation's cost is counted once"
+          (is (< (Math/abs (- 0.03 (:cost-usd totals))) 1e-9))
+          (is (= 10 (:tokens totals))))
+        (is (true? (:tokens-unavailable? totals)))
+        (is (not (contains? totals :cost-unavailable?)))
+        (is (< (Math/abs (- 0.03 (:cost-usd resp))) 1e-9) "the response carries both costs")))
+    (testing "a final callback that throws after the retry keeps both invocations' usage"
+      (let [ledger (llm/create-usage-ledger)
+            throwing-callback (fn [chunk]
+                                (when (= "retried" (:content chunk))
+                                  (throw (IllegalStateException. "callback"))))]
+        (is (thrown? IllegalStateException (stream-call ledger throwing-callback)))
+        (let [totals (llm/usage-totals ledger)]
+          (is (= 2 (:calls totals)) "no third, unknown call")
+          (is (= 10 (:tokens totals)))
+          (is (< (Math/abs (- 0.03 (:cost-usd totals))) 1e-9))
+          (is (not (contains? totals :cost-unavailable?))))))))
+
+(def ^{:stratum 0} measured-response
+  "A buffered or HTTP call's response that reported its usage and cost."
+  {:success true :content "done" :tokens 12 :cost-usd 0.004
+   :usage {:input-tokens 10 :output-tokens 2}})
+
+(defn ^{:stratum 0} throwing-callback
+  "An on-chunk callback that always throws."
+  [_chunk]
+  (throw (IllegalStateException. "callback")))
+
+(deftest ^{:stratum 0} a-rate-limited-run-keeps-its-reported-usage-test
+  (testing "a Claude run that worked, then printed the limit notice, keeps its usage and cost"
     (let [ledger (llm/create-usage-ledger)
-          result-line (json/generate-string {:type "result" :subtype "success"
-                                             :result "" :total_cost_usd 0.02})
-          client (llm/create-client
-                  {:backend :claude
-                   :usage-ledger ledger
-                   :stream-exec-fn (fn [_cmd on-line _opts]
-                                     (on-line result-line)
-                                     {:out result-line :err "" :exit 0})})
-          resp (with-redefs [llm-client/complete-impl
-                             (fn [_ _] {:success true :content "retried" :tokens 10
-                                        :cost-usd 0.01
-                                        :usage {:input-tokens 7 :output-tokens 3}})]
-                 (llm/complete-stream client {:prompt "one"} (fn [_] nil)))
-          totals (llm/usage-totals ledger)]
-      (is (= 2 (:calls totals)))
-      (testing "the first invocation's cost is counted once"
-        (is (< (Math/abs (- 0.03 (:cost-usd totals))) 1e-9))
-        (is (= 10 (:tokens totals))))
-      (is (true? (:tokens-unavailable? totals)))
-      (is (not (contains? totals :cost-unavailable?)))
-      (testing "the response carries both costs and no ledger mark"
-        (is (< (Math/abs (- 0.03 (:cost-usd resp))) 1e-9))
-        (is (not (contains? resp :usage-ledger/recorded?)))))))
+          notice "You've hit your limit - resets 7pm (America/Los_Angeles)"
+          result-line (json/generate-string {:type "result" :result notice :total_cost_usd 0.05
+                                             :usage {:input_tokens 900 :output_tokens 100}})
+          client (llm/create-client {:backend :claude
+                                     :usage-ledger ledger
+                                     :stream-exec-fn (fn [_cmd on-line _opts]
+                                                       (on-line result-line)
+                                                       {:out result-line :err "" :exit 0})})
+          resp (llm/complete-stream client {:prompt "one"} (fn [_] nil))]
+      (is (= "rate_limit" (get-in resp [:error :type])))
+      (is (= 1000 (:tokens resp)))
+      (is (= 0.05 (:cost-usd resp)))
+      (is (= {:calls 1 :tokens 1000 :cost-usd 0.05} (llm/usage-totals ledger))))))
 
 (deftest ^{:stratum 0} the-ledger-counts-the-cli-call-not-the-prompt-file-test
   (let [result-line (json/generate-string {:type "result" :result "done" :total_cost_usd 0.42
@@ -177,6 +215,24 @@
         (is (zero? (:calls (llm/usage-totals ledger))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-buffered-backend-callback-that-throws-keeps-the-usage-test
+  (testing "a non-streaming CLI backend's response is recorded before the final callback"
+    (let [ledger (llm/create-usage-ledger)
+          client (llm/create-client {:backend :echo :usage-ledger ledger})]
+      (with-redefs [llm-client/complete-impl (fn [_ _] measured-response)]
+        (is (thrown? IllegalStateException
+                     (llm/complete-stream client {:prompt "one"} throwing-callback))))
+      (is (= {:calls 1 :tokens 12 :cost-usd 0.004} (llm/usage-totals ledger))))))
+
+(deftest ^{:stratum 1} an-http-callback-that-throws-keeps-the-usage-test
+  (testing "an HTTP backend's response is recorded before the final callback"
+    (let [ledger (llm/create-usage-ledger)
+          client (llm/create-client {:backend :anthropic-api :usage-ledger ledger})]
+      (with-redefs [llm-client/http-complete (fn [_ _ _] measured-response)]
+        (is (false? (:success (llm/complete-stream client {:prompt "one"} throwing-callback)))
+            "the HTTP path returns the callback's failure as a stream error"))
+      (is (= {:calls 1 :tokens 12 :cost-usd 0.004} (llm/usage-totals ledger))))))
 
 (deftest ^{:stratum 1} an-empty-stream-retry-counts-both-invocations-test
   (testing "the empty streamed call and its buffered retry are two calls"
@@ -267,6 +323,21 @@
     (is (:success resp))
     (is (= (+ (:input_tokens turn-usage) (:output_tokens turn-usage)) (:tokens resp)))))
 
+(deftest ^{:stratum 2} a-final-callback-that-throws-keeps-the-measured-usage-test
+  (testing "the stream completed and reported its usage before the final callback threw"
+    (let [ledger (llm/create-usage-ledger)
+          client (ledger-client ledger streamed-turn)
+          final-chunk-throws (fn [chunk]
+                               ;; Only the final chunk carries :timeout.
+                               (when (contains? chunk :timeout)
+                                 (throw (IllegalStateException. "callback"))))]
+      (is (thrown? IllegalStateException
+                   (llm/complete-stream client {:prompt "one"} final-chunk-throws)))
+      (let [totals (llm/usage-totals ledger)]
+        (is (= 1 (:calls totals)))
+        (is (= (+ (:input_tokens turn-usage) (:output_tokens turn-usage)) (:tokens totals)))
+        (is (not (contains? totals :tokens-unavailable?)))))))
+
 (deftest ^{:stratum 2} a-call-that-throws-is-counted-as-unknown-usage-test
   (testing "an interrupted stream rethrows, and the ledger counts the call as unknown usage"
     (let [ledger (llm/create-usage-ledger)
@@ -283,4 +354,4 @@
              (llm/usage-totals ledger)))))
   (testing "no ledger: the throw still propagates"
     (is (thrown? IllegalStateException
-                 (usage-ledger/record-call! nil #(throw (IllegalStateException. "read")))))))
+                 (usage-ledger/record-call! nil (fn [_] (throw (IllegalStateException. "read"))))))))

@@ -29,7 +29,9 @@
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.self-healing.interface :as self-healing]
    [ai.miniforge.workflow.execution-lifecycle :as lifecycle]
-   [ai.miniforge.workflow.messages :as messages])
+   [ai.miniforge.workflow.messages :as messages]
+   [ai.miniforge.workflow.rate-limit-judgment-fixtures :as judgment]
+   [ai.miniforge.workflow.runner-defaults :as runner-defaults])
   (:import [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -54,6 +56,11 @@
   [execution-errors phase-results]
   {:execution/errors execution-errors
    :execution/phase-results phase-results})
+
+(def ^{:stratum 0} redirects-spent
+  "The run's error when its redirects ran out, as `record-redirects-spent`
+   records it."
+  (messages/t :status/max-redirects-hit {:max-redirects (runner-defaults/max-redirects)}))
 
 (defn ^{:stratum 0} phase-result
   "A phase's entry in `:execution/phase-results`: the phase map its leave
@@ -198,6 +205,32 @@
                   {:implement {:error {:message "some phase error"}}})]
       (is (= "Exceeded 5 redirects"
              (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "given verify's error verify judged not a rate limit → the run's error"
+    (let [result (sub-workflow-result [{:message redirects-spent}]
+                                      {:verify (judgment/judged-phase judgment/failing-tests-summary false)})
+          message (dag-orch/extract-sub-workflow-error result)]
+      (is (= redirects-spent message))
+      (is (not (resilience/rate-limit-error?
+                (dag/err :task-execution-failed message {:task-id :test}))))))
+
+  (testing "given verify's timeout error that reads as a rate limit → the run's error"
+    (let [result (sub-workflow-result [{:message redirects-spent}]
+                                      {:verify (judgment/timed-out-phase judgment/timeout-reading-as-limit
+                                                                         judgment/timeout-limit-match)})]
+      (is (= redirects-spent (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "given a phase error its phase judged a rate limit → that error"
+    (let [result (sub-workflow-result [{:message redirects-spent}]
+                                      {:implement (judgment/judged-phase judgment/limit-reply true)})]
+      (is (= judgment/limit-reply (dag-orch/extract-sub-workflow-error result)))))
+
+  (testing "given implement's error implement judged not a rate limit → that error, which the DAG reads as one"
+    (let [result (sub-workflow-result [{:message redirects-spent}]
+                                      {:implement (judgment/judged-phase judgment/missed-limit-wording false)})
+          message (dag-orch/extract-sub-workflow-error result)]
+      (is (= judgment/missed-limit-wording message))
+      (is (resilience/rate-limit-error? (dag/err :task-execution-failed message {:task-id :test})))))
 
   (testing "given a failed phase whose error is only in its result → the result's message"
     ;; Release's executor failure: a failure response with the executor's
