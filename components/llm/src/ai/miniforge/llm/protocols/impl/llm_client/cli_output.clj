@@ -751,10 +751,18 @@
   ([content exit-code usage cost-usd stop-reason num-turns tool-call-count final-message-preview stderr
     cli-text]
    (if-let [notice (first (filter rate-limited? [content cli-text]))]
-     (responses/llm-error :anomalies.agent/rate-limited "rate_limit"
-                (msg/t :cli-output.system/claude-rate-limited {:notice (str/trim notice)})
-                {:exit-code exit-code :stdout content
-                 :stop-reason stop-reason :num-turns num-turns})
+     ;; The run may have worked before the notice: the usage and cost it
+     ;; reported are kept, as on any failed streaming call.
+     (cond-> (responses/llm-error :anomalies.agent/rate-limited "rate_limit"
+                                  (msg/t :cli-output.system/claude-rate-limited
+                                         {:notice (str/trim notice)})
+                                  {:exit-code exit-code :stdout content
+                                   :stop-reason stop-reason :num-turns num-turns})
+       (some? usage) (assoc :usage usage
+                            ;; `or`, not a get default: a count can be nil.
+                            :tokens (+ (or (:input-tokens usage) 0)
+                                       (or (:output-tokens usage) 0)))
+       cost-usd      (assoc :cost-usd cost-usd))
      (cond-> (responses/llm-success content {:exit-code exit-code :usage usage})
        cost-usd                    (assoc :cost-usd cost-usd)
        stop-reason                 (assoc :stop-reason stop-reason)
