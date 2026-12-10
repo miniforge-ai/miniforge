@@ -158,6 +158,10 @@ this document.
   - `sequential-merge-resolves-each-conflicting-step-test`: every step
     conflicts; both are resolved in turn, iterations sum to 2, and the
     base holds the second resolution.
+  - `sequential-merge-fails-on-a-later-unresolvable-conflict-test`: step
+    1's conflict is resolved, step 2's is not. The unresolvable anomaly is
+    returned and no namespaced base ref is written. On main the merge
+    succeeds with the ref at step 1's resolution.
 - `dag-orchestrator-test`:
   - `plan-to-dag-tasks-keeps-declared-dep-order-test`: a vector keeps
     declaration order (not `str` order); a repeat keeps its first

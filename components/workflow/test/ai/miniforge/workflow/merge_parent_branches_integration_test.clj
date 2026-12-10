@@ -124,13 +124,18 @@
 (defn- ^{:stratum 1} step-resolving-edit-fn
   "Mock agent-edit-fn that resolves the conflict on `conflict-path` with
    `resolution-content` for the conflicting step and stages it, as the
-   real agent leaves its edits. Records each conflict input in `seen`."
-  [seen]
-  (fn [worktree conflict _iteration]
-    (swap! seen conj conflict)
-    (spit (str worktree "/" conflict-path) (resolution-content (:merge/step conflict)))
-    (run-git! worktree "add" conflict-path)
-    {:edits/applied 1}))
+   real agent leaves its edits. With `resolve-step?`, a conflict at a step
+   it rejects is left as it is, as the no-op stub agent leaves it.
+   Records each conflict input in `seen`."
+  ([seen] (step-resolving-edit-fn seen (constantly true)))
+  ([seen resolve-step?]
+   (fn [worktree conflict _iteration]
+     (swap! seen conj conflict)
+     (if (resolve-step? (:merge/step conflict))
+       (do (spit (str worktree "/" conflict-path) (resolution-content (:merge/step conflict)))
+           (run-git! worktree "add" conflict-path)
+           {:edits/applied 1})
+       {:edits/applied 0}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -541,6 +546,23 @@
       (is (= 2 (get-in result [:data :resolution-iterations]))
           "iterations sum over both resolutions")
       (is (= (resolution-content 2) (file-at commit-sha conflict-path))))))
+
+(deftest ^{:stratum 2} sequential-merge-fails-on-a-later-unresolvable-conflict-test
+  (testing "given a :sequential-merge whose step 1 conflict is resolved and
+            whose step 2 conflict is not → the unresolvable anomaly is
+            returned and no base ref is written for step 1's resolution"
+    (create-parent-branch! "task-a" conflict-path "from a\n")
+    (create-parent-branch! "task-b" conflict-path "from b\n")
+    (create-parent-branch! "task-c" conflict-path "from c\n")
+    (let [seen (atom [])
+          ctx (with-edit-fn (ctx-with-registry three-parent-branches)
+                            (step-resolving-edit-fn seen #{1}))
+          result (dag-orch/merge-parent-branches! ctx sequential-three-parent-task)]
+      (is (= :anomalies/dag-multi-parent-unresolvable (:anomaly/category result)))
+      (is (= #{1 2} (set (map :merge/step @seen)))
+          "step 1 was resolved before step 2 conflicted")
+      (is (str/blank? (:out (run-git! *repo* "for-each-ref" "refs/miniforge/dag-base/")))
+          "no namespaced base ref"))))
 
 (use-fixtures :each temp-repo-fixture)
 
