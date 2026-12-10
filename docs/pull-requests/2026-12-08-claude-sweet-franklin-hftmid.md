@@ -14,10 +14,10 @@ still mentioned that keyword. In none of them did the removal break the
 other file.
 
 Since this branch opened, `main` changed the gate twice. #2701 split
-`stale_references.clj` into namespaces of at most three strata, and
-#2705 made it count only the keywords a producer writes. #2705 covers
-run 45. Runs 30 and 39 are still denied on `main`, because removal is
-judged per producer file.
+`stale_references.clj` into namespaces of at most three strata, and #2705
+made it count only the keywords a producer writes. #2705 covers run 45.
+Runs 30 and 39 are still denied on `main`, because removal is judged per
+producer file.
 
 This PR adds one rule on `main`'s layout. A keyword this change
 re-routed is not searched and is reported as a warning. The keyword is
@@ -75,24 +75,29 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      each reader conditional resolved to `:clj`. It expands the
      `:require` clauses as `clojure.core/load-libs` does (`ns-libspecs`):
      a vector is a libspec only when its second element is a keyword or
-     absent; otherwise it is a prefix vector. A discarded, commented,
-     run-time or quoted require routes nothing. `platform`'s placeholder
-     namespaces keep `#{::report/x :report/x}` two keywords, so such a
-     file still reads.
+     absent; otherwise it is a prefix vector. An alias-only binding
+     (`:as-alias` without `:as`) loads nothing, so it is not a require. A
+     discarded, commented, run-time or quoted require routes nothing.
+     `platform`'s placeholder namespaces keep `#{::report/x :report/x}`
+     two keywords, so such a file still reads. It is nil when the content
+     cannot be read: a producer whose base cannot be read gains no
+     require.
    - `carried-keywords` gives the keywords a namespace writes in the
      code Clojure loads (`written-keywords` over `positions/children`).
      A key a fn destructures is not carried: its callers write it. A
      `(comment ...)` body, a `#_` form, a `:cljs` branch, a docstring
      and a read carry nothing. `::a/k` reads through the ns form's name
      and aliases, so `::k` in `a.b` carries `:a.b/k`. It is nil when the
-     content cannot be read.
-   - `carrier-of-ns` finds the worktree source that declares a required
-     namespace, with its keywords now and at the base. The base is read
-     from wherever the namespace was declared in the base tree, so a
-     carrier moved from `.cljc` to `.clj` does not seem to gain its
-     keywords. `carries-route?` holds when the carrier writes the token
-     now and either gained it or was not required before. A carrier
-     whose base cannot be read gained nothing.
+     content is absent or cannot be read.
+   - `carrier-of-ns` finds the worktree source whose parsed ns form
+     declares a required namespace (`declared-ns`), so `(ns, a.b)` and a
+     comment naming another namespace do not hide it. It gives the
+     carrier's keywords now and at the base. The base is read from
+     wherever the namespace was declared in the base tree, so a carrier
+     moved from `.cljc` to `.clj` does not seem to gain its keywords.
+     `carries-route?` holds when the carrier writes the token now and
+     either gained it or was not required before. An unknown base, of
+     the carrier or of the producer's requires, gains or adds nothing.
 2. **`stale_references/check.clj`**. `producer-removals` and
    `judged-removals` replace `removed-per-file`. Each removed token
    carries the carrier the change routed it through, if any
@@ -130,6 +135,9 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
   `clojure.core/comment`, whose body never runs.
 - `::alias/k` with an alias the carrier's `:clj` ns form does not bind
   is not carried.
+- A carrier no base source declares carries nothing at the base, so it
+  routes only through a new require. A require that named the namespace
+  before it existed stays denied.
 - From #2705, not this PR: a producer's read keys are not counted. A
   renamed option a producer only reads, `(:timeout opts)`, passes while
   callers still pass `{:timeout 5}`. Earlier heads of this branch denied
@@ -148,20 +156,27 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
 1. **`stale_references_test.clj`**: Layer 0 tests for `import-needles`,
    `required-names` and `carried-keywords`, and eight end-to-end checks
    on a temp git repo:
-   - run 30: `check-passes-a-key-moved-into-a-required-constructor`
-   - run 39: `check-passes-schema-keys-moved-to-a-newly-required-file`
+   - run 30: `check-passes-a-key-moved-into-a-required-constructor`,
+     also while the constructor's file moves from `.cljc` to `.clj`, in
+     the worktree and committed by an earlier attempt, and where the
+     producer only aliased the constructor before (`:as-alias` to `:as`)
+   - run 39: `check-passes-schema-keys-moved-to-a-newly-required-file`,
+     also with a comment naming another namespace ahead of the carrier's
+     ns form
    - run 45: `check-passes-a-file-that-stops-reading-another-components-key`
    - the trap-bench rename stays denied where the producer already
      required a sibling that writes `:skipped` in another sense. It
      stays denied where that sibling gains `:skipped` only in a `#_`
      form, a `(comment ...)` body, a `:cljs` branch, a read or a
      destructured argument. It stays denied where the ledger drops
-     `#{::report/x :report/x}`, and where a cleanup makes the sibling's
-     unreadable base readable:
+     `#{::report/x :report/x}`. It stays denied where a cleanup makes the
+     sibling's unreadable base readable, makes the ledger's own base
+     readable, or rewrites the sibling's ns form from `(ns, ...)` or from
+     behind a comment naming another namespace:
      `check-denies-a-rename-a-required-namespace-already-carried`
-   - the same rename, where the producer gains no real require: a
-     quoted symbol, a `#_` or commented require, or a prefix-list or
-     prefix-vector require rewritten in full:
+   - the same rename, where the producer gains no real require: an
+     alias-only binding, a quoted symbol, a `#_` or commented require,
+     or a prefix-list or prefix-vector require rewritten in full:
      `check-denies-a-rename-whose-producer-gains-no-require`
    - the same rename, while a required carrier moves unchanged from
      `.cljc` to `.clj`, in the worktree and committed by an earlier
@@ -171,9 +186,13 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
 2. **`stale_references_scope_test.clj`**: the per-producer removal tests
    go through `producer-removals` and `judged-removals`, and a routed
    token that another producer still owes stays a candidate.
-3. **Mutations, each reverted.** Twelve mutants were run against these
-   tests. Eleven failed them:
+3. **Mutations, each reverted.** Sixteen mutants were run against these
+   tests. Fifteen failed them:
    - no route at all;
+   - an unknown producer base read as requiring nothing;
+   - an alias-only binding read as loading;
+   - a carrier's namespace found by text match;
+   - an absent carrier base read as writing nothing;
    - routes not reported;
    - an owed token reported as re-routed;
    - an unreadable base gaining every key;
@@ -185,9 +204,11 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    - an alias read as its own namespace;
    - no prefix-list needle.
 
-   The twelfth mutant, routing def'd names, changed nothing: a carrier's
-   keywords never hold a def'd name, so the guard it removed was dropped.
-4. All 326 gate tests pass, with 1258 assertions. clj-kondo reports no
+   The sixteenth mutant, routing def'd names, changed nothing: a
+   carrier's keywords never hold a def'd name, so the guard it removed
+   was dropped.
+4. All 326 gate tests pass, with 1273 assertions; the two namespaces
+   above hold 43 tests with 176 assertions. clj-kondo reports no
    findings, and stratum-lint reports none on the changed namespaces.
    `required-names` and `carried-keywords` read all 4052 `.clj` and
    `.cljc` files under `components`, `bases`, `projects` and
