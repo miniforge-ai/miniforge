@@ -33,10 +33,11 @@
 
 (def ^{:stratum 0} delivery->events
   "`(delivery->events {:event-name :delivery-id :payload})`: event-stream
-   events for a GitHub delivery (:pr/merged, :pr/opened, :pr/ci-passed,
-   :pr/ci-failed), each carrying :pr/repo and :pr/branch for trigger
-   matching. Empty for deliveries miniforge does not act on, including
-   pull requests from forks."
+   events for a GitHub delivery (:pr/merged, :pr/opened, :pr/ci-failed),
+   each carrying :pr/repo and :pr/branch for trigger matching. A passing
+   check suite maps to no event: it covers one app or workflow run, not
+   the PR's other checks. Empty for deliveries miniforge does not act on,
+   including pull requests from forks."
   github/delivery->events)
 
 (def ^{:stratum 0} github-path

@@ -43,6 +43,8 @@ arrived from outside the process: there was no inbound route.
 5. `bb.edn`: the `miniforge` task's `:extra-paths` lists `components/webhook-intake/src`, since
    `projects/miniforge` depends on the component (`bb-miniforge-classpath-test` checks this).
 
+The interface docstring lists only the event types the intake emits; there is no `:pr/ci-passed`.
+
 The webhook must use content type `application/json`.
 
 ## Testing Plan
