@@ -120,10 +120,13 @@ spec:
 # install cannot read that configuration, so this policy checks each pod the
 # provider creates against the shape the provider builds: no host namespace,
 # only emptyDir volumes, no init containers, a non-root pod under the
-# runtime's default seccomp profile, and containers that drop every
-# capability, add none, cannot escalate, bind no host port and set no
-# security option of their own. It matches pod creation only, so its
-# expressions type-check against the Pod schema alone.
+# runtime's default seccomp profile that cannot preempt other pods, and
+# containers that drop every capability, add none, cannot escalate, bind no
+# host port and set no security option of their own. The kubelet sends
+# probes and hooks from the node, so a probe or hook host could reach
+# node-local services: containers may carry only a readiness probe, by exec
+# or by TCP without a host, and no other probe or hook. It matches pod
+# creation only, so its expressions type-check against the Pod schema alone.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -160,6 +163,14 @@ spec:
         !has(object.spec.securityContext.sysctls) &&
         !has(object.spec.securityContext.windowsOptions)
       message: "the provider may create only pods that run as non-root under the runtime's default seccomp profile"
+    # The provider names no priority class. A token that names a high one
+    # (system-node-critical is usable in any namespace) could evict other
+    # workloads. A cluster whose default class is positive and preempting
+    # refuses the provider's pods until that default stops preempting.
+    - expression: >-
+        !has(object.spec.priority) || object.spec.priority <= 0 ||
+        (has(object.spec.preemptionPolicy) && object.spec.preemptionPolicy == 'Never')
+      message: "the provider may create only pods that cannot preempt others: priority 0 or below, or a priority class that never preempts"
     - expression: >-
         !has(object.spec.initContainers) &&
         object.spec.containers.all(c,
@@ -172,8 +183,13 @@ spec:
           !has(c.securityContext.runAsUser) && !has(c.securityContext.runAsGroup) &&
           !has(c.securityContext.runAsNonRoot) && !has(c.securityContext.seLinuxOptions) &&
           !has(c.securityContext.seccompProfile) && !has(c.securityContext.appArmorProfile) &&
-          !has(c.securityContext.procMount) && !has(c.securityContext.windowsOptions))
-      message: "the provider may create only containers that drop every capability, cannot escalate privilege, bind no host port and set no security option of their own"
+          !has(c.securityContext.procMount) && !has(c.securityContext.windowsOptions) &&
+          !has(c.livenessProbe) && !has(c.startupProbe) && !has(c.lifecycle) &&
+          (!has(c.readinessProbe) ||
+           (!has(c.readinessProbe.httpGet) &&
+            (!has(c.readinessProbe.tcpSocket) || !has(c.readinessProbe.tcpSocket.host) ||
+             c.readinessProbe.tcpSocket.host == ''))))
+      message: "the provider may create only containers that drop every capability, cannot escalate privilege, bind no host port, set no security option of their own, and probe only by exec or by TCP without a host"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

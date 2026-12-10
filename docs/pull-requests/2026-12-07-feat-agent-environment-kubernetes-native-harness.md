@@ -64,9 +64,11 @@ runs on such clusters, and a guard that still never reaches a cluster nobody nam
    configured default, which may be older, and restricted as of v1.21 did not yet require dropping
    capabilities. A second policy, `miniforge-agent-environment-provider-pods`, checks each pod the
    account creates against the shape the provider builds: no host namespace, only emptyDir volumes,
-   no init containers, a non-root pod under the `RuntimeDefault` seccomp profile with no SELinux,
-   AppArmor, sysctl or Windows options, and containers that drop `ALL`, add no capability, set
-   `allowPrivilegeEscalation: false`, bind no host port and set no other security option. It
+   no init containers, a non-root pod under the `RuntimeDefault` seccomp profile, with no SELinux,
+   AppArmor, sysctl or Windows options and no power to preempt other pods (priority 0 or below, or
+   a class that never preempts), and containers that drop `ALL`, add no capability, set
+   `allowPrivilegeEscalation: false`, bind no host port, set no other security option, and carry
+   no probe or hook but a readiness probe by exec or by TCP without a host. It
    matches pod creation only, so its expressions type-check against the Pod schema alone. Each
    object carries `miniforge.ai/install-step`: `policy` (the namespace, account, both policies and
    their bindings) or `grant` (the ClusterRole and its binding).
@@ -89,7 +91,12 @@ a stolen token cannot start a privileged pod. Pod Security can exempt a RuntimeC
 namespace in the API server's admission configuration, which the install cannot read, and a token
 that selects an exempt RuntimeClass would get past the namespace labels. So the second policy checks
 the pod itself; it enforces the host-access parts of the restricted standard whatever Pod Security
-exempts. The namespace check reads the namespace, not the provider's
+exempts. It also refuses a pod that could preempt others: `system-node-critical` is usable in any
+namespace, so a token could otherwise evict other workloads. The kubelet sends probes and hooks
+from the node, so a probe or hook `host` could reach node-local services; the policy allows only
+the readiness probe the provider builds. A cluster whose default PriorityClass
+is positive and preempting refuses the provider's pods until that default stops preempting. The
+namespace check reads the namespace, not the provider's
 manifest, so it also covers a namespace made before the policy with the ownership label alone. Exec
 needs only ownership, so environments in such a namespace can still be cancelled. `pods/exec` has `get` and `create`:
 kubectl exec over WebSockets
@@ -127,16 +134,24 @@ environment namespace, made by the provider; that is a follow-up.
 4. The pod policy on the same kind cluster: both policies report no type-check warnings. A copy
    bound to a namespace where Pod Security enforces nothing (so only the copy could refuse), probed
    with server dry runs, allowed a pod shaped like the provider's (a workload and a service
-   container) and refused 17 variants: host network, host PID, a hostPath volume, a secret volume,
-   an AppArmor `unconfined` annotation, no `runAsNonRoot`, an `Unconfined` seccomp profile, pod
-   sysctls, a privileged container, privilege escalation, an added capability, no dropped
-   capabilities, a host port, a container `runAsUser: 0`, a container seccomp override, an init
-   container, and a service container with no security context. An `Unmasked` procMount is refused
-   by API validation first. `bb test:native` as the provider account then ran with both policies
-   active, with the same settings file: 17 tests, 100 assertions, no namespaces left.
-5. `manifests_test`: the namespace carries the restricted label and the `latest` version.
-6. `bb test:native` on a K3s cluster: pending, run on that machine.
-7. clj-kondo and stratum-lint are clean.
+   container with a TCP readiness probe) and the same pod with an exec readiness probe, and
+   refused 25 variants: host network, host PID, a
+   hostPath volume, a secret volume, an AppArmor `unconfined` annotation, no `runAsNonRoot`, an
+   `Unconfined` seccomp profile, pod sysctls, a privileged container, privilege escalation, an
+   added capability, no dropped capabilities, a host port, a container `runAsUser: 0`, a container
+   seccomp override, an init container, a service container with no security context, a readiness
+   probe with a TCP host, an HTTP readiness probe with and without a host, a liveness probe, a
+   startup probe, a `preStop` hook with a host, a `postStart` exec hook, and
+   `system-node-critical`. An `Unmasked` procMount is refused by API validation first.
+   `bb test:native` as the provider account then ran with both policies active, with the same
+   settings file: 17 tests, 100 assertions, no namespaces left.
+5. The priority rule, as the provider account against the installed policies in a namespace labelled
+   as the provider's (server dry runs): a pod naming no class and one naming a class with
+   `preemptionPolicy: Never` were allowed; `system-node-critical` and a preempting class of value
+   1000 were refused, as was a pod naming no class once that preempting class was the default.
+6. `manifests_test`: the namespace carries the restricted label and the `latest` version.
+7. `bb test:native` on a K3s cluster: pending, run on that machine.
+8. clj-kondo and stratum-lint are clean.
 
 ## Standards Notes
 
