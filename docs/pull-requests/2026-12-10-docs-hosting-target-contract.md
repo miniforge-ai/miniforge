@@ -37,8 +37,8 @@ contract to be built against.
    and the shared conformance fixtures they lack.
 4. Key custody: a planned `KeyCustody` port over #2269's runtime signing
    key.
-5. Audit sink: a planned `AuditSink` port, with a local adapter built on
-   the event-stream journal.
+5. Audit sink: a planned `AuditSink` port, with a hash-chained directory
+   of create-only files as the local adapter.
 6. The suite reports through the `qualification` component, where only a
    pass counts and each result names whose adapter it ran.
 
@@ -48,7 +48,7 @@ Documentation only. Every statement about current code was checked
 against main at 008b938f0: the RBAC rules and both admission policies in
 `provider-rbac.yaml`, the provider's kubectl operations and preflight
 reasons, the protocol methods named, the adapters listed, the event-stream
-journal's record families, and the qualification statuses.
+sinks, and the qualification statuses.
 
 ## Deployment Plan
 

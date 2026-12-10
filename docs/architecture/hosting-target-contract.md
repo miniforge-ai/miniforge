@@ -138,18 +138,18 @@ Where the key that signs miniforge's runtime authority lives.
 Where miniforge sends the events it must keep outside its own process.
 
 1. Port: `AuditSink`. Planned.
-2. Operations: `append!` (an event to a receipt naming its sequence number
-   and digest), and `read-range` (appended events back, for verification).
-3. Local adapter: built on the event-stream journal
-   (`create-current-event-stream` with a `:journal-directory`), which
-   commits each record durably before any listener sees it. The journal
-   accepts only its declared record families today (chain, intervention,
-   spec snapshot, OPSV, workflow lifecycle), so audit records need a family
-   of their own.
+2. Operations: `append!` (a record to a receipt naming its sequence number
+   and digest), and `read-range` (appended records back, with their chain
+   verified).
+3. Local adapter: a directory on local disk. Each record is a new file
+   written create-only through `file-durability`, and names the digest of
+   the record before it, so a rewritten or missing record breaks the
+   chain that `read-range` checks.
 4. Must grant: appends by miniforge's identity.
-5. Must refuse: rewriting or deleting an appended event, by any identity,
-   and any write by a tenant workload.
-6. Today, sinks beyond the journal are plain functions called after the
+5. Must refuse a rewrite or deletion of an appended record, or detect it on
+   read; the local adapter detects, an object store with retention locks
+   can refuse. Must refuse any write by a tenant workload.
+6. Today, event-stream sinks are plain functions called after the
    durable commit, best effort (for example `fleet-sink`). They are not an
    audit sink.
 
@@ -171,7 +171,7 @@ Where miniforge sends the events it must keep outside its own process.
 ## Delivery
 
 1. This contract.
-2. `AuditSink`: protocol, fake, journal adapter, conformance fixture.
+2. `AuditSink`: protocol, fake, directory adapter, conformance fixture.
 3. `RegistryScope`: protocol, fake, conformance fixture.
 4. `RegistryScope` local adapter: in-cluster registry and token service.
 5. Store conformance fixtures for `LedgerStore` and `ArtifactStore`.
