@@ -55,16 +55,21 @@
     :anomalies.agent-worker/unknown-session))
 
 (defn- ^{:stratum 0} turn-refusal
-  "Why `session` cannot start another turn, or nil: the worker steers, the
-   turn is shown finished, and the bound spend grant still authorizes it."
+  "Why `session` cannot start another turn, or nil: the worker steers and can
+   still enforce or observe the configured budget (checked before the worker
+   is called), the turn is shown finished, and the bound spend grant still
+   authorizes it."
   [wc acting grant session worker handle]
   (let [binding (:session/binding session)
         config (get-in (controller/record wc binding) [:record/submission :submission/config])
-        steers? (= :steering/between-turns (:capabilities/steering (protocol/capabilities worker)))
-        status (when steers? (protocol/inspect worker handle session))
+        capabilities (protocol/capabilities worker)
+        steers? (= :steering/between-turns (:capabilities/steering capabilities))
+        unbudgeted (when steers? (admission/budget-refusal grant config capabilities))
+        status (when (and steers? (nil? unbudgeted)) (protocol/inspect worker handle session))
         state (:status/state status)]
     (cond
       (not steers?) (refusal/reason-anomaly :anomalies.agent-worker/steering-unsupported {})
+      unbudgeted (refusal/reason-anomaly unbudgeted {})
       (anomaly/anomaly? status) status
       (= :state/running state) (refusal/reason-anomaly :anomalies.agent-worker/turn-in-progress {})
       (not (contains? schema/finished-states state)) (refusal/reason-anomaly :anomalies.agent-worker/turn-unsettled {})
@@ -153,14 +158,18 @@
 
 (defn ^{:stratum 2} start!
   "A recorded attempt reconciles on identity, binding and config alone; a
-   new one launches only once `launch-refusal` passes."
+   new one launches only once `launch-refusal` passes. A failed launch check
+   re-reads the record, so an identical start that recorded meanwhile is
+   reconciled rather than reported as that failure."
   [wc acting grant lease submission]
   (let [binding (:submission/binding submission)
         refused (or (admission/binding-refusal acting lease binding)
                     (admission/config-refusal binding (:submission/config submission)))
-        seen (when-not refused (session/submission-decision (controller/record wc binding) submission))
+        first-seen (when-not refused (session/submission-decision (controller/record wc binding) submission))
         handle (controller/env-handle wc acting binding)
-        blocked (when (= :new (:decision/kind seen)) (launch-refusal wc acting grant handle submission))
+        checked (when (= :new (:decision/kind first-seen)) (launch-refusal wc acting grant handle submission))
+        seen (if checked (session/submission-decision (controller/record wc binding) submission) first-seen)
+        blocked (when (= :new (:decision/kind seen)) checked)
         decision (if (and (= :new (:decision/kind seen)) (nil? blocked)) (controller/claim! wc submission) seen)]
     (cond
       refused (refusal/reason-anomaly refused {})
