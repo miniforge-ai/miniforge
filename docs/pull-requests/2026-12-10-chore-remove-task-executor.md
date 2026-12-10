@@ -50,6 +50,10 @@ PRs are monitored, not in a second runner.
    with its status set to Deprecated, and `specs/SPEC_INDEX.md` lists it
    there. `docs/design/task-snapshot-history.md` no longer names the
    runner as a live environment caller.
+5. The two open GitLab specs (`work/gitlab-support.spec.edn` and
+   `work/gitlab-support-tasks.spec.edn`) drop `components/task-executor/`
+   from their scope. Their task-executor criteria now name pr-lifecycle,
+   so an agent running them does not target a deleted component.
 
 Dated documents that mention the component (the February gap analysis,
 PR logs, archived specs, `PR_TASK_EXECUTOR.md`) are records of their time
