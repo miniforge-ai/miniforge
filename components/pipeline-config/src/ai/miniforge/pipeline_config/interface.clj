@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.pipeline-config.interface
   "Public API for the pipeline-config component.
    Bridges raw pipeline EDN definitions and runnable pipeline maps."
@@ -27,25 +26,24 @@
             [ai.miniforge.pipeline-config.env :as env]
             [ai.miniforge.schema.interface :as schema]))
 
-;; -- Discovery --
+;------------------------------------------------------------------------------ Layer 0
 
-(defn discover-pipelines
+;; -- Discovery --
+(defn ^{:stratum 0} discover-pipelines
   "Scan directories for pipeline EDN files.
    Returns schema/success with :pipelines key."
   [search-paths]
   (discovery/discover-pipelines search-paths))
 
 ;; -- Loading --
-
-(defn load-pipeline
+(defn ^{:stratum 0} load-pipeline
   "Load a pipeline definition from a file path or classpath resource.
    Returns schema/success with :pipeline key or schema/failure."
   [path-or-resource]
   (loader/load-pipeline path-or-resource))
 
 ;; -- Resolution Context Factory --
-
-(defn create-resolution-context
+(defn ^{:stratum 0} create-resolution-context
   "Create a resolution context for pipeline resolution.
    Args:
      connector-refs — {keyword → UUID} map of connector symbolic refs
@@ -61,8 +59,7 @@
    :stage-configs  stage-configs})
 
 ;; -- Resolution --
-
-(defn resolve-pipeline
+(defn ^{:stratum 0} resolve-pipeline
   "Resolve an EDN pipeline config into a runnable pipeline definition.
    Assigns UUIDs, resolves connector/dataset refs, stage dependencies,
    and hydrates quality rules.
@@ -70,7 +67,7 @@
   [edn-config resolution-context]
   (resolver/resolve-pipeline edn-config resolution-context))
 
-(defn load-and-resolve
+(defn ^{:stratum 0} load-and-resolve
   "Load a pipeline from path, then resolve with the given context.
    Returns schema/success with :pipeline key or schema/failure."
   [path-or-resource resolution-context]
@@ -81,23 +78,22 @@
       load-result)))
 
 ;; -- Connector Registry --
-
-(defn create-connector-registry
+(defn ^{:stratum 0} create-connector-registry
   "Create an empty connector registry (atom-backed)."
   []
   (conn-reg/create-connector-registry))
 
-(defn register-connector!
+(defn ^{:stratum 0} register-connector!
   "Register a connector type with its factory function and metadata."
   [registry type-kw factory-fn metadata]
   (conn-reg/register-connector! registry type-kw factory-fn metadata))
 
-(defn list-connectors
+(defn ^{:stratum 0} list-connectors
   "Return all registered connector types with metadata."
   [registry]
   (conn-reg/list-connectors registry))
 
-(defn instantiate-connectors
+(defn ^{:stratum 0} instantiate-connectors
   "Create connector instances from a {symbolic-ref → type-keyword} map.
    Returns {:connector-refs {ref → uuid} :connectors {uuid → instance}},
    or an anomaly map with `:anomaly/type :not-found` when a connector type is
@@ -106,36 +102,34 @@
   (conn-reg/instantiate-connectors registry connector-refs))
 
 ;; -- Rule Registry --
-
-(defn create-rule-registry
+(defn ^{:stratum 0} create-rule-registry
   "Create a rule registry with built-in rule type resolvers."
   []
   (rule-reg/create-rule-registry))
 
-(defn register-rule!
+(defn ^{:stratum 0} register-rule!
   "Register a custom rule by id."
   [registry rule-id rule-fn]
   (rule-reg/register-rule! registry rule-id rule-fn))
 
-(defn resolve-rules
+(defn ^{:stratum 0} resolve-rules
   "Convert registry to flat lookup map for the resolver."
   [registry]
   (rule-reg/resolve-rules registry))
 
 ;; -- Environment Config --
-
-(defn load-env-config
+(defn ^{:stratum 0} load-env-config
   "Load an environment config EDN file.
    Returns schema/success with :env-config key or schema/failure."
   [path]
   (env/load-env-config path))
 
-(defn extract-connector-types
+(defn ^{:stratum 0} extract-connector-types
   "Extract {symbolic-ref → connector-type} from env config."
   [env-config]
   (env/extract-connector-types env-config))
 
-(defn extract-stage-configs
+(defn ^{:stratum 0} extract-stage-configs
   "Extract stage config overrides from env config."
   [env-config]
   (env/extract-stage-configs env-config))
