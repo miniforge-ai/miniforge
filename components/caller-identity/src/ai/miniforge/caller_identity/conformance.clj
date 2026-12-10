@@ -61,6 +61,19 @@
    :revision/other-tenant-edit
    [[update-in [:directory/members (s/id "erin") :member/tenant-runs] conj :run/read] "tenant-b"]})
 
+(def ^{:stratum 0} repeated-calls
+  "Authorization calls on one adapter, in order: actor, action, run owner and run tenant.
+   Each tenant's first and last calls are the same call, with other actions, runs, actors
+   and the other tenant's calls between them."
+  [["alice" :run/read "alice" "tenant-a"]
+   ["erin" :run/read "erin" "tenant-b"]
+   ["alice" :run/control "alice" "tenant-a"]
+   ["bob" :run/read "alice" "tenant-a"]
+   ["carol" :run/read "alice" "tenant-a"]
+   ["erin" :run/approve "erin" "tenant-b"]
+   ["alice" :run/read "alice" "tenant-a"]
+   ["erin" :run/read "erin" "tenant-b"]])
+
 (defn- ^{:stratum 0} check [id expected actual]
   {:check/id id :check/passed? (= expected actual) :check/expected expected :check/actual actual})
 
@@ -105,6 +118,23 @@
            (check id allowed? (outcome :decision/allowed?
                                        (port/authorize adapter acting action (s/run owner tenant))))))))
 
+(defn- ^{:stratum 1} check-stable-across-calls
+  "One long-lived adapter answers an approval and the later acceptance, and approvals bind
+   to the revision, so with no edit every call in a tenant names the same revision."
+  [{:keys [build] :as harness}]
+  (let [adapter (build s/scenario)
+        acting (into {} (for [actor (distinct (map first repeated-calls))]
+                          [actor (s/acting adapter harness actor)]))
+        named (vec (for [[actor action owner tenant] repeated-calls]
+                     [tenant (outcome :decision/policy-revision
+                                      (port/authorize adapter (acting actor) action (s/run owner tenant)))]))
+        first-named (update-vals (group-by first named) (comp second first))]
+    [(check :revision/stable-across-calls
+            (if (every? (comp string? second) named)
+              (mapv (fn [[tenant _]] [tenant (first-named tenant)]) named)
+              :a-revision-for-each-call)
+            named)]))
+
 (defn- ^{:stratum 1} check-revision [{:keys [build] :as harness}]
   (let [before (revisions (build s/scenario) harness)
         moved-by (fn [[f & args]]
@@ -120,4 +150,5 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} check-adapter [harness]
-  (into [] cat [(check-authentication harness) (check-authorization harness) (check-revision harness)]))
+  (into [] cat [(check-authentication harness) (check-authorization harness) (check-revision harness)
+                (check-stable-across-calls harness)]))
