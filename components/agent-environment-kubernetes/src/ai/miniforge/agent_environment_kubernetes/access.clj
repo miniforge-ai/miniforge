@@ -24,6 +24,7 @@
    the provider's; failures are data."
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
+   [ai.miniforge.agent-environment-kubernetes.enforcement :as enforcement]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
@@ -113,9 +114,11 @@
 
 (defn ^{:stratum 0} managed-namespaces
   "The names of the namespaces labelled as the provider's that are not
-   being deleted, or the read's anomaly."
+   being deleted, other than the one made for the enforcement check, or
+   the read's anomaly."
   [run]
-  (let [result (run ["get" "namespaces" "-l" (str "app.kubernetes.io/managed-by=" manifests/managed-by) "-o" "json"] nil)]
+  (let [selector (str "app.kubernetes.io/managed-by=" manifests/managed-by ",!" enforcement/label)
+        result (run ["get" "namespaces" "-l" selector "-o" "json"] nil)]
     (if (cluster/ok? result)
       (into [] (comp (remove #(= "Terminating" (get-in % [:status :phase]))) (map #(get-in % [:metadata :name])))
             (:items (cluster/parsed result)))
@@ -182,11 +185,13 @@
   "Install the provider's access through `run`, stopping at the first step
    that fails: check that the API server is `minimum-server` or later, read
    each RuntimeClass `settings` name, apply the policy step, apply the
-   parameter, look up every policy, binding and the parameter, bind the
-   provider's pod access in each of its namespaces, then apply the grant
-   step. `{:install/steps [...]}`, with `:install/failure` holding the
-   failed call's result or the check's anomaly."
-  [run settings]
+   parameter, look up every policy, binding and the parameter, check that
+   the API server enforces each policy, calling `pause` between the
+   check's rounds, bind the provider's pod access in each of its
+   namespaces, then apply the grant step. `{:install/steps [...]}`, with
+   `:install/failure` holding the failed call's result or the check's
+   anomaly."
+  [run settings pause]
   (let [found (delay (schedulings run settings))
         manifest (slurp (io/resource rbac-resource))
         applied #(called (run ["apply" "-f" "-" "-l" (str install-step-label "=" %)] manifest))]
@@ -196,6 +201,7 @@
       [:step/policy-applied #(applied "policy")]
       [:step/parameter-applied #(called (run ["apply" "-f" "-"] (json/generate-string (parameter settings @found))))]
       [:step/policy-found #(called (run (into ["get" "-n" (:namespace manifests/provider-account) "-o" "name"] installed) nil))]
+      [:step/policy-enforced #(enforcement/failure run settings pause)]
       [:step/pod-access-backfilled #(backfill-failure run)]
       [:step/grant-applied #(applied "grant")]])))
 

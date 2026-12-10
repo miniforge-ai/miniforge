@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment-kubernetes.fixtures
   "Settings, targets, requests and a scripted kubectl for provider tests."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.enforcement :as enforcement]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -213,3 +214,18 @@
   [calls answers]
   (let [run (scripted calls answers)]
     (fn [_settings args stdin] (run args stdin))))
+
+(defn ^{:stratum 2} enforcing-runner
+  "`provider-runner`, with each server-side dry run that `answers` leave
+   open refused by the policy the enforcement check expects to refuse it,
+   as kubectl prints such a refusal on kind."
+  [calls answers]
+  (let [run (scripted calls (conj (vec answers) [["create" "-f" "-" "--dry-run=server"] ::refused]))
+        by-kind (into {} (map (juxt (comp :kind :probe/manifest) identity)) (enforcement/requests "ns" {}))]
+    (fn [_settings args stdin]
+      (let [answer (run args stdin)]
+        (if (= ::refused answer)
+          (let [{:probe/keys [policy message]} (by-kind (:kind (json/parse-string stdin true)))]
+            (failed-with (str "The x \"y\" is invalid: : ValidatingAdmissionPolicy '" policy "' with binding '" policy
+                              "' denied request: " message)))
+          answer)))))

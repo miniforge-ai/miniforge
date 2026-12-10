@@ -70,19 +70,23 @@
    check that its API server is Kubernetes 1.30 or later, apply the policy
    step of `provider-rbac.yaml` and the placement parameter derived from
    `settings` and the scheduling of each RuntimeClass they name, look up
-   every policy, binding and the parameter, bind the provider's pod access
-   in each namespace already labelled as its own, then apply the grant
-   step, stopping at the first that fails. Run it as an account that may
+   every policy, binding and the parameter, check that the API server
+   enforces each policy by asking, as a probe account the policies match,
+   for what each must refuse, bind the provider's pod access in each
+   namespace already labelled as its own, then apply the grant step,
+   stopping at the first that fails. Run it as an account that may
    create cluster roles and admission policies, with the settings the
    provider will run under. `{:install/steps [...]}`, with `:install/failure`
    holding the failed call's result or the check's anomaly; or the
    `invalid-settings` or `server-unresolved` anomaly. `runner` as for
    `create-provider`; every call goes to the API server the context named
-   at the start."
+   at the start. `pause` is called with the milliseconds to wait between
+   the check's rounds."
   ([settings] (install-access! settings kubectl/run))
-  ([settings runner]
+  ([settings runner] (install-access! settings runner #(Thread/sleep (long %))))
+  ([settings runner pause]
    (or (settings/failure settings)
        (let [endpoint (cluster/endpoint (partial runner settings))]
          (if (anomaly/anomaly? endpoint)
            endpoint
-           (access/install! (partial runner (merge settings endpoint)) settings))))))
+           (access/install! (partial runner (merge settings endpoint)) settings pause))))))

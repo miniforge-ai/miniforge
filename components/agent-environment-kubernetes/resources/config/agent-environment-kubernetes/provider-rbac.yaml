@@ -39,10 +39,11 @@
 # cluster would bind the roles with nothing confining them. The installer
 # reads the server's version and installs nothing below 1.30. It applies
 # the policy step and the parameter, checks that every policy, its binding
-# and the parameter exist, binds the pod access role to the account in
-# each namespace already labelled as the provider's (one made while an
-# earlier grant gave cluster-wide pod access has no such binding), and
-# applies the grant step only if each of those succeeded:
+# and the parameter exist, checks that the API server enforces them, binds
+# the pod access role to the account in each namespace already labelled as
+# the provider's (one made while an earlier grant gave cluster-wide pod
+# access has no such binding), and applies the grant step only if each of
+# those succeeded:
 #   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=policy
 #   kubectl apply -f <the derived parameter>
 #   kubectl get -n miniforge-agent-environment \
@@ -53,15 +54,20 @@
 #     validatingadmissionpolicy/miniforge-agent-environment-provider-rolebindings \
 #     validatingadmissionpolicybinding/miniforge-agent-environment-provider-rolebindings \
 #     configmap/miniforge-agent-environment-provider-placement
+#   <the enforcement check below>
 #   kubectl apply -n <namespace> -f <the pod access RoleBinding>
 #   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=grant
 # The lookup shows that the objects exist, not that the API server enforces
-# them. A few seconds after the install (a new policy loads asynchronously),
-# check that the policy refuses a namespace create made as the account. The
-# dry run below should fail with the policy's message; if it succeeds,
-# delete the objects labelled miniforge.ai/install-step=grant:
-#   kubectl create namespace confinement-probe --dry-run=server \
-#     --as=system:serviceaccount:miniforge-agent-environment:provider
+# them, and a new policy loads asynchronously. So the installer makes a
+# namespace labelled as the provider's and miniforge.ai/install-probe=true,
+# binds the pod access role there to the provider-probe account below, and,
+# impersonating that account, asks by server-side dry run for a namespace,
+# a RoleBinding and a pod that each policy must refuse. It goes on once
+# every request is refused by its own policy three rounds in a row, a
+# second apart, and stops after 30 rounds otherwise; then it deletes that
+# namespace. kubectl cannot pick one API server among several behind one
+# address, so this bounds the time a server may still lack a policy, but
+# does not show that every server has it.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -76,6 +82,55 @@ metadata:
     miniforge.ai/install-step: policy
   name: provider
   namespace: miniforge-agent-environment
+---
+# The account the installer impersonates to see the policies refuse before
+# it grants the provider anything. Every policy matches it as it matches
+# the provider. It holds only what its requests need to reach admission:
+# namespace and RoleBinding creation and bind on the pod access role, and
+# pod access only through the installer's binding in the namespace made for
+# the check. It has no token, so only an account that may impersonate it or
+# request its token can act as it. It stays between installs, which reuse it.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: provider-probe
+  namespace: miniforge-agent-environment
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-provider-probe
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["create"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["rolebindings"]
+    verbs: ["create"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["clusterroles"]
+    resourceNames: ["miniforge-agent-environment-provider-pods"]
+    verbs: ["bind"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-provider-probe
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: miniforge-agent-environment-provider-probe
+subjects:
+  - kind: ServiceAccount
+    name: provider-probe
+    namespace: miniforge-agent-environment
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -101,7 +156,9 @@ spec:
         resources: ["pods/exec"]
   matchConditions:
     - name: provider-account
-      expression: "request.userInfo.username == 'system:serviceaccount:miniforge-agent-environment:provider'"
+      expression: >-
+        request.userInfo.username in ['system:serviceaccount:miniforge-agent-environment:provider',
+                                      'system:serviceaccount:miniforge-agent-environment:provider-probe']
   validations:
     - expression: >-
         request.resource.resource != 'namespaces' || request.operation != 'CREATE' ||
@@ -194,7 +251,9 @@ spec:
         resources: ["pods"]
   matchConditions:
     - name: provider-account
-      expression: "request.userInfo.username == 'system:serviceaccount:miniforge-agent-environment:provider'"
+      expression: >-
+        request.userInfo.username in ['system:serviceaccount:miniforge-agent-environment:provider',
+                                      'system:serviceaccount:miniforge-agent-environment:provider-probe']
   variables:
     - name: level
       expression: >-
@@ -356,7 +415,9 @@ spec:
         resources: ["rolebindings"]
   matchConditions:
     - name: provider-account
-      expression: "request.userInfo.username == 'system:serviceaccount:miniforge-agent-environment:provider'"
+      expression: >-
+        request.userInfo.username in ['system:serviceaccount:miniforge-agent-environment:provider',
+                                      'system:serviceaccount:miniforge-agent-environment:provider-probe']
   validations:
     - expression: >-
         has(namespaceObject.metadata.labels) &&
@@ -429,12 +490,14 @@ subjects:
     namespace: miniforge-agent-environment
 ---
 # Pod access, granted only by the RoleBinding the provider makes in each
-# namespace it creates: no ClusterRoleBinding names this role.
+# namespace it creates, and by the installer's in the namespace it makes
+# for its check: no ClusterRoleBinding names this role. It is part of the
+# policy step so that the check can bind it before the grant.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   labels:
-    miniforge.ai/install-step: grant
+    miniforge.ai/install-step: policy
   name: miniforge-agent-environment-provider-pods
 rules:
   - apiGroups: [""]
