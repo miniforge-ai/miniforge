@@ -187,7 +187,8 @@
         pr-budget (state/get-or-create-budget monitor pr-number)]
     (if-let [exhausted (budget/any-budget-exhausted? pr-budget comment-id)]
       (stop-exhausted! monitor pr-number comment-id pr-budget exhausted)
-      (if-let [refusal (fix-guard/fix-refusal config pr-info)]
+      (if-let [refusal (fix-guard/fix-refusal config pr-info
+                                               (fix-guard/pushed-head @monitor pr-info))]
         refusal
         ;; Checked and recorded against the budget on disk, under its lock:
         ;; another monitor may have spent attempts since this one cached it.
@@ -231,6 +232,7 @@
                 (let [commit-sha (:commit-sha fix-result)]
                   (state/change-budget! monitor pr-number reserved
                                         #(budget/record-fix-pushed % attempt-id) :retry)
+                  (swap! monitor fix-guard/record-pushed-head pr-info commit-sha)
                   (state/emit! monitor (mevents/fix-pushed pr-number comment-id commit-sha))
                   (let [reply-body (str "Addressed in commit " commit-sha
                                         ".\n\n---\n*Fixed by miniforge's autonomous PR monitor.*")]

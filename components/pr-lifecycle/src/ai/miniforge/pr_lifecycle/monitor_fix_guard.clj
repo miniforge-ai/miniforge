@@ -19,9 +19,11 @@
   "Whether the PR monitor may start a change-request fix. The fix loop
    writes and commits in the monitor's worktree and then pushes the PR's
    head branch by name, so the worktree must have that branch checked out,
-   at the PR's head commit or a commit built on it (an earlier fix this
-   cycle). A matching name alone is not enough: a fork's PR from its own
-   `main` would then commit onto, and push to, this repository's `main`.
+   at exactly the PR's polled head commit or the commit this monitor
+   pushed on top of it (an earlier fix this cycle). Any other commit could
+   be unpublished local history that the push would publish. A matching
+   name alone is not enough: a fork's PR from its own `main` would then
+   commit onto, and push to, this repository's `main`.
    Git runs without the variables that bind it to another repository, as
    the fix loop's own git commands do."
   (:require
@@ -44,6 +46,20 @@
     (when (zero? exit)
       (str/trim out))))
 
+(defn ^{:stratum 0} pushed-head
+  "The commit this monitor pushed to the PR in `pr-info` on top of the
+   head it polled, or nil. `state` is the monitor state."
+  [state pr-info]
+  (let [{:keys [polled pushed]} (get-in state [:fix-heads (:pr/number pr-info)])]
+    (when (= polled (:pr/sha pr-info))
+      pushed)))
+
+(defn ^{:stratum 0} record-pushed-head
+  "`state` noting that this monitor pushed `sha` to the PR in `pr-info`
+   on top of the head it polled."
+  [state pr-info sha]
+  (assoc-in state [:fix-heads (:pr/number pr-info)] {:polled (:pr/sha pr-info) :pushed sha}))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} checked-out-branch
@@ -55,21 +71,15 @@
     (when (and branch sha)
       {:branch branch :sha sha})))
 
-(defn ^{:stratum 1} head-builds-on?
-  "True when commit `sha` is HEAD or an ancestor of it in `worktree-path`.
-   False for a blank sha or one git does not have."
-  [worktree-path sha]
-  (boolean (and (not (str/blank? sha))
-                (git-output worktree-path "merge-base" "--is-ancestor" sha "HEAD"))))
-
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} fix-refusal
   "Nil when a change-request fix may start for `pr-info`; otherwise the
    handler result (a schema/failure carrying :reason) explaining why not,
    after logging it. `config` is the monitor config (:worktree-path
-   :generate-fn :logger)."
-  [{:keys [worktree-path generate-fn logger]} pr-info]
+   :generate-fn :logger); `pushed` is the commit this monitor pushed on
+   top of the PR's polled head (`pushed-head`), or nil."
+  [{:keys [worktree-path generate-fn logger]} pr-info pushed]
   (let [{branch :pr/branch sha :pr/sha} pr-info
         head (when generate-fn (checked-out-branch worktree-path))]
     (cond
@@ -81,7 +91,7 @@
 
       (or (str/blank? branch)
           (not= branch (:branch head))
-          (not (head-builds-on? worktree-path sha)))
+          (not (contains? (disj #{sha pushed} nil) (:sha head))))
       (let [message (messages/system-t :monitor/worktree-not-on-pr-branch
                                        {:branch branch :checked-out (:branch head)
                                         :sha sha :head (:sha head) :path worktree-path})]
