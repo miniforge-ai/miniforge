@@ -22,7 +22,9 @@ arrived from outside the process: there was no inbound route.
    `MessageDigest/isEqual`; a blank secret never validates.
 2. `github/delivery->events`: merged `pull_request` → `:pr/merged`; opened/reopened → `:pr/opened`;
    completed `check_suite` with failure or timed_out → `:pr/ci-failed`, one per same-repository PR
-   the suite lists, carrying `:ci/app` and `:ci/check-suite-id`. GitHub sends one suite per app and
+   the suite lists, carrying `:ci/app` and `:ci/check-suite-id`. Each event's `:pr/branch` is that
+   PR's own head branch, not the suite's `head_branch`: PRs from different branches can point at the
+   suite's commit. GitHub sends one suite per app and
    per Actions workflow run, so a passing suite is not mapped (it says nothing about the PR's other
    checks). Fork PRs, and suites listing no PR (fork suites carry the fork's own branch name and list
    none), map to nothing; so does everything else, `ping` included.
@@ -51,7 +53,8 @@ The webhook must use content type `application/json`.
 
 Signature: GitHub's documented example (checked with `openssl dgst -sha256 -hmac`) and tampering.
 Mapping: payloads built from real GitHub API objects for this repo (merged #2254, open #2259, the
-failing check suite of #2244's CI run). Handler: a real event stream with a collecting subscriber;
+failing check suite of #2244's CI run); a suite listing PRs from two branches gives each its own
+branch. Handler: a real event stream with a collecting subscriber;
 refusals publish nothing; redelivery, in-flight redelivery, refused, thrown and partial publishes;
 a replay under another or no event header, before the genuine delivery and after a refused publish.
 Deliveries: claim lifecycle, eviction, all-in-flight at capacity.
