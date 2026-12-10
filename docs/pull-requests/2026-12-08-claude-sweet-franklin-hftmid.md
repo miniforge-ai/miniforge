@@ -113,7 +113,8 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    `judged-removals` replace `removed-per-file`. Each removed token
    carries the carrier the change routed it through, if any
    (`route-carrier`). A token some producer removed without a route is
-   a candidate, in `removed-per-file`'s order and cap. A token every
+   a candidate, in `removed-per-file`'s order, capped at `max-tokens`
+   once routed tokens are out. A token every
    remover routed is not searched; each route becomes a
    `:stale-references-rerouted` warning. The result carries the warnings
    beside any errors. A producer's requires are read once, and only
@@ -128,6 +129,8 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    `(family`, for a dotted family. Before, an importer requiring through
    `(:require (ai.m.c [interface :as c]))` was never searched. An undotted
    family would also open every call to a function of that name.
+   `removed-tokens` no longer caps each producer at `max-tokens`, so
+   routed keys cannot crowd an unrouted one out of the search.
 6. **`en-US.edn`**: `:stale-references/rerouted`.
 
 ## Limits
@@ -172,7 +175,7 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
 ## Testing Plan
 
 1. **`stale_references_test.clj`**: Layer 0 tests for `import-needles`,
-   `required-names` and `carried-keywords`, and eight end-to-end checks
+   `required-names` and `carried-keywords`, and nine end-to-end checks
    on a temp git repo:
    - run 30: `check-passes-a-key-moved-into-a-required-constructor`,
      also while the constructor's file moves from `.cljc` to `.clj`, in
@@ -212,12 +215,15 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    - `check-denies-a-def-moved-to-a-required-namespace`, reading no
      carrier
    - `check-finds-an-importer-that-requires-through-a-prefix-list`
+   - the rename beside 24 longer keys routed to a newly required
+     namespace: `check-denies-a-rename-beside-more-routed-keys-than-the-cap`
 2. **`stale_references_scope_test.clj`**: the per-producer removal tests
    go through `producer-removals` and `judged-removals`, and a routed
    token that another producer still owes stays a candidate.
-3. **Mutations, each reverted.** Twenty-five mutants were run against
+3. **Mutations, each reverted.** Twenty-six mutants were run against
    these tests, and each failed them:
    - no route at all;
+   - a per-producer cap before routing;
    - a quoted libspec unwrapped;
    - a syntax-quoted carrier base read as known;
    - `:use` read as loading nothing;
@@ -243,8 +249,8 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    - an alias read as its own namespace;
    - no prefix-list needle.
 
-4. All 339 gate tests pass, with 1328 assertions; the two namespaces
-   above hold 43 tests with 199 assertions. clj-kondo reports no
+4. All 340 gate tests pass, with 1329 assertions; the two namespaces
+   above hold 44 tests with 200 assertions. clj-kondo reports no
    findings, and stratum-lint reports none on the changed namespaces.
    `required-names` and `carried-keywords` read all 4064 `.clj` and
    `.cljc` files under `components`, `bases`, `projects` and
