@@ -27,7 +27,9 @@
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.merge-resolution :as sut]
+   [ai.miniforge.workflow.merge-resolution.config :as config]
    [ai.miniforge.workflow.merge-resolution.prompt :as prompt]
+   [ai.miniforge.workflow.messages :as messages]
    [babashka.fs :as fs]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -56,6 +58,12 @@
   (let [f (java.io.File. ^String worktree ^String rel-path)]
     (.mkdirs (.getParentFile f))
     (spit f content)))
+
+(defn- ^{:stratum 0} first-attempt-line
+  [max-iterations]
+  (messages/t :dag.merge.resolution.prompt/iteration
+              {:iteration 1
+               :max-iterations max-iterations}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -178,8 +186,9 @@
             (is (= :merge-resolution (:task/type task)))
             (is (str/includes? (:task/description task) ":a"))
             (is (str/includes? (:task/description task) "src/conflict.txt"))
-            (is (str/includes? (:task/description task) "Resolution attempt 1 of 5")
-                "no :max-iterations given, so the prompt shows the default budget's cap")
+            (is (str/includes? (:task/description task)
+                               (first-attempt-line (:max-iterations (config/default-budget))))
+                "no :max-iterations given, so the prompt shows the configured default cap")
             (is (= "/tmp/wt" (:execution/worktree-path ctx)))
             (is (= ::mock-backend (:llm-backend ctx))
                 "llm-backend is forwarded to the agent invocation context")))))))

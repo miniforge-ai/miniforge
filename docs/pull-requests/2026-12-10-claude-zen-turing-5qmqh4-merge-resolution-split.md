@@ -70,9 +70,10 @@ the namespace alias. Other edits:
   namespace load"; it is a `delay`, so it now says "on first use".
   `resolve-conflict!` names `config/default-budget` as the `:budget`
   default.
-- The prompt section comment became the `merge-resolution.prompt` ns
-  docstring. It no longer says `agent-driven-edit-fn` lands "in a
-  follow-up slice", because it already has.
+- The prompt section comment is replaced by a three-line
+  `merge-resolution.prompt` ns docstring that states the current
+  contract (rule 600). Its stage history is dropped, including the
+  stale claim that `agent-driven-edit-fn` lands "in a follow-up slice".
 - The agent-invocation section comment says the task comes from
   `merge-resolution.prompt` instead of "built above".
 - `merge-resolution-defaults.edn` names `merge-resolution.config` as
@@ -87,6 +88,8 @@ the namespace alias. Other edits:
   `build-resolution-task` computes values inside its map literal, which
   rule 210 now discourages). Reshaping them here would break the
   form-by-form check below.
+- `read-conflict-file` keeps its plain `try`. The move does not edit the
+  catch, and rule 211 lets legacy `try` sites wait.
 - The `merge-resolution` namespace docstring is unchanged.
 
 ### Commit sequence
@@ -101,6 +104,9 @@ switch-over alone is 171 reportable lines, so the PR lands in steps:
    `merge-resolution.prompt`, and pins the default-budget fallback in
    `agent-driven-edit-fn`.
 3. `merge-resolution` calls the new namespaces and drops its copies.
+4. Review fixes: the prompt ns docstring meets rule 600's length limit,
+   and the default-budget assertion builds its expected line from the
+   message catalog and `config/default-budget` instead of literals.
 
 Each commit compiles, passes lint, and passes the tests listed below.
 The PR as a whole has 344 reportable lines.
@@ -117,9 +123,10 @@ Moved code is reviewed as new code (rule 720, obligation 6):
 - `agent-driven-edit-fn` now reaches the budget through
   `config/default-budget`, and no test pinned that fallback. A new
   assertion in `agent-driven-edit-fn-invokes-implementer-with-task-test`
-  checks that the prompt reads "Resolution attempt 1 of 5" when no
-  `:max-iterations` is given. Replacing the fallback with a literal
-  budget of 7 fails it.
+  checks that, when no `:max-iterations` is given, the prompt carries
+  the first-attempt iteration line for the configured default cap. It
+  builds the expected line from the same message key the prompt uses.
+  Replacing the fallback with a literal budget of 7 fails it.
 - `resolve-conflict!` reads all three config accessors. A nil from any
   of them throws in the loop, and the existing loop tests run with the
   default budget and stagnation cap.

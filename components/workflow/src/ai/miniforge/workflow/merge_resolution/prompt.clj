@@ -16,18 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.workflow.merge-resolution.prompt
-  "Resolution prompt builders (Stage 2C, spec §6.1.3): the task input
-   the implementer agent receives from
-   `merge-resolution/agent-driven-edit-fn`. Keeping prompt building
-   apart from the agent-invocation closure lets a policy pack swap
-   catalog templates without touching the invocation wiring.
-
-   Spec §6.1.3 — policy-overridable prompts. The default prompt
-   templates live in the workflow message catalog under
-   :dag.merge.resolution.prompt/*. A loaded policy pack can substitute
-   its own templates through the same plumbing the policy interface
-   already uses for other agent prompts — that override happens at the
-   messages/t lookup layer, not here."
+  "The implementer task for one merge-resolution iteration (spec §6.1.3).
+   Prompt text comes from the workflow message catalog under
+   :dag.merge.resolution.prompt/*, where a policy pack can override it."
   (:require
    [ai.miniforge.workflow.messages :as messages]
    [clojure.java.io :as io]
