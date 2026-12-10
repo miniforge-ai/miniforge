@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-readiness.classifier
   "Turns evidence into a verdict. Ready needs admission to refuse nothing,
-   every image built for its node, every Service to have a ready endpoint,
-   every workload ready, every Job succeeded, and every declared check to
+   every image built for its node, every Job succeeded, every Service to
+   have a ready endpoint, every workload ready, and every declared check to
    pass. The requester's command exiting 0 never makes an environment ready;
    exiting nonzero fails it."
   (:require

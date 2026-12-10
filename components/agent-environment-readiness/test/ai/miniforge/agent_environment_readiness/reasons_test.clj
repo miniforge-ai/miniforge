@@ -25,8 +25,8 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} precedence
-  [:reason/policy-refused :reason/image-architecture-mismatch :reason/service-without-endpoints
-   :reason/dependency-unready :reason/job-failed :reason/check-failed :reason/readiness-timeout
+  [:reason/policy-refused :reason/image-architecture-mismatch :reason/job-failed
+   :reason/service-without-endpoints :reason/dependency-unready :reason/check-failed :reason/readiness-timeout
    :reason/command-failed])
 
 (deftest ^{:stratum 0} test-exit-codes-are-unique-and-nonzero
@@ -39,5 +39,5 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} test-reasons-come-in-precedence-order
-  (is (= precedence (mapv :reason/key (readiness/reasons)))))
+(deftest ^{:stratum 1} test-reasons-come-in-precedence-order-with-codes-80-to-87
+  (is (= (map vector precedence (range 80 88)) (map (juxt :reason/key :reason/exit-code) (readiness/reasons)))))
