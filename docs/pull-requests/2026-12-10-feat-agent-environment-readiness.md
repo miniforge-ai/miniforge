@@ -43,15 +43,16 @@ exit code. This PR adds those values. Running checks and reading a cluster come 
    3. A Service name is an RFC 1035 label, so it has no dots and names no host or address. No check
       has a host, host port, node port or URL key. An image must name its registry and a sha256
       digest, by the Kubernetes provider's settings pattern.
-3. `observed`: one provider-neutral read of an environment: its UID and namespace, admission
-   refusals, workloads with desired and ready counts, each pod's node architecture, image
-   architectures and waiting and terminated reasons, Services with their ports and ready endpoints,
-   and Jobs as running, succeeded or failed.
+3. `observed`: one provider-neutral read of an environment: its UID, namespace and cluster domain,
+   admission refusals, workloads with their kind and desired and ready counts, each pod's node
+   architecture, image architectures and waiting and terminated reasons, Services with their ports
+   and ready endpoints, and Jobs as running, succeeded or failed. The cluster domain is required:
+   clusters can set one other than `cluster.local`.
 4. `verdict`: the evidence (an observed state, at most one result per check, the requester's command
    exit code if it exited) and the verdict shape. A check result holds exactly one observation: a
    status, a connection, an exit code or a timeout. An endpoint reference is a Service name, its
-   `<service>.<namespace>.svc.cluster.local` name, a port and the environment UID; it has no host
-   port.
+   `<service>.<namespace>.svc.<cluster domain>` name, a port and the environment UID; it has no
+   host port.
 5. `reasons` and `resources/config/agent-environment-readiness/reasons.edn`: eight reasons in
    precedence order, exit codes 80 to 87:
    1. `policy-refused`: admission refused an object;
@@ -63,12 +64,13 @@ exit code. This PR adds those values. Running checks and reading a cluster come 
    7. `readiness-timeout`: a declared check has no result, so it did not finish before the
       environment's timeout;
    8. `command-failed`: the requester's command exited nonzero.
-6. `classifier/classify`: one step per condition and subject, such as `:workload-ready/api` or
-   `:check-passed/api-health`. A failed step names its reason and what it saw: a workload's pod
-   reasons, admission's messages, the images built for another architecture. The verdict is ready
-   when no step failed; otherwise its reason is whichever failed reason comes first in precedence
-   order, not whichever step failed first.
-   Endpoints are listed only when ready.
+6. `classifier/classify`: one step per condition and subject, such as
+   `:workload-ready/deployment.api` or `:check-passed/api-health`. A workload's subject is its kind
+   and name, so a Deployment and a StatefulSet with one name give two steps. A failed step names its
+   reason and what it saw: a workload's pod reasons, admission's messages, the images built for
+   another architecture. The verdict is ready when no step failed; otherwise its reason is whichever
+   failed reason comes first in precedence order, not whichever step failed first. Endpoints are
+   listed only when ready.
 7. `interface`: the schemas, `classify` (an `invalid-input` anomaly when the declaration or the
    evidence fails its schema) and `reasons`.
 8. Wiring: the brick joins the `agent-environments` project, the dev and test aliases, and the
@@ -83,8 +85,10 @@ the lowest precedence, so a more specific diagnosis wins when there is one. At l
 required, so a verdict can never be ready on an empty declaration.
 
 A check target is a Service name, not a full DNS name. The judge resolves it as
-`<service>.<namespace>.svc.cluster.local` in the environment's own namespace, which the requester
-does not choose, so a check cannot reach another namespace, a node or an outside host.
+`<service>.<namespace>.svc.<cluster domain>` in the environment's own namespace, which the requester
+does not choose, so a check cannot reach another namespace, a node or an outside host. Endpoint names
+are built the same way from the observed cluster domain; the endpoint reference schema checks their
+shape, not which domain they name.
 
 The exit codes start at 80 to stay clear of shell codes (1, 2, 126 and above) and sysexits (64 to 78),
 so a caller can tell a verdict from a crash. `reasons.edn` is the one place they are set.
@@ -105,9 +109,11 @@ Limits of this change:
 
 1. Nothing runs a check or reads a cluster yet; providers fill in the observed state later.
 2. A result for a check that was not declared is ignored.
-3. Workloads and Jobs are identified by name only; two workloads of different kinds with one name
-   produce two steps with one name.
-4. Endpoint names assume the default cluster domain, `cluster.local` (`cluster-dns-suffix`).
+3. The observed state does not refuse two workloads with one kind and name, or two Jobs with one
+   name; a namespace cannot hold them.
+4. A long cluster domain can make `classify` return an endpoint name over 253 characters, which
+   `EndpointRef` refuses. The observed state does not bound the domain, and `classify` does not
+   validate its own result.
 
 ## Testing Plan
 
@@ -117,7 +123,8 @@ Limits of this change:
    of 1; an empty or blank-executable argv; an unknown key, kind or contract; a qualified check name;
    no checks; a check declared twice.
 2. `evidence_test`: the fixture observed state and evidence are valid. Refused: an unknown key at the
-   state, workload, pod, image, Service and Job levels; two results for one check; a result with two
+   state, workload, pod, image, Service and Job levels; a missing or malformed cluster domain; a
+   missing workload kind or one with a dot; two results for one check; a result with two
    observations or none; an endpoint reference with a host port, node port or host, or a DNS name
    outside the cluster.
 3. `reasons_test`: the table is in precedence order, with unique nonzero exit codes; the table schema
@@ -126,14 +133,17 @@ Limits of this change:
    DNS name; each reason alone decides, with its exit code and no endpoints; with several reasons the
    first in precedence decides and every one is recorded; checks pass only on their expectation;
    command exit 0 never makes the verdict ready; failed steps carry pod reasons; a running Job leaves
-   a dependency unready; invalid input is an anomaly.
-5. Component suite: 19 tests, 125 assertions.
-6. Mutations, one at a time in one JVM: 42 mutants, each caught. They remove each closed map, the
+   a dependency unready; endpoints use a non-default cluster domain; a Deployment and a StatefulSet
+   named `api` give distinct steps; invalid input is an anomaly.
+5. Component suite: 22 tests, 137 assertions. With `opt-in-profile-test`, from the repo root: 24
+   tests, 144 assertions.
+6. Mutations, one at a time in one JVM: 48 mutants, each caught. They remove each closed map, the
    Service-name, port, path, image and cluster DNS patterns, the exit-0 expectation, the argv's
    executable, the contract, the one-check minimum and both uniqueness checks; break the reason table
    (a duplicate code, a zero code, two reasons swapped, the table schema's checks) and precedence; and
    drop each reason from the classifier, let a missing result pass, let exit 0 mean ready, list
-   endpoints when not ready and drop pod reasons from the steps.
+   endpoints when not ready and drop pod reasons from the steps. They also hardcode `cluster.local`
+   again, loosen or drop the cluster domain or the workload kind, and drop the kind from step names.
 7. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
