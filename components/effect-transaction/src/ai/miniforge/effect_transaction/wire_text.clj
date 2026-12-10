@@ -1,0 +1,91 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.effect-transaction.wire-text
+  "The EDN text the store writes for a record's wire form, and the value it
+   reads back from that text.
+
+   Every `inst?` value prints as `#inst \"<ISO-8601>\"` wherever it sits,
+   and `#inst` reads back as a java.time.Instant, the store's one instant
+   type. An Instant keeps its nanoseconds. A java.util.Date reads back as
+   the Instant of the same moment, not as a Date; `normalize-instants` gives
+   a value in that read-back form. Text written before this namespace
+   existed still reads: Clojure printed a Date as `#inst \"...-00:00\"`,
+   which the same reader accepts.
+
+   Printer bindings are fixed, so a caller's `*print-length*`,
+   `*print-level*` or `*print-namespace-maps*` cannot change what is
+   written."
+  (:require
+   [clojure.edn :as edn]
+   [clojure.walk :as walk])
+  (:import
+   [java.time Instant]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} ->instant
+  "The Instant `v` names when it is `inst?`, otherwise `v`. `inst-ms` is the
+   one accessor every `Inst` has, and it is exact for a java.util.Date, whose
+   precision is milliseconds."
+  [v]
+  (cond
+    (instance? Instant v) v
+    (inst? v) (Instant/ofEpochMilli (inst-ms v))
+    :else v))
+
+(defn- ^{:stratum 0} read-instant
+  "The Instant an `#inst` literal names, whatever its UTC offset."
+  ^Instant [^CharSequence iso]
+  (Instant/parse iso))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} inst-literal
+  "`v` as an `#inst` tagged literal when it is `inst?`, otherwise `v`."
+  [v]
+  (if (inst? v)
+    (tagged-literal 'inst (str (->instant v)))
+    v))
+
+(defn ^{:stratum 1} normalize-instants
+  "`value` with every `inst?` in it as the Instant `read-wire` reads back for
+   it, so the instants in a record the store returns equal those it reads."
+  [value]
+  (walk/postwalk ->instant value))
+
+(defn ^{:stratum 1} read-wire
+  "The EDN value `text` holds, every `#inst` read as an Instant. Throws when
+   `text` does not read."
+  [^String text]
+  (edn/read-string {:readers {'inst read-instant}} text))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} print-wire
+  "EDN text for `wire`, every `inst?` in it printed as `#inst`."
+  ^String [wire]
+  (binding [*print-length* nil
+            *print-level* nil
+            *print-meta* false
+            *print-namespace-maps* false
+            *print-dup* false
+            *print-readably* true]
+    (pr-str (walk/postwalk inst-literal wire))))
+
+(comment
+  (read-wire (print-wire {:effect/observed {:at (Instant/now)}})))
