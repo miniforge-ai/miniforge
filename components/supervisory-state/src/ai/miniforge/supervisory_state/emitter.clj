@@ -38,11 +38,20 @@
 
 ;; Diff + emit — publish one event per entity that changed
 (defn- ^{:stratum 0} diff-entries
-  "Return keys in `new-m` whose values differ from `old-m`."
-  [old-m new-m]
+  "Return keys in `new-m` whose values, compared through `compared`, differ
+   from `old-m`."
+  [compared old-m new-m]
   (for [[k v] new-m
-        :when (not= v (get old-m k))]
+        :when (not= (compared v) (compared (get old-m k)))]
     k))
+
+(defn- ^{:stratum 0} attention-condition
+  "An attention item without `:attention/derived-at`. Attention is derived
+   again on every event and stamped with the current time, so two
+   derivations of one unchanged condition differ only there. N3 §3.19
+   calls for an upsert when the condition changes."
+  [item]
+  (dissoc item :attention/derived-at))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -125,15 +134,18 @@
       (attach-entity intervention-entity)))
 
 (defn- ^{:stratum 1} emit-diff!
-  [stream ctor old-m new-m]
-  (doseq [k (diff-entries old-m new-m)]
-    (es/publish! stream (ctor stream (get new-m k)))))
+  ([stream ctor old-m new-m]
+   (emit-diff! stream ctor identity old-m new-m))
+  ([stream ctor compared old-m new-m]
+   (doseq [k (diff-entries compared old-m new-m)]
+     (es/publish! stream (ctor stream (get new-m k))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} diff-and-emit!
   "Compare `old-table` and `new-table`; publish a snapshot event for each
-   entity that was inserted or updated.
+   entity that was inserted or updated. An attention item counts as updated
+   when its condition changes, not its derivation time.
 
    Returns the number of events published, mainly for testing."
   [stream old-table new-table]
@@ -143,7 +155,8 @@
     (emit-diff! stream agent-upserted     (:agents       old-table) (:agents       new-table))
     (emit-diff! stream pr-upserted        (:prs          old-table) (:prs          new-table))
     (emit-diff! stream policy-evaluated   (:policy-evals old-table) (:policy-evals new-table))
-    (emit-diff! stream attention-derived  (:attention    old-table) (:attention    new-table))
+    (emit-diff! stream attention-derived  attention-condition
+                (:attention old-table) (:attention new-table))
     (emit-diff! stream task-node-upserted (:tasks         old-table) (:tasks        new-table))
     (emit-diff! stream decision-upserted  (:decisions     old-table) (:decisions    new-table))
     (emit-diff! stream intervention-upserted (:interventions old-table) (:interventions new-table))

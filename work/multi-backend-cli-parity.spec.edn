@@ -37,6 +37,22 @@
 ;;
 ;; Today only claude is first-class. Parity is foundational for OSS
 ;; adoption — users pick their agent CLI, not ours.
+;;
+;; Canon notes:
+;;   - No normative spec states agent-CLI agnosticism; the theme anchors
+;;     on N11 §6. A backend conformance contract that binds needs an
+;;     operator-approved normative home (this spec's scope names N1).
+;;   - N12 §4.1: overflow MUST be detected from structured token counts,
+;;     never from a backend's error text, which differs per backend and
+;;     per locale. §4.3: it is a distinct terminal error, never retried.
+;;     §4.4: the window lookup uses the effective model. N12 §2: total
+;;     input is input + cache-creation + cache-read tokens.
+;;   - N11 §6.1-§6.2: in governed execution the agent CLI runs inside the
+;;     capsule, spawned through the injectable exec-fn. §6.3: its MCP
+;;     server runs there too, or at a declared network endpoint. §6.4
+;;     defines governance hooks only as Claude's PreToolUse/PostToolUse;
+;;     N11 names no equivalent for other backends, so a backend without
+;;     one cannot meet governed mode yet.
 
 {:spec/title "Multi-backend CLI parity — make codex / cursor-agent / copilot / open-codex first-class planners and implementers"
 
@@ -62,6 +78,8 @@
                  mcp-allowed-tools (today codex-args ignores both).
     - :stream-parser — line-by-line parse function. MUST emit
                        {:delta string :done? bool :usage map} for text,
+                       where :usage carries input, cache-creation and
+                       cache-read tokens (N12 §2),
                        {:tool-call ...} for tool invocations,
                        {:artifact ...} for structured artifact
                        submissions. Tool-call and artifact entries
@@ -73,7 +91,10 @@
     - :session-resume-arg — how to resume (claude uses --resume,
                             codex's equivalent TBD per backend).
     - :error-mapper — translates native error strings to canonical
-                      anomaly keywords.
+                      anomaly keywords, except context overflow, which
+                      comes from token counts (N12 §4.1), never text.
+    - Spawning goes through the injectable exec-fn, so a governed run
+      routes the CLI into the capsule (N11 §6.1-§6.2).
 
   GROUP 2: Fix codex — the observed regression
   - codex-args takes and applies mcp-config + mcp-allowed-tools
@@ -111,6 +132,9 @@
     - resume-via-backend → kill mid-phase, resume, assert continuity
     - error-classification → feed synthetic rate-limit / timeout /
       parse-failure responses, assert correct anomaly keyword
+    - overflow → a usage at or over the effective model's window is
+      classified as overflow and not retried; overflow-like error text
+      with usage under the window is not (N12 §4.1, §4.3)
   CI runs this suite on every backend whose CLI is available in the
   environment (optional / skippable when CLIs aren't installed).
 
@@ -153,7 +177,10 @@
   "Session-resume semantics MUST be documented per backend; parity gaps MUST be surfaced in the config-validation warning"
   "Conformance test suite MUST be skippable when a backend CLI is unavailable (OSS contributors without all CLIs installed)"
   "Non-Claude backends that fail conformance at ship MUST still be usable for non-planning tasks (implement-only, review-only) with a warning"
-  "Localize all user-facing strings (msg/t + en-US.edn)"]
+  "Localize all user-facing strings (msg/t + en-US.edn)"
+  "No backend detects context overflow from error text; overflow comes from structured token counts against the effective model's window, and an overflowed turn is never retried (N12 §4.1, §4.3, §4.4)"
+  "Every backend's CLI is spawned through the injectable exec-fn and reads an MCP config that points at the capsule's MCP server, or a declared endpoint, in governed execution (N11 §6.1-§6.3)"
+  "A backend with no tool-use governance hook equivalent to N11 §6.4 is refused for governed execution with a named parity gap, not run ungoverned"]
 
  :spec/acceptance-criteria
  ["Backend conformance contract defined as a schema or protocol with required fields"
@@ -162,6 +189,8 @@
   "gh-copilot backend: same fixture runs end-to-end"
   "open-codex backend: same fixture runs end-to-end"
   "conformance test suite runs one fixture per supported backend in CI (or clearly skips when CLI unavailable)"
+  "For each backend, a usage at or over the effective model's context window classifies as overflow and is not retried, and overflow-like error text with usage under the window does not"
+  "Each backend's :usage reports input, cache-creation and cache-read tokens"
   "Per-role :llm/backend override works — user can set planner=claude, implementer=codex independently"
   "CLI startup warns when configured backend has parity gaps, naming the specific gap"
   "docs/development-guidelines.md documents backend selection + parity matrix"]

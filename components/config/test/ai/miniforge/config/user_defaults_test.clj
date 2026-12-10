@@ -41,7 +41,10 @@
 
     (testing "defaults name no checkpoint or worktree root: both follow MINIFORGE_HOME"
       (is (nil? (get-in cfg [:workflow :checkpoint-root])))
-      (is (nil? (get cfg :workflow/worktree-root))))))
+      (is (nil? (get cfg :workflow/worktree-root))))
+
+    (testing "a DAG run's tasks run one verify test command at a time by default"
+      (is (= 1 (get-in cfg [:workflow :max-concurrent-test-runs]))))))
 
 (deftest ^{:stratum 0} load-default-config-falls-back-to-edn-resource-test
   (let [orig-resource io/resource]
@@ -56,7 +59,8 @@
         (is (nil? (get-in cfg [:llm :model])))
         (is (nil? (get-in cfg [:agents :default-models])))
         (is (nil? (get-in cfg [:workflow :checkpoint-root])))
-        (is (nil? (get cfg :workflow/worktree-root)))))))
+        (is (nil? (get cfg :workflow/worktree-root)))
+        (is (= 1 (get-in cfg [:workflow :max-concurrent-test-runs])))))))
 
 (deftest ^{:stratum 0} repo-config-support-test
   (testing "repo-config-path appends .miniforge/config.edn to the provided root"

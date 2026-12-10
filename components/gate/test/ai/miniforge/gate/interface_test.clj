@@ -18,7 +18,8 @@
 (ns ai.miniforge.gate.interface-test
   "Tests for the gate component."
   (:require
-   [clojure.test :refer [deftest is testing]]
+   [clojure.test :refer [deftest is testing use-fixtures]]
+   [ai.miniforge.schema.interface :as schema]
    [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.event-stream.interface :as es]
@@ -28,6 +29,8 @@
    [ai.miniforge.gate.test]
    [ai.miniforge.gate.policy]
    [ai.miniforge.gate.format]))
+
+(use-fixtures :once (schema/instrument-fixture 'ai.miniforge.gate.interface))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -227,6 +230,17 @@
       (is (some #(= :gate/started (:event/type %)) events))
       (is (some #(= :gate/failed (:event/type %)) events))
       (is (not (some #(= :gate/passed (:event/type %)) events))))))
+
+(deftest ^{:stratum 0} check-gate-events-name-the-execution-test
+  (testing "given a workflow context (:execution/id, no :workflow/id) → each gate event names the run"
+    (let [stream (es/create-event-stream {:sinks []})
+          run-id (random-uuid)
+          _result (gate/check-gate :syntax {:content "(+ 1 2"}
+                                   {:event-stream stream :execution/id run-id})
+          events (filter #(#{:gate/started :gate/failed} (:event/type %))
+                         (es/get-events stream))]
+      (is (= #{:gate/started :gate/failed} (set (map :event/type events))))
+      (is (every? #(= run-id (:workflow/id %)) events)))))
 
 (deftest ^{:stratum 0} check-gate-works-without-event-stream-test
   (testing "check-gate still works when no event-stream in context"
