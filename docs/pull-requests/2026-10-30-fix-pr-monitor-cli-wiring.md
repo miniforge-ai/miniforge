@@ -27,37 +27,51 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    resume paths. The fix arity (fix task, loop context) runs the task-executor implementer, the same
    generate-fn the PR lifecycle controller uses.
 3. The text arity (classify a comment, answer a question) calls only completion-only (HTTP)
-   backends, with the configured `[:llm :model]`. CLI backends can edit files (codex runs with
+   backends, with the reviewer role's model from the shared agent model policy
+   (`agent/resolve-llm-client-for-role`, now exported from the agent interface): the user's
+   execution-tier setting, else `llm.model`, else miniforge's model for the tier on that backend, so
+   `anthropic-api` works without `llm.model`. CLI backends can edit files (codex runs with
    `--sandbox=workspace-write` and no approvals, cursor with `--force`, claude honours user
    permission settings), so with one of them the text arity returns nil and `mf pr monitor` prints
    that comments are classified by keyword and questions go unanswered.
 4. New `monitor-fix-guard/fix-refusal`, before any budget is spent: a change-request fix runs only
-   when the worktree has the PR's head branch checked out at the PR's head commit. The fix loop
-   commits in that worktree and pushes the branch by name; a matching name alone would let a fork's
-   PR from its own `main` commit onto, and push to, this repository's `main`.
+   when the worktree has the PR's head branch checked out at exactly the polled head commit, or at
+   the commit this monitor pushed on top of it earlier in the cycle, and has no uncommitted or
+   untracked files. The fix loop commits in that worktree and pushes the branch by name: a matching
+   name alone would let a fork's PR from its own `main` commit onto, and push to, this repository's
+   `main`; any other commit could be unpublished local work the push would publish; and the
+   implementer collects every dirty file into its fix. The guard's git probes run in
+   `release/local-git-env`, as the fix loop's git commands do, so an inherited `GIT_DIR` cannot
+   point them at another repository.
 
 ## Testing Plan
 
 1. `pr-monitor-test`: both monitor-starting paths receive a `generate-fn` and the parsed trusted
    set (fails on main); the LLM client and config are stubbed, so no test reads host state.
 2. `pr-monitor-agent-test`: flag parsing, text arity on an HTTP backend, nil on failure, agent
-   backends never called, configured model sent, fix arity delegates to the implementer.
+   backends never called, fix arity delegates to the implementer; with `anthropic-api` and no
+   `llm.model` the prompt's client carries the policy's model.
 3. `monitor-fix-guard-test`: refusals for no generate-fn, another branch, the same branch name at
-   another commit; the handler refuses before spending budget; branch and commit read from a real
-   temporary git repository.
-4. All 37 pr-lifecycle test namespaces pass, including the monitor-state persistence tests updated
-   to run on the PR's head.
+   another commit; the handler refuses before spending budget. On a real temporary git repository:
+   an untracked file or a modified tracked file is refused, an unpushed local commit on the PR's
+   head is refused and the same commit recorded as this monitor's push is not, and the probes use
+   the environment `release/local-git-env` gives. A second change request in one cycle builds on
+   the first fix; a commit the monitor did not push is refused.
+4. After merging main: every pr-lifecycle test namespace, `pr-monitor-test`,
+   `pr-monitor-agent-test`, `main-test` and the agent model tests pass.
 
 ## Deployment Plan
 
-No migration. Operators who want LLM classification and answers configure an HTTP backend
-(`anthropic-api`, `openai-api`, ...); change-request fixes need the monitor to run in a checkout of
-the PR's head.
+No migration. Operators who want LLM classification and answers configure an HTTP backend.
+`anthropic-api` needs no `llm.model`; `openai-api`, `gemini-api`, `openrouter` and `openai-compat`
+still do, because the model policy has no default for them. Change-request fixes need the monitor to
+run in a clean checkout of the PR's head.
 
 ## Related Issues/PRs
 
 - #2267 (merged): task-executor passes the task and worktree to the implementer.
-- #2259: fills the fix task's `:description`.
+- #2259 (merged): fills the fix task's `:description`. The fix prompt on main reads the monitor's
+  `{:body :path :line}` review comments (`fix-prompt/review-change`).
 - Follow-ups: cross-repository detection from `isCrossRepository` in the poller; retrying refused
   comments (the loop advances its watermark before routing; `monitor_loop.clj` needs a split first);
   a tool-disabled completion API in the llm component.
@@ -66,4 +80,4 @@ the PR's head.
 
 - [x] New assertions fail on main
 - [x] Stratum lint, clj-kondo, commit and PR budgets pass
-- [x] Copilot review comments answered
+- [ ] Copilot review comments answered
