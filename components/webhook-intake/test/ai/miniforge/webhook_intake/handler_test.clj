@@ -145,6 +145,25 @@
       (is (= 202 (:status (handler (delivery-request two-pr-failed-suite-body :event "check_suite")))))
       (is (= [2244 2251] (mapv :pr/id @published))))))
 
+(deftest ^{:stratum 2} replay-under-another-event-header-test
+  (testing "the signed body replayed as a ping, or with no event header, publishes and records nothing"
+    (let [{:keys [intake published]} (intake-with-collector)
+          handler (sut/create-handler intake)]
+      (is (= 202 (:status (handler (delivery-request merged-body :event "ping")))))
+      (is (= 202 (:status (handler (update (delivery-request merged-body) :headers dissoc "x-github-event")))))
+      (is (= 202 (:status (handler (delivery-request merged-body)))))
+      (is (= [:pr/merged] (mapv :event/type @published))))))
+
+(deftest ^{:stratum 2} replay-under-another-event-header-after-refusal-test
+  (testing "after a refused publish, a replay as a ping does not mark the delivery done"
+    (let [{:keys [intake published]} (intake-with-collector)
+          handler (sut/create-handler intake)]
+      (is (= 500 (:status (with-redefs [event-stream/publish! (fn [& _] {:rejected? true :reason :workflow-quiesced})]
+                            (handler (delivery-request merged-body))))))
+      (is (= 202 (:status (handler (delivery-request merged-body :event "ping")))))
+      (is (= 202 (:status (handler (delivery-request merged-body)))))
+      (is (= 1 (count @published))))))
+
 (deftest ^{:stratum 2} replay-under-a-fresh-delivery-id-test
   (testing "a captured delivery replayed with a new X-GitHub-Delivery is a redelivery, not a new event"
     (let [{:keys [intake published]} (intake-with-collector)
