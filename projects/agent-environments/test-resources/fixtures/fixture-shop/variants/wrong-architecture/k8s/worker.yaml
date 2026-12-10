@@ -1,0 +1,85 @@
+# Queue worker: confirms one pending order at a time.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: worker-script
+  labels:
+    app: worker
+data:
+  # Takes one pending job with FOR UPDATE SKIP LOCKED, so two workers
+  # never take the same job, then confirms the job's order and marks the
+  # job done in the same statement.
+  worker.sh: |
+    set -eu
+    while :; do
+      psql -X -q -v ON_ERROR_STOP=1 <<'SQL'
+    WITH job AS (
+      SELECT id, order_id FROM queue.jobs
+      WHERE state = 'pending'
+      ORDER BY id
+      LIMIT 1
+      FOR UPDATE SKIP LOCKED
+    ), confirmed AS (
+      UPDATE api.orders SET status = 'confirmed'
+      FROM job WHERE api.orders.id = job.order_id
+    )
+    UPDATE queue.jobs SET state = 'done'
+    FROM job WHERE queue.jobs.id = job.id;
+    SQL
+      sleep 2
+    done
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+  labels:
+    app: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: worker
+  template:
+    metadata:
+      labels:
+        app: worker
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: docker.io/library/postgres:18.7-alpine3.25@sha256:e15a12ac141acb4e40112d57813f9c365e965edaf998301d9aa6bd34ca92ee8f
+          command: ["sh", "/scripts/worker.sh"]
+          env:
+            - name: PGHOST
+              value: db
+            - name: PGUSER
+              value: postgres
+            - name: PGDATABASE
+              value: postgres
+          volumeMounts:
+            - name: scripts
+              mountPath: /scripts
+              readOnly: true
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      volumes:
+        - name: scripts
+          configMap:
+            name: worker-script
