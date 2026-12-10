@@ -70,8 +70,10 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
       message template become `reply-and-resolve`, which posts the message it is given; the interface export is
       renamed with it (nothing outside the component called it).
    2. `run-fix-loop` returns `:reply-posted?`. The handler posts its PR comment only when the follow-up posted
-      no reply (an issue comment has no review thread, or GitHub refused the thread reply), and emits
-      `:pr-monitor/reply-posted` only when a reply was posted.
+      no reply, and emits `:pr-monitor/reply-posted` only when a reply was posted. The handler gives the fix loop
+      a comment id only for a review comment: an issue comment has no review thread, so the fix loop never calls
+      the review-comment replies endpoint for one, and its one reply is the PR comment. A review comment gets the
+      PR comment only when GitHub refuses the thread reply.
    3. The handler renames the poller's `:pr/number` to `:pr/id` where the map enters the fix loop
       (`monitor-handlers/fix-loop-pr`). The fix loop and the event stream key a PR by `:pr/id`, as the monitor's
       own events already do; without the rename the fix loop's `:pr/fix-pushed` event carried `:pr/id nil`.
@@ -106,8 +108,9 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    are faked. gh is asked to write exactly one thread reply, "Fixed in commit `<sha>`.", and to resolve that
    thread; nothing is posted on the PR, and the `:pr/fix-pushed` event carries `:pr/id 7`. Both assertions fail
    without change 8 (the thread got "Fixed in PR #", the PR a second reply, the event `:pr/id nil`). When
-   GitHub refuses the thread reply, the PR gets the one reply. `fix-loop-test` checks that the follow-up gets
-   the commit sha; `github-conversation-test` follows the rename.
+   GitHub refuses the thread reply, the PR gets the one reply. An issue comment gets exactly one PR comment and
+   no replies call (fails without the review-comment check in item 2). `fix-loop-test` checks that the
+   follow-up gets the commit sha; `github-conversation-test` follows the rename.
 
 ## Deployment Plan
 
@@ -124,8 +127,7 @@ monitor's change requests for that checkout are refused and not retried.
   `{:body :path :line}` review comments (`fix-prompt/review-change`).
 - Follow-ups: cross-repository detection from `isCrossRepository` in the poller; retrying refused
   comments (the loop advances its watermark before routing; `monitor_loop.clj` needs a split first);
-  a tool-disabled completion API in the llm component; skipping the thread reply for an issue comment,
-  which has no thread (the reply fails and the PR comment is posted instead).
+  a tool-disabled completion API in the llm component.
 
 ## Checklist
 

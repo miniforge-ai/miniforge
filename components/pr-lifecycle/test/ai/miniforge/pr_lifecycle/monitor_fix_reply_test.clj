@@ -52,6 +52,19 @@
              :comment/created-at "2026-12-01T00:00:00Z" :comment/type :review-comment
              :comment/path "README" :comment/line 1}})
 
+(def ^{:stratum 0} issue-change-request
+  "The same request left as a PR conversation comment, which has no
+   review thread."
+  {:category :change-request
+   :comment {:comment/id 41 :comment/body "Please reword the README"
+             :comment/author "alice" :comment/author-association "MEMBER"
+             :comment/created-at "2026-12-01T00:00:00Z" :comment/type :issue-comment}})
+
+(defn- ^{:stratum 0} pr-reply
+  "The handler's reply on the PR for a fix pushed as `sha`."
+  [sha]
+  (str "Addressed in commit " sha ".\n\n---\n*Fixed by miniforge's autonomous PR monitor.*"))
+
 (defn- ^{:stratum 0} generate-fix
   "The monitor's generate-fn: no text answers, and for a fix task a fix
    that rewrites README."
@@ -61,18 +74,18 @@
 
 (defn- ^{:stratum 0} fake-gh
   "gh answering as GitHub does for one fix's follow-up and the handler's
-   reply, recording each write in `writes`. With `thread-reply?` false,
-   GitHub refuses the in-thread reply."
+   reply, recording in `writes` each write gh is asked for, refused or
+   not. With `thread-reply?` false, GitHub refuses the in-thread reply."
   [writes thread-reply?]
   (fn [args _dir]
     (let [line (str/join " " args)
           ok   #(dag/ok {:output (json/generate-string %)})]
       (cond
         (str/ends-with? (str (nth args 2 nil)) "/replies")
-        (if thread-reply?
-          (do (swap! writes conj [:thread-reply (nth args 2) (last args)])
-              (ok {:id 900 :html_url "https://github.com/acme/app/pull/7#discussion_r900"}))
-          (dag/err :gh-command-failed "HTTP 404: Not Found"))
+        (do (swap! writes conj [:thread-reply (nth args 2) (last args)])
+            (if thread-reply?
+              (ok {:id 900 :html_url "https://github.com/acme/app/pull/7#discussion_r900"})
+              (dag/err :gh-command-failed "HTTP 404: Not Found")))
 
         (= ["gh" "pr" "comment"] (take 3 args))
         (do (swap! writes conj [:pr-comment (nth args 3) (last args)])
@@ -119,9 +132,9 @@
       (finally (fs/delete-tree base)))))
 
 (defn- ^{:stratum 1} route-change-request
-  "Route the change request to a new monitor of `dir` while gh answers as
+  "Route `classified` to a new monitor of `dir` while gh answers as
    `fake-gh` does. Returns [result gh-writes events-on-the-monitor's-bus]."
-  [dir pr-info thread-reply?]
+  [dir pr-info classified thread-reply?]
   (let [writes  (atom [])
         bus     (events/create-event-bus)
         monitor (state/create-monitor {:repo-slug "acme/app" :self-author "miniforge[bot]"
@@ -130,14 +143,14 @@
         gh      (fake-gh writes thread-reply?)]
     (with-redefs [github/run-gh-command gh
                   poller/run-gh gh]
-      [(handlers/route-comment monitor pr-info change-request) @writes (:events @bus)])))
+      [(handlers/route-comment monitor pr-info classified) @writes (:events @bus)])))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} fix-reply-names-the-pushed-commit-test
   (with-pr-checkout
     (fn [dir pr-info]
-      (let [[result writes bus-events] (route-change-request dir pr-info true)
+      (let [[result writes bus-events] (route-change-request dir pr-info change-request true)
             sha (git! dir "rev-parse" "HEAD")]
         (testing "the fix is committed and pushed"
           (is (:success? result))
@@ -154,9 +167,19 @@
   (testing "when GitHub refuses the in-thread reply, the PR gets the one reply"
     (with-pr-checkout
       (fn [dir pr-info]
-        (let [[result writes] (route-change-request dir pr-info false)
+        (let [[result writes] (route-change-request dir pr-info change-request false)
               sha (git! dir "rev-parse" "HEAD")]
           (is (:success? result))
-          (is (= [[:pr-comment "7" (str "Addressed in commit " sha ".\n\n---\n"
-                                        "*Fixed by miniforge's autonomous PR monitor.*")]]
+          (is (= [[:thread-reply "repos/{owner}/{repo}/pulls/7/comments/31/replies"
+                   (str "body=Fixed in commit " sha ".")]
+                  [:pr-comment "7" (pr-reply sha)]]
                  writes)))))))
+
+(deftest ^{:stratum 2} issue-comment-fix-replies-on-the-pr-test
+  (testing "an issue comment has no review thread: no thread reply is tried, and the PR gets the one reply"
+    (with-pr-checkout
+      (fn [dir pr-info]
+        (let [[result writes] (route-change-request dir pr-info issue-change-request false)
+              sha (git! dir "rev-parse" "HEAD")]
+          (is (:success? result))
+          (is (= [[:pr-comment "7" (pr-reply sha)]] writes)))))))

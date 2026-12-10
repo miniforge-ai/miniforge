@@ -226,7 +226,10 @@
                                             :line (:comment/line comment)}]
                                 :affected-files (when (:comment/path comment)
                                                   [(:comment/path comment)])
-                                :comment-id comment-id
+                                ;; The fix loop replies in the comment's review
+                                ;; thread; an issue comment has none.
+                                :comment-id (when (= :review-comment (:comment/type comment))
+                                              comment-id)
                                 :parent-pr-number pr-number}
                   ;; The implementer's session reads only
                   ;; :execution/worktree-path; without it the session's
