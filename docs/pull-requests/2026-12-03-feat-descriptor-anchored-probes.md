@@ -14,7 +14,8 @@ Pinning a root does not bind pathname-based probe I/O to that inode.
 ## Layer and dependencies
 
 Infrastructure foundation after codec #2575 and integration-test placement #2587.
-The concrete next consumer is #2555; #2530 consumes its qualified handles.
+The next consumer is PR #2555: its root qualification runs this probe once both merge.
+PR #2530 calls neither this runner nor the qualified handles from PR #2555 yet.
 This class-1 trusted-host boundary does not accept arbitrary workload commands.
 
 ## Motivation
@@ -22,7 +23,7 @@ This class-1 trusted-host boundary does not accept arbitrary workload commands.
 An admitted root can be substituted during probes and restored before confirmation.
 Qualification must not accept a retained root that was never tested.
 
-## Changes in detail
+## Changes in Detail
 
 Use an identity-checked directory descriptor as the probe process working directory.
 Only packaged probe entrypoints and explicitly selected installed runtimes execute.
@@ -35,7 +36,7 @@ The separate qualifying checker always includes the explicitly selected native b
 It verifies that profile inside the retained-directory child before publication and locks.
 Unsupported profiles refuse; generic primitive success is not storage qualification.
 
-## Testing plan
+## Testing Plan
 
 Reproduce the after-admission A-to-B-to-A race on #2555 before integrating this runner.
 Verify descriptor-bound relative I/O under directory replacement on JVM and Babashka.
@@ -96,16 +97,26 @@ The final native packet passed 93 tests/393 assertions in all four runtime conte
 The adversarial pass consolidated duplicated neutral EDN printing across both storage launchers.
 The changed printer fault still causes two intended failures and zero errors in every context.
 All four changed namespace examples execute in every context.
-Incoming PR documents also needed prose-lint fixes; their technical claims and counts are unchanged.
+Earlier merges on this branch also rewrote fifteen other PRs' documents.
+Those rewrites are now reverted; this PR changes only its own document.
 
-## Deployment plan
+Linux CI on the previous head ran the anchored-probe, Linux mount-table and relative-publication
+integration namespaces in the project integration step, with zero failures and errors.
+The hosted runner's storage does not match a supported profile, so qualification refuses there.
+The qualified-host positive runs only in the local retained-directory harness.
+
+After merging main, the file-durability component suite passed 49 tests/295 assertions on macOS.
+The file-durability project integration namespaces passed 87 tests/361 assertions.
+
+## Deployment Plan
 
 Local qualification probes only. No workload execution or live infrastructure actions.
 No permanent policy apply, recovery authority, or full-stop enforcement is added.
 
-## Related issues/PRs
+## Related Issues/PRs
 
-Foundation for #2555 finding4793860321; downstream authority-file protection and #2530.
+Foundation for review finding 4793860321 on PR #2555; that branch now merges this one.
+PR #2530 does not call this runner.
 
 ## Checklist
 
