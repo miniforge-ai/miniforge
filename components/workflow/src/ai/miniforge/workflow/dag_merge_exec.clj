@@ -47,7 +47,7 @@
   (let [r (merge-git/run-git worktree-path "ls-files" "--unmerged" "-z")
         lines (when (zero? (:exit r))
                 (->> (str/split (str (:out r)) #"\u0000")
-                     (remove str/blank?)))]
+                     (remove empty?)))]
     (->> lines
          (map anomaly/parse-unmerged-line)
          anomaly/summarize-conflicts-by-path)))

@@ -33,7 +33,7 @@
                    {:dir cwd :out :string :err :string :continue true}
                    args)]
       (if (zero? (:exit r))
-        (dag/ok {:output (str/trim (:out r ""))})
+        (dag/ok {:output (:out r "")})
         (dag/err :command-failed (str/trim (:err r ""))
                  {:exit-code (:exit r) :args args})))
     (catch Exception e
@@ -47,7 +47,8 @@
    relative path strings (possibly empty), or a dag/err if git
    itself failed. Paths are verbatim: without `-z`, git C-quotes names
    with non-ASCII bytes, double quotes, backslashes or control
-   characters.
+   characters. Only the empty strings between NULs are dropped, so a
+   name keeps any leading or surrounding whitespace.
 
    Spec §6.1 conflict-input requires this list — the resolution
    agent reads each path's content (via build-resolution-task in
@@ -58,7 +59,7 @@
     (if (dag/ok? r)
       (let [out (:output (:data r))]
         (dag/ok (->> (str/split out #"\u0000")
-                     (remove str/blank?)
+                     (remove empty?)
                      vec)))
       r)))
 
@@ -69,7 +70,7 @@
   [worktree-path ref]
   (let [r (run-cmd worktree-path ["git" "rev-parse" ref])]
     (if (dag/ok? r)
-      (dag/ok {:sha (:output (:data r))})
+      (dag/ok {:sha (str/trim (:output (:data r)))})
       r)))
 
 ;------------------------------------------------------------------------------ Layer 2

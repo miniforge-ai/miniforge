@@ -260,6 +260,15 @@
           (is (= ["say \"hi\".txt"] (:data r))))
         (finally (fs/delete-tree repo))))))
 
+(deftest ^{:stratum 2} extract-conflict-paths-keeps-whitespace-test
+  (testing "given a conflict on a name with leading whitespace, or of
+            whitespace only → the path keeps its whitespace"
+    (doseq [path [" lead.txt" " "]]
+      (let [repo (temp-conflict-repo! path)]
+        (try
+          (is (= [path] (:data (git/extract-conflict-paths repo))))
+          (finally (fs/delete-tree repo)))))))
+
 ;------------------------------------------------------------------------------ resolve-pr-conflicts! (orchestrator)
 (deftest ^{:stratum 2} resolve-pr-conflicts-happy-path-test
   (testing "End-to-end on a real conflicted worktree with an injected

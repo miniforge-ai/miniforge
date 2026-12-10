@@ -79,10 +79,17 @@ pre-commit stratum gate blocks any commit that stages it.
   `git diff --name-only --diff-filter=U -z` and splits on NUL.
 - Docstrings for both say why `-z` is there.
 
-`run-cmd` still trims the command's output. With `-z` the output ends in
-NUL, which `clojure.string/trim` keeps, so only leading whitespace in the
-first path is lost. That trim is on main too and this PR does not change
-it.
+### Commit 3: path names keep their whitespace (review fix)
+
+- `run-cmd` returned stdout trimmed, which stripped leading whitespace
+  from the first path and dropped a whitespace-only name. It now
+  returns stdout as git wrote it; `rev-parse` trims its SHA itself.
+  (`clojure.string/trim` stops at a non-whitespace character, and NUL
+  is not whitespace, so trailing whitespace before a NUL survived.)
+- Both producers drop only the empty strings between NULs, not blank
+  ones, so a whitespace-only name stays in the list. A
+  `git ls-files --unmerged` entry starts with its mode, so this changes
+  nothing for `enumerate-conflicts` beyond consistency.
 
 ## Testing Plan
 
@@ -96,6 +103,10 @@ New regressions, each against a real conflicted merge:
   a conflict on `say "hi".txt` lists exactly that path.
   `temp-conflict-repo!` now takes the conflicted path; the existing
   callers pass `conflict.txt`.
+- `conflict-resolution-test/extract-conflict-paths-keeps-whitespace-test`:
+  conflicts on `lead.txt` and on a file named by one space each list
+  exactly that path. Trimming the output fails both; dropping blank
+  entries fails the second.
 
 The fixtures use ASCII names because the JVM encodes file names with
 `sun.jnu.encoding`, which is ASCII under a POSIX locale: there a fixture
@@ -109,9 +120,9 @@ Run on the JVM:
 
 - After commit 1: `conflict-resolution-test`, `merge-test` and
   `normalize-resolution-shape-test` pass (35 tests, 100 assertions).
-- After commit 2: `conflict-resolution-test`, `dag-merge-exec-test` and
-  `merge-parent-branches-integration-test` pass (32 tests,
-  111 assertions).
+- After commit 3: `conflict-resolution-test`, `dag-merge-exec-test` and
+  `merge-parent-branches-integration-test` pass (33 tests,
+  113 assertions).
 
 stratum-lint reports nothing for the changed files, and `--fix` leaves
 them unchanged. clj-kondo reports no errors or warnings.
