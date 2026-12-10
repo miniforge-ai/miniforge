@@ -40,22 +40,36 @@
          base-refs))
       (file-artifacts/collect-worktree-files working-dir base-refs))))
 
+(defn- ^{:stratum 0} without-session-checkpoint
+  "`artifact` without the session's checkpoint file
+   (`impl-session/session-checkpoint-path`), which the session writes in
+   the working tree before its files are collected; nil when no other
+   file remains."
+  [artifact]
+  (let [files (into [] (remove (comp #{impl-session/session-checkpoint-path} :path))
+                    (:code/files artifact))]
+    (when (seq files)
+      (assoc artifact :code/files files))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} collect-session-artifact
-  "Collect a file artifact from the promoted or written working tree."
+  "Collect a file artifact from the promoted or written working tree,
+   without the session checkpoint (`without-session-checkpoint`)."
   [context session-mode working-dir pre-session-snapshot]
-  (or (collect-promoted-artifact context session-mode working-dir)
-      (if (= :capsule session-mode)
-        (when-let [exec! (:execution/execute-fn context)]
-          (file-artifacts/collect-written-files-via-executor
-           pre-session-snapshot
-           exec!
-           (:execution/executor context)
-           (:execution/environment-id context)
-           working-dir))
-        (file-artifacts/collect-written-files pre-session-snapshot
-                                              working-dir))))
+  (or (without-session-checkpoint
+       (collect-promoted-artifact context session-mode working-dir))
+      (without-session-checkpoint
+       (if (= :capsule session-mode)
+         (when-let [exec! (:execution/execute-fn context)]
+           (file-artifacts/collect-written-files-via-executor
+            pre-session-snapshot
+            exec!
+            (:execution/executor context)
+            (:execution/environment-id context)
+            working-dir))
+         (file-artifacts/collect-written-files pre-session-snapshot
+                                               working-dir)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
