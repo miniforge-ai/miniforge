@@ -21,17 +21,41 @@
    [clojure.test :refer [deftest is testing]]
    [clojure.string :as str]
    [ai.miniforge.config.interface :as config]
+   [ai.miniforge.dag-executor.protocols.impl.worktree.config :as settings]
    [ai.miniforge.dag-executor.protocols.executor :as proto]
    [ai.miniforge.dag-executor.protocols.impl.worktree :as worktree]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as timed-process]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.process :as runtime-process]
    [ai.miniforge.dag-executor.protocols.impl.worktree-git-mock :as git-mock]
    [ai.miniforge.dag-executor.protocols.impl.worktree.archive :as worktree-archive]
    [ai.miniforge.dag-executor.protocols.impl.worktree.archive-steps :as worktree-archive-steps]
    [ai.miniforge.dag-executor.protocols.impl.worktree.executor :as worktree-executor]
    [ai.miniforge.dag-executor.protocols.impl.worktree.paths :as worktree-paths]
    [ai.miniforge.dag-executor.protocols.impl.worktree.provision :as worktree-provision]
-   [ai.miniforge.dag-executor.result :as result]))
+   [ai.miniforge.dag-executor.result :as result]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} interrupt-submodule! [& args]
+  (if (= "submodule" (first (git-mock/subcommand args)))
+    (do (.interrupt (Thread/currentThread)) {:exit runtime-process/interrupted-exit-code :out "" :err "fixture cancelled Git command"})
+    {:exit 0 :out "" :err ""}))
+
+(defn- ^{:stratum 0} cancellation-state [context]
+  {:failure (:throwable context) :interrupted? (.isInterrupted (Thread/currentThread))})
+
+(defn- ^{:stratum 0} submodule-status-result [marker & args]
+  (let [status? (= ["submodule" "status"] (take 2 (git-mock/subcommand args)))
+        stdout (if status? (str marker "a0123456789012345678901234567890123456789 standards/miniforge\n") "")]
+    {:exit 0 :err "" :out stdout}))
+
+(deftest ^{:stratum 0} test-bounded-git-delegates-the-deadline-and-argv-to-the-owned-process-runner
+  (let [seen (atom nil)
+        timeout-ms (get (config/load-config-resource settings/resource-path) :submodule-timeout-ms)]
+    (with-redefs [timed-process/run-runtime-timed (fn [& args] (reset! seen (vec args)) {:exit 124 :out "" :err "deadline"})]
+      (is (= 124 (:exit (worktree/run-git {:timeout-ms timeout-ms} "-C" "/tmp/worktree" "submodule" "update"))))
+      (is (= [timeout-ms {:runtime/executable "git"} "-C" "/tmp/worktree" "submodule" "update"] @seen)))))
 
 ;; ============================================================================
 ;; create-worktree: lock and fallback strategy
@@ -52,6 +76,42 @@
       (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
         (is (result/ok? r))
         (is (= "/tmp/base/task-abc" (:worktree-path (:data r))))))))
+
+(deftest ^{:stratum 0} test-invalid-provisioning-config-does-not-create-a-worktree
+  (let [calls (atom [])]
+    (with-redefs [config/load-config-resource (constantly {:submodule-timeout-ms 0})
+                  worktree/run-git (fn [& args] (swap! calls conj args))
+                  worktree-paths/ensure-directory (fn [path] (swap! calls conj path))]
+      (is (thrown? AssertionError
+                   (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")))
+      (is (empty? @calls)))))
+
+(deftest ^{:stratum 0} test-pinned-submodules-are-ready-before-acquisition-succeeds
+  (let [calls (atom [])]
+    (with-redefs [worktree/run-git (fn [& args] (swap! calls conj (vec args)) {:exit 0 :out "" :err ""})
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      (is (result/ok? (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")))
+      (let [[updated status] (take-last 2 @calls)]
+        (is (= ["-C" "/tmp/base/task-abc" "submodule" "update" "--init" "--recursive" "--checkout" "--" "."] (rest updated)))
+        (is (= ["submodule" "status" "--recursive" "--" "."] (git-mock/subcommand status)))
+        (is (<= 1 (get-in status [0 :timeout-ms]) (get-in updated [0 :timeout-ms])))
+        (is (= ["worktree" "add"] (take 2 (git-mock/subcommand (last (drop-last 2 @calls))))))))))
+
+(deftest ^{:stratum 0} test-submodule-initialization-failure-is-not-a-ready-worktree
+  (let [rolled-back (atom nil)]
+    (with-redefs [worktree/run-git (fn [& args]
+                                 (if (= "submodule" (first (git-mock/subcommand args)))
+                                   {:exit 1 :out "" :err "pinned revision unavailable"}
+                                   {:exit 0 :out "" :err ""}))
+                worktree/remove-worktree (fn [path] (reset! rolled-back path) (result/ok {}))
+                worktree-paths/ensure-directory (fn [_] nil)
+                worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+    (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
+      (is (result/err? r))
+      (is (= :worktree-submodule-init-failed (get-in r [:error :code])))
+      (is (= "pinned revision unavailable" (get-in r [:error :message])))
+      (is (= "/tmp/base/task-abc" @rolled-back))))))
 
 (deftest ^{:stratum 0} create-worktree-resolves-branch-to-sha-before-add-test
   (testing "the parent branch is resolved to its sha before `worktree add -b` so the
@@ -726,3 +786,30 @@
                 "creation must succeed — the warning is advisory, not an error")
             (is @warned?
                 "warning was emitted before creation proceeded")))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-cancelled-submodule-provisioning-cleans-before-restoring-interruption
+  (let [cleanup (atom nil)]
+    (with-redefs [worktree/run-git interrupt-submodule!
+                  worktree/remove-worktree (fn [path] (reset! cleanup {:path path :interrupted? (Thread/interrupted)}))
+                  worktree-paths/ensure-directory (fn [_] nil)
+                  worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+      (let [observed (try+
+                       (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")
+                       (catch Object _ (cancellation-state &throw-context))
+                       (finally (Thread/interrupted)))]
+        (is (instance? InterruptedException (:failure observed)))
+        (is (true? (:interrupted? observed)))
+        (is (= {:path "/tmp/base/task-abc" :interrupted? false} @cleanup))))))
+
+(deftest ^{:stratum 1} test-successful-git-exit-does-not-hide-uninitialized-or-mismatched-submodules
+  (doseq [marker [" " "-" "+" "U"]]
+    (let [rolled-back (atom nil)]
+      (with-redefs [worktree/run-git (partial submodule-status-result marker)
+                    worktree/remove-worktree (fn [path] (reset! rolled-back path) (result/ok {}))
+                    worktree-paths/ensure-directory (fn [_] nil)
+                    worktree-paths/check-legacy-tmp-worktrees! (fn [] nil)]
+        (let [r (worktree-provision/create-worktree "/tmp/base" "/tmp/repo" "task-abc" "main")]
+          (is (= (= " " marker) (result/ok? r)))
+          (is (= (when (not= " " marker) "/tmp/base/task-abc") @rolled-back)))))))

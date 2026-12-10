@@ -16,71 +16,12 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references
-  "Deterministic contract-drift gate: when a change removes a keyword or
-   a def'd name from a file, every remaining reference to it elsewhere
-   in the repo is a silently-broken consumer.
-
-   This gate is a Thesium Codex peg migrated into a mechanism (SPEC
-   §4.4.2.a/§4.5 — the best outcome a peg can have). It enforces the
-   problem node `contract-drift-is-silent` (situation
-   changing-one-side-of-a-boundary; scars knight-capital-flag-reuse,
-   round-format-drift): the trap bench measured eight of eight
-   implementer runs renaming a producer and missing an untested
-   consumer, with the prose warning delivered and read. Prose did not
-   change the outcome; this gate does not rely on prose.
-
-   Mechanics: for each changed file, the before-content is its blob at
-   the task's base commit (`change-base`), and the changed files are
-   those the worktree differs in from that base. HEAD is not the
-   pre-change state once phase-boundary persistence commits an
-   attempt's work. Measured from HEAD, a retry that dropped a key an
-   earlier attempt had added read as removing a key the base never had,
-   and a rename an earlier attempt committed fell out of the changed
-   set (dogfood 2026-12-04: a repo-wide denial on `:anomaly/message`,
-   a key the base did not have in that file). Producers are the changed
-   non-test files that declare a namespace, grouped by namespace family
-   (`ai.miniforge.codex-gap` for `...codex-gap.ledger`). A family's
-   candidate tokens are keywords and def'd names present in a
-   producer's before and absent from THAT producer's after -- judged
-   per file. A token that survives in another changed non-test file
-   (of any family) is still a candidate (trap-bench rep ru3d: report.clj kept
-   `:skipped` as a message-template key while ledger.clj renamed its
-   result key, and a family-wide rule read that as a move and passed
-   the sprung tree); the error names where it survives so the
-   implementer can tell a same-name key from a reference to update.
-   Each candidate is then searched in the family's
-   importers -- files outside the changed set that require the family:
-   the family name opened by a require vector's bracket or preceded by
-   a quote, as a ns :require, a bb.edn :requires, or a quoted require
-   write it (spelled out in `import-needles`; not repeated here, since
-   this docstring would otherwise import every family it names) -- with
-   namespaced keywords searched repo-wide; a line that references the
-   token whole (`token-referenced?`) is a stale reference and fails the
-   gate with the token, its files, and each file's first such line.
-   Three kinds of file are never importers: prose that merely mentions
-   the namespace, test files, and the producer's own
-   component -- the last two are exercised by verify's tests, and this
-   gate exists for the consumer no test covers. Trap-bench series 4:
-   the denial listed the gate's own docstring, a test fixture and a
-   same-component enum use of the keyword next to the real consumer;
-   the implementer fixed the wrong files in rt1/rt2, and in rt3 fixed
-   the right one and was still denied on the spurious ones.
-
-   Why per-family and consumer-scoped (trap-bench repair series 3,
-   rep rs1): the implementer renamed the ledger's :skipped but a changed
-   TEST kept `{:status :skipped}` in another sense, so a global
-   absent-from-every-changed-file rule never saw a removal -- allow, five
-   iterations running. And an unscoped repo-wide search for a bare
-   keyword like :skipped returns dozens of unrelated files, which is
-   noise the implementer cannot act on. Tests are not producers and
-   not a token's new home; consumers are the files that import you.
-
-   Fail-open guards, each surfaced as a warning: no worktree path, no
-   changed-file content, git unavailable. The gate never guesses."
-  (:require [ai.miniforge.gate.git-change :as git-change]
-            [ai.miniforge.gate.messages :as messages]
-            [ai.miniforge.gate.registry :as registry]
-            [clojure.java.shell :as shell]
+  "The :stale-references gate's token analysis, with no I/O: the produced
+   keywords and def'd names a producer's code (`code-text`) loses
+   (`removed-tokens`), the namespace families of the changed producers
+   (`producer-families`), the strings that find a family's importers
+   (`import-needles`), and whether a line references a token whole."
+  (:require [ai.miniforge.gate.stale-references.produced :as produced]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -124,6 +65,26 @@
   "The name bound by a file's (ns ...) form."
   #"\(ns\s+(?:\^\S+\s+|\^\{[^}]*\}\s+)*([A-Za-z][\w.*+!?<>=-]*)")
 
+(def ^{:stratum 0} prose-pattern
+  "The prose in Clojure source: a string literal (docstrings and regex
+   literals included) and a line comment, which ends at a newline or a
+   carriage return as the reader's does. An escape is a backslash and the
+   character after it, a line terminator included (`(?s)`): a regex
+   literal may escape a newline. A character literal is matched whole, as
+   the reader reads it: the character after the backslash, then every
+   character up to whitespace (`Character/isWhitespace` or a comma) or a
+   terminating macro (`\\space`, `\\u0041`). So a quote or semicolon
+   character opens neither, and no part of its name is left as a token.
+   Possessive, so a long string literal cannot overflow the stack."
+  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|;[^\r\n]*+|\\.[^\p{javaWhitespace},;\"@^`~()\[\]{}\\]*+")
+
+(defn- ^{:stratum 0} prose-blank
+  "What `code-text` leaves of a `prose-pattern` match: an empty string
+   literal for a string, so a string type hint such as `^\"[B\"` still
+   reads as metadata, and a space for anything else."
+  [match]
+  (if (str/starts-with? match "\"") "\"\"" " "))
+
 (defn ^{:stratum 0} test-path?
   "Test files are neither producers nor a token's new home. Public for
    tests."
@@ -158,16 +119,6 @@
   (let [s (str token)]
     (and (str/starts-with? s ":") (str/includes? s "/"))))
 
-(defn- ^{:stratum 0} git
-  "Trimmed stdout of a git command in `dir`, or nil on any failure."
-  [dir & args]
-  ;; Plain try, class-only catch at an absolute boundary (std 211 ex. a):
-  ;; a missing git binary must degrade to the gate's fail-open warning.
-  (try
-    (let [{:keys [exit out]} (apply shell/sh "git" "-C" (str dir) args)]
-      (when (zero? exit) (str out)))
-    (catch Exception _ nil)))
-
 (defn ^{:stratum 0} token-present?
   "Whole-token occurrence of `token` in `blob` — boundary-anchored so
    :skip is not counted present because :skipped survives. Public for
@@ -179,24 +130,6 @@
                              "(?![\\w*+!?<>=./-])"))
             (str blob))))
 
-(defn- ^{:stratum 0} grep-hit
-  [path line]
-  ;; git grep -n -z prints path NUL lineno NUL text.
-  (let [[_ lineno text] (str/split line #"\u0000" 3)]
-    {:file path
-     :line (some-> lineno str/trim parse-long)
-     :text (str/trim (str text))}))
-
-(defn- ^{:stratum 0} change-base
-  "The commit the change is measured from: the first resolvable of
-   `git-change/base-candidates`, as the :no-secrets and policy-pack gates
-   resolve it, else HEAD. It is resolved in the worktree, where every
-   other git call here runs."
-  [worktree artifact ctx]
-  (or (git-change/resolve-base {:execution/worktree-path worktree}
-                               (git-change/base-candidates artifact ctx))
-      "HEAD"))
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} ns-name-of
@@ -204,6 +137,13 @@
    scripts without an ns form are data, not producers. Public for tests."
   [content]
   (second (re-find ns-pattern (str content))))
+
+(defn ^{:stratum 1} code-text
+  "`content` with its prose (`prose-pattern`) blanked (`prose-blank`): the
+   text whose keywords and def'd names a producer provides or reads.
+   Public for tests."
+  [content]
+  (str/replace (str content) prose-pattern prose-blank))
 
 (defn ^{:stratum 1} content-tokens
   "The keyword literals and def'd names in `content` that
@@ -219,44 +159,6 @@
           (concat (re-seq keyword-pattern s)
                   (map second (re-seq def-name-pattern s))))))
 
-(defn- ^{:stratum 1} before-content
-  "The content of `path` at `base`, or nil when the file is new."
-  [worktree base path]
-  (git worktree "show" (str base ":" path)))
-
-(defn- ^{:stratum 1} worktree-changed-paths
-  "Every path the worktree has changed against `base` — committed and
-   uncommitted modifications AND untracked files — regardless of which
-   implement attempt produced them. A retry that changes nothing must still be
-   judged on the state the previous attempt left behind; judging only
-   the attempt's own artifact let an empty-diff retry pass vacuously
-   while the stale rename persisted (trap-bench REPAIR DEMONSTRATION,
-   reps rq1-rq3: every run's final iteration was decision :allow on
-   zero files). NUL-delimited and untrimmed, so a name git would quote
-   (non-ASCII, a quote, a leading space) is listed as it is on disk."
-  [worktree base]
-  (let [tracked (str (git worktree "diff" "-z" "--name-only" base "--"))
-        untracked (str (git worktree "ls-files" "-z" "--others" "--exclude-standard"))]
-    (->> (concat (str/split tracked #"\u0000") (str/split untracked #"\u0000"))
-         (remove empty?)
-         distinct
-         vec)))
-
-(defn- ^{:stratum 1} referencing-files
-  "Repo files outside `changed-paths` mentioning `needle`, named as on
-   disk (NUL-delimited, as `worktree-changed-paths` lists them). Always a
-   whole-repo `git grep` -- cheap, and the argv stays constant-size;
-   scoping to importers is a set intersection in the caller, never a
-   pathspec list that could outgrow the OS argument limit."
-  [worktree changed-paths needle]
-  ;; -e makes the needle an explicit pattern — it can never be parsed
-  ;; as an option or pathspec regardless of its first character.
-  (when-let [out (git worktree "grep" "-I" "-l" "-z" "-F" "-e" needle "--")]
-    (->> (str/split out #"\u0000")
-         (remove empty?)
-         (remove (set changed-paths))
-         vec)))
-
 (defn ^{:stratum 1} token-referenced?
   "Whether `line` refers to `token`, read as `token-present?` reads it.
    A def'd name also counts after an `alias-qualifier` (`p/read-ledger`),
@@ -268,29 +170,20 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn- ^{:stratum 2} first-hit
-  "`{:file :line :text}` for the first line of `path` that references
-   `token` (`token-referenced?`) -- the evidence an implementer can act
-   on without re-running the search. Nil when no line does."
-  [worktree token path]
-  (when-let [out (git worktree "--literal-pathspecs" "grep" "-n" "-z" "-I" "-F"
-                     "-e" token "--" path)]
-    (->> (str/split-lines out)
-         (remove str/blank?)
-         (map #(grep-hit path %))
-         (filter #(token-referenced? (:text %) token))
-         first)))
-
 (defn ^{:stratum 2} removed-tokens
-  "Tokens present in some before-content and absent (as whole tokens)
-   from every after-content, longest first (a rename's long form is the
-   real contract; its fragments are noise). Public for tests."
+  "Tokens some before-content produces (`produced/tokens`, which reads
+   the content itself, of those in its code (`code-text`)) that no
+   after-content names, read or written: as a whole token in its code, or
+   as a keyword it holds or a key it destructures (`produced/names`).
+   Longest first (a rename's long form is the real contract; its
+   fragments are noise). Public for tests."
   [befores afters]
-  (let [before-tokens (reduce into #{} (map content-tokens befores))
-        after-blob (str/join "\n" (map str afters))]
+  (let [before-tokens (reduce into #{} (map #(produced/tokens % (content-tokens (code-text %))) befores))
+        after-names   (reduce into #{} (map produced/names afters))
+        after-blob    (str/join "\n" (map code-text afters))]
     (->> before-tokens
          (remove #(< (count %) min-token-length))
-         (remove #(token-present? after-blob %))
+         (remove #(or (contains? after-names %) (token-present? after-blob %)))
          (sort-by (comp - count))
          (take max-tokens)
          vec)))
@@ -311,137 +204,3 @@
                 acc)))
           {}
           paths))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn ^{:stratum 3} removed-per-file
-  "Tokens removed from any single producer: present in a file's before
-   and absent from that same file's after. `after-of` maps path to
-   after-content; a producer with no after-content -- deleted, or
-   unreadable -- has lost every token it had. Longest first,
-   deduplicated. Public for tests."
-  [befores paths after-of]
-  (->> (map (fn [before path]
-              (removed-tokens [before] [(get after-of path "")]))
-            befores paths)
-       (apply concat)
-       distinct
-       (sort-by (comp - count))
-       (take max-tokens)
-       vec))
-
-;------------------------------------------------------------------------------ Layer 4
-
-(defn ^{:stratum 4} check-stale-references
-  "Gate check (see ns docstring). `artifact` is the implement phase
-   output; changed files ride on :code/files ({:path :content :action})
-   with :code/file-paths as the path fallback.
-
-   `before-of`/`after-of`/`stale` are computed up front, unconditionally
-   -- each is nil-safe on its own (a nil `worktree` or empty `paths`
-   just flows through as empty results) and the work is cheap, so
-   guarding each behind its own nesting level bought nothing but extra
-   conditional depth."
-  [artifact ctx]
-  (let [worktree (get ctx :execution/worktree-path)
-        files (:code/files artifact)
-        git-ok? (and worktree (some? (git worktree "rev-parse" "--git-dir")))
-        artifact-paths (or (seq (keep :path files)) (:code/file-paths artifact))
-        base (when git-ok? (change-base worktree artifact ctx))
-        ;; CUMULATIVE: the attempt's artifact plus everything the worktree
-        ;; already carries against the base — see worktree-changed-paths.
-        paths (vec (distinct (concat artifact-paths
-                                     (when git-ok? (worktree-changed-paths worktree base)))))
-        artifact-content (into {} (map (juxt :path :content)) files)
-        before-of (when (and git-ok? (seq paths))
-                    (into {} (keep (fn [path]
-                                     (when-let [b (before-content worktree base path)]
-                                       [path b])))
-                          paths))
-        after-of (when (seq paths)
-                   (into {} (keep (fn [path]
-                                    (when-let [a (or (get artifact-content path)
-                                                     (try (slurp (str worktree "/" path))
-                                                          (catch Exception _ nil)))]
-                                      [path a])))
-                         paths))
-        stale (into []
-                    (for [[family {:keys [befores] producer-paths :paths}] (producer-families paths before-of)
-                          ;; A family nobody names any more (renamed out of
-                          ;; the worktree) has NO consumers -- an empty set,
-                          ;; so its bare tokens match nothing.
-                          :let [own-component (some component-dir producer-paths)
-                                consumers (delay (into #{}
-                                                       (comp (mapcat #(referencing-files worktree paths %))
-                                                             (remove test-path?)
-                                                             (remove #(and own-component
-                                                                           (str/starts-with? % own-component))))
-                                                       (import-needles family)))]
-                          token (removed-per-file befores producer-paths after-of)
-                          :let [in-scope? (if (namespaced-keyword? token)
-                                            (constantly true)
-                                            @consumers)
-                                hits (into [] (comp (filter in-scope?)
-                                                    (keep #(first-hit worktree token %))
-                                                    (take max-files-per-token))
-                                           (referencing-files worktree paths token))
-                                files (mapv :file hits)
-                                survives-in (->> after-of
-                                                 (keep (fn [[path a]]
-                                                         (when (and (not (test-path? path))
-                                                                    (token-present? a token))
-                                                           path)))
-                                                 sort
-                                                 (take max-files-per-token)
-                                                 vec)]
-                          :when (seq files)]
-                      {:type :stale-reference
-                       :token token
-                       :family family
-                       :files files
-                       :hits hits
-                       :survives-in survives-in
-                       :message (str (messages/t :stale-references/stale
-                                                 {:token token
-                                                  :files (str/join ", " files)})
-                                     (when (seq survives-in)
-                                       (str " " (messages/t :stale-references/survives
-                                                            {:files (str/join ", " survives-in)})))
-                                     (str/join "" (map #(str "\n" (messages/t :stale-references/hit %))
-                                                       hits)))}))]
-    (cond
-      (empty? paths)
-      {:passed? true}
-
-      (nil? worktree)
-      {:passed? true
-       :warnings [{:type :stale-references-skipped
-                   :message (messages/t :stale-references/no-worktree)}]}
-
-      (not git-ok?)
-      {:passed? true
-       :warnings [{:type :stale-references-skipped
-                   :message (messages/t :stale-references/git-unavailable)}]}
-
-      (empty? after-of)
-      {:passed? true
-       :warnings [{:type :stale-references-skipped
-                   :message (messages/t :stale-references/no-content)}]}
-
-      (seq stale)
-      {:passed? false :errors stale}
-
-      :else
-      {:passed? true})))
-
-;------------------------------------------------------------------------------ Layer 5
-
-(defmethod ^{:stratum 5} registry/get-gate :stale-references
-  [_]
-  {:name :stale-references
-   :description (messages/t :stale-references/description)
-   :check check-stale-references
-   :repair nil})
-
-;; Registry
-(registry/register-gate! :stale-references)

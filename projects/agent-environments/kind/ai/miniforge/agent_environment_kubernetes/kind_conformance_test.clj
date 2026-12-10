@@ -107,6 +107,14 @@
 
 (def ^{:stratum 0} ran-file "/work/ran")
 
+(def ^{:stratum 0} stuck-wait-seconds
+  "The ready timeout for settings declaring a service that never passes its probe."
+  15)
+
+(def ^{:stratum 0} up-marker
+  "The file the passing service writes in its own /tmp once started, and its probe looks for."
+  "/tmp/up")
+
 (def ^{:stratum 0} link-target-text "real")
 
 (def ^{:stratum 0} decoy-text "decoy")
@@ -154,12 +162,36 @@
   [target]
   (update target :target/uid #(str (random-uuid) (subs % (str/index-of % "/")))))
 
+(defn- ^{:stratum 0} container-running?
+  "True when kubectl shows `container` running in the one pod of `leased`'s namespace."
+  [settings leased container]
+  (let [query (str "jsonpath={.items[0].status.containerStatuses[?(@.name==\"" container "\")].state.running.startedAt}")
+        listed (kubernetes/kubectl-run settings ["get" "pods" "-n" (:target/namespace leased) "-o" query] nil)]
+    (not (str/blank? (:kubectl/out listed)))))
+
 (defn- ^{:stratum 0} forced-target
   "A target outside the lifecycle, for a provision forced past preflight."
   []
   {:target/namespace (str "mf-env-kind-" (subs (str (random-uuid)) 0 8)) :target/uid nil :target/generation 1})
 
+(defn- ^{:stratum 0} busybox-service
+  "A declared service on the shipped image, running `command` and probed by `probe-argv`."
+  [service-name command probe-argv limits]
+  {:service/name service-name
+   :service/image (:kubernetes/image (kubernetes/default-settings))
+   :service/command command
+   :service/ready {:probe/exec probe-argv}
+   :service/limits limits})
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} up-service
+  "A service that passes its probe once it has started."
+  (busybox-service "up" ["sh" "-c" (str "touch " up-marker " && exec tail -f /dev/null")] ["test" "-e" up-marker] small-limits))
+
+(def ^{:stratum 1} stuck-service
+  "A service that runs but never passes its probe."
+  (busybox-service "stuck" ["tail" "-f" "/dev/null"] ["false"] small-limits))
 
 (def ^{:stratum 1} plant-command
   "Plant links a workload could leave in /work: two that leave the scratch
@@ -371,3 +403,37 @@
         (testing "given those settings → a cancel still stops the work"
           (is (= [:outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! restyled leased))))))
         (finally (is (= [:outcome/applied] (cleanup-outcomes restyled leased)) "the environment is removed under other settings"))))))
+
+(deftest ^{:stratum 2} test-an-acquire-waits-for-every-declared-service
+  (when (local-kind? context kubeconfig)
+    (let [base (settings context kubeconfig)
+          serving (kubernetes/create-provider (assoc base :kubernetes/services [up-service]))
+          stuck-settings (assoc base :kubernetes/services [up-service stuck-service] :kubernetes/ready-timeout-seconds stuck-wait-seconds)
+          stuck (kubernetes/create-provider stuck-settings)]
+      (testing "given a service that passes its probe → the acquire returns with it ready, every step applied"
+        (let [target (forced-target)
+              provisioned (protocol/provision! serving target (shared-request))
+              leased (assoc target :target/uid (:provision/uid provisioned))]
+          (try
+            (is (= [:step/namespace :step/workload :step/workload-ready :service-ready/up :step/pod-ready]
+                   (mapv :step/name (:provision/steps provisioned))))
+            (is (every? #{:outcome/applied} (map :step/outcome (:provision/steps provisioned))))
+            (is (true? (:observed/ready? (protocol/observe serving leased))))
+            (is (= 1 (:exec/exit (protocol/exec! serving leased {:exec/argv ["test" "-e" up-marker] :exec/timeout-ms probe-timeout-ms})))
+                "the workload does not see the service's /tmp")
+            (is (= [:outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! serving leased)))))
+            (is (true? (:observed/ready? (protocol/observe serving leased))) "a cancel leaves the service running")
+            (finally (is (= [:outcome/applied] (cleanup-outcomes serving leased)) "the environment is removed")))))
+      (testing "given a service whose probe never passes → its step failed at the bound while it runs, and the environment is never ready"
+        (let [target (forced-target)
+              started (System/nanoTime)
+              provisioned (protocol/provision! stuck target (shared-request))
+              waited-seconds (/ (- (System/nanoTime) started) 1e9)
+              leased (assoc target :target/uid (:provision/uid provisioned))]
+          (try
+            (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/failed :outcome/failed]
+                   (mapv :step/outcome (:provision/steps provisioned))))
+            (is (<= stuck-wait-seconds waited-seconds) "the acquire waited the whole bound")
+            (is (container-running? stuck-settings leased (:service/name stuck-service)) "the stuck service is running")
+            (is (false? (:observed/ready? (protocol/observe stuck leased))))
+            (finally (is (= [:outcome/applied] (cleanup-outcomes stuck leased)) "the environment is removed"))))))))

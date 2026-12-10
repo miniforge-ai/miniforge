@@ -21,7 +21,7 @@
    classpath, and the gate result for that command's outcome."
   (:require
    [ai.miniforge.gate.messages :as messages]
-   [ai.miniforge.gate.shell :as gate-shell]
+   [ai.miniforge.gate.shell-quote :as shell-quote]
    [clojure.edn :as edn]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -345,9 +345,9 @@
    clojure.main loads a classpath user.clj before the program's bound
    starts."
   [aliases targets bound-ms]
-  (let [cli        (str "clojure -Sdeps " (gate-shell/shell-quote (str "{:aliases {" no-main-alias " {:main-opts []}}}")))
+  (let [cli        (str "clojure -Sdeps " (shell-quote/command-line [(str "{:aliases {" no-main-alias " {:main-opts []}}}")]))
         alias-flag (str "-M" (str/join (map str (conj (vec aliases) no-main-alias))))
-        no-deps    (str "{ echo " (gate-shell/shell-quote (readable-str no-deps-report))
+        no-deps    (str "{ echo " (shell-quote/command-line [(readable-str no-deps-report)])
                         "; exit " no-deps-exit-code "; }")
         script     (str "[ -f deps.edn ] || " no-deps "\n"
                         "kept=; [ -e .cpcache ] && kept=1\n"

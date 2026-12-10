@@ -27,7 +27,7 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.agent.implementer.session :as impl-session]
    [ai.miniforge.agent.planner :as planner]
-   [ai.miniforge.agent.reviewer :as reviewer]
+   [ai.miniforge.agent.reviewer.session :as reviewer-session]
    [ai.miniforge.agent.tester :as tester]
    [ai.miniforge.agent.tool-policy :as policy]
    [ai.miniforge.agent.tool-supervisor :as sut]))
@@ -256,7 +256,7 @@
     (doseq [[role tools] {:implementer @#'impl-session/implementer-disallowed-tools
                           :planner     @#'planner/planner-disallowed-tools
                           :tester      @#'tester/tester-disallowed-tools
-                          :reviewer    @#'reviewer/reviewer-disallowed-tools}
+                          :reviewer    @#'reviewer-session/reviewer-disallowed-tools}
             tool tools]
       (is (= "deny" (decision role tool {})) (str role " " tool)))))
 

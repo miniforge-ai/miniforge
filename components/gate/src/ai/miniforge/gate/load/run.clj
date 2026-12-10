@@ -22,10 +22,9 @@
    :execution/worktree-path otherwise, as `git-change/run` routes git.
    Both return {:exit :out :err :timed-out?}."
   (:require
-   [ai.miniforge.gate.shell :as gate-shell]
+   [ai.miniforge.gate.shell-quote :as shell-quote]
    [ai.miniforge.subprocess.interface :as subprocess]
    [babashka.process :as process]
-   [clojure.string :as str]
    [slingshot.slingshot :refer [try+]])
   (:import (java.util.concurrent TimeUnit)))
 
@@ -61,7 +60,7 @@
   [ctx argv timeout-ms]
   (let [exec!     (get ctx :execution/execute-fn)
         workdir   (get ctx :execution/capsule-workdir)
-        command   (str/join " " (map gate-shell/shell-quote argv))
+        command   (shell-quote/command-line argv)
         opts      (cond-> {:timeout-ms timeout-ms} workdir (assoc :workdir workdir))
         r         (exec! (get ctx :execution/executor) (get ctx :execution/environment-id)
                          command opts)

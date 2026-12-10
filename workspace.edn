@@ -57,7 +57,14 @@
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
                                           "tool-registry"
-                                          "workflow-compliance-scanner"]}
+                                          "workflow-compliance-scanner"]
+                              ;; cli's tests assume the full product: workflow-runner's
+                              ;; context-test requires phase-software-factory, which this
+                              ;; project does not contain, and home-agreement-test expects
+                              ;; the CLI home to be the components' ~/.miniforge, where this
+                              ;; project's app profile names ~/.miniforge-core. miniforge and
+                              ;; miniforge-tui test cli.
+                              :test {:exclude ["cli"]}}
             "miniforge"      {:alias "cli"
                               ;; Same pattern: workflow-*/phase-deployment are bundled so the
                               ;; CLI has every phase/workflow interceptor on the classpath at

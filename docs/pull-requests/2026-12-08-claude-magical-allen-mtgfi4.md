@@ -71,14 +71,14 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1293 reportable lines, over the 600-line budget; the override and its
+is 1272 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
 
-- `gate/shell.clj`: `shell-quote`, extracted from `git-change/run` so that
-  `load/run` can reuse it.
-- `gate/load/run.clj`: runs a command where the checkout is.
+- `gate/load/run.clj`: runs a command where the checkout is. It and
+  `load/program.clj` quote through `gate/shell_quote.clj`'s `command-line`,
+  which #2700 extracted from `git-change/run`.
   `run-in-capsule` uses `:execution/execute-fn` in
   `:execution/capsule-workdir`. An executor error that carries no output
   streams keeps its message as the failure output. `run-on-host` uses babashka.process in

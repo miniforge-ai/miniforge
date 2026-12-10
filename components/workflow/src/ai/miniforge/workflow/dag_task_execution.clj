@@ -39,7 +39,10 @@
   "Extract the most informative error message from a failed sub-workflow result.
    Digs into phase results to find rate limit messages and other details
    that may not appear in the top-level execution errors.
-   Prioritizes rate-limit messages so the DAG orchestrator can detect them.
+   Prioritizes rate-limit messages so the DAG orchestrator can detect them,
+   except a verify error verify judged not a rate limit, or a timeout
+   (`runner-failure-source/rate-limit-candidates`): read as one, a failing test
+   would send the task to rate-limit recovery instead of failing it.
 
    When neither the run nor any phase records an error message, a failed
    phase's result error message is used
@@ -58,9 +61,10 @@
         phase-errors (->> phase-results
                           (keep #(get-in % [:error :message]))
                           (filter not-empty))
+        rate-limit-candidates (failure-source/rate-limit-candidates (:execution/phase-results result))
         rate-limit-msg (first (filter #(re-find #"(?i)rate.?limit|429|hit your limit|quota.?exceeded"
                                                 (str %))
-                                      (cons execution-error phase-errors)))]
+                                      (cons execution-error rate-limit-candidates)))]
     (or rate-limit-msg
         execution-error
         (first phase-errors)
@@ -112,6 +116,13 @@
                (if anomaly (:anomaly/message anomaly) error)
                (cond-> {:task-id task-id :metrics (:metrics wf-result)}
                  anomaly (assoc :merge/anomaly anomaly))))))
+
+(defn ^{:stratum 0} runs-sub-workflow?
+  "True when a task in CONTEXT runs its sub-workflow through
+   :execution/run-pipeline-fn, which an :llm-backend selects. Without one
+   the task gets a placeholder result."
+  [context]
+  (boolean (:llm-backend context)))
 
 (defn ^{:stratum 0} placeholder-result [task-id description]
   (dag/ok {:task-id task-id
@@ -193,7 +204,7 @@
   (let [task-id (:task/id task-def)
         description (:task/description task-def "Implement task")]
     (try
-      (if (:llm-backend context)
+      (if (runs-sub-workflow? context)
         (workflow-result->dag-result task-id description (run-mini-workflow task-def context))
         (placeholder-result task-id description))
       (catch InterruptedException ie

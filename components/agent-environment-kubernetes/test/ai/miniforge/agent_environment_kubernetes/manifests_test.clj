@@ -71,3 +71,33 @@
   (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request))]
     (is (not (contains? spec :runtimeClassName)))
     (is (not (contains? spec :nodeSelector)))))
+
+(deftest ^{:stratum 1} test-pod-tolerates-only-the-runtime-specified-taint
+  (let [tolerations [fx/workload-pool-toleration]
+        runtime (assoc kata-runtime :runtime/tolerations tolerations)
+        spec (:spec (manifests/pod-manifest (fx/settings) runtime fx/placed fx/request))]
+    (is (= tolerations (:tolerations spec)))
+    (is (not (contains? (manifests/placement kata-runtime) :tolerations)))))
+
+(deftest ^{:stratum 1} test-each-declared-service-is-a-probed-container-with-its-own-tmp
+  (let [spec (:spec (manifests/pod-manifest (assoc (fx/settings) :kubernetes/services fx/services) default-runtime fx/placed fx/request))
+        [workload db cache] (:containers spec)
+        tmp-of #(set (map :name (:volumeMounts %)))]
+    (testing "given two services → the workload first, then each service by name"
+      (is (= ["workload" "db" "cache"] (mapv :name (:containers spec)))))
+    (testing "given a command probe and a TCP probe → each container's readiness probe, on the settings' timing"
+      (is (= (get-in fx/services [0 :service/ready :probe/exec]) (get-in db [:readinessProbe :exec :command])))
+      (is (= (get-in fx/services [1 :service/ready :probe/tcp-port]) (get-in cache [:readinessProbe :tcpSocket :port])))
+      (is (= (:kubernetes/probe-period-seconds (fx/settings)) (get-in cache [:readinessProbe :periodSeconds])))
+      (is (= (:kubernetes/probe-timeout-seconds (fx/settings)) (get-in cache [:readinessProbe :timeoutSeconds]))))
+    (testing "given a command and environment variables → both, the variables in name order"
+      (is (= (get-in fx/services [0 :service/command]) (:command db)))
+      (is (= [{:name "A_USER" :value "agent"} {:name "Z_MODE" :value "test"}] (:env db)))
+      (is (not (contains? cache :command))))
+    (testing "given any service → hardened as the workload, with a /tmp no other container mounts"
+      (is (= (:securityContext workload) (:securityContext db)))
+      (is (= #{"tmp-db"} (tmp-of db)))
+      (is (= #{"tmp-cache"} (tmp-of cache)))
+      (is (not-any? #{"tmp-db" "tmp-cache"} (tmp-of workload)))
+      (is (every? :emptyDir (:volumes spec)))
+      (is (= {:cpu "100m" :memory "128Mi" :ephemeral-storage "64Mi"} (get-in cache [:resources :limits]))))))

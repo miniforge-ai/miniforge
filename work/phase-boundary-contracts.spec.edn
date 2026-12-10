@@ -9,19 +9,42 @@
 ;; malli-single-source; the spec+malli DSL is deliberately left behind).
 ;;
 ;; Depends on phase-transition-graph-validator.spec.edn: that spec builds the
-;; transition graph this one walks for chain compatibility, and adds the
-;; :phase/input / :phase/output declarations to the phase config shape.
+;; transition graph this one walks for chain compatibility. This spec adds
+;; the schema declarations to the phase config shape.
+;;
+;; Canon notes:
+;;   - N2 §4.4: a phase receives its whole :phase/input-context, including
+;;     :prior-phases (every completed phase's output), knowledge patterns
+;;     and active packs, not only its predecessor's output. Review takes
+;;     implementation artifacts across verify (N2 §3.2.5). Chain
+;;     compatibility therefore checks a phase's input against what every
+;;     path to it accumulates.
+;;   - N2 §4.4.1 already uses :phase/output for the output VALUE in a
+;;     phase's next context, and N1 §2.2 names :phase/input-context and
+;;     :phase/output-context. A config key holding a schema ref needs a
+;;     name that cannot be read as either; this spec uses
+;;     :phase/input-schema and :phase/output-schema.
+;;   - N2 §3.2 defines each canonical phase's output schema (Plan output
+;;     schema, Implement output schema, ...). The shipped declarations
+;;     encode those, not shapes re-derived from the code.
+;;   - N3 §6: an unregistered event type MUST NOT be emitted, and §6.2
+;;     requires a past-tense name. The Level-2 event needs an
+;;     operator-approved N3 amendment (§6.1); :phase/schema-violation is a
+;;     noun, so the amendment names it (e.g. :phase/schema-violated).
 
-{:spec/title "Phase boundary contracts — declare + enforce :phase/input/:output (Ixi pattern, re-derived)"
+{:spec/title "Phase boundary contracts — declare + enforce :phase/input-schema/:phase/output-schema (Ixi pattern, re-derived)"
 
  :spec/description
  "Give phases formal contracts and enforce them at the boundary with the right
   cost profile in dev vs production. Two parts.
 
   PART A — Declare + load-time chain compatibility.
-  Phase configs gain `:phase/input` and `:phase/output` Malli schema refs.
-  At chain load time, walk each `A -> B` edge (graph from the transition-graph
-  validator) and check that A's `:phase/output` satisfies B's `:phase/input`.
+  Phase configs gain `:phase/input-schema` and `:phase/output-schema` Malli
+  schema refs (not `:phase/input`/`:phase/output`; see the canon notes).
+  At chain load time, walk the graph from the transition-graph validator
+  and check, for each phase B, that the outputs of the phases on every
+  path to B, plus the context N2 §4.4 always supplies, satisfy B's
+  `:phase/input-schema`.
   An incompatible transition FAILS AT LOAD TIME with an actionable message
   naming the chain, the edge, and the missing/mismatched keys — turning
   'wrong shape flows silently until a downstream crash' into a startup error.
@@ -39,8 +62,8 @@
 
   PART C — Production third tier (the ixi-lacks addition).
   On a Level-2 (conforming-passthru) production validation FAILURE, do not
-  merely log: emit a structured `:phase/schema-violation` event to the
-  event-stream (telemetry without crashing), observable in the observe loop and
+  merely log: emit a structured, N3-registered schema-violation event to
+  the event-stream (telemetry without crashing), observable in the observe loop and
   overlayable on the phase graph. Net strategy: dev throws (Level 1);
   production-with-validation emits an event and continues degraded (Level 2 +
   N3); production fast-path skips (Level 2 off).
@@ -69,18 +92,21 @@
   "New `boundary-validation` component is DISTINCT from the existing `boundary` component (which is exception->anomaly->chain, not schema validation) — do not merge or rename"
   "asserting-passthru MUST compile out under :elide-asserts true (zero runtime cost in release builds)"
   "conforming-passthru MUST honor `*validate-boundaries*`: false = skip all validation (fast path); true = full Malli check"
-  "A production (Level-2) validation failure emits a :phase/schema-violation event and continues degraded — it does NOT throw/crash the run (telemetry, not a hard stop); dev (Level-1) still throws"
-  "Load-time chain compatibility failure is LOUD and fails fast (refuse to start), naming chain + edge + missing keys"
+  "A production (Level-2) validation failure emits the N3-registered schema-violation event and continues degraded — it does NOT throw/crash the run (telemetry, not a hard stop); dev (Level-1) still throws"
+  "Register the schema-violation event in N3 per §6.1, named per §6.2, through an operator-approved amendment before emitting it"
+  "The shipped canonical-sdlc :phase/output-schema declarations encode N2 §3.2's per-phase output schemas; where N2 §3.2 disagrees with other canon (the plan's :task/id type), that is settled first"
+  "Load-time chain compatibility failure is LOUD and fails fast (refuse to start), naming chain + path + missing keys"
   "Exceptions are data at the component interface; the elide-able dev assert is the only sanctioned throw, scoped to dev/test"
   "Loads under babashka (graalvm-compat gate) so phase config loading stays bb-safe"]
 
  :spec/acceptance-criteria
- ["Phase configs accept :phase/input and :phase/output Malli schema refs; the shipped canonical-sdlc phases declare them"
-  "At load time, an A->B edge where A's :output does not satisfy B's :input fails with a message naming the chain, the edge, and the missing keys"
+ ["Phase configs accept :phase/input-schema and :phase/output-schema Malli schema refs; the shipped canonical-sdlc phases declare them"
+  "At load time, a phase whose :phase/input-schema is not satisfied by the outputs accumulated on some path to it fails with a message naming the chain, the path, and the missing keys"
+  "The shipped chain's review phase, which reads implement's output across verify, passes the compatibility check"
   "A compatible shipped chain loads cleanly (baseline — no regression)"
   "asserting-passthru throws on a bad shape in dev/test, and compiles to a no-op under :elide-asserts true (verified zero-cost)"
   "conforming-passthru with *validate-boundaries* false skips validation (fast path); with true it validates"
-  "A Level-2 production validation failure emits a :phase/schema-violation event (task-id, phase, expected schema, offending keys) and the run continues — no crash"
+  "A Level-2 production validation failure emits the registered schema-violation event (task-id, phase, expected schema, offending keys) and the run continues — no crash"
   "defphase declares :input/:output and generates the boundary wrappers (a phase authored via defphase is validated without hand-wiring)"
   "boundary-validation is a separate component from boundary; poly check passes; loads under babashka"]
 

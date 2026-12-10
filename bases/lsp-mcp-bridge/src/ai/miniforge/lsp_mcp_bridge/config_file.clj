@@ -15,18 +15,25 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.gate.shell
-  "Quoting for a command a gate hands an executor, which runs it through sh."
-  (:require [clojure.string :as str]))
+(ns ai.miniforge.lsp-mcp-bridge.config-file
+  "Reading and writing the JSON config files MCP clients keep."
+  (:require
+   [babashka.fs :as fs]
+   [cheshire.core :as json]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} shell-quote
-  "S as one single-quoted POSIX shell word."
-  [s]
-  (str "'" (str/replace (str s) "'" "'\"'\"'") "'"))
+(defn ^{:stratum 0} read-json-file
+  "Read and parse a JSON file. Returns {} if missing or invalid."
+  [path]
+  (if (fs/exists? path)
+    (try (json/parse-string (slurp path))
+         (catch Exception _ {}))
+    {}))
 
-;------------------------------------------------------------------------------ Rich Comment
-(comment
-  (shell-quote "it's")
-  :leave-this-here)
+(defn ^{:stratum 0} write-json-file
+  "Write data as formatted JSON to a file."
+  [path data]
+  (fs/create-dirs (fs/parent path))
+  (spit path (json/generate-string data {:pretty true}))
+  (println (str "  Wrote: " path)))

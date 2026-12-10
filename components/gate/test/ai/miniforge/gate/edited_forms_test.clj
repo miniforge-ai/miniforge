@@ -101,7 +101,11 @@
   (is (anomaly/anomaly? (edited-forms/form-spans "(def t #inst \"not-a-date\")\n" false))
       "an invalid #inst")
   (is (anomaly/anomaly? (edited-forms/form-spans "(def u #uuid \"x\")\n" false))
-      "an invalid #uuid"))
+      "an invalid #uuid")
+  (is (anomaly/anomaly? (edited-forms/form-spans "(def s \"a \\ b\")\n" false))
+      "an unsupported string escape")
+  (is (anomaly/anomaly? (edited-forms/form-spans "(def c \\foo)\n" false))
+      "an unknown character name"))
 
 (deftest ^{:stratum 0} form-spans-keeps-distinct-literals-distinct-test
   (is (= 2 (count (edited-forms/form-spans "(ns demo.core)\n(def m {:user/k 1 ::k 2})\n" false)))

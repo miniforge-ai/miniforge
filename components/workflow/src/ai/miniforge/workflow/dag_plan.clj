@@ -24,12 +24,15 @@
    (workflow-success/-failure, dag-execution-result/-error/-paused),
    level-traversal / parallelism analysis over a plan's task graph, and
    converting a plan's tasks into validated DAG tasks (dependency
-   normalization, phantom-dep dropping, stratum auto-wiring), and the
+   normalization, phantom-dep dropping, stratum auto-wiring, creator
+   deps for bricks the plan creates), and the
    plan-shape logs the orchestrator emits before a run."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.logging.interface :as log]))
+   [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
+   [ai.miniforge.workflow.dag-plan-component-deps :as component-deps]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,7 +40,7 @@
 (def ^{:stratum 0} zero-metrics
   "Canonical zeroed metrics for DAG / inner-workflow results. Used as
    the default when no per-task metrics flow through. Single source
-   of truth — configurable.clj aliases this so the workflow stack
+   of truth — configurable-result aliases this so the workflow stack
    doesn't drift on what an empty metrics map looks like."
   {:tokens 0 :cost-usd 0.0 :duration-ms 0})
 
@@ -101,10 +104,8 @@
    participates in a cycle, or because it names an id absent from
    `task-ids` entirely — would leave `ready` empty forever and spin the
    loop with no progress. Detect that stall directly (empty `ready`
-   while `remaining` is non-empty) and return an anomaly instead,
-   following the `:anomalies/dag-non-forest` convention in
-   `ai.miniforge.dag-executor.branch-registry` for plan-shape defects
-   the runtime can't reconcile."
+   while `remaining` is non-empty) and return an
+   `:anomalies/dag-unschedulable` anomaly instead."
   [task-ids deps-map]
   (loop [remaining (set task-ids)
          completed #{}
@@ -188,12 +189,8 @@
 
 (defn- ^{:stratum 0} task-defs->forest-shape
   "Adapt post-wiring task-defs (`:task/deps` set) to the shape
-   `validate-dag-forest` expects (`:task/dependencies` vec).
-
-   In v1 this fed the plan-time gate; in v2 the gate is dropped and
-   the result is used only for informational logging (so the operator
-   sees `:dag/multi-parent-detected` for fan-in plans, but the
-   orchestrator runs them anyway via `merge-parent-branches!`).
+   `dag-fan-in-tasks` reads (`:task/dependencies` vec), for the
+   informational `:dag/multi-parent-detected` log.
 
    Sorts deps before vectorizing so logged payloads are deterministic
    across runs — sets have no iteration order."
@@ -205,6 +202,25 @@
            ;; on a mixed set.
            :task/dependencies (vec (sort-by str (:task/deps t #{})))})
         task-defs))
+
+(defn ^{:stratum 0} brick-exists-at
+  "A predicate true for each brick directory, such as `components/canary`,
+   present at git REF of the repository at REPO-ROOT. A path git cannot
+   resolve there counts as absent."
+  [repo-root ref]
+  (fn [brick-dir]
+    (zero? (:exit (merge-git/run-git repo-root "cat-file" "-e" (str ref ":" brick-dir))))))
+
+(defn ^{:stratum 0} log-creator-deps!
+  "Log the creator edges `add-creator-deps` ADDED, and at warn those it
+   SKIPPED because they would close a cycle."
+  [logger plan-id {:keys [added skipped]}]
+  (when (seq added)
+    (log/info logger :dag-orchestrator :dag/creator-deps-added
+              {:data {:plan-id plan-id :added added}}))
+  (when (seq skipped)
+    (log/warn logger :dag-orchestrator :dag/creator-deps-cycle-skipped
+              {:data {:plan-id plan-id :skipped skipped}})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -286,25 +302,35 @@
   "Emit an informational log (NOT an anomaly) when the plan has
    multi-parent tasks. v2 runs them via the merge path; the log
    surfaces plan shape on the dashboard so operators can see fan-in
-   patterns without the orchestrator rejecting work. The tasks come from
-   the validator's anomaly, which carries them in its `:anomaly/data`."
+   patterns without the orchestrator rejecting work."
   [logger plan task-defs]
-  (when-let [non-forest (dag/validate-dag-forest (task-defs->forest-shape task-defs))]
-    (let [multi-parent-tasks (get-in non-forest [:anomaly/data :multi-parent-tasks])]
+  (let [multi-parent-tasks (dag/dag-fan-in-tasks (task-defs->forest-shape task-defs))]
+    (when (seq multi-parent-tasks)
       (log/info logger :dag-orchestrator :dag/multi-parent-detected
                 {:data {:plan-id (:plan/id plan)
                         :multi-parent-tasks multi-parent-tasks}}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} plan->dag-tasks [plan context]
+(defn ^{:stratum 2} plan->dag-tasks
+  "Convert PLAN's tasks to DAG tasks: validated deps, stratum auto-wiring,
+   then a dependency on each brick's creator for every task that names a
+   brick another task creates (`dag-plan-component-deps`). A brick counts
+   as created when it is absent from the spec branch, the base every root
+   task's worktree forks from."
+  [plan context]
   (let [tasks (:plan/tasks plan [])
         valid-task-ids (set (map (comp normalize-task-id :task/id) tasks))
         logger (or (:logger context) (log/create-logger {:min-level :info}))
         ctx (assoc context :logger logger)
         dag-tasks (mapv #(plan-task->dag-task % valid-task-ids (:plan/id plan) (:workflow-id context) ctx)
-                        tasks)]
-    (wire-stratum-deps dag-tasks)))
+                        tasks)
+        stratum-wired (wire-stratum-deps dag-tasks)
+        existing-brick? (brick-exists-at (merge-git/host-repo-path context)
+                                         (default-spec-branch context))
+        creator-wired (component-deps/add-creator-deps stratum-wired existing-brick?)]
+    (log-creator-deps! logger (:plan/id plan) creator-wired)
+    (:tasks creator-wired)))
 
 ;; Plan Analysis
 (defn ^{:stratum 2} parallelizable-plan? [plan]
