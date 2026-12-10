@@ -61,9 +61,9 @@
   {:check/id id :check/passed? (= expected actual) :check/expected expected :check/actual actual})
 
 (defn- ^{:stratum 0} outcome
-  "The value at `path` in `result`, or the subtype when `result` is an anomaly."
-  [result path]
-  (if (anomaly/anomaly? result) (anomaly/subtype result) (get-in result path)))
+  "`(f result)`, or `[:refused subtype]` when `result` is an anomaly."
+  [f result]
+  (if (anomaly/anomaly? result) [:refused (anomaly/subtype result)] (f result)))
 
 (defn- ^{:stratum 0} revisions
   "Each tenant's policy revision, as a decision on one of its principals' own runs carries it."
@@ -78,8 +78,9 @@
 (defn- ^{:stratum 1} check-authentication [{:keys [build material]}]
   (let [adapter (build s/scenario)
         login (fn [caller principal] (port/authenticate adapter (material caller (s/id principal))))
-        tenant-of (fn [caller principal] (outcome (login caller principal) [:identity/tenant :tenant/id]))
-        refusal (fn [result] (if (anomaly/anomaly? result) [:refused (anomaly/subtype result)] [:accepted result]))
+        signed-in (fn [caller principal]
+                    (outcome (juxt (comp :tenant/id :identity/tenant) :identity/caller) (login caller principal)))
+        refusal (fn [result] (outcome (fn [answer] [:accepted answer]) result))
         unknown (login "app-a" "ghost")
         same (anomaly/subtype unknown)]
     (conj (vec (for [[id [caller principal]] refused-logins
@@ -89,16 +90,16 @@
                  {:principal-unknown [:refused same] :principal-in-another-tenant [:refused same]}
                  {:principal-unknown (refusal unknown)
                   :principal-in-another-tenant (refusal (login "app-a" "erin"))})
-          (check :authenticate/tenant-a-principal (s/id "tenant-a") (tenant-of "app-a" "alice"))
-          (check :authenticate/tenant-b-principal (s/id "tenant-b") (tenant-of "app-b" "erin")))))
+          (check :authenticate/tenant-a-principal [(s/id "tenant-a") "app-a"] (signed-in "app-a" "alice"))
+          (check :authenticate/tenant-b-principal [(s/id "tenant-b") "app-b"] (signed-in "app-b" "erin")))))
 
 (defn- ^{:stratum 1} check-authorization [{:keys [build] :as harness}]
   (let [adapter (build s/scenario)]
     (vec (for [[actor action owner tenant allowed?] decisions
                :let [id (keyword "authorize" (str actor "-" (name action) "-" owner "-run-in-" tenant))
                      acting (s/acting adapter harness actor)]]
-           (check id allowed? (outcome (port/authorize adapter acting action (s/run owner tenant))
-                                       [:decision/allowed?]))))))
+           (check id allowed? (outcome :decision/allowed?
+                                       (port/authorize adapter acting action (s/run owner tenant))))))))
 
 (defn- ^{:stratum 1} check-revision [{:keys [build] :as harness}]
   (let [before (revisions (build s/scenario) harness)

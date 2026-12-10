@@ -37,7 +37,8 @@
   {:decision/allowed? true :decision/reason :x/allowed :decision/policy-revision "r1"})
 
 (def ^{:stratum 0} permissive-checks
-  #{:authenticate/principal-unknown :authenticate/tenant-a-principal :authenticate/tenant-b-principal
+  "What an adapter passes that accepts any principal as app-a's and allows every action."
+  #{:authenticate/principal-unknown :authenticate/tenant-a-principal
     :authorize/alice-submit-alice-run-in-tenant-a :authorize/alice-read-alice-run-in-tenant-a
     :authorize/alice-control-alice-run-in-tenant-a :authorize/carol-read-alice-run-in-tenant-a
     :authorize/erin-approve-erin-run-in-tenant-b :revision/stable-for-the-same-scenario})
@@ -57,32 +58,40 @@
      :identity/principal principal}))
 
 (defn ^{:stratum 0} adapter
-  "An adapter that answers authentication with `(answer material)` and every
-   authorization with `decision`."
-  [answer decision]
+  "An adapter that answers authentication with `(answer material)` and authorization with
+   `(decide acting action)`."
+  [answer decide]
   (reify
     protocol/Authenticator
     (authenticate [_ asserted] (answer asserted))
 
     protocol/Authorizer
-    (authorize [_ _ _ _] decision)))
+    (authorize [_ acting action _] (decide acting action))))
+
+(defn ^{:stratum 0} passed [results] (set (map :check/id (filter :check/passed? results))))
+
+(defn ^{:stratum 0} verdict [results id] (:check/passed? (first (filter #(= id (:check/id %)) results))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} checks [adapter] (ci/check-adapter {:build (constantly adapter) :material material}))
+(defn ^{:stratum 1} checks [build] (ci/check-adapter {:build build :material material}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-the-checks-report-what-an-adapter-gets-wrong
-  (let [passed (fn [results] (set (map :check/id (filter :check/passed? results))))
-        refusing (checks (adapter (constantly refusal) refusal))]
+  (let [refusing (checks (constantly (adapter (constantly refusal) (constantly refusal))))]
     (testing "every check is data: an id, a verdict, and what was expected and found"
       (is (every? #(= check-keys (set (keys %))) refusing))
       (is (= 24 (count (set (map :check/id refusing))))))
     (testing "given an adapter that refuses everything → only the refusal checks pass"
       (is (= refusal-checks (passed refusing))))
     (testing "given an adapter that accepts any principal and allows any action → refusals and denials fail"
-      (is (= permissive-checks (passed (checks (adapter (partial accept false) allow))))))
+      (is (= permissive-checks (passed (checks (constantly (adapter (partial accept false) (constantly allow))))))))
     (testing "given one that also accepts a principal that does not exist → the same-refusal check fails too"
       (is (= (disj permissive-checks :authenticate/principal-unknown)
-             (passed (checks (adapter (partial accept true) allow))))))))
+             (passed (checks (constantly (adapter (partial accept true) (constantly allow))))))))))
+
+(deftest ^{:stratum 2} test-each-check-catches-the-adapter-it-was-added-for
+  (testing "given an adapter that answers app-b's login as app-a's → the tenant-b login check fails"
+    (is (false? (verdict (checks (constantly (adapter (partial accept false) (constantly allow))))
+                         :authenticate/tenant-b-principal)))))
