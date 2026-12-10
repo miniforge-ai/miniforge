@@ -112,9 +112,8 @@ handling ends. The two findings of the fourth round are fixed too, covered by `N
 Obligations 15 and 16. The `credential-word-pattern` claim was checked against `oci_cli/env.clj` and
 `oci_cli/git_credentials.clj`. `KEY` matches every `GIT_CONFIG_KEY_n` name that `git-credential-env` builds,
 and `untrusted-env-blanks` sets empty values under credential names. The three findings of the fifth round
-are fixed too, covered by `N11D2.EG.6`, `.15` and `.19` and Test Obligations 4, 12 and 17. GitHub's end of
-query-parameter credentials on 2021-09-08 was checked against its deprecation notice. To offset the fifth
-round, text that repeated other sections was cut from §1, §2.3, §3.3, §5.4, §7.1 and §11.
+are fixed too, covered by `N11D2.EG.6`, `.15` and `.19` and Test Obligations 4, 12 and 17. To offset the
+fifth round, text that repeated other sections was cut from §1, §2.3, §3.3, §5.4, §7.1 and §11.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.

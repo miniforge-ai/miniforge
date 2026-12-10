@@ -276,8 +276,8 @@ process env, named by the backend's `:probe-endpoint-routes`. Subdomains are exc
 Each credential host also declares, as data, every request input it accepts a credential in, whichever
 credentials the launch carries: its auth headers, and its auth parameters (query or body field names). A host
 with no declaration cannot be a credential host, so a credential scoped to it falls under §5.5. For example:
-`{:host "api.github.com" :auth-headers ["authorization"] :auth-params [] :max-param-body 0}`. GitHub has refused
-query-parameter credentials since 2021-09-08. `api.anthropic.com` declares `x-api-key` and `authorization`.
+`{:host "api.github.com" :auth-headers ["authorization"] :auth-params [] :max-param-body 0}`.
+`api.anthropic.com` declares `x-api-key` and `authorization`.
 
 Forge credentials (§5.7) are scoped to the launch's `:repo-url` host and its forge API host. They are never
 scoped to a remote configured inside the capsule, which the agent can change.
