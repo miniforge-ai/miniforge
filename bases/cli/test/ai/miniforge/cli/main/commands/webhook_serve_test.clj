@@ -19,11 +19,13 @@
   "`mf webhook serve` validates its trigger file and secret, and wires the
    intake and the trigger to one event stream."
   (:require
+   [ai.miniforge.cli.config :as config]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.commands.webhook-serve :as sut]
    [ai.miniforge.cli.main.commands.webhook-triggers :as triggers]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.cli.workflow-runner.execution :as execution]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.webhook-intake.interface :as intake]
@@ -69,6 +71,22 @@
        :errors @errors
        :infos @infos})))
 
+(deftest ^{:stratum 0} run-options-test
+  (let [workflow {:workflow/id :release-notes}]
+    (with-redefs [context/create-llm-client (fn [wf _spec _quiet] [:client-for (:workflow/id wf)])]
+      (testing "a run gets its workflow's LLM client and the operator config names"
+        (with-redefs [config/load-config (constantly {:tenancy {:operator-name "ops"
+                                                                :require-operator? true}})]
+          (let [opts (sut/run-options workflow {:event-stream :stream})]
+            (is (= [:client-for :release-notes] (:llm-backend opts)))
+            (is (contains? (:acting opts) :acting/principal-id))
+            (is (true? (:require-operator? opts)))
+            (is (= :stream (:event-stream opts))))))
+      (testing "config requires an operator and names none: the run is refused"
+        (with-redefs [config/load-config (constantly {:tenancy {:require-operator? true}})]
+          (is (= :refused (try+ (sut/run-options workflow {})
+                                (catch [:anomaly/type :invalid-input] _ :refused)))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} trigger-config-test
@@ -109,6 +127,7 @@
       (try
         (is (= [rule] (get-in @seen [:config :triggers])))
         (is (identical? (:stream @seen) (get-in @seen [:opts :event-stream])))
+        (is (= sut/run-options (get-in @seen [:opts :prepare-run-opts])) "each run gets run-options")
         (is (= "127.0.0.1" (:host @started)) "binds loopback when --host is absent")
         (let [response @(http-client/post (str "http://127.0.0.1:" (:port @started) intake/github-path)
                                           {:headers {"X-GitHub-Event" "pull_request"

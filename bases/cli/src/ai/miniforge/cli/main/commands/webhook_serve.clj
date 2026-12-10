@@ -30,15 +30,18 @@
                 :run {:workflow-id :some-workflow
                       :input-from-event {:branch :pr/branch}}}]}
 
-   Triggered workflows get the options `mf run` passes the pipeline (an
-   artifact store and the event stream), not its per-run manifest or
-   event drain. Each matching event starts its workflow at once; there is
-   no limit on concurrent runs."
+   Each triggered run gets what `mf run` passes the pipeline, from the
+   same functions: an artifact store, the event stream, the workflow's
+   LLM client, and the operator it acts for (refused when config requires
+   one and none resolves). Not `mf run`'s per-run manifest or event
+   drain. Each matching event starts its workflow at once; there is no
+   limit on concurrent runs."
   (:require
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.commands.webhook-triggers :as triggers]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
+   [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.cli.workflow-runner.execution :as execution]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.webhook-intake.interface :as intake]
@@ -58,6 +61,20 @@
   [path]
   (when (and (not (str/blank? path)) (.isFile (io/file path)))
     (slurp path)))
+
+(defn ^{:stratum 0} run-options
+  "The options one triggered run of `workflow` gets: `opts` plus what
+   `mf run` adds at its run boundary, from the same functions. That is
+   the workflow's LLM client, the operator the run acts for (resolved as
+   the run starts), and :require-operator? when config sets
+   [:tenancy :require-operator?]. Throws the :invalid-input anomaly that
+   `mf run` throws when that is set and no operator resolves, or when the
+   LLM backend is unknown, so the run never starts."
+  [workflow opts]
+  (let [acting (context/resolve-acting false)]
+    (cond-> (assoc opts :llm-backend (context/create-llm-client workflow nil false))
+      acting (assoc :acting acting)
+      (context/require-operator?) (assoc :require-operator? true))))
 
 (defn ^{:stratum 0} block-forever!
   "Park the calling thread until the process exits."
@@ -94,7 +111,8 @@
   (let [stream (es/create-event-stream {:retention es/bounded-retention})
         store (execution/create-artifact-store false)
         trigger (workflow/create-event-trigger stream config {:artifact-store store
-                                                              :event-stream stream})
+                                                              :event-stream stream
+                                                              :prepare-run-opts run-options})
         listener (try+
                    (intake/start! (cond-> {:secret secret :stream stream :port port}
                                     host (assoc :host host)))

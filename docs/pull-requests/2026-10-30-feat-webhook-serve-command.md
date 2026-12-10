@@ -29,8 +29,11 @@ GitHub webhooks into `workflow/create-event-trigger`.
    `--secret-file`: not argv, which other users can read, nor an environment variable, which every
    subprocess of a triggered workflow would inherit. The trigger subscribes before the intake starts
    listening, so no delivery is accepted with no trigger; on SIGINT/SIGTERM the intake stops first.
-   The shared event stream uses bounded retention. Triggered workflows get the options `mf run`
-   passes `run-pipeline` (artifact store, event stream).
+   The shared event stream uses bounded retention. Each triggered run gets what `mf run` passes
+   `run-pipeline`, from the same `workflow-runner.context` functions (`webhook-serve/run-options`):
+   artifact store, event stream, the loaded workflow's LLM client, the acting operator resolved as
+   the run starts, and `:require-operator?` when config sets it. An installation that refuses
+   unowned `mf run` runs refuses unowned triggered runs too.
 3. `bb.edn`: the `miniforge` task's classpath includes the component's resources (#2266 adds its
    `src`), so `bb miniforge` loads.
 4. The intake interface exports `sign` for clients and tests.
@@ -46,7 +49,8 @@ GitHub webhooks into `workflow/create-event-trigger`.
 
 Triggered runs do not get `mf run`'s per-run manifest and event drain, and each matching event
 starts its workflow at once with no concurrency limit. Both are fixed inside `create-event-trigger`.
-Keep trigger rules narrow (`:repo`, `:branch-pattern`).
+A triggered run that throws (an unknown workflow, a refused operator) is not reported: the exception
+stays in its future. Keep trigger rules narrow (`:repo`, `:branch-pattern`).
 
 ## Testing Plan
 
@@ -54,9 +58,11 @@ Keep trigger rules narrow (`:repo`, `:branch-pattern`).
 deliveries over real HTTP. `webhook-serve-test`: rule validation (event type, repo, pattern,
 workflow), exit 1 without a file, with a bad or missing file, or without a secret file; end to end,
 a signed delivery POSTed to the running intake reaches the stream the trigger subscribes to (trigger
-stubbed, stream without sinks). `trigger-test`: `fire-workflow` applies `:prepare-run-opts` and
-returns nil; `handle-trigger-event` drops a finished run's future. After merging main through `feat/webhook-intake`, every
-webhook-intake test namespace, `webhook-serve-test` and `main-test` pass.
+stubbed, stream without sinks) and the trigger is handed `run-options`; `run-options-test`: the
+workflow's client, the operator and `:require-operator?` from config, and a refusal when config
+requires an operator and names none. `trigger-test`: `fire-workflow` applies `:prepare-run-opts` and
+returns nil; `handle-trigger-event` drops a finished run's future. After merging main through
+`feat/webhook-intake`, every webhook-intake test namespace, `webhook-serve-test` and `main-test` pass.
 
 ## Deployment Plan
 
