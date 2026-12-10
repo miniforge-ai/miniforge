@@ -55,8 +55,9 @@ artifact references.
 4. `exception-context` keeps an ex-info's `:anomaly/category`, so a
    connector that throws an ex-info carrying a retryable category
    classifies as transient.
-5. A transform's records are realized inside the transform executor's
-   catch. A lazy result whose records throw when read fails its own stage;
+5. A transform's records, and an ingest's extracted records, are realized
+   inside their executor's catch (an ingest's before its connection
+   closes). A lazy result whose records throw when read fails its own stage;
    before, the throw escaped `execute-stage` when the outcome counted the
    records, and in a run it surfaced in whatever stage read them next.
 6. The interface exports `execute-stage`.
@@ -85,7 +86,8 @@ data (A5), and the backend protocol with submit, status, await and cancel
       cancelled run ends `:cancelled` with the later stage skipped; a
       cancel during the first stage lets it finish, cancels the second,
       and the run's message names the cancelled stage.
-   6. A transform whose lazy records throw fails its stage as permanent.
+   6. A transform or an extract whose lazy records throw fails its stage
+      as permanent.
       A missing or unknown family is a permanent failure, and neither its
       registered transform nor pass-through runs.
 2. The existing `pipeline-runner`, `workbench-etl-adapter` and ETL base
@@ -93,8 +95,8 @@ data (A5), and the backend protocol with submit, status, await and cancel
 3. Mutation checks: no retry classification, an exception losing its
    category, counting rejections from `:report/failed`, no cancel check,
    the old scheduler rule that completes a cancelled task, wrong artifact
-   references, leaving transform records unrealized and dropping the
-   family check each fail a test.
+   references, leaving transform or extracted records unrealized, and
+   dropping the family check each fail a test.
 
 ## Deployment Plan
 
