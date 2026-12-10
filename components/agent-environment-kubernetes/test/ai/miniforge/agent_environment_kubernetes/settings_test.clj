@@ -72,7 +72,12 @@
     (testing "given an empty component, a trailing slash, or a separator at a component's edge → invalid"
       (doseq [path ["docker.io//busybox" "ghcr.io/org//tool" "ghcr.io/org/tool/" "ghcr.io/org/-tool" "ghcr.io/org/tool."
                     "ghcr.io/org/_tool"]]
-        (is (some? (with-image path)) path)))))
+        (is (some? (with-image path)) path)))
+    (testing "given a hyphen inside a host label → valid; at either end of one → invalid"
+      (doseq [image ["my-registry.example.com/team/tool" "reg-1:5000/tool"]]
+        (is (nil? (with-image image)) image))
+      (doseq [image ["-docker.io/library/busybox" "docker-.io/library/busybox" "reg-:5000/tool"]]
+        (is (some? (with-image image)) image)))))
 
 (deftest ^{:stratum 1} test-a-dedicated-kernel-always-names-a-runtime-class
   (is (= :anomalies.agent-environment-kubernetes/invalid-settings
