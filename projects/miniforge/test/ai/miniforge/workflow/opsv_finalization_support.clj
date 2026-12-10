@@ -50,6 +50,7 @@
     (is (= workflow-id (:execution/id completed) (:evidence-bundle/workflow-id bundle)))
     (is (true? (:valid? (evidence/validate-canonical-bundle bundle))))
     (is (= bundle (:artifact/content stored)))
+    (reference/assert-opsv-policy-view (:artifact/content stored))
     (is (= :finalized (:opsv.assembly/status assembly)))
     (is (= bundle (get-in completed [:execution/input :opsv/evidence-assembly :opsv.assembly/bundle])))
     (is (= recovered (opsv/publish-finalized-evidence! snapshot)))

@@ -1,0 +1,9 @@
+;; Qualification gates `bb qualify <gate-id>` can run.
+;;
+;; Each entry names the namespace whose `-main` runs the gate's scenario
+;; through `ai.miniforge.qualification.interface/run-gate!`, and the deps.edn
+;; aliases that put it on the classpath. `-main` receives the repeat command
+;; ("bb" "qualify" "<gate-id>") as its arguments, passes it as `:command`,
+;; and exits with `qualification/exit-code`.
+{:pipeline/preflight {:ns      ai.miniforge.etl.qualification.preflight
+                      :aliases [:dev :test]}}

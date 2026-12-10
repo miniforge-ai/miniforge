@@ -17,17 +17,20 @@
 ;; limitations under the License.
 (ns ai.miniforge.workflow.dag-orchestrator-test
   "Tests for DAG orchestrator: stratum wiring, conflict-aware batching,
-   plan-to-DAG conversion with new decomposition fields, per-task base
+   plan-to-DAG conversion with new decomposition fields and creator deps
+   for bricks the plan creates, per-task base
    branch chaining, forest validation at plan time, artifact-of-record
    selection across multi-iteration repair cycles, and per-task event
    emission on both success and failure paths."
   (:require
+   [babashka.fs :as fs]
    [clojure.test :refer [deftest testing is]]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.workflow.dag-orchestrator :as dag-orch]
    [ai.miniforge.workflow.dag-loop :as dag-loop]
-   [ai.miniforge.workflow.dag-resilience :as resilience]))
+   [ai.miniforge.workflow.dag-resilience :as resilience]
+   [ai.miniforge.workflow.isolation-test-support :as isolation]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -62,8 +65,8 @@
 
 (defn- ^{:stratum 0} make-task-def
   "Build a task-def map for `task-sub-opts` tests.
-   `:task/deps` defaults to #{} for root (no-dependency) tasks."
-  ([id description] (make-task-def id description #{}))
+   `:task/deps` defaults to [] for root (no-dependency) tasks."
+  ([id description] (make-task-def id description []))
   ([id description deps]
    {:task/id          id
     :task/description description
@@ -123,40 +126,81 @@
 ;; tasks succeed the failure count is zero, and vice-versa).
 (def ^{:stratum 0} ^:private emit-batch-no-calls 0)
 
+(def ^{:stratum 0} ^:private checked-out-branch
+  "Branch the host checkout has out, ahead of the spec branch."
+  "feature")
+
+(defn- ^{:stratum 0} commit-brick!
+  "Commit a `deps.edn` for BRICK-DIR on the branch checked out in the
+   repository at ROOT."
+  [root brick-dir]
+  (let [deps-file (str brick-dir "/deps.edn")]
+    (fs/create-dirs (fs/path root brick-dir))
+    (spit (str (fs/path root deps-file)) "{}\n")
+    (isolation/git! (isolation/launch-env) root "add" deps-file)
+    (isolation/git! (isolation/launch-env) root "commit" "--quiet" "--no-verify" "-m" brick-dir)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} plan-to-dag-tasks-adds-creator-deps-test
+  (testing "given index-quality on the spec branch, canary only on the checked-out branch → only canary's user gains an edge"
+    (let [root (isolation/temp-root!)
+          plan {:plan/id (random-uuid)
+                :plan/tasks [{:task/id :canary
+                              :task/exclusive-files ["components/canary/deps.edn"]}
+                             {:task/id :uses-canary
+                              :task/description "Calls canary.interface/run-canary."}
+                             {:task/id :index-quality
+                              :task/exclusive-files ["components/index-quality/deps.edn"]}
+                             {:task/id :uses-index-quality
+                              :task/description "Calls index-quality.interface."}]}
+          context {:execution/repo-path root
+                   :execution/opts {:branch isolation/host-branch}}]
+      (try
+        (isolation/init-host-repo! root)
+        (commit-brick! root "components/index-quality")
+        (isolation/git! (isolation/launch-env) root "checkout" "--quiet" "-b" checked-out-branch)
+        (commit-brick! root "components/canary")
+        (is (= {:canary [] :uses-canary [:canary]
+                :index-quality [] :uses-index-quality []}
+               (->> (dag-orch/plan->dag-tasks plan context)
+                    (map (juxt :task/id :task/deps))
+                    (into {}))))
+        (finally
+          (isolation/delete-tree! root))))))
 
 ;; wire-stratum-deps tests
 (deftest ^{:stratum 1} wire-stratum-deps-no-strata-test
   (testing "no-op when no tasks have :task/stratum"
-    (let [tasks [{:task/id id-a :task/deps #{}}
-                 {:task/id id-b :task/deps #{}}]]
+    (let [tasks [{:task/id id-a :task/deps []}
+                 {:task/id id-b :task/deps []}]]
       (is (= tasks (dag-orch/wire-stratum-deps tasks))))))
 
 (deftest ^{:stratum 1} wire-stratum-deps-wires-across-strata-test
   (testing "stratum-1 tasks auto-depend on all stratum-0 tasks"
-    (let [tasks [{:task/id id-a :task/deps #{} :task/stratum 0}
-                 {:task/id id-b :task/deps #{} :task/stratum 0}
-                 {:task/id id-c :task/deps #{} :task/stratum 1}]
+    (let [tasks [{:task/id id-a :task/deps [] :task/stratum 0}
+                 {:task/id id-b :task/deps [] :task/stratum 0}
+                 {:task/id id-c :task/deps [] :task/stratum 1}]
           result (dag-orch/wire-stratum-deps tasks)
           c-deps (:task/deps (nth result 2))]
-      (is (= #{id-a id-b} c-deps)))))
+      (is (= [id-a id-b] c-deps)))))
 
 (deftest ^{:stratum 1} wire-stratum-deps-preserves-explicit-deps-test
   (testing "tasks with explicit deps are not overwritten"
-    (let [tasks [{:task/id id-a :task/deps #{} :task/stratum 0}
-                 {:task/id id-b :task/deps #{id-a} :task/stratum 1}]
+    (let [tasks [{:task/id id-a :task/deps [] :task/stratum 0}
+                 {:task/id id-b :task/deps [id-a] :task/stratum 1}]
           result (dag-orch/wire-stratum-deps tasks)
           b-deps (:task/deps (nth result 1))]
-      (is (= #{id-a} b-deps)))))
+      (is (= [id-a] b-deps)))))
 
 (deftest ^{:stratum 1} wire-stratum-deps-three-strata-test
   (testing "stratum-2 depends on stratum-1, not stratum-0"
-    (let [tasks [{:task/id id-a :task/deps #{} :task/stratum 0}
-                 {:task/id id-b :task/deps #{} :task/stratum 1}
-                 {:task/id id-c :task/deps #{} :task/stratum 2}]
+    (let [tasks [{:task/id id-a :task/deps [] :task/stratum 0}
+                 {:task/id id-b :task/deps [] :task/stratum 1}
+                 {:task/id id-c :task/deps [] :task/stratum 2}]
           result (dag-orch/wire-stratum-deps tasks)]
-      (is (= #{id-a} (:task/deps (nth result 1))))
-      (is (= #{id-b} (:task/deps (nth result 2)))))))
+      (is (= [id-a] (:task/deps (nth result 1))))
+      (is (= [id-b] (:task/deps (nth result 2)))))))
 
 ;; select-non-conflicting-batch tests
 (deftest ^{:stratum 1} select-non-conflicting-batch-no-files-test
@@ -221,6 +265,20 @@
       (is (= ["components/agent/src/foo.clj"] (:task/exclusive-files task)))
       (is (= 0 (:task/stratum task))))))
 
+(defn- ^{:stratum 1} fan-in-dag-task
+  "The DAG task `plan->dag-tasks` makes of a :fan-in plan task carrying
+   `dependencies` and `extra` keys, over the root tasks :zeta, :alpha
+   and :mid — listed so declaration order is not `str` order."
+  ([dependencies] (fan-in-dag-task dependencies {}))
+  ([dependencies extra]
+   (let [fan-in (merge (make-plan-task :fan-in "Fan-in" dependencies) extra)
+         plan {:plan/id (random-uuid)
+               :plan/tasks [(make-plan-task :zeta "Zeta")
+                            (make-plan-task :alpha "Alpha")
+                            (make-plan-task :mid "Mid")
+                            fan-in]}]
+     (last (dag-orch/plan->dag-tasks plan {})))))
+
 (deftest ^{:stratum 1} plan-to-dag-tasks-stratum-wiring-integration-test
   (testing "stratum deps are auto-wired during plan->dag-tasks conversion"
     (let [plan {:plan/id (random-uuid)
@@ -235,7 +293,7 @@
                               :task/stratum 1}]}
           dag-tasks (dag-orch/plan->dag-tasks plan {})
           task-b (second dag-tasks)]
-      (is (contains? (:task/deps task-b) id-a)))))
+      (is (= [id-a] (:task/deps task-b))))))
 
 (deftest ^{:stratum 1} plan-to-dag-tasks-backward-compat-test
   (testing "plan without new fields still converts correctly"
@@ -305,7 +363,7 @@
   (testing "single dep registered: base = the dep's persisted branch.
             This is the whole point of the chaining feature — the
             downstream sub-workflow sees its parent's work on disk."
-    (let [task-def (make-task-def id-b "B" #{id-a})
+    (let [task-def (make-task-def id-b "B" [id-a])
           ctx (registry-context {id-a {:branch "task-a"}} "main")
           opts (dag-orch/task-sub-opts ctx task-def)]
       (is (= "task-a" (:branch opts))
@@ -321,7 +379,7 @@
                                         (make-task-def id-a "A"))
           child (dag-orch/task-sub-opts
                  (registry-context {id-a {:branch "task-a" :pr-branch "mf/a-pushed"}} "main")
-                 (make-task-def id-b "B" #{id-a}))]
+                 (make-task-def id-b "B" [id-a]))]
       (is (= "feat/spec" (:release/base-branch root))
           "root task's PR bases on the spec branch")
       (is (= "task-a" (:branch child))
@@ -335,7 +393,7 @@
             base falls back to the spec branch rather than a missing ref"
     (let [child (dag-orch/task-sub-opts
                  (registry-context {id-a {:branch "task-a"}} "main")
-                 (make-task-def id-b "B" #{id-a}))]
+                 (make-task-def id-b "B" [id-a]))]
       (is (= "main" (:release/base-branch child)))))
 
   (testing "a run from a detached checkout (spec branch \"HEAD\") sets NO
@@ -347,7 +405,7 @@
           child (dag-orch/task-sub-opts
                  (registry-context {id-a {:branch "task-a" :pr-branch "mf/a-pushed"}}
                                    detached-spec-branch)
-                 (make-task-def id-b "B" #{id-a}))]
+                 (make-task-def id-b "B" [id-a]))]
       (is (not (contains? root :release/base-branch)))
       (is (= detached-spec-branch (:branch root)) "the worktree fork point is unchanged")
       (is (= "mf/a-pushed" (:release/base-branch child))
@@ -364,7 +422,7 @@
             Defensive: scheduler shouldn't allow this in practice (deps
             run first) but failing-soft beats blocking when the prior
             task crashed before persisting."
-    (let [task-def (make-task-def id-b "B" #{id-a})
+    (let [task-def (make-task-def id-b "B" [id-a])
           ctx (registry-context {} "main")
           opts (dag-orch/task-sub-opts ctx task-def)]
       (is (= "main" (:branch opts))
@@ -380,7 +438,7 @@
             should not silently fall through to a default branch on the
             multi-parent path. (Stage 2 will replace this anomaly path
             with the resolution sub-workflow.)"
-    (let [task-def (make-task-def id-c "C" #{id-a id-b})
+    (let [task-def (make-task-def id-c "C" [id-a id-b])
           ctx (registry-context {id-a {:branch "task-a-not-in-test-repo"}
                                  id-b {:branch "task-b-not-in-test-repo"}}
                                 "main")
@@ -400,7 +458,7 @@
   (testing "Multi-parent task: a parent whose registered branch starts with '-'
             is rejected before git is invoked, surfacing a typed
             :anomalies/dag-multi-parent-branch-name-invalid anomaly."
-    (let [task-def (make-task-def id-c "C" #{id-a id-b})
+    (let [task-def (make-task-def id-c "C" [id-a id-b])
           ctx (registry-context {id-a {:branch "-flag-injection"}
                                  id-b {:branch "task-b"}}
                                 "main")
@@ -436,7 +494,7 @@
              ["double dot range"         "main..feat"]
              ["at-brace reflog syntax"   "main@{1}"]
              ["double slash"             "feat//inner"]]]
-      (let [task-def (make-task-def id-c "C" #{id-a id-b})
+      (let [task-def (make-task-def id-c "C" [id-a id-b])
             ctx (registry-context {id-a {:branch bad-branch}
                                    id-b {:branch "task-b"}}
                                   "main")
@@ -567,7 +625,7 @@
   (testing "pr-info's :deps reflects the task-def's actual :task/deps,
             not the raw plan-level :task/dependencies key (which DAG
             task-defs never carry)"
-    (let [deps           #{id-a id-b}
+    (let [deps           [id-a id-b]
           task-def       (make-task-def id-c "Downstream task" deps)
           release-result {:result {:output {:workflow/pr-info {:pr-number 42
                                                                 :branch "task-c"}}}}
@@ -577,12 +635,12 @@
           "must equal the task-def's :task/deps, not an empty set"))))
 
 (deftest ^{:stratum 1} extract-pr-info-from-result-no-deps-test
-  (testing "root task (no deps) yields an empty :deps set"
+  (testing "root task (no deps) yields an empty :deps"
     (let [task-def       (make-task-def id-a "Root task")
           release-result {:result {:output {:workflow/pr-info {:pr-number 1}}}}
           result         {:execution/phase-results {:release release-result}}
           pr-info        (dag-orch/extract-pr-info-from-result result task-def)]
-      (is (= #{} (:deps pr-info))))))
+      (is (= [] (:deps pr-info))))))
 
 (deftest ^{:stratum 1} emit-batch-events-emits-task-completed-for-success-test
   (testing ":dag/task-completed fires for every dag/ok? result in batch"
@@ -658,6 +716,35 @@
            aware accessor (within IEEE-double rounding)")
       (is (= (:duration-ms sum) (:total-duration agg))
           ":duration-ms also rolls up from both shapes"))))
+
+(deftest ^{:stratum 2} plan-to-dag-tasks-keeps-declared-dep-order-test
+  (testing "given a vector of dependencies → :task/deps keeps the plan's
+            declaration order, the order merge hands parents to git"
+    (is (= [:zeta :alpha :mid] (:task/deps (fan-in-dag-task [:zeta :alpha :mid]))))
+    (is (= [:mid :zeta] (:task/deps (fan-in-dag-task [:mid :zeta :mid])))
+        "a repeated dependency keeps its first position")))
+
+(deftest ^{:stratum 2} plan-to-dag-tasks-sorts-set-deps-by-str-test
+  (testing "given a set of dependencies → :task/deps is sorted by str of
+            each id, since a set has no declaration order (spec §3.1)"
+    (is (= [:alpha :mid :zeta] (:task/deps (fan-in-dag-task #{:zeta :alpha :mid})))))
+  (testing "given a set of UUID strings in mixed case → sorted by str of the
+            UUIDs they name, the ids :task/deps holds"
+    (let [a #uuid "a0000000-0000-0000-0000-000000000000"
+          b #uuid "b0000000-0000-0000-0000-000000000000"
+          plan {:plan/id (random-uuid)
+                :plan/tasks [(make-plan-task a "A")
+                             (make-plan-task b "B")
+                             (make-plan-task :fan-in "Fan-in"
+                                             #{(str a) "B0000000-0000-0000-0000-000000000000"})]}]
+      (is (= [a b] (:task/deps (last (dag-orch/plan->dag-tasks plan {}))))))))
+
+(deftest ^{:stratum 2} plan-to-dag-tasks-forwards-merge-strategy-test
+  (testing "given a multi-parent task with :task/merge-strategy → its DAG
+            task carries it, where merge-parent-branches! reads it"
+    (let [fan-in (fan-in-dag-task [:zeta :alpha] {:task/merge-strategy :sequential-merge})]
+      (is (= [:zeta :alpha] (:task/deps fan-in)))
+      (is (= :sequential-merge (:task/merge-strategy fan-in))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

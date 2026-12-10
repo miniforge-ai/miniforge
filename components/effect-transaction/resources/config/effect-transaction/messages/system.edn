@@ -3,7 +3,8 @@
 ;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
 
 {:effect-transaction/messages
- {:commit/issued-grant-mismatch "Stored effect authority differs from the runtime-issued grant"
+ {:attempt/exhausted "This effect has reached its limit of recorded attempts in this run; investigate before retrying"
+  :commit/issued-grant-mismatch "Stored effect authority differs from the runtime-issued grant"
   :dispatch/invalid-input "Provider dispatch requires runtime functions and localized diagnostic messages"
   :dispatch/unconfirmed "Provider dispatch did not confirm a synchronous effect outcome"
   :grant/id-mismatch "Grant does not match the one recorded on the proposal"
@@ -18,6 +19,7 @@
   :proposal/id-conflict "EffectTransaction identity is already durable and cannot be replaced"
   :store/read-failed "EffectTransaction durable record could not be read"
   :store/write-failed "EffectTransaction durable record could not be written"
+  :store/instant-keys-collide "A map or set in the record holds a Date and an Instant of the same moment as two keys; written, they would read back as one"
   :store/lock-conflict "EffectTransaction durable record is being changed by another process"
   :commit/not-proposed "Only a :proposed record may be committed"
   :commit/invalid-input "Runtime commit requires a store directory, effect UUID and three runtime functions"

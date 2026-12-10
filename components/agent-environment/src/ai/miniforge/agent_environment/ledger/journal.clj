@@ -54,7 +54,8 @@
   "Every record of `k`'s chain under `dir`, oldest first, the whole chain
    verified again; or the refusal for the first record that does not hold."
   [dir k]
-  (anomaly/let-ok [on-disk (chain-files/listing dir k 0)
+  (anomaly/let-ok [_ (disk/key-refusal k)
+                   on-disk (chain-files/listing dir k 0)
                    _ (chain/extended k nil on-disk)]
     (mapv (comp chain/hashed second) (:chain/records on-disk))))
 
@@ -93,6 +94,7 @@
   (let [dir (io/file dir)
         seen (atom {})]
     (reify ledger/LedgerStore
-      (read-entry [_ k] (stored seen dir k))
-      (write-entry! [_ k revision entry] (disk/with-lock dir k (partial written seen dir k revision entry)))
+      (read-entry [_ k] (or (disk/key-refusal k) (stored seen dir k)))
+      (write-entry! [_ k revision entry]
+        (or (disk/key-refusal k) (disk/with-lock dir k (partial written seen dir k revision entry))))
       (entries [_] (listed seen dir)))))
