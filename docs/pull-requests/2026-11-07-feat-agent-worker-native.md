@@ -40,7 +40,9 @@ expose real capability differences.
    A session's `artifact-paths` names its own turn's `out.jsonl` and `err.log`; the lifecycle PR
    persists those of every turn of the attempt.
 3. The backend's own stream parser reads the native session id and usage. Claude reports tokens and
-   cost; Codex reports tokens only, so its cost stays nil. A Claude turn cut before its result
+   cost; Codex reports tokens only, so its cost stays nil. Input counts every billed input token: Claude reports
+   cache writes and reads apart from its input tokens, so they are added; Codex's cached tokens are
+   already part of its input, so they are not. A Claude turn cut before its result
    frame reports the tokens its messages billed, once per message, with cost nil. Its next turn
    resumes the session the CLI announced in its `system` init frame: the llm Claude parser now
    carries that id as `:announced-session-id`, a new key the llm client and stream callbacks do not
@@ -59,7 +61,8 @@ expose real capability differences.
 ## Testing Plan
 
 A scripted fake environment answers the worker's shell lines: Claude and Codex command lines,
-prompt, settings and MCP files, the `--tools` list (a tool left out, and an empty list), Claude usage and resume from
+prompt, settings and MCP files, the `--tools` list (a tool left out, and an empty list), Claude cache tokens counted as
+input and Codex's not added twice, Claude usage and resume from
 its stream, per-message tokens from a
 cut Claude turn and its resume from the init frame, Codex tokens without cost and no steering, a
 missing CLI, credential or cancel tool, a launch with no pid, and a relative workdir. Shell quoting,

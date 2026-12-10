@@ -44,15 +44,26 @@
       (:input-tokens message-usage) (update :input-tokens (fnil + 0) (:input-tokens message-usage))
       (:output-tokens message-usage) (update :output-tokens (fnil + 0) (:output-tokens message-usage)))))
 
+(defn- ^{:stratum 0} with-billed-input
+  "`usage` with :input-tokens counting every billed input token. Claude
+   reports cache writes and cache reads apart from :input-tokens; Codex's
+   :cached-input-tokens is already inside its :input-tokens, so it is not
+   added again. A usage that reports none of them keeps :input-tokens absent."
+  [usage]
+  (let [counts (filter number? (map #(get usage %) [:input-tokens :cache-creation-input-tokens :cache-read-input-tokens]))]
+    (cond-> usage (seq counts) (assoc :input-tokens (reduce + counts)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} reported-usage
   "The final usage, else (a cancelled or crashed turn) the tokens its calls
-   billed, summed per message; and the reported cost. A quantity nobody
-   reported is absent."
+   billed, summed per message; and the reported cost. Input counts every
+   billed input token, cache included (`with-billed-input`). A quantity
+   nobody reported is absent."
   [chunks]
-  (let [frames (seq (filter :message-usage chunks))
-        usage (or (last (keep :usage chunks))
+  (let [final (last (keep :usage chunks))
+        frames (seq (map #(update % :message-usage with-billed-input) (filter :message-usage chunks)))
+        usage (or (some-> final with-billed-input)
                   (when frames (dissoc (reduce add-message {} frames) ::message-id)))
         cost (last (keep :cost-usd chunks))]
     (cond-> {}

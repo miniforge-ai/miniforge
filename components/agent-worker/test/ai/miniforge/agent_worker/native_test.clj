@@ -35,6 +35,14 @@
   "A final stream-json frame as the Claude CLI writes it."
   "{\"type\":\"result\",\"session_id\":\"native-7\",\"result\":\"done\",\"total_cost_usd\":0.25,\"usage\":{\"input_tokens\":10,\"output_tokens\":20}}")
 
+(def ^{:stratum 0} claude-result-cached
+  "A result frame whose input is mostly the prompt cache, written apart from input_tokens."
+  "{\"type\":\"result\",\"session_id\":\"native-8\",\"result\":\"done\",\"total_cost_usd\":0.5,\"usage\":{\"input_tokens\":10,\"cache_creation_input_tokens\":100,\"cache_read_input_tokens\":1000,\"output_tokens\":20}}")
+
+(def ^{:stratum 0} codex-completed-cached
+  "A turn.completed event whose cached_input_tokens are already part of input_tokens."
+  "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":30,\"cached_input_tokens\":25,\"output_tokens\":40}}")
+
 (defn- ^{:stratum 0} claude-message
   "An assistant frame as the Claude CLI writes it, one per content block."
   [id input output]
@@ -52,6 +60,14 @@
 (defn- ^{:stratum 0} reason [result] (anomaly/subtype result))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} usage-after
+  "The usage a `kind` worker reports once its first turn wrote `stream`."
+  [kind stream]
+  (let [w (nf/native-world kind nil)
+        session (fx/start! w (fx/config kind) 1 prompt)]
+    (nf/write-stream! w stream)
+    (worker/usage (:wc w) (:acting w) session)))
 
 (deftest ^{:stratum 1} test-the-native-config-is-validated-when-read
   (let [shipped @settings/native-config
@@ -133,6 +149,12 @@
       (is (empty? (nf/launched-scripts w))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-cache-tokens-count-as-input-once
+  (testing "given Claude's cache writes and reads → counted with its input"
+    (is (= 1110 (:usage/input-tokens (usage-after :worker/claude claude-result-cached)))))
+  (testing "given Codex's cached tokens → already inside its input, not added again"
+    (is (= 30 (:usage/input-tokens (usage-after :worker/codex codex-completed-cached))))))
 
 (deftest ^{:stratum 2} test-a-cut-claude-turn-reports-its-per-message-tokens
   (let [w (nf/native-world :worker/claude nil)
