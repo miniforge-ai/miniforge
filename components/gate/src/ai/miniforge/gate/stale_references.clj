@@ -179,7 +179,8 @@
    after-content names, read or written: as a whole token in its code, or
    as a keyword it holds or a key it destructures (`produced/names`).
    Longest first (a rename's long form is the real contract; its
-   fragments are noise). Public for tests."
+   fragments are noise), and uncapped: `check/judged-removals` takes
+   `max-tokens` once routed tokens are out. Public for tests."
   [befores afters]
   (let [before-tokens (reduce into #{} (map #(produced/tokens % (content-tokens (code-text %))) befores))
         after-names   (reduce into #{} (map produced/names afters))
@@ -188,7 +189,6 @@
          (remove #(< (count %) min-token-length))
          (remove #(or (contains? after-names %) (token-present? after-blob %)))
          (sort-by (comp - count))
-         (take max-tokens)
          vec)))
 
 (defn ^{:stratum 2} producer-families

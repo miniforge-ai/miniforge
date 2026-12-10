@@ -615,6 +615,15 @@
                               (renamed-ledger "(ns ai.m.c.ledger (:require [quote.report]))\n"))]
       (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
 
+(deftest ^{:stratum 2} check-denies-a-rename-beside-more-routed-keys-than-the-cap
+  (testing "given the rename beside 24 longer keys moved to a newly required namespace → :skipped is still searched"
+    (let [moved (apply str (for [i (range 24)] (str " :moved-key-number-" i " 0")))
+          ledger #(str "(ns ai.m.c.ledger" %1 ")\n(defn read-ledger [] " %2 ")")
+          result (check-after (assoc (ledger-trap-files "") trap-ledger (ledger "" (str "{:entries [] :skipped 0" moved "}"))
+                                     "components/c/src/ai/m/c/moved.clj" (str "(ns ai.m.c.moved)\n(defn base [] {" moved "})"))
+                              {trap-ledger (ledger " (:require [ai.m.c.moved :as moved])" "(merge (moved/base) {:entries [] :torn-lines 0})")})]
+      (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+
 (deftest ^{:stratum 2} check-denies-a-rename-beside-a-carrier-moved-to-clj
   (let [header "(ns ai.m.c.ledger (:require [ai.m.r.report :as report]))\n"
         report "(ns ai.m.r.report)\n(defn header [n] {:skipped n})"
