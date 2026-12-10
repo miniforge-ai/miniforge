@@ -1,0 +1,14 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:job-contract/messages
+ {;; Reading and writing /v1 bodies (wire.clj)
+  :anomalies.job-contract/not-json            "Body is not exactly one JSON value, or an object in it repeats a key"
+  :anomalies.job-contract/invalid-body        "Body does not match its schema"
+  :anomalies.job-contract/unsupported-version "Body names an api_version this service does not accept"
+  :anomalies.job-contract/invalid-record      "Record does not match its schema, so it was not written"
+
+  ;; Cross-field refusals (schema.clj)
+  :schema/blank-text           "must hold more than whitespace"
+  :schema/control-inconsistent "payload or expected state does not fit the control kind"}}
