@@ -537,6 +537,7 @@
                        "components/semantic-analyzer/test"
                        "bases/cli/test"
                        "bases/etl/test"
+                       "bases/etl/test-resources"
                        "components/workbench-etl-adapter/test"
                        "components/workbench-etl-adapter/resources"
                        "bases/lsp-mcp-bridge/test"
