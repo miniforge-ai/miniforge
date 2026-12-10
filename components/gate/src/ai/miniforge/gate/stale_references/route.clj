@@ -26,6 +26,7 @@
   (:require [ai.miniforge.gate.stale-references :as refs]
             [ai.miniforge.gate.stale-references.platform :as platform]
             [ai.miniforge.gate.stale-references.positions :as positions]
+            [ai.miniforge.gate.stale-references.produced :as produced]
             [ai.miniforge.gate.stale-references.repo :as repo]
             [clojure.string :as str]
             [clojure.walk :as walk]))
@@ -87,12 +88,6 @@
   (if (keyword? form)
     (when data? [form])
     (mapcat #(apply written-keywords %) (positions/children data? form))))
-
-(defn- ^{:stratum 0} named-keywords
-  "Every keyword `form` holds, even one `written-keywords` misses, as in
-   a `hash-map` call or a destructuring default."
-  [form]
-  (filter keyword? (tree-seq coll? seq form)))
 
 (defn- ^{:stratum 0} loaded-forms
   "What Clojure loads of `forms` (`platform/read-forms`): each reader
@@ -168,12 +163,12 @@
    declare `ns-name`, when it does (`declared-ns`), else nil -- nil too
    when several can, since which one Clojure loads turns on the
    classpath. After is the keywords it writes; before, every one its
-   base names (`named-keywords`), so no write that reading misses seems
-   a gain. Before is nil, unknown, unless the base tree's one such source
-   declares `ns-name`; it is read from wherever the base held the
-   namespace, so a carrier moved from .cljc to .clj gains nothing. A
-   changed path's after is `after-of`'s (nil when deleted); an
-   unchanged path's is its base content."
+   base names (`produced/named-keywords`), so no write that reading
+   misses seems a gain. Before is nil, unknown, unless the base tree's
+   one such source declares `ns-name`; it is read from wherever the base
+   held the namespace, so a carrier moved from .cljc to .clj gains
+   nothing. A changed path's after is `after-of`'s (nil when deleted);
+   an unchanged path's is its base content."
   [{:keys [worktree base changed after-of sources base-sources]} ns-name]
   (let [base-paths (ns-source-paths @base-sources ns-name)
         befores (zipmap base-paths (map #(repo/before-content worktree base %) base-paths))
@@ -185,5 +180,5 @@
                                  (ns-source-paths @sources ns-name)))]
     (when (declares? after)
       {:path path :ns ns-name
-       :before (when (declares? before) (carried-keywords named-keywords before))
+       :before (when (declares? before) (carried-keywords produced/named-keywords before))
        :after (carried-keywords after)})))
