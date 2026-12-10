@@ -11,9 +11,8 @@
 Sixth PR for issue #2506. A cleanup intent written without a lease now carries the cleaner's claim.
 That covers three cleanups: a partial provision's own, a late owner's, and a reconcile's. If the
 cleaner stops between its intent and its outcome, the entry stays releasing. Once that claim expires,
-an acquire of the same request reconciles the entry.
-It deletes the environment under a new intent, then acts on a fresh decision.
-A release under a lease carries no claim, and its lease holder
+an acquire of the same request reconciles the entry: it deletes the environment under a new intent
+and then acts on a fresh decision. A release under a lease carries no claim, and its lease holder
 retries it as before.
 
 API surface class 1: in-process EDN.
@@ -38,15 +37,14 @@ is split out of PR #2524 to keep that PR under the 600-line budget.
    2. `cleaned-under!` builds the claim with `controller/claim-for` at the intent's time.
    3. The ownership rules `for-reservation` and `for-stale` take the claim.
    4. `requested-under-lease` clears the claim. A partial provision's cleanup whose outcome went
-      unrecorded leaves its owner's claim on the entry.
-      When the caller retries with that lease, the release becomes the lease holder's.
-      No acquire reconciles it, even after the old claim expires.
+      unrecorded leaves its owner's claim on the entry. When the caller retries with the lease it
+      was handed, the release becomes the lease holder's, and no acquire reconciles it, even after
+      the old claim expires.
 2. `controller/claim-for` is public, for the cleanup.
 3. `lease/acquire-decision`: a releasing entry whose claim has expired yields `:reconcile`. The
    reconcile does not adopt it, since it is not provisioning. It deletes the entry's environment
-   under a new intent with a new attempt id.
-   A late outcome from the interrupted cleaner no longer matches.
-   A releasing entry with no claim, a release under a lease, is still refused.
+   under a new intent with a new attempt id, so a late outcome from the interrupted cleaner no longer
+   matches. A releasing entry with no claim, a release under a lease, is still refused.
 4. `ledger-faults/much-later`: a clock past every claim made on a `later` clock.
 
 ## Design Notes
@@ -66,9 +64,9 @@ clock-skew caveat from PR #2524 applies to this claim too.
 3. `cleanup_test`: a lease holder's retry of that cleanup, whose own outcome write also fails,
    leaves the entry with no claim. An acquire past the old claim is still refused as
    `environment-releasing`.
-4. Each test fails when its fix is removed, checked by mutation.
-   The takeover test fails without the releasing arm in `acquire-decision` or without the claim on the entry.
-   The cleanup test fails without clearing the claim under a lease.
+4. Each of these tests fails with its fix removed, checked by mutation: the takeover test without
+   the releasing arm in `acquire-decision` or without the claim on the entry, and the cleanup test
+   without the claim cleared under a lease.
 5. The agent-environment suite passes on `main` at ac57df34a with PR #2551 applied: 113 tests with
    422 assertions. clj-kondo and stratum-lint are clean.
 

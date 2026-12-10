@@ -10,9 +10,10 @@
 
 The stale-references gate read keywords out of prose. It reported a
 keyword as removed from a file whose text still contained it, and it
-treated `:completed/` in a comment as a keyword.
-`content-tokens` now keeps only the tokens that `token-present?` finds as whole tokens in the same content.
-`keyword-pattern` ends a match in `/` only for a keyword whose name is `/`.
+treated `:completed/` in a comment as a keyword. `content-tokens` now keeps
+only the tokens that `token-present?` finds as whole tokens in the same
+content, and `keyword-pattern` ends a match in `/` only for a keyword
+whose name is `/`.
 
 ## Motivation
 
@@ -41,8 +42,9 @@ The gate extracts and checks tokens with two different boundaries:
    `:failed` in that comment.
 
 `removed-tokens` extracts with (1) from the before-content and checks the
-after-content with (2). For the same comment, a token was extracted from the before-content but not found in the after-content.
-The gate reported a removal and listed every file that names `:failed`. The
+after-content with (2). For the same comment, a token was extracted from
+the before-content but not found in the after-content, so the gate
+reported a removal and listed every file that names `:failed`. The
 repair loop sent the implementer back to fix a removal it had not made.
 
 The implementer then reworded the comment, and the next attempt failed
@@ -66,7 +68,7 @@ is `/`, such as `:math//`.
    matches through `token-present?`. `token-present?` becomes the one
    definition of a whole token, for extraction and for presence. A keyword
    that appears as a whole token anywhere in the content is still
-   extracted. A match that never appears as a whole token, such as
+   extracted. A match that never stands as a whole token, such as
    `:failed` in `:completed/:failed`, is dropped. Clojure code does not
    put a keyword directly after a token constituent, so the filter drops
    only matches inside prose and symbols.
@@ -128,8 +130,8 @@ Found by the Linux dogfood loop running `work/spec-kanban-thrown-run.spec.edn`.
 
 ## Notes
 
-`stale_references.clj` spans six layers on main (SL003).
-The commit used `MINIFORGE_STRATUM_BUDGET_MODE=warn` and adds no layer.
+1. `stale_references.clj` spans 6 layers on main (SL003). The commit
+   used `MINIFORGE_STRATUM_BUDGET_MODE=warn` and adds no layer.
 
 ## Checklist
 

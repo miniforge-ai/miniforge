@@ -24,8 +24,8 @@ Base branch: `main`. Depends on nothing open.
 
 ## Motivation
 
-Checking #2506's acceptance rows against merged code found refusal tests for the request-key row.
-There was no evidence that the provider was left untouched. A refusal reached after a
+While checking #2506's acceptance rows against merged code, the request-key row was covered by
+refusal tests but not by evidence that the provider is left untouched. A refusal reached after a
 provision would pass the existing tests. This closes that evidence gap.
 
 ## Changes in Detail

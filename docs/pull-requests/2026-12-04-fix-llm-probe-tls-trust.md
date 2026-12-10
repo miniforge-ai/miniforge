@@ -10,8 +10,8 @@
 
 The network-drop monitor's probe reported a TLS handshake that its own
 trust store refused as `:unreachable`. Behind a TLS-inspecting proxy whose
-CA the runtime has not loaded, every probe failed that way.
-The monitor declared a network drop after three probes and killed a healthy agent.
+CA the runtime has not loaded, every probe failed that way, so the monitor
+declared a network drop after three probes and killed a healthy agent.
 
 Such a probe now reports `:probe-untrusted`. Like a proxy's 407, that
 status pauses drop detection: it neither counts toward a drop nor clears
@@ -24,9 +24,10 @@ policy that reads it.
 
 ## Motivation
 
-A Linux dogfood run on 2026-12-04 used Ubuntu 24.04 behind a TLS-intercepting egress proxy, with the claude backend.
-Its plan phase failed after 30.4s with zero tokens:
-`Adaptive timeout: Network drop: 3 consecutive probes failed for claude`.
+A Linux dogfood run on 2026-12-04 (Ubuntu 24.04 behind a TLS-intercepting
+egress proxy, claude backend) failed its plan phase after 30.4s with 0
+tokens: `Adaptive timeout: Network drop: 3 consecutive probes failed for
+claude`.
 
 The proxy's CA was in the JVM truststore named by `JAVA_TOOL_OPTIONS`.
 Babashka's static binary does not read that variable, so the probe's
@@ -71,8 +72,9 @@ certificate, which says nothing about whether the provider is reachable.
      `-Djavax.net.ssl.trustStore` flags.
    - `:llm/network-probe-untrusted-cleared` (info) names the status that
      ended the pause.
-   - When one pause replaces another, the end of the first is logged before the start of the second.
-     Its message says detection stays paused rather than resumed. Each pause in the table carries
+   - When one pause replaces another, the end of the first is logged
+     before the start of the second, with a message saying detection
+     stays paused rather than resumed. Each pause in the table carries
      both end messages.
    - The new messages are in `config/llm/messages/en-US.edn`.
 5. The new namespaces keep each file within three layers (rule 210):
@@ -103,8 +105,9 @@ The pause table keeps the policy in one place, as data.
      that ends the pause names `:unreachable`.
    - Untrusted then healthy logs the pause's start and end once each, and
      the end says detection resumed.
-   - A 407 pause giving way to a trust pause, and the reverse, log the first pause's end before the second's start.
-     That end says detection stays paused.
+   - A 407 pause giving way to a trust pause, and the reverse, log the
+     first pause's end before the second's start, and that end says
+     detection stays paused.
 3. Mutation checks:
    - Against unfixed source (every failure `:unreachable`, no trust
      pause), the new tests fail 20 assertions and raise one error.
@@ -132,10 +135,11 @@ probe trusts the endpoint. Running bb with the truststore flags from
 
 ## Related Issues/PRs
 
-1. Not fixed here: bb 1.13.229 refuses proxy tunnels in its built-in http-kit.
-   CI pins that version. The failure is `ProtocolException: Proxy tunneling is not supported`.
-   A probe through an `HTTPS_PROXY` tunnel is therefore always `:unreachable` when `NO_PROXY` does not exempt its host.
-   The monitor declares a drop after three probes. bb 1.12.215 gets 200 for
+1. Not fixed here: bb 1.13.229, the version CI pins, refuses proxy
+   tunnels in its built-in http-kit (`ProtocolException: Proxy tunneling
+   is not supported`). A probe through an `HTTPS_PROXY` tunnel, for a host
+   `NO_PROXY` does not exempt, is therefore always `:unreachable`, and the
+   monitor declares a drop after three probes. bb 1.12.215 gets 200 for
    the same probe.
 2. Left out: a `bb dogfood:check` warning about a truststore named only in
    `JAVA_TOOL_OPTIONS`. Any edit to `tasks/dogfood.clj` fails stratum-lint

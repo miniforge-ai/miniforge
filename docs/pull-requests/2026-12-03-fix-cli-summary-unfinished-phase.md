@@ -25,9 +25,9 @@ summary below it said `✓ implement`.
 
 ## Changes in Detail
 
-`display-summary-lines/phase-outcome-symbol`: `:completed` maps to `✓`;
-`:failure`, `:failed` and `:error` map to `✗`; `:skipped` maps to `○`.
-Anything else maps to `…`.
+1. `display-summary-lines/phase-outcome-symbol`: `:completed` maps to `✓`;
+   `:failure`, `:failed` and `:error` map to `✗`; `:skipped` maps to `○`.
+   Anything else maps to `…`.
 
 ## Testing Plan
 
@@ -43,7 +43,7 @@ None. Display only.
 
 ## Related Issues/PRs
 
-Refs #2377 (gap 3 of the rerun on c93b2df43, reproduced on ed0986fe7).
+1. Refs #2377 (gap 3 of the rerun on c93b2df43, reproduced on ed0986fe7).
 
 ## Checklist
 

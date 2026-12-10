@@ -55,7 +55,7 @@ None.
 
 ## Related Issues/PRs
 
-Refs #2377 (gap 2 of the rerun on c93b2df43, reproduced on ed0986fe7).
+1. Refs #2377 (gap 2 of the rerun on c93b2df43, reproduced on ed0986fe7).
 
 ## Checklist
 

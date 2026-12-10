@@ -11,8 +11,8 @@
 `miniforge resume <id> --from-phase <p>` in local mode now resumes from the workspace of the last
 phase it keeps. Before, it resumed from the latest phase's workspace. After the bundle restore, the
 task branch is put at the kept checkpoint's `:workspace/commit-sha`, found with
-`rev-parse --verify <sha>^{commit}`. Resume refuses when the commit does not resolve.
-It also refuses when the branch cannot move to that commit, rather than continuing from the wrong commit.
+`rev-parse --verify <sha>^{commit}`. When that commit does not resolve, or the branch cannot be
+moved to it, the resume is refused instead of going on from the wrong commit.
 
 ## Motivation
 
@@ -40,8 +40,8 @@ the worktree at the kept phase's commit, then resets files to that phase's snaps
 2. `runner_environment.clj`, workflow:
    1. `restore-local-workspace-checkpoint!` restores the bundle as before, then calls
       `pin-checkpoint-commit!`. For a checkpoint that recorded its commit, that pins the branch,
-      whether or not the bundle restore worked. The pin needs only the commit.
-      A failed restore still logs its warning. A checkpoint without a commit gets the restore's result, as
+      whether or not the bundle restore worked: the pin needs only the commit, and a failed
+      restore still logs its warning. A checkpoint without a commit gets the restore's result, as
       before.
    2. When the restore throws, it now returns an error result instead of nil, so an attempted
       restore always has a result. Its warnings are unchanged.
@@ -61,9 +61,9 @@ the worktree at the kept phase's commit, then resets files to that phase's snaps
 
 ## Behaviour change for a resume without `--from-phase`
 
-Its checkpoint is the latest one, and that checkpoint's commit is normally the bundle's tip.
-Nothing changes in that case. It differs only when the host branch has moved past the last persisted commit.
-For example, an agent may have committed after the last phase boundary:
+Its checkpoint is the latest one, and that checkpoint's commit is normally the bundle's tip, so
+nothing changes. It differs only when the host branch has moved past the last persisted commit,
+for example through a commit an agent made itself after the last phase boundary:
 
 1. a branch no worktree has checked out is moved back to the checkpoint's commit;
 2. a branch a stale worktree still has checked out, at another commit, refuses the resume.
@@ -71,17 +71,16 @@ For example, an agent may have committed after the last phase boundary:
 Before, the first case failed the fetch as non-fast-forward, warned, and cut the worktree from the
 moved branch. The second case was accepted and cut from the checked-out branch.
 
-A failed bundle restore no longer decides the outcome for a checkpoint with a commit.
-For example, the bundle may have been deleted.
-Resume continues at the commit if the host repo holds it; otherwise, resume refuses.
-Before, it warned and resumed from whatever the branch held.
+A failed bundle restore (for example a deleted bundle) no longer decides the outcome for a
+checkpoint with a commit: if the host repo holds the commit the resume goes on at it, and
+otherwise it is refused. Before, it warned and resumed from whatever the branch held.
 
 ## Testing Plan
 
 1. New `resume_restore_test.clj`, workflow, real git through the isolation fixture:
-   1. two phases persist through `persist-workspace-at-phase-boundary!` to one bundle.
-      Resuming from the first phase's checkpoint puts the worktree HEAD and task branch at that phase's commit.
-      This applies to both an in-place resume and a new attempt;
+   1. two phases persist through `persist-workspace-at-phase-boundary!` to one bundle; a resume
+      from the first phase's checkpoint puts the worktree HEAD and the task branch at the first
+      phase's commit, for an in-place resume and for a new attempt;
    2. a branch a live worktree has checked out at the checkpoint's commit restores;
    3. the resume is refused when that branch would have to move back, and when the commit is
       not in the host repo;
@@ -93,10 +92,9 @@ Before, it warned and resumed from whatever the branch held.
       pinned commit;
    8. an interrupt during the start check propagates with the flag set, and the worktree
       acquired before it is released.
-2. On `main`'s `runner_environment.clj` the new test fails 9 of 15 assertions.
-   The worktree HEAD and branch are at the second phase's commit.
-   The second phase's file is present, and nothing is refused.
-   The missing-bundle resume also starts at the second phase's commit.
+2. On `main`'s `runner_environment.clj` the new test fails 9 of 15 assertions: the worktree HEAD
+   and the branch are at the second phase's commit, the second phase's file is present, nothing
+   is refused, and the missing-bundle resume also starts at the second phase's commit.
 3. Tests 5 and 6 fail when their fix is disabled: the moved branch is accepted, and the
    interrupt comes back as a failed git call. Test 7 fails when the check compares the
    environment's recorded `:base-sha` instead of reading HEAD. Tests 5, 7 and 8 count the host's
@@ -127,7 +125,7 @@ No configuration or data migration. Checkpoints already on disk carry `:workspac
 
 ## Related Issues/PRs
 
-miniforge-ai/miniforge#2463: task snapshot history design, whose resume step needs this.
+1. miniforge-ai/miniforge#2463: task snapshot history design, whose resume step needs this.
 
 ## Checklist
 

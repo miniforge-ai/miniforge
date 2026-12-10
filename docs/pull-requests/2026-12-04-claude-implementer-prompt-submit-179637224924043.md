@@ -45,7 +45,8 @@ spends one of the 40 tool calls the prompt allows.
 1. `components/agent/resources/prompts/implementer.edn`:
    1. Step 2 now says to end the turn when every file is written. It keeps
       the existing contract: delivery is the files in the working
-      directory, whatever tool wrote them. The runtime derives the summary from that diff.
+      directory, whatever tool wrote them, and the runtime derives the
+      summary from that diff.
    2. The payload section and the `code_files` note under it are removed.
    3. The turn-budget note says the first call should write code.
    4. Guideline 5 drops the `code_tests_needed` bullet; there is no field
