@@ -1,0 +1,43 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:etl-qualification/messages
+ {:gate/preflight-title
+  "Strict pipeline preflight"
+
+  :criterion/before-io
+  "Named transforms, spawn functions, quality-rule implementations, the processing each stage family requires and connector roles are checked before any connector opens or any stage is scheduled."
+
+  :criterion/structured-refusal
+  "An unresolved transform, an unresolved spawn function, an unknown quality rule and a validator with no rule pack each return a configuration failure naming the stage id and the missing capability, with zero sink calls, through the pipeline runner and through the ETL entry point."
+
+  :criterion/explicit-pass-through
+  "Skipping processing needs an explicit pass-through declaration: the declared case succeeds with a receipt on its stage run, and a stage with no processing, spawned or not, is refused."
+
+  :criterion/rule-execution-error
+  "A quality rule that throws or returns a malformed verdict fails its stage as an execution error and publishes nothing."
+
+  :criterion/shipped-packs
+  "Every shipped Data Foundry pack still validates through the ETL entry point."
+
+  :criterion/stage-docs
+  "The user guide documents required processing by stage family, optional processing through declared pass-through, and every preflight problem kind the fixtures produced."
+
+  :reason/before-io
+  "A fault fixture ran a stage, called a connector or named another problem, or the resolved control did not run."
+
+  :reason/structured-refusal
+  "A named fault did not return exactly its expected problem, or reached the sink."
+
+  :reason/explicit-pass-through
+  "A declared pass-through did not run with a receipt, or a stage with no processing was not refused."
+
+  :reason/rule-execution-error
+  "A broken rule did not fail its stage as an execution error, or the sink was called."
+
+  :reason/shipped-packs
+  "A shipped pack did not validate."
+
+  :reason/stage-docs
+  "The user guide is missing a section or a problem kind."}}
