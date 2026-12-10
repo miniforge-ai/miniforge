@@ -65,6 +65,15 @@
   [dir]
   (str/trim (:out (shell/sh "git" "-C" dir "rev-parse" "HEAD"))))
 
+(defn ^{:stratum 0} persist-attempt!
+  "Write FILES ({path content}) into DIR and commit them, as the
+   implement phase's boundary persistence commits an attempt's work."
+  [dir files]
+  (doseq [[path content] files]
+    (spit (str dir "/" path) content))
+  (shell/sh "git" "-C" dir "add" "-A")
+  (shell/sh "git" "-C" dir "commit" "-q" "-m" "implement phase completed"))
+
 (defn ^{:stratum 0} relative-to-cwd
   "DIR as a path relative to the process directory."
   [dir]

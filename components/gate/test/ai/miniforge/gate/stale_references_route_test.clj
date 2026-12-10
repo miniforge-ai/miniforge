@@ -19,8 +19,9 @@
   "The :stale-references gate reports a keyword the change re-routed into
    a namespace the producer requires, and still denies the trap-bench
    rename beside a required namespace that already produced the key."
-  (:require [clojure.test :refer [deftest is testing]]
-            [ai.miniforge.gate.git-fixtures :refer [temp-git-repo]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.gate.git-fixtures :refer [head-of persist-attempt! temp-git-repo]]
             [ai.miniforge.gate.stale-references.check :as check]
             [ai.miniforge.gate.stale-references.route :as route]))
 
@@ -56,6 +57,14 @@
       (is (= [":skipped"] (:candidates judged)))
       (is (= [{:token ":entries" :producer "a.clj" :carrier "carrier.clj"}] (:rerouted judged))))))
 
+(def ^{:stratum 0} trap-ledger
+  "The ledger whose :skipped the trap-bench renames."
+  "components/c/src/ai/m/c/ledger.clj")
+
+(def ^{:stratum 0} trap-report
+  "A sibling of `trap-ledger` that uses :skipped in another sense."
+  "components/c/src/ai/m/c/report.clj")
+
 (defn ^{:stratum 0} artifact-of
   "The implement artifact for CHANGED ({path content}, nil content a
    deletion) over BASE-FILES."
@@ -75,6 +84,10 @@
       (.mkdirs (.getParentFile f))
       (if content (spit f content) (.delete f)))))
 
+(def ^{:stratum 0} stale-skipped
+  "The trap-bench denial: :skipped, stale in bb.edn."
+  [[":skipped" ["bb.edn"]]])
+
 (defn ^{:stratum 0} token-files
   "Each error of RESULT as [token files]."
   [result]
@@ -85,7 +98,25 @@
   [result]
   (set (map (juxt :type :token :producer :carrier) (:warnings result))))
 
+(def ^{:stratum 0} report-required
+  "A ledger head that requires `trap-report`."
+  "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n")
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} ledger-trap-files
+  "The trap-bench repo under LEDGER-HEAD (the ledger's ns form): the
+   ledger returns :skipped, a bb.edn task reads it through a binding, and
+   `trap-report` uses :skipped in another sense."
+  [ledger-head]
+  {trap-ledger (str ledger-head "(defn read-ledger [] {:entries [] :skipped 0})")
+   trap-report "(ns ai.m.c.report)\n(defn header [n] {:skipped n})"
+   "bb.edn"    "{:tasks {r {:requires ([ai.m.c.interface :as c]) :task (:skipped (c/read-ledger))}}}"})
+
+(defn ^{:stratum 1} renamed-ledger
+  "The trap-bench rename of `trap-ledger` under LEDGER-HEAD."
+  [ledger-head]
+  {trap-ledger (str ledger-head "(defn read-ledger [] {:entries [] :torn-lines 0})")})
 
 (defn ^{:stratum 1} check-after
   "Commit BASE-FILES ({path content}) to a temp repo, write CHANGED over
@@ -138,3 +169,79 @@
       (is (true? (:passed? result)))
       (is (= #{":attention/severity" ":attention/source-id" ":critical"}
              (set (map :token (:warnings result))))))))
+
+(deftest ^{:stratum 2} check-denies-a-rename-a-required-namespace-already-carried
+  (testing "given a rename where the producer already required a sibling
+            that produced the old key in another sense → still denied"
+    (let [result (check-after (ledger-trap-files report-required) (renamed-ledger report-required))]
+      (is (false? (:passed? result)))
+      (is (= stale-skipped (token-files result)))))
+  (doseq [gained ["#_{:skipped 0}" "(comment {:skipped 0})" "#?(:cljs (def example {:skipped 0}))"]]
+    (testing (str "given the same rename while that sibling gains the old key only in " gained " → still denied")
+      (let [result (check-after (assoc (ledger-trap-files report-required) trap-report "(ns ai.m.c.report)")
+                                (assoc (renamed-ledger report-required) trap-report (str "(ns ai.m.c.report)\n" gained)))]
+        (is (= stale-skipped (token-files result))))))
+  (testing "given the same rename while a cleanup makes that sibling readable, its base unreadable → still denied"
+    (let [after  "(ns ai.m.c.report)\n(defn header [n] {:skipped n})"
+          result (check-after (assoc (ledger-trap-files report-required) trap-report (str after "\n(def bits 2r102)"))
+                              (assoc (renamed-ledger report-required) trap-report after))]
+      (is (= stale-skipped (token-files result))))))
+
+(deftest ^{:stratum 2} check-denies-a-rename-whose-producer-gains-no-require
+  (doseq [[shape before-head after-head]
+          [["a namespace quoted as data" "(ns ai.m.c.ledger)\n"
+            "(ns ai.m.c.ledger)\n(def report-ns 'ai.m.c.report)\n"]
+           ["a discarded or commented require" "(ns ai.m.c.ledger)\n"
+            "(ns ai.m.c.ledger #_(:require [ai.m.c.report :as report]))\n;; (:require [ai.m.c.report])\n"]
+           ["a prefix-list require rewritten in full"
+            "(ns ai.m.c.ledger (:require (ai.m.c [report :as report])))\n" report-required]
+           ["a prefix-vector require rewritten in full"
+            "(ns ai.m.c.ledger (:require [ai.m.c [report :as report]]))\n" report-required]
+           ["an auto-resolved keyword dropped from a set that also held its explicit spelling"
+            (str report-required "(def ks #{::report/x :report/x})\n")
+            (str report-required "(def ks #{:report/x})\n")]]]
+    (testing (str "given the trap-bench rename beside " shape " → still denied")
+      (let [result (check-after (ledger-trap-files before-head) (renamed-ledger after-head))]
+        (is (false? (:passed? result)))
+        (is (= stale-skipped (token-files result)))))))
+
+(deftest ^{:stratum 2} check-judges-a-carrier-moved-to-clj-by-its-base-content
+  (let [header     "(ns ai.m.c.ledger (:require [ai.m.r.report :as report]))\n"
+        report     "(ns ai.m.r.report)\n(defn header [n] {:skipped n})"
+        [cljc clj] (map #(str "components/r/src/ai/m/r/report." %) ["cljc" "clj"])
+        base-files (assoc (ledger-trap-files header) cljc report)]
+    (testing "given the trap-bench rename while a required carrier in another
+              family moves unchanged from .cljc to .clj → still denied"
+      (let [result (check-after base-files (assoc (renamed-ledger header) cljc nil clj report))]
+        (is (false? (:passed? result)))
+        (is (= stale-skipped (token-files result)))))
+    (testing "given a key moved into a required carrier that moves from .cljc
+              to .clj in the same change → pass, the route reported"
+      (let [before (str/replace report ":skipped" ":skipped-entries")
+            result (check-after (assoc (ledger-trap-files header) cljc before)
+                                (assoc (renamed-ledger header) cljc nil clj report))]
+        (is (true? (:passed? result)))
+        (is (= #{[:stale-references-rerouted ":skipped" trap-ledger clj]} (routes-of result)))))
+    (testing "given an attempt committed that change, which git lists as a
+              move → an empty retry is still denied against the task base"
+      (let [dir    (temp-git-repo base-files)
+            base   (head-of dir)
+            _      (write-change! dir {cljc nil})
+            _      (persist-attempt! dir (assoc (renamed-ledger header) clj report))
+            result (check/check-stale-references
+                    {:code/files []}
+                    {:execution/worktree-path dir :execution/environment-metadata {:base-sha base}})]
+        (is (false? (:passed? result)))
+        (is (= stale-skipped (token-files result)))))))
+
+(deftest ^{:stratum 2} check-denies-a-def-moved-to-a-required-namespace
+  (testing "given a def moved into a namespace the producer requires → the
+            callers naming the old namespace are stale"
+    (let [consumer "components/r/src/ai/m/r/report.clj"
+          result   (check-after
+                    {trap-ledger "(ns ai.m.c.ledger)\n(defn read-ledger [] {})"
+                     consumer    "(ns ai.m.r.report (:require [ai.m.c.ledger :as l]))\n(l/read-ledger)"}
+                    {trap-ledger "(ns ai.m.c.ledger (:require [ai.m.c.ledger-io :as io]))\n(defn summary [] (io/read-ledger))"
+                     "components/c/src/ai/m/c/ledger_io.clj" "(ns ai.m.c.ledger-io)\n(defn read-ledger [] {})"})]
+      (is (false? (:passed? result)))
+      (is (= [["read-ledger" [consumer]]] (token-files result))))))
