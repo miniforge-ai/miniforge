@@ -92,7 +92,8 @@
   (or (v/check v/Acting acting schema/Session session) (lifecycle/request-cancel! wc acting session)))
 
 (defn ^{:stratum 0} persist-artifacts!
-  "Persist what the session wrote through the environment's artifact store."
+  "Persist what every turn of the session's attempt wrote through the
+   environment's artifact store."
   [wc acting session]
   (or (v/check v/Acting acting schema/Session session) (lifecycle/persist-artifacts! wc acting session)))
 

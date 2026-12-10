@@ -59,9 +59,18 @@
 
 (defn ^{:stratum 0} turn-settled
   "`record` with its turn reservation cleared and, when the turn started,
-   `steered` as its session."
+   `steered` as its session and the session it replaced kept in
+   `:record/earlier`."
   [record steered]
-  (cond-> (dissoc record :record/turn-starting?) steered (assoc :record/result steered)))
+  (cond-> (dissoc record :record/turn-starting?)
+    steered (update :record/earlier (fnil conj []) (:record/result record))
+    steered (assoc :record/result steered)))
+
+(defn ^{:stratum 0} turns
+  "Every session of `record`'s attempt, oldest first: the turns steering
+   replaced, then the recorded one."
+  [record]
+  (conj (get record :record/earlier []) (:record/result record)))
 
 (defn ^{:stratum 0} settle!
   "Store the start result (session or anomaly) or a later session turn."

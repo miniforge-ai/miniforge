@@ -106,8 +106,9 @@
     (testing "given a cancel request → requested, and inspection reports it"
       (is (= {:cancel/requested? true} (worker/request-cancel! (:wc w) (:acting w) steered)))
       (is (= :state/cancelled (:status/state (worker/inspect (:wc w) (:acting w) steered)))))
-    (testing "given the session's files → persisted through the environment store"
-      (is (= 1 (count (worker/persist-artifacts! (:wc w) (:acting w) steered)))))))
+    (testing "given a steered session → every turn's files persisted through the environment store"
+      (is (= [(str fx/workdir "/.miniforge/fake-worker-1-1.txt") (str fx/workdir "/.miniforge/fake-worker-1-2.txt")]
+             (mapv :artifact/path (worker/persist-artifacts! (:wc w) (:acting w) steered)))))))
 
 (deftest ^{:stratum 1} test-worker-without-steering-or-cancellation-refuses-input-and-requests-nothing
   (let [w (fresh {:fake/capabilities (assoc fake/default-capabilities :capabilities/steering :steering/none
