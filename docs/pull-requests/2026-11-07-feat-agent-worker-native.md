@@ -49,8 +49,10 @@ expose real capability differences.
    read, so the default product's resume and tool-call events are unchanged.
 4. Capabilities differ: Claude steers between turns (`--resume`) and observes a budget; Codex does
    neither, so a spend grant with a cost ceiling refuses it.
-5. Preflight checks the CLI, a credential and the cancel tool (`pkill`, which is not POSIX) inside
-   the environment; any one missing fails the selected worker.
+5. Preflight checks the CLI, a credential and `setsid` (not POSIX) inside the environment; any one
+   missing fails the selected worker. The harness runs under `setsid` as its own process group,
+   whose id the wrapper writes to `pgid` before waiting outside the group; cancel sends TERM to the
+   whole group, so tools the harness started stop with it, and the wrapper still records the exit.
 6. `config/agent-worker/native.edn` is validated against `schema/NativeConfig` when first read:
    backend, settings-file flag, tool list, every capability and a positive command timeout. Codex
    may declare only `:budget/none` and `:steering/none`, since its llm command line takes neither a
@@ -66,8 +68,11 @@ input and Codex's not added twice, Claude usage and resume from
 its stream, per-message tokens from a
 cut Claude turn and its resume from the init frame, Codex tokens without cost and no steering, a
 missing CLI, credential or cancel tool, a launch with no pid, and a relative workdir. Shell quoting,
-status mapping, credential-name filtering and the turn directory of a workdir with a trailing slash
-are unit-tested. The shipped native settings validate; a bad timeout and a missing capability are
+status mapping, credential-name filtering, the turn directory of a workdir with a trailing slash,
+and the launch and cancel lines for the harness process group are unit-tested. The group cancel was
+run in the pinned busybox image: a harness that started a child process, cancelled through the
+recorded group id, left neither running, and the wrapper recorded exit 143. The shipped native settings validate; a bad
+timeout and a missing capability are
 refused with the key named, and so are Codex settings that claim a budget or steering. The llm parser test checks the
 init frame's id is announced and is not the
 resumable `:session-id`. No real harness runs in CI.

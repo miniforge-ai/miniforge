@@ -52,7 +52,7 @@
   [missing command]
   (let [script (script-of command)]
     (cond
-      (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "pkill"))) not-found ok)
+      (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
       (str/includes? script "& echo $!") (if (= :pid missing) ok (assoc ok :exec/stdout (str harness-pid "\n")))
       (str/starts-with? script "if [ -f") (assoc ok :exec/stdout completed-exit)

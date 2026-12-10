@@ -28,7 +28,14 @@
   (is (= "'a b' '$HOME'" (shell/command-line ["a b" "$HOME"]))))
 
 (deftest ^{:stratum 0} test-a-cancel-that-signals-nothing-is-not-forced-to-succeed
-  (is (not (str/includes? (shell/cancel-script "4242") "true"))))
+  (is (not (str/includes? (shell/cancel-script "/w/.miniforge/worker/1-1") "true"))))
+
+(deftest ^{:stratum 0} test-a-cancel-signals-the-harness-process-group-the-launch-recorded
+  (let [dir "/w/.miniforge/worker/1-1"
+        launch (shell/launch-script "/w" dir ["claude" "-p"])]
+    (is (str/includes? launch "( 'setsid' 'claude' '-p' <"))
+    (is (str/includes? launch (str "> '" dir "/pgid'")))
+    (is (str/includes? (shell/cancel-script dir) (str "kill -s TERM -\"$(cat '" dir "/pgid')\"")))))
 
 (deftest ^{:stratum 0} test-a-workdir-with-a-trailing-slash-gives-no-empty-segment
   (is (= "/work/.miniforge/worker/1-1" (shell/run-dir "/work/" 1 1) (shell/run-dir "/work" 1 1))))

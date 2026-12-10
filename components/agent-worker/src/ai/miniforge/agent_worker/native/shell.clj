@@ -44,10 +44,11 @@
 
 (defn ^{:stratum 0} process-ref [dir pid] (str dir "#" pid))
 
-(def ^{:stratum 0} cancel-tool
-  "What `cancel-script` signals with. It is not POSIX, so preflight requires
-   it rather than let a cancel fail once a turn runs."
-  "pkill")
+(def ^{:stratum 0} group-tool
+  "What starts the harness as the leader of its own process group, so a
+   cancel signals every process the harness started. It is not POSIX, so
+   preflight requires it rather than let a cancel fail once a turn runs."
+  "setsid")
 
 (defn ^{:stratum 0} split-ref
   "`[dir pid]` from a process reference; the pid follows the last `#`, so a
@@ -86,10 +87,14 @@
        "; elif kill -0 " (quote-arg pid) " 2>/dev/null; then echo running; else echo gone; fi"))
 
 (defn ^{:stratum 1} cancel-script
-  "Signal the harness, not the wrapper, so the wrapper records its exit.
-   Exits nonzero when nothing was signalled, so the request reports false."
-  [pid]
-  (str cancel-tool " -TERM -P " (quote-arg pid) " 2>/dev/null"))
+  "Signal the harness's whole process group (the id `launch-script` wrote to
+   `pgid`), so tools it started stop with it; the wrapper sits outside the
+   group and records the exit. `-s TERM` rather than `-TERM --`: busybox's
+   kill reads `--` as a bad pid and exits 1 although it signalled. Exits
+   nonzero when nothing was signalled, such as before the group id is
+   written, so the request reports false."
+  [dir]
+  (str "kill -s TERM -\"$(cat " (quote-arg (turn-file dir "pgid")) ")\" 2>/dev/null"))
 
 (defn ^{:stratum 1} present-script [cmd] (str "command -v " (quote-arg cmd) " > /dev/null"))
 
@@ -103,11 +108,13 @@
 
 (defn ^{:stratum 2} launch-script
   "Run `argv` in `workdir` in the background with the turn's prompt on stdin,
-   its stream and errors in files, and its exit status written when it ends;
-   print the background pid."
+   its stream and errors in files; print the wrapper's pid. The harness runs
+   under `group-tool` as its own process group, whose id goes to `pgid`; the
+   wrapper waits outside that group and writes the exit status when it ends."
   [workdir dir argv]
-  (str "cd " (quote-arg workdir) " && ( " (command-line argv)
+  (str "cd " (quote-arg workdir) " && ( " (quote-arg group-tool) " " (command-line argv)
        " < " (quote-arg (turn-file dir "prompt.txt"))
        " > " (quote-arg (turn-file dir "out.jsonl"))
        " 2> " (quote-arg (turn-file dir "err.log"))
-       "; echo $? > " (quote-arg (turn-file dir "exit")) " ) > /dev/null 2>&1 & echo $!"))
+       " & h=$!; echo \"$h\" > " (quote-arg (turn-file dir "pgid"))
+       "; wait \"$h\"; echo $? > " (quote-arg (turn-file dir "exit")) " ) > /dev/null 2>&1 & echo $!"))
