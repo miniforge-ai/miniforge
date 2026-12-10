@@ -19,11 +19,12 @@
   "A fake environment that answers a native worker's shell lines: tools and
    credentials present unless a check is named missing (`:cli`,
    `:credential`, `:cancel-tool`), a launch that prints a pid unless `:pid` is named missing,
-   and a turn whose status script reports a clean exit."
+   and a turn whose status script reports a clean exit unless `:status` is, when it times out."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.fixtures :as fx]
    [ai.miniforge.agent-worker.interface :as worker]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -55,7 +56,7 @@
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
       (str/includes? script "& echo $!") (if (= :pid missing) ok (assoc ok :exec/stdout (str harness-pid "\n")))
-      (str/starts-with? script "s=$(cut") (assoc ok :exec/stdout completed-exit)
+      (str/starts-with? script "s=$(cut") (if (= :status missing) (anomaly/anomaly :timeout "status exec timed out" {}) (assoc ok :exec/stdout completed-exit))
       :else ok)))
 
 (defn ^{:stratum 1} launched-scripts

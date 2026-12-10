@@ -139,6 +139,19 @@
     (is (= :anomalies.agent-worker/steering-unsupported
            (reason (worker/send-input! (:wc w) (:acting w) (:spend w) session "More."))))))
 
+(deftest ^{:stratum 1} test-read-and-status-failures-are-returned-not-masked
+  (testing "given a status line that times out → inspect returns that failure, not an unknown state"
+    (let [w (nf/native-world :worker/claude :status)
+          session (fx/start! w (fx/config :worker/claude) 1 prompt)]
+      (is (= :timeout (:anomaly/type (worker/inspect (:wc w) (:acting w) session))))))
+  (testing "given a stream read that fails other than not-found → usage and steering return it"
+    (let [w (nf/native-world :worker/claude nil)
+          session (fx/start! w (fx/config :worker/claude) 1 prompt)
+          unavailable (anomaly/anomaly :unavailable "environment unavailable" {})]
+      (with-redefs [command/read-text (constantly unavailable)]
+        (is (= :unavailable (:anomaly/type (worker/usage (:wc w) (:acting w) session))))
+        (is (= :unavailable (:anomaly/type (worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on."))))))))
+
 (deftest ^{:stratum 1} test-a-launch-that-prints-no-pid-failed
   (is (= :anomalies.agent-worker/launch-failed
          (reason (fx/start! (nf/native-world :worker/claude :pid) (fx/config :worker/claude) 1 prompt)))))

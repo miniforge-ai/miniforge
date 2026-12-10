@@ -41,10 +41,12 @@
 
 (defn- ^{:stratum 0} run-script! [handle script] (command/sh! handle (settings/timeout-ms) script))
 
-(defn- ^{:stratum 0} stream-text [handle session]
+(defn- ^{:stratum 0} stream-text
+  "The turn's stream text; a stream not written yet is empty, and any other read failure is returned."
+  [handle session]
   (let [[dir _] (shell/split-ref (:session/process-ref session))
         text (command/read-text handle (shell/turn-file dir "out.jsonl"))]
-    (if (anomaly/anomaly? text) "" text)))
+    (if (= :not-found (:anomaly/type text)) "" text)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -67,7 +69,8 @@
       (launch-failed launched))))
 
 (defn ^{:stratum 1} read-stream [native handle session]
-  (stream/read-stream (:stream-parser (command/backend native)) (stream-text handle session)))
+  (let [text (stream-text handle session)]
+    (if (anomaly/anomaly? text) text (stream/read-stream (:stream-parser (command/backend native)) text))))
 
 (defn ^{:stratum 1} preflight-failures [native handle]
   (let [{:keys [cmd]} (command/backend native)
@@ -85,7 +88,7 @@
 (defn ^{:stratum 1} status [handle session]
   (let [[dir pid] (shell/split-ref (:session/process-ref session))
         result (run-script! handle (shell/status-script dir pid))]
-    (shell/status-of (when-not (anomaly/anomaly? result) (:exec/stdout result)))))
+    (if (anomaly/anomaly? result) result (shell/status-of (:exec/stdout result)))))
 
 (defn ^{:stratum 1} cancel! [handle session]
   (let [[dir _] (shell/split-ref (:session/process-ref session))]

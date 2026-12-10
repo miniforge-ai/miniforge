@@ -57,6 +57,9 @@ expose real capability differences.
    that, since the harness can write files and could write that one early. The state comes from
    `/proc/<pid>/stat`, not `kill -0`, because an orphaned wrapper under a PID 1 that never reaps
    (such as `tail -f /dev/null`) stays a zombie that `kill -0` still answers.
+   A failed status line or stream read is returned as it is: inspect, usage and steering do not
+   turn it into an unknown state, an empty stream or `native-session-unknown`. Only a stream not
+   written yet (`:not-found`) reads as empty.
 6. `config/agent-worker/native.edn` is validated against `schema/NativeConfig` when first read:
    backend, settings-file flag, tool list, every capability and a positive command timeout. Codex
    may declare only `:budget/none` and `:steering/none`, since its llm command line takes neither a
@@ -79,7 +82,9 @@ run in the pinned busybox image: a harness that started a child process, cancell
 recorded group id, left neither running, and the wrapper recorded exit 143. The shipped native settings validate; a bad
 timeout and a missing capability are
 refused with the key named, and so are Codex settings that claim a budget or steering, and
-Codex's settings stored under the Claude key. The status line checks the wrapper before the exit file. In the pinned
+Codex's settings stored under the Claude key. The status line checks the wrapper before the exit file. A timed-out
+status line and a failed stream read reach the
+caller as those failures. In the pinned
 busybox image, an unreaped
 wrapper read `running` under `kill -0` and its recorded exit under the `/proc` state. The llm parser
 test checks the

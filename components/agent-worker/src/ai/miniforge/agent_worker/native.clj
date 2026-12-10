@@ -39,17 +39,21 @@
                   (get-in submission [:submission/binding :worker/attempt]) 1 (:submission/prompt submission) nil))
   (inspect [_ handle session] (turn/status handle session))
   (send-input! [_ handle submission session text]
-    (if-let [native-id (or (:session/native-id session) (:stream/native-id (turn/read-stream native handle session)))]
-      (turn/launch! native handle (:submission/config submission) (get-in session [:session/binding :worker/attempt])
-                    (inc (:session/turn session)) text native-id)
-      (anomaly/sub-anomaly :conflict :anomalies.agent-worker/native-session-unknown
-                           (msg/t :anomalies.agent-worker/native-session-unknown) {})))
+    (let [read (when-not (:session/native-id session) (turn/read-stream native handle session))
+          native-id (or (:session/native-id session) (:stream/native-id read))]
+      (cond
+        (anomaly/anomaly? read) read
+        native-id (turn/launch! native handle (:submission/config submission) (get-in session [:session/binding :worker/attempt])
+                                (inc (:session/turn session)) text native-id)
+        :else (anomaly/sub-anomaly :conflict :anomalies.agent-worker/native-session-unknown
+                                   (msg/t :anomalies.agent-worker/native-session-unknown) {}))))
   (request-cancel! [_ handle session] (turn/cancel! handle session))
   (artifact-paths [_ _handle session]
     (let [[dir _] (shell/split-ref (:session/process-ref session))]
       [(shell/turn-file dir "out.jsonl") (shell/turn-file dir "err.log")]))
   (usage [_ handle session]
-    (:stream/usage (turn/read-stream native handle session))))
+    (let [read (turn/read-stream native handle session)]
+      (if (anomaly/anomaly? read) read (:stream/usage read)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
