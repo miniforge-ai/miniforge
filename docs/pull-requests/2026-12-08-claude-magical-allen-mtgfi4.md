@@ -71,7 +71,7 @@ canonical-sdlc override and the comment-fix workflow. It also makes the
 gate fail with a message naming the fix when ctx carries no policy packs,
 and stops `:lint/description` and the `:lint` capability from claiming
 clj-kondo. It is a separate PR so that this PR covers one concern. This PR
-is 1272 reportable lines, over the 600-line budget; the override and its
+is 1307 reportable lines, over the 600-line budget; the override and its
 rationale are in the PR description.
 
 ## Changes in Detail
@@ -101,10 +101,13 @@ rationale are in the PR description.
   so a later `git add -A` cannot stage it. Where `timeout(1)` is
   installed, the script runs the JVM under `timeout -s KILL`, 10 s past
   the bound: `clojure.main` loads a classpath `user.clj` before the
-  program, and with it the program's bound, starts. Either status that
-  `timeout(1)` gives for its SIGKILL reads as timed out: 124 from uutils,
-  as on the CI runners' Ubuntu 26.04, or 137 from GNU coreutils and
-  BusyBox. The JVM stops itself with 75 (EX_TEMPFAIL), which is neither.
+  program, and with it the program's bound, starts. After a status that
+  `timeout(1)` gives for its SIGKILL, 124 from uutils, as on the CI
+  runners' Ubuntu 26.04, or 137 from GNU coreutils and BusyBox, the script
+  prints the JVM's timed-out report only when `date +%s` shows the kill
+  time has passed. A JVM killed sooner, as by the OOM killer, also exits
+  137, and fails with its output instead of as timed out. The JVM stops
+  itself with 75 (EX_TEMPFAIL), which is neither.
 - The JVM program `load-file`s each written file under a classpath
   directory whose first form is an `ns` or `clojure.core/ns` form; the
   reader skips comments before it. A written file is on the classpath
@@ -244,7 +247,9 @@ rationale are in the PR description.
   finishes. Only the load JVM stops itself.
 - A task image without `timeout(1)` has no bound on a classpath
   `user.clj` that blocks: in a capsule, that JVM outlives the executor's
-  bound. Alpine (BusyBox) and Debian images have `timeout(1)`.
+  bound. Alpine (BusyBox) and Debian images have `timeout(1)`. Where
+  `date +%s` does not print the time, a JVM `timeout(1)` kills fails with
+  its output instead of as timed out.
 - The gate runs a POSIX `sh` script that calls the `clojure` CLI, on the
   host as in a capsule. A host run where `sh` or `clojure` is not on the
   host's PATH, such as native Windows with the Scoop setup (`clojure` is a
@@ -256,9 +261,10 @@ rationale are in the PR description.
 ## Testing Plan
 
 - `gate/load/program_test.clj` (unit): picks targets and maps each outcome:
-  timed out (the run's bound, the JVM's own report, or `timeout(1)`'s 124
-  or 137), the JVM's self-stop status without a report (fails with the JVM's
-  error), no `deps.edn`,
+  timed out (the run's bound, or the JVM's or the script's timed-out
+  report, also with `timeout(1)`'s 124 or 137), 124 or 137 without that
+  report (fails with the output), the JVM's self-stop status without a
+  report (fails with the JVM's error), no `deps.edn`,
   exit 78 without the no-deps marker, a report with files off the
   classpath, exit 0 without a report, and a failure through stderr or
   stdout.
@@ -409,7 +415,12 @@ rationale are in the PR description.
     wrapper, it runs to the outer bound and fails; without 124 among
     `timeout(1)`'s statuses, it fails under uutils, as it did in CI; with
     124 as the JVM's own status, the hook-then-fail case reads as timed
-    out and fails;
+    out and fails; without the script's timed-out report, it fails;
+  - a namespace that writes to stderr and has its JVM killed with
+    SIGKILL long before the bound fails with that output, exit 137, not as
+    timed out, under GNU coreutils 9.4 and uutils 0.0.24. At the prior
+    head it read as a 2000 ms timeout. Mutation check: reporting a timeout
+    for 137 without checking the kill time, it fails;
   - a broken namespace below `src/demo`, a link to `shared/demo`, fails
     whether written at `src/demo/caller.clj` or at
     `shared/demo/caller.clj`, and so does one written at

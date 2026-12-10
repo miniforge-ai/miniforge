@@ -66,6 +66,15 @@
 
 (def ^{:stratum 0} ^:private slow-path "src/demo/slow.clj")
 
+(def ^{:stratum 0} ^:private killed-source
+  "A namespace that writes to stderr and then has its JVM killed with
+   SIGKILL, long before `inner-bound-ms`, as the OOM killer would."
+  (str "(ns demo.killed)\n(.println System/err \"killed early\")\n"
+       "(.waitFor (.exec (Runtime/getRuntime) (into-array String [\"kill\" \"-9\" (str (.pid (java.lang.ProcessHandle/current)))])))\n"
+       "(Thread/sleep 60000)\n"))
+
+(def ^{:stratum 0} ^:private killed-path "src/demo/killed.clj")
+
 (def ^{:stratum 0} ^:private hook-source
   "A loadable namespace whose shutdown hook blocks far past `inner-bound-ms`."
   "(ns demo.hook)\n(.addShutdownHook (Runtime/getRuntime) (Thread. #(Thread/sleep 60000)))\n")
@@ -372,6 +381,14 @@
         (is (contains? program/timeout-exit-codes (:exit outcome)))
         (is (= (messages/t :load/timed-out {:timeout-ms inner-bound-ms})
                (-> outcome :result :errors first :message)))))))
+
+(deftest ^{:stratum 2} a-jvm-killed-before-its-bound-fails-with-its-output-test
+  (testing "given a namespace whose JVM is killed with SIGKILL early → the gate fails with its stderr, not as timed out"
+    (let [outcome (bounded-run! {killed-path killed-source} killed-path)
+          message (-> outcome :result :errors first :message)]
+      (is (= 137 (:exit outcome)))
+      (is (str/includes? message "killed early"))
+      (is (not= (messages/t :load/timed-out {:timeout-ms inner-bound-ms}) message)))))
 
 (deftest ^{:stratum 2} a-shutdown-hook-does-not-hold-the-jvm-test
   (testing "given a loadable namespace whose shutdown hook blocks → the JVM exits 0 without running the hook"

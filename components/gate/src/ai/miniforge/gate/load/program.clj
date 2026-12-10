@@ -67,8 +67,14 @@
    124 where timeout(1) exits with its own status, as uutils' does, and
    137 (128 + 9) where the signal ends the process the caller waits on:
    GNU timeout(1) signals its own process group, and BusyBox's execs the
-   command."
+   command. A JVM killed by another SIGKILL, as by the OOM killer, also
+   exits 137."
   #{124 137})
+
+(def ^{:stratum 0} timed-out-report
+  "What `load-program` prints at its bound, and the load script once
+   timeout(1) has killed the JVM at its kill time."
+  {:gate.load/timed-out true})
 
 (defn ^{:stratum 0} readable-str
   "X printed readably and in full, whatever printer bindings the caller
@@ -115,8 +121,9 @@
 
 (def ^{:stratum 0} load-program
   "Evaluated with `targets` bound to written file paths, `bound-ms` to the
-   gate's time bound, `self-stop-exit` to `self-stop-exit-code` and
-   `misnamed-message` to :load/misnamed: loads each one under a classpath
+   gate's time bound, `self-stop-exit` to `self-stop-exit-code`,
+   `timed-out-report` to itself and `misnamed-message` to :load/misnamed:
+   loads each one under a classpath
    directory whose first form is an ns form, plain or clojure.core/ns,
    with load-file, so each written source is compiled: `require` skips a
    name an earlier ns form registered. A file is under a classpath
@@ -165,7 +172,7 @@
    :gate.load/not-on-classpath lists the paths off it, and the JVM halts
    with status 0. Halting runs no shutdown hook and waits for no thread a
    loaded namespace started. Past `bound-ms` it reports
-   :gate.load/timed-out and halts instead: in a capsule the executor's
+   `timed-out-report` and halts instead: in a capsule the executor's
    bound stops only the runtime CLI, not this JVM. When a file does not
    read or load, or anything else fails, the JVM prints the error to
    stderr as clojure.main would and halts with status 1, so no hook starts
@@ -298,7 +305,7 @@
                             (throw (.getCause e))))
              report  (if loaded?
                        {:gate.load/not-on-classpath (vec (remove on-cp? targets))}
-                       {:gate.load/timed-out true})]
+                       timed-out-report)]
          (.print report-out (str "\n" (plain (fn [] (pr-str report))) "\n"))
          (.flush report-out)
          (halt (if loaded? 0 self-stop-exit)))
@@ -343,10 +350,13 @@
    a release's `git add -A` cannot stage it. Where timeout(1) is
    installed, it kills the JVM `kill-after-seconds` after its start:
    clojure.main loads a classpath user.clj before the program's bound
-   starts."
+   starts. The script then prints `timed-out-report` when the JVM ended
+   with one of `timeout-exit-codes` at or past that time, so a JVM killed
+   sooner, as by the OOM killer, fails with its output."
   [aliases targets bound-ms]
   (let [cli        (str "clojure -Sdeps " (shell-quote/command-line [(str "{:aliases {" no-main-alias " {:main-opts []}}}")]))
         alias-flag (str "-M" (str/join (map str (conj (vec aliases) no-main-alias))))
+        killed-pattern (str/join "|" (map #(str % ":[0-9]*") (sort timeout-exit-codes)))
         no-deps    (str "{ echo " (shell-quote/command-line [(readable-str no-deps-report)])
                         "; exit " no-deps-exit-code "; }")
         script     (str "[ -f deps.edn ] || " no-deps "\n"
@@ -355,12 +365,18 @@
                         "if [ \"$status\" -eq 0 ]; then\n"
                         "  run=; command -v timeout >/dev/null 2>&1 && run=\"timeout -s KILL "
                         (kill-after-seconds bound-ms) "\"\n"
+                        "  start=$(date +%s 2>/dev/null)\n"
                         "  $run " cli " " alias-flag " -e \"$1\"; status=$?\n"
+                        "  case \"$status:$start\" in " killed-pattern ")\n"
+                        "    [ -n \"$run\" ] && [ $(($(date +%s) - start)) -ge " (kill-after-seconds bound-ms) " ] && "
+                        "{ echo; echo " (shell-quote/command-line [(readable-str timed-out-report)]) "; } ;;\n"
+                        "  esac\n"
                         "fi\n"
                         "[ -n \"$kept\" ] || rm -rf .cpcache\n"
                         "exit \"$status\"")
         bindings   ['targets (list 'quote targets) 'bound-ms bound-ms
                     'self-stop-exit self-stop-exit-code
+                    'timed-out-report timed-out-report
                     'misnamed-message (messages/t :load/misnamed)]
         program    (readable-str (list 'do
                                            (list 'clojure.core/in-ns (list 'quote runner-ns))
@@ -370,13 +386,13 @@
 
 (defn ^{:stratum 2} outcome->result
   "The gate result for a run OUTCOME of `load-command`. The JVM's stderr is
-   the failure output, or its stdout when stderr is empty. Each of
-   `timeout-exit-codes` reads as timed out."
+   the failure output, or its stdout when stderr is empty. A run past its
+   bound or `timed-out-report` reads as timed out, whatever the status."
   [{:keys [exit out err timed-out?]} aliases timeout-ms]
   (let [report (report-of out)
         output (str/trim (if (str/blank? err) (str out) (str err)))]
     (cond
-      (or timed-out? (:gate.load/timed-out report) (contains? timeout-exit-codes exit))
+      (or timed-out? (:gate.load/timed-out report))
       (failed (messages/t :load/timed-out {:timeout-ms timeout-ms}))
 
       (and (= no-deps-exit-code exit) (= no-deps-report report))

@@ -59,9 +59,15 @@
   (testing "given a run past its bound → fails as timed out"
     (is (= (messages/t :load/timed-out {:timeout-ms any-bound-ms})
            (-> (sut/outcome->result {:timed-out? true} aliases any-bound-ms) :errors first :message))))
-  (testing "given a JVM killed by timeout(1), with uutils' 124 or GNU's or BusyBox's 137 → fails as timed out"
+  (testing "given a JVM killed by timeout(1), with uutils' 124 or GNU's or BusyBox's 137, and the script's timed-out report → fails as timed out"
     (doseq [exit [124 137]]
       (is (= (messages/t :load/timed-out {:timeout-ms any-bound-ms})
+             (-> (sut/outcome->result {:exit exit :out (report-line {:gate.load/timed-out true}) :err "stderr"}
+                                      aliases any-bound-ms)
+                 :errors first :message)))))
+  (testing "given 124 or 137 without that report, as from a JVM killed before the kill time → fails with its output"
+    (doseq [exit [124 137]]
+      (is (= (messages/t :load/failed {:output "stderr"})
              (-> (sut/outcome->result {:exit exit :out "" :err "stderr"} aliases any-bound-ms)
                  :errors first :message)))))
   (testing "given the JVM's self-stop status without a report → fails with the JVM's error"
