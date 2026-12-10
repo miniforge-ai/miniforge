@@ -23,6 +23,7 @@
    [ai.miniforge.agent-worker.fixtures :as fx]
    [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.time Instant]))
@@ -61,6 +62,7 @@
         session (fx/start! w fake-config 1 prompt)]
     (is (= session (fx/start! w fake-config 1 prompt)))
     (is (= 1 (fake/starts (:worker w))))
+    (is (not (str/includes? (pr-str @(:worker/ledger (:wc w))) prompt)))
     (is (= (:lease/generation (:lease w)) (get-in session [:session/binding :worker/lease-generation])))
     (is (= :anomalies.agent-worker/conflicting-submission (reason (fx/start! w fake-config 1 "Something else."))))))
 

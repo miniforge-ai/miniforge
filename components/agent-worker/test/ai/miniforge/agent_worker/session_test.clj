@@ -57,11 +57,13 @@
 (def ^{:stratum 0} reported-tokens 42)
 
 (deftest ^{:stratum 0} test-resubmission-decisions
-  (let [submission {:submission/prompt "p"}]
+  (let [submission {:submission/prompt "p"}
+        recorded {:record/submission (session/submission-identity submission)}]
     (is (= :new (:decision/kind (session/submission-decision nil submission))))
-    (is (= :duplicate (:decision/kind (session/submission-decision {:record/submission submission} submission))))
+    (is (= :duplicate (:decision/kind (session/submission-decision recorded submission))))
     (is (= :anomalies.agent-worker/conflicting-submission
-           (:decision/reason (session/submission-decision {:record/submission {:submission/prompt "q"}} submission))))))
+           (:decision/reason (session/submission-decision recorded {:submission/prompt "q"}))))
+    (is (not (contains? (:record/submission recorded) :submission/prompt)))))
 
 (deftest ^{:stratum 0} test-an-odd-validation-argument-count-is-a-call-site-bug
   (is (thrown? AssertionError (validation/check pos-int? 1 pos-int?))))

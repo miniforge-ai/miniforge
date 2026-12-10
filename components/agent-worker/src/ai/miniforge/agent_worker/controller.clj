@@ -19,7 +19,8 @@
   "The worker controller's state: the selected workers, the environment
    controller every worker command goes through, and the submission
    ledger, written before a worker starts so a retry reconciles instead of
-   launching again."
+   launching again. A record keeps the submission's identity (binding,
+   config, prompt digest), never the prompt."
   (:require
    [ai.miniforge.agent-worker.session :as session]))
 
@@ -49,7 +50,7 @@
   [ledger k submission]
   (if (contains? ledger k)
     ledger
-    (assoc ledger k {:record/submission submission :record/result nil :record/cancel-requested? false})))
+    (assoc ledger k {:record/submission (session/submission-identity submission) :record/result nil})))
 
 (defn- ^{:stratum 0} reserved
   [record session]
