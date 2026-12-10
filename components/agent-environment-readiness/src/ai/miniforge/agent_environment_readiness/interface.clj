@@ -1,0 +1,35 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-readiness.interface
+  "Readiness for agent environments: the checks an environment's requester
+   declares, the state a provider observes, and the judge that turns both
+   into a verdict. A verdict that is not ready names the reason that decides
+   it and that reason's fixed exit code."
+  (:require
+   [ai.miniforge.agent-environment-readiness.declaration :as declaration]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} contract-version "The contract every declaration names." declaration/contract-version)
+
+(def ^{:stratum 0} Declaration "The checks that must pass, and the timeout for them." declaration/Declaration)
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  contract-version
+  :rcf)

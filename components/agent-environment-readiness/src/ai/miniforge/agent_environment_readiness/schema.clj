@@ -1,0 +1,71 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-readiness.schema
+  "Value schemas the readiness declaration, observed state and verdict share.")
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} NonBlank [:re #"\S"])
+
+(def ^{:stratum 0} DnsLabel
+  "An RFC 1035 label, as a Service name is. It has no dots, so it can only
+   name a Service in the environment's own namespace."
+  [:re #"\A[a-z]([-a-z0-9]{0,61}[a-z0-9])?\z"])
+
+(def ^{:stratum 0} ObjectName
+  "An RFC 1123 subdomain, at most 253 characters, as most Kubernetes object names are."
+  [:and [:string {:max 253}] [:re #"\A[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*\z"]])
+
+(def ^{:stratum 0} NamespaceName "An RFC 1123 label." [:re #"\A[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\z"])
+
+(def ^{:stratum 0} cluster-dns-suffix
+  "What follows a Service's namespace in its DNS name, in the default cluster domain."
+  ".svc.cluster.local")
+
+(def ^{:stratum 0} Architecture "A platform architecture such as `amd64` or `arm64`." [:re #"\A[a-z0-9]+\z"])
+
+(def ^{:stratum 0} ImageDigest [:re #"\Asha256:[0-9a-f]{64}\z"])
+
+(def ^{:stratum 0} PinnedImage
+  "A reference naming its registry and pinned to a sha256 digest, as the
+   Kubernetes provider's settings require. A tag may stand before the digest."
+  [:re #"\A(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]+)?|[a-z0-9-]+:[0-9]+|localhost)/[a-z0-9._/-]+(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\z"])
+
+(def ^{:stratum 0} Port [:int {:min 1 :max 65535}])
+
+(def ^{:stratum 0} HttpStatus "A status code HTTP defines, 100 through 599." [:int {:min 100 :max 599}])
+
+(def ^{:stratum 0} ExitCode "A process exit status, 0 through 255." [:int {:min 0 :max 255}])
+
+(def ^{:stratum 0} HttpPath
+  "An absolute request path. A leading `//` would name a host."
+  [:re #"\A/(?!/)[-A-Za-z0-9._~%!$&'()*+,;=:@/?]*\z"])
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ClusterDns
+  "A Service's name in the cluster: `<service>.<namespace>` and the suffix."
+  [:re (re-pattern (str "\\A[a-z]([-a-z0-9]{0,61}[a-z0-9])?\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?"
+                        (java.util.regex.Pattern/quote cluster-dns-suffix) "\\z"))])
+
+(def ^{:stratum 1} Argv "The executable, then its arguments." [:and vector? [:cat NonBlank [:* :string]]])
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (re-find (second ClusterDns) "api.mf-env-1.svc.cluster.local")
+  :rcf)
