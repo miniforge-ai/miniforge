@@ -36,8 +36,10 @@ PAODO's design where it goes further than miniforge's.
 4. **Destination guard (§4).** Checks the address dialed, covering private, loopback, CGNAT,
    link-local and embedded-IPv4 forms.
 5. **Credentials (§5).** Every credential reaching the capsule becomes an opaque token. That covers env
-   credentials, forge tokens, and `:scope :file` secrets whose file holds one value. The hosts the proxy
-   intercepts are fixed at acquisition, forge hosts included before any forge credential is issued. A
+   credentials, forge tokens, and `:scope :file` secrets whose file holds one value. An empty value, such as an
+   image credential the executor blanks, and an executor-built `GIT_CONFIG_KEY_n` are not credentials by name;
+   a `GIT_CONFIG_VALUE_n` holding the `Basic` header still is (`N11D2.EG.7`, Test Obligation 15). The hosts the
+   proxy intercepts are fixed at acquisition, forge hosts included before any forge credential is issued. A
    credential added later for any other host fails its exec, since a tunnel opened earlier would stay opaque
    (`N11D2.EG.8`, Test Obligation 18). Each credential host declares every auth header it accepts. Any value
    there but a token issued for that header is refused, so an outside OAuth token in `authorization` beside an
@@ -50,7 +52,9 @@ PAODO's design where it goes further than miniforge's.
    intercepted requests, refuses a `206` that arrives anyway, and removes digest fields such as
    `Content-Digest` and `Repr-Digest` from responses, since redaction breaks byte offsets and digests. It
    refuses a request carrying `Upgrade`, and a `101`, because WebSocket frames after a `101` pass neither the
-   request checks nor redaction. `N11D2.EG.18`, `N11D2.EG.20` and Test Obligation 16 cover this.
+   request checks nor redaction. For the same reason it refuses a `CONNECT` sent inside an intercepted
+   connection, whose `2xx` would open an opaque tunnel. `N11D2.EG.18`, `N11D2.EG.20` and Test Obligation 16
+   cover this.
    Signed-request credentials, and credential files it cannot substitute, are refused unless the operator lists
    them. A listed credential's own header is exempt from the outside-credential check, and it may not share a
    host and auth header with a substituted one. A wrapper such as git's `Basic` header env entry is built from
@@ -58,11 +62,11 @@ PAODO's design where it goes further than miniforge's.
    treated as a static bearer token.
 6. **CA trust (§6).** A per-capsule CA generated in the sidecar, plus a combined bundle and per-backend trust
    declarations. Codex trust must be shown by test before Codex runs under the delta.
-7. **Refusals (§7).** A `403` with a reason header when the connection can carry HTTP, and a closed tunnel for
-   an SNI refusal. An undecodable response gets a `502` if its headers are not yet sent. Otherwise the
-   connection closes before the final chunk. A `206` gets a `502` with `response-partial`, and an upgrade
-   request a `403` with `upgrade-refused`. A table names the reason for each refusal, and every refusal is
-   recorded. The agent context lists allowed hosts and says a refusal is final.
+7. **Refusals (§7).** A `403` with a reason header when the connection can carry HTTP, and a closed tunnel for an
+   SNI refusal. An undecodable response gets a `502` if its headers are not yet sent. Otherwise the connection
+   closes before the final chunk. A `206` gets a `502` with `response-partial`, an upgrade request a `403` with
+   `upgrade-refused`, and an inner `CONNECT` a `403` with `inner-connect`. A table names the reason for each
+   refusal, and every refusal is recorded. The agent context lists allowed hosts and says a refusal is final.
 8. **Registry (§8).** Two new capabilities and `:flags` vectors, including the ownership label vectors; no
    `:runtime/kind` branches, no daemon API.
 9. **Kubernetes (§10).** Proxy in its own pod, NetworkPolicy with an enforcement probe, no service-account
@@ -101,7 +105,10 @@ among the files Annex A cites, and no Annex claim depends on them. The six findi
 are fixed, covered by `N11D2.EG.8`, `.9`, `.15` and `.20`–`.22` and Test Obligations 12, 13, 16, 18 and 19.
 §10 item 8 follows the Pod lifecycle section of the Kubernetes NetworkPolicy documentation. It says a pod
 created before the plugin has handled a new policy may start unprotected, and the API does not show when
-handling ends.
+handling ends. The two findings of the fourth round are fixed too, covered by `N11D2.EG.7` and `.20` and Test
+Obligations 15 and 16. The `credential-word-pattern` claim was checked against `oci_cli/env.clj` and
+`oci_cli/git_credentials.clj`. `KEY` matches every `GIT_CONFIG_KEY_n` name that `git-credential-env` builds,
+and `untrusted-env-blanks` sets empty values under credential names.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
