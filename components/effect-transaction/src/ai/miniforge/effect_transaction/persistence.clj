@@ -19,9 +19,8 @@
   "Atomic filesystem publication and per-transaction locking."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.effect-transaction.codec :as codec]
    [ai.miniforge.effect-transaction.messages :as msg]
-   [clojure.edn :as edn]
+   [ai.miniforge.effect-transaction.stored-bytes :as stored-bytes]
    [clojure.java.io :as io])
   (:import
    [java.io File]
@@ -66,6 +65,13 @@
                        (msg/t :proposal/id-conflict)
                        {:effect/id (:effect/id record)}))
 
+(defn- ^{:stratum 0} unstorable
+  [record]
+  (anomaly/sub-anomaly :invalid-input
+                       :anomalies.effect-transaction/unstorable
+                       (msg/t :store/unstorable)
+                       {:effect/id (:effect/id record)}))
+
 (defn- ^{:stratum 0} lock-conflict
   [id]
   (anomaly/sub-anomaly :conflict
@@ -94,18 +100,22 @@
 (defn- ^{:stratum 1} read-file
   [^File file]
   (try
-    (codec/<-wire (edn/read-string (slurp file :encoding "UTF-8")))
+    (stored-bytes/decode (Files/readAllBytes (.toPath file)))
     (catch Exception ex
       (read-failure file ex))))
 
 (defn- ^{:stratum 1} persist!
-  [^File target record publish!]
+  "Write the bytes `encode` makes of `record` through `publish!`, or
+   refuse, writing nothing, when `encode` returns nil."
+  [^File target record encode publish!]
   (let [^File tmp (temp-file target)]
     (try
-      (io/make-parents target)
-      (spit tmp (pr-str (codec/->wire record)) :encoding "UTF-8")
-      (publish! tmp target)
-      record
+      (if-let [bs (encode record)]
+        (do (io/make-parents target)
+            (io/copy bs tmp)
+            (publish! tmp target)
+            record)
+        (unstorable record))
       (catch FileAlreadyExistsException _
         (id-conflict record))
       (catch Exception ex
@@ -145,12 +155,17 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} create!
+  "Publish a new record, refusing one whose bytes would not read back
+   unchanged: commit checks the proposal it reads, so it must read back
+   as it was proposed."
   [dir record]
-  (persist! (record-file dir (:effect/id record)) record link-target!))
+  (persist! (record-file dir (:effect/id record)) record stored-bytes/lossless link-target!))
 
 (defn ^{:stratum 2} replace!
+  "Replace a record with a lifecycle change. Not checked like `create!`:
+   refusing a change would leave a fired effect's outcome unrecorded."
   [dir record]
-  (persist! (record-file dir (:effect/id record)) record move-target!))
+  (persist! (record-file dir (:effect/id record)) record stored-bytes/encode move-target!))
 
 (defn ^{:stratum 2} with-record-lock
   [dir id thunk]

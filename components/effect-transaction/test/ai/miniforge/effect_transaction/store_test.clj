@@ -89,6 +89,34 @@
     (is (instance? Instant (:effect/at t)))
     (is (= committing (store/transition! dir t committing)))))
 
+(deftest ^{:stratum 1} a-proposal-that-reads-back-as-another-value-is-refused-test
+  ;; Each value prints as EDN that reads back as another value (nil, true,
+  ;; 1, two tokens, a Double, "?") or cannot be read at all (an Instant
+  ;; prints as #object). Refused with or without an envelope to sign.
+  (doseq [[label value] [[:nil-symbol (symbol "nil")] [:true-symbol (symbol "true")]
+                         [:number-symbol (symbol "1")] [:spaced-symbol (symbol "a b")]
+                         [:spaced-keyword (keyword "a b")] [:instant now]
+                         [:float (float 1.1)] [:lone-surrogate (str (char 0xD800))]]
+          envelope [nil (fx/sign-envelope {:envelope/id (random-uuid) :envelope/decision :allow})]]
+    (testing (str (name label) (when envelope " with an envelope"))
+      (let [dir (tmp-dir)
+            refused (fx/propose! dir (cond-> {:effect-class :effect/merge
+                                              :grant-id (random-uuid)
+                                              :envelope-id (:envelope/id envelope)
+                                              :proposal {:pr/title value}}
+                                       envelope (assoc :envelope envelope))
+                                 now)]
+        (is (= :invalid-input (:anomaly/type refused)))
+        (is (= [] (fx/list-records dir)) "nothing is recorded")))))
+
+(deftest ^{:stratum 1} a-proposal-that-reads-back-unchanged-is-recorded-test
+  (doseq [value [\x (Date/from now) 1.5 (str "line" \newline "\"quoted\"") 'nil-ish :ns/k]]
+    (let [dir (tmp-dir)
+          t (fx/propose! dir {:effect-class :effect/merge :grant-id (random-uuid)
+                              :proposal {:pr/title value}}
+                         now)]
+      (is (= t (fx/read-record dir (:effect/id t))) (pr-str value)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} schema-is-closed-test
