@@ -28,6 +28,9 @@ expose real capability differences.
    streaming JSON, model and budget from the config. For Claude, a settings file with the tool
    allowances from `config/agent-worker/native.edn` and an MCP config naming no servers are
    written beside the turn, so the harness loads no user or project MCP servers.
+   It also gets `--tools` with exactly those tools: allow rules only pre-approve, and with
+   `dontAsk` a built-in tool that needs no approval, such as `Agent`, would still run. The llm
+   Claude args take this as a new optional `:tools` key, which no existing caller sets.
 2. A turn runs in the background inside the environment; its stream, errors and exit status land
    in files under `<workdir>/.miniforge/worker/<attempt>-<turn>/`. Every argument is single-quoted;
    the prompt never appears on a command line; credential checks print nothing. A launch that
@@ -56,7 +59,8 @@ expose real capability differences.
 ## Testing Plan
 
 A scripted fake environment answers the worker's shell lines: Claude and Codex command lines,
-prompt, settings and MCP files, Claude usage and resume from its stream, per-message tokens from a
+prompt, settings and MCP files, the `--tools` list (a tool left out, and an empty list), Claude usage and resume from
+its stream, per-message tokens from a
 cut Claude turn and its resume from the init frame, Codex tokens without cost and no steering, a
 missing CLI, credential or cancel tool, a launch with no pid, and a relative workdir. Shell quoting,
 status mapping, credential-name filtering and the turn directory of a workdir with a trailing slash

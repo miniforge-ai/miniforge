@@ -30,13 +30,16 @@
 
 (defn ^{:stratum 0} request-for
   "The llm args request for one turn: prompt on stdin, streaming JSON, and
-   the config's model and budget; a resumed turn names its native session."
+   the config's model and budget; a resumed turn names its native session.
+   A harness with a settings file gets only its allowed built-in tools, since
+   its allow rules pre-approve them but do not exclude the others."
   [settings config dir native-id]
   (cond-> {:prompt-via :stdin :streaming? true}
     (:config/model config) (assoc :model (:config/model config))
     (:config/max-budget-usd config) (assoc :budget-usd (:config/max-budget-usd config))
     (:native/settings-file? settings) (assoc :supervision {:settings-path (shell/turn-file dir "settings.json")}
-                                             :mcp-config (shell/turn-file dir "mcp.json"))
+                                             :mcp-config (shell/turn-file dir "mcp.json")
+                                             :tools (:native/allowed-tools settings))
     native-id (assoc :resume native-id)))
 
 (def ^{:stratum 0} no-mcp-servers

@@ -21,6 +21,7 @@
    [ai.miniforge.agent-worker.fixtures :as fx]
    [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.agent-worker.native-fixtures :as nf]
+   [ai.miniforge.agent-worker.native.command :as command]
    [ai.miniforge.agent-worker.native.settings :as settings]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]
@@ -86,6 +87,12 @@
       (is (str/includes? launch "'--model' 'claude-model'"))
       (is (str/includes? launch (str "'--mcp-config' '" nf/turn-dir "/mcp.json' '--strict-mcp-config'")))
       (is (not (str/includes? launch prompt))))
+    (testing "given the allowed tools → only those built-ins; one left out, or an empty list, is not offered"
+      (is (str/includes? launch "'--tools' 'Bash,Edit,Glob,Grep,Read,Write'"))
+      (is (not (str/includes? launch "Agent")))
+      (is (= ["--tools" ""] (take 2 (drop-while #(not= "--tools" %)
+                                               (command/argv (assoc (settings/for-kind :worker/claude) :native/allowed-tools [])
+                                                             (fx/config :worker/claude) nf/turn-dir nil))))))
     (is (= prompt (env/read-file (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/prompt.txt"))))
     (is (str/includes? (env/read-file (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/settings.json")) "Bash"))
     (is (= "{\"mcpServers\":{}}" (env/read-file (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/mcp.json"))))))
