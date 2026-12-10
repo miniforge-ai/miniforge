@@ -34,10 +34,16 @@ GitHub webhooks into `workflow/create-event-trigger`.
    delivery is accepted with no trigger; on SIGINT/SIGTERM the intake stops first, then the trigger,
    which waits for its runs (item 7). Runs still running when that wait ends are printed by workflow
    (`:webhook/runs-unfinished`) and the shutdown hook returns.
-   The shared event stream uses bounded retention. Each triggered run gets what `mf run` passes
-   `run-pipeline`, from the same `workflow-runner.context` functions (`webhook-serve/run-options`):
-   event stream, the loaded workflow's LLM client, the acting operator resolved as the run starts,
-   `:require-operator?` when config sets it, and an artifact store of its own. The store opens
+   The intake and the trigger share one event stream with bounded retention. Each triggered run gets
+   what `mf run` passes `run-pipeline`, from the same `workflow-runner.context` functions
+   (`webhook-serve/run-options`): an event stream of its own, as `mf run` creates one for its run,
+   with the same bounded retention, the loaded workflow's LLM client, the acting operator resolved as
+   the run starts, `:require-operator?` when config sets it, and an artifact store of its own.
+   A stream keeps a sequence counter for each workflow id that publishes on it and never drops one,
+   so runs on the shared stream would each leave a counter, and one per DAG sub-workflow, for the
+   server's life. A run's own stream, with its counters, is freed once nothing that could still
+   publish on it holds it, so no counter goes while a late publisher could number another event.
+   The store opens
    after every step that can refuse the run, and `release-run!` closes it when the run ends, as
    `mf run` closes its store, so the store's cache of artifact contents does not outlive the run.
    The close runs on a thread of its own, and `release-run!` waits for it through any interrupt and
@@ -86,7 +92,9 @@ A run that ignores interruption, or whose cleanup outlasts the stop wait, is pri
 off when the process exits. An event whose callback reaches the trigger after it stopped starts no
 run and prints nothing. The runner's execution boundary records a phase that throws an `ex-info`
 with the printed `ex-data` as the error message (`{}` when the data is empty), so the printed reason
-for such a failure says little; `mf run`'s failure event carries the same text.
+for such a failure says little; `mf run`'s failure event carries the same text. Each run's stream
+has the default file sink, which, as in `mf run`, starts the background pass that deletes event
+files older than 7 days, so the server runs that pass once per triggered run.
 
 ## Testing Plan
 
@@ -95,11 +103,16 @@ deliveries over real HTTP. `webhook-serve-test`: rule validation (event type, re
 workflow id type, `:match` and `:input-from-event` shape), exit 1 without a file, with a bad,
 missing or unreadable file, or without a readable secret file; end to end, a signed delivery POSTed
 to the running intake reaches the stream the trigger subscribes to (trigger stubbed, stream without
-sinks) and the trigger is handed `run-options` and `release-run!` and no shared artifact store;
-`run-options-test`: the workflow's client, the operator and `:require-operator?` from config, a
-new artifact store for each run, and a refusal, with no store opened, when config requires an
-operator and names none; `release-run-test`: the run's store is closed on a thread the run's interrupt
-does not reach, and the interrupt is set again after; `release-run-outlasts-a-late-cancel-test`: a
+sinks) and the trigger is handed `run-options` and `release-run!` and no shared event stream or
+artifact store; `run-options-test`: the workflow's client, the operator and `:require-operator?`
+from config, the trigger's options, a new event stream and artifact store for each run, and a
+refusal, with no store opened, when config requires an operator and names none;
+`triggered-runs-leave-no-counters-on-the-server-stream-test`: three runs the real trigger starts from
+events on the server's stream, each numbering two workflows' events as a run with a DAG child does,
+leave that stream's counters, fences and subscribers as they were, each on a stream of its own. With
+the shared stream restored, the server's stream keeps six counters and this test has 3 failures,
+`run-options-test` 2 and the wiring test 1; `release-run-test`: the run's store is closed on a thread
+the run's interrupt does not reach, and the interrupt is set again after; `release-run-outlasts-a-late-cancel-test`: a
 cancel that lands while the close waits for a queued write does not cut that wait short, and the
 release returns after the write drains; `report-run-failure-test`: the workflow and reason are printed.
 The unreadable-file test asserts its premise and runs neither case when it fails, so as root it
