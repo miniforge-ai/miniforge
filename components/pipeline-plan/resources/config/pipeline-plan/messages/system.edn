@@ -16,7 +16,7 @@
   "Stage {stage} depends on {dependency}, which is not a stage of this pipeline."
 
   :admit/invalid-prior
-  "The earlier plan given for this request is not an admitted plan."
+  "The earlier plan given for this request is not an admitted plan, or differs from the plan the request builds."
 
   :admit/dependency-cycle
   "Stages {names} cannot be ordered: their dependencies form a cycle."
@@ -36,8 +36,8 @@
   :wire/fields-disagree
   "Stage {name}'s JSON fields disagree with its EDN."
 
-  :wire/identity-mismatch
-  "The plan's run and stage ids do not derive from its request key and stage names."
+  :wire/not-admitted
+  "The plan is not what admission builds from its own request key, pipeline and hashes."
 
   :wire/hash-mismatch
   "The plan's pipeline and stages do not match its pipeline hash."}}

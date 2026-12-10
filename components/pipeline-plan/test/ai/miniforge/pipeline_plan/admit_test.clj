@@ -127,5 +127,7 @@
              [:admit/not-plain-data (assoc-in request [:request/inputs :k] (keyword "a b")) nil]
              [:admit/not-plain-data (assoc-in request [:request/inputs :x] ##NaN) nil]
              [:admit/key-mismatch request (assoc admitted :plan/request-key "other")]
-             [:admit/invalid-prior request {:plan/version 1}]]]
+             [:admit/invalid-prior request {:plan/version 1}]
+             [:admit/invalid-prior request (assoc-in admitted [:plan/stages 0 :stage/config] {:changed true})]
+             [:admit/invalid-prior request (assoc admitted :plan/run-id (random-uuid))]]]
       (is (= [:invalid-input reason] (refusal (plan/admit bad prior))) (pr-str reason)))))

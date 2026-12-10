@@ -18,11 +18,13 @@
 (ns ai.miniforge.pipeline-plan.wire-test
   "An admitted plan survives JSON; an orchestrator can read ids, names,
    families and dependencies as plain JSON; decoding evaluates nothing and
-   refuses text that is unreadable, off-schema, inconsistent, re-keyed or
-   changed against its pipeline hash."
+   refuses text that is unreadable, off-schema, inconsistent, changed
+   against its pipeline hash, or not what admission builds."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.pipeline-plan.admit :as admit]
    [ai.miniforge.pipeline-plan.interface :as plan]
+   [ai.miniforge.pipeline-plan.source :as source]
    [cheshire.core :as json]
    [clojure.test :refer [deftest is testing]]))
 
@@ -52,17 +54,32 @@
   [text path value]
   (json/generate-string (assoc-in (json/parse-string text) path value)))
 
+(defn- ^{:stratum 0} forge
+  "JSON for `plan` as a forger who knows the encoding writes it: the
+   pipeline hash recomputed and encode's admission check skipped."
+  [plan]
+  (let [rebuilt-hash (source/pipeline-hash (source/plan-pipeline plan))
+        rehashed     (assoc-in plan [:plan/hashes :pipeline] rebuilt-hash)]
+    (with-redefs [admit/rebuilds? (constantly true)]
+      (plan/encode rehashed))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private encoded (plan/encode admitted))
+
+(def ^{:stratum 1} ^:private check-id (get-in admitted [:plan/stages 1 :stage/id]))
 
 (def ^{:stratum 1} ^:private changed-config
   "The first stage's EDN with another limit, its ids and fields unchanged."
   (pr-str (update-in (first (:plan/stages admitted)) [:stage/config :limit] inc)))
 
 (deftest ^{:stratum 1} test-encoding-refuses-a-non-plan
-  (testing "given a value that is not an admitted plan → an invalid-input anomaly"
-    (is (anomaly/anomaly? (plan/encode (dissoc admitted :plan/run-id))))))
+  (testing "given a value that is not an admitted plan, or not what admission builds → an anomaly naming why"
+    (doseq [[reason value]
+            [[:wire/invalid (dissoc admitted :plan/run-id)]
+             [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :state] (atom 0))]
+             [:wire/not-admitted (assoc admitted :plan/run-id (random-uuid))]]]
+      (is (= reason (refusal-reason (plan/encode value))) (pr-str reason)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -80,7 +97,7 @@
       (is (= [(get a "id")] (get b "dependencies"))))))
 
 (deftest ^{:stratum 2} test-decoding-refuses-bad-text
-  (testing "given unreadable, off-schema, inconsistent, re-keyed or rehashed text → an invalid-input anomaly naming why"
+  (testing "given unreadable, off-schema, inconsistent, rehashed or forged text → an invalid-input anomaly naming why"
     (doseq [[reason text]
             [[:wire/unreadable "{"]
              [:wire/unreadable (tamper encoded ["plan/stages" 0 "edn"] "#=(java.lang.System/exit 1)")]
@@ -89,7 +106,10 @@
              [:wire/invalid (tamper encoded ["plan/hashes" "inputs"] "abc")]
              [:wire/fields-disagree (tamper encoded ["plan/stages" 0 "family"] "transform")]
              [:wire/fields-disagree (tamper encoded ["plan/stages" 1 "dependencies"] [])]
-             [:wire/identity-mismatch (tamper encoded ["plan/request-key"] "nightly/2026-12-11")]
+             [:wire/not-admitted (tamper encoded ["plan/request-key"] "nightly/2026-12-11")]
+             [:wire/not-admitted (forge (update-in admitted [:plan/stages 1 :stage/dependencies] conj check-id))]
+             [:wire/not-admitted (forge (update admitted :plan/stages conj (first (:plan/stages admitted))))]
+             [:wire/not-admitted (forge (assoc-in admitted [:plan/pipeline :pipeline/stages] []))]
              [:wire/hash-mismatch (tamper encoded ["plan/stages" 0 "edn"] changed-config)]
              [:wire/hash-mismatch (tamper encoded ["plan/pipeline"] "{:pipeline/name \"Wire\" :pipeline/mode :full-refresh}")]]]
       (is (= reason (refusal-reason (plan/decode text))) text))))

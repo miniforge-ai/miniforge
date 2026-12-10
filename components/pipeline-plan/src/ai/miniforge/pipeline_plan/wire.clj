@@ -24,7 +24,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as hash]
-   [ai.miniforge.pipeline-plan.identity :as identity]
+   [ai.miniforge.pipeline-plan.admit :as admit]
    [ai.miniforge.pipeline-plan.messages :as msg]
    [ai.miniforge.pipeline-plan.schema :as schema]
    [ai.miniforge.pipeline-plan.source :as source]
@@ -54,23 +54,7 @@
 (defn- ^{:stratum 0} read-stage-edn [stage-json]
   (edn/read-string (get stage-json "edn")))
 
-(defn- ^{:stratum 0} derived-id?
-  "True when `stage`'s id derives from `run-id` and the stage's name."
-  [run-id stage]
-  (= (:stage/id stage) (identity/stage-id run-id (:stage/name stage))))
-
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} ids-derive?
-  "True when the run id derives from the request key, each stage id from the
-   run id and the stage's name, and every dependency is a stage of the plan."
-  [plan]
-  (let [run-id    (identity/run-id (:plan/request-key plan))
-        stages    (:plan/stages plan)
-        stage-ids (set (map :stage/id stages))]
-    (and (= run-id (:plan/run-id plan))
-         (every? (partial derived-id? run-id) stages)
-         (every? stage-ids (mapcat :stage/dependencies stages)))))
 
 (defn- ^{:stratum 1} stage-json [stage]
   (let [stage-edn (hash/canonical-edn stage)]
@@ -107,10 +91,14 @@
 
 (defn ^{:stratum 2} encode
   "The JSON text of `plan`, or an `:invalid-input` anomaly when `plan` is not
-   an admitted plan."
+   an admitted plan or is not what admission builds from its own request
+   key, pipeline and hashes, as when a stage holds a value that is not
+   plain data."
   [plan]
-  (if-not (schema/valid-plan? plan)
-    (refusal :wire/invalid {})
+  (cond
+    (not (schema/valid-plan? plan)) (refusal :wire/invalid {})
+    (not (admit/rebuilds? plan))    (refusal :wire/not-admitted {})
+    :else
     (let [run-id   (str (:plan/run-id plan))
           pipeline (hash/canonical-edn (:plan/pipeline plan))
           hashes   (update-keys (:plan/hashes plan) name)
@@ -126,9 +114,10 @@
 (defn ^{:stratum 2} decode
   "The admitted plan in JSON `text`, or an `:invalid-input` anomaly when the
    text does not read, the plan does not match the schema, a stage's JSON
-   fields disagree with its EDN, the ids do not derive from the request key
-   and stage names, or the pipeline rebuilt from the stages does not match
-   the pipeline hash."
+   fields disagree with its EDN, the pipeline rebuilt from the stages does
+   not match the pipeline hash, or the plan is not what admission builds
+   from its own request key, pipeline and hashes (ids that do not derive, a
+   duplicate or self-dependent stage, stages inside the pipeline info)."
   [text]
   (let [{:keys [plan stages]} (read-plan text)
         valid?                (boolean (and plan (schema/valid-plan? plan)))
@@ -139,8 +128,8 @@
       (nil? plan)                     (refusal :wire/unreadable {})
       (not valid?)                    (refusal :wire/invalid {})
       disagreeing                     (refusal :wire/fields-disagree {:name disagreeing})
-      (not (ids-derive? plan))        (refusal :wire/identity-mismatch {})
       (not hash-matches?)             (refusal :wire/hash-mismatch {})
+      (not (admit/rebuilds? plan))    (refusal :wire/not-admitted {})
       :else                           plan)))
 
 (comment
