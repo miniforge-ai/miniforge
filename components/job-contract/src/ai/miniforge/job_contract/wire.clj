@@ -20,19 +20,21 @@
    values are kebab-case keywords in EDN and snake_case strings on the
    wire; instants travel as ISO-8601 UTC strings and uuids as strings.
    Reading is strict: one JSON value per body, no key repeated in an
-   object, and the value must match its closed schema."
+   object, no unpaired surrogate in any string, and the value must match
+   its closed schema."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.messages :as msg]
    [ai.miniforge.job-contract.spelling :as spelling]
    [cheshire.core :as json]
    [cheshire.factory :as factory]
+   [clojure.data.json :as exact-json]
    [malli.core :as m]
    [malli.error :as me]
    [malli.transform :as mt]
    [slingshot.slingshot :refer [try+]])
   (:import
-   [java.io IOException StringReader]))
+   [java.io StringReader]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -41,8 +43,11 @@
   "api_version")
 
 (def ^{:stratum 0} ^:private strict-factory
-  "Refuses an object that repeats a key; the default keeps the last value."
-  (factory/make-json-factory {:strict-duplicate-detection true}))
+  "Refuses an object that repeats a key and a raw control character inside
+   a string. Cheshire's defaults keep the last value and let the character
+   through, though JSON requires it escaped."
+  (factory/make-json-factory {:strict-duplicate-detection true
+                              :allow-unquoted-control-chars false}))
 
 (def ^{:stratum 0} ^:private transformer
   (mt/transformer
@@ -58,25 +63,43 @@
   [schema value]
   {:explain (me/humanize (m/explain schema value))})
 
+(defn- ^{:stratum 0} holds-unpaired-surrogate?
+  "True when a string in `value`, an object key included, at any depth,
+   holds a UTF-16 surrogate that is not half of a pair. I-JSON (RFC 7493
+   §2.1) forbids them, and a UTF-8 encoder turns each into `?`, so two
+   values differing only there would hash alike. Java regex reads a pair
+   as one code point, so `\\p{Cs}` matches only an unpaired surrogate."
+  [value]
+  (boolean (some (partial re-find #"\p{Cs}") (filter string? (tree-seq coll? seq value)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} json-values
   "The first two JSON values `text` holds, keys as strings, or none when
-   the text is malformed or an object in it repeats a key. Nil reads as
-   empty."
+   the text is malformed, holds a raw control character in a string, or
+   repeats a key in an object. Nil reads as empty. Cheshire checks the
+   text; a single value is then read with clojure.data.json, decimals as
+   BigDecimal, so no digit is lost. Babashka does not expose Cheshire's
+   decimal setting, so this works the same there."
   [text]
   (try+
    (binding [factory/*json-factory* strict-factory]
-     (vec (take 2 (json/parsed-seq (StringReader. (str text))))))
-   (catch IOException _ [])))
+     (let [values (vec (take 2 (json/parsed-seq (StringReader. (str text)))))]
+       (if (= 1 (count values))
+         [(exact-json/read-str (str text) :bigdec true)]
+         values)))
+   (catch Exception _ [])))
 
 (defn- ^{:stratum 1} only-value
   "The one value in `values`, or an :invalid-input anomaly when there is
-   none or more than one."
+   none or more than one, or when a string in it holds an unpaired
+   surrogate."
   [values]
-  (if (= 1 (count values))
-    (first values)
-    (failure :invalid-input :anomalies.job-contract/not-json {})))
+  (cond
+    (not= 1 (count values)) (failure :invalid-input :anomalies.job-contract/not-json {})
+    (holds-unpaired-surrogate? (first values))
+    (failure :invalid-input :anomalies.job-contract/unpaired-surrogate {})
+    :else (first values)))
 
 (defn- ^{:stratum 1} decode
   "Wire `data` as a `schema` value, or an :invalid-input anomaly."
@@ -88,12 +111,16 @@
 
 (defn ^{:stratum 1} write-value
   "`value` as JSON text, or a :fault anomaly when it is not a `schema`
-   value: the service never sends a field or state the contract does not
-   declare."
+   value or a string in it holds an unpaired surrogate: the service never
+   sends a field or state the contract does not declare, nor text I-JSON
+   forbids."
   [schema value]
-  (if (m/validate schema value)
-    (json/generate-string (m/encode schema value transformer))
-    (failure :fault :anomalies.job-contract/invalid-record (explained schema value))))
+  (cond
+    (not (m/validate schema value))
+    (failure :fault :anomalies.job-contract/invalid-record (explained schema value))
+    (holds-unpaired-surrogate? value)
+    (failure :fault :anomalies.job-contract/unpaired-surrogate {})
+    :else (json/generate-string (m/encode schema value transformer))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -47,15 +47,22 @@ Two boundaries shape the contract:
    2. `ControlRequest` holds a control id, a kind, the expected job state and a payload. Each kind fixes which
       payload fields it takes, which state it binds to and which action it needs. The expected policy revision is
       `caller-identity`'s `PolicyRevision`, opaque to miniforge; the candidate hash stays a sha256 hex digest.
-   3. JSON numbers must be finite, and text fields hold more than whitespace.
-3. `wire`: reads a body as exactly one JSON value with no repeated key, then decodes and validates it against its
-   schema. An unsupported `api_version` is refused before the shape check. Writing validates first, so an undeclared
-   field is never sent.
+   3. JSON numbers stay within a double's range, and text fields hold more than whitespace.
+3. `wire`: reads a body as exactly one JSON value, then decodes and validates it against its schema.
+   1. Cheshire checks the text: no repeated key, and no raw control character inside a string (its default lets one
+      through).
+   2. clojure.data.json then reads the value with decimals as BigDecimal, so `9007199254740992.0` and
+      `9007199254740993.0` stay distinct. This follows `phase-opsv`'s `json_document` and works under Babashka.
+   3. A string or object key holding an unpaired UTF-16 surrogate is refused at any depth, as I-JSON (RFC 7493
+      §2.1) requires; a UTF-8 encoder would turn it into `?`, so two requests could otherwise hash alike.
+   4. An unsupported `api_version` is refused before the shape check.
+   5. Writing validates first and refuses unpaired surrogates too, so an undeclared field or unencodable text is
+      never sent.
 4. `interface`: the request schemas, `control-action`, `read-submit`, `read-control`, `read-value` and
    `write-value`.
 5. Wiring. The base PR creates the opt-in `job-service` project. This PR adds `job-contract` to the project's deps,
    its `workspace.edn` entry, the root dev and test paths, and the opt-in brick set in `opt_in_profile_test`.
-   `caller-identity` is a `src` dependency, for `PolicyRevision`.
+   `caller-identity` is a `src` dependency, for `PolicyRevision`, and `org.clojure/data.json` reads decimals.
 6. `docs/architecture/job-service-api.md`: the class-3 ADR.
    1. The boundary between miniforge and the `Authenticator` and `Authorizer` ports, what each answers, and the
       policy revision as the `Authorizer`'s opaque label.
@@ -78,14 +85,19 @@ Two boundaries shape the contract:
 
 ## Testing Plan
 
-1. Brick tests: 13 tests and 155 assertions, passing on the JVM and under Babashka. They cover forged authority and
+1. Brick tests: 16 tests and 174 assertions, passing on the JVM and under Babashka. They cover forged authority and
    entitlement fields at every level of both request bodies, unknown fields and other spellings, version-first
    refusal for submits and controls, workflow and limit shapes, control kinds and their actions, one-value JSON
    bodies, write-back of every request kind, strict instant reading, and policy revisions: `bundle-42` and 256
    characters read and write back, while a space or 257 characters is refused on reading and on writing.
+   Three tests cover the wire fixes from review: a raw newline or tab in a hand-written body is refused while the
+   escaped body reads; an unpaired surrogate as a value, a key, deep inside, trailing a string, as a low surrogate
+   or in a reason is refused on reading and writing, while an emoji round-trips; and the two decimals above stay
+   distinct through reading, writing and reading again.
 2. Mutation checks: each mutant of a refusal guard is run against the brick tests. All but one fail named tests,
    including a new control kind whose action `caller-identity` does not own, and an expected policy revision
-   loosened to any string or narrowed to sha256 hex. Opening `ControlPayload` survives,
+   loosened to any string or narrowed to sha256 hex. So do dropping the surrogate check on reading or writing,
+   restoring Cheshire's control-character default, and reading decimals as doubles. Opening `ControlPayload` survives,
    because the per-kind payload check refuses the same unknown keys.
 3. `opt_in_profile_test`: 2 tests and 7 assertions. Dropping `job-contract` from the project, or adding it to the
    `miniforge` project, each fails a test.
