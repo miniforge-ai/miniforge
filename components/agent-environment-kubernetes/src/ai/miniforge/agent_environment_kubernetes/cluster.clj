@@ -1,0 +1,229 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.cluster
+  "Cluster reads and writes as data, through a `run` port shaped like
+   `boundary.kubectl/run`. A failed kubectl call is a value the provider
+   turns into a failed step, a preflight reason or an anomaly; nothing here
+   throws. A read the API server did not answer is never taken as absence."
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.handle :as handle]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [ai.miniforge.agent-environment-kubernetes.messages :as msg]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [cheshire.core :as json]
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} ok? [result]
+  (and (not (anomaly/anomaly? result)) (zero? (:kubectl/exit result))))
+
+(def ^{:stratum 0} refusal-reasons
+  "kubectl error reasons by which the API server refused a request outright,
+   so nothing was created or deleted."
+  ["(AlreadyExists)" "(Forbidden)" "(Invalid)" "(BadRequest)"])
+
+(defn ^{:stratum 0} selector-arg [selector]
+  (str/join "," (map (fn [[k v]] (str k "=" v)) (sort selector))))
+
+(defn ^{:stratum 0} ready? [pod]
+  (boolean (some #(and (= "Ready" (:type %)) (= "True" (:status %))) (get-in pod [:status :conditions]))))
+
+(defn ^{:stratum 0} containers-ready
+  "Each container's readiness by name from a pod's status; a container
+   with no status yet is absent."
+  [pod]
+  (into {} (map (juxt :name (comp true? :ready))) (get-in pod [:status :containerStatuses])))
+
+(defn ^{:stratum 0} await-ready!
+  "Wait up to `timeout-seconds` for `pod`'s Ready condition. Its exit is not
+   trusted: readiness comes from reading the pod afterwards."
+  [run namespace pod timeout-seconds]
+  (run ["wait" "--for=condition=Ready" (str "pod/" pod) "-n" namespace (str "--timeout=" timeout-seconds "s")] nil))
+
+(def ^{:stratum 0} remote-exit-line
+  "What kubectl exec appends to stderr when the remote command exited
+   nonzero: the only report that the exit is the command's own. It follows
+   the command's stderr directly, with no newline needed before it
+   (observed with kubectl v1.35.0)."
+  #"command terminated with exit code ([0-9]+)\n?\z")
+
+(defn- ^{:stratum 0} status-unknown
+  "A dispatched exec that kubectl ended nonzero without reporting the
+   command's exit: the stream dropped, or the call failed before the
+   command started, and kubectl's output cannot tell which."
+  [result]
+  (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/exec-status-unknown
+                       (msg/t :anomalies.agent-environment-kubernetes/exec-status-unknown)
+                       {:kubectl/exit (:kubectl/exit result) :kubectl/err (:kubectl/err result)}))
+
+(def ^{:stratum 0} unsent-reasons
+  "Boundary failures before kubectl started, so nothing reached the API
+   server: the operation's deadline had passed, or kubectl could not start."
+  #{:anomalies.agent-environment-kubernetes/operation-deadline-passed
+    :anomalies.agent-environment-kubernetes/kubectl-unavailable})
+
+(def ^{:stratum 0} unseen-endings
+  "Boundary failures after kubectl started whose end it did not see: the
+   deadline passed, the caller was interrupted, or the output limit stopped
+   it. The command it sent into the pod may still run."
+  #{:anomalies.agent-environment-kubernetes/kubectl-timeout
+    :anomalies.agent-environment-kubernetes/kubectl-interrupted
+    :anomalies.agent-environment-kubernetes/output-limit-exceeded
+    :anomalies.agent-environment-kubernetes/exec-status-unknown})
+
+(def ^{:stratum 0} endpoint-query
+  "Read only the endpoint and its optional TLS hostname from the kubeconfig."
+  ["config" "view" "--minify" "-o" "jsonpath={.clusters[0].cluster.server}{\"\\n\"}{.clusters[0].cluster.tls-server-name}"])
+
+(defn ^{:stratum 0} create!
+  "Create one manifest; kubectl's result, whose output is the created object."
+  [run manifest]
+  (run ["create" "-f" "-" "-o" "json"] (json/generate-string manifest)))
+
+(defn- ^{:stratum 0} answered-with?
+  "True when the API server answered with an error naming `reason`."
+  [reason result]
+  (and (not (anomaly/anomaly? result))
+       (not (zero? (:kubectl/exit result)))
+       (str/includes? (str (:kubectl/err result)) reason)))
+
+(defn ^{:stratum 0} unreadable
+  "A read that failed for any reason but not-found: the runner's anomaly
+   as it is, or the kubectl error as a `cluster-read-failed` anomaly."
+  [result]
+  (if (anomaly/anomaly? result)
+    result
+    (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/cluster-read-failed
+                         (msg/t :anomalies.agent-environment-kubernetes/cluster-read-failed)
+                         {:kubectl/exit (:kubectl/exit result) :kubectl/err (:kubectl/err result)})))
+
+(defn- ^{:stratum 0} identity-of
+  "What a namespace's `metadata` records; all nil for no metadata."
+  [metadata]
+  {:namespace/uid (:uid metadata)
+   :namespace/generation (some-> (get-in metadata [:labels :miniforge.ai/lease-generation]) parse-long)
+   :namespace/isolation (get-in metadata [:labels :miniforge.ai/isolation])
+   :namespace/profile (get-in metadata [:annotations (keyword handle/profile-annotation)])})
+
+(defn- ^{:stratum 0} metadata-by-name
+  "Each listed object's metadata by name; a one-name read prints no List."
+  [listed]
+  (into {} (map (juxt (comp :name :metadata) :metadata)) (get listed :items [listed])))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} remote-exit
+  "`result` with kubectl's closing line removed when that line reports the
+   command's own nonzero exit, else nil."
+  [result]
+  (let [err (str (:kubectl/err result))
+        [line code] (re-find remote-exit-line err)]
+    (when (= (str (:kubectl/exit result)) code)
+      (assoc result :kubectl/err (subs err 0 (- (count err) (count line)))))))
+
+(defn ^{:stratum 1} marked-if-unseen
+  "A dispatched call's runner `result`, with `:call/may-still-run? true` in
+   its anomaly data when kubectl started but did not see the call end, so
+   the controller keeps the call in flight. Pass only a call sent into the
+   pod: a read made before dispatch can end the same way with nothing run."
+  [result]
+  (if (contains? unseen-endings (anomaly/subtype result))
+    (assoc-in result [:anomaly/data :call/may-still-run?] true)
+    result))
+
+(defn ^{:stratum 1} unsent? [result] (contains? unsent-reasons (anomaly/subtype result)))
+
+(defn ^{:stratum 1} refused?
+  "The API server answered and refused. A timeout, a lost answer or an
+   unconfirmed wait is not a refusal."
+  [result]
+  (boolean (some #(answered-with? % result) refusal-reasons)))
+
+(defn ^{:stratum 1} endpoint
+  "The API server URL and optional TLS hostname named by the context, or a
+   `server-unresolved` anomaly when the kubeconfig cannot resolve the URL."
+  [run]
+  (let [result (run endpoint-query nil)
+        [url tls-name] (when (ok? result) (map str/trim (str/split-lines (:kubectl/out result))))]
+    (if (str/blank? url)
+      (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/server-unresolved
+                           (msg/t :anomalies.agent-environment-kubernetes/server-unresolved) {})
+      (cond-> {:kubernetes/server url}
+        (not (str/blank? tls-name)) (assoc :kubernetes/tls-server-name tls-name)))))
+
+(defn ^{:stratum 1} parsed [result]
+  (when (ok? result) (json/parse-string (:kubectl/out result) true)))
+
+(defn ^{:stratum 1} runtime-class? [run class-name]
+  (ok? (run ["get" "runtimeclass" class-name "-o" "name"] nil)))
+
+(defn ^{:stratum 1} placement-available?
+  "Require a successful node read. A runtime configured for scale-from-zero
+   can submit a pod for its selected pool even when the list is empty."
+  [run {:runtime/keys [node-selector allow-scale-from-zero?]}]
+  (let [args (cond-> ["get" "nodes" "-o" "name"] (seq node-selector) (into ["-l" (selector-arg node-selector)]))
+        result (run args nil)]
+    (and (ok? result) (or allow-scale-from-zero? (not (str/blank? (:kubectl/out result)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} created-outcome
+  "Applied when the API answered with the object, failed when it refused
+   or the call never started, uncertain when the answer was lost."
+  [result]
+  (cond
+    (ok? result) :outcome/applied
+    (or (refused? result) (unsent? result)) :outcome/failed
+    :else :outcome/uncertain))
+
+(defn ^{:stratum 2} exec
+  "Run `argv` in `pod`'s workload container with `stdin`: the command's own
+   exit and output, kubectl's closing line removed; the runner's anomaly;
+   or `exec-status-unknown` when kubectl exited nonzero without reporting
+   the command's exit."
+  [run namespace pod argv stdin]
+  (let [result (run (into ["exec" "-i" "-n" namespace pod "-c" manifests/container-name "--"] argv) stdin)]
+    (cond
+      (anomaly/anomaly? result) result
+      (zero? (:kubectl/exit result)) result
+      :else (or (remote-exit result) (status-unknown result)))))
+
+(defn ^{:stratum 2} namespace-identity
+  "The cluster's UID (its kube-system namespace's) with `namespace`'s UID,
+   lease generation, isolation and profile hash, read in one call. The
+   namespace fields are nil only when a read listed kube-system without it;
+   any other read is an anomaly, never absence, whatever its error text says."
+  [run namespace]
+  (let [result (run ["get" "namespace" handle/cluster-namespace namespace "-o" "json" "--ignore-not-found=true"] nil)
+        listed (metadata-by-name (parsed result))
+        cluster-uid (get-in listed [handle/cluster-namespace :uid])]
+    (if cluster-uid
+      (assoc (identity-of (get listed namespace)) :cluster/uid cluster-uid)
+      (unreadable result))))
+
+(defn ^{:stratum 2} pod-state
+  "`{:pod/ready? bool :pod/runtime-class s-or-nil :pod/isolation s-or-nil
+   :pod/containers {name bool}}` for `pod`; a pod that cannot be read is
+   not ready and lists no containers."
+  [run namespace pod]
+  (let [pod (parsed (run ["get" "pod" pod "-n" namespace "-o" "json"] nil))]
+    {:pod/ready? (ready? pod)
+     :pod/containers (containers-ready pod)
+     :pod/runtime-class (get-in pod [:spec :runtimeClassName])
+     :pod/isolation (get-in pod [:metadata :labels :miniforge.ai/isolation])}))

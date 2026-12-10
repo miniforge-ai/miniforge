@@ -36,7 +36,10 @@ arrived from outside the process: there was no inbound route.
    still publishing → 409. A refused publish (a returned rejection or anomaly, before any sink or
    subscriber runs) → 500 and a redelivery resumes at the first unpublished event. A publish that
    throws has an unknown outcome (a subscriber filter can throw after delivery) → 500, then 409
-   `publish-outcome-unknown`, never a retry that could start a workflow twice.
+   `publish-outcome-unknown`, never a retry that could start a workflow twice. A delivery that maps
+   to no events is answered 202 and not recorded: `X-GitHub-Event` is not signed either, so a
+   captured body replayed as a `ping`, or with no event header, must not mark the genuine delivery
+   done before its events are published.
 
 The webhook must use content type `application/json`.
 
@@ -45,7 +48,8 @@ The webhook must use content type `application/json`.
 Signature: GitHub's documented example (checked with `openssl dgst -sha256 -hmac`) and tampering.
 Mapping: payloads built from real GitHub API objects for this repo (merged #2254, open #2259, the
 failing check suite of #2244's CI run). Handler: a real event stream with a collecting subscriber;
-refusals publish nothing; redelivery, in-flight redelivery, refused, thrown and partial publishes.
+refusals publish nothing; redelivery, in-flight redelivery, refused, thrown and partial publishes;
+a replay under another or no event header, before the genuine delivery and after a refused publish.
 Deliveries: claim lifecycle, eviction, all-in-flight at capacity.
 
 ## Deployment Plan

@@ -45,6 +45,16 @@
    pair plus a short stack is enough to act on."
   12)
 
+(def ^{:stratum 0} signal-exit-base
+  "A shell, and the JVM's Process, report a process that signal N killed as
+   exit code 128 + N: the OOM killer's SIGKILL (9) exits 137."
+  128)
+
+(def ^{:stratum 0} max-signal
+  "The highest Linux signal number (SIGRTMAX). An exit code above
+   `signal-exit-base` plus this is not a signal's."
+  64)
+
 (def ^{:stratum 0} max-named-failures
   "Failing test names spelled out in the verify summary; any beyond this
    are counted, not listed."

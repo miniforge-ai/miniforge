@@ -41,6 +41,9 @@
         (write-record! target tmp encoded record on-error)
         (on-error))
       (catch FileAlreadyExistsException _ (on-conflict))
+      (catch InterruptedException interrupted
+        (.interrupt (Thread/currentThread))
+        (throw interrupted))
       (catch Exception _ (on-error))
       (finally (.delete tmp)))))
 

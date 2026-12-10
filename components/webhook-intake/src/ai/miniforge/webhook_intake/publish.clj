@@ -74,11 +74,17 @@
    replayed under a fresh id is still a redelivery. A redelivery of a published delivery is 200;
    one still being published, or whose publish threw (its event may
    already have started a workflow), is 409; one after a refused publish
-   resumes from the first unpublished event."
+   resumes from the first unpublished event. A delivery that maps to no
+   events is 202 and never recorded: X-GitHub-Event is not signed either,
+   so a captured body replayed under another event name, or none, maps to
+   nothing, and recording it would mark the genuine delivery done before
+   its events were published."
   [{:keys [stream seen]} delivery body-signature]
-  (let [{:keys [claimed? status published]} (deliveries/claim! seen body-signature)
-        events (github/delivery->events delivery)]
+  (let [events (github/delivery->events delivery)
+        {:keys [claimed? status published]} (when (seq events)
+                                              (deliveries/claim! seen body-signature))]
     (cond
+      (empty? events) [202 {:events []}]
       (= :done status) [200 {:duplicate true}]
       (= :unknown status) [409 {:error "publish-outcome-unknown"}]
       (not claimed?) [409 {:error "delivery-in-progress"}]
