@@ -62,8 +62,14 @@ runs on such clusters, and a guard that still never reaches a cluster nobody nam
    also need the namespace to enforce restricted. Both checks require
    `pod-security.kubernetes.io/enforce-version=latest`: an absent version takes the cluster's
    configured default, which may be older, and restricted as of v1.21 did not yet require dropping
-   capabilities. Each object carries `miniforge.ai/install-step`: `policy` (the namespace, account,
-   policy and its binding) or `grant` (the ClusterRole and its binding).
+   capabilities. A second policy, `miniforge-agent-environment-provider-pods`, checks each pod the
+   account creates against the shape the provider builds: no host namespace, only emptyDir volumes,
+   no init containers, a non-root pod under the `RuntimeDefault` seccomp profile with no SELinux,
+   AppArmor, sysctl or Windows options, and containers that drop `ALL`, add no capability, set
+   `allowPrivilegeEscalation: false`, bind no host port and set no other security option. It
+   matches pod creation only, so its expressions type-check against the Pod schema alone. Each
+   object carries `miniforge.ai/install-step`: `policy` (the namespace, account, both policies and
+   their bindings) or `grant` (the ClusterRole and its binding).
 5. `manifests/namespace-manifest`: every environment namespace carries
    `pod-security.kubernetes.io/enforce=restricted` and `enforce-version=latest`, which the provider's
    pods already meet, so a pod made there with host access or privilege is refused.
@@ -79,7 +85,11 @@ ClusterRole alone would let the account exec into any pod and delete any namespa
 security review flagged that. The admission policy closes it for every write and exec: the account
 can act only in namespaces labelled as the provider's, it cannot relabel a namespace (no update or
 patch), and it makes pods only where the current restricted pod security standard is enforced, so
-a stolen token cannot start a privileged pod. That check reads the namespace, not the provider's
+a stolen token cannot start a privileged pod. Pod Security can exempt a RuntimeClass, a user or a
+namespace in the API server's admission configuration, which the install cannot read, and a token
+that selects an exempt RuntimeClass would get past the namespace labels. So the second policy checks
+the pod itself; it enforces the host-access parts of the restricted standard whatever Pod Security
+exempts. The namespace check reads the namespace, not the provider's
 manifest, so it also covers a namespace made before the policy with the ownership label alone. Exec
 needs only ownership, so environments in such a namespace can still be cancelled. `pods/exec` has `get` and `create`:
 kubectl exec over WebSockets
@@ -114,9 +124,19 @@ environment namespace, made by the provider; that is a follow-up.
    restricted label; and a pod in an owned namespace pinned to v1.21 that keeps the default
    capabilities, which Pod Security alone admits at v1.21; and a namespace with no version label. It
    allowed a namespace with `enforce-version=latest`.
-4. `manifests_test`: the namespace carries the restricted label and the `latest` version.
-5. `bb test:native` on a K3s cluster: pending, run on that machine.
-6. clj-kondo and stratum-lint are clean.
+4. The pod policy on the same kind cluster: both policies report no type-check warnings. A copy
+   bound to a namespace where Pod Security enforces nothing (so only the copy could refuse), probed
+   with server dry runs, allowed a pod shaped like the provider's (a workload and a service
+   container) and refused 17 variants: host network, host PID, a hostPath volume, a secret volume,
+   an AppArmor `unconfined` annotation, no `runAsNonRoot`, an `Unconfined` seccomp profile, pod
+   sysctls, a privileged container, privilege escalation, an added capability, no dropped
+   capabilities, a host port, a container `runAsUser: 0`, a container seccomp override, an init
+   container, and a service container with no security context. An `Unmasked` procMount is refused
+   by API validation first. `bb test:native` as the provider account then ran with both policies
+   active, with the same settings file: 17 tests, 100 assertions, no namespaces left.
+5. `manifests_test`: the namespace carries the restricted label and the `latest` version.
+6. `bb test:native` on a K3s cluster: pending, run on that machine.
+7. clj-kondo and stratum-lint are clean.
 
 ## Standards Notes
 
@@ -128,13 +148,13 @@ uses a message catalog yet. This PR rewords three of those lines and adds none.
 Nothing deploys. The suite stays out of CI.
 
 To install the access manifest, run the commands in its header: the `policy` step, then a lookup
-of the ValidatingAdmissionPolicy and its binding by name, then the `grant` step, joined with `&&`
+of both ValidatingAdmissionPolicies and their bindings by name, then the `grant` step, joined with `&&`
 so the grant runs only if both succeed. `kubectl apply` goes on past an object it cannot create
 (checked on kind: objects on both sides of an unmappable kind were created, exit 1), so one apply on
 a cluster before 1.30 would bind the role with nothing confining it. The header's commands, run as
-written on kind, created all six objects on a fresh install (a renamed copy, then deleted) and
-re-applied over the existing install in bash and zsh; from a copy whose policy names an unserved API
-version, they stopped at the policy step and created no grant, in both shells. A lookup of
+written on kind, created all eight objects on a fresh install in zsh (a renamed copy, then deleted)
+and re-applied over it in bash. Before the pod policy was added, from a copy whose policy names an
+unserved API version, they stopped at the policy step and created no grant, in both shells. A lookup of
 the whole file by label (`kubectl get -f … -l`) is no check: it fetches every object in the file
 before filtering, so it fails on a fresh install where the grant does not exist yet.
 

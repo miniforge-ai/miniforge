@@ -12,16 +12,19 @@
 # and requires each namespace it creates, and each one it makes a pod in,
 # to enforce the current restricted pod security standard, version
 # `latest` named outright: an absent version takes the cluster's default,
-# which may be older. Reads of pods stay cluster-wide.
+# which may be older. Since Pod Security can exempt a RuntimeClass or a
+# user, a second policy checks each pod the provider creates against the
+# shape the provider builds. Reads of pods stay cluster-wide.
 #
 # Needs Kubernetes 1.30 or later (ValidatingAdmissionPolicy v1). kubectl
 # apply goes on past an object it cannot create, so one apply on an older
-# cluster would bind the role with nothing confining it. Apply the policy,
-# check that it and its binding exist, and apply the grant only if both
-# steps succeed:
+# cluster would bind the role with nothing confining it. Apply the
+# policies, check that they and their bindings exist, and apply the grant
+# only if both steps succeed:
 #   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=policy &&
 #   kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding \
-#     miniforge-agent-environment-provider &&
+#     miniforge-agent-environment-provider \
+#     miniforge-agent-environment-provider-pods &&
 #   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=grant
 # The lookup shows that the objects exist, not that the API server enforces
 # them. A few seconds after the install (a new policy loads asynchronously),
@@ -111,6 +114,75 @@ metadata:
   name: miniforge-agent-environment-provider
 spec:
   policyName: miniforge-agent-environment-provider
+  validationActions: ["Deny"]
+---
+# Pod Security can exempt a RuntimeClass, a user or a namespace, and the
+# install cannot read that configuration, so this policy checks each pod the
+# provider creates against the shape the provider builds: no host namespace,
+# only emptyDir volumes, no init containers, a non-root pod under the
+# runtime's default seccomp profile, and containers that drop every
+# capability, add none, cannot escalate, bind no host port and set no
+# security option of their own. It matches pod creation only, so its
+# expressions type-check against the Pod schema alone.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-provider-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: provider-account
+      expression: "request.userInfo.username == 'system:serviceaccount:miniforge-agent-environment:provider'"
+  validations:
+    - expression: >-
+        (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+        (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+        (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
+        (!has(object.spec.volumes) || object.spec.volumes.all(v, has(v.emptyDir))) &&
+        (!has(object.metadata.annotations) ||
+         !object.metadata.annotations.exists(k, k.startsWith('container.apparmor.security.beta.kubernetes.io/')))
+      message: "the provider may create only pods that share no host namespace and mount only emptyDir volumes"
+    - expression: >-
+        has(object.spec.securityContext) &&
+        has(object.spec.securityContext.runAsNonRoot) && object.spec.securityContext.runAsNonRoot &&
+        has(object.spec.securityContext.seccompProfile) &&
+        object.spec.securityContext.seccompProfile.type == 'RuntimeDefault' &&
+        !has(object.spec.securityContext.seLinuxOptions) &&
+        !has(object.spec.securityContext.appArmorProfile) &&
+        !has(object.spec.securityContext.sysctls) &&
+        !has(object.spec.securityContext.windowsOptions)
+      message: "the provider may create only pods that run as non-root under the runtime's default seccomp profile"
+    - expression: >-
+        !has(object.spec.initContainers) &&
+        object.spec.containers.all(c,
+          (!has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0)) &&
+          has(c.securityContext) &&
+          (!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+          has(c.securityContext.allowPrivilegeEscalation) && !c.securityContext.allowPrivilegeEscalation &&
+          has(c.securityContext.capabilities) && !has(c.securityContext.capabilities.add) &&
+          has(c.securityContext.capabilities.drop) && 'ALL' in c.securityContext.capabilities.drop &&
+          !has(c.securityContext.runAsUser) && !has(c.securityContext.runAsGroup) &&
+          !has(c.securityContext.runAsNonRoot) && !has(c.securityContext.seLinuxOptions) &&
+          !has(c.securityContext.seccompProfile) && !has(c.securityContext.appArmorProfile) &&
+          !has(c.securityContext.procMount) && !has(c.securityContext.windowsOptions))
+      message: "the provider may create only containers that drop every capability, cannot escalate privilege, bind no host port and set no security option of their own"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-provider-pods
+spec:
+  policyName: miniforge-agent-environment-provider-pods
   validationActions: ["Deny"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
