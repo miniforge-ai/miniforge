@@ -32,9 +32,13 @@ checkout after the caller had moved on.
       command leads its own process group.
    2. A watchdog sleeps until the deadline, then sends TERM to that group,
       and KILL two seconds later.
-   3. A command the watchdog stopped exits 124, the timeout code. One that
-      finished keeps its own exit status and output.
-   4. `host-timeout-ms` bounds the host's CLI ten seconds past the deadline,
+   3. A command the watchdog stopped exits 124, the timeout code. The
+      supervisor learns this from the watchdog's exit status, so it writes
+      no files and needs no writable `$TMPDIR`.
+   4. A command that exits first keeps its own exit status and output. The
+      supervisor then kills what is left of its process group, so a
+      background job it started cannot run on past the deadline.
+   5. `host-timeout-ms` bounds the host's CLI ten seconds past the deadline,
       so the supervisor normally ends the call.
 2. OCI `exec-in-container` runs every bounded command under the supervisor.
    Its default deadline (five minutes) is unchanged, and `:timeout-ms nil`
@@ -50,23 +54,31 @@ checkout after the caller had moved on.
 
 ## Testing Plan
 
-1. `environment_deadline_test.clj` runs the supervisor on the host's `sh`.
-   Stand-in `docker` and `kubectl` scripts run the environment's argv
-   locally. Where the host has no `setsid` (macOS), a Perl stand-in takes
-   its place.
+1. `environment_deadline_test.clj` (dag-executor) pins the argv each
+   adapter starts. These tests run in milliseconds.
+2. `environment_deadline_integration_test.clj` (projects/miniforge) runs
+   the supervisor on the host's `sh`. Each test takes up to a few seconds,
+   so it sits with the other project integration tests. Stand-in `docker`
+   and `kubectl` scripts run the environment's argv locally. Where the host
+   has no `setsid` (macOS), a Perl stand-in takes its place.
    1. A command whose child ignores TERM is stopped with that child, and
       exits 124 well before the host bound. Covered for the supervisor alone,
       for OCI exec and for Kubernetes exec.
    2. A command that finishes keeps its exit status, stdout and stderr.
-   3. Kubernetes exec output past the capture limit ends the call with exit
+   3. A command that exits first takes its background job with it.
+   4. The deadline holds with an unwritable `$TMPDIR`.
+   5. Kubernetes exec output past the capture limit ends the call with exit
       141 and says why.
-2. Five mutations each fail a test:
+3. Six mutations each fail a test:
    1. no supervisor in OCI exec;
    2. no supervisor in Kubernetes exec;
    3. no KILL step;
    4. the supervisor's job notice kept;
-   5. `kubectl exec` through uncapped `shell/sh`.
-3. The full dag-executor suite passes: 585 tests, 2517 assertions.
+   5. `kubectl exec` through uncapped `shell/sh`;
+   6. the first version's supervisor, which used a marker file and left a
+      finished command's background jobs running.
+4. The full dag-executor suite passes (580 tests, 2499 assertions), and so
+   does the integration test (8 tests, 26 assertions).
 
 ## Deployment Plan
 
@@ -74,6 +86,11 @@ Every OCI exec now needs `sh` in the image, even when the command is an
 argv. The packaged task-runner images (Alpine, Temurin) have `sh` and
 `setsid`. An image without `setsid` still gets the deadline, but only the
 command itself is stopped, not its children.
+
+A background job left in a command's process group no longer outlives the
+command. A process that starts its own session (`setsid`, most daemons)
+is not in that group and is not affected. No capsule caller starts
+background jobs.
 
 ## Related Issues/PRs
 

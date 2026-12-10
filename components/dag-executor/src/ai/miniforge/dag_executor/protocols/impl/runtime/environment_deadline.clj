@@ -17,11 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline
   "Bound a command run inside an environment (a container, a pod) by the
-   caller's deadline there, not only on the host. Stopping the host's
-   `docker exec` or `kubectl exec` client leaves the command running in the
-   environment, so a supervisor shell runs there: it starts the command in
-   its own session, and at the deadline stops that session's process group,
-   the command and its children."
+   caller's deadline there. Stopping the host's `docker exec` or `kubectl
+   exec` leaves the command running, so a supervisor shell in the environment
+   stops the command's process group at the deadline."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as process]
    [clojure.string :as str]))
@@ -37,10 +35,16 @@
    deadline: time for the supervisor to stop the command and exit."
   10000)
 
-(defn ^{:stratum 0} deadline-seconds
-  "Whole seconds for `timeout-ms`, at least 1."
-  [timeout-ms]
-  (max 1 (long (Math/ceil (/ timeout-ms 1000.0)))))
+(def ^{:stratum 0} ms-per-second
+  "Milliseconds in a second: the supervisor's `sleep` takes whole seconds."
+  1000.0)
+
+(defn ^{:stratum 0} command-argv
+  "A string `command` runs under `sh -c`; an argv runs as it is."
+  [command]
+  (if (string? command)
+    ["sh" "-c" command]
+    command))
 
 (defn ^{:stratum 0} bounded?
   "True when `timeout-ms` sets a deadline: a positive number."
@@ -49,42 +53,47 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} deadline-seconds
+  "Whole seconds for `timeout-ms`, at least 1."
+  [timeout-ms]
+  (max 1 (long (Math/ceil (/ timeout-ms ms-per-second)))))
+
 (def ^{:stratum 1} supervisor-script
-  "POSIX sh, run in the environment as `sh -c <script> sh <seconds> <argv>`.
-   `setsid` makes the command a session and process-group leader, since a
-   background job without job control is never one; its pid is then the
-   group's id. Without `setsid`, only the command itself is stopped. The
-   command's stdin is empty, as for a background job; neither adapter
-   attaches one. The watchdog's output goes nowhere, so it never holds the
-   runtime CLI's streams open, and it stops its own `sleep` when told to
-   stop. The supervisor's own notice of a stopped job is dropped; the
-   command's output is not. A command the watchdog stopped exits with the
-   timeout code once the watchdog has sent KILL, so a child that ignores
-   TERM is stopped too; one that finished exits with its own status."
+  "POSIX sh, run as `sh -c <script> sh <seconds> <argv>`. At the deadline it
+   sends TERM, then KILL `stop-grace-seconds` later, to the command's process
+   group and exits with the timeout code; otherwise it exits with the
+   command's status and kills what is left of the group. Without `setsid`
+   only the command itself is tracked. The command's stdin is empty, and the
+   script writes no files."
   (str/join
    "\n"
    ["d=$1; shift"
-    "f=\"${TMPDIR:-/tmp}/miniforge-deadline.$$\"; rm -f \"$f\""
+    ;; A background job is no group leader without job control; setsid makes it one.
     "if command -v setsid >/dev/null 2>&1; then setsid \"$@\" & else \"$@\" & fi"
     "c=$!"
     "("
     "  trap 'kill \"$z\" 2>/dev/null; exit 0' TERM"
     "  sleep \"$d\" & z=$!; wait \"$z\""
-    "  : > \"$f\""
+    ;; Past the deadline, the supervisor's stop must not cut the KILL short.
+    "  trap '' TERM"
     "  kill -TERM -\"$c\" 2>/dev/null || kill -TERM \"$c\" 2>/dev/null"
     (str "  sleep " stop-grace-seconds)
     "  kill -KILL -\"$c\" 2>/dev/null || kill -KILL \"$c\" 2>/dev/null"
+    (str "  exit " process/timeout-exit-code)
+    ;; The watchdog holds none of the runtime CLI's streams open.
     ") </dev/null >/dev/null 2>&1 &"
     "w=$!"
+    ;; Drops the shell's notice of a stopped job; the command's stderr is its own.
     "wait \"$c\" 2>/dev/null; s=$?"
-    (str "if [ -e \"$f\" ]; then wait \"$w\"; rm -f \"$f\"; exit " process/timeout-exit-code "; fi")
     "kill \"$w\" 2>/dev/null"
+    "wait \"$w\"; t=$?"
+    "kill -KILL -\"$c\" 2>/dev/null"
+    (str "[ \"$t\" = " process/timeout-exit-code " ] && exit " process/timeout-exit-code)
     "exit \"$s\""]))
 
 (defn ^{:stratum 1} host-timeout-ms
-  "The host's bound on the runtime CLI for a command with `timeout-ms`:
-   later than the deadline in the environment, so the supervisor stops the
-   command first. Unchanged when `timeout-ms` sets none."
+  "Later than `timeout-ms`, so the supervisor stops the command before the
+   host stops the CLI. Unchanged when `timeout-ms` sets no deadline."
   [timeout-ms]
   (if (bounded? timeout-ms)
     (+ timeout-ms host-grace-ms)
@@ -93,9 +102,12 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} supervised-argv
-  "`argv` run under the supervisor with a deadline of `timeout-ms`, as the
-   argv to start in the environment. Unchanged when `timeout-ms` sets none."
+  "`argv` under the supervisor. Unchanged when `timeout-ms` sets no deadline."
   [timeout-ms argv]
   (if (bounded? timeout-ms)
     (into ["sh" "-c" supervisor-script "sh" (str (deadline-seconds timeout-ms))] argv)
     (vec argv)))
+
+(comment
+  (supervised-argv 1500 (command-argv "make test"))
+  (host-timeout-ms 1500))

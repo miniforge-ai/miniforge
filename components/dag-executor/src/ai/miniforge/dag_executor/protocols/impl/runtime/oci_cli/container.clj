@@ -162,13 +162,8 @@
    children at the deadline: stopping the runtime CLI on the host would
    leave them running. The host bounds the runtime CLI a little later."
   [descriptor container-id command opts]
-  (let [timeout-ms (if (contains? opts :timeout-ms)
-                     (:timeout-ms opts)
-                     default-exec-timeout-ms)
-        cmd-args (env-deadline/supervised-argv timeout-ms
-                                               (if (string? command)
-                                                 ["sh" "-c" command]
-                                                 command))
+  (let [timeout-ms (get opts :timeout-ms default-exec-timeout-ms)
+        cmd-args (env-deadline/supervised-argv timeout-ms (env-deadline/command-argv command))
         workdir-args (when (:workdir opts) ["-w" (:workdir opts)])
         env (prepare-runtime-env! (:env opts))
         full-args (concat ["exec"]

@@ -17,10 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.dag-executor.protocols.impl.kubernetes-exec
   "Run a command in a capsule Pod with `kubectl exec`. The caller's
-   `:timeout-ms` bounds it in the Pod (`env-deadline/supervised-argv`),
-   which stops the command and its children there, and bounds `kubectl` on
-   the host a little later. Output is capped a stream, as for every
-   deadline-bound CLI call."
+   `:timeout-ms` bounds it in the Pod and bounds `kubectl` on the host a
+   little later; output past `subprocess/max-captured-bytes` stops it."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
@@ -45,18 +43,14 @@
    :interrupted :kubernetes/exec-interrupted})
 
 (defn ^{:stratum 0} exec-argv
-  "argv for `kubectl exec` of `command` (a string for `sh -c`, or an argv)
-   in `pod-name`, under the supervisor when `timeout-ms` sets a deadline."
   [kubectl namespace pod-name timeout-ms command]
   (into [kubectl "exec" pod-name "-n" namespace "--"]
-        (env-deadline/supervised-argv timeout-ms (if (string? command)
-                                                   ["sh" "-c" command]
-                                                   command))))
+        (env-deadline/supervised-argv timeout-ms (env-deadline/command-argv command))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} host-ms
-  "The host's bound on `kubectl exec` for a command with `timeout-ms`."
+  "`no-deadline-host-ms` when `timeout-ms` sets no deadline."
   [timeout-ms]
   (if (env-deadline/bounded? timeout-ms)
     (env-deadline/host-timeout-ms timeout-ms)
@@ -66,15 +60,14 @@
   "The execute! result for the transport's `reply`. A call the transport
    ended (`:reason`) keeps its exit code and says why on stderr."
   [reply bound-ms duration-ms]
-  (let [reason (:reason reply)]
+  (let [reason (:reason reply)
+        params {:ms bound-ms :bytes subprocess/max-captured-bytes :reason (some-> reason name)}
+        stderr (if reason
+                 (messages/t (get failure-messages reason :kubernetes/exec-failed) params)
+                 (:err reply))]
     (result/ok {:exit-code (:exit reply)
                 :stdout (:out reply)
-                :stderr (if reason
-                          (messages/t (get failure-messages reason :kubernetes/exec-failed)
-                                      {:ms bound-ms
-                                       :bytes subprocess/max-captured-bytes
-                                       :reason (name reason)})
-                          (:err reply))
+                :stderr stderr
                 :duration-ms duration-ms})))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -88,3 +81,7 @@
         start (System/currentTimeMillis)
         reply (command/run! (deadline/after-ms bound-ms) argv)]
     (exec-result reply bound-ms (- (System/currentTimeMillis) start))))
+
+(comment
+  (exec-argv "kubectl" "default" "task-pod" 30000 "make test")
+  (exec-in-pod nil "default" "task-pod" ["true"] {:timeout-ms 30000}))
