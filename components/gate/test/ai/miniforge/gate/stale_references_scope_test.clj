@@ -212,6 +212,13 @@
        check/judged-removals
        :candidates))
 
+(deftest ^{:stratum 0} a-token-every-remover-routed-is-not-a-candidate
+  (let [entries [{:token ":skipped" :producer "a.clj" :carrier "c.clj"}
+                 {:token ":entries" :producer "a.clj" :carrier "c.clj"}
+                 {:token ":entries" :producer "b.clj" :carrier nil}]]
+    (is (= {:candidates [":entries"] :rerouted [(first entries)]} (check/judged-removals entries))
+        "a token some producer removed without a route stays a candidate")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} removal-is-judged-per-producer
@@ -225,10 +232,3 @@
   (is (= [":skipped"]
          (candidate-tokens ["{:skipped 0}"] ["gone.clj"] {}))
       "no after-content means every token of the before is removed"))
-
-(deftest ^{:stratum 1} a-token-every-remover-routed-is-not-a-candidate
-  (let [entries [{:token ":skipped" :producer "a.clj" :carrier "c.clj"}
-                 {:token ":entries" :producer "a.clj" :carrier "c.clj"}
-                 {:token ":entries" :producer "b.clj" :carrier nil}]]
-    (is (= {:candidates [":entries"] :rerouted [(first entries)]} (check/judged-removals entries))
-        "a token some producer removed without a route stays a candidate")))

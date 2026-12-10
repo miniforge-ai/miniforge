@@ -282,6 +282,8 @@
     (is (= #{"a.b" "c.d" "c.e" "f.g" "h.i" "h.j"}
            (route/required-names "(ns x \"doc\" (:require [a.b :as b], (c [d :as d] e) f.g [h [i :as i] j]))")))
     (is (= #{"a.b.c" "d"} (route/required-names "(ns x (:require [a.b.c :as c] [d]))"))))
+  (testing "given code before the ns form → the ns form is still read"
+    (is (= #{"a.b"} (route/required-names "(set! *warn-on-reflection* true)\n(ns x (:require [a.b]))"))))
   (testing "given an alias-only binding, which loads nothing → none; beside :as → loaded"
     (is (= #{"c.d"} (route/required-names "(ns x (:require [a.b :as-alias b] [c.d :as d :as-alias e]))"))))
   (testing "given a require only another platform loads → none"
@@ -300,13 +302,18 @@
 (deftest ^{:stratum 0} carried-keywords-are-produced-in-loaded-code
   (testing "given a keyword written → carried; only read, or destructured from an argument → not"
     (is (= #{":k"} (route/carried-keywords "(ns a.b)\n(defn f [{:keys [i]} r] (assoc r :k (:j r)))"))))
-  (testing "given a keyword written only in a comment body, a #_ form, a :cljs branch or a docstring → not carried"
+  (testing "given a keyword written only in a comment body, a #_ form, a :cljs branch or a docstring → not carried; in a quoted comment → carried"
     (is (= #{":k"} (route/carried-keywords
                     (str "(ns a.b)\n(defn f \"Writes :j.\" [] (do (comment {:j 1}) {:k 1}))\n"
-                         "(comment {:j 2})\n#_{:j 3}\n#?(:clj (def m {}) :cljs (def m {:j 4}))")))))
+                         "(comment {:j 2})\n#_{:j 3}\n#?(:clj (def m {}) :cljs (def m {:j 4}))"))))
+    (is (= #{":k"} (route/carried-keywords "(ns a.b)\n(def sample '(comment {:k 1}))")) "a quoted comment is data"))
   (testing "given an auto-resolved keyword → read through the ns form's name and aliases; an unbound alias → not carried"
     (is (= #{":a.b/k" ":c.d/j"}
-           (route/carried-keywords "(ns a.b (:require [c.d :as d]))\n(def m {::k 1 ::d/j 2 ::e/x 3})"))))
+           (route/carried-keywords "(ns a.b (:require [c.d :as d]))\n(def m {::k 1 ::d/j 2 ::e/x 3})")))
+    (is (= #{":c.d/k" ":c.d/j"}
+           (route/carried-keywords "(ns a.b (:require [c.d :as d :as-alias e]))\n(def m {::e/k 1 ::d/j 2})")
+           (route/carried-keywords "(ns a.b (:require [c.d :as d :as-alias e]))\n(def m {:c.d/k 1 :c.d/j 2})"))
+        "a libspec giving :as and :as-alias binds both"))
   (testing "given content edamame cannot read → nil"
     (is (nil? (route/carried-keywords "(ns a.b)\n(def m {:k 1}")))))
 
@@ -469,7 +476,8 @@
         (is (= #{":last-error" ":phase"} (set (map :token (:warnings result)))))))))
 
 (deftest ^{:stratum 1} check-passes-schema-keys-moved-to-a-newly-required-file
-  (doseq [lead ["" ";; Attention items, as (ns ai.miniforge.schema.supervisory) defines them.\n"]]
+  (doseq [lead ["" ";; Attention items, as (ns ai.miniforge.schema.supervisory) defines them.\n"
+                "(set! *warn-on-reflection* true)\n"]]
     (testing (str "given schema keys moved into a file the producer newly
                   requires, its ns form led by \"" lead "\" → pass, each route reported")
       (let [producer "components/tui-views/src/ai/miniforge/tui_views/update/events.clj"
@@ -527,12 +535,18 @@
         (let [result (check-after (assoc (ledger-trap-files header) report "(ns ai.m.c.report)")
                                   (assoc (renamed-ledger header) report (str "(ns ai.m.c.report)\n" gained)))]
           (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
-    (doseq [base-head ["(ns, ai.m.c.report)" ";; (ns ai.m.c.other)\n(ns ai.m.c.report)"]]
-      (testing (str "given the same rename while a cleanup rewrites that sibling's ns form from " base-head " → still denied")
-        (let [body "\n(defn header [n] {:skipped n})"
-              result (check-after (assoc (ledger-trap-files header) report (str base-head body))
-                                  (assoc (renamed-ledger header) report (str "(ns ai.m.c.report)" body)))]
+    (doseq [[base after] (concat (for [head ["(ns, ai.m.c.report)" ";; (ns ai.m.c.other)\n(ns ai.m.c.report)"]]
+                                   (map #(str % "\n(defn header [n] {:skipped n})") [head "(ns ai.m.c.report)"]))
+                                 [["(ns ai.m.c.report)\n(def sample '(comment {:skipped 0}))"
+                                   "(ns ai.m.c.report)\n(def sample '{:skipped 0})"]])]
+      (testing (str "given the same rename while a cleanup rewrites that sibling from " base " to " after " → still denied")
+        (let [result (check-after (assoc (ledger-trap-files header) report base)
+                                  (assoc (renamed-ledger header) report after))]
           (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+    (testing "given the same rename while the ledger moves code from before its ns form → still denied"
+      (let [pre "(set! *warn-on-reflection* true)\n"
+            result (check-after (ledger-trap-files (str pre header)) (renamed-ledger (str header pre)))]
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
     (testing "given the same rename while a cleanup makes the ledger's own base readable → still denied"
       (let [ledger (str header "(def bad #\"[\")\n(defn read-ledger [] {:entries [] :skipped 0})")
             result (check-after (assoc (ledger-trap-files header) trap-ledger ledger) (renamed-ledger header))]

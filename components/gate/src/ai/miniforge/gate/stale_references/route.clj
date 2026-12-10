@@ -54,10 +54,11 @@
             libspec (expand nil spec)]
         libspec))))
 
-(defn- ^{:stratum 0} libspec-alias
-  "[alias namespace] for a libspec that binds an alias, else nil."
+(defn- ^{:stratum 0} libspec-aliases
+  "[alias namespace] for each alias a libspec binds: Clojure binds both
+   `:as` and `:as-alias` when a libspec gives both."
   [[lib {:keys [as as-alias]}]]
-  (when-let [alias (or as as-alias)]
+  (for [alias [as as-alias] :when alias]
     [alias (symbol lib)]))
 
 (defn- ^{:stratum 0} loaded-lib
@@ -67,11 +68,12 @@
   (when (or as (not as-alias))
     lib))
 
-(defn- ^{:stratum 0} ns-symbol
-  "The namespace an (ns ...) `form` declares, else nil."
-  [form]
-  (when (and (seq? form) (= 'ns (first form)))
-    (second form)))
+(defn- ^{:stratum 0} ns-form
+  "The first (ns name ...) form among `forms`, else nil: code such as
+   `(set! *warn-on-reflection* true)` may precede it. Its second element
+   is the namespace it declares."
+  [forms]
+  (some #(when (and (seq? %) (= 'ns (first %)) (second %)) %) forms))
 
 (defn- ^{:stratum 0} written-keywords
   "The keywords `form` writes, `data?` true when `form` is written: those
@@ -85,11 +87,15 @@
 (defn- ^{:stratum 0} loaded-forms
   "What Clojure loads of `forms` (`platform/read-forms`): each reader
    conditional resolved to its `:clj` branch (`platform/platform-reads`),
-   and each `(comment ...)` body, which never runs, dropped."
+   and each `(comment ...)` body, which never runs, dropped. A quoted
+   form is data, kept whole."
   [forms]
-  (let [comment-form? #(and (seq? %) (contains? #{'comment 'clojure.core/comment} (first %)))]
-    (keep (fn [form] (walk/prewalk #(when-not (comment-form? %) %) form))
-          (mapcat #(platform/platform-reads #{:clj} %) forms))))
+  (letfn [(head? [heads form] (and (seq? form) (contains? heads (first form))))
+          (strip [form]
+            (cond (head? #{'quote} form) form
+                  (head? #{'comment 'clojure.core/comment} form) nil
+                  :else (walk/walk strip identity form)))]
+    (keep strip (mapcat #(platform/platform-reads #{:clj} %) forms))))
 
 (defn ^{:stratum 0} carries-route?
   "Whether this change routed `token` through `carrier` ({:ns :before
@@ -123,13 +129,13 @@
    called at run time or quoted as data -- routes nothing."
   [content]
   (when-let [forms (platform/read-forms (str content))]
-    (into #{} (keep loaded-lib) (ns-libspecs (first (loaded-forms forms))))))
+    (into #{} (keep loaded-lib) (ns-libspecs (ns-form (loaded-forms forms))))))
 
 (defn- ^{:stratum 1} declared-ns
   "The namespace `content`'s ns form declares in the code Clojure loads,
    or nil."
   [content]
-  (some-> (ns-symbol (first (loaded-forms (platform/read-forms (str content))))) str))
+  (some-> (ns-form (loaded-forms (platform/read-forms (str content)))) second str))
 
 (defn ^{:stratum 1} carried-keywords
   "The keywords `content` writes (`written-keywords`) in the code Clojure
@@ -137,8 +143,8 @@
    form's name and aliases; nil when `content` is absent or cannot be
    read. Public for tests."
   [content]
-  (let [ns-form (first (loaded-forms (platform/read-forms (str content))))
-        aliases (into {:current (ns-symbol ns-form)} (keep libspec-alias) (ns-libspecs ns-form))]
+  (let [decl (ns-form (loaded-forms (platform/read-forms (str content))))
+        aliases (into {:current (second decl)} (mapcat libspec-aliases) (ns-libspecs decl))]
     (when-let [forms (some-> content str (platform/read-forms aliases))]
       (into #{}
             (comp (mapcat #(written-keywords false %)) (map str) (remove #(str/starts-with? % "::")))
