@@ -65,6 +65,10 @@
            (:decision/reason (session/submission-decision recorded {:submission/prompt "q"}))))
     (is (not (contains? (:record/submission recorded) :submission/prompt)))))
 
+(deftest ^{:stratum 0} test-a-controller-needs-an-environment-controller
+  (is (= :anomalies.agent-worker/invalid-input
+         (:anomaly/subtype (worker/create-controller {:workers {} :environment {} :clock (constantly nil)})))))
+
 (deftest ^{:stratum 0} test-an-odd-validation-argument-count-is-a-call-site-bug
   (is (thrown? AssertionError (validation/check pos-int? 1 pos-int?))))
 

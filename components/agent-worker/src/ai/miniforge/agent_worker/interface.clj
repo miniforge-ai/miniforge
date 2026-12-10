@@ -59,7 +59,8 @@
 
 (defn ^{:stratum 0} create-controller
   "A worker controller over `:workers` (selection keyword to worker), the
-   agent-environment controller `:environment`, and `:clock`."
+   agent-environment controller `:environment` (an `env/Controller`), and
+   `:clock`."
   [opts]
   (or (v/check v/ControllerOptions opts) (controller/create opts)))
 

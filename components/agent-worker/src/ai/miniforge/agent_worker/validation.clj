@@ -51,7 +51,7 @@
 (def ^{:stratum 1} ControllerOptions
   [:map
    [:workers [:map-of :keyword [:fn worker?]]]
-   [:environment map?]
+   [:environment env/Controller]
    [:clock fn?]])
 
 (defn- ^{:stratum 1} pair-failure
