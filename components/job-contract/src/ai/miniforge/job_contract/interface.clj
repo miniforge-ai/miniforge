@@ -27,7 +27,8 @@
    refused before anything acts on it. Identity and authorization belong to
    ports outside this contract; it holds only the `actions` they decide on."
   (:require
-   [ai.miniforge.job-contract.schema :as schema]))
+   [ai.miniforge.job-contract.schema :as schema]
+   [ai.miniforge.job-contract.wire :as wire]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -46,3 +47,28 @@
    cancel or an input, `:run/approve` and `:run/accept` for the decisions."
   [kind]
   (schema/control-action kind))
+
+;; JSON bodies
+(defn ^{:stratum 0} read-submit
+  "The SubmitRequest JSON `text` holds. Otherwise an anomaly:
+   :unsupported when `api_version` names a revision this service does not
+   accept, checked first; :invalid-input when the text is not one JSON
+   object of the request's shape, an unknown field included."
+  [text]
+  (wire/read-versioned schema/SubmitRequest schema/api-versions text))
+
+(defn ^{:stratum 0} read-control
+  "The ControlRequest JSON `text` holds, or an :invalid-input anomaly."
+  [text]
+  (wire/read-value schema/ControlRequest text))
+
+(defn ^{:stratum 0} read-value
+  "The `value-schema` value JSON `text` holds, or an :invalid-input anomaly."
+  [value-schema text]
+  (wire/read-value value-schema text))
+
+(defn ^{:stratum 0} write-value
+  "`value` as JSON text, or a :fault anomaly when it is not a
+   `value-schema` value."
+  [value-schema value]
+  (wire/write-value value-schema value))

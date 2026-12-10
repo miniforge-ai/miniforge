@@ -1,0 +1,62 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+(ns ai.miniforge.job-contract.wire-test
+  "A body is exactly one JSON value with no repeated key. Request values
+   project back to the snake_case JSON they were read from, and a value
+   holding a field the contract does not declare is never written."
+  (:require
+   [ai.miniforge.job-contract.fixtures :as f]
+   [ai.miniforge.job-contract.interface :as contract]
+   [cheshire.core :as json]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private control-kinds ["cancel" "input" "approval_decision" "acceptance_decision"])
+
+(defn- ^{:stratum 0} rewritten
+  "`text` read with `read-fn`, written back as `schema`, then parsed as plain JSON."
+  [read-fn schema text]
+  (json/parse-string (contract/write-value schema (read-fn text))))
+
+(deftest ^{:stratum 0} test-body-must-be-one-json-object
+  (testing "given no value, a malformed one, a repeated key, a second value, a non-object or infinity → invalid"
+    (let [valid (f/->json (f/submit-body))]
+      (doseq [text [nil "" "{" "[]" "null"
+                    (str "{\"inputs\":{}," (subs valid 1))
+                    (str valid " {}")
+                    (str/replace valid "2.5" "1e999")]]
+        (is (= :invalid-input (:anomaly/type (contract/read-submit text))) (pr-str text))))))
+
+(deftest ^{:stratum 0} test-undeclared-content-is-never-written
+  (testing "given an undeclared field or enum value → a fault, no text"
+    (let [submit  (contract/read-submit (f/->json (f/submit-body)))
+          control (contract/read-control (f/->json (f/control-body "cancel")))]
+      (doseq [[schema value] [[contract/SubmitRequest (assoc submit :tenant-id "tenant-b")]
+                              [contract/SubmitRequest (assoc-in submit [:workflow :role] "admin")]
+                              [contract/ControlRequest (assoc control :kind :approve-all)]]]
+        (is (= :fault (:anomaly/type (contract/write-value schema value))) (pr-str value))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-requests-write-back-as-read
+  (testing "given a submit or a control of each kind → the same JSON value written back"
+    (is (= (f/submit-body) (rewritten contract/read-submit contract/SubmitRequest (f/->json (f/submit-body)))))
+    (doseq [kind control-kinds
+            :let [body (f/control-body kind)]]
+      (is (= body (rewritten contract/read-control contract/ControlRequest (f/->json body))) kind))))
