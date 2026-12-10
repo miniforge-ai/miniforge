@@ -26,7 +26,7 @@
    miniforge-family repo (thesium-workflows, miniforge-fleet, etc.) that
    needs tamper-evident hashing of arbitrary EDN-shaped data."
   (:require
-   [ai.miniforge.content-hash.core :as core]))
+   [ai.miniforge.content-hash.digest :as digest]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,7 +53,7 @@
      (canonical-edn {:b 2 :a 1}) ;; => \"{:a 1, :b 2}\"
      (canonical-edn {:a 1 :b 2}) ;; => \"{:a 1, :b 2}\""
   [x]
-  (core/canonical-edn x))
+  (digest/canonical-edn x))
 
 ;; SHA-256 content hash
 (defn ^{:stratum 0} content-hash
@@ -71,4 +71,4 @@
      (content-hash {:a 1 :b 2})
      ;; => \"c7e0...\" (64-char hex string)"
   [x]
-  (core/content-hash x))
+  (digest/content-hash x))

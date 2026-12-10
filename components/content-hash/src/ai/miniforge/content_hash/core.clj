@@ -16,11 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.content-hash.core
-  "Implementation of content hashing primitives.
+  "Canonical form for content hashing.
 
    Domain-free: no SDLC, workflow, or evidence schema is referenced here.
-   Computes a canonical EDN serialization (with deterministically ordered map
-   keys) and a SHA-256 digest over that serialization.
+   `->canonical` walks a value into a form with deterministically ordered
+   map keys; `digest` prints that form and takes its SHA-256 digest.
 
    Instants are normalized by ACTUAL type before serialization — see
    `inst->literal`."
@@ -80,15 +80,6 @@
     :else
     (String/format Locale/ROOT "%09d" (object-array [nanos]))))
 
-;; SHA-256 digest
-(defn- ^{:stratum 0} sha256-hex
-  "Compute the SHA-256 digest of the given UTF-8 string and return it as a
-   lowercase hex string (64 characters)."
-  [s]
-  (let [digest (java.security.MessageDigest/getInstance "SHA-256")
-        bytes  (.digest digest (.getBytes ^String s "UTF-8"))]
-    (apply str (map #(format "%02x" %) bytes))))
-
 ;; Comparator
 (defn- ^{:stratum 0} type-rank
   "Rank disparate map-key types so canonical EDN can sort heterogeneous keys
@@ -99,7 +90,8 @@
    Date and Instant ranks stay as defense for direct comparator use;
    `->canonical` no longer reaches them. The `#inst` test is inlined
    rather than named so this stays a leaf — a named predicate would
-   push every layer above it up one, on a file already over budget."
+   push every layer above it up one, on a file already at the
+   three-layer limit."
   [x]
   (cond
     (nil? x) 0
@@ -132,8 +124,8 @@
    is not rewritten, so a guard keyed on rewriting would let it silently
    overwrite an `Instant` for the same moment, or not, by iteration
    order. The literal test is inlined for the reason given on
-   `type-rank` — naming it would cost a layer on a file already over
-   the SL003 budget."
+   `type-rank` — naming it would cost a layer on a file already at the
+   SL003 limit."
   [what normalized]
   (let [insts (filterv #(and (tagged-literal? %) (= 'inst (:tag %))) normalized)]
     (when-let [dup (some (fn [[v n]] (when (> n 1) v)) (frequencies insts))]
@@ -202,7 +194,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Canonical EDN
-(defn- ^{:stratum 2} ->canonical
+(defn ^{:stratum 2} ->canonical
   "Walk a value into a canonical form: maps become sorted-maps, sets become
    sorted-sets, sequential collections become vectors, instants become
    `#inst` literals. Other scalars pass through.
@@ -252,33 +244,3 @@
     (coll? x)      (mapv ->canonical x)
     (inst? x)      (inst->literal x)
     :else          x))
-
-;------------------------------------------------------------------------------ Layer 3
-
-(defn ^{:stratum 3} canonical-edn
-  "Return a deterministic EDN string for `x`.
-
-   Maps are emitted with keys sorted under a stable comparator; sets are
-   sorted; sequential collections preserve order; instants render as
-   `#inst` literals. The output is suitable as input to a content hash
-   because logically equal values produce identical strings regardless
-   of original insertion order.
-
-   Throws `IllegalArgumentException` on an unsupported `inst?` type, and
-   on a map or set whose entries would collapse onto one instant — see
-   `inst->literal` and `refuse-collapse!`."
-  [x]
-  (pr-str (->canonical x)))
-
-;------------------------------------------------------------------------------ Layer 4
-
-(defn ^{:stratum 4} content-hash
-  "Compute the SHA-256 digest of the canonical EDN of `x`.
-
-   Returns a lowercase 64-character hex string. Logically equal values
-   (e.g. maps with identical keys/values regardless of insertion order)
-   produce identical hashes.
-
-   Throws whatever `canonical-edn` throws — it is the same walk."
-  [x]
-  (sha256-hex (canonical-edn x)))
