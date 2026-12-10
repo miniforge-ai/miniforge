@@ -45,7 +45,9 @@ artifact references.
       publish, has none.
 2. Cancellation: when the context's `:cancelled?` fn returns true, the
    stage does not start and no connector opens; its status is
-   `:cancelled`.
+   `:cancelled`. A stage whose `:stage/family` is missing or not one of
+   `pipeline/stage-families` fails as a configuration error before
+   dispatch, so no transform or pass-through runs for it.
 3. The scheduler calls `execute-stage`. A cancelled stage fails its task
    and skips the rest, as a failure does; before, any status other than
    `:failed` marked the task complete. The run then ends `:cancelled`
@@ -53,7 +55,11 @@ artifact references.
 4. `exception-context` keeps an ex-info's `:anomaly/category`, so a
    connector that throws an ex-info carrying a retryable category
    classifies as transient.
-5. The interface exports `execute-stage`.
+5. A transform's records are realized inside the transform executor's
+   catch. A lazy result whose records throw when read fails its own stage;
+   before, the throw escaped `execute-stage` when the outcome counted the
+   records, and in a run it surfaced in whatever stage read them next.
+6. The interface exports `execute-stage`.
    `pipeline-runner` declares its existing use of `response` in its
    `deps.edn`.
 
@@ -79,12 +85,16 @@ data (A5), and the backend protocol with submit, status, await and cancel
       cancelled run ends `:cancelled` with the later stage skipped; a
       cancel during the first stage lets it finish, cancels the second,
       and the run's message names the cancelled stage.
+   6. A transform whose lazy records throw fails its stage as permanent.
+      A missing or unknown family is a permanent failure, and neither its
+      registered transform nor pass-through runs.
 2. The existing `pipeline-runner`, `workbench-etl-adapter` and ETL base
    tests pass.
 3. Mutation checks: no retry classification, an exception losing its
    category, counting rejections from `:report/failed`, no cancel check,
-   the old scheduler rule that completes a cancelled task, and wrong
-   artifact references each fail a test.
+   the old scheduler rule that completes a cancelled task, wrong artifact
+   references, leaving transform records unrealized and dropping the
+   family check each fail a test.
 
 ## Deployment Plan
 
