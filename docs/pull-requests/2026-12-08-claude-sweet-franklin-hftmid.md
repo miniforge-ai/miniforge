@@ -202,12 +202,13 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      behind a comment naming another namespace. It stays denied where a
      cleanup rewrites the sibling's `'(comment {:skipped 0})` as
      `'{:skipped 0}`, its `` `{:skipped 0} `` or `(hash-map :skipped n)`
-     as a map literal, or a `:skipped` destructuring default as a `get`
-     default, where a `.cljc` or a `doc/` copy beside the sibling's
-     `.clj` gains `:skipped`, alone or with the `.clj`, where a cleanup
-     makes the sibling's `.clj` readable beside a `.cljc`, where the
-     sibling's base declared another namespace, and where the ledger
-     moves code from before its ns form to after it:
+     as a map literal, `{n :skipped}` as `(assoc {} n :skipped)`, or a
+     `:skipped` destructuring default as a `get` default, where a
+     `.cljc` or a `doc/` copy beside the sibling's `.clj` gains
+     `:skipped`, alone or with the `.clj`, where a cleanup makes the
+     sibling's `.clj` readable beside a `.cljc`, where the sibling's base
+     declared another namespace, and where the ledger moves code from
+     before its ns form to after it:
      `check-denies-a-rename-a-required-namespace-already-carried`
    - the same rename, where the producer gains no real require: an
      alias-only binding, a quoted symbol, a `#_` or commented require,
@@ -259,8 +260,8 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    - an alias read as its own namespace;
    - no prefix-list needle.
 
-4. All 340 gate tests pass, with 1337 assertions; the two namespaces
-   above hold 44 tests with 208 assertions. clj-kondo reports no
+4. All 340 gate tests pass, with 1338 assertions; the two namespaces
+   above hold 44 tests with 209 assertions. clj-kondo reports no
    findings, and stratum-lint reports none on the changed namespaces.
    `required-names` and `carried-keywords` read all 4064 `.clj` and
    `.cljc` files under `components`, `bases`, `projects` and
