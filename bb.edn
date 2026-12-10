@@ -876,8 +876,6 @@
                  "components/policy-clause/src"
                  "components/decision-envelope/src"
                  "components/effect-transaction/src"
-                 "components/webhook-intake/src"
-                 "components/webhook-intake/resources"
                  "components/effect-transaction/resources"
                  "components/execution-grant/src"
                  "components/execution-grant/resources"
@@ -1071,6 +1069,8 @@
                  "components/opsv-provider-github/src"
                  "components/opsv-provider-github/resources"
                  "components/pr-label-watcher/src"
+                 "components/webhook-intake/src"
+                 "components/webhook-intake/resources"
                  "components/workbench-orchestration-adapter/src"
                  "components/workbench-orchestration-adapter/resources"
                  "components/workflow-opsv/resources"]
