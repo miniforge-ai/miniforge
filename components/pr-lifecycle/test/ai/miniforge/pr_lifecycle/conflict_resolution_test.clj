@@ -24,6 +24,7 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.conflict-resolution :as sut]
+   [ai.miniforge.pr-lifecycle.conflict-resolution.git :as git]
    [babashka.fs :as fs]
    [clojure.java.shell :as shell]
    [clojure.string :as str]
@@ -159,7 +160,7 @@
         (spit (str repo "/x.txt") "x\n")
         (run-git! repo "add" "x.txt")
         (run-git! repo "commit" "-m" "x")
-        (let [r (sut/extract-conflict-paths repo)]
+        (let [r (git/extract-conflict-paths repo)]
           (is (dag/ok? r))
           (is (= [] (:data r))))
         (finally (fs/delete-tree repo))))))
@@ -177,7 +178,7 @@
         (spit (str repo "/x.txt") "x\n")
         (run-git! repo "add" "x.txt")
         (run-git! repo "commit" "-m" "x")
-        (let [r (sut/rev-parse repo "HEAD")]
+        (let [r (git/rev-parse repo "HEAD")]
           (is (dag/ok? r))
           (is (= 40 (count (:sha (:data r))))
               "rev-parse returns full SHA"))
@@ -198,7 +199,7 @@
         (spit (str repo "/x.txt") "x\n")
         (run-git! repo "add" "x.txt")
         (run-git! repo "commit" "-m" "x")
-        (let [r (sut/push-resolution! repo "feat/x")]
+        (let [r (git/push-resolution! repo "feat/x")]
           (is (dag/err? r))
           (is (= :command-failed (:code (:error r)))))
         (finally (fs/delete-tree repo))))))
@@ -244,7 +245,7 @@
             mock would just re-encode our own assumption."
     (let [repo (temp-conflict-repo!)]
       (try
-        (let [r (sut/extract-conflict-paths repo)]
+        (let [r (git/extract-conflict-paths repo)]
           (is (dag/ok? r))
           (is (= ["conflict.txt"] (:data r))))
         (finally (fs/delete-tree repo))))))
@@ -271,7 +272,7 @@
                            (dag/ok {:commit-sha (str/trim head)
                                     :iterations 1
                                     :resolved?  true})))]
-      (with-redefs [sut/push-resolution!
+      (with-redefs [git/push-resolution!
                     (fn [_ pr-branch]
                       (dag/ok {:pushed?    true
                                :pushed-sha "fake-sha"
@@ -303,7 +304,7 @@
                          (reset! captured opts)
                          (dag/ok {:commit-sha "fake" :iterations 1
                                   :resolved? true}))]
-      (with-redefs [sut/push-resolution!
+      (with-redefs [git/push-resolution!
                     (fn [_ pr-branch]
                       (dag/ok {:pushed? true :pushed-sha "x"
                                :pr-branch pr-branch}))]
