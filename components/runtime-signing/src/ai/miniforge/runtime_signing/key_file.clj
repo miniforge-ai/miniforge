@@ -108,7 +108,9 @@
           ;; Forced on every load, not only by the process that linked the
           ;; key: another process's link can be visible here before its
           ;; entry is durable, and a key used to sign must survive a crash.
-          synced (when-not (anomaly/anomaly? published)
+          ;; Windows cannot open a directory to sync it, so there, as in
+          ;; config's file writes, the entry is not forced.
+          synced (when (and posix? (not (anomaly/anomaly? published)))
                    (durability/sync-ancestry! (.toFile (.getParent path))))]
       (cond
         (anomaly/anomaly? published) published

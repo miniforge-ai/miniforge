@@ -45,7 +45,9 @@ contents, so a process that can write those stores can write authority.
      it before its owner is read, and a privileged runtime would then accept their directory and key. `java.io.tmpdir`
      must be writable; one other users can write without the sticky bit leaves that race open. A found owner is
      remembered for the process; a failed probe is not.
-   3. Where the file system provider has no POSIX modes (Windows), the key is created without them. A Unix volume
+   3. Where the file system provider has no POSIX modes (Windows), the key is created without them, and the key
+     directory is not forced to disk: Windows cannot open a directory to sync it, as `config` already notes for its
+     own writes. A key there may not survive a crash right after it is created. A Unix volume
      without POSIX modes, such as a FAT mount, is checked against the owner and modes the mount reports, and the key is
      refused when they open it to other users.
 3. Registered on the dev and test classpaths and added to the `miniforge` project, so CI runs its tests (CI rejects a
@@ -58,7 +60,8 @@ authority. A process running as the same user can read the key, so this alone do
 ## Testing Plan
 
 1. `runtime-signing.interface-test`: a new key is `rw-------` and stable across loads; loading an existing key forces
-  its directory, and a directory that cannot be forced yields no key; a group-readable, symlinked, or
+  its directory, and a directory that cannot be forced yields no key; without POSIX modes (Windows) a key loads
+  without the directory being forced; a group-readable, symlinked, or
   malformed key file, a padded key with trailing garbage, and a world-writable key directory are refused; a signature
   verifies, survives key reordering, and fails for a changed value, another key, nil, or a wrong signature; printer
   bindings (`*print-length* 0`, `*print-readably* false`) change nothing; `#{1 1.0}` and `#{1}` sign differently; a set
