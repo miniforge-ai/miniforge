@@ -20,7 +20,8 @@
    values are kebab-case keywords in EDN and snake_case strings on the
    wire; instants travel as ISO-8601 UTC strings and uuids as strings.
    Reading is strict: one JSON value per body, no key repeated in an
-   object, and the value must match its closed schema."
+   object, no unpaired surrogate in any string, and the value must match
+   its closed schema."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.messages :as msg]
@@ -58,6 +59,15 @@
   [schema value]
   {:explain (me/humanize (m/explain schema value))})
 
+(defn- ^{:stratum 0} holds-unpaired-surrogate?
+  "True when a string in `value`, an object key included, at any depth,
+   holds a UTF-16 surrogate that is not half of a pair. I-JSON (RFC 7493
+   §2.1) forbids them, and a UTF-8 encoder turns each into `?`, so two
+   values differing only there would hash alike. Java regex reads a pair
+   as one code point, so `\\p{Cs}` matches only an unpaired surrogate."
+  [value]
+  (boolean (some (partial re-find #"\p{Cs}") (filter string? (tree-seq coll? seq value)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} json-values
@@ -72,11 +82,14 @@
 
 (defn- ^{:stratum 1} only-value
   "The one value in `values`, or an :invalid-input anomaly when there is
-   none or more than one."
+   none or more than one, or when a string in it holds an unpaired
+   surrogate."
   [values]
-  (if (= 1 (count values))
-    (first values)
-    (failure :invalid-input :anomalies.job-contract/not-json {})))
+  (cond
+    (not= 1 (count values)) (failure :invalid-input :anomalies.job-contract/not-json {})
+    (holds-unpaired-surrogate? (first values))
+    (failure :invalid-input :anomalies.job-contract/unpaired-surrogate {})
+    :else (first values)))
 
 (defn- ^{:stratum 1} decode
   "Wire `data` as a `schema` value, or an :invalid-input anomaly."
@@ -88,12 +101,16 @@
 
 (defn ^{:stratum 1} write-value
   "`value` as JSON text, or a :fault anomaly when it is not a `schema`
-   value: the service never sends a field or state the contract does not
-   declare."
+   value or a string in it holds an unpaired surrogate: the service never
+   sends a field or state the contract does not declare, nor text I-JSON
+   forbids."
   [schema value]
-  (if (m/validate schema value)
-    (json/generate-string (m/encode schema value transformer))
-    (failure :fault :anomalies.job-contract/invalid-record (explained schema value))))
+  (cond
+    (not (m/validate schema value))
+    (failure :fault :anomalies.job-contract/invalid-record (explained schema value))
+    (holds-unpaired-surrogate? value)
+    (failure :fault :anomalies.job-contract/unpaired-surrogate {})
+    :else (json/generate-string (m/encode schema value transformer))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

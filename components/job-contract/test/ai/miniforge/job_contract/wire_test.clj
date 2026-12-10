@@ -34,6 +34,12 @@
   [revision]
   (assoc-in (f/control-body "approval_decision") ["expected" "policy_revision"] revision))
 
+(defn- ^{:stratum 0} escaped
+  "JSON of a submit carrying `inputs`, with each `@@` in it replaced by the
+   JSON escape `escape`, so the text holds exactly what a client sent."
+  [inputs escape]
+  (str/replace (f/->json (f/submit-body "inputs" inputs)) "@@" escape))
+
 (defn- ^{:stratum 0} rewritten
   "`text` read with `read-fn`, written back as `schema`, then parsed as plain JSON."
   [read-fn schema text]
@@ -80,3 +86,26 @@
         (is (= :fault (:anomaly/type (contract/write-value contract/ControlRequest
                                                            (assoc-in control [:expected :policy-revision] revision))))
             revision)))))
+
+(deftest ^{:stratum 1} test-unpaired-surrogates-are-refused
+  (testing "given an unpaired surrogate in a value, a key, deep inside, trailing a string or in a reason → invalid"
+    (doseq [text [(escaped {"prompt" "@@"} "\\ud800")
+                  (escaped {"@@" 1} "\\ud800")
+                  (escaped {"a" {"b" [{"c" ["@@"]}]}} "\\ud800")
+                  (escaped {"prompt" "Add a health check@@"} "\\ud800")
+                  (escaped {"prompt" "@@ first"} "\\udc00")]]
+      (is (= :anomalies.job-contract/unpaired-surrogate (:anomaly/subtype (contract/read-submit text))) text))
+    (let [text (str/replace (f/->json (f/control-body "cancel" "payload" {"reason" "@@"})) "@@" "\\ud800")]
+      (is (= :anomalies.job-contract/unpaired-surrogate (:anomaly/subtype (contract/read-control text))))))
+  (testing "given a value whose string or key holds an unpaired surrogate → a fault on writing"
+    (let [submit (contract/read-submit (f/->json (f/submit-body)))]
+      (doseq [value [(assoc-in submit [:inputs "prompt"] "\ud800") (assoc-in submit [:inputs "\ud800"] 1)]]
+        (is (= [:fault :anomalies.job-contract/unpaired-surrogate]
+               ((juxt :anomaly/type :anomaly/subtype) (contract/write-value contract/SubmitRequest value)))
+            (pr-str value)))))
+  (testing "given an emoji, raw or as an escaped surrogate pair → read and written back as sent"
+    (doseq [text [(f/->json (f/submit-body "inputs" {"prompt" "Ship it \ud83d\ude80"}))
+                  (escaped {"prompt" "Ship it @@"} "\\ud83d\\ude80")]
+            :let [submit (contract/read-submit text)]]
+      (is (= "Ship it \ud83d\ude80" (get-in submit [:inputs "prompt"])) text)
+      (is (= submit (contract/read-submit (contract/write-value contract/SubmitRequest submit))) text))))
