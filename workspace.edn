@@ -32,10 +32,10 @@
                                               "anomaly" "content-hash"
                                               "execution-grant" "file-durability"
                                               "kubernetes-target" "messages" "subprocess" "tenancy"]}
-            ;; Hosted job service (#2508), opt-in. No base yet, so every brick
-            ;; is listed; no default project may depend on them.
-            "job-service" {:alias "job"
-                           :necessary ["anomaly" "content-hash" "job-contract" "messages"]}
+            ;; Opt-in hosted job service (#2508). No base yet, so every brick is
+            ;; listed; no default project may depend on them.
+            "job-service" {:alias "js"
+                           :necessary ["anomaly" "caller-identity" "content-hash" "job-contract" "messages" "tenancy"]}
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
             ;; listed.
             "qualification" {:alias "qual"

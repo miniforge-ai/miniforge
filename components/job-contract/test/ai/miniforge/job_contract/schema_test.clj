@@ -22,8 +22,10 @@
    before the body's shape is checked."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.caller-identity.interface :as caller-identity]
    [ai.miniforge.job-contract.fixtures :as f]
    [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-contract.schema :as schema]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -41,12 +43,13 @@
   (and (anomaly/anomaly? result) (= type (:anomaly/type result))))
 
 (deftest ^{:stratum 0} test-each-kind-takes-one-action
-  (testing "given each control kind → the action a policy port decides on"
-    (is (= #{:run/submit :run/read :run/control :run/approve :run/accept} contract/actions))
+  (testing "given each control kind → the run action the Authorizer decides on"
     (is (= {:cancel :run/control :input :run/control
             :approval-decision :run/approve :acceptance-decision :run/accept}
            (into {} (map (juxt identity contract/control-action))
                  [:cancel :input :approval-decision :acceptance-decision]))))
+  (testing "given every control kind → its action is one caller-identity owns"
+    (is (every? caller-identity/actions (map contract/control-action (keys schema/control-rules)))))
   (testing "given an unknown kind → no action"
     (is (nil? (contract/control-action :approve-all)))))
 

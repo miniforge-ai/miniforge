@@ -12,13 +12,14 @@ First PR for issue #2508, a hosted job API through which a consuming application
 workflows and follows them to a result. It adds the opt-in `job-contract` component with closed Malli schemas for
 the `/v1` request bodies and their JSON projection. The ADR in `docs/architecture/job-service-api.md` declares the
 API a class-3 surface and sets its versioning and deprecation plan. Response records and the request hash follow in
-the second PR (branch `feat/job-contract-responses`). No endpoint, store or service exists yet.
+the second PR (branch `feat/job-contract-responses`). No endpoint, store or service exists yet. This PR is based
+on the identity ports PR (`feat/caller-identity-ports`), which owns the run actions.
 
 API surface class 3: customer extension, flat JSON under `/v1`.
 
 ## Layer
 
-Foundations. Base branch: `main`.
+Foundations. Base branch: `feat/caller-identity-ports` until that PR merges, then `main`.
 
 ## Motivation
 
@@ -31,9 +32,10 @@ Two boundaries shape the contract:
 1. A job is a run of a published miniforge workflow, the same thing `mf run` runs. A submit names the workflow by id
    and version and carries its inputs. There is no caller-defined profile and no repository, tool or limit
    entitlement in the contract.
-2. Identity and authorization are ports. The caller's identity provider and policy engine plug in there; the
-   contract holds only miniforge's action vocabulary (`:run/submit`, `:run/read`, `:run/control`, `:run/approve`,
-   `:run/accept`). No request field can name a tenant, role, scope, grant, entitlement, approval or acceptance.
+2. Identity and authorization are the `caller-identity` ports, `Authenticator` and `Authorizer`. That component
+   owns the run actions (`:run/submit`, `:run/read`, `:run/control`, `:run/approve`, `:run/accept`); the contract
+   only maps each control kind to one of them. No request field can name a tenant, role, scope, grant,
+   entitlement, approval or acceptance.
 
 ## Changes in Detail
 
@@ -48,12 +50,13 @@ Two boundaries shape the contract:
 3. `wire`: reads a body as exactly one JSON value with no repeated key, then decodes and validates it against its
    schema. An unsupported `api_version` is refused before the shape check. Writing validates first, so an undeclared
    field is never sent.
-4. `interface`: the request schemas, `actions`, `control-action`, `read-submit`, `read-control`, `read-value` and
+4. `interface`: the request schemas, `control-action`, `read-submit`, `read-control`, `read-value` and
    `write-value`.
-5. Wiring: the opt-in `job-service` project, `workspace.edn`, the root dev and test paths, and
-   `opt_in_profile_test`, which now covers every opt-in project and its bricks.
+5. Wiring. The base PR creates the opt-in `job-service` project. This PR adds `job-contract` to the project's deps,
+   its `workspace.edn` entry, the root dev and test paths, and the opt-in brick set in `opt_in_profile_test`.
+   `caller-identity` is a test-only dependency, in the component's `:test` alias.
 6. `docs/architecture/job-service-api.md`: the class-3 ADR.
-   1. The boundary between miniforge and the caller's identity and policy ports.
+   1. The boundary between miniforge and the `Authenticator` and `Authorizer` ports, and what each answers.
    2. The endpoint list, closed requests and responses, idempotency and the error body.
    3. The versioning plan, with six months proposed as the deprecation window for the first stable version.
    4. Provisional state values, to be confirmed by the run model PR, and the open item on workflow inputs.
@@ -65,6 +68,8 @@ Two boundaries shape the contract:
 2. A limit above the service's ceiling is to be refused, never lowered quietly. The ceilings live in the service,
    not in the contract.
 3. The instant reader in `spelling` is used only by the response records in the second PR. It has its own test here.
+4. The run actions are defined once, in `caller-identity`. A test checks that every control kind's action is one of
+   them, so a new kind cannot introduce an action the `Authorizer` does not know.
 
 ## Testing Plan
 
@@ -72,9 +77,10 @@ Two boundaries shape the contract:
    entitlement fields at every level of both request bodies, unknown fields and other spellings, version-first
    refusal for submits and controls, workflow and limit shapes, control kinds and their actions, one-value JSON
    bodies, write-back of every request kind and strict instant reading.
-2. Mutation checks: each mutant of a refusal guard is run against the brick tests. All but one fail named tests.
-   Opening `ControlPayload` survives, because the per-kind payload check refuses the same unknown keys.
-3. `opt_in_profile_test`: 2 tests and 8 assertions. Dropping `job-contract` from the project, or adding it to the
+2. Mutation checks: each mutant of a refusal guard is run against the brick tests. All but one fail named tests,
+   including a new control kind whose action `caller-identity` does not own. Opening `ControlPayload` survives,
+   because the per-kind payload check refuses the same unknown keys.
+3. `opt_in_profile_test`: 2 tests and 7 assertions. Dropping `job-contract` from the project, or adding it to the
    `miniforge` project, each fails a test.
 4. clj-kondo and stratum-lint are clean.
 
@@ -85,7 +91,8 @@ Nothing deploys. The component is reached only through the opt-in `job-service` 
 ## Related Issues/PRs
 
 1. Issue #2508: authenticated durable job API for consuming applications.
-2. Follow-up: response records and the request hash, branch `feat/job-contract-responses`.
+2. Base: the identity ports, branch `feat/caller-identity-ports`.
+3. Follow-up: response records and the request hash, branch `feat/job-contract-responses`.
 
 ## Checklist
 

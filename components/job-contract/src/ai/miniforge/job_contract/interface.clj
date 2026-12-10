@@ -25,7 +25,8 @@
    Request bodies are closed. A field naming a tenant, role, scope, grant,
    entitlement, approval or acceptance is an unknown field, so the body is
    refused before anything acts on it. Identity and authorization belong to
-   ports outside this contract; it holds only the `actions` they decide on."
+   the `caller-identity` ports, which own the run actions; `control-action`
+   names the one each control kind takes."
   (:require
    [ai.miniforge.job-contract.digest :as digest]
    [ai.miniforge.job-contract.record :as record]
@@ -50,11 +51,10 @@
 (def ^{:stratum 0} ErrorBody record/ErrorBody)
 
 ;; Actions
-(def ^{:stratum 0} actions schema/actions)
-
 (defn ^{:stratum 0} control-action
-  "The action in `actions` a control of `kind` takes: `:run/control` for a
-   cancel or an input, `:run/approve` and `:run/accept` for the decisions."
+  "The run action, one of the `caller-identity` actions, a control of `kind`
+   takes: `:run/control` for a cancel or an input, `:run/approve` and
+   `:run/accept` for the decisions."
   [kind]
   (schema/control-action kind))
 

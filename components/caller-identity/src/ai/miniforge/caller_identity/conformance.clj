@@ -1,0 +1,116 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.caller-identity.conformance
+  "Checks every identity adapter must pass, returned as data so that an adapter outside
+   this repo runs them from its own tests. See `interface/check-adapter`."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.caller-identity.conformance-scenario :as s]
+   [ai.miniforge.caller-identity.port :as port]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} refused-logins
+  "Caller id and asserted principal, for logins every adapter refuses."
+  {:authenticate/unknown-caller ["app-z" "alice"]
+   :authenticate/principal-not-delegated ["app-a" "frank"]
+   :authenticate/principal-in-another-tenant ["app-a" "erin"]
+   :authenticate/principal-unknown ["app-a" "ghost"]})
+
+(def ^{:stratum 0} decisions
+  "Actor, action, run owner and run tenant, and whether every adapter allows it."
+  [["alice" :run/submit "alice" "tenant-a" true]
+   ["alice" :run/read "alice" "tenant-a" true]
+   ["alice" :run/control "alice" "tenant-a" true]
+   ["bob" :run/read "alice" "tenant-a" false]
+   ["bob" :run/control "alice" "tenant-a" false]
+   ["carol" :run/read "alice" "tenant-a" true]
+   ["carol" :run/control "alice" "tenant-a" false]
+   ["alice" :run/approve "alice" "tenant-a" false]
+   ["erin" :run/approve "erin" "tenant-b" true]
+   ["erin" :run/read "alice" "tenant-a" false]
+   ["erin" :run/control "alice" "tenant-a" false]
+   ["alice" :run/read "alice" "tenant-b" false]])
+
+(def ^{:stratum 0} edits
+  "Scenario edits, each with the one tenant whose revision it moves."
+  {:revision/tenant-grant-edit
+   [[assoc-in [:directory/members (s/id "carol") :member/tenant-runs] #{:run/read :run/control}] "tenant-a"]
+   :revision/own-run-grant-edit
+   [[update-in [:directory/members (s/id "bob") :member/own-runs] disj :run/control] "tenant-a"]
+   :revision/delegation-edit [[update-in [:directory/callers "app-a"] conj (s/id "frank")] "tenant-a"]
+   :revision/other-tenant-edit
+   [[update-in [:directory/members (s/id "erin") :member/tenant-runs] conj :run/read] "tenant-b"]})
+
+(defn- ^{:stratum 0} check [id expected actual]
+  {:check/id id :check/passed? (= expected actual) :check/expected expected :check/actual actual})
+
+(defn- ^{:stratum 0} outcome
+  "The value at `path` in `result`, or the subtype when `result` is an anomaly."
+  [result path]
+  (if (anomaly/anomaly? result) (anomaly/subtype result) (get-in result path)))
+
+(defn- ^{:stratum 0} revisions
+  "Each tenant's policy revision, as a decision on one of its principals' own runs carries it."
+  [adapter harness]
+  (into {} (for [[tenant actor] [["tenant-a" "alice"] ["tenant-b" "erin"]]
+                 :let [decided (port/authorize adapter (s/acting adapter harness actor) :run/read
+                                               (s/run actor tenant))]]
+             [tenant (:decision/policy-revision decided)])))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} check-authentication [{:keys [build material]}]
+  (let [adapter (build s/scenario)
+        login (fn [caller principal] (port/authenticate adapter (material caller (s/id principal))))
+        tenant-of (fn [caller principal] (outcome (login caller principal) [:identity/tenant :tenant/id]))
+        refusal (fn [result] (if (anomaly/anomaly? result) [:refused (anomaly/subtype result)] [:accepted result]))
+        unknown (login "app-a" "ghost")
+        same (anomaly/subtype unknown)]
+    (conj (vec (for [[id [caller principal]] refused-logins
+                     :let [result (login caller principal)]]
+                 (check id :refused (if (anomaly/anomaly? result) :refused result))))
+          (check :authenticate/same-refusal-whether-or-not-the-principal-exists
+                 {:principal-unknown [:refused same] :principal-in-another-tenant [:refused same]}
+                 {:principal-unknown (refusal unknown)
+                  :principal-in-another-tenant (refusal (login "app-a" "erin"))})
+          (check :authenticate/tenant-a-principal (s/id "tenant-a") (tenant-of "app-a" "alice"))
+          (check :authenticate/tenant-b-principal (s/id "tenant-b") (tenant-of "app-b" "erin")))))
+
+(defn- ^{:stratum 1} check-authorization [{:keys [build] :as harness}]
+  (let [adapter (build s/scenario)]
+    (vec (for [[actor action owner tenant allowed?] decisions
+               :let [id (keyword "authorize" (str actor "-" (name action) "-" owner "-run-in-" tenant))
+                     acting (s/acting adapter harness actor)]]
+           (check id allowed? (outcome (port/authorize adapter acting action (s/run owner tenant))
+                                       [:decision/allowed?]))))))
+
+(defn- ^{:stratum 1} check-revision [{:keys [build] :as harness}]
+  (let [before (revisions (build s/scenario) harness)
+        moved-by (fn [[f & args]]
+                   (let [after (revisions (build (apply f s/scenario args)) harness)]
+                     (set (remove #(= (before %) (after %)) (keys before)))))]
+    (into [(check :revision/stable-for-the-same-scenario
+                  (if (every? string? (vals before)) before :a-revision-for-each-tenant)
+                  (revisions (build s/scenario) harness))]
+          (for [[id [edit moved]] edits] (check id #{moved} (moved-by edit))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} check-adapter [harness]
+  (into [] cat [(check-authentication harness) (check-authorization harness) (check-revision harness)]))

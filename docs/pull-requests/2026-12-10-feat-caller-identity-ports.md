@@ -1,0 +1,151 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(caller-identity): identity ports and conformance checks
+
+## Overview
+
+PR 3a of the plan for issue #2508, the authenticated durable pilot job API. It adds the `caller-identity`
+component: two identity ports, checks on every call through them, and conformance checks that any adapter
+can run. The reference adapter follows in the stacked PR on `feat/caller-identity`.
+
+1. `Authenticator`: from a request's authentication material,
+   `{:identity/caller ... :identity/tenant ... :identity/principal ...}` (a tenancy `Identity` plus the
+   caller), or an anomaly.
+2. `Authorizer`: from a tenancy `ActingContext`, a run action and a run (its tenant and owner),
+   `{:decision/allowed? ... :decision/reason ... :decision/policy-revision ...}`, or an anomaly.
+
+API surface class: 1 (internal EDN). No wire format, HTTP handler or request signing.
+
+## The boundary
+
+Miniforge does not carry a customer's organization model. It defines the two ports, the run actions
+(`:run/submit`, `:run/read`, `:run/control`, `:run/approve`, `:run/accept`) and the shapes that cross the
+ports, and it consumes them. Roles, groups, entitlements and how a principal maps to a tenant belong to the
+identity adapter. The adapter returns the principal's tenant; miniforge takes the tenant from there and
+never from the request.
+
+## Layer
+
+Domain. One new opt-in component, plus wiring for the opt-in `job-service` project. Base branch: `main`.
+
+## Motivation
+
+The hosted job service must take tenant and permissions from the server, never from the request. A consuming
+application already has its own identity model, and miniforge should not copy it. Ports with checked inputs
+and outputs let that application plug its model in, while miniforge keeps the guarantees it relies on:
+
+1. the tenant comes from the principal, not the request;
+2. a refusal is data, never a throw;
+3. each decision names the policy revision that made it, so a later approval bound to an older revision can
+   be refused as stale.
+
+The conformance checks live in `src`, not `test`, because adapter owners outside this repo must run them.
+
+## Changes in Detail
+
+1. Ports, in `components/caller-identity`:
+   1. `interface/protocol.clj`: the `Authenticator` and `Authorizer` protocols, which adapters implement.
+   2. `schema.clj`: the run actions and the closed schemas for the authenticated answer, the run acted on
+      and a decision. Authentication material is an open map that must assert `:material/principal-id`;
+      each adapter adds and checks its own keys. The authenticated answer is a tenancy `Identity` plus
+      `:identity/caller`, so `tenancy/establish-acting` takes it as is.
+   3. `port.clj`: checks inputs before the adapter is called and outputs after. An authentication answer
+      must be for the principal the material asserted, and that principal's own tenant. A decision that
+      allows an action on another tenant's run is refused, whatever the adapter says. An adapter that throws
+      an exception, or returns a value outside the contract, gives an anomaly; a JVM `Error` propagates.
+   4. `refusal.clj` and `resources/config/caller-identity/messages/system.edn`: anomalies with catalog
+      messages.
+   5. `interface.clj`: `actions`, `authenticate`, `authorize`, `conformance-scenario` and `check-adapter`.
+2. Conformance checks:
+   1. `conformance_scenario.clj`: a two-tenant world as data (tenants, members with their grants on their
+      own runs and on any run in their tenant, and the principals each caller acts for), and helpers to
+      authenticate an actor and name a run.
+   2. `conformance.clj`: `check-adapter` runs every check against the adapter a harness builds and returns
+      a vector of `{:check/id kw :check/passed? b :check/expected x :check/actual y}`. It uses no
+      `clojure.test`.
+3. Opt-in wiring, following `projects/agent-environments`:
+   1. `workspace.edn`: a `job-service` project entry.
+   2. `projects/job-service/deps.edn`: new. It lists `caller-identity` and the bricks it uses, because the
+      project has no base yet.
+   3. Root `deps.edn`: the component's src, resources and test paths.
+   4. `development/test/opt_in_profile_test.clj`: a list of opt-in projects, with `caller-identity` as an
+      opt-in brick, so no default project may reach it.
+
+## Running the conformance checks against an adapter
+
+An adapter in another project depends on the component with `:local/root`, pointing at
+`components/caller-identity` in a miniforge checkout. The component's own `deps.edn` brings in the bricks it
+uses the same way.
+
+```clojure
+;; deps.edn of the adapter's project
+{:aliases {:test {:extra-deps {ai.miniforge/caller-identity
+                               {:local/root "/path/to/miniforge/components/caller-identity"}}}}}
+```
+
+This `:local/root` recipe is the verified one: `check-adapter` was run from a directory outside the repo with
+only this dependency. A git-dependency recipe has not been tried.
+
+The adapter's test then runs:
+
+```clojure
+(require '[ai.miniforge.caller-identity.interface :as ci])
+
+(deftest my-adapter-conforms
+  (is (= [] (remove :check/passed?
+                    (ci/check-adapter {:build    my-adapter-from-scenario
+                                       :material my-material})))))
+```
+
+1. `:build` receives `ci/conformance-scenario` and returns one value that implements both protocols in
+   `ai.miniforge.caller-identity.interface.protocol`. It translates the scenario into the adapter's own
+   model.
+2. `:material` receives a caller id and a principal id, and returns the material that caller sends when it
+   asserts that principal. The material must carry `:material/principal-id`.
+3. A failing check names itself in `:check/id`; `:check/expected` and `:check/actual` show what differed.
+
+## Testing Plan
+
+1. Port tests, with stub adapters: invalid material and an invalid action; an answer for another principal,
+   placing the principal in another tenant, missing the caller, or not a map; a decision without its revision,
+   or allowing an action on another tenant's run; a thrown ex-info or exception; a value that is not an
+   adapter; an adapter's anomaly passed through as is.
+2. Conformance tests, with stub adapters:
+   1. every check is a map with the four keys, and the 24 check ids are distinct;
+   2. an adapter that refuses every call passes only the five refusal checks;
+   3. an adapter that authenticates any principal for any caller and allows every action fails the refusal
+      checks and every check where the action must be denied;
+   4. one that also authenticates a principal that does not exist fails the same-refusal check too, which
+      passes only when both logins are refused with the same subtype.
+3. `port-test`, `conformance-test` and `opt-in-profile-test`: 5 tests, 27 assertions, 0 failures.
+4. Mutation check: 16 mutants, each removing or bypassing one guard in the port or one comparison in the
+   conformance library. 15 made at least one test fail, including one that restores the old subtype-only
+   same-refusal check. The survivor makes the revision check count every tenant as moved by an edit. No stub
+   here has a revision that moves for one tenant only, so this PR cannot catch it; the reference adapter's run
+   in the stacked PR fails on it.
+5. clj-kondo and stratum-lint are clean on the changed files.
+
+## Deployment Plan
+
+None. The component is opt-in: no default project includes it, and nothing calls it yet. The stacked PR adds
+the reference adapter; PR 4 adds signed-request authentication as an adapter concern; later PRs call the
+ports from the job service.
+
+## Related Issues/PRs
+
+1. Issue #2508: authenticated durable pilot job API.
+2. Stacked on this PR: `feat/caller-identity`, the reference adapter, which runs the conformance checks.
+3. The plan's `job-contract` PR also creates `projects/job-service/deps.edn` and edits `workspace.edn`, root
+   `deps.edn` and `opt_in_profile_test.clj`. Whichever merges second unites the brick and path lists.
+
+## Checklist
+
+- [x] Ports defined as protocols, with inputs and outputs checked
+- [x] Miniforge's own run actions; no role, group or entitlement model
+- [x] Conformance checks in `src`, returning data, usable from outside this repo
+- [x] Refusal tests checked against mutants
+- [ ] Copilot review addressed

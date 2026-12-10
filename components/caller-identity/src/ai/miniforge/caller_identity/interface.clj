@@ -1,0 +1,66 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.caller-identity.interface
+  "API surface class 1 (internal EDN). The identity ports (`interface.protocol`): which
+   caller is calling and which principal, in which tenant, it acts for; and whether an
+   acting context may take a run action. An identity adapter supplies the identity model,
+   and `check-adapter` checks one against the conformance scenario. Functions return a
+   value or an anomaly; none throws."
+  (:require
+   [ai.miniforge.caller-identity.conformance :as conformance]
+   [ai.miniforge.caller-identity.conformance-scenario :as scenario]
+   [ai.miniforge.caller-identity.port :as port]
+   [ai.miniforge.caller-identity.schema :as schema]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} actions
+  "Miniforge's run actions: `:run/submit`, `read`, `control`, `approve` and `accept`."
+  schema/actions)
+
+(defn ^{:stratum 0} authenticate
+  "`{:identity/caller id :identity/tenant t :identity/principal p}` from `authenticator`
+   for `material`, which asserts `:material/principal-id`; else an anomaly. The answer is
+   a tenancy Identity plus the caller, so `establish-acting` takes it as is. An answer for
+   another principal, or one placed outside that principal's tenant, is refused as invalid
+   adapter output."
+  [authenticator material]
+  (port/authenticate authenticator material))
+
+(defn ^{:stratum 0} authorize
+  "`{:decision/allowed? b :decision/reason kw :decision/policy-revision s}` from
+   `authorizer` for the tenancy ActingContext `acting` taking `action`, one of `actions`,
+   on `resource` (`:resource/tenant-id`, `:resource/owner-id`); else an anomaly. An
+   adapter that allows an action on another tenant's run is refused as invalid adapter
+   output."
+  [authorizer acting action resource]
+  (port/authorize authorizer acting action resource))
+
+(def ^{:stratum 0} conformance-scenario
+  "The world `check-adapter` runs in: tenants, members with their grants, and the
+   principals each caller acts for."
+  scenario/scenario)
+
+(defn ^{:stratum 0} check-adapter
+  "Every conformance check against the adapter `harness` builds, as a vector of
+   `{:check/id kw :check/passed? b :check/expected x :check/actual y}`; the adapter
+   conforms when every check passed. `harness` is `{:build f :material g}`:
+   `(f conformance-scenario)` returns one value implementing both ports, and
+   `(g caller-id principal-id)` returns that caller's authentication material."
+  [harness]
+  (conformance/check-adapter harness))
