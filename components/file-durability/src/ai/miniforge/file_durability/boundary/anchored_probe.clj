@@ -12,12 +12,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} prove! [expected until child]
+(defn- ^{:stratum 0} prove! [path expected until child]
   (let [observed (receipt/receive! until child)]
-    (boolean
-     (when (and (= expected observed) (deadline/live? until))
-       (process/permit! child)
-       (process/exited-successfully? until child)))))
+    (if (and (= expected observed) (deadline/live? until))
+      (do (process/permit! child)
+          (process/outcome path until child))
+      false)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -25,7 +25,7 @@
   (let [result (volatile! nil)
         until (deadline/after-ms (:probe/timeout-ms budget))
         child (process/start! path expected request)
-        operation (comp (partial vreset! result) (partial prove! expected until child))]
+        operation (comp (partial vreset! result) (partial prove! path expected until child))]
     (cleanup/finish! operation (partial descriptor/release! path (:probe/exit-timeout-ms budget) child))
     @result))
 
