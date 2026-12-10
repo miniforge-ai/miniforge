@@ -84,7 +84,8 @@ sinks) and the trigger is handed `run-options` and `release-run!` and no shared 
 new artifact store for each run, and a refusal, with no store opened, when config requires an
 operator and names none; `release-run-test`: the run's store is closed with the thread's interrupt
 status cleared first; `report-run-failure-test`: the workflow and reason are printed.
-The unreadable-file test asserts its premise, so as root it fails instead of passing vacuously.
+The unreadable-file test asserts its premise and runs neither case when it fails, so as root it
+fails at once instead of passing vacuously or starting the real listener and blocking forever.
 `trigger-test`: `fire-workflow` applies `:prepare-run-opts`, returns nil, hands a throw from the run
 or from `:prepare-run-opts` to `:on-run-failure`, and rethrows without one; it calls
 `:release-run-opts` with the run's options after a run that returns and after one that throws, and

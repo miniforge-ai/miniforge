@@ -159,19 +159,23 @@
   (let [unreadable (fn [content]
                      (let [path (temp-file content)]
                        (.setReadable (fs/file path) false false)
-                       path))]
-    ;; Root reads a file whatever its mode, so there the premise fails
-    ;; and the case would test nothing.
-    (testing "a trigger file the user cannot read"
-      (is (not (.canRead (fs/file (unreadable "x")))) "premise: this user cannot read a mode-000 file")
-      (is (= {:exit 1 :errors ["triggers-invalid"]}
-             (select-keys (run-cmd {:triggers (unreadable (pr-str {:triggers [rule]}))}) [:exit :errors]))))
-    (testing "a webhook secret file the user cannot read"
-      (is (= {:exit 1 :errors ["start-refused"]}
-             (select-keys (run-cmd {:triggers (temp-file (pr-str {:triggers [rule]}))
-                                    :secret-file (unreadable "s3cret")
-                                    :port 0})
-                          [:exit :errors]))))))
+                       path))
+        ;; Root reads a file whatever its mode. There the trigger case
+        ;; would test nothing, and the secret case would start the real
+        ;; listener and block forever, so neither runs and the premise
+        ;; fails instead.
+        premise? (not (.canRead (fs/file (unreadable "x"))))]
+    (is premise? "premise: this user cannot read a mode-000 file")
+    (when premise?
+      (testing "a trigger file the user cannot read"
+        (is (= {:exit 1 :errors ["triggers-invalid"]}
+               (select-keys (run-cmd {:triggers (unreadable (pr-str {:triggers [rule]}))}) [:exit :errors]))))
+      (testing "a webhook secret file the user cannot read"
+        (is (= {:exit 1 :errors ["start-refused"]}
+               (select-keys (run-cmd {:triggers (temp-file (pr-str {:triggers [rule]}))
+                                      :secret-file (unreadable "s3cret")
+                                      :port 0})
+                            [:exit :errors])))))))
 
 (deftest ^{:stratum 1} intake-and-trigger-share-a-stream-test
   (testing "a signed delivery reaches the stream the trigger listens on"
