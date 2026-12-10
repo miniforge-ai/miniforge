@@ -9,14 +9,28 @@
   (:import
    [java.nio.file Files]
    [java.nio.file.attribute FileAttribute]
-   [java.time Instant]))
+   [java.time Instant]
+   [java.util Date]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} now (Instant/parse "2026-10-29T00:00:00Z"))
 
-(defn- ^{:stratum 0} tmp-dir []
-  (str (.toFile (Files/createTempDirectory "grant-signature" (into-array FileAttribute [])))))
+(defn- ^{:stratum 0} tmp-dir
+  "A fresh directory as a canonical path: the store refuses linked
+   components such as macOS's /var."
+  []
+  (.getCanonicalPath (.toFile (Files/createTempDirectory "grant-signature" (into-array FileAttribute [])))))
+
+(def ^{:stratum 0} inst-types
+  "Each `inst?` type a caller may pass as a timestamp, built from an Instant."
+  {:util-date #(Date/from %)
+   :sql-date #(java.sql.Date. (.toEpochMilli ^Instant %))
+   :sql-time #(java.sql.Time. (.toEpochMilli ^Instant %))})
+
+(def ^{:stratum 0} unencodable-scope-values
+  "Values `Scope` admits that the canonical encoder refuses."
+  {:char \a :object (Object.) :lone-surrogate (str (char 0xD800))})
 
 (def ^{:stratum 0} merge-request
   {:workflow-run/id (random-uuid)
@@ -75,3 +89,32 @@
                                            :expires-at (.plusSeconds now 300)}
                                           now)))
         "a parent the runtime did not sign is not delegated from")))
+
+(deftest ^{:stratum 2} any-inst-timestamp-issues-and-delegates-a-verifying-grant-test
+  (doseq [[label ->inst] inst-types]
+    (testing (str (name label) " timestamps → signed grants that verify after the store reads them back")
+      (let [at (->inst now)
+            parent (grant/issue (assoc issue-options :expires-at (->inst (.plusSeconds now 600))) at)
+            child (grant/delegate parent {:principal "agent:reviewer"
+                                          :scope (:grant/scope parent)
+                                          :constraints {:constraint/max-count 1}
+                                          :expires-at (->inst (.plusSeconds now 300))}
+                                  at)
+            dir (tmp-dir)]
+        (is (grant/signed? parent))
+        (is (grant/signed? child))
+        (grant/register! dir child)
+        (is (grant/signed? (grant/current dir (:grant/id child))))))))
+
+(deftest ^{:stratum 2} a-scope-the-signature-cannot-encode-is-invalid-input-test
+  (let [parent (grant/issue issue-options now)]
+    (doseq [[label value] unencodable-scope-values]
+      (testing (str "a scope holding a " (name label) " → :invalid-input, not a throw")
+        (is (= :invalid-input
+               (:anomaly/type (grant/issue (assoc-in issue-options [:scope :tag] value) now))))
+        (is (= :invalid-input
+               (:anomaly/type (grant/delegate parent {:principal "agent:reviewer"
+                                                      :scope (assoc (:grant/scope parent) :tag value)
+                                                      :constraints {:constraint/max-count 1}
+                                                      :expires-at (.plusSeconds now 300)}
+                                              now))))))))
