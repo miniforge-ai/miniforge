@@ -81,9 +81,10 @@ The conformance checks live in `src`, not `test`, because adapter owners outside
       5. a revision stable for the same scenario, and four edits that each move only the edited tenant's
          revision. Both tenants must have a revision before and after each edit;
       6. a revision stable across calls on one adapter with no edit. One long-lived adapter answers an
-         approval and the later acceptance, and approvals bind to the revision. Each tenant's first and last
-         calls are the same call, with other actions, runs, actors and the other tenant's calls between, and
-         every call in a tenant must name the same revision. An anomaly fails the check.
+         approval and the later acceptance, and approvals bind to the revision. Each tenant is called for
+         every action, acceptance included. Each tenant's first and last calls are the same call, with other
+         actions, runs, actors and the other tenant's calls between, and every call in a tenant must name the
+         same revision. An anomaly fails the check.
 3. Opt-in wiring, following `projects/agent-environments`:
    1. `workspace.edn`: a `job-service` project entry.
    2. `projects/job-service/deps.edn`: new. It lists `caller-identity` and the bricks it uses, because the
@@ -151,17 +152,18 @@ The adapter's test then runs:
    10. one whose revision is a hash of the acting tenant's part of the scenario passes the four edit checks,
        and otherwise passes exactly what the permissive stub passes;
    11. one whose revision counts its own calls passes exactly what the permissive stub passes, except the
-       across-calls check.
-3. `port-test`, `conformance-test` and `opt-in-profile-test`: 7 tests, 49 assertions, 0 failures.
-4. Mutation check: 28 mutants, each removing or bypassing one guard in the schema or the port, or one
+       across-calls check;
+   12. one whose revision differs only for acceptance does the same.
+3. `port-test`, `conformance-test` and `opt-in-profile-test`: 7 tests, 50 assertions, 0 failures.
+4. Mutation check: 29 mutants, each removing or bypassing one guard in the schema or the port, or one
    comparison in the conformance library. Every mutant made at least one test fail. They include one per
    review fix that restores the old check: the tenant-only login compare, the scenario without acceptance rows
    or a submit denial, the subtype-only refusal signature, edit checks that take a missing revision as a
    change, and the older subtype-only same-refusal check. Four loosen the revision: `NonBlank` in its place,
    `$` for `\z`, a 257-character bound, and a space let into the character class. The mutant that counts every
-   tenant as moved by an edit survived until the hash-revision stub; that stub's test now fails on it. Three
-   weaken the across-calls check: dropping it, taking an anomaly as a revision, and comparing each call's
-   revision with itself.
+   tenant as moved by an edit survived until the hash-revision stub; that stub's test now fails on it. Four
+   weaken the across-calls check: dropping it, taking an anomaly as a revision, comparing each call's revision
+   with itself, and calling no submit or acceptance.
 5. clj-kondo and stratum-lint are clean on the changed files.
 
 ## Deployment Plan

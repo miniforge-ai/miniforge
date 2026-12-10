@@ -63,14 +63,22 @@
 
 (def ^{:stratum 0} repeated-calls
   "Authorization calls on one adapter, in order: actor, action, run owner and run tenant.
-   Each tenant's first and last calls are the same call, with other actions, runs, actors
-   and the other tenant's calls between them."
+   Every action is called in each tenant, acceptance among them, since acceptance is where
+   an approval's revision is compared. Each tenant's first and last calls are the same call,
+   with other actions, runs, actors and the other tenant's calls between them."
   [["alice" :run/read "alice" "tenant-a"]
    ["erin" :run/read "erin" "tenant-b"]
+   ["alice" :run/submit "alice" "tenant-a"]
    ["alice" :run/control "alice" "tenant-a"]
+   ["erin" :run/submit "erin" "tenant-b"]
    ["bob" :run/read "alice" "tenant-a"]
    ["carol" :run/read "alice" "tenant-a"]
    ["erin" :run/approve "erin" "tenant-b"]
+   ["alice" :run/approve "alice" "tenant-a"]
+   ["dave" :run/accept "dave" "tenant-a"]
+   ["erin" :run/control "erin" "tenant-b"]
+   ["alice" :run/accept "alice" "tenant-a"]
+   ["erin" :run/accept "erin" "tenant-b"]
    ["alice" :run/read "alice" "tenant-a"]
    ["erin" :run/read "erin" "tenant-b"]])
 

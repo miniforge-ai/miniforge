@@ -54,13 +54,13 @@
                        "components/boundary/src"
                        "components/task/src"
                        "components/task/resources"
-                       "components/task-executor/src"
-                       "components/task-executor/resources"
                        "components/decision/src"
                        "components/agent-environment/src"
                        "components/agent-environment/resources"
                        "components/agent-environment-kubernetes/src"
                        "components/agent-environment-kubernetes/resources"
+                       "components/agent-environment-readiness/src"
+                       "components/agent-environment-readiness/resources"
                        "components/agent-worker/src"
                        "components/agent-worker/resources"
                        "components/qualification/src"
@@ -304,7 +304,6 @@
                       ai.miniforge/response-chain {:local/root "components/response-chain"}
                       ai.miniforge/boundary {:local/root "components/boundary"}
                       ai.miniforge/task {:local/root "components/task"}
-                      ai.miniforge/task-executor {:local/root "components/task-executor"}
                       ai.miniforge/decision {:local/root "components/decision"}
                       ai.miniforge/loop {:local/root "components/loop"}
                       ai.miniforge/knowledge {:local/root "components/knowledge"}
@@ -522,6 +521,7 @@
                        "components/context-pack/test"
                        "components/agent-environment/test"
                        "components/agent-environment-kubernetes/test"
+                       "components/agent-environment-readiness/test"
                        "components/agent-worker/test"
                        "components/qualification/test"
                        "components/caller-identity/test"
@@ -535,7 +535,6 @@
                        "components/adapter-miniforge/test"
                        "components/adapter-claude-code/test"
                        "components/orchestrator/test"
-                       "components/task-executor/test"
                        "components/messages/test"
                        "components/patterns/test"
                        "components/phase-deployment/test"
@@ -544,6 +543,7 @@
                        "components/semantic-analyzer/test"
                        "bases/cli/test"
                        "bases/etl/test"
+                       "bases/etl/test-resources"
                        "components/workbench-etl-adapter/test"
                        "components/workbench-etl-adapter/resources"
                        "bases/lsp-mcp-bridge/test"
@@ -675,7 +675,6 @@
                       ai.miniforge/control-plane-adapter {:local/root "components/control-plane-adapter"}
                       ai.miniforge/adapter-miniforge {:local/root "components/adapter-miniforge"}
                       ai.miniforge/adapter-claude-code {:local/root "components/adapter-claude-code"}
-                      ai.miniforge/task-executor {:local/root "components/task-executor"}
                       ai.miniforge/phase-deployment {:local/root "components/phase-deployment"}
                       ai.miniforge/workflow-deployment {:local/root "components/workflow-deployment"}
                       ai.miniforge/workflow-chain-deployment {:local/root "components/workflow-chain-deployment"}
@@ -707,6 +706,8 @@
                               "components/algorithms/test"
                               "components/content-hash/src"
                               "components/content-hash/test"
+                              "components/runtime-signing/src"
+                              "components/runtime-signing/resources"
                               "components/opsv/src"
                               "components/opsv/test"
                               "components/logging/src"
