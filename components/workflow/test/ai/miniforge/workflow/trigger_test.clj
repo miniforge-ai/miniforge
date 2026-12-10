@@ -17,6 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.workflow.trigger-test
   (:require [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.event-stream.interface :as event-stream]
+            [ai.miniforge.workflow.loader :as loader]
+            [ai.miniforge.workflow.runner :as runner]
             [ai.miniforge.workflow.trigger :as trigger]
             [ai.miniforge.workflow.trigger-defaults :as defaults]
             [ai.miniforge.workflow.trigger-match :as match])
@@ -274,17 +277,17 @@
   (testing "a finished run leaves the atom when the next run starts"
     (let [finished (trigger/new-run {:workflow-id :deploy})
           release  (promise)
-          runs     (atom [finished])]
+          runs     (atom {:open? true :runs [finished]})]
       (deliver (:done finished) true)
       (trigger/handle-trigger-event [deploy-rule] {} runs load-stub (fn [_ _ _] @release)
                                     {:event/type :pr/merged})
-      (is (= 1 (count @runs)))
-      (is (not-any? #(identical? finished %) @runs))
+      (is (= 1 (count (:runs @runs))))
+      (is (not-any? #(identical? finished %) (:runs @runs)))
       (deliver release nil))))
 
 (deftest ^{:stratum 1} stop-runs-reports-runs-past-the-wait-test
   (testing "a run still running when the wait ends is returned instead of waited for"
-    (let [started (promise) gate (Semaphore. 0) runs (atom [])]
+    (let [started (promise) gate (Semaphore. 0) runs (atom {:open? true :runs []})]
       (with-redefs [defaults/run-stop-timeout-ms (constantly short-stop-timeout-ms)]
         (trigger/handle-trigger-event [deploy-rule] {} runs load-stub (uninterruptible-run started gate)
                                       {:event/type :pr/merged})
@@ -292,11 +295,35 @@
         (is (= [{:workflow-id :deploy}] (trigger/stop-runs! runs))))
       (.release gate))))
 
+(deftest ^{:stratum 1} stop-refuses-a-run-it-did-not-take-test
+  (testing "a callback that made its run but had not added it when the trigger stopped never starts that run"
+    (let [callback (atom nil) made (promise) resume (promise) began (promise)
+          real-new-run trigger/new-run]
+      (with-redefs [event-stream/subscribe! (fn [_ _ f] (reset! callback f))
+                    event-stream/unsubscribe! (constantly nil)
+                    loader/load-workflow load-stub
+                    runner/run-pipeline (fn [_ _ _] (deliver began true))
+                    trigger/new-run (fn [& args]
+                                      (let [run (apply real-new-run args)]
+                                        (deliver made run)
+                                        (deref resume start-wait-ms nil)
+                                        run))]
+        (let [handle (trigger/create-event-trigger :stream {:triggers [deploy-rule]} {})
+              publishing (future (@callback {:event/type :pr/merged}))
+              run (deref made start-wait-ms nil)]
+          (try
+            (is (some? run) "premise: the callback made its run")
+            (is (= [] (trigger/stop-trigger! handle)) "a run the stop did not take is not reported")
+            (finally (deliver resume true)))
+          (deref publishing start-wait-ms nil)
+          (is (= :cancelled (some-> run :state deref)) "the stop refused the run")
+          (is (not (realized? began)) "its workflow never ran"))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} stop-runs-waits-for-cleanup-test
   (testing "stopping returns after a cancelled run's own cleanup, not when its future reports done"
-    (let [started (promise) cleaned (promise) runs (atom [])]
+    (let [started (promise) cleaned (promise) runs (atom {:open? true :runs []})]
       (trigger/handle-trigger-event [deploy-rule] {} runs load-stub (interruptible-run started cleaned)
                                     {:event/type :pr/merged})
       (is (deref started start-wait-ms false) "premise: the run began")

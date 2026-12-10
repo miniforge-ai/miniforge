@@ -27,7 +27,8 @@
             [ai.miniforge.workflow.trigger-match :as match]
             [clojure.edn]
             [slingshot.slingshot :refer [throw+ try+]])
-  (:import [java.util.concurrent TimeUnit]))
+  (:import [clojure.lang Agent]
+           [java.util.concurrent FutureTask TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -93,10 +94,14 @@
     (deliver done true))
   (future-cancel run-future))
 
-(defn ^{:stratum 0} run-finished?
-  "True once `run` can no longer be running."
-  [{:keys [done]}]
-  (realized? done))
+(defn ^{:stratum 0} admit-run
+  "`runs`, a trigger's {:open? :runs}, with `run` added to its :runs while
+   it is open, else unchanged. Runs whose :done is delivered leave as
+   `run` joins, so a long-lived trigger does not hold one future per run
+   it started."
+  [{:keys [open?] :as runs} run]
+  (cond-> runs
+    open? (update :runs #(conj (into [] (remove (comp realized? :done)) %) run))))
 
 (defn ^{:stratum 0} await-run
   "Wait for `run` to end until `deadline` (a System/nanoTime value).
@@ -116,26 +121,34 @@
 
 (defn ^{:stratum 1} handle-trigger-event
   "Process a single event against all trigger rules, firing matching
-   workflows. Finished runs leave `runs-atom` as each new run joins it,
-   so a long-lived trigger does not hold one future per run it started."
+   workflows. Each run joins `runs-atom` (see `admit-run`) in the same
+   step that checks the trigger still admits runs, and its task is
+   submitted only once it has joined, so stop-runs! takes every run that
+   has begun and not ended. A run refused because the trigger stopped is
+   cancelled and never begins. Its task conveys this thread's bindings,
+   as `future` does, and runs on `future`'s executor."
   [triggers opts runs-atom load-wf run-pipeline event]
   (doseq [trigger triggers]
     (when (match/matches-trigger? trigger event)
       (let [input    (or (match/extract-input trigger event) {})
             run-spec (:run trigger)
-            run      (new-run run-spec)
+            pending  (new-run run-spec)
             body     (partial fire-workflow run-spec input opts load-wf run-pipeline)
-            f        (future (run-once! run body))]
-        (swap! runs-atom #(conj (filterv (complement run-finished?) %) (assoc run :future f)))))))
+            run      (assoc pending :future (FutureTask. ^Callable (bound-fn* #(run-once! pending body))))
+            [{:keys [open?]}] (swap-vals! runs-atom admit-run run)]
+        (if open?
+          (.execute Agent/soloExecutor ^Runnable (:future run))
+          (cancel-run! run))))))
 
 (defn ^{:stratum 1} stop-runs!
-  "Cancel every run in `runs-atom`, then wait up to the configured
-   run-stop-timeout-ms for those already running to end: a cancelled
-   future reports done at once while its body may still be releasing a
-   worktree or closing its artifact store. Returns the run-specs of runs
-   still running when the wait ended."
+  "Stop `runs-atom` admitting runs and take the runs in it, in one step,
+   then cancel each and wait up to the configured run-stop-timeout-ms for
+   those already running to end: a cancelled future reports done at once
+   while its body may still be releasing a worktree or closing its
+   artifact store. Returns the run-specs of runs still running when the
+   wait ended."
   [runs-atom]
-  (let [[runs] (reset-vals! runs-atom [])
+  (let [[{:keys [runs]}] (reset-vals! runs-atom {:open? false :runs []})
         deadline (+ (System/nanoTime) (.toNanos TimeUnit/MILLISECONDS (defaults/run-stop-timeout-ms)))]
     (run! cancel-run! runs)
     (into [] (keep (partial await-run deadline)) runs)))
@@ -159,7 +172,7 @@
    what stop-runs! returns."
   [stream trigger-config opts]
   (let [triggers     (:triggers trigger-config)
-        runs-atom    (atom [])
+        runs-atom    (atom {:open? true :runs []})
         run-pipeline runner/run-pipeline
         load-wf      loader/load-workflow
         sub-id       :event-trigger]
