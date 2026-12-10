@@ -67,9 +67,10 @@
    "agent-environments" ["test"]})
 
 (def ^{:stratum 0} ^:private kind-test-root
-  "Opt-in tests that drive a real local kind cluster, outside every
-   `project-test-roots` entry so `bb test:integration` and CI never run
-   them; `bb test:kind` does, and they fail when no kind context is set."
+  "Opt-in tests that drive a real cluster, local kind or a named native
+   one, outside every `project-test-roots` entry so `bb test:integration`
+   and CI never run them; `bb test:kind` and `bb test:native` do, and they
+   fail when no cluster is configured."
   "projects/agent-environments/kind")
 
 (def ^{:stratum 0} ^:private kind-test-mode
@@ -250,18 +251,18 @@
           (System/exit exit))))))
 
 (defn ^{:stratum 2} kind-integration
-  "Run the kind cluster tests under `kind-test-root` in the
-   agent-environments project. They need MINIFORGE_KIND_CONTEXT and
-   MINIFORGE_KIND_KUBECONFIG; see the tests' namespace docstring."
+  "Run the cluster tests under `kind-test-root` in the agent-environments
+   project, for `bb test:kind` and `bb test:native`. Which cluster they use
+   comes from the environment; see the `cluster-target` namespace."
   []
-  (println "🧪 Running kind cluster tests...")
+  (println "🧪 Running agent-environment cluster tests...")
   (let [test-nses (discovered-kind-tests)]
     (when (empty? test-nses)
-      (println "❌ No kind tests discovered under" kind-test-root)
+      (println "❌ No cluster tests discovered under" kind-test-root)
       (System/exit 1))
     (let [exit (run-project-tests! "agent-environments" kind-test-mode test-nses)]
       (when-not (zero? exit)
-        (println "❌ Kind cluster tests failed")
+        (println "❌ Cluster tests failed")
         (System/exit exit)))))
 
 (defn ^{:stratum 2} development

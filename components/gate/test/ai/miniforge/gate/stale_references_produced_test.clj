@@ -27,9 +27,10 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} produced-in
-  "The tokens of SRC that SRC produces."
+  "The tokens of SRC that SRC produces, of those found in it outside its
+   rich comments, as `stale/removed-tokens` reads them."
   [src]
-  (produced/tokens src (stale/content-tokens src)))
+  (produced/tokens src (stale/content-tokens (produced/code-outside-comments src))))
 
 (def ^{:stratum 0} unreadable-tails
   "Text edamame cannot read after a readable form: an unclosed form, a bad
@@ -80,6 +81,49 @@
 (def ^{:stratum 0} caller-src
   "A file importing the producer's family that passes `:status` to it."
   "(ns cli.run (:require [workflow.sub :as sub]))\n(defn run [] (sub/check {:status 1}))")
+
+(def ^{:stratum 0} rich-comment-path
+  "A producer with a rich comment, as finding 55b's phase interface.clj."
+  "components/phase/src/phase/api.clj")
+
+(def ^{:stratum 0} rich-comment-src
+  "`rich-comment-path`'s content at the base: a rich comment whose example
+   call writes keywords and defs a name, beside one fn."
+  (str "(ns phase.api)\n(defn interceptor [m] {:phase m})\n"
+       "(comment\n  (interceptor {:gates [:syntax :lint :no-secrets] :budget {:tokens 50000}})\n"
+       "  (def workflow {:workflow/id :test}))"))
+
+(def ^{:stratum 0} rich-comment-removed
+  "`rich-comment-src` with its rich comment deleted."
+  "(ns phase.api)\n(defn interceptor [m] {:phase m})")
+
+(def ^{:stratum 0} gates-caller-src
+  "A file importing the producer's family that writes `:gates`, `:budget`,
+   `:tokens` and `:syntax` in its own data, and defs a `workflow` of its
+   own."
+  "(ns cli.gates (:require [phase.api :as api]))\n(def workflow {:gates [:syntax] :budget {:tokens 1}})")
+
+(deftest ^{:stratum 0} row-offsets-break-rows-as-the-reader-does
+  (testing "given \\n, \\r\\n, a lone \\r and \\r\\f → each row's start, a break one char or two"
+    (is (= [0 3 5 8 10 11] (produced/row-offsets "a\r\nb\rc\r\fd\n\n"))))
+  (testing "given no line break, even a long line → one row at 0"
+    (is (= [0] (produced/row-offsets "")))
+    (is (= [0] (produced/row-offsets (apply str (repeat 100000 \a)))))))
+
+(deftest ^{:stratum 0} code-outside-comments-blanks-each-rich-comment
+  (testing "given rich comments over several rows → each is spaces, line breaks and the rest kept"
+    (is (= "(def a 1)\n        \n            \n(def c 3)              "
+           (produced/code-outside-comments "(def a 1)\n(comment\n  (def b 2))\n(def c 3) (comment #_x)"))))
+  (testing "given \\r\\n and lone \\r line breaks → the span is the reader's"
+    (is (= "(def a 1)\r\n           \r(def c 3)"
+           (produced/code-outside-comments "(def a 1)\r\n(comment 2)\r(def c 3)"))))
+  (testing "given a char outside the BMP in a comment, before other comments → each span its own"
+    (is (= (str "(def a 1) " (apply str (repeat 14 \space)) "\n" (apply str (repeat 27 \space)) " (def c 3)")
+           (produced/code-outside-comments "(def a 1) (comment \"\uD83D\uDE00\")\n(comment (def workflow {})) (def c 3)")))
+    (is (= [] (stale/removed-tokens ["(ns a)\n(comment \"\uD83D\uDE00\")\n(comment (def workflow {}))"] ["(ns a)"]))))
+  (testing "given a comment form nested in a defn, or unreadable content → unchanged"
+    (is (= "(defn f [] (comment (def b 2)))" (produced/code-outside-comments "(defn f [] (comment (def b 2)))")))
+    (is (= "(comment (def b 2)" (produced/code-outside-comments "(comment (def b 2)")))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -164,6 +208,20 @@
     (is (= #{"check"} (produced-in "(defn check {:private true} [x] x)")))
     (is (= #{"check"} (produced-in "(defn check [x] {:pre [(some? x)]} x)")))))
 
+(deftest ^{:stratum 1} rich-comment-produces-nothing
+  (testing "given keywords written and a name def'd only in a rich comment → none is produced"
+    (is (= #{":phase" "interceptor"} (produced-in rich-comment-src))))
+  (testing "given a keyword and a def both in the code and in a rich comment → each is produced"
+    (is (= #{":kind" "limits"} (produced-in "(def limits {:kind 1})\n(comment (def limits {:kind 2}))"))))
+  (testing "given a rich comment deleted → no token is removed"
+    (is (= [] (stale/removed-tokens [rich-comment-src] [rich-comment-removed]))))
+  (testing "given a rich comment holding a discarded def deleted → its name is not removed"
+    (is (= [] (stale/removed-tokens ["(ns a)\n(defn run [] 1)\n(comment #_(def workflow {}))"]
+                                    ["(ns a)\n(defn run [] 1)"]))))
+  (testing "given a key the code stops writing beside a deleted rich comment → that key is removed"
+    (is (= [":phase"] (stale/removed-tokens [rich-comment-src]
+                                            ["(ns phase.api)\n(defn interceptor [m] {:stage m})"])))))
+
 (deftest ^{:stratum 1} unreadable-content-keeps-every-token
   (testing "given content edamame cannot read → every token counts"
     (is (= #{":kind" ":data"} (produced-in "(defn g [r] (:kind (:data r)"))))
@@ -198,6 +256,18 @@
           _      (spit (str dir "/" sub-workflow-path) sub-workflow-after)
           result (check/check-stale-references
                   {:code/files [{:path sub-workflow-path :content sub-workflow-after :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (true? (:passed? result)))
+      (is (empty? (:errors result))))))
+
+(deftest ^{:stratum 1} check-passes-a-deleted-rich-comment
+  (testing "given finding 55b's shape, a deleted rich comment whose keywords and
+            def an importer also writes → the gate passes"
+    (let [dir    (temp-git-repo {rich-comment-path rich-comment-src
+                                 "components/cli/src/cli/gates.clj" gates-caller-src})
+          _      (spit (str dir "/" rich-comment-path) rich-comment-removed)
+          result (check/check-stale-references
+                  {:code/files [{:path rich-comment-path :content rich-comment-removed :action :modify}]}
                   {:execution/worktree-path dir})]
       (is (true? (:passed? result)))
       (is (empty? (:errors result))))))
