@@ -55,3 +55,18 @@
     "Delete everything `provision!` created. Returns `{:deprovision/steps
      [Step]}`; a delete accepted but not confirmed gone is
      `:outcome/uncertain`, never applied."))
+
+(defprotocol ^{:stratum 0} ReadinessProvider
+  "What a provider supplies for the readiness judge, beside
+   `EnvironmentProvider`; the shapes are `agent-environment-readiness`'s.
+   Both refuse a target whose UID differs, as `exec!` does."
+  (observe-state [provider target]
+    "One read of the environment's workloads, Services, Jobs and admission
+     refusals, as an `ObservedState` naming the target's environment UID
+     and namespace; or an anomaly.")
+  (run-check! [provider target check timeout-ms]
+    "Run one declared `check` against the environment, stopping it after
+     `timeout-ms`. Returns its check result, named by the check's name: the
+     status, the connection, the exit code, or `:result/timed-out?` once the
+     provider stopped it at the timeout. An anomaly when it could not run
+     the check; one whose end was unseen is marked as for `exec!`."))

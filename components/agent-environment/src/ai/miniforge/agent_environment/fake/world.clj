@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.fake.world
   "The fake provider's in-memory world: one map per namespace holding its
-   UID, readiness, files, cancellation and the commands run in it."
+   UID, readiness, files, cancellation and the commands and checks run in it."
   (:require
    [ai.miniforge.agent-environment.messages :as msg]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -89,7 +89,38 @@
   [world namespace]
   (update world namespace assoc :uid (str (random-uuid)) :generation nil))
 
+(def ^{:stratum 0} cluster-domain
+  "The cluster domain a fake environment reports: Kubernetes' default."
+  "cluster.local")
+
+(defn- ^{:stratum 0} serves?
+  "True when `service` is `check`'s Service, with its port and a ready endpoint."
+  [{:check/keys [service port]} {service-name :service/name :service/keys [ports ready-endpoints]}]
+  (and (= service service-name) (contains? ports port) (boolean (seq ready-endpoints))))
+
+(defn- ^{:stratum 0} exited
+  "A command check's result from the exec answer `ran`, or its anomaly."
+  [ran]
+  (if (anomaly/anomaly? ran) ran {:result/exit-code (:exec/exit ran)}))
+
+(defn- ^{:stratum 0} named
+  "`outcome` as `check`'s result, or the anomaly it is."
+  [outcome check]
+  (if (anomaly/anomaly? outcome) outcome (assoc outcome :result/check (:check/name check))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} baseline-state
+  "The fake's read of an environment holding no workloads: ready, since
+   nothing in it waits or fails."
+  [target]
+  {:observed/environment-uid (:target/uid target)
+   :observed/namespace (:target/namespace target)
+   :observed/cluster-domain cluster-domain
+   :observed/refusals []
+   :observed/workloads []
+   :observed/services []
+   :observed/jobs []})
 
 (defn ^{:stratum 1} with-file
   "`world` with `text` at `path`, only while `target`'s namespace still has
@@ -123,7 +154,36 @@
   [world target]
   (or (nil? (:target/uid target)) (some? (live world target))))
 
+(defn ^{:stratum 1} check-outcome
+  "What running `check` shows in an environment read as `state`. An HTTP or
+   TCP check reaches only a Service `state` lists with a ready endpoint on
+   the check's port; a command or image check runs its argv through
+   `exec-fn`."
+  [state exec-fn check timeout-ms]
+  (let [reached? (boolean (some #(serves? check %) (:observed/services state)))]
+    (case (:check/kind check)
+      :check/http (if reached? {:result/status (:check/expect-status check)} {:result/connected? false})
+      :check/tcp {:result/connected? reached?}
+      (exited (exec-fn {:exec/argv (:check/argv check) :exec/timeout-ms timeout-ms})))))
+
+(defn ^{:stratum 1} with-check
+  "`world` with `check` recorded, only while `target`'s namespace still has
+   its UID."
+  [world target check]
+  (if (live world target)
+    (update-in world [(:target/namespace target) :checks] (fnil conj []) check)
+    world))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} checking!
+  "Record `check`, then run it against `observed-fn`'s read of the baseline;
+   a namespace that no longer has `target`'s UID is a missing target."
+  [state target observed-fn exec-fn check timeout-ms]
+  (let [[before _] (swap-vals! state with-check target check)]
+    (if (live before target)
+      (named (check-outcome (observed-fn (baseline-state target)) exec-fn check timeout-ms) check)
+      (missing target))))
 
 (defn ^{:stratum 2} running!
   "Check the UID, record `command` and count it in flight in one step, then

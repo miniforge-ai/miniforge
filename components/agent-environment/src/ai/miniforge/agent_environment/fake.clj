@@ -25,7 +25,9 @@
    uncertain, and `:fake/recreated-after-provision?` has an outside actor
    recreate it at once, and `:fake/no-steps?` answers cancel and delete with
    no steps. A namespace that already exists fails its create, as an API
-   server's does."
+   server's does. For readiness, `:fake/observed-fn` maps the fake's read
+   of an empty, ready environment to the one it reports and checks run
+   against; a command or image check runs through the exec function."
   (:require
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]))
@@ -67,7 +69,16 @@
     (let [uncertain? (or (:fake/uncertain-deletes? opts) (:fake/no-steps? opts))
           [before _] (swap-vals! state world/delete target uncertain?)]
       (when-not (:fake/no-steps? opts)
-        {:deprovision/steps [(world/step :step/namespace-deleted (world/delete-outcome before target uncertain?))]}))))
+        {:deprovision/steps [(world/step :step/namespace-deleted (world/delete-outcome before target uncertain?))]})))
+
+  protocol/ReadinessProvider
+  (observe-state [_ target]
+    (if (world/live @state target)
+      ((get opts :fake/observed-fn identity) (world/baseline-state target))
+      (world/missing target)))
+  (run-check! [_ target check timeout-ms]
+    (world/checking! state target (get opts :fake/observed-fn identity) (get opts :fake/exec-fn world/echo)
+                     check timeout-ms)))
 
 (defn ^{:stratum 0} replace-uid!
   "Recreate `namespace` under a new UID and without this controller's
@@ -79,6 +90,11 @@
   "Every command exec'd in `namespace`, in order."
   [provider namespace]
   (get-in @(:state provider) [namespace :commands] []))
+
+(defn ^{:stratum 0} checks
+  "Every readiness check run in `namespace`, in order."
+  [provider namespace]
+  (get-in @(:state provider) [namespace :checks] []))
 
 (defn ^{:stratum 0} forget-namespace!
   "Delete `namespace` behind the controller's back, as an outside actor would."
