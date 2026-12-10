@@ -35,6 +35,8 @@ wrote `...` or `#` into the file and the record did not read.
       `*print-meta*`, `*print-namespace-maps*` and `*print-dup*` false, `*print-readably*` true).
    2. `read-wire`: `edn/read-string` with `#inst` read by `Instant/parse`. `#uuid` keeps its default reader.
    3. `normalize-instants`: a value with every `inst?` in it as the Instant `read-wire` gives back for it.
+      A `java.sql.Timestamp` converts through its own `.toInstant`, which keeps its nanoseconds; any other `inst?`
+      goes through `inst-ms`. A general `Date` branch would call `.toInstant` on a `java.sql.Date`, which throws.
    4. Both walks go through `walk-keys-kept`, which works as `clojure.walk/postwalk` does except that it
       rebuilds a sorted map or set as a plain one first, and throws when a map or set would lose an entry
       (see below). The exception carries the catalog message `:store/instant-keys-collide`.
@@ -106,13 +108,15 @@ New test namespace `effect-transaction.nested-instant-test`:
    record the write returned.
 7. `a-date-and-an-instant-of-one-moment-as-two-keys-are-refused-test`: such keys in a map, on a lifecycle write,
    and in a set, on a create, give the write-failed anomaly; the durable record is unchanged, or absent.
+8. `nested-timestamp-keeps-its-nanoseconds-test`: a `java.sql.Timestamp` of `...01.123456789Z` nested in a
+   proposal comes back from `create!` and from a read as that exact Instant.
 
 Results on the final tree, run on the JVM with `clojure -M:dev:test`:
 
-1. effect-transaction, 9 namespaces: 91 tests, 334 assertions, 0 failures.
+1. effect-transaction, 9 namespaces: 92 tests, 336 assertions, 0 failures.
 2. The consumers, 142 namespaces: phase-opsv, opsv-actuation, phase-deployment, release-executor,
    decision-envelope, execution-grant and pr-lifecycle's seven `merge*` namespaces. Run together with item 1:
-   1145 tests and 5598 assertions in all, 0 failures.
+   1146 tests and 5600 assertions in all, 0 failures.
 3. Mutant with `persistence.clj` reverted to main: 7 failures, all in the new namespace. Every other test passes.
 4. Mutant with only the normalized return reverted (`persist!` returns the caller's record): 2 failures, both in
    `nested-date-reads-back-as-an-instant-test`. Before the return was normalized, the consumer run failed one
@@ -121,6 +125,7 @@ Results on the final tree, run on the JVM with `clojure -M:dev:test`:
    `sorted-collections-of-instants-read-back-as-written-test`.
 6. Mutant with the entry-count check removed: 4 failures, all in
    `a-date-and-an-instant-of-one-moment-as-two-keys-are-refused-test`.
+7. Mutant with the Timestamp branch removed: 1 failure, in `nested-timestamp-keeps-its-nanoseconds-test`.
 
 ## Deployment Plan
 

@@ -28,6 +28,7 @@
   (:import
    [java.nio.file Files]
    [java.nio.file.attribute FileAttribute]
+   [java.sql Timestamp]
    [java.time Instant]
    [java.util Date]))
 
@@ -127,6 +128,14 @@
     (is (= (.toInstant at) (get-in read-back [:effect/observed :observed/at])))
     (is (= failed read-back))
     (is (= reconciled (store/transition! dir failed reconciled)))))
+
+(deftest ^{:stratum 2} nested-timestamp-keeps-its-nanoseconds-test
+  (let [dir (tmp-dir)
+        proposed (record {:effect/proposal {:pr/repo "miniforge-ai/miniforge"
+                                            :db/written-at (Timestamp/from observed-at)}})
+        stored (store/create! dir proposed)]
+    (is (= observed-at (get-in stored [:effect/proposal :db/written-at])))
+    (is (= stored (fx/read-record dir (:effect/id proposed))))))
 
 (deftest ^{:stratum 2} caller-printer-bindings-do-not-change-the-written-record-test
   (let [dir (tmp-dir)

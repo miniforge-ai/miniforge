@@ -21,11 +21,11 @@
 
    Every `inst?` value prints as `#inst \"<ISO-8601>\"` wherever it sits,
    and `#inst` reads back as a java.time.Instant, the store's one instant
-   type. An Instant keeps its nanoseconds. A java.util.Date reads back as
-   the Instant of the same moment, not as a Date; `normalize-instants` gives
-   a value in that read-back form. Text written before this namespace
-   existed still reads: Clojure printed a Date as `#inst \"...-00:00\"`,
-   which the same reader accepts.
+   type. An Instant or a java.sql.Timestamp keeps its nanoseconds. A
+   java.util.Date reads back as the Instant of the same moment, not as a
+   Date; `normalize-instants` gives a value in that read-back form. Text
+   written before this namespace existed still reads: Clojure printed a
+   Date as `#inst \"...-00:00\"`, which the same reader accepts.
 
    EDN has no sorted map or set, so one is written, and normalized, as a
    plain map or set. A map or set holding a Date and an Instant of the same
@@ -39,17 +39,21 @@
    [clojure.edn :as edn]
    [clojure.walk :as walk])
   (:import
+   [java.sql Timestamp]
    [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} ->instant
-  "The Instant `v` names when it is `inst?`, otherwise `v`. `inst-ms` is the
-   one accessor every `Inst` has, and it is exact for a java.util.Date, whose
-   precision is milliseconds."
+  "The Instant `v` names when it is `inst?`, otherwise `v`. A
+   java.sql.Timestamp keeps its nanoseconds through `.toInstant`. Any other
+   `inst?` goes through `inst-ms`, the one accessor every `Inst` has, which
+   is exact for a java.util.Date, whose precision is milliseconds;
+   java.sql.Date has no `.toInstant` to call."
   [v]
   (cond
     (instance? Instant v) v
+    (instance? Timestamp v) (.toInstant ^Timestamp v)
     (inst? v) (Instant/ofEpochMilli (inst-ms v))
     :else v))
 
