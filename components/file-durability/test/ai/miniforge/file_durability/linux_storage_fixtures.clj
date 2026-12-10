@@ -4,6 +4,7 @@
 (ns ai.miniforge.file-durability.linux-storage-fixtures
   "Mirror kernel mount rows, driver symlinks and sysfs transport attributes."
   (:require [ai.miniforge.file-durability.boundary.native-probe :as probe]
+            [ai.miniforge.file-durability.boundary.linux-mount-table :as table]
             [babashka.fs :as fs]
             [clojure.test :refer [is]]))
 
@@ -91,6 +92,7 @@
 
 (defn ^{:stratum 1} with-kernel [fixture action]
   (with-redefs [clojure.core/slurp (partial read-file fixture)
+                table/read! (partial read-file fixture mounts)
                 fs/sym-link? (partial symbolic-link? fixture)
                 fs/real-path (partial resolve-link fixture)
                 fs/exists? (partial exists? fixture)
@@ -100,6 +102,10 @@
     (action)))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} retained-cwd []
+  (-> (kernel ahci true)
+      (assoc-in [:fixture/links "/proc/self/cwd/."] "/workspace")))
 
 (defn ^{:stratum 2} overmounted-ancestor [read-only?]
   (let [fixture (kernel ahci true)

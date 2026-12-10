@@ -196,7 +196,7 @@ order on the (possibly collapsed) parent set from §3.2.
 
 If `:task/dependencies` is a set rather than a vector (current schema
 allows either), the orchestrator sorts by `str` of the task-id before
-collapsing — same convention as `task-defs->forest-shape` today.
+collapsing (`dag-plan/plan-task->dag-task`).
 
 ### 3.2 Parent resolution and collapse algorithm
 
@@ -605,8 +605,10 @@ checks:
 
 1. **`:curator/markers-not-resolved`** — the agent terminated but
    conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`) are still in
-   the working tree. Treat as immediate failure of this iteration;
-   if it recurs, escalate to terminal anomaly per §6.1.
+   the files the merge left conflicted. Other files are not scanned,
+   because a tracked file can hold a marker-like line, such as a
+   `====` comment banner. Treat as immediate failure of this
+   iteration; if it recurs, escalate to terminal anomaly per §6.1.
 2. **`:curator/recurring-conflict`** — the conflicted file set
    from this iteration matches the previous iteration's set
    (same paths, same conflict markers post-edit). The agent isn't
