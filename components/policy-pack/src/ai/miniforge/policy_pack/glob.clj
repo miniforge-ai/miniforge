@@ -174,10 +174,12 @@
    A scan tests every rule's patterns against every file in the repo
    index, so the same handful of patterns are translated tens of
    thousands of times otherwise. The pattern set is bounded by the pack,
-   so the cache cannot grow without bound."
+   so the cache cannot grow without bound. DOTALL lets `**` (`.*`) cross
+   a newline: git allows one in a path, and without it `**/vendor/**`
+   would not exclude `vendor/a<newline>b.js`."
   (memoize (fn [pattern]
              (try
-               (re-pattern (glob->regex pattern))
+               (java.util.regex.Pattern/compile (glob->regex pattern) java.util.regex.Pattern/DOTALL)
                (catch Exception _
                  nil)))))
 

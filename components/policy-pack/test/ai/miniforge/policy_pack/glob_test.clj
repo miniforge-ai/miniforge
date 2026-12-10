@@ -55,6 +55,10 @@
       "tools/**"                 "tools/a/b.clj"     true
       "examples/**"              "examples/d/x.sh"   true
       "examples/**"              "src/x.sh"          false
+      ;; a newline is legal in a git path; ** still crosses it
+      "**/*.clj"                 "a/b\nc.clj"        true
+      "vendor/**"                "vendor/x\ny.js"    true
+      "**"                       "a\nb"              true
       ;; brace alternatives — advertised by rule-format
       "**/*.{js,ts}"             "src/a.ts"          true
       "**/*.{js,ts}"             "src/a.js"          true

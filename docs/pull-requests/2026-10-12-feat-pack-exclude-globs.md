@@ -36,7 +36,8 @@ own examples, and a pattern using one matched nothing.
    character literal, as in `PathMatcher`, so `src/file\?.clj` matches only `src/file?.clj`. A literal outside the
    BMP, such as an emoji, is quoted as one code point rather than two surrogate halves, so it matches itself. An
    uncompilable pattern, including one ending in `\`, matches nothing instead of throwing. A `}` outside a brace
-   group is a literal, as in `PathMatcher`, so `a}b` matches `a}b`.
+   group is a literal, as in `PathMatcher`, so `a}b` matches `a}b`. The regex is compiled with DOTALL, so `**`
+   crosses a newline in a path, which git allows: `vendor/**` excludes `vendor/x<newline>y.js`.
 2. **`registry.support`.** `glob-matches?` delegates to `glob`. `artifact-matches-globs?` is the one scope
    implementation: an include glob (any path when there are none) and no exclude glob. `rule-applies?` and
    `applicability/rule-applies-to-artifact?` already call it. `path-in-scope?` (new, Layer 2) is its single-path
