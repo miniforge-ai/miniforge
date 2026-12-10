@@ -64,5 +64,5 @@
   "`kind`'s settings, nil when there are none, or the anomaly an invalid
    config gave."
   [kind]
-  (let [config @native-config]
-    (if (anomaly/anomaly? config) config (get-in config [:agent-worker/native kind]))))
+  (let [loaded @native-config]
+    (if (anomaly/anomaly? loaded) loaded (get-in loaded [:agent-worker/native kind]))))
