@@ -102,8 +102,9 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      wherever the namespace was declared in the base tree, so a carrier
      moved from `.cljc` to `.clj` does not seem to gain its keywords.
      Where a `.clj` and a `.cljc` both declare it, the `.clj` is read on
-     both sides, as Clojure's loader prefers it. `carries-route?` holds when the carrier writes the token now and
-     either gained it or was not required before. An unknown base, of
+     both sides, as Clojure's loader prefers it. `carries-route?` holds
+     when the carrier writes the token now and either gained it or was
+     not required before. An unknown base, of
      the carrier or of the producer's requires, gains or adds nothing. A
      carrier base holding syntax-quote output is unknown: edamame expands
      `` `{:k 0} `` into calls whose keys are not written
