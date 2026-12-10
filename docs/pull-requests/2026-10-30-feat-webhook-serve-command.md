@@ -109,5 +109,5 @@ listener.
 
 ## Checklist
 
-- [x] Stratum lint, clj-kondo, commit and PR budgets pass
-- [ ] Copilot review comments answered (three findings fixed locally; replies not yet posted)
+- [x] Stratum lint, clj-kondo and commit budgets pass; the PR budget is over and the body carries an override
+- [ ] Copilot review comments answered
