@@ -120,7 +120,7 @@ spec:
 # install cannot read that configuration, so this policy checks each pod the
 # provider creates against the shape the provider builds: no host namespace,
 # only emptyDir volumes, no init containers, a non-root pod under the
-# runtime's default seccomp profile that cannot preempt other pods, and
+# runtime's default seccomp profile at priority 0 or below, and
 # containers that drop every capability, add none, cannot escalate, bind no
 # host port and set no security option of their own. The kubelet sends
 # probes and hooks from the node, so a probe or hook host could reach
@@ -164,13 +164,18 @@ spec:
         !has(object.spec.securityContext.windowsOptions)
       message: "the provider may create only pods that run as non-root under the runtime's default seccomp profile"
     # The provider names no priority class. A token that names a high one
-    # (system-node-critical is usable in any namespace) could evict other
-    # workloads. A cluster whose default class is positive and preempting
-    # refuses the provider's pods until that default stops preempting.
+    # (system-node-critical is usable in any namespace) could preempt other
+    # workloads, and even a class that never preempts ranks its pods ahead of
+    # others for scheduling and behind them for eviction under node pressure.
+    # A cluster whose default class is positive refuses the provider's pods
+    # until that default is 0 or below. At priority 0 a pod can still preempt
+    # pods of negative priority, as every pod without a class can; such
+    # classes exist to be preempted. The provider cannot ask for
+    # preemptionPolicy Never: the API server refuses it on a pod whose class
+    # does not set it.
     - expression: >-
-        !has(object.spec.priority) || object.spec.priority <= 0 ||
-        (has(object.spec.preemptionPolicy) && object.spec.preemptionPolicy == 'Never')
-      message: "the provider may create only pods that cannot preempt others: priority 0 or below, or a priority class that never preempts"
+        !has(object.spec.priority) || object.spec.priority <= 0
+      message: "the provider may create only pods at priority 0 or below"
     - expression: >-
         !has(object.spec.initContainers) &&
         object.spec.containers.all(c,

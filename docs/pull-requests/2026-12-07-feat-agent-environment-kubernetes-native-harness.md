@@ -65,8 +65,8 @@ runs on such clusters, and a guard that still never reaches a cluster nobody nam
    capabilities. A second policy, `miniforge-agent-environment-provider-pods`, checks each pod the
    account creates against the shape the provider builds: no host namespace, only emptyDir volumes,
    no init containers, a non-root pod under the `RuntimeDefault` seccomp profile, with no SELinux,
-   AppArmor, sysctl or Windows options and no power to preempt other pods (priority 0 or below, or
-   a class that never preempts), and containers that drop `ALL`, add no capability, set
+   AppArmor, sysctl or Windows options, at priority 0 or below, and containers that drop `ALL`,
+   add no capability, set
    `allowPrivilegeEscalation: false`, bind no host port, set no other security option, and carry
    no probe or hook but a readiness probe by exec or by TCP without a host. It
    matches pod creation only, so its expressions type-check against the Pod schema alone. Each
@@ -91,11 +91,16 @@ a stolen token cannot start a privileged pod. Pod Security can exempt a RuntimeC
 namespace in the API server's admission configuration, which the install cannot read, and a token
 that selects an exempt RuntimeClass would get past the namespace labels. So the second policy checks
 the pod itself; it enforces the host-access parts of the restricted standard whatever Pod Security
-exempts. It also refuses a pod that could preempt others: `system-node-critical` is usable in any
-namespace, so a token could otherwise evict other workloads. The kubelet sends probes and hooks
-from the node, so a probe or hook `host` could reach node-local services; the policy allows only
-the readiness probe the provider builds. A cluster whose default PriorityClass
-is positive and preempting refuses the provider's pods until that default stops preempting. The
+exempts. It also refuses a pod above priority 0: `system-node-critical` is usable in any
+namespace, so a token could otherwise evict other workloads. A class that never preempts is
+refused too, since its pods still schedule first and are evicted last under node pressure. A
+cluster whose default PriorityClass is positive refuses the provider's pods until that default is
+0 or below. A pod at priority 0 can still preempt pods of negative priority, as every pod without
+a class can; negative classes exist to be preempted. Setting `preemptionPolicy: Never` on the
+provider's pods is not possible without shipping a PriorityClass: the API server refuses the field
+on a pod whose class does not set it, which a server dry run confirmed. The kubelet sends probes and hooks from the
+node, so a probe or hook `host` could
+reach node-local services; the policy allows only the readiness probe the provider builds. The
 namespace check reads the namespace, not the provider's
 manifest, so it also covers a namespace made before the policy with the ownership label alone. Exec
 needs only ownership, so environments in such a namespace can still be cancelled. `pods/exec` has `get` and `create`:
@@ -146,9 +151,9 @@ environment namespace, made by the provider; that is a follow-up.
    `bb test:native` as the provider account then ran with both policies active, with the same
    settings file: 17 tests, 100 assertions, no namespaces left.
 5. The priority rule, as the provider account against the installed policies in a namespace labelled
-   as the provider's (server dry runs): a pod naming no class and one naming a class with
-   `preemptionPolicy: Never` were allowed; `system-node-critical` and a preempting class of value
-   1000 were refused, as was a pod naming no class once that preempting class was the default.
+   as the provider's (server dry runs): a pod naming no class was allowed; `system-node-critical`,
+   a preempting class of value 1000 and a class of value 1000 with `preemptionPolicy: Never` were
+   refused, as was a pod naming no class once the non-preempting class was the default.
 6. `manifests_test`: the namespace carries the restricted label and the `latest` version.
 7. `bb test:native` on a K3s cluster: pending, run on that machine.
 8. clj-kondo and stratum-lint are clean.
