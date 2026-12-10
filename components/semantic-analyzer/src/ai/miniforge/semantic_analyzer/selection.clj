@@ -16,9 +16,11 @@
    copies every selected file into the LLM prompt.
 
    Layer 0: behavioral-rule filtering, path scope, path relativization,
-     size predicates, the tracked-file listing
-   Layer 1: changed-file judgeability and repo file selection for one rule
-     (over Layer 0)"
+     size predicates, the repository-binding git variables, the no-symlink
+     check
+   Layer 1: changed-file judgeability and the tracked-file listing (over
+     Layer 0)
+   Layer 2: repo file selection for one rule (over Layer 1)"
   (:require
    [ai.miniforge.policy-pack.interface :as policy-pack]
    [ai.miniforge.semantic-analyzer.limits :as limits]
