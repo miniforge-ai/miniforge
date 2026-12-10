@@ -124,6 +124,18 @@
   (is (= :anomalies.agent-environment-kubernetes/invalid-settings
          (anomaly/subtype (kubernetes/create-provider (kubernetes/default-settings))))))
 
+;; A kubeconfig may dial a local port-forward or tunnel as its server and
+;; name the API server certificate's hostname in tls-server-name.
+(def ^{:stratum 0} tunnel "https://127.0.0.1:9443")
+
+(def ^{:stratum 0} certificate-name "sandbox.example.invalid")
+
+(def ^{:stratum 0} certificate-mismatch
+  "What kubectl prints when it checks the certificate against the dialled
+   address instead of the hostname the certificate names."
+  (fx/failed-with (str "Unable to connect to the server: tls: failed to verify certificate: "
+                       "x509: certificate is valid for sandbox.example.invalid, not 127.0.0.1")))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} serviced
@@ -147,6 +159,21 @@
         (when (= ["get" "namespace"] (take 2 args))
           (reset! current [fx/other-server "b.cluster.example"]))
         (if config? (fx/result 0 configured) (answered-at reached args))))))
+
+(defn- ^{:stratum 1} tunneled-runner
+  "kubectl whose context dials `server` and, when `tls-name` is given,
+   verifies the certificate against that hostname. A cluster call answers
+   like `healthy` only when pinned to both; otherwise the certificate
+   check fails. Records each cluster call's server, TLS hostname and first
+   two arguments in `calls`."
+  [calls server tls-name]
+  (let [run (fx/provider-runner (atom []) healthy)]
+    (fn [settings args stdin]
+      (if (= ["config" "view"] (take 2 args))
+        (fx/result 0 (cond-> server tls-name (str "\n" tls-name)))
+        (let [pinned [(:kubernetes/server settings) (:kubernetes/tls-server-name settings)]]
+          (swap! calls conj (conj pinned (vec (take 2 args))))
+          (if (= pinned [server tls-name]) (run settings args stdin) certificate-mismatch))))))
 
 (defn- ^{:stratum 1} file-calls
   "Exec, write and read through `p` on the fixture target."
@@ -326,6 +353,20 @@
     {:calls @calls :earliest earliest :latest (kubectl/deadline-in budget-ms)}))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-preflight-through-a-tunnel-reaches-the-runtime-and-node-checks
+  (let [checks [["get" "--raw"] ["get" "runtimeclass"] ["get" "nodes"]]
+        probe (fn [calls server tls-name]
+                (protocol/probe (kubernetes/create-provider (fx/settings) (tunneled-runner calls server tls-name))
+                                fx/request))]
+    (testing "given a context that dials a tunnel and names the certificate's hostname → every check is pinned to both and passes"
+      (let [calls (atom [])]
+        (is (= [] (probe calls tunnel certificate-name)))
+        (is (= (mapv #(vector tunnel certificate-name %) checks) @calls))))
+    (testing "given a context with no separate hostname → the checks are pinned to the server alone and pass"
+      (let [calls (atom [])]
+        (is (= [] (probe calls fx/server nil)))
+        (is (= (mapv #(vector fx/server nil %) checks) @calls))))))
 
 (deftest ^{:stratum 2} test-calls-run-only-on-the-handles-cluster-and-profile
   (testing "given the read reaching another cluster, even one showing the same namespace UID → refused, nothing runs"
