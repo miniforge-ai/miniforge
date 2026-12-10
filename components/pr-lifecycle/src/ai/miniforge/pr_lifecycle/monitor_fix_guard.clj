@@ -21,10 +21,13 @@
    head branch by name, so the worktree must have that branch checked out,
    at the PR's head commit or a commit built on it (an earlier fix this
    cycle). A matching name alone is not enough: a fork's PR from its own
-   `main` would then commit onto, and push to, this repository's `main`."
+   `main` would then commit onto, and push to, this repository's `main`.
+   Git runs without the variables that bind it to another repository, as
+   the fix loop's own git commands do."
   (:require
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.schema.interface :as schema]
    [babashka.process :as process]
    [clojure.string :as str]))
@@ -32,9 +35,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} git-output
-  "Trimmed stdout of `git args` run in `dir`, or nil when git fails."
+  "Trimmed stdout of `git args` run in `dir`, or nil when git fails. The
+   environment is `release/local-git-env`: an inherited GIT_DIR or
+   GIT_WORK_TREE would otherwise point git at another repository."
   [dir & args]
-  (let [{:keys [exit out]} (apply process/sh {:dir (str dir)} "git" args)]
+  (let [{:keys [exit out]} (apply process/sh {:dir (str dir) :env (release/local-git-env)}
+                                  "git" args)]
     (when (zero? exit)
       (str/trim out))))
 

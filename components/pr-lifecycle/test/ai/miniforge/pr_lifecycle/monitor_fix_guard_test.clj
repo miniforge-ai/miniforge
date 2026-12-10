@@ -23,6 +23,7 @@
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
+   [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.test :refer [deftest is testing]]))
@@ -107,3 +108,15 @@
         (is (not (sut/head-builds-on? dir "0000000000000000000000000000000000000000")))
         (is (not (sut/head-builds-on? dir ""))))
       (finally (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 2} probes-use-the-local-git-env-test
+  (testing "git runs in the environment release/local-git-env gives, not this process's own"
+    (let [dir (temp-repo)
+          other (temp-repo)]
+      (try
+        (git! other "checkout" "-q" "-b" "other")
+        (with-redefs [release/local-git-env
+                      (constantly (assoc (into {} (System/getenv)) "GIT_DIR" (str other "/.git")))]
+          (is (= "other" (:branch (sut/checked-out-branch dir)))))
+        (is (= "feat/x" (:branch (sut/checked-out-branch dir))))
+        (finally (fs/delete-tree dir) (fs/delete-tree other))))))
