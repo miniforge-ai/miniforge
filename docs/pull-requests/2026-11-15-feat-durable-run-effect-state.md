@@ -16,7 +16,7 @@ It does not implement full stop, authorize an intervention, or fence dispatchers
 Forward cancellation cannot stand in for an irreversible all-workload stop.
 Run authority needs a durable state that missing files cannot silently reactivate.
 
-## Changes in detail
+## Changes in Detail
 
 Foundation layer, dependent on the protected-directory extraction in #2529.
 Existing execution-grant owns the state; no second capability broker is added.
@@ -33,7 +33,7 @@ The grant reader accepts an explicit identity key, preventing confused identitie
 Run and grant records share strict UTF-8, EDN, schema, and link checks.
 Record-file protection reuses the shared directory policy's owner and write checks.
 
-## Testing plan
+## Testing Plan
 
 Run both JVM products' complete execution-grant suites. Run the new run-state
 suite and explicit old-grant lookup regression against source and a fresh package.
@@ -55,7 +55,14 @@ grant lookup. Eight safety faults produced assertion-only failures in every
 runtime. Strict lint, inferred namespace-depth, workspace and task-classpath
 gates passed, including the final codec and transition-lock decomposition.
 
-## Deployment plan
+Merging main brought in PR #2570's interrupt-preserving grant store.
+Its new interrupt test called the grant reader without an identity key;
+the merge passes `:grant/id`, the key every grant read now names.
+On the merged tree, the execution-grant and file-durability suites passed
+154 tests and 1066 assertions. The execution-grant project integration
+namespaces passed 19 tests and 314 assertions.
+
+## Deployment Plan
 
 No caller is wired to these storage APIs in this increment. The host admission,
 issuance, and dispatch integration follows separately, with N4 authorization,
@@ -64,11 +71,16 @@ the runtime or an already accepted external request was stopped.
 Registration is for new-run admission, not reconstruction from missing storage.
 Durable workflow identity, authority-root binding, and terminality remain the
 host's responsibility.
+N8 section 3.5 requires the fence to be checked again at effect dispatch.
+When dispatch is wired, each dispatcher must call `read-run-authority` first
+and refuse on any anomaly, including the conflict from a busy transition.
 
-## Related issues/PRs
+## Related Issues/PRs
 
 PR #2528 defines the approved full-stop contract, including containment-only
 audit-outage handling. Merged PR #2529 supplies the protected-directory policy.
+PR #2555 qualifies local storage roots. This PR does not call it yet,
+so the two can merge in either order.
 
 ## Checklist
 
