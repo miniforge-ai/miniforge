@@ -23,6 +23,8 @@
             [ai.miniforge.llm.messages :as msg]
             [ai.miniforge.llm.protocols.records.llm-client]
             [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+            [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
+            [ai.miniforge.llm.protocols.impl.llm-client.stream-exec :as stream-exec]
             [ai.miniforge.llm.progress-monitor :as pm]
             [ai.miniforge.logging.interface :as log]
             [cheshire.core :as json]))
@@ -31,6 +33,13 @@
 
 ;; Test fixtures
 (def ^{:stratum 0} mock-response "This is a mock response")
+
+(deftest ^{:stratum 0} backend-credential-env-test
+  (testing "CLI backends name the env their CLI reads, HTTP backends their :api-key-env"
+    (is (= #{"ANTHROPIC_API_KEY" "CLAUDE_CODE_OAUTH_TOKEN"} (llm/backend-credential-env :claude)))
+    (is (= #{"ANTHROPIC_API_KEY" "OPENAI_API_KEY"} (llm/backend-credential-env :opencode)))
+    (is (= #{"OPENAI_API_KEY"} (llm/backend-credential-env :openai-api)))
+    (is (= #{} (llm/backend-credential-env nil)))))
 
 ;; Client creation tests
 (deftest ^{:stratum 0} create-client-test
@@ -122,7 +131,17 @@
     (is (= "hello" (llm/get-content {:success true :content "hello"}))))
 
   (testing "get-error extracts error"
-    (is (= {:type "err"} (llm/get-error {:success false :error {:type "err"}})))))
+    (is (= {:type "err"} (llm/get-error {:success false :error {:type "err"}}))))
+
+  (testing "max-turns-cut? reads the CLI's --max-turns cut, whatever the exit code"
+    (is (llm/max-turns-cut? {:success true :stop-reason "max_turns"}))
+    (is (llm/max-turns-cut? {:success false :stop-reason "max_turns"
+                             :error {:type "cli_error" :message "Next, run the tests."}}))
+    (is (not (llm/max-turns-cut? {:success true :stop-reason "end_turn"})))
+    (is (not (llm/max-turns-cut? {:success false :stop-reason "max_turns"
+                                  :error {:type "adaptive_timeout"
+                                          :timeout {:type :stream-idle}}}))
+        "a run the client cut routes as a timeout")))
 
 ;; Echo backend test moved to integration tests
 ;; (actual CLI calls belong in projects/miniforge/test)
@@ -172,7 +191,28 @@
                   :result {:usage {:input_tokens 1 :output_tokens 2}}})
           parsed (impl/parse-claude-stream-line line)]
       (is (= 42 (:num-turns parsed)))
-      (is (= "max_turns" (:stop-reason parsed))))))
+      (is (= "max_turns" (:stop-reason parsed)))))
+
+  (testing "a --max-turns cut reads as max_turns, not its last message's tool_use"
+    ;; The frame Claude Code 2.1.x writes (and exits 1 after) when the
+    ;; run reaches --max-turns.
+    (let [frame {:type "result"
+                 :subtype "error_max_turns"
+                 :is_error true
+                 :terminal_reason "max_turns"
+                 :stop_reason "tool_use"
+                 :num_turns 41
+                 :errors ["Reached maximum number of turns (40)"]
+                 :result nil}
+          parse #(impl/parse-claude-stream-line (json/generate-string %))]
+      (is (= "max_turns" (:stop-reason (parse frame))))
+      (is (= (:num_turns frame) (:num-turns (parse frame))))
+      (is (= "max_turns" (:stop-reason (parse (dissoc frame :subtype))))
+          "terminal_reason alone marks the cut")
+      (is (= "max_turns" (:stop-reason (parse (dissoc frame :terminal_reason))))
+          "subtype alone marks the cut")
+      (is (= "tool_use" (:stop-reason (parse (dissoc frame :subtype :terminal_reason))))
+          "without either marker the frame's stop_reason stands"))))
 
 (deftest ^{:stratum 0} parse-claude-stream-liveness-event-test
   (testing "rate_limit_event parses as a heartbeat — keeps stream supervision alive"
@@ -331,12 +371,27 @@
                   :error {:message "Rate limited"}})
           parsed (impl/parse-codex-stream-line line)]
       (is (true? (:done? parsed)))
-      (is (str/includes? (:delta parsed) "Rate limited"))))
+      (is (= (msg/t :cli-output.system/codex-stream-error {:message "Rate limited"}) (:delta parsed)))))
 
-  (testing "thread.started is ignored"
+  (testing "an error event without a message says so, whether the message is
+            missing or null"
+    (let [unknown (msg/t :cli-output.system/codex-stream-error
+                         {:message (msg/t :cli-output.system/codex-error-unknown)})]
+      (is (str/starts-with? unknown "\n") "the error starts on its own line")
+      (doseq [event [{:type "error"}
+                     {:type "error" :message nil}
+                     {:type "turn.failed" :error {}}
+                     {:type "turn.failed" :error {:message nil}}]]
+        (is (= unknown
+               (:delta (impl/parse-codex-stream-line (json/generate-string event))))
+            (pr-str event)))))
+
+  (testing "thread.started is a heartbeat naming the invocation"
     (let [line (json/generate-string {:type "thread.started" :thread_id "abc"})
           parsed (impl/parse-codex-stream-line line)]
-      (is (nil? parsed)))))
+      (is (true? (:heartbeat parsed)))
+      (is (= "abc" (:invocation-id parsed)))
+      (is (= "" (:delta parsed))))))
 
 (deftest ^{:stratum 0} parse-codex-stream-line-finish-reason-test
   (testing "turn.completed always sets :increment-turns true"
@@ -398,7 +453,18 @@
     (let [resp (impl/parse-cli-output "" 0)]
       (is (not (:success resp)))
       (is (= "empty_success_output" (get-in resp [:error :type])))
-      (is (some? (:anomaly resp))))))
+      (is (= (msg/t :cli-output.system/empty-success-output) (get-in resp [:error :message])))
+      (is (some? (:anomaly resp)))))
+
+  (testing "the CLI's limit notice as its whole output is a rate limit that quotes it"
+    (let [resp (impl/parse-cli-output "You've hit your limit · resets 7pm (America/Los_Angeles)" 0)]
+      (is (= "rate_limit" (get-in resp [:error :type])))
+      (is (= (msg/t :cli-output.system/claude-rate-limited
+                    {:notice "You've hit your limit · resets 7pm (America/Los_Angeles)"})
+             (get-in resp [:error :message])))
+      (is (str/includes? (get-in resp [:error :message])
+                         "You've hit your limit · resets 7pm (America/Los_Angeles)")
+          "the reset-time parse reads the notice inside the message"))))
 
 (deftest ^{:stratum 0} mock-client-response-includes-metrics-test
   (testing "mock client success response has :tokens and :usage"
@@ -585,7 +651,14 @@
                           :tags [(msg/t :rate-limit-test.system/security-tag)
                                  (msg/t :rate-limit-test.system/in-progress-tag)
                                  (msg/t :rate-limit-test.system/risk-tag)]}]}))))
-    (is (not (impl/rate-limited? nil)))))
+    (is (not (impl/rate-limited? nil))))
+
+  (testing "an answer that mentions a rate limit or HTTP 429 is not a notice"
+    (is (not (impl/rate-limited? "This PR adds a rate limit and returns HTTP 429.")))
+    (is (not (impl/rate-limited? "Fixed the 429 handling in the retry loop.")))
+    (is (not (impl/rate-limited? (str (apply str (repeat 40 "Implementation notes. "))
+                                      "Requests over quota get a rate limit exceeded error.")))
+        "a long answer is never read as a notice")))
 
 (deftest ^{:stratum 0} rate-limited-success-response-test
   (testing "rate limit content in success-response returns error"
@@ -869,9 +942,10 @@
                   {:backend :claude
                    :stream-exec-fn (fn [_cmd _on-line _opts]
                                      {:out "" :err "stream stderr" :exit 0})
-                   :exec-fn (fn
-                              ([_cmd]      {:out "fallback answer" :err "" :exit 0})
-                              ([_cmd _opts] {:out "fallback answer" :err "" :exit 0}))})
+                   :exec-fn (let [result (completion/mock-claude-output "fallback answer" 0)]
+                              (fn
+                                ([_cmd]      {:out result :err "" :exit 0})
+                                ([_cmd _opts] {:out result :err "" :exit 0})))})
           resp (llm/complete-stream client {:prompt "test"} #(swap! chunks conj %))]
       (is (:success resp))
       (is (= "fallback answer" (:content resp)))
@@ -879,6 +953,34 @@
                :done? true
                :content "fallback answer"}]
              @chunks)))))
+
+(deftest ^{:stratum 0} complete-stream-impl-empty-stream-fallback-opt-out-test
+  (testing "a request that opts out gets the empty stream back with no second call"
+    (let [buffered-calls (atom 0)
+          client (ai.miniforge.llm.protocols.records.llm-client/create-client
+                  {:backend :claude
+                   :stream-exec-fn (fn [_cmd _on-line _opts]
+                                     {:out "" :err "stream stderr" :exit 0})
+                   :exec-fn (fn
+                              ([_cmd] (swap! buffered-calls inc) {:out "fallback answer" :err "" :exit 0})
+                              ([_cmd _opts] (swap! buffered-calls inc) {:out "fallback answer" :err "" :exit 0}))})
+          resp (llm/complete-stream client {:prompt "test" :empty-stream-fallback? false}
+                                    (constantly nil))]
+      (is (zero? @buffered-calls))
+      (is (str/blank? (:content resp))))))
+
+(defn- ^{:stratum 0} recording-claude-client
+  "A claude client whose exec-fn and stream-exec-fn record every command
+   into `cmds` and return an empty successful result."
+  [cmds opts]
+  (let [record! (fn [cmd] (swap! cmds conj cmd) {:out "ok" :err "" :exit 0})]
+    (llm/create-client
+     (merge {:backend :claude
+             :stream-exec-fn (fn [cmd _on-line _opts] (record! cmd) {:out "" :err "" :exit 0})
+             :exec-fn (fn
+                        ([cmd] (record! cmd))
+                        ([cmd _opts] (record! cmd)))}
+            opts))))
 
 ;; Claude backend args-fn budget tests (PR #288)
 (deftest ^{:stratum 0} claude-args-fn-budget-usd-test
@@ -889,15 +991,20 @@
         (is (some #{"--max-budget-usd"} args))
         (is (some #{"2.5"} args))))
 
-    (testing "falls back to 0.10 when max-tokens set but no budget-usd"
+    (testing "falls back to the client default when max-tokens set but no budget-usd"
       (let [args (args-fn {:prompt "test" :max-tokens 8000})]
         (is (some #{"--max-budget-usd"} args))
-        (is (some #{"0.10"} args))))
+        (is (some #{"1.00"} args))))
+
+    (testing "the default clears the Claude CLI's fixed per-call cost (~$0.09-0.14)"
+      (let [args (args-fn {:prompt "test" :max-tokens 8000})
+            budget (second (drop-while #(not= "--max-budget-usd" %) args))]
+        (is (> (parse-double budget) 0.14))))
 
     (testing "budget-usd takes priority over max-tokens fallback"
       (let [args (args-fn {:prompt "test" :max-tokens 8000 :budget-usd 5.0})]
         (is (some #{"5.0"} args))
-        (is (not (some #{"0.10"} args)))))
+        (is (not (some #{"1.00"} args)))))
 
     (testing "no budget flag when neither budget-usd nor max-tokens"
       (let [args (args-fn {:prompt "test"})]
@@ -1006,7 +1113,7 @@
       (is (seq @output)))))
 
 (deftest ^{:stratum 0} stop-capture-process-waits-after-destroy-test
-  (testing "capture timeout waits again after forcible destroy before returning"
+  (testing "capture timeout waits again after forcible destroy, then reports the timeout, not the killed process's exit"
     (let [destroyed? (atom false)
           wait-calls (atom [])
           process (proxy [Process] []
@@ -1037,9 +1144,10 @@
                         5)]
             (is @destroyed?)
             (is (= [5 7] @wait-calls))
-            (is (= 0 (:exit result)))
+            (is (= -1 (:exit result))
+                "a shell whose child was killed first can exit 0 before its own kill lands")
             (is (= "" (:out result)))
-            (is (= "" (:err result)))))))))
+            (is (= "Process timed out" (:err result)))))))))
 
 (deftest ^{:stratum 0} complete-impl-passes-workdir-to-exec-fn-test
   (testing "non-streaming CLI completion runs in the requested workdir"
@@ -1066,7 +1174,7 @@
     (let [seen (atom nil)
           legacy-1-arity (fn [cmd]
                            (reset! seen cmd)
-                           {:out "ok" :err "" :exit 0})
+                           {:out (completion/mock-claude-output "ok" 0) :err "" :exit 0})
           client (ai.miniforge.llm.protocols.records.llm-client/create-client
                   {:backend :claude :exec-fn legacy-1-arity})
           resp (llm/complete client {:prompt "hello"})]
@@ -1183,7 +1291,7 @@
           "subprocess saw stdin content split by line"))))
 
 (defn- ^{:stratum 0} fake-stream-process
-  "Stub for `#'impl/start-stream-process!`. Returns a map matching the
+  "Stub for `#'stream-exec/start-stream-process!`. Returns a map matching the
    shape `stream-exec-fn` consumes, with a `Process` proxy whose
    stdout is `input-stream`. `.destroyForcibly` closes the supplied
    `on-destroy!` closure (used for tests that need to release a
@@ -1509,6 +1617,8 @@
                    :stats {:chunks 2 :unique-chunks 2 :files-written 0 :stagnant-cycles 0}}
           client (ai.miniforge.llm.protocols.records.llm-client/create-client
                   {:backend :claude
+                   ;; A priced model: even so, partial usage gets no cost estimate.
+                   :model "claude-sonnet-4-6"
                    :logger logger
                    :stream-exec-fn (fn [_cmd on-line _opts]
                                      (on-line (tool-line "mcp__context__context_read"))
@@ -1523,7 +1633,10 @@
              (:tools-called resp)))
       (is (= 2 (:tool-call-count resp)))
       (is (pos? (:tokens resp)) "tokens consumed before the cut are reported")
-      (is (contains? resp :cost-usd) "cost of the cut run is reported")
+      (is (true? (:usage-unavailable? resp))
+          "no result frame: the per-message tokens are a lower bound")
+      (is (not (contains? resp :cost-usd))
+          "no cost is estimated from partial usage; it would read as the call's cost")
       (let [entry (some #(when (= :agent/streaming-timeout (:log/event %)) %) @entries)]
         (is (= :warn (:log/level entry)))
         (is (= 2 (get-in entry [:data :tool-call-count])))
@@ -1544,6 +1657,29 @@
       (is (not (:success resp)))
       (is (nil? (:usage resp)))
       (is (= 0.42 (:cost-usd resp))))))
+
+(defn- ^{:stratum 0} assistant-frame
+  "A Claude stream-json assistant frame with `text`, written by `model`."
+  [model text]
+  (json/generate-string {:type "assistant"
+                         :message {:model model :content [{:type "text" :text text}]}}))
+
+(defn- ^{:stratum 0} fragment-frame
+  [text]
+  (json/generate-string {:type "stream_event" :event {:delta {:text text}}}))
+
+(defn- ^{:stratum 0} streamed-response
+  "The response of a streamed Claude run that emits `lines` and exits 0."
+  [lines]
+  (let [client (ai.miniforge.llm.protocols.records.llm-client/create-client
+                {:backend :claude
+                 :stream-exec-fn (fn [_cmd on-line _opts]
+                                   (doseq [line lines] (on-line line))
+                                   {:out "" :err "" :exit 0})})]
+    (llm/complete-stream client {:prompt "test"} (fn [_] nil))))
+
+(def ^{:stratum 0} ^:private long-answer
+  (json/generate-string {:claims (repeat 40 {:claim "Shipped the billing service."})}))
 
 (deftest ^{:stratum 0} parse-claude-stream-line-carries-per-message-usage-test
   (testing "assistant events surface :message-usage + :message-id"
@@ -1615,6 +1751,61 @@
       (is (= {:input-tokens 2400 :output-tokens 100} @accumulated-usage)))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} streaming-limit-notice-after-answer-text-test
+  (testing "the CLI's own limit notice after earlier answer text is a rate limit"
+    (let [resp (streamed-response [(assistant-frame "claude-opus-5" long-answer)
+                                   (assistant-frame "<synthetic>" "You've hit your limit · resets 7pm (America/Los_Angeles)")])]
+      (is (< 300 (count long-answer)) "the answer alone is longer than any notice")
+      (is (not (:success resp)))
+      (is (= "rate_limit" (get-in resp [:error :type])))
+      (is (= (msg/t :cli-output.system/claude-rate-limited
+                    {:notice "You've hit your limit · resets 7pm (America/Los_Angeles)"})
+             (get-in resp [:error :message])))))
+  (testing "a model's short final answer that mentions a limit is not a limit"
+    (let [resp (streamed-response [(assistant-frame "claude-opus-5" long-answer)
+                                   (assistant-frame "claude-opus-5" "{\"summary\":\"Added handling for too many requests.\"}")])]
+      (is (:success resp))))
+  (testing "a model answer after the CLI's notice ends the run as a success"
+    (let [resp (streamed-response [(assistant-frame "<synthetic>" "You've hit your limit · resets 7pm (America/Los_Angeles)")
+                                   (assistant-frame "claude-opus-5" long-answer)])]
+      (is (:success resp))))
+  (testing "a streamed fragment that mentions a limit is not a limit"
+    (let [resp (streamed-response [(fragment-frame long-answer)
+                                   (fragment-frame " and retries on rate limit exceeded.")])]
+      (is (:success resp)))))
+
+(deftest ^{:stratum 1} isolated-client-sends-isolation-flags-test
+  (testing "an isolated claude client sends the isolation flags on complete and complete-stream"
+    (let [cmds (atom [])
+          client (recording-claude-client cmds {:isolated? true})
+          supervised {:prompt "test" :supervision {:settings-path "/tmp/s.json"}}]
+      (llm/complete client supervised)
+      (llm/complete-stream client supervised (fn [_chunk] nil))
+      (is (<= 2 (count @cmds)))
+      (is (every? #(= ["--tools" ""] (take 2 (drop-while (complement #{"--tools"}) %))) @cmds))
+      (is (every? #(some #{"--setting-sources"} %) @cmds))
+      (is (every? #(some #{"--disable-slash-commands"} %) @cmds)))))
+
+(deftest ^{:stratum 1} sessionless-claude-call-is-isolated-test
+  (testing "a plain claude client isolates a call that carries no hook settings"
+    (let [cmds (atom [])
+          client (recording-claude-client cmds {})]
+      (llm/complete client {:prompt "test"})
+      (llm/complete-stream client {:prompt "test"} (fn [_chunk] nil))
+      (is (<= 2 (count @cmds)))
+      (is (every? #(= ["--tools" ""] (take 2 (drop-while (complement #{"--tools"}) %))) @cmds))
+      (is (every? #(some #{"--setting-sources"} %) @cmds))))
+
+  (testing "a call inside an artifact session (hook settings present) keeps its tools"
+    (let [cmds (atom [])
+          client (recording-claude-client cmds {})
+          supervised {:prompt "test" :supervision {:settings-path "/tmp/s.json"}}]
+      (llm/complete client supervised)
+      (llm/complete-stream client supervised (fn [_chunk] nil))
+      (is (<= 2 (count @cmds)))
+      (is (every? #(not-any? #{"--tools" "--disable-slash-commands"} %) @cmds))
+      (is (every? #(some #{"dontAsk"} %) @cmds)))))
 
 (deftest ^{:stratum 1} stagnation-fires-on-silence-without-keepalive-test
   (testing "without keepalive, a silent monitor stagnates after the threshold"
@@ -1773,8 +1964,8 @@
     ;; closes the pipe. With a stub probe-fn returning false, the
     ;; monitor fires within ~30ms (10ms interval × 3 strikes) and
     ;; forces stream-exec-fn to return. No real subprocess; portable.
-    (with-redefs [impl/start-stream-process! (fn [_cmd _opts]
-                                               (fake-blocking-stream-process))]
+    (with-redefs [stream-exec/start-stream-process! (fn [_cmd _opts]
+                                                      (fake-blocking-stream-process))]
       (let [handler (fn [_line] nil)
             monitor (pm/create-progress-monitor {:min-activity-interval-ms 1
                                                  :stagnation-threshold-ms  120000
@@ -1801,8 +1992,8 @@
   ;; `:echo` test backend) supply no `:backend-key`. The network
   ;; monitor must stay dormant so they keep working unchanged.
   (testing "without :backend-key, no probe traffic is generated"
-    (with-redefs [impl/start-stream-process! (fn [_cmd _opts]
-                                               (fake-eof-stream-process))]
+    (with-redefs [stream-exec/start-stream-process! (fn [_cmd _opts]
+                                                      (fake-eof-stream-process))]
       (let [probe-calls (atom 0)
             handler (fn [_line] nil)
             monitor (pm/create-progress-monitor {:min-activity-interval-ms 1})

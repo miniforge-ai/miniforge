@@ -22,11 +22,50 @@
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.llm.network-health :as nh]
-   [ai.miniforge.llm.protocols.impl.llm-client :as impl]))
+   [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+   [ai.miniforge.llm.protocols.impl.llm-client.settings :as settings])
+  (:import
+   (java.io EOFException)
+   (java.net SocketTimeoutException)
+   (java.security.cert CertPathBuilderException CertPathValidatorException
+                       CertificateException)
+   (javax.net.ssl SSLHandshakeException)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 ;------------------------------------------------------------------------------ Factories
+(def ^{:stratum 0} ^:private no-proxy-env
+  "Environment passed to `probe-network` so these tests send the
+   direct request whatever proxy variables the machine running them has."
+  {})
+
+(defn- ^{:stratum 0} healthy?
+  "The probe of `url` reports `:healthy`."
+  [url opts]
+  (= :healthy (nh/probe-network url opts)))
+
+(defn- ^{:stratum 0} unreachable?
+  "The probe of `url` reports `:unreachable`."
+  [url opts]
+  (= :unreachable (nh/probe-network url opts)))
+
+(defn- ^{:stratum 0} untrusted?
+  "The probe of `url` reports `:probe-untrusted`."
+  [url opts]
+  (= :probe-untrusted (nh/probe-network url opts)))
+
+(def ^{:stratum 0} ^:private no-trust-anchor-message
+  "What the JDK says when no certificate in its trust store anchors the
+   server's chain: a TLS-inspecting proxy's CA missing from the store."
+  "PKIX path building failed: unable to find valid certification path to requested target")
+
+(defn- ^{:stratum 0} tls-failure
+  "The SSLHandshakeException http-kit surfaces for a handshake that failed
+   with `cause`."
+  [^Throwable cause]
+  (doto (SSLHandshakeException. (ex-message cause))
+    (.initCause cause)))
+
 (defn- ^{:stratum 0} stub-http-client
   "Build an http-client stub matching `org.httpkit.client/request`'s
    shape (called with a request-map, returns a deref-able). The stub
@@ -62,92 +101,123 @@
   ;; Co-located with the rest of each backend's config in
   ;; `llm-client/backends` — comment review on PR #1051 moved the
   ;; lookup out of network-health so the probe primitive stays
-  ;; URL-driven and backend-agnostic.
-  (testing "known backends resolve to provider-specific URLs"
-    (is (= "https://api.anthropic.com/" (impl/probe-endpoint-for :claude)))
-    (is (= "https://api.openai.com/"    (impl/probe-endpoint-for :codex)))
-    (is (= "https://api2.cursor.sh/"    (impl/probe-endpoint-for :cursor)))
-    (is (= "http://localhost:11434/api/version"
-           (impl/probe-endpoint-for :ollama)))
-    (is (= "http://localhost:1234/v1/models"
-           (impl/probe-endpoint-for :openai-compat)))
-    (is (= "https://openrouter.ai/api/v1/models"
-           (impl/probe-endpoint-for :openrouter)))
-    (is (= "https://api.anthropic.com/" (impl/probe-endpoint-for :opencode))
-        "OpenCode defaults to Anthropic — the typical provider routing"))
+  ;; URL-driven and backend-agnostic. No environment variables, so a
+  ;; base URL set on the machine running the tests does not apply.
+  (with-redefs [settings/getenv-value (constantly nil)]
+    (testing "known backends resolve to provider-specific URLs"
+      (is (= "https://api.anthropic.com/" (impl/probe-endpoint-for :claude)))
+      (is (= "https://api.openai.com/"    (impl/probe-endpoint-for :codex)))
+      (is (= "https://api2.cursor.sh/"    (impl/probe-endpoint-for :cursor)))
+      (is (= "http://localhost:11434/api/version"
+             (impl/probe-endpoint-for :ollama)))
+      (is (= "http://localhost:1234/v1/models"
+             (impl/probe-endpoint-for :openai-compat)))
+      (is (= "https://openrouter.ai/api/v1/models"
+             (impl/probe-endpoint-for :openrouter)))
+      (is (= "https://api.anthropic.com/" (impl/probe-endpoint-for :opencode))
+          "OpenCode defaults to Anthropic — the typical provider routing"))
 
-  (testing "unknown backend falls through to the generic connectivity URL"
-    (is (= "https://1.1.1.1/" (impl/probe-endpoint-for :unrecognized-backend)))
-    (is (= "https://1.1.1.1/" (impl/probe-endpoint-for nil))
-        "nil backend key still resolves to the generic fallback")))
+    (testing "unknown backend falls through to the generic connectivity URL"
+      (is (= "https://1.1.1.1/" (impl/probe-endpoint-for :unrecognized-backend)))
+      (is (= "https://1.1.1.1/" (impl/probe-endpoint-for nil))
+          "nil backend key still resolves to the generic fallback"))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-;------------------------------------------------------------------------------ network-healthy? (URL-driven)
-(deftest ^{:stratum 1} network-healthy?-treats-any-http-response-as-up-test
+(defn- ^{:stratum 1} certificate-failures
+  "The certificate failures a TLS client raises, keyed by what its trust
+   store objected to. The JDK's own no-trust-anchor chain is
+   ValidatorException caused by SunCertPathBuilderException; java.base
+   does not export those sun.* classes, so their public parents stand in."
+  []
+  (let [no-path (CertPathBuilderException. no-trust-anchor-message)
+        no-trust-anchor (CertificateException. no-trust-anchor-message no-path)]
+    {:no-trust-anchor no-trust-anchor
+     :expired (CertPathValidatorException. "validity check failed")
+     :hostname-mismatch (CertificateException.
+                         "No subject alternative DNS name matching api.example.com found.")}))
+
+(defn- ^{:stratum 1} handshake-drops
+  "TLS handshakes cut short by the network, not refused by the trust store:
+   they must stay `:unreachable`."
+  []
+  {:peer-closed (tls-failure (EOFException. "SSL peer shut down incorrectly"))
+   :read-timeout (tls-failure (SocketTimeoutException. "Read timed out"))})
+
+(defn- ^{:stratum 1} cyclic-failure
+  "An SSLHandshakeException whose cause chain loops back on itself and
+   never reaches a certificate failure."
+  []
+  (let [inner (Exception. "inner")
+        outer (tls-failure inner)]
+    (.initCause inner outer)
+    outer))
+
+;------------------------------------------------------------------------------ probe-network (URL-driven)
+(deftest ^{:stratum 1} probe-network-treats-any-http-response-as-up-test
   ;; Connectivity is about TCP/TLS reach + an HTTP exchange; any status
   ;; code proves the network completed a round trip. 4xx is the common
   ;; case for an unauthenticated HEAD on api.anthropic.com (returns 405
   ;; method-not-allowed), and 5xx still proves connectivity.
   (let [test-url "https://api.example.com/"]
     (testing "2xx response → healthy"
-      (is (nh/network-healthy?
+      (is (healthy?
             test-url
-            {:http-client (stub-http-client {:status 200 :body ""})})))
+            {:env no-proxy-env :http-client (stub-http-client {:status 200 :body ""})})))
 
     (testing "4xx response → healthy (server reachable, just rejected the request)"
-      (is (nh/network-healthy?
+      (is (healthy?
             test-url
-            {:http-client (stub-http-client {:status 405 :body "Method Not Allowed"})}))
-      (is (nh/network-healthy?
+            {:env no-proxy-env :http-client (stub-http-client {:status 405 :body "Method Not Allowed"})}))
+      (is (healthy?
             test-url
-            {:http-client (stub-http-client {:status 401 :body "Unauthorized"})})))
+            {:env no-proxy-env :http-client (stub-http-client {:status 401 :body "Unauthorized"})})))
 
     (testing "5xx response → healthy (provider degraded but network is up)"
-      (is (nh/network-healthy?
+      (is (healthy?
             test-url
-            {:http-client (stub-http-client {:status 503 :body "Service Unavailable"})})))
+            {:env no-proxy-env :http-client (stub-http-client {:status 503 :body "Service Unavailable"})})))
 
     (testing "3xx redirect response → healthy"
-      (is (nh/network-healthy?
+      (is (healthy?
             test-url
-            {:http-client (stub-http-client {:status 301 :body ""
+            {:env no-proxy-env :http-client (stub-http-client {:status 301 :body ""
                                              :headers {"Location" "https://elsewhere"}})})))))
 
-(deftest ^{:stratum 1} network-healthy?-treats-connection-failure-as-down-test
+(deftest ^{:stratum 1} probe-network-treats-connection-failure-as-down-test
   (let [test-url "https://api.example.com/"]
     (testing ":error key (connection refused, DNS failure, etc.) → false"
-      (is (false? (nh/network-healthy?
+      (is (true? (unreachable?
                     test-url
-                    {:http-client (stub-http-client
+                    {:env no-proxy-env :http-client (stub-http-client
                                     {:error (java.net.ConnectException. "Connection refused")})}))))
 
     (testing "unknown-host exception → false"
-      (is (false? (nh/network-healthy?
+      (is (true? (unreachable?
                     test-url
-                    {:http-client (stub-http-client
+                    {:env no-proxy-env :http-client (stub-http-client
                                     {:error (java.net.UnknownHostException. "no such host")})}))))
 
     (testing "timeout exception → false"
-      (is (false? (nh/network-healthy?
+      (is (true? (unreachable?
                     test-url
-                    {:http-client (stub-http-client
+                    {:env no-proxy-env :http-client (stub-http-client
                                     {:error (java.net.SocketTimeoutException. "timeout")})}))))
 
     (testing "response missing :status field → false"
-      (is (false? (nh/network-healthy?
+      (is (true? (unreachable?
                     test-url
-                    {:http-client (stub-http-client {:body "anomalous"})}))))
+                    {:env no-proxy-env :http-client (stub-http-client {:body "anomalous"})}))))
 
     (testing "non-map response → false"
-      (is (false? (nh/network-healthy?
+      (is (true? (unreachable?
                     test-url
-                    {:http-client (stub-http-client nil)})))
-      (is (false? (nh/network-healthy?
+                    {:env no-proxy-env :http-client (stub-http-client nil)})))
+      (is (true? (unreachable?
                     test-url
-                    {:http-client (stub-http-client "not-a-map")}))))))
+                    {:env no-proxy-env :http-client (stub-http-client "not-a-map")}))))))
 
-(deftest ^{:stratum 1} network-healthy?-treats-thrown-exception-as-down-test
+(deftest ^{:stratum 1} probe-network-treats-thrown-exception-as-down-test
   ;; Regression for PR #1051 comment review: http-kit can surface
   ;; connection failures as a *thrown* exception rather than an
   ;; `:error` map. The probe must catch both shapes — otherwise it
@@ -156,53 +226,95 @@
   ;; supposed to encapsulate.
   (let [test-url "https://api.example.com/"]
     (testing "synchronous exception from the http-client → false"
-      (is (false? (nh/network-healthy?
+      (is (true? (unreachable?
                     test-url
-                    {:http-client (throwing-http-client
+                    {:env no-proxy-env :http-client (throwing-http-client
                                     (java.net.ConnectException. "Connection refused"))}))))
 
     (testing "exception on @deref → false"
-      (is (false? (nh/network-healthy?
+      (is (true? (unreachable?
                     test-url
-                    {:http-client (throwing-on-deref-http-client
+                    {:env no-proxy-env :http-client (throwing-on-deref-http-client
                                     (java.net.SocketTimeoutException. "timeout"))}))))
 
     (testing "RuntimeException from either path → false (defensive)"
-      (is (false? (nh/network-healthy?
+      (is (true? (unreachable?
                     test-url
-                    {:http-client (throwing-http-client
+                    {:env no-proxy-env :http-client (throwing-http-client
                                     (RuntimeException. "DNS resolver crash"))})))
-      (is (false? (nh/network-healthy?
+      (is (true? (unreachable?
                     test-url
-                    {:http-client (throwing-on-deref-http-client
+                    {:env no-proxy-env :http-client (throwing-on-deref-http-client
                                     (RuntimeException. "wat"))}))))))
 
 ;------------------------------------------------------------------------------ Request shape
-(deftest ^{:stratum 1} network-healthy?-sends-head-request-test
+(deftest ^{:stratum 1} probe-network-sends-head-request-test
   (testing "probe uses HEAD method against the URL it was given"
     (let [capture (atom {})]
-      (nh/network-healthy?
+      (nh/probe-network
         "https://api.anthropic.com/"
-        {:http-client (stub-http-client {:status 200} :capture capture)})
+        {:env no-proxy-env :http-client (stub-http-client {:status 200} :capture capture)})
       (is (= :head (get-in @capture [:last-request :method])))
       (is (= "https://api.anthropic.com/"
              (get-in @capture [:last-request :url]))
           "URL is the one the caller passed in — no internal mapping"))))
 
-(deftest ^{:stratum 1} network-healthy?-default-timeout-test
+(deftest ^{:stratum 1} probe-network-default-timeout-test
   (testing "default-probe-timeout-ms is propagated to the http-client"
     (let [capture (atom {})]
-      (nh/network-healthy?
+      (nh/probe-network
         "https://api.example.com/"
-        {:http-client (stub-http-client {:status 200} :capture capture)})
+        {:env no-proxy-env :http-client (stub-http-client {:status 200} :capture capture)})
       (is (= nh/default-probe-timeout-ms
              (get-in @capture [:last-request :timeout]))))))
 
-(deftest ^{:stratum 1} network-healthy?-custom-timeout-test
+(deftest ^{:stratum 1} probe-network-custom-timeout-test
   (testing ":timeout-ms in opts overrides the default"
     (let [capture (atom {})]
-      (nh/network-healthy?
+      (nh/probe-network
         "https://api.example.com/"
         {:timeout-ms  500
          :http-client (stub-http-client {:status 200} :capture capture)})
       (is (= 500 (get-in @capture [:last-request :timeout]))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+;------------------------------------------------------------------------------ TLS trust failures
+(deftest ^{:stratum 2} probe-network-reports-trust-failure-as-untrusted-test
+  (let [test-url "https://api.example.com/"]
+    (doseq [[kind failure] (certificate-failures)
+            :let [refused (tls-failure failure)]]
+      (testing (str "TLS handshake refused for " (name kind) " in :error → :probe-untrusted")
+        (is (untrusted?
+              test-url
+              {:env no-proxy-env :http-client (stub-http-client {:error refused})})))
+
+      (testing (str "TLS handshake refused for " (name kind) ", thrown → :probe-untrusted")
+        (is (untrusted?
+              test-url
+              {:env no-proxy-env :http-client (throwing-http-client refused)}))
+        (is (untrusted?
+              test-url
+              {:env no-proxy-env :http-client (throwing-on-deref-http-client refused)}))))
+
+    (testing "a certificate failure outside a TLS handshake is not a trust failure"
+      (let [bare (:no-trust-anchor (certificate-failures))]
+        (is (unreachable?
+              test-url
+              {:env no-proxy-env :http-client (stub-http-client {:error bare})}))))))
+
+(deftest ^{:stratum 2} probe-network-keeps-handshake-drops-unreachable-test
+  (let [test-url "https://api.example.com/"]
+    (doseq [[kind failure] (handshake-drops)]
+      (testing (str "TLS handshake cut short by " (name kind) " → :unreachable")
+        (is (unreachable?
+              test-url
+              {:env no-proxy-env :http-client (stub-http-client {:error failure})}))
+        (is (unreachable?
+              test-url
+              {:env no-proxy-env :http-client (throwing-http-client failure)}))))
+
+    (testing "a cause chain that loops back on itself ends → :unreachable"
+      (is (unreachable?
+            test-url
+            {:env no-proxy-env :http-client (stub-http-client {:error (cyclic-failure)})})))))

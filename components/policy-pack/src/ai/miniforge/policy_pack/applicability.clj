@@ -33,23 +33,19 @@
 
 ;; Rule applicability
 (defn ^{:stratum 0} rule-applies-to-artifact?
-  "Check if a rule applies to an artifact based on its path scope —
-   :file-globs minus :exclude-globs.
-
-   Delegates to `registry-support/path-in-scope?` rather than re-deriving
-   the rule: this predicate and `registry-support/rule-applies?` are two
-   independent entry points into the same question, and an exclusion
-   honoured by only one of them is worse than one honoured by neither.
+  "Check if a rule applies to an artifact based on its file globs and
+   exclude globs.
 
    Arguments:
    - rule - Rule with :rule/applies-to
-   - artifact - Artifact with :artifact/path
+   - artifact - Artifact with :artifact/path, or :artifact/paths when it
+     spans several files (the rule applies when any path matches)
 
    Returns:
    - true if rule applies, false otherwise"
   [rule artifact]
-  (registry-support/path-in-scope? (:rule/applies-to rule)
-                                   (:artifact/path artifact "")))
+  (let [{:keys [file-globs exclude-globs]} (:rule/applies-to rule)]
+    (registry-support/artifact-matches-globs? file-globs exclude-globs artifact)))
 
 (defn ^{:stratum 0} rule-applies-to-task?
   "Check if a rule applies to a task type.

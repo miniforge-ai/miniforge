@@ -24,6 +24,9 @@
    [clojure.string :as str]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.phase-software-factory.implement :as implement]
+   [ai.miniforge.phase-software-factory.implement-context :as impl-context]
+   [ai.miniforge.phase-software-factory.implement-result :as implement-result]
+   [ai.miniforge.phase-software-factory.messages :as messages]
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.loader :as loader]
    [ai.miniforge.agent.interface :as agent]
@@ -35,6 +38,28 @@
 
 (def ^{:stratum 0} phase-test-config-resource
   "config/phase/test-support-namespaces.edn")
+
+(def ^{:stratum 0} submit-mention
+  "The word `submit` in any case, as text naming the removed submit tool
+   spells it; `submission` does not match."
+  #"(?i)\bsubmit\b")
+
+(defn ^{:stratum 0} gate-denial
+  "One gate's denial in the :phase/gate-failures shape, one error per message."
+  [gate & messages]
+  (let [errors (mapv #(hash-map :message %) messages)]
+    [{:gate gate :errors errors}]))
+
+(defn ^{:stratum 0} verify-round
+  "One :execution/gate-failure-history entry for a denied verify round."
+  [gate-failures]
+  {:phase :verify :gate-failures gate-failures})
+
+(def ^{:stratum 0} dag-task-input
+  "The files and acceptance criteria `dag-sub-workflow/task-sub-input` puts
+   on a DAG task's sub-workflow input, from its plan task."
+  {:files-in-scope ["docs/architecture/adr-n5.md"]
+   :task/acceptance-criteria ["ADR file exists at docs/architecture/adr-n5.md"]})
 
 ;------------------------------------------------------------------------------ Test Fixtures
 (def ^{:stratum 0} mock-plan-result
@@ -67,7 +92,7 @@
 
 (deftest ^{:stratum 0} resolve-worktree-path-result-returns-anomaly-test
   (testing "missing implement worktree is available as anomaly data"
-    (let [result (#'implement/resolve-worktree-path-result {:execution/id :test})]
+    (let [result (#'impl-context/resolve-worktree-path-result {:execution/id :test})]
       (is (anomaly/anomaly? result))
       (is (= :invalid-input (:anomaly/type result)))
       (is (= :anomalies.phase/enter-failed (:anomaly/subtype result)))
@@ -86,22 +111,44 @@
 (deftest ^{:stratum 0} default-config-test
   (testing "implement phase has correct default configuration"
     (is (= :implementer (:agent implement/default-config)))
-    (is (= [:syntax :format :lint :codex-consultation :stale-references] (:gates implement/default-config)))
+    (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates implement/default-config)))
     (is (map? (:budget implement/default-config)))
     (is (= 30000 (get-in implement/default-config [:budget :tokens])))
-    (is (= 8 (get-in implement/default-config [:budget :iterations])))
+    (is (= 3 (get-in implement/default-config [:budget :iterations])))
     (is (= 600 (get-in implement/default-config [:budget :time-seconds])))))
+
+(deftest ^{:stratum 0} implement-re-entry-keeps-the-recorded-task-base-test
+  (testing "a resumed implement recovers the base its earlier attempt recorded, not the restored HEAD"
+    (is (= ["task-base"]
+           (#'impl-context/task-base-refs
+            {:execution/environment-metadata {:base-sha "restored-head"}
+             :execution/phase-results {:implement {:artifact {:code/base-refs ["task-base"]}}}}))))
+  (testing "with nothing recorded it computes fresh candidates"
+    (is (= ["restored-head"]
+           (#'impl-context/task-base-refs {:execution/environment-metadata {:base-sha "restored-head"}})))))
+
+(deftest ^{:stratum 0} capsule-file-reads-use-the-capsule-checkout-test
+  (testing "scope files are read from the capsule's checkout, not the host worktree path"
+    (let [seen (atom [])
+          ctx  {:execution/execute-fn (fn [_executor _env-id _cmd opts]
+                                        (swap! seen conj (:workdir opts))
+                                        {:data {:stdout "x" :exit-code 0}})
+                :execution/executor ::capsule
+                :execution/environment-id "env-1"
+                :execution/capsule-workdir "/workspace"}]
+      (#'impl-context/resolve-existing-files ctx {} "/host/worktrees/task-1" ["src/a.clj"])
+      (is (= ["/workspace"] (distinct @seen))))))
 
 (deftest ^{:stratum 0} phase-defaults-registration-test
   (testing "implement phase defaults are registered"
     (let [defaults (phase/phase-defaults :implement)]
       (is (some? defaults))
       (is (= :implementer (:agent defaults)))
-      (is (= [:syntax :format :lint :codex-consultation :stale-references] (:gates defaults))))))
+      (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates defaults))))))
 
 (deftest ^{:stratum 0} base-ref-candidates-include-resume-merge-base-ranges-test
   (testing "resumed workspaces diff from the original spec base to restored HEAD"
-    (let [candidates (#'implement/base-ref-candidates
+    (let [candidates (#'impl-context/base-ref-candidates
                       {:execution/environment-metadata {:base-sha "task-sha"
                                                         :base-branch "task-restored"}
                        :execution/opts {:resume-workspace {:branch "task-restored"}}
@@ -153,7 +200,7 @@
 
                          :else
                          {:data {:stdout "" :exit-code 1}}))
-          result (#'implement/load-files-from-capsule
+          result (#'impl-context/load-files-from-capsule
                   execute-fn :mock-executor :mock-env-id "/workspace"
                   ["src/core.clj" "src/util.clj"])]
       (is (= 2 (count result)))
@@ -167,7 +214,7 @@
                        (if (= cmd "cat '/workspace/src/exists.clj'")
                          {:data {:stdout "(ns exists)" :exit-code 0}}
                          {:data {:stdout "" :exit-code 1}}))
-          result (#'implement/load-files-from-capsule
+          result (#'impl-context/load-files-from-capsule
                   execute-fn :mock-executor :mock-env-id "/workspace"
                   ["src/exists.clj" "src/missing.clj"])]
       (is (= 1 (count result)))
@@ -175,7 +222,7 @@
 
 (deftest ^{:stratum 0} load-files-from-capsule-returns-nil-for-empty-scope-test
   (testing "load-files-from-capsule returns nil when no files in scope"
-    (is (nil? (#'implement/load-files-from-capsule
+    (is (nil? (#'impl-context/load-files-from-capsule
                (fn [& _] nil) :x :y "/w" [])))))
 
 (deftest ^{:stratum 0} load-files-from-capsule-shell-metacharacters-test
@@ -184,7 +231,7 @@
           execute-fn (fn [_executor _env-id cmd _opts]
                        (swap! captured-cmds conj cmd)
                        {:data {:stdout "content" :exit-code 0}})
-          _ (#'implement/load-files-from-capsule
+          _ (#'impl-context/load-files-from-capsule
              execute-fn :mock-executor :mock-env-id "/w"
              ["src/my file.clj" "src/$var.clj" "src/it's.clj"])]
       (is (= "cat '/w/src/my file.clj'" (nth @captured-cmds 0)))
@@ -200,25 +247,25 @@
           ctx {:execution/execute-fn execute-fn
                :execution/executor :mock
                :execution/environment-id :mock-env}
-          result (#'implement/resolve-existing-files
+          result (#'impl-context/resolve-existing-files
                   ctx nil "/workspace" ["src/a.clj"])]
       (is @capsule-called "Should have called execute-fn")
       (is (= 1 (count result))))))
 
 ;------------------------------------------------------------------------------ Rate-limit classifier (2026-04-17 widening)
-;; Tests for `rate-limit-in-result?` — it's private so we access via #'.
+;; Tests for `implement-result/rate-limit-in-result?`.
 (defn- ^{:stratum 0} rate-limit? [result]
-  (#'implement/rate-limit-in-result? result))
+  (implement-result/rate-limit-in-result? result))
 
 ;------------------------------------------------------------------------------ Network-drop classifier (PR-C of network-resilience stack)
-;; Tests for `network-drop-in-result?` — private, accessed via #'. PR-B's
+;; Tests for `implement-result/network-drop-in-result?`. PR-B's
 ;; network-monitor emits the verdict in three locations the classifier
 ;; matches against: the canonical agent result shape produced by
 ;; `result-boundary/error-response` (`[:error :data :timeout :type]`),
 ;; the raw exec-result shape (`[:timeout :type]`) for test harnesses,
 ;; and the formatted-error-message channel.
 (defn- ^{:stratum 0} network-drop? [result]
-  (#'implement/network-drop-in-result? result))
+  (implement-result/network-drop-in-result? result))
 
 ;------------------------------------------------------------------------------ Backend-timeout classifier (PR-C of phase-timeout stack)
 ;; Companion to the network-drop classifier — same three-location path
@@ -227,14 +274,14 @@
 ;; exclusive on `:timeout :type` so they never both fire on the same
 ;; result.
 (defn- ^{:stratum 0} backend-timeout? [result]
-  (#'implement/backend-timeout-in-result? result))
+  (implement-result/backend-timeout-in-result? result))
 
 (deftest ^{:stratum 0} preserve-consultation-no-consultation-unchanged-test
   (testing "no consultation on the full result -> lightweight result
             untouched (no empty :output key invented)"
     (let [lightweight {:status :success :environment-id :env}]
       (is (identical? lightweight
-                      (implement/preserve-consultation
+                      (implement-result/preserve-consultation
                        lightweight {:output {:code/summary "done"}}))))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -251,6 +298,11 @@
    :execution/metrics {:tokens 0 :duration-ms 0}
    :execution/phase-results {:plan {:result {:status :success
                                             :output mock-plan-result}}}})
+
+(deftest ^{:stratum 1} retry-instruction-names-no-submit-tool-test
+  (testing "given a retry → the instruction asks for files, not a submit call"
+    (is (nil? (re-find submit-mention
+                       (messages/t :implement/retry-instruction))))))
 
 (deftest ^{:stratum 1} rate-limit-classifier-detects-classic-keywords-test
   (testing "classic patterns from the narrow regex still match"
@@ -586,7 +638,26 @@
         (is (= :completed (get-in final-result [:phase :status])))
         (is (number? (get-in final-result [:execution/metrics :tokens]))
             "nil agent tokens accumulate as 0, not a throw")
-        (is (number? (get-in final-result [:phase :metrics :cost-usd])))))))
+        (is (not (contains? (get-in final-result [:phase :metrics]) :cost-usd))
+            "no agent cost: the phase reports none rather than a guess")))))
+
+(deftest ^{:stratum 2} leave-implement-drops-a-nil-agent-cost-test
+  (testing "an agent result whose metrics carry :cost-usd nil (the
+            implementer's already-implemented response on an unpriced model)
+            leaves no :cost-usd in the phase metrics: schema/Metrics allows
+            the key only as a number"
+    (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
+                  agent/invoke (fn [_ _ _]
+                                (response/success nil {:tokens 10 :duration-ms 100}))
+                  agent/curate-implement-output mock-curator-success]
+      (let [ctx (assoc (create-base-context) :execution/environment-id (random-uuid))
+            interceptor (phase/get-phase-interceptor {:phase :implement})
+            enter-result ((:enter interceptor) (assoc ctx :phase-config {:phase :implement}))
+            nil-cost (assoc-in enter-result [:phase :result :metrics]
+                               {:tokens 10 :duration-ms 100 :cost-usd nil})
+            final-result ((:leave interceptor) nil-cost)]
+        (is (not (contains? (get-in final-result [:phase :metrics]) :cost-usd)))
+        (is (= 10 (get-in final-result [:phase :metrics :tokens])))))))
 
 (deftest ^{:stratum 2} leave-implement-boundary-coerces-raw-invalid-metrics-test
   (testing "metrics that bypass the response builders (raw nil :tokens) are
@@ -606,7 +677,7 @@
             final-result ((:leave interceptor) tampered)]
         (is (number? (get-in final-result [:execution/metrics :tokens]))
             "boundary coerced the invalid metrics; no NPE")
-        (is (number? (get-in final-result [:phase :metrics :cost-usd]))))))
+        (is (number? (get-in final-result [:execution/metrics :cost-usd]))))))
   (testing "a non-map :metrics (wrong shape entirely) is coerced, not thrown"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
                   agent/invoke (fn [_ _ _]
@@ -763,6 +834,38 @@
         (is (nil? (get-in enter-result [:phase :result :raw-agent-status]))
             "no degraded-handoff means no :raw-agent-status sidecar")))))
 
+(deftest ^{:stratum 2} implement-retries-a-cut-turn-without-curating-it-test
+  ;; A turn cut at --max-turns or the :max-total ceiling leaves its partial
+  ;; work on disk. The curator would promote those files as a degraded
+  ;; handoff, or, with none on disk, end the phase on its terminal
+  ;; no-files verdict. The phase skips it and retries the turn instead.
+  (doseq [cut-by [:max-turns :max-total]
+          [on-disk curate] {"partial files"
+                            (fn [_]
+                              (response/success {:code/files [{:path "src/core.clj"
+                                                               :content "(ns core"
+                                                               :action :create}]}
+                                                {:metrics {:tokens 25 :duration-ms 50}}))
+                            "no files" mock-curator-no-files}]
+    (testing (str cut-by " cut with " on-disk " on disk")
+      (let [curated (atom false)]
+        (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
+                      agent/invoke (fn [_ _ _]
+                                     (response/error "Implement turn cut before it finished"
+                                                     {:data {:implementer/cut-by cut-by
+                                                             :partial-files ["src/core.clj"]}}))
+                      agent/curate-implement-output (fn [m] (reset! curated true) (curate m))]
+          (let [interceptor (phase/get-phase-interceptor {:phase :implement})
+                enter-result ((:enter interceptor)
+                              (assoc (create-base-context) :phase-config {:phase :implement}))
+                final-result ((:leave interceptor) enter-result)]
+            (is (false? @curated) "the cut turn's files are not curated")
+            (is (= cut-by (get-in enter-result [:phase :result :error :data :implementer/cut-by])))
+            (is (not (get-in enter-result [:phase :result :degraded-handoff?])))
+            (is (= :retrying (get-in final-result [:phase :status]))
+                "the phase retries the turn within its iteration budget")
+            (is (nil? (get-in final-result [:phase :verdict])))))))))
+
 (deftest ^{:stratum 2} implement-handles-agent-exception-test
   (testing "implement phase handles agent exceptions gracefully"
     (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
@@ -787,6 +890,23 @@
                (get-in result [:phase :result :error :message]))
             "Error message should be preserved")))))
 
+(deftest ^{:stratum 2} leave-implement-marks-a-thrown-turn-usage-unknown-test
+  (testing "an implementer turn that threw records unknown usage, not a measured 0 (#2378)"
+    (with-redefs [agent/create-implementer
+                  (fn [_] (agent/create-base-agent
+                           {:role :implementer
+                            :system-prompt "test"
+                            :invoke-fn (fn [_ _] (throw (InterruptedException. "watchdog")))
+                            :validate-fn (fn [_] {:valid? true})
+                            :repair-fn (fn [output _ _] output)}))
+                  agent/curate-implement-output mock-curator-error]
+      (let [interceptor (phase/get-phase-interceptor {:phase :implement})
+            entered ((:enter interceptor) (assoc (create-base-context)
+                                                 :phase-config {:phase :implement}))
+            left ((:leave interceptor) entered)]
+        (is (= 0 (get-in left [:phase :metrics :tokens])))
+        (is (true? (get-in left [:phase :metrics :usage-unavailable?])))))))
+
 ;; Interceptor Leave Tests
 (deftest ^{:stratum 2} leave-implement-records-metrics-test
   (testing "leave-implement records duration and token metrics"
@@ -810,11 +930,11 @@
         (is (= 1500 (get-in final-result [:phase :metrics :tokens]))
             "Token metrics should be recorded")
 
-        (is (= (* 1500 0.000015) (get-in final-result [:phase :metrics :cost-usd]))
-            "Cost-usd should be estimated from token count")
+        (is (not (contains? (get-in final-result [:phase :metrics]) :cost-usd))
+            "an agent that reported no cost gets no made-up cost")
 
-        (is (= (* 1500 0.000015) (get-in final-result [:execution/metrics :cost-usd]))
-            "Cost-usd should be merged into execution metrics")
+        (is (= 0.0 (get-in final-result [:execution/metrics :cost-usd]))
+            "unknown cost adds nothing to the execution total")
 
         (is (= :implement (first (get-in final-result [:execution :phases-completed])))
             "Implement should be added to phases-completed")))))
@@ -1052,6 +1172,43 @@
     (let [{:keys [task]} (implement/build-implement-task (create-base-context))]
       (is (not (contains? task :task/gate-failures))))))
 
+(deftest ^{:stratum 2} a-dag-task's-files-and-criteria-reach-the-implementer-test
+  ;; Linux dogfood run 18: the plan gave task A the ADR path in its files
+  ;; and acceptance criteria; the implementer, shown neither, picked
+  ;; another name, and review (scoped to the planned path) blocked.
+  (testing "given a DAG sub-workflow input → the task carries its files and
+            criteria, and the prompt shows each one"
+    (let [{files :files-in-scope criteria :task/acceptance-criteria} dag-task-input
+          ctx (update (create-base-context) :execution/input merge dag-task-input)
+          {:keys [task]} (implement/build-implement-task ctx)
+          text (agent/implementer-task->text task)]
+      (is (= files (:task/files-in-scope task)))
+      (is (= criteria (:task/acceptance-criteria task)))
+      (doseq [line (concat (map pr-str files) criteria)]
+        (is (str/includes? text (str "- " line))))))
+  (testing "given a hand-written plan's lone-string criterion → the prompt
+            renders it as one criterion"
+    (let [criterion (first (:task/acceptance-criteria dag-task-input))
+          ctx (update (create-base-context) :execution/input merge
+                      (assoc dag-task-input :task/acceptance-criteria criterion))
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (str/includes? (agent/implementer-task->text task) (str "- " criterion)))))
+  (testing "given an input with neither, empty ones (a DAG task's default
+            criteria are []), or a hand-written plan's scalars → neither
+            key, and no throw"
+    (doseq [input-extra [{} {:files-in-scope [] :task/acceptance-criteria []}
+                         {:files-in-scope :all :task/acceptance-criteria 3}]]
+      (let [ctx (update (create-base-context) :execution/input merge input-extra)
+            {:keys [task]} (implement/build-implement-task ctx)]
+        (is (not (contains? task :task/files-in-scope)))
+        (is (not (contains? task :task/acceptance-criteria))))))
+  (testing "given a spec run's scope, which the CLI runner nests under
+            :context → no task paths (they are reference files there)"
+    (let [ctx (assoc-in (create-base-context) [:execution/input :context :files-in-scope]
+                        (:files-in-scope dag-task-input))
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (not (contains? task :task/files-in-scope))))))
+
 (deftest ^{:stratum 2} build-implement-task-puts-failing-tests-in-front-test
   ;; Series 8 (2026-09-04): head 30 + tail 25 lines of a 6,681-line run
   ;; carried no FAIL block; the implementer re-ran the suite itself and
@@ -1100,6 +1257,49 @@
       (is (clojure.string/includes? text "[stale-references]"))
       (is (clojure.string/includes? text "bb.edn")))))
 
+(deftest ^{:stratum 2} earlier-gate-denials-reach-the-rendered-prompt-test
+  ;; Linux dogfood finding 40: policy-verify denied a throw at namespace
+  ;; load, then a silent config fallback; with only the latest denial in
+  ;; view the next attempt threw again, until the redirect cap.
+  (let [throw-denial    (gate-denial :policy-verify "throw at namespace load")
+        fallback-denial (gate-denial :policy-verify "invalid config silently ignored")
+        ctx (-> (create-base-context)
+                (assoc-in [:execution/phase-results :verify :phase/gate-failures]
+                          fallback-denial)
+                (assoc :execution/gate-failure-history
+                       (mapv verify-round [throw-denial fallback-denial throw-denial])))
+        {:keys [task]} (implement/build-implement-task ctx)
+        text (agent/implementer-task->text task)]
+    (testing "given three denied rounds → the latest stays current; the earlier
+              one rides its own key, once, without the latest"
+      (is (= fallback-denial (:task/gate-failures task)))
+      (is (= throw-denial (:task/earlier-gate-failures task))))
+    (testing "given earlier denials → the prompt renders both rounds"
+      (is (clojure.string/includes? text "throw at namespace load"))
+      (is (clojure.string/includes? text "invalid config silently ignored"))))
+  (testing "given a history holding only the latest denial → no earlier key"
+    (let [denial (gate-denial :tests-pass "1 test failed")
+          ctx (-> (create-base-context)
+                  (assoc-in [:execution/phase-results :verify :phase/gate-failures] denial)
+                  (assoc :execution/gate-failure-history [(verify-round denial)]))
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (= denial (:task/gate-failures task)))
+      (is (not (contains? task :task/earlier-gate-failures))))))
+
+(deftest ^{:stratum 2} earlier-gate-denials-are-compared-per-error-test
+  (testing "given one gate's rounds [A B], [A], then [B] current → A once
+            as earlier, B only as current"
+    (let [current (gate-denial :policy-verify "B")
+          rounds  [(gate-denial :policy-verify "A" "B")
+                   (gate-denial :policy-verify "A")
+                   current]
+          ctx (-> (create-base-context)
+                  (assoc-in [:execution/phase-results :verify :phase/gate-failures] current)
+                  (assoc :execution/gate-failure-history (mapv verify-round rounds)))
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (= current (:task/gate-failures task)))
+      (is (= (gate-denial :policy-verify "A") (:task/earlier-gate-failures task))))))
+
 (deftest ^{:stratum 2} leave-implement-max-total-cut-routes-as-backend-timeout-test
   ;; 2026-09-04 trap-bench series 9: the implementer used to promote files
   ;; written before a :max-total cut and the phase reported success. The
@@ -1133,6 +1333,80 @@
       (let [final-ctx (implement/leave-implement (ctx-at 3))]
         (is (= :failed (get-in final-ctx [:phase :status])))
         (is (= :implement/backend-timeout (get-in final-ctx [:phase :verdict])))))))
+
+(deftest ^{:stratum 2} leave-implement-retries-a-cut-turn-its-gates-denied-test
+  ;; Gates run on error results too, and a gate can deny a cut turn:
+  ;; :stale-references reads the worktree, where the partial work still is.
+  ;; The denial must not end the phase: the cut turn was never curated, and
+  ;; the turn is retried.
+  (doseq [[cut-by data] [[:max-turns {:num-turns 50}]
+                         [:max-total {:type "adaptive_timeout"
+                                      :timeout {:type :hard-limit
+                                                :elapsed-ms 1800042
+                                                :max-ms 1800000}
+                                      :llm/terminated-by :max-total}]]]
+    (testing (str cut-by " cut with a gate denial")
+      (let [ctx (-> (create-base-context)
+                    (assoc :phase {:name :implement
+                                   :agent :implementer
+                                   :status :running
+                                   :phase/status :failed
+                                   :phase/gate-errors [{:gate :syntax
+                                                        :errors [{:message "No artifact"}]}]
+                                   :iterations 1
+                                   :budget {:iterations 3}
+                                   :started-at (System/currentTimeMillis)
+                                   :result {:status :error
+                                            :error {:message "Implement turn cut before it finished"
+                                                    :data (assoc data
+                                                                 :implementer/cut-by cut-by
+                                                                 :partial-files ["src/core.clj"])}
+                                            :metrics {:tokens 8000 :duration-ms 1000}}}))
+            final-ctx (implement/leave-implement ctx)]
+        (is (= :retrying (get-in final-ctx [:phase :status])))
+        (is (nil? (get-in final-ctx [:phase :verdict])))))))
+
+(deftest ^{:stratum 2} a-cancelled-run-skips-the-curator-test
+  (testing "a cancelled agent turn gets no curator"
+    (let [curated (atom false)]
+      (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
+                    agent/invoke (fn [_ _ _] (response/failure (ex-info "run cancelled" {})))
+                    agent/curate-implement-output (fn [m] (reset! curated true) (mock-curator-success m))]
+        (let [ctx (-> (create-base-context)
+                      (assoc :phase-config {:phase :implement})
+                      (assoc-in [:execution/opts :control-state] (doto (es/create-control-state) es/cancel!)))
+              result ((:enter (phase/get-phase-interceptor {:phase :implement})) ctx)]
+          (is (false? @curated))
+          (is (= :run-stopped (get-in result [:phase :result :error :data :code])))))))
+  (testing "an agent turn that succeeded before the cancel is still curated, so its work is kept"
+    (let [curated (atom false)]
+      (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
+                    agent/invoke (fn [_ _ _] (response/success nil {:tokens 800 :duration-ms 1500}))
+                    agent/curate-implement-output (fn [m] (reset! curated true) (mock-curator-success m))]
+        (let [ctx (-> (create-base-context)
+                      (assoc :phase-config {:phase :implement})
+                      (assoc-in [:execution/opts :control-state] (doto (es/create-control-state) es/cancel!)))
+              result ((:enter (phase/get-phase-interceptor {:phase :implement})) ctx)]
+          (is (true? @curated))
+          (is (not= :run-stopped (get-in result [:phase :result :error :data :code]))))))))
+
+(deftest ^{:stratum 2} a-cancel-during-the-curator-is-recorded-with-the-agents-spend-test
+  (let [enter (fn [curate]
+                (let [cs (es/create-control-state)]
+                  (with-redefs [agent/create-implementer (fn [_] {:type :mock-implementer})
+                                agent/invoke (fn [_ _ _] (response/success nil {:tokens 800 :duration-ms 1500}))
+                                agent/curate-implement-output (fn [m] (es/cancel! cs) (curate m))]
+                    ((:enter (phase/get-phase-interceptor {:phase :implement}))
+                     (-> (create-base-context)
+                         (assoc :phase-config {:phase :implement})
+                         (assoc-in [:execution/opts :control-state] cs))))))]
+    (testing "a curator that fails after the cancel ends the phase as stopped, keeping the agent's spend"
+      (let [result (enter mock-curator-error)]
+        (is (= :run-stopped (get-in result [:phase :result :error :data :code])))
+        (is (= 800 (get-in result [:phase :result :metrics :tokens])))))
+    (testing "a curator that succeeded keeps its work: the cancel came after it was done"
+      (let [result (enter mock-curator-success)]
+        (is (not= :run-stopped (get-in result [:phase :result :error :data :code])))))))
 
 (use-fixtures :each
   (fn [f]

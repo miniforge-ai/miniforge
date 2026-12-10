@@ -475,15 +475,15 @@ PR Train extends Fleet Mode:
 
 ```bash
 # DAG management
-miniforge dag create "kiddom-infra" --description "Kiddom infrastructure repos"
-miniforge dag add-repo kiddom-infra github.com/kiddom/terraform-modules --type terraform-module
-miniforge dag add-repo kiddom-infra github.com/kiddom/terraform --type terraform-live
-miniforge dag add-edge kiddom-infra terraform-modules terraform --constraint module-before-live
-miniforge dag show kiddom-infra
-miniforge dag validate kiddom-infra
+miniforge dag create "example-infra" --description "Example infrastructure repos"
+miniforge dag add-repo example-infra github.com/example-org/terraform-modules --type terraform-module
+miniforge dag add-repo example-infra github.com/example-org/terraform --type terraform-live
+miniforge dag add-edge example-infra terraform-modules terraform --constraint module-before-live
+miniforge dag show example-infra
+miniforge dag validate example-infra
 
 # Train management
-miniforge train create "Add user auth" --dag kiddom-infra
+miniforge train create "Add user auth" --dag example-infra
 miniforge train add-pr user-auth terraform-modules#123
 miniforge train add-pr user-auth terraform#124
 miniforge train add-pr user-auth k8s-manifests#125

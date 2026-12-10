@@ -3,33 +3,38 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.workflow.chain-step-execution
   "Own child-run identity across step lifecycle effects."
-  (:require [ai.miniforge.event-stream.interface :as events]
-            [ai.miniforge.workflow.boundary.chain-step :as child]
+  (:require [ai.miniforge.workflow.boundary.chain-step :as child]
+            [ai.miniforge.workflow.chain-edge-execution :as edge]
+            [ai.miniforge.workflow.chain-publication :as publication]
+            [ai.miniforge.workflow.chain-step-publication :as terminal]
             [ai.miniforge.workflow.chain-outcome :as outcome]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} emit! [opts constructor & args]
-  (when-let [stream (:event-stream opts)]
-    (let [identity {:workflow/id (:workflow-id opts)}
-          event (apply constructor stream (concat args [identity]))]
-      (events/publish! stream event))))
+(defn- ^{:stratum 0} emission-failure [opts error]
+  (let [id (:workflow-id opts)
+        attributed (outcome/with-child-identity error id)]
+    (assoc (outcome/failure attributed)
+           :execution/id id :execution/emission-failure attributed)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} terminal! [opts chain-id step index result]
-  (if (outcome/completed? result)
-    (emit! opts events/chain-step-completed chain-id (:step/id step) index)
-    (emit! opts events/chain-step-failed chain-id (:step/id step) index (:execution/error result))))
+(defn- ^{:stratum 1} execute-started! [opts step index previous input]
+  (let [report (edge/prepare! step previous input opts)
+        child-opts (dissoc opts :chain/event-stream :chain/run-record :chain/definition-id :chain/upstream-workflow-id)
+        result (child/execute step report child-opts)
+        receipt (terminal/terminal! opts step index result)]
+    (if (outcome/failure-value? receipt)
+      (merge result (emission-failure opts (or (:execution/emission-failure result) receipt)))
+      result)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} step! [chain-id step index previous input opts]
-  (let [child-opts (assoc opts :workflow-id (random-uuid))]
-    (emit! child-opts events/chain-step-started chain-id (:step/id step) index (:step/workflow-id step))
-    (let [result (child/execute step previous input child-opts)]
-      (terminal! child-opts chain-id step index result)
-      result)))
+(defn ^{:stratum 2} step! [step index previous input opts]
+  (let [child-opts (assoc opts :workflow-id (random-uuid))
+        receipt (publication/emit-step! child-opts :chain/step-started step index {})]
+    (if (outcome/failure-value? receipt) (emission-failure child-opts receipt)
+        (execute-started! child-opts step index previous input))))
 
 (comment
   ::child-run-lifecycle)

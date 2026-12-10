@@ -16,10 +16,15 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.patterns.interface-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.edn :as edn]
+            [clojure.test :refer [deftest is testing]]
             [ai.miniforge.patterns.interface :as patterns]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} map-quoting-a-fence
+  "A map whose string quotes a fenced code sample."
+  {:note "Bind the match once:\n```clojure\n(when-let [m (re-find p s)] m)\n```"})
 
 (deftest ^{:stratum 0} md-heading-file-path-test
   (testing "matches file paths in markdown headings"
@@ -47,3 +52,18 @@
     (is (re-find patterns/rate-limit "Error 429: Too many requests"))
     (is (re-find patterns/rate-limit "You've hit your limit"))
     (is (re-find patterns/rate-limit "quota exceeded for this model"))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} fenced-map-quoting-a-fence
+  "`map-quoting-a-fence` in a ```clojure block, its string's newlines raw as
+   an LLM writes them, so the quoted fence starts a line."
+  (str "```clojure\n{:note \"" (:note map-quoting-a-fence) "\"}\n```"))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-fenced-form-keeps-a-quoted-fence-inside-the-form
+  (testing "given a fenced map whose string quotes a fenced sample → group 1 reads back as the whole map"
+    (is (= map-quoting-a-fence
+           (edn/read-string (second (re-find patterns/edn-fenced-form
+                                             fenced-map-quoting-a-fence)))))))

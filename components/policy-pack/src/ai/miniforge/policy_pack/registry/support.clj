@@ -26,11 +26,12 @@
 
    Layer 0: parse-datever, glob-matches? (a delegate to the `glob`
      namespace, which owns the pattern syntax), decode-signature,
-     dedupe-by-id
+     dedupe-by-id, artifact-paths
    Layer 1: compare-versions (over parse-datever), path-in-scope? (over
-     glob-matches?)
+     glob-matches?), artifact-matches-globs? (over glob-matches? and
+     artifact-paths)
    Layer 2: latest-version (over compare-versions), rule-applies? (over
-     path-in-scope?)"
+     artifact-matches-globs?)"
   (:require
    [ai.miniforge.policy-pack.glob :as glob]
    [clojure.string :as str]))
@@ -78,6 +79,14 @@
                 {}
                 rules)))
 
+(defn ^{:stratum 0} artifact-paths
+  "The paths an artifact covers: its `:artifact/paths` when it spans several
+   files, else its single `:artifact/path`, else `[\"\"]` (no path, which
+   matches no path-specific glob)."
+  [artifact]
+  (or (seq (:artifact/paths artifact))
+      [(:artifact/path artifact "")]))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} compare-versions
@@ -113,6 +122,17 @@
              (boolean (some #(glob-matches? % p) file-globs)))
          (not-any? #(glob-matches? % p) exclude-globs))))
 
+(defn ^{:stratum 1} artifact-matches-globs?
+  "True when any of the artifact's paths is in scope: it matches one of
+   `file-globs` (any path does when they are empty) and none of
+   `exclude-globs`."
+  [file-globs exclude-globs artifact]
+  (letfn [(matches-any? [globs path] (some #(glob-matches? % path) globs))
+          (in-scope? [path]
+            (and (or (empty? file-globs) (matches-any? file-globs path))
+                 (not (matches-any? exclude-globs path))))]
+    (boolean (some in-scope? (artifact-paths artifact)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} rule-applies?
@@ -120,11 +140,12 @@
 
    Context map:
    - :task - Task with :task/intent containing :intent/type
-   - :artifact - Artifact with :artifact/path, :artifact/type
+   - :artifact - Artifact with :artifact/path (or :artifact/paths when it
+     spans several files), :artifact/type
    - :repo - Repository with :repo/type
    - :phase - Current workflow phase keyword"
   [rule context]
-  (let [{:keys [task-types repo-types phases] :as applies-to}
+  (let [{:keys [task-types file-globs exclude-globs repo-types phases]}
         (:rule/applies-to rule)]
     (and
      ;; Task type filter
@@ -132,9 +153,8 @@
          (empty? task-types)
          (contains? task-types (get-in context [:task :task/intent :intent/type])))
 
-     ;; Path scope filter — globs minus exclusions
-     (path-in-scope? applies-to
-                     (get-in context [:artifact :artifact/path] ""))
+     ;; File glob filter
+     (artifact-matches-globs? file-globs exclude-globs (:artifact context))
 
      ;; Repo type filter
      (or (nil? repo-types)
