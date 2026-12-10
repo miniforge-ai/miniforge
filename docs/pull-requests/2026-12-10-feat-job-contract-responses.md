@@ -10,8 +10,8 @@
 
 Second PR for issue #2508, the hosted job API through which a consuming application runs published miniforge
 workflows. The first PR (branch `feat/job-contract`) adds the `job-contract` component with the request bodies, their
-JSON projection and the class-3 ADR. This PR adds the response records the service will send and the request hash
-that makes submits idempotent.
+JSON projection and the class-3 ADR, on top of the identity ports PR (`feat/caller-identity-ports`). This PR adds
+the response records the service will send and the request hash that makes submits idempotent.
 
 API surface class 3: customer extension, flat JSON under `/v1`.
 
@@ -36,6 +36,8 @@ key and same request hash, same run) needs a hash that does not change with JSON
 2. `digest`: the request hash is the content hash of a request's decoded value, tagged by request kind. Key order,
    whitespace and uuid case leave it unchanged; a submit and a control never share one.
 3. `interface`: exports the four records and `request-hash`.
+4. Wiring: `content-hash` joins the component's deps, the `job-service` project and its `workspace.edn` entry. The
+   first PR leaves it out because nothing there calls it.
 
 ## Design Notes
 
