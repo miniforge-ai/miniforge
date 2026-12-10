@@ -44,15 +44,18 @@
     (when (zero? (:exit r))
       (str/trim (:out r)))))
 
+(defn- ^{:stratum 0} posting-login
+  "The login gh is authenticated as, which the monitor's own replies are
+   posted under, or nil."
+  []
+  (let [result (prim/sh! "gh" "api" "user" "--jq" ".login")]
+    (when (zero? (:exit result))
+      (not-empty (str/trim (:out result))))))
+
 (defn- ^{:stratum 0} resolve-author
-  "Resolve the GitHub author login from `author-opt` flag, gh CLI, or `default-author`."
-  [author-opt default-author]
-  (or author-opt
-      (let [result (prim/sh! "gh" "api" "user" "--jq" ".login")]
-        (when (zero? (:exit result))
-          (let [login (str/trim (:out result))]
-            (when (seq login) login))))
-      default-author))
+  "Resolve the GitHub author login from `author-opt` flag, the gh `login`, or `default-author`."
+  [author-opt login default-author]
+  (or author-opt login default-author))
 
 (defn- ^{:stratum 0} parse-poll-interval
   "Parse poll-interval string in seconds, with bounds checking.
@@ -157,7 +160,7 @@
                            {:removed removed :remaining (count prs)})))
             (if (empty? prs)                                    ; F
               (display/print-info (messages/t :pr/monitor-worklist-empty))
-              (let [author (resolve-author nil (:default-self-author cli-cfg))]  ; G
+              (let [author (resolve-author nil (posting-login) (:default-self-author cli-cfg))]  ; G
                 (when-not author
                   (display/print-error (messages/t :pr/monitor-no-author))
                   (shared/exit! 1))
@@ -186,9 +189,14 @@
         cwd       (System/getProperty "user.dir")
         repo-path (or repo cwd)]
     (if author
-      (let [resolved (resolve-author author (:default-self-author cli-cfg))
+      (let [login    (posting-login)
+            resolved (resolve-author author login (:default-self-author cli-cfg))
             poll-ms  (parse-poll-interval poll-interval cli-cfg)
-            mon-opts (cond-> {:worktree-path repo-path :self-author resolved}
+            ;; The watched author can differ from the login the replies are
+            ;; posted as; filtering only the former would read the monitor's
+            ;; own replies as new requests.
+            mon-opts (cond-> {:worktree-path repo-path
+                              :self-author (or login resolved)}
                        poll-ms (assoc :poll-interval-ms poll-ms))]
         (run-monitor! mon-opts resolved opts))
       (resume-from-worklist! repo-path cli-cfg opts))))

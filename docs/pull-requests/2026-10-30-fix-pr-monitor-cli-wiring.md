@@ -77,6 +77,10 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    3. The handler renames the poller's `:pr/number` to `:pr/id` where the map enters the fix loop
       (`monitor-handlers/fix-loop-pr`). The fix loop and the event stream key a PR by `:pr/id`, as the monitor's
       own events already do; without the rename the fix loop's `:pr/fix-pushed` event carried `:pr/id nil`.
+9. The fresh (`--author`) path sets the monitor's `:self-author` to the login gh is authenticated as, which
+   is the login its replies are posted under, and to the `--author` value only when gh reports none. It was
+   always the `--author` value, so watching another login's PRs would read the monitor's own replies as new
+   change requests and spend fix budget on them. The work-list path already used the gh login.
 
 ## Testing Plan
 
@@ -111,6 +115,9 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    GitHub refuses the thread reply, the PR gets the one reply. An issue comment gets exactly one PR comment and
    no replies call (fails without the review-comment check in item 2). `fix-loop-test` checks that the
    follow-up gets the commit sha; `github-conversation-test` follows the rename.
+8. `pr-monitor-test/fresh-author-path-skips-worklist-test`: with `--author alice` and gh authenticated as
+   another login, the monitor's `:self-author` is the gh login. It fails with `:self-author` set from
+   `--author`.
 
 ## Deployment Plan
 

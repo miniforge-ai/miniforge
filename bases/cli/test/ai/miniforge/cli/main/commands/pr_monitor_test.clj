@@ -168,12 +168,15 @@
                     app-config/pr-monitor-config      (constantly cli-cfg)
                     display/print-info                (fn [_] nil)
                     display/print-error               (fn [_] nil)
-                    messages/t                        noop-t]
+                    messages/t                        noop-t
+                    ;; gh is authenticated as another login than --author
+                    process/sh                        (fn [& _] {:exit 0 :out "posting-bot\n" :err ""})]
         (run-cmd {:author "alice" :repo "/some/repo" :trusted-authors "jane, bob"}))
       (is (false? @loaded?) "fresh --author path must NOT load a work-list")
       (is (= "alice" @loop-author) "monitors the supplied author")
       (is (= "/some/repo" (:worktree-path @monitor-opts-seen)))
-      (is (= "alice" (:self-author @monitor-opts-seen)))
+      (is (= "posting-bot" (:self-author @monitor-opts-seen))
+          "its own replies are filtered by the login they are posted as")
       (is (fn? (:generate-fn @monitor-opts-seen)) "fixes need a generate-fn")
       (is (= #{"jane" "bob"} (:trusted-authors @monitor-opts-seen)))
       (is (= ::operator-logger (:logger @monitor-opts-seen)) "refusals reach the operator"))))
