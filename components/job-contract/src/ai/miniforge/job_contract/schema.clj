@@ -155,6 +155,7 @@
    fields the control carries and which job state it binds to."
   [:and
    [:map {:closed true}
+    [:api-version ApiVersion]
     [:control-id :uuid]
     [:kind ControlKind]
     [:expected Expected]
