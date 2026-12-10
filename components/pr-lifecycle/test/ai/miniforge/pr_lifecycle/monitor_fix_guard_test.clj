@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.monitor-fix-guard-test
-  "A change-request fix starts only with a generate-fn and the PR's branch
-   checked out, clean, in the monitor's worktree."
+  "A change-request fix starts only with a generate-fn and a clean
+   worktree that has the PR's branch checked out at the polled head, or at
+   the fix this monitor pushed on top of it."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
@@ -39,11 +40,21 @@
   {:worktree-path "/repo" :generate-fn (fn [& _] (swap! calls inc) nil)})
 
 (defn ^{:stratum 0} git!
-  "Run git in `dir` with a throwaway identity and no signing; return stdout trimmed."
+  "Run git in `dir` with a throwaway identity and no signing, without the
+   repository variables a git hook exports; return stdout trimmed."
   [dir & args]
-  (.trim ^String (:out (apply process/sh {:dir dir} "git"
+  (.trim ^String (:out (apply process/sh {:dir dir :env (release/local-git-env)} "git"
                               "-c" "user.email=t@example.com" "-c" "user.name=t"
                               "-c" "commit.gpgsign=false" args))))
+
+(def ^{:stratum 0} pr-x
+  "A PR on branch feat/x polled at commit c1."
+  {:pr/number 7 :pr/branch "feat/x" :pr/sha "c1"})
+
+(defn ^{:stratum 0} change-request
+  "A classified change-request comment with id `id`."
+  [id]
+  {:comment {:comment/id id :comment/body "Please rename foo"}})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -59,24 +70,33 @@
     dir))
 
 (deftest ^{:stratum 1} fix-refusal-test
-  (let [calls (atom 0)]
+  (let [calls (atom 0)
+        refusal (fn [head pushed]
+                  (with-redefs [sut/checked-out-branch (constantly head)
+                                sut/dirty? (constantly false)]
+                    (:reason (sut/fix-refusal (config calls) pr-x pushed))))]
     (testing "no generate-fn"
-      (is (= :no-generate-fn (:reason (sut/fix-refusal {:worktree-path "/repo"} {:pr/branch "feat/x"} nil)))))
+      (is (= :no-generate-fn (:reason (sut/fix-refusal {:worktree-path "/repo"} pr-x nil)))))
     (testing "another branch checked out"
-      (with-redefs [sut/checked-out-branch (constantly {:branch "main" :sha "c1"})]
-        (let [refusal (sut/fix-refusal (config calls) {:pr/branch "feat/x" :pr/sha "c1"} nil)]
-          (is (false? (:success? refusal)))
-          (is (= :worktree-not-on-pr-branch (:reason refusal))))))
-    (testing "the PR's branch name at another commit (a fork's same-named branch, or unpushed local work)"
-      (with-redefs [sut/checked-out-branch (constantly {:branch "main" :sha "upstream-tip"})]
-        (is (= :worktree-not-on-pr-branch
-               (:reason (sut/fix-refusal (config calls) {:pr/branch "main" :pr/sha "fork-tip"} nil))))))
-    (testing "the PR's branch at its polled head, or at the fix this monitor pushed on top of it"
-      (with-redefs [sut/checked-out-branch (constantly {:branch "feat/x" :sha "c2"})
-                    sut/dirty? (constantly false)]
-        (is (nil? (sut/fix-refusal (config calls) {:pr/branch "feat/x" :pr/sha "c2"} nil)))
-        (is (nil? (sut/fix-refusal (config calls) {:pr/branch "feat/x" :pr/sha "c1"} "c2")))))
+      (is (= :worktree-not-on-pr-branch (refusal {:branch "main" :sha "c1"} nil))))
+    (testing "the PR's branch name at another commit: unpublished local work, or a fork's same-named branch"
+      (is (= :worktree-not-on-pr-branch (refusal {:branch "feat/x" :sha "local"} nil))))
+    (testing "the PR's branch at its polled head"
+      (is (nil? (refusal {:branch "feat/x" :sha "c1"} nil))))
+    (testing "the PR's branch at the fix this monitor pushed on top of the polled head"
+      (is (nil? (refusal {:branch "feat/x" :sha "f1"} "f1"))))
+    (testing "git cannot read the checkout"
+      (is (= :worktree-not-on-pr-branch (refusal nil nil))))
     (is (zero? @calls))))
+
+(deftest ^{:stratum 1} pushed-head-test
+  (let [state (sut/record-pushed-head {} pr-x "f1")]
+    (testing "a push on top of the polled head is remembered for that head"
+      (is (= "f1" (sut/pushed-head state pr-x))))
+    (testing "a later poll of a new head forgets it"
+      (is (nil? (sut/pushed-head state (assoc pr-x :pr/sha "c2")))))
+    (testing "another PR has none"
+      (is (nil? (sut/pushed-head state (assoc pr-x :pr/number 8)))))))
 
 (deftest ^{:stratum 1} change-request-on-wrong-branch-is-not-fixed-test
   (testing "the handler refuses before spending budget or calling generate-fn"
@@ -87,57 +107,57 @@
                     state/get-or-create-budget (fn [_ pr-number] (budget/create-budget pr-number {}))
                     state/change-budget! (fn [& _] (reset! budget-changed true))]
         (is (= :worktree-not-on-pr-branch
-               (:reason (handlers/handle-change-request
-                         monitor {:pr/number 7 :pr/branch "feat/x" :pr/sha "c1"}
-                         {:comment {:comment/id 1 :comment/body "Please rename foo"}})))))
+               (:reason (handlers/handle-change-request monitor pr-x (change-request 1))))))
       (is (zero? @calls))
       (is (false? @budget-changed)))))
 
 (deftest ^{:stratum 1} fixes-in-one-cycle-test
-  (testing "after a pushed fix the next change request on the same polled head may build on it; no other commit may"
+  (testing "after a pushed fix, the next change request on the same polled head may build on it; another commit may not"
     (let [head (atom "c1")
           fixes (atom 0)
-          monitor (atom {:config (config (atom 0)) :evidence {:comments-addressed 0 :fixes-pushed []}})
-          pr-info {:pr/number 7 :pr/branch "feat/x" :pr/sha "c1"}
-          fix! #(handlers/handle-change-request monitor pr-info {:comment {:comment/id % :comment/body "Rename foo"}})]
+          monitor (atom {:config (config (atom 0))
+                         :evidence {:comments-addressed 0 :fixes-pushed []}})]
       (with-redefs [sut/checked-out-branch (fn [_] {:branch "feat/x" :sha @head})
                     sut/dirty? (constantly false)
                     state/get-or-create-budget (fn [_ pr-number] (budget/create-budget pr-number {}))
                     state/change-budget! (fn [_ _ pr-budget f & _] (f pr-budget))
-                    fix-loop/run-fix-loop (fn [& _] {:success? true :commit-sha (reset! head (str "f" (swap! fixes inc)))})
+                    fix-loop/run-fix-loop (fn [& _]
+                                            (reset! head (str "f" (swap! fixes inc)))
+                                            {:success? true :commit-sha @head})
                     poller/post-comment (fn [& _] (dag/ok {:comment-posted true}))]
-        (is (:success? (fix! 1)))
-        (is (:success? (fix! 2)))
+        (is (:success? (handlers/handle-change-request monitor pr-x (change-request 1))))
+        (is (:success? (handlers/handle-change-request monitor pr-x (change-request 2))))
         (reset! head "local")
-        (is (= :worktree-not-on-pr-branch (:reason (fix! 3))))
-        (is (= 2 @fixes))
-        (is (nil? (sut/pushed-head @monitor (assoc pr-info :pr/sha "f2"))) "a new poll forgets the push")))))
+        (is (= :worktree-not-on-pr-branch
+               (:reason (handlers/handle-change-request monitor pr-x (change-request 3)))))
+        (is (= 2 @fixes))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} real-checkout-test
   (let [dir (temp-repo)
-        pr-sha (git! dir "rev-parse" "HEAD")]
+        pr-sha (git! dir "rev-parse" "HEAD")
+        pr-info (assoc pr-x :pr/sha pr-sha)
+        guard (fn [pushed] (:reason (sut/fix-refusal {:worktree-path dir :generate-fn (fn [& _])}
+                                                     pr-info pushed)))]
     (try
       (testing "branch and commit are read from the checkout"
-        (is (= {:branch "feat/x" :sha pr-sha} (sut/checked-out-branch dir))))
-      (testing "an untracked file, or a change to a tracked one, would be committed with the fix"
+        (is (= {:branch "feat/x" :sha pr-sha} (sut/checked-out-branch dir)))
+        (is (nil? (guard nil))))
+      (testing "an untracked file would be committed with the fix"
         (spit (str dir "/notes.txt") "local notes")
-        (is (= :worktree-dirty (:reason (sut/fix-refusal {:worktree-path dir :generate-fn (fn [& _])}
-                                                         {:pr/branch "feat/x" :pr/sha pr-sha} nil))))
-        (fs/delete (str dir "/notes.txt"))
+        (is (= :worktree-dirty (guard nil)))
+        (fs/delete (str dir "/notes.txt")))
+      (testing "an uncommitted change to a tracked file would be too"
         (spit (str dir "/README") "edited")
-        (is (sut/dirty? dir))
+        (is (= :worktree-dirty (guard nil)))
         (git! dir "checkout" "-q" "--" "README")
-        (is (not (sut/dirty? dir))))
-      (testing "a local commit on top of the PR's head that this monitor did not push is refused"
+        (is (nil? (guard nil))))
+      (testing "a local commit on top of the PR head that this monitor did not push"
         (git! dir "commit" "-q" "--allow-empty" "-m" "unpushed")
-        (is (= :worktree-not-on-pr-branch
-               (:reason (sut/fix-refusal {:worktree-path dir :generate-fn (fn [& _])}
-                                         {:pr/branch "feat/x" :pr/sha pr-sha} nil)))))
-      (testing "the same commit, pushed by this monitor as a fix, is not"
-        (is (nil? (sut/fix-refusal {:worktree-path dir :generate-fn (fn [& _])}
-                                   {:pr/branch "feat/x" :pr/sha pr-sha} (git! dir "rev-parse" "HEAD")))))
+        (is (= :worktree-not-on-pr-branch (guard nil))))
+      (testing "the same commit, pushed by this monitor as a fix"
+        (is (nil? (guard (git! dir "rev-parse" "HEAD")))))
       (finally (fs/delete-tree dir)))))
 
 (deftest ^{:stratum 2} probes-use-the-local-git-env-test

@@ -20,13 +20,13 @@
    writes and commits in the monitor's worktree and then pushes the PR's
    head branch by name, so the worktree must have that branch checked out,
    with no uncommitted or untracked files (the implementer collects every
-   dirty file into its fix), at exactly the PR's polled head commit or the commit this monitor
-   pushed on top of it (an earlier fix this cycle). Any other commit could
-   be unpublished local history that the push would publish. A matching
-   name alone is not enough: a fork's PR from its own `main` would then
-   commit onto, and push to, this repository's `main`.
-   Git runs without the variables that bind it to another repository, as
-   the fix loop's own git commands do."
+   dirty file into its fix), at exactly the PR's polled head commit or the
+   commit this monitor pushed on top of it (an earlier fix this cycle).
+   Any other commit could be unpublished local history the push would
+   publish. A matching name alone is not enough either: a fork's PR from
+   its own `main` would then commit onto, and push to, this repository's
+   `main`. Git runs without the variables that bind it to another
+   repository, as the fix loop's own git commands do."
   (:require
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.messages :as messages]
@@ -61,6 +61,16 @@
   [state pr-info sha]
   (assoc-in state [:fix-heads (:pr/number pr-info)] {:polled (:pr/sha pr-info) :pushed sha}))
 
+(defn ^{:stratum 0} refuse
+  "Log the refusal `message-key` (with `params`) and return it as a fix
+   handler result carrying `data` and :reason `reason`."
+  [logger reason message-key params data]
+  (let [message (messages/system-t message-key params)]
+    (when logger
+      (log/warn logger :pr-monitor (keyword "handler" (name reason))
+                {:message message :data data}))
+    (schema/failure :fix message (assoc data :reason reason))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} checked-out-branch
@@ -87,30 +97,20 @@
    :generate-fn :logger); `pushed` is the commit this monitor pushed on
    top of the PR's polled head (`pushed-head`), or nil."
   [{:keys [worktree-path generate-fn logger]} pr-info pushed]
-  (let [{branch :pr/branch sha :pr/sha} pr-info
+  (let [{branch :pr/branch sha :pr/sha number :pr/number} pr-info
         head (when generate-fn (checked-out-branch worktree-path))]
     (cond
       (not generate-fn)
-      (let [message (messages/system-t :monitor/fix-without-generate-fn)]
-        (when logger
-          (log/warn logger :pr-monitor :handler/no-generate-fn {:message message}))
-        (schema/failure :fix message {:reason :no-generate-fn}))
+      (refuse logger :no-generate-fn :monitor/fix-without-generate-fn {} {})
 
       (or (str/blank? branch)
           (not= branch (:branch head))
           (not (contains? (disj #{sha pushed} nil) (:sha head))))
-      (let [message (messages/system-t :monitor/worktree-not-on-pr-branch
-                                       {:branch branch :checked-out (:branch head)
-                                        :sha sha :head (:sha head) :path worktree-path})]
-        (when logger
-          (log/warn logger :pr-monitor :handler/worktree-not-on-pr-branch
-                    {:message message :data {:pr-number (:pr/number pr-info)}}))
-        (schema/failure :fix message {:reason :worktree-not-on-pr-branch
-                                      :pr/branch branch :pr/sha sha :checked-out head}))
+      (refuse logger :worktree-not-on-pr-branch :monitor/worktree-not-on-pr-branch
+              {:branch branch :checked-out (:branch head) :sha sha :head (:sha head)
+               :path worktree-path}
+              {:pr-number number :pr/branch branch :pr/sha sha :checked-out head})
 
       (dirty? worktree-path)
-      (let [message (messages/system-t :monitor/worktree-dirty {:path worktree-path})]
-        (when logger
-          (log/warn logger :pr-monitor :handler/worktree-dirty
-                    {:message message :data {:pr-number (:pr/number pr-info)}}))
-        (schema/failure :fix message {:reason :worktree-dirty})))))
+      (refuse logger :worktree-dirty :monitor/worktree-dirty {:path worktree-path}
+              {:pr-number number}))))
