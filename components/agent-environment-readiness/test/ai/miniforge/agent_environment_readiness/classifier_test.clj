@@ -1,0 +1,107 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-readiness.classifier-test
+  (:require
+   [ai.miniforge.agent-environment-readiness.fixtures :as fx]
+   [ai.miniforge.agent-environment-readiness.interface :as readiness]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} triggers
+  "One change to the ready evidence for each reason, in precedence order. The
+   timeout drops the first check's result, so its step comes before the
+   failed check's: step order alone does not decide."
+  [[:reason/policy-refused #(assoc-in % [:evidence/observed :observed/refusals] ["pods \"api-0\" is forbidden"])]
+   [:reason/image-architecture-mismatch
+    #(assoc-in % [:evidence/observed :observed/workloads 1 :workload/pods 0 :pod/node-architecture] "s390x")]
+   [:reason/service-without-endpoints
+    #(assoc-in % [:evidence/observed :observed/services 1 :service/ready-endpoints] #{})]
+   [:reason/dependency-unready #(assoc-in % [:evidence/observed :observed/workloads 2 :workload/ready] 0)]
+   [:reason/job-failed #(assoc-in % [:evidence/observed :observed/jobs 0 :job/status] :job/failed)]
+   [:reason/check-failed #(assoc-in % [:evidence/results 1 :result/status] 503)]
+   [:reason/readiness-timeout #(update % :evidence/results (comp vec rest))]
+   [:reason/command-failed #(assoc % :evidence/command-exit-code 1)]])
+
+(defn- ^{:stratum 0} verdict [evidence] (readiness/classify fx/declaration evidence))
+
+(defn- ^{:stratum 0} exit-code
+  [reason]
+  (some #(when (= reason (:reason/key %)) (:reason/exit-code %)) (readiness/reasons)))
+
+(defn- ^{:stratum 0} outcome [v] ((juxt :readiness/ready? :readiness/reason :readiness/exit-code) v))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-ready-evidence-is-ready
+  (let [v (verdict fx/evidence)]
+    (is (m/validate readiness/Verdict v))
+    (is (= [true nil 0] (outcome v)))
+    (is (every? #(= :outcome/applied (:step/outcome %)) (:readiness/steps v)))
+    (is (= {:endpoint/service "api" :endpoint/dns (str "api." fx/namespace-name ".svc.cluster.local")
+            :endpoint/port 3000 :environment/uid fx/environment-uid}
+           (second (:readiness/endpoints v))))))
+
+(deftest ^{:stratum 1} test-invalid-input-is-an-anomaly
+  (is (= :anomalies.agent-environment-readiness/invalid-declaration
+         (anomaly/subtype (readiness/classify {} fx/evidence))))
+  (is (= :anomalies.agent-environment-readiness/invalid-evidence (anomaly/subtype (verdict {})))))
+
+(deftest ^{:stratum 1} test-each-reason-decides-alone
+  (doseq [[reason trigger] triggers
+          :let [v (verdict (trigger fx/evidence))]]
+    (is (m/validate readiness/Verdict v) (str reason))
+    (is (= [false reason (exit-code reason)] (outcome v)) (str reason))
+    (is (= [] (:readiness/endpoints v)) (str reason))))
+
+(deftest ^{:stratum 1} test-the-first-reason-in-precedence-decides
+  (doseq [i (range (count triggers))
+          :let [v (verdict (reduce (fn [e [_ trigger]] (trigger e)) fx/evidence (drop i triggers)))]]
+    (is (= (first (nth triggers i)) (:readiness/reason v)))
+    (is (= (set (map first (drop i triggers))) (set (keep :step/reason (:readiness/steps v)))))))
+
+(deftest ^{:stratum 1} test-checks-pass-only-on-their-expectation
+  (doseq [[i observation] [[2 {:result/connected? false}] [3 {:result/exit-code 1}] [4 {:result/timed-out? true}]
+                           [0 {:result/exit-code 0}] [3 {:result/status 200}]]
+          :let [result (assoc observation :result/check (get-in fx/evidence [:evidence/results i :result/check]))]]
+    (is (= :reason/check-failed (:readiness/reason (verdict (assoc-in fx/evidence [:evidence/results i] result))))
+        (str observation))))
+
+(deftest ^{:stratum 1} test-command-exit-zero-never-means-ready
+  (is (true? (:readiness/ready? (verdict (assoc fx/evidence :evidence/command-exit-code 0)))))
+  (doseq [[reason trigger] (butlast triggers)]
+    (is (false? (:readiness/ready? (verdict (assoc (trigger fx/evidence) :evidence/command-exit-code 0))))
+        (str reason)))
+  (is (= :reason/readiness-timeout
+         (:readiness/reason (verdict (assoc fx/evidence :evidence/command-exit-code 0 :evidence/results []))))))
+
+(deftest ^{:stratum 1} test-failed-steps-name-what-they-saw
+  (testing "an unready workload's pod reasons"
+    (let [v (verdict (-> fx/evidence
+                         (assoc-in [:evidence/observed :observed/workloads 2 :workload/ready] 0)
+                         (assoc-in [:evidence/observed :observed/workloads 2 :workload/pods 0 :pod/waiting-reasons]
+                                   #{"CrashLoopBackOff"})))]
+      (is (= {:step/name :workload-ready/queue-worker :step/outcome :outcome/failed
+              :step/reason :reason/dependency-unready :step/causes #{"CrashLoopBackOff"}}
+             (some #(when (= :workload-ready/queue-worker (:step/name %)) %) (:readiness/steps v))))))
+  (testing "a Job still running leaves a dependency unready"
+    (is (= :reason/dependency-unready
+           (:readiness/reason (verdict (assoc-in fx/evidence [:evidence/observed :observed/jobs 0 :job/status]
+                                                 :job/running)))))))

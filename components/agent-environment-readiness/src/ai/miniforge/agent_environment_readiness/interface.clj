@@ -21,9 +21,11 @@
    into a verdict. A verdict that is not ready names the reason that decides
    it and that reason's fixed exit code."
   (:require
+   [ai.miniforge.agent-environment-readiness.classifier :as classifier]
    [ai.miniforge.agent-environment-readiness.declaration :as declaration]
    [ai.miniforge.agent-environment-readiness.observed :as observed]
    [ai.miniforge.agent-environment-readiness.reasons :as reasons]
+   [ai.miniforge.agent-environment-readiness.validation :as validation]
    [ai.miniforge.agent-environment-readiness.verdict :as verdict]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -39,6 +41,15 @@
 (def ^{:stratum 0} EndpointRef "Where a ready Service is reached, by cluster DNS name." verdict/EndpointRef)
 
 (def ^{:stratum 0} Verdict "Ready, or the reason that decides it and its exit code." verdict/Verdict)
+
+(defn ^{:stratum 0} classify
+  "The verdict for `evidence` against `declaration`, or an invalid-input
+   anomaly when either fails its schema."
+  [declaration evidence]
+  (or (validation/failure :anomalies.agent-environment-readiness/invalid-declaration
+                          declaration/Declaration declaration)
+      (validation/failure :anomalies.agent-environment-readiness/invalid-evidence verdict/Evidence evidence)
+      (classifier/classify declaration evidence)))
 
 (defn ^{:stratum 0} reasons
   "Each reason and its exit code, in precedence order."
