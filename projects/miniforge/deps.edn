@@ -142,7 +142,14 @@
                        "../../components/execution-grant/test"
                        "../../components/phase-opsv/test"
                        "../../components/workflow/test"
-                       "../../components/phase-opsv/test-resources"]}
+                       "../../components/phase-opsv/test-resources"]
+         ;; Test-only: no base requires these, so the uberjar leaves them out.
+         :extra-deps {ai.miniforge/adapter-miniforge            {:local/root "../../components/adapter-miniforge"}
+                      ai.miniforge/buzzword-bingo               {:local/root "../../components/buzzword-bingo"}
+                      ai.miniforge/gate-classification          {:local/root "../../components/gate-classification"}
+                      ai.miniforge/policy-calibration           {:local/root "../../components/policy-calibration"}
+                      ai.miniforge/pr-scoring                   {:local/root "../../components/pr-scoring"}
+                      ai.miniforge/workflow-security-compliance {:local/root "../../components/workflow-security-compliance"}}}
   ;; Project integration tests. `bb test:integration` runs every *_test.clj
   ;; under these directories (tasks/test_runner.clj discovers them on disk).
   ;; Not under :test: Polylith runs :test paths as project tests, so

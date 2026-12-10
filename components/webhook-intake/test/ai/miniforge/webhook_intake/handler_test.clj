@@ -40,7 +40,8 @@
   (-> "ai/miniforge/webhook_intake/github-fixtures/check_suite.completed.failure.json"
       io/resource slurp (json/parse-string true)
       (assoc-in [:check_suite :pull_requests]
-                (for [n [2244 2251]] {:number n :head {:repo {:id 1}} :base {:repo {:id 1}}}))
+                (for [[n ref] [[2244 "feat/one"] [2251 "fix/two"]]]
+                  {:number n :head {:ref ref :repo {:id 1}} :base {:repo {:id 1}}}))
       json/generate-string))
 
 (def ^{:stratum 0} merged-body

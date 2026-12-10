@@ -71,6 +71,18 @@
    [:current-grant fn?]
    [:claim-ttl-ms {:optional true} pos-int?]])
 
+(def ^{:stratum 1} Controller
+  "What `create-controller` returns: its id and the ports every call uses."
+  [:map
+   [:controller/id :uuid]
+   [:controller/provider [:fn provider?]]
+   [:controller/clock fn?]
+   [:controller/emit! fn?]
+   [:controller/persist! fn?]
+   [:controller/ledger [:fn ledger?]]
+   [:controller/current-grant fn?]
+   [:controller/claim-ttl-ms pos-int?]])
+
 (defn- ^{:stratum 1} pair-failure
   [[schema value]]
   (when-not (m/validate schema value)

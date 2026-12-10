@@ -1,0 +1,248 @@
+# Title: Miniforge.ai
+# Author: Christopher Lester (christopher@miniforge.ai)
+# Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+#
+# The cluster access the Kubernetes environment provider needs, granted to
+# one service account. Every rule maps to kubectl calls the provider makes:
+# namespaces are created, read (kube-system's UID names the cluster),
+# waited on and deleted; pods are created, read, waited on and exec'd into;
+# preflight reads /readyz, the RuntimeClass and the eligible nodes. RBAC
+# cannot scope by namespace label, so the admission policy confines every
+# write and exec to namespaces labelled as the provider's,
+# and requires each namespace it creates, and each one it makes a pod in,
+# to enforce the current restricted pod security standard, version
+# `latest` named outright: an absent version takes the cluster's default,
+# which may be older. Since Pod Security can exempt a RuntimeClass or a
+# user, a second policy checks each pod the provider creates against the
+# shape the provider builds. Reads of pods stay cluster-wide.
+#
+# Needs Kubernetes 1.30 or later (ValidatingAdmissionPolicy v1). kubectl
+# apply goes on past an object it cannot create, so one apply on an older
+# cluster would bind the role with nothing confining it. Apply the
+# policies, check that they and their bindings exist, and apply the grant
+# only if both steps succeed:
+#   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=policy &&
+#   kubectl get validatingadmissionpolicy,validatingadmissionpolicybinding \
+#     miniforge-agent-environment-provider \
+#     miniforge-agent-environment-provider-pods &&
+#   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=grant
+# The lookup shows that the objects exist, not that the API server enforces
+# them. A few seconds after the install (a new policy loads asynchronously),
+# check that the policy refuses a namespace create made as the account. The
+# dry run below should fail with the policy's message; if it succeeds,
+# delete the objects labelled miniforge.ai/install-step=grant:
+#   kubectl create namespace confinement-probe --dry-run=server \
+#     --as=system:serviceaccount:miniforge-agent-environment:provider
+apiVersion: v1
+kind: Namespace
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: provider
+  namespace: miniforge-agent-environment
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-provider
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "DELETE"]
+        resources: ["namespaces"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CONNECT"]
+        resources: ["pods/exec"]
+  matchConditions:
+    - name: provider-account
+      expression: "request.userInfo.username == 'system:serviceaccount:miniforge-agent-environment:provider'"
+  validations:
+    - expression: >-
+        request.resource.resource != 'namespaces' || request.operation != 'CREATE' ||
+        (has(object.metadata.labels) &&
+         'app.kubernetes.io/managed-by' in object.metadata.labels &&
+         object.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment' &&
+         'pod-security.kubernetes.io/enforce' in object.metadata.labels &&
+         object.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted' &&
+         'pod-security.kubernetes.io/enforce-version' in object.metadata.labels &&
+         object.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest')
+      message: "the provider may create only namespaces labelled as its own that enforce the current restricted pod security standard"
+    - expression: >-
+        request.resource.resource != 'namespaces' || request.operation != 'DELETE' ||
+        (has(oldObject.metadata.labels) &&
+         'app.kubernetes.io/managed-by' in oldObject.metadata.labels &&
+         oldObject.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment')
+      message: "the provider may delete only namespaces labelled as its own"
+    - expression: >-
+        request.resource.resource != 'pods' ||
+        (has(namespaceObject.metadata.labels) &&
+         'app.kubernetes.io/managed-by' in namespaceObject.metadata.labels &&
+         namespaceObject.metadata.labels['app.kubernetes.io/managed-by'] == 'miniforge-agent-environment')
+      message: "the provider may create pods and exec only in namespaces labelled as its own"
+    # A namespace made before this policy can carry the ownership label alone.
+    - expression: >-
+        request.resource.resource != 'pods' || request.operation != 'CREATE' ||
+        (has(namespaceObject.metadata.labels) &&
+         'pod-security.kubernetes.io/enforce' in namespaceObject.metadata.labels &&
+         namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce'] == 'restricted' &&
+         'pod-security.kubernetes.io/enforce-version' in namespaceObject.metadata.labels &&
+         namespaceObject.metadata.labels['pod-security.kubernetes.io/enforce-version'] == 'latest')
+      message: "the provider may create pods only in namespaces that enforce the current restricted pod security standard"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-provider
+spec:
+  policyName: miniforge-agent-environment-provider
+  validationActions: ["Deny"]
+---
+# Pod Security can exempt a RuntimeClass, a user or a namespace, and the
+# install cannot read that configuration, so this policy checks each pod the
+# provider creates against the shape the provider builds: no host namespace,
+# only emptyDir volumes, no init containers, a non-root pod under the
+# runtime's default seccomp profile at priority 0 or below, and
+# containers that drop every capability, add none, cannot escalate, bind no
+# host port and set no security option of their own. The kubelet sends
+# probes and hooks from the node, so a probe or hook host could reach
+# node-local services: containers may carry only a readiness probe, by exec
+# or by TCP without a host, and no other probe or hook. It matches pod
+# creation only, so its expressions type-check against the Pod schema alone.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-provider-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: provider-account
+      expression: "request.userInfo.username == 'system:serviceaccount:miniforge-agent-environment:provider'"
+  validations:
+    - expression: >-
+        (!has(object.spec.hostNetwork) || !object.spec.hostNetwork) &&
+        (!has(object.spec.hostPID) || !object.spec.hostPID) &&
+        (!has(object.spec.hostIPC) || !object.spec.hostIPC) &&
+        (!has(object.spec.volumes) || object.spec.volumes.all(v, has(v.emptyDir))) &&
+        (!has(object.metadata.annotations) ||
+         !object.metadata.annotations.exists(k, k.startsWith('container.apparmor.security.beta.kubernetes.io/')))
+      message: "the provider may create only pods that share no host namespace and mount only emptyDir volumes"
+    - expression: >-
+        has(object.spec.securityContext) &&
+        has(object.spec.securityContext.runAsNonRoot) && object.spec.securityContext.runAsNonRoot &&
+        has(object.spec.securityContext.seccompProfile) &&
+        object.spec.securityContext.seccompProfile.type == 'RuntimeDefault' &&
+        !has(object.spec.securityContext.seLinuxOptions) &&
+        !has(object.spec.securityContext.appArmorProfile) &&
+        !has(object.spec.securityContext.sysctls) &&
+        !has(object.spec.securityContext.windowsOptions)
+      message: "the provider may create only pods that run as non-root under the runtime's default seccomp profile"
+    # The provider names no priority class. A token that names a high one
+    # (system-node-critical is usable in any namespace) could preempt other
+    # workloads, and even a class that never preempts ranks its pods ahead of
+    # others for scheduling and behind them for eviction under node pressure.
+    # A cluster whose default class is positive refuses the provider's pods
+    # until that default is 0 or below. At priority 0 a pod can still preempt
+    # pods of negative priority, as every pod without a class can; such
+    # classes exist to be preempted. The provider cannot ask for
+    # preemptionPolicy Never: the API server refuses it on a pod whose class
+    # does not set it.
+    - expression: >-
+        !has(object.spec.priority) || object.spec.priority <= 0
+      message: "the provider may create only pods at priority 0 or below"
+    - expression: >-
+        !has(object.spec.initContainers) &&
+        object.spec.containers.all(c,
+          (!has(c.ports) || c.ports.all(p, !has(p.hostPort) || p.hostPort == 0)) &&
+          has(c.securityContext) &&
+          (!has(c.securityContext.privileged) || !c.securityContext.privileged) &&
+          has(c.securityContext.allowPrivilegeEscalation) && !c.securityContext.allowPrivilegeEscalation &&
+          has(c.securityContext.capabilities) && !has(c.securityContext.capabilities.add) &&
+          has(c.securityContext.capabilities.drop) && 'ALL' in c.securityContext.capabilities.drop &&
+          !has(c.securityContext.runAsUser) && !has(c.securityContext.runAsGroup) &&
+          !has(c.securityContext.runAsNonRoot) && !has(c.securityContext.seLinuxOptions) &&
+          !has(c.securityContext.seccompProfile) && !has(c.securityContext.appArmorProfile) &&
+          !has(c.securityContext.procMount) && !has(c.securityContext.windowsOptions) &&
+          !has(c.livenessProbe) && !has(c.startupProbe) && !has(c.lifecycle) &&
+          (!has(c.readinessProbe) ||
+           (!has(c.readinessProbe.httpGet) &&
+            (!has(c.readinessProbe.tcpSocket) || !has(c.readinessProbe.tcpSocket.host) ||
+             c.readinessProbe.tcpSocket.host == ''))))
+      message: "the provider may create only containers that drop every capability, cannot escalate privilege, bind no host port, set no security option of their own, and probe only by exec or by TCP without a host"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-provider-pods
+spec:
+  policyName: miniforge-agent-environment-provider-pods
+  validationActions: ["Deny"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  labels:
+    miniforge.ai/install-step: grant
+  name: miniforge-agent-environment-provider
+rules:
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create"]
+  # kubectl exec over WebSockets is a GET; newer API servers also require create.
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["get", "create"]
+  - apiGroups: ["node.k8s.io"]
+    resources: ["runtimeclasses"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["list"]
+  - nonResourceURLs: ["/readyz"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  labels:
+    miniforge.ai/install-step: grant
+  name: miniforge-agent-environment-provider
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: miniforge-agent-environment-provider
+subjects:
+  - kind: ServiceAccount
+    name: provider
+    namespace: miniforge-agent-environment

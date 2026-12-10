@@ -101,16 +101,18 @@
       [])))
 
 (defn ^{:stratum 1} check-suite-events
-  "Events for a check_suite delivery."
+  "Events for a check_suite delivery. Each listed pull request keeps its
+   own head branch: pull requests from different branches can point at
+   the suite's commit, and the suite's `head_branch` names only one."
   [{:keys [payload] :as delivery}]
   (let [{:keys [action check_suite]} payload
-        fields {:pr/branch        (:head_branch check_suite)
-                :pr/sha           (:head_sha check_suite)
+        fields {:pr/sha           (:head_sha check_suite)
                 :ci/conclusion    (:conclusion check_suite)
                 :ci/app           (get-in check_suite [:app :slug])
-                :ci/check-suite-id (:id check_suite)}]
+                :ci/check-suite-id (:id check_suite)}
+        pr-fields (fn [pr] (assoc fields :pr/id (:number pr) :pr/branch (get-in pr [:head :ref])))]
     (if (and (= "completed" action) (contains? failed-conclusions (:conclusion check_suite)))
-      (mapv #(delivery-event :pr/ci-failed delivery (assoc fields :pr/id (:number %)))
+      (mapv #(delivery-event :pr/ci-failed delivery (pr-fields %))
             (filter same-repo-pull-request? (:pull_requests check_suite)))
       [])))
 

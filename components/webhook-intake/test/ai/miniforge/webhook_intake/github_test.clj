@@ -83,8 +83,22 @@
                 (sut/delivery->events
                  (delivery "check_suite" "check_suite.completed.failure"
                            #(assoc-in % [:check_suite :pull_requests]
-                                      [{:number 2244 :head {:repo repo-1} :base {:repo repo-1}}
-                                       {:number 2251 :head {:repo {:id 9 :name "fork"}} :base {:repo repo-1}}]))))))))
+                                      [{:number 2244 :head {:ref "feat/one" :repo repo-1}
+                                        :base {:repo repo-1}}
+                                       {:number 2251 :head {:ref "feat/fork" :repo {:id 9 :name "fork"}}
+                                        :base {:repo repo-1}}])))))))
+  (testing "pull requests from different branches at the suite's commit each keep their own branch"
+    (is (= [[2244 "feat/one"] [2260 "fix/two"]]
+           (map (juxt :pr/id :pr/branch)
+                (sut/delivery->events
+                 (delivery "check_suite" "check_suite.completed.failure"
+                           #(-> %
+                                (assoc-in [:check_suite :head_branch] "feat/one")
+                                (assoc-in [:check_suite :pull_requests]
+                                          [{:number 2244 :head {:ref "feat/one" :repo repo-1}
+                                            :base {:repo repo-1}}
+                                           {:number 2260 :head {:ref "fix/two" :repo repo-1}
+                                            :base {:repo repo-1}}])))))))))
 
 (deftest ^{:stratum 1} fork-check-suite-test
   (testing "a suite with no head branch (how GitHub reports fork suites) maps to nothing"

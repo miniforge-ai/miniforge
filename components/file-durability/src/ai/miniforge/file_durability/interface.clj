@@ -47,6 +47,13 @@
     (core/verify-publication! root)
     (boundary/invalid-input :verify-publication)))
 
+(defn ^{:stratum 0} file-protection
+  "Return boolean or anomaly: existing regular file, trusted owner, no non-owner writes; no-follow POSIX attributes."
+  [file]
+  (if (m/validate spec/DirectoryFile file)
+    (core/file-protection file)
+    (boundary/invalid-input :file-protection)))
+
 (defn ^{:stratum 0} write-new-text!
   "Create and force a new UTF-8 file without replacing existing files or links."
   [file text]
