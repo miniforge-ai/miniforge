@@ -136,3 +136,39 @@
     (binding [*print-length* 1 *print-level* 1]
       (store/create! dir proposed))
     (is (= proposed (fx/read-record dir (:effect/id proposed))))))
+
+(deftest ^{:stratum 2} sorted-collections-of-instants-read-back-as-written-test
+  ;; EDN has no sorted form, so a sorted set or map reads back as a plain
+  ;; one, equal to it. Its comparator must never see the `#inst` literals
+  ;; the printer puts in, nor an Instant normalized from a Date.
+  (let [dir (tmp-dir)
+        proposed (store/create! dir (record {}))
+        by-millis (fn [^Date a ^Date b] (compare (.getTime a) (.getTime b)))
+        second-1 (Instant/ofEpochSecond 1)
+        failed (failed-with dir proposed
+                            {:observed/times (sorted-set (Date. 0) (Date. 1000))
+                             :observed/by-time (sorted-map Instant/EPOCH :a second-1 :b)
+                             :observed/by-millis (sorted-set-by by-millis (Date. 0) (Date. 1000))})
+        read-back (fx/read-record dir (:effect/id proposed))]
+    (is (not (anomaly/anomaly? failed)))
+    (is (= failed read-back))
+    (is (= {:observed/times #{Instant/EPOCH second-1}
+            :observed/by-time {Instant/EPOCH :a second-1 :b}
+            :observed/by-millis #{Instant/EPOCH second-1}}
+           (:effect/observed read-back)))))
+
+(deftest ^{:stratum 2} a-date-and-an-instant-of-one-moment-as-two-keys-are-refused-test
+  ;; Written, the two keys would read back as one, so the store refuses the
+  ;; record rather than publish it short an entry.
+  (let [dir (tmp-dir)
+        proposed (store/create! dir (record {}))]
+    (testing "two map keys, on a lifecycle write"
+      (let [result (failed-with dir proposed
+                                {:observed/by-time (array-map (Date. 0) :first Instant/EPOCH :second)})]
+        (is (= :anomalies.effect-transaction/write-failed (anomaly/subtype result)))
+        (is (= proposed (fx/read-record dir (:effect/id proposed))) "the durable record is unchanged")))
+    (testing "two set elements, on a create"
+      (let [proposal (record {:effect/proposal {:pr/times (hash-set (Date. 0) Instant/EPOCH)}})
+            result (store/create! dir proposal)]
+        (is (= :anomalies.effect-transaction/write-failed (anomaly/subtype result)))
+        (is (nil? (fx/read-record dir (:effect/id proposal))) "nothing was published")))))

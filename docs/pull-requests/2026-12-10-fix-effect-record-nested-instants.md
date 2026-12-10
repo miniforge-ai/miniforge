@@ -35,6 +35,9 @@ wrote `...` or `#` into the file and the record did not read.
       `*print-meta*`, `*print-namespace-maps*` and `*print-dup*` false, `*print-readably*` true).
    2. `read-wire`: `edn/read-string` with `#inst` read by `Instant/parse`. `#uuid` keeps its default reader.
    3. `normalize-instants`: a value with every `inst?` in it as the Instant `read-wire` gives back for it.
+   4. Both walks go through `walk-keys-kept`, which works as `clojure.walk/postwalk` does except that it
+      rebuilds a sorted map or set as a plain one first, and throws when a map or set would lose an entry
+      (see below). The exception carries the catalog message `:store/instant-keys-collide`.
 2. `persistence/read-file` and `persistence/persist!` call `read-wire` and `print-wire` in place of
    `edn/read-string` and `pr-str`. `persist!` normalizes the record first, writes that, and returns it, so
    `create!` and `replace!`, and through them `propose!` and every lifecycle change, return the record as a later
@@ -71,6 +74,17 @@ and can hold a nested Date in Clojure's own `#inst "...-00:00"` form, which `Ins
 the version CI runs. A record that held a nested Instant was never readable, so none needs migrating. A nested
 Date in an old record now reads back as an Instant instead of a Date.
 
+### Sorted collections and colliding keys
+
+1. EDN has no sorted map or set, so one already read back as a plain one. Both walks now rebuild it as a plain
+   one before replacing its instants. Before, the walk kept the comparator: the printer's `#inst` literals are not
+   `Comparable`, so a sorted set of Dates, which wrote before this PR, made the write fail. A sorted set with a
+   comparator written for Dates failed on the Instants normalization put in it.
+2. A Date and an Instant of the same moment are two distinct keys in a map or two elements in a set, but they
+   normalize to one Instant and print as one `#inst`. Before this PR such a record wrote and then failed to read;
+   with the first version of this PR the map or set silently lost an entry. Now the walk throws, and `persist!`
+   returns its write-failed anomaly before anything is published.
+
 ## Testing Plan
 
 New test namespace `effect-transaction.nested-instant-test`:
@@ -87,17 +101,26 @@ New test namespace `effect-transaction.nested-instant-test`:
    map syntax, ISO text at the top level, a nested Date as `#inst "...-00:00"`) reads back.
 5. `caller-printer-bindings-do-not-change-the-written-record-test`: `create!` under `*print-length*` 1 and
    `*print-level*` 1 writes the whole record.
+6. `sorted-collections-of-instants-read-back-as-written-test`: a sorted set of Dates, a sorted map keyed by
+   Instants and a sorted set whose comparator takes only Dates write, and read back as plain ones equal to the
+   record the write returned.
+7. `a-date-and-an-instant-of-one-moment-as-two-keys-are-refused-test`: such keys in a map, on a lifecycle write,
+   and in a set, on a create, give the write-failed anomaly; the durable record is unchanged, or absent.
 
 Results on the final tree, run on the JVM with `clojure -M:dev:test`:
 
-1. effect-transaction, 9 namespaces: 89 tests, 327 assertions, 0 failures.
+1. effect-transaction, 9 namespaces: 91 tests, 334 assertions, 0 failures.
 2. The consumers, 142 namespaces: phase-opsv, opsv-actuation, phase-deployment, release-executor,
    decision-envelope, execution-grant and pr-lifecycle's seven `merge*` namespaces. Run together with item 1:
-   1143 tests and 5591 assertions in all, 0 failures.
+   1145 tests and 5598 assertions in all, 0 failures.
 3. Mutant with `persistence.clj` reverted to main: 7 failures, all in the new namespace. Every other test passes.
 4. Mutant with only the normalized return reverted (`persist!` returns the caller's record): 2 failures, both in
    `nested-date-reads-back-as-an-instant-test`. Before the return was normalized, the consumer run failed one
    test, opsv-actuation's `substituted-valid-authority-is-refused-before-claim-test`.
+5. Mutant with sorted collections walked as they are (no `unsorted`): 3 failures, all in
+   `sorted-collections-of-instants-read-back-as-written-test`.
+6. Mutant with the entry-count check removed: 4 failures, all in
+   `a-date-and-an-instant-of-one-moment-as-two-keys-are-refused-test`.
 
 ## Deployment Plan
 

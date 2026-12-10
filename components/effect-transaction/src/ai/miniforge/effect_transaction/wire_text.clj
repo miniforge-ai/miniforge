@@ -27,10 +27,15 @@
    existed still reads: Clojure printed a Date as `#inst \"...-00:00\"`,
    which the same reader accepts.
 
+   EDN has no sorted map or set, so one is written, and normalized, as a
+   plain map or set. A map or set holding a Date and an Instant of the same
+   moment as two keys is refused: written, they would read back as one.
+
    Printer bindings are fixed, so a caller's `*print-length*`,
    `*print-level*` or `*print-namespace-maps*` cannot change what is
    written."
   (:require
+   [ai.miniforge.effect-transaction.messages :as msg]
    [clojure.edn :as edn]
    [clojure.walk :as walk])
   (:import
@@ -53,7 +58,31 @@
   ^Instant [^CharSequence iso]
   (Instant/parse iso))
 
+(defn- ^{:stratum 0} unsorted
+  "`v` as the EDN reader gives it back: a sorted map or set as a plain one,
+   which needs no comparator over the keys a walk puts in it. Anything else
+   is `v`."
+  [v]
+  (cond
+    (not (sorted? v)) v
+    (map? v) (into {} v)
+    (set? v) (into #{} v)
+    :else v))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} walk-keys-kept
+  "`value` with `f` applied to every node, children first, as
+   `clojure.walk/postwalk` does, except that a sorted map or set is rebuilt
+   unsorted first, and a map or set in which `f` makes two keys equal throws
+   instead of keeping one of them."
+  [f value]
+  (let [v (unsorted value)
+        out (walk/walk (partial walk-keys-kept f) f v)]
+    (if (and (or (map? v) (set? v)) (not= (count value) (count out)))
+      (throw (ex-info (msg/t :store/instant-keys-collide)
+                      {:entries/before (count value) :entries/after (count out)}))
+      out)))
 
 (defn- ^{:stratum 1} inst-literal
   "`v` as an `#inst` tagged literal when it is `inst?`, otherwise `v`."
@@ -61,12 +90,6 @@
   (if (inst? v)
     (tagged-literal 'inst (str (->instant v)))
     v))
-
-(defn ^{:stratum 1} normalize-instants
-  "`value` with every `inst?` in it as the Instant `read-wire` reads back for
-   it, so the instants in a record the store returns equal those it reads."
-  [value]
-  (walk/postwalk ->instant value))
 
 (defn ^{:stratum 1} read-wire
   "The EDN value `text` holds, every `#inst` read as an Instant. Throws when
@@ -76,8 +99,16 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} normalize-instants
+  "`value` with every `inst?` in it as the Instant `read-wire` reads back for
+   it, so the instants in a record the store returns equal those it reads.
+   Throws when a map or set in it holds two keys of the same moment."
+  [value]
+  (walk-keys-kept ->instant value))
+
 (defn ^{:stratum 2} print-wire
-  "EDN text for `wire`, every `inst?` in it printed as `#inst`."
+  "EDN text for `wire`, every `inst?` in it printed as `#inst`. Throws when
+   a map or set in it holds two keys of the same moment."
   ^String [wire]
   (binding [*print-length* nil
             *print-level* nil
@@ -85,7 +116,7 @@
             *print-namespace-maps* false
             *print-dup* false
             *print-readably* true]
-    (pr-str (walk/postwalk inst-literal wire))))
+    (pr-str (walk-keys-kept inst-literal wire))))
 
 (comment
   (read-wire (print-wire {:effect/observed {:at (Instant/now)}})))
