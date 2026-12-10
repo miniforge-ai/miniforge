@@ -553,11 +553,24 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    under items 6 and 7. The task pod is created only after the item 3 and item 4 probes pass from the sentinel. A
    conformant plugin that has processed a policy isolates each new pod it selects from its first container's start.
    The substrate's configuration MUST name its network plugin as one that does so.
+9. NetworkPolicies are additive: a pod may send or receive whatever any policy that selects it allows. Another
+   policy, such as a namespace-wide allow of TCP 443, can therefore permit a flow that items 2 and 6 omit, while
+   the item 3 probe, which tests one address and port, still fails as it should. Before creating the sentinel, the
+   executor MUST read every NetworkPolicy in the namespace and refuse the acquisition when a policy other than this
+   acquisition's own selects the sentinel, the task pod or the proxy pod and allows any egress, or selects the proxy
+   pod and allows any ingress. A policy that only denies adds nothing and does not refuse it. The substrate's
+   configuration MUST state whether its network plugin also enforces other policy kinds, such as cluster-wide
+   policies. The executor reads those too, and when it cannot, the acquisition fails. To keep the set it checked,
+   the substrate MUST be a namespace in which only the executor's account may create, change or delete
+   NetworkPolicies, and its configuration states so. The executor reads the policies again after the sentinel's
+   probes, before creating the task pod, and at release. A widening policy found at release is reported by the
+   release, and the run's record states that its egress was not confined.
 
 No Kubernetes substrate implements this yet (Annex A). Until one does, a governed Kubernetes acquisition under
 `:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster
-where an item 3 or item 4 probe, from the sentinel or the task pod, does not show the connection fails, or whose
-plugin is not named under item 8. Selection then moves on to the next substrate (§2.4).
+where an item 3 or item 4 probe, from the sentinel or the task pod, does not show the connection fails, whose
+plugin is not named under item 8, or where item 9 finds a widening policy.
+Selection then moves on to the next substrate (§2.4).
 
 ---
 
@@ -604,6 +617,7 @@ plugin is not named under item 8. Selection then moves on to the next substrate 
 | N11D2.EG.20 | MUST | Refuse an `Upgrade` request, an inner `CONNECT` request, and a `101` response on an intercepted connection (§5.4). |
 | N11D2.EG.21 | MUST | On Kubernetes, count an isolation probe only when a control connection shows its target listening; fail acquisition on an inconclusive probe (§10). |
 | N11D2.EG.22 | MUST | On Kubernetes, create the task pod only after a sentinel pod its NetworkPolicies select passes the probes on its node, under a plugin named as isolating new pods from their start (§10). |
+| N11D2.EG.23 | MUST | On Kubernetes, refuse acquisition when a policy other than the acquisition's own allows egress from the sentinel, task pod or proxy pod, or ingress to the proxy pod; read the policies again before the task pod and at release (§10). |
 
 ### Test Obligations
 
@@ -663,6 +677,11 @@ plugin is not named under item 8. Selection then moves on to the next substrate 
 19. On Kubernetes, an item 3 probe whose target does not listen is inconclusive, and the acquisition fails with
     `:egress/unsupported-substrate`. Under a plugin that ignores NetworkPolicy, the sentinel's direct connection
     succeeds, and the acquisition fails without creating the task pod.
+20. On Kubernetes, with a namespace-wide NetworkPolicy allowing egress on TCP 443 already present, a `:standard`
+    acquisition fails with `:egress/unsupported-substrate` before creating the sentinel, although a probe on
+    another port would fail. A policy that only denies egress does not refuse it. A policy added after acquisition
+    that allows the task pod's egress is reported at release, and the run's record states its egress was not
+    confined.
 
 ---
 

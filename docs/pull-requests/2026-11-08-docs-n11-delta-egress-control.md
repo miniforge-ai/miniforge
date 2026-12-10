@@ -114,6 +114,10 @@ Obligations 15 and 16. The `credential-word-pattern` claim was checked against `
 and `untrusted-env-blanks` sets empty values under credential names. The three findings of the fifth round
 are fixed too, covered by `N11D2.EG.6`, `.15` and `.19` and Test Obligations 4, 12 and 17. To offset the
 fifth round, text that repeated other sections was cut from §1, §2.3, §3.3, §5.4, §7.1 and §11.
+The sixth round found that NetworkPolicies are additive, so a broader policy already in the namespace could allow
+a flow the per-task policy omits. §10 item 9 now has the executor read every policy before the sentinel, before the
+task pod and at release, and refuse one that widens the task's flows, covered by `N11D2.EG.23` and Test
+Obligation 20.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
