@@ -22,7 +22,9 @@
    stops the command's process group at the deadline."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as process]
-   [clojure.string :as str]))
+   [clojure.string :as str])
+  (:import
+   (java.util Locale)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -54,10 +56,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} deadline-seconds
-  "`timeout-ms` as decimal seconds to the millisecond, rounded up."
+  "`timeout-ms` as decimal seconds to the millisecond, rounded up. The
+   digits are ASCII whatever the JVM's default locale: `sleep` reads no
+   others, and would fall back to whole seconds."
   [timeout-ms]
   (let [ms (long (Math/ceil timeout-ms))]
-    (format "%d.%03d" (quot ms ms-per-second) (rem ms ms-per-second))))
+    (String/format Locale/ROOT "%d.%03d"
+                   (to-array [(quot ms ms-per-second) (rem ms ms-per-second)]))))
 
 (defn ^{:stratum 1} whole-seconds
   "`timeout-ms` as whole seconds, rounded up, at least 1: for a `sleep` that

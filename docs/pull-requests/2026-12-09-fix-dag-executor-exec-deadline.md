@@ -33,7 +33,9 @@ checkout after the caller had moved on.
    2. A watchdog sleeps until the deadline, to the millisecond, then sends
       TERM to that group, and KILL two seconds later. Where the image's
       `sleep` takes no fractions, it fails at once, and the watchdog sleeps
-      the deadline rounded up to whole seconds instead.
+      the deadline rounded up to whole seconds instead. The deadline is
+      written in ASCII digits whatever the JVM's default locale. Under
+      `ar-EG` the default gave `٠.٣٠٠`, which `sleep` rejects.
    3. A command the watchdog stopped exits 124, the timeout code. The
       supervisor learns this from the watchdog's exit status, so it writes
       no files and needs no writable `$TMPDIR`.
@@ -80,7 +82,8 @@ checkout after the caller had moved on.
 ## Testing Plan
 
 1. `environment_deadline_test.clj` (dag-executor) pins the argv each
-   adapter starts. These tests run in milliseconds.
+   adapter starts, and the deadline's digits under `ar-EG`. These tests run
+   in milliseconds. The locale test fails against the previous format.
 2. `environment_deadline_integration_test.clj` (projects/miniforge) runs
    the supervisor on the host's `sh`. Each test takes up to a few seconds,
    so it sits with the other project integration tests. Stand-in `docker`
@@ -136,6 +139,12 @@ A background job left in a command's process group no longer outlives the
 command. A process that starts its own session (`setsid`, most daemons)
 is not in that group and is not affected. No capsule caller starts
 background jobs.
+
+The supervisor counts the deadline from its own start. The time the
+runtime CLI takes to start it is not counted, so a command can run that
+much past the caller's deadline. The host waits ten seconds past the
+deadline. If starting takes more than eight of them, the host returns
+before the command is stopped.
 
 ## Related Issues/PRs
 

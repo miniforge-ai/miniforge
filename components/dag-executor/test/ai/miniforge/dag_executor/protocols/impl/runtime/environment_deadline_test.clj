@@ -22,7 +22,9 @@
   (:require
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-exec :as kubernetes-exec]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as sut]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   (java.util Locale)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -39,6 +41,14 @@
   (testing "a string runs under sh -c; an argv runs as it is"
     (is (= ["sh" "-c" "make test"] (sut/command-argv "make test")))
     (is (= ["make" "test"] (sut/command-argv ["make" "test"])))))
+
+(deftest ^{:stratum 0} deadline-seconds-ignores-the-default-locale-test
+  (testing "a default locale with other digits still gives sleep ASCII digits"
+    (let [before (Locale/getDefault)]
+      (try
+        (Locale/setDefault (Locale/forLanguageTag "ar-EG"))
+        (is (= "0.300" (sut/deadline-seconds 300)))
+        (finally (Locale/setDefault before))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
