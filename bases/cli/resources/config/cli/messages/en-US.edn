@@ -614,6 +614,7 @@
   :webhook/start-refused "{reason} Pass --secret-file <file> holding the webhook secret."
   :webhook/listening "Receiving GitHub webhooks at {url} with {count} trigger rule(s). Press Ctrl+C to stop."
   :webhook/stopping "Stopping webhook intake..."
+  :webhook/run-failed "Triggered run of {workflow-id} failed: {reason}"
 
   ;; PR Monitor
   :pr/monitor-starting "Starting PR monitor for author: {author}"

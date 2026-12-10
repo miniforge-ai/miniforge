@@ -77,6 +77,13 @@
       acting (assoc :acting acting)
       (context/require-operator?) (assoc :require-operator? true))))
 
+(defn ^{:stratum 0} report-run-failure
+  "Print why a triggered run of `run-spec`'s workflow did not start or
+   failed; the server keeps receiving deliveries."
+  [run-spec throwable]
+  (display/print-error (messages/t :webhook/run-failed {:workflow-id (:workflow-id run-spec)
+                                                        :reason (ex-message throwable)})))
+
 (defn ^{:stratum 0} block-forever!
   "Park the calling thread until the process exits."
   []
@@ -113,7 +120,8 @@
         store (execution/create-artifact-store false)
         trigger (workflow/create-event-trigger stream config {:artifact-store store
                                                               :event-stream stream
-                                                              :prepare-run-opts run-options})
+                                                              :prepare-run-opts run-options
+                                                              :on-run-failure report-run-failure})
         listener (try+
                    (intake/start! (cond-> {:secret secret :stream stream :port port}
                                     host (assoc :host host)))

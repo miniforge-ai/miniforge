@@ -181,7 +181,22 @@
         (is (= {:artifact-store :store} @seen))))
     (testing "the run's result is not kept by its future"
       (is (nil? (trigger/fire-workflow {:workflow-id :deploy} {} {}
-                                       load-wf (fn [_ _ _] {:execution/status :completed})))))))
+                                       load-wf (fn [_ _ _] {:execution/status :completed})))))
+    (testing "a run that throws reaches :on-run-failure with its run-spec, and the trigger goes on"
+      (let [failed (atom nil)
+            report (fn [run-spec e] (reset! failed [run-spec (ex-message e)]))]
+        (is (nil? (trigger/fire-workflow {:workflow-id :deploy} {} {:on-run-failure report}
+                                         load-wf (fn [_ _ _] (throw (ex-info "no operator" {}))))))
+        (is (= [{:workflow-id :deploy} "no operator"] @failed))
+        (reset! failed nil)
+        (trigger/fire-workflow {:workflow-id :deploy} {}
+                               {:on-run-failure report :prepare-run-opts (fn [_ _] (throw (ex-info "unknown backend" {})))}
+                               load-wf (fn [_ _ _] :ran))
+        (is (= [{:workflow-id :deploy} "unknown backend"] @failed))))
+    (testing "without :on-run-failure the throw still ends the run"
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (trigger/fire-workflow {:workflow-id :deploy} {} {}
+                                          load-wf (fn [_ _ _] (throw (ex-info "boom" {})))))))))
 
 (deftest ^{:stratum 0} handle-trigger-event-drops-finished-runs-test
   (testing "a finished run's future leaves the atom when the next run starts"

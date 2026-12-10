@@ -24,7 +24,8 @@
             [ai.miniforge.workflow.loader :as loader]
             [ai.miniforge.workflow.runner :as runner]
             [ai.miniforge.workflow.trigger-match :as match]
-            [clojure.edn]))
+            [clojure.edn]
+            [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -40,15 +41,21 @@
   "Load and run a workflow from a trigger's run-spec. When `opts` holds
    :prepare-run-opts, a (fn [workflow opts]), the run gets the options it
    returns for the loaded workflow; if it throws, the run does not start.
-   Returns nil: nothing reads a run's result, and a finished future would
-   keep it."
+   When loading, preparing or running throws and `opts` holds
+   :on-run-failure, a (fn [run-spec throwable]), it is called instead of
+   the throw ending unseen in the run's future. Returns nil: nothing reads
+   a run's result, and a finished future would keep it."
   [run-spec input opts load-wf run-pipeline]
   (let [{:keys [workflow-id version] :or {version :latest}} run-spec
-        {:keys [prepare-run-opts]} opts
-        opts      (dissoc opts :prepare-run-opts)
-        wf-result (load-wf workflow-id version opts)
-        workflow  (:workflow wf-result)]
-    (run-pipeline workflow input (if prepare-run-opts (prepare-run-opts workflow opts) opts))
+        {:keys [prepare-run-opts on-run-failure]} opts
+        opts (dissoc opts :prepare-run-opts :on-run-failure)]
+    (try+
+      (let [workflow (:workflow (load-wf workflow-id version opts))]
+        (run-pipeline workflow input (if prepare-run-opts (prepare-run-opts workflow opts) opts)))
+      (catch Object _
+        (if on-run-failure
+          (on-run-failure run-spec (:throwable &throw-context))
+          (throw+))))
     nil))
 
 (defn ^{:stratum 0} cancel-futures!

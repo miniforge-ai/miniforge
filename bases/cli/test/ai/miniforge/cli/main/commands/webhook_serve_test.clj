@@ -31,6 +31,7 @@
    [ai.miniforge.webhook-intake.interface :as intake]
    [ai.miniforge.workflow.interface :as workflow]
    [babashka.fs :as fs]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [org.httpkit.client :as http-client]
    [slingshot.slingshot :refer [throw+ try+]]))
@@ -87,6 +88,14 @@
           (is (= :refused (try+ (sut/run-options workflow {})
                                 (catch [:anomaly/type :invalid-input] _ :refused)))))))))
 
+(deftest ^{:stratum 0} report-run-failure-test
+  (testing "a failed triggered run is printed with its workflow and reason"
+    (let [printed (atom nil)]
+      (with-redefs [display/print-error #(reset! printed %)]
+        (sut/report-run-failure {:workflow-id :deploy} (ex-info "no operator resolves" {})))
+      (is (str/includes? @printed ":deploy"))
+      (is (str/includes? @printed "no operator resolves")))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} trigger-config-test
@@ -122,7 +131,10 @@
                      (let [path (temp-file content)]
                        (.setReadable (fs/file path) false false)
                        path))]
+    ;; Root reads a file whatever its mode, so there the premise fails
+    ;; and the case would test nothing.
     (testing "a trigger file the user cannot read"
+      (is (not (.canRead (fs/file (unreadable "x")))) "premise: this user cannot read a mode-000 file")
       (is (= {:exit 1 :errors ["triggers-invalid"]}
              (select-keys (run-cmd {:triggers (unreadable (pr-str {:triggers [rule]}))}) [:exit :errors]))))
     (testing "a webhook secret file the user cannot read"

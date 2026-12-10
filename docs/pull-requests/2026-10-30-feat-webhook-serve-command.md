@@ -46,14 +46,17 @@ GitHub webhooks into `workflow/create-event-trigger`.
 6. `create-event-trigger` kept every run's future until it stopped, and a finished future keeps the
    final execution context `run-pipeline` returned. It now drops finished futures as each new run
    starts, and `fire-workflow` returns nil. Its opts may hold `:prepare-run-opts`, a
-   `(fn [workflow opts])` that returns the options for one run of the loaded workflow.
+   `(fn [workflow opts])` that returns the options for one run of the loaded workflow, and
+   `:on-run-failure`, a `(fn [run-spec throwable])` called when loading, preparing or running the
+   workflow throws. `mf webhook serve` prints that failure (`:webhook/run-failed`) and keeps serving.
+   Without the hook the throw ends the run as before.
 
 ## Known limits
 
 Triggered runs do not get `mf run`'s per-run manifest and event drain, and each matching event
 starts its workflow at once with no concurrency limit. Both are fixed inside `create-event-trigger`.
-A triggered run that throws (an unknown workflow, a refused operator) is not reported: the exception
-stays in its future. Keep trigger rules narrow (`:repo`, `:branch-pattern`).
+The operator and LLM backend are resolved as each run starts, not at startup, so a misconfiguration
+shows as a printed failure per run. Keep trigger rules narrow (`:repo`, `:branch-pattern`).
 
 ## Testing Plan
 
@@ -64,8 +67,11 @@ missing or unreadable file, or without a readable secret file; end to end, a sig
 to the running intake reaches the stream the trigger subscribes to (trigger stubbed, stream without
 sinks) and the trigger is handed `run-options`; `run-options-test`: the
 workflow's client, the operator and `:require-operator?` from config, and a refusal when config
-requires an operator and names none. `trigger-test`: `fire-workflow` applies `:prepare-run-opts` and
-returns nil; `handle-trigger-event` drops a finished run's future. After merging main through
+requires an operator and names none; `report-run-failure-test`: the workflow and reason are printed.
+The unreadable-file test asserts its premise, so as root it fails instead of passing vacuously.
+`trigger-test`: `fire-workflow` applies `:prepare-run-opts`, returns nil, hands a throw from the run
+or from `:prepare-run-opts` to `:on-run-failure`, and rethrows without one; `handle-trigger-event`
+drops a finished run's future. After merging main through
 `feat/webhook-intake`, every webhook-intake test namespace, `webhook-serve-test` and `main-test` pass.
 
 ## Deployment Plan
