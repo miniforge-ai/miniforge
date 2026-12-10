@@ -5,8 +5,8 @@
   "Tests for the repo-scan analysis scope, against a mock LLM."
   (:require
    [clojure.test :refer [deftest testing is]]
-   [clojure.java.io :as io]
-   [ai.miniforge.semantic-analyzer.core :as sut]))
+   [ai.miniforge.semantic-analyzer.core :as sut]
+   [ai.miniforge.semantic-analyzer.git-fixture :as git-fixture]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -19,18 +19,14 @@
    :rule/applies-to {:file-globs ["src/*.clj"]}})
 
 (defn- ^{:stratum 0} with-temp-repo
-  "Create a tiny repo fixture for analyzer tests."
+  "Call `f` with the path of a temp git repo that tracks one source file. A
+   repo scan reads only tracked files."
   [f]
-  (let [dir  (.toFile (java.nio.file.Files/createTempDirectory "semantic-analyzer-test" (make-array java.nio.file.attribute.FileAttribute 0)))
-        src  (io/file dir "src")
-        file (io/file src "core.clj")]
-    (.mkdirs src)
-    (spit file "(ns sample.core)\n(defn ok [] :ok)\n")
-    (try
-      (f (.getPath dir))
-      (finally
-        (doseq [child (reverse (file-seq dir))]
-          (.delete child))))))
+  (git-fixture/with-git-repo
+    (fn [dir]
+      (git-fixture/write! dir "src/core.clj" "(ns sample.core)\n(defn ok [] :ok)\n")
+      (git-fixture/git! dir "add" "src/core.clj")
+      (f (.getPath dir)))))
 
 ;; ============================================================================
 ;; Analyze rule with mock LLM (integration)

@@ -5,7 +5,9 @@
   "Tests for behavioral-rule and file selection."
   (:require
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest testing is]]
+   [ai.miniforge.semantic-analyzer.git-fixture :as git-fixture]
    [ai.miniforge.semantic-analyzer.selection :as sut]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -75,3 +77,52 @@
     (let [rule (scoped {:exclude-globs ["docs/**"]})]
       (is (false? (sut/in-rule-scope? rule "docs/readme.md")))
       (is (true? (sut/in-rule-scope? rule "src/core.clj"))))))
+
+(defn- ^{:stratum 1} selected-paths
+  "The relative paths `select-files-for-rule` picks in `dir` for a rule whose
+   :rule/applies-to is `applies-to`, in selection order."
+  [dir applies-to]
+  (mapv #(sut/relativize (str dir) %)
+        (sut/select-files-for-rule (str dir) (scoped applies-to))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} select-files-for-rule-tracked-only-test
+  (testing "a repo scan selects only files Git tracks: never an untracked file,
+            an ignored `.env`, or a tracked link to an ignored file"
+    (git-fixture/with-git-repo
+      (fn [dir]
+        (git-fixture/write! dir ".git/info/exclude" ".env\nprivate/\n")
+        (git-fixture/write! dir "src/core.clj" "(ns core)")
+        (git-fixture/write! dir "scratch.clj" "(ns scratch)")
+        (git-fixture/write! dir ".env" "API_KEY=root-secret")
+        (git-fixture/write! dir "sub/.env" "API_KEY=nested-secret")
+        (git-fixture/link! dir "linked.edn" ".env")
+        (git-fixture/write! dir "conf/app.edn" "{}")
+        (git-fixture/git! dir "add" "src/core.clj" "linked.edn" "conf/app.edn")
+        ;; conf/ becomes a link to an ignored directory after it is tracked
+        (io/delete-file (io/file dir "conf/app.edn"))
+        (io/delete-file (io/file dir "conf"))
+        (git-fixture/write! dir "private/app.edn" "{:api-key \"private-secret\"}")
+        (git-fixture/link! dir "conf" "private")
+        (is (= ["src/core.clj"] (selected-paths dir nil)) "a rule with no file globs")
+        (is (= ["src/core.clj"]
+               (selected-paths dir {:file-globs ["**/*.clj" "**/.env" "**/*.edn"]}))
+            "a rule whose globs match every planted file"))))
+
+  (testing "a path unmerged in the index is selected once, not once per stage"
+    (git-fixture/with-git-repo
+      (fn [dir]
+        (git-fixture/write! dir "src/core.clj" "(ns core)")
+        (let [sha (str/trim (:out (git-fixture/git! dir "hash-object" "-w" "src/core.clj")))]
+          (git-fixture/git! dir "update-index" "--index-info"
+                            :in (str/join (for [stage [1 2 3]]
+                                            (str "100644 " sha " " stage "\tsrc/core.clj\n")))))
+        (is (= ["src/core.clj"] (selected-paths dir nil))))))
+
+  (testing "a directory outside any git work tree, or a missing one, selects nothing"
+    (git-fixture/with-temp-dir
+      (fn [dir]
+        (git-fixture/write! dir "src/core.clj" "(ns core)")
+        (is (= [] (selected-paths dir nil)))
+        (is (= [] (selected-paths (io/file dir "missing") nil)))))))

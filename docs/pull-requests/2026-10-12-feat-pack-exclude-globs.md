@@ -52,7 +52,7 @@ own examples, and a pattern using one matched nothing.
    `select-files-for-rule`, `analyze-rule-on-files` and the batched judge's per-file rule choice call it. The
    `["**/*"]` default is gone: no file globs means every path, as at the gate. `selection/relativize` joins path
    elements with `/`, the form `path-in-scope?` matches, so whole-repo selection does not depend on the platform
-   separator.
+   separator. A whole-repo scan reads only files Git tracks (Repository Scans Read Only Tracked Files, below).
 5. **Docs and examples.** The `:exclude-globs` schema docstring, and a rich-comment example in `applicability`.
 
 ## Behavior Changes
@@ -70,6 +70,8 @@ Measured over this repo's 6,439 tracked paths and the 63 rules of the shipped pa
 3. `:std/clojure-no-requiring-resolve` (content scan, `:hard-halt`) and `:std/api-surface-classes` gain
    `build.clj` and `demo-self-implementation.clj`. Neither file calls `requiring-resolve`.
 4. Patterns with `?`, braces or classes now match. No rule in the shipped pack uses them.
+5. A whole-repo scan (`miniforge scan --semantic`) no longer reads untracked or ignored files, files under `.git/`,
+   or files inside a submodule. The counts above are over tracked paths, so they do not change.
 
 ## Glob Classes in Inline Arrays
 
@@ -85,6 +87,29 @@ an optional `!`, a literal `]` in the first body position, then the next `]`; an
 `glob->regex` and the splitter both call it. It is its own namespace because a helper inside `glob` would give that
 file a fourth layer. Inside quotes a `[` is text, and `\[` opens no class. A `[` whose closing `]` lies past a later
 comma keeps both in one item, as `glob->regex` would read the joined text; quote the first item to split them.
+
+## Repository Scans Read Only Tracked Files
+
+Review found that `select-files-for-rule` walked the scan root with `file-seq`. With the `**/*` default gone, a rule
+with no file globs selected root-level files Git ignores, such as `.env`, and `judge/analyze-file-in-repo` copies
+each selected file into the LLM prompt. Main's `**/*` already reached ignored files one directory down, such as
+`sub/.env`, and files under `.git/`.
+
+`select-files-for-rule` now starts from `git ls-files -z`, run in the scan root:
+
+1. Untracked and ignored files are never candidates. Neither are files under `.git/` or inside a submodule; the
+   compliance scanner's repo index (`git ls-tree`) does not enter submodules either.
+2. A tracked path is read only when it is a regular file reached through no symlink. Git tracks a link, not its
+   target, so a tracked link to an ignored `.env`, or a tracked file under a directory later replaced by a link,
+   would otherwise carry an untracked file's content.
+3. An unmerged path, which `git ls-files` lists once per stage, is selected once.
+4. Git runs without the variables that bind it to one repository (`git rev-parse --local-env-vars`), so a git
+   hook's `GIT_DIR` or `GIT_INDEX_FILE` cannot point the listing at another index.
+5. A scan root outside any git work tree, or one that does not exist, selects nothing. The compliance scanner does
+   the same there: its repo index is nil and it scans no files. `miniforge scan --semantic` then reports every
+   behavioral rule as skipped.
+
+The changed-files judge, which the workflow gate uses, takes its files from the caller and is unchanged.
 
 ## Testing Plan
 
@@ -108,7 +133,26 @@ comma keeps both in one item, as `glob->regex` would read the joined text; quote
    6. `frontmatter_values_test`: an inline array whose glob class holds `{`, `}`, `,` or a first-position `]`, an
       unclosed `[`, and a `[` inside quotes. `glob_test` covers `char-class/span` directly, and `mdc_compiler_test`
       checks that `excludeGlobs: [a[{]b, vendor/**]` excludes `vendor/x.js`.
+   7. `selection_test` (`select-files-for-rule-tracked-only-test`) runs in a temp git repo isolated from the host:
+      no inherited `GIT_*` variables, no system or global config, no init template, and
+      `core.excludesFile=/dev/null`. A rule with no file globs, and a rule whose globs match every planted file,
+      both select only the tracked `src/core.clj`. Not selected: an untracked file, an ignored `.env` at the root
+      and in a subdirectory, a tracked link to the `.env`, and a tracked file under a directory replaced by a link
+      to an ignored directory. An unmerged path is selected once. A directory outside any work tree, and a missing
+      one, select nothing. `core_test`'s temp repo now tracks its source file.
 4. The behavior-change counts above come from a Babashka script that runs both selections over `git ls-files`.
+5. Mutants of the tracked-file restriction, each loaded over `selection` in one JVM and run against
+   `selection_test`; the source file was never edited, and its SHA-256 matched before and after:
+   1. `file-seq` restored as the candidate source: killed (4 failures; it selected `.env`, `sub/.env`,
+      `.git/config` and the untracked file, and outside a work tree it selected `src/core.clj`).
+   2. `git ls-files --cached --others`, the tracked filter dropped: killed.
+   3. `--cached --others --exclude-standard`, untracked but not ignored files added: killed (`scratch.clj`).
+   4. The no-symlink check dropped: killed (`linked.edn`, `conf/app.edn`).
+   5. Only the final path component checked for a link: killed (`conf/app.edn`).
+   6. `distinct` dropped: killed (the unmerged path three times).
+   7. The directory guard dropped: killed (git cannot start in a missing directory).
+   8. The inherited environment kept, repository variables included: survived. The test JVM has no hook
+      variables to strip, and the variable list has no test seam.
 
 ## Deployment Plan
 
@@ -128,4 +172,5 @@ on those rules upstream.
 - [x] One scope predicate for the gate, delivery, the scanner and the judge
 - [x] The matcher implements `?`, braces and classes, and a class never matches `/`
 - [x] Selection changes measured rule by rule over this repo
+- [x] Whole-repo scans read only files Git tracks
 - [x] Suites of touched components and callers green on the merged tree

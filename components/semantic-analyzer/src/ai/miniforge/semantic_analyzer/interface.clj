@@ -65,7 +65,8 @@
 
 (def ^{:stratum 0} select-files-for-rule
   "Select repo files in a rule's :rule/applies-to path scope (file globs minus
-   exclude globs, as policy-pack/path-in-scope? decides).
+   exclude globs, as policy-pack/path-in-scope? decides). Only files Git tracks
+   (`git ls-files`) are candidates, and none outside a git work tree.
    Args: repo-path (string repo root), rule (policy-pack rule map).
    Returns a lazy/clojure sequence of java.io.File, capped at the per-rule file
    limit, excluding files over the max size limit."
