@@ -38,9 +38,13 @@
 (def ^{:stratum 0} PinnedImage
   "An image reference pinned to a sha256 digest and naming its registry: a
    host with a dot or a port, or localhost, so the node's runtime never
-   picks one (`library/busybox@sha256:...` names none). A tag may stand
-   before the digest; the digest is what is pulled."
-  [:re #"\A(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::[0-9]+)?|[a-z0-9-]+:[0-9]+|localhost)/[a-z0-9._/-]+(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\z"])
+   picks one (`library/busybox@sha256:...` names none). Each repository
+   path component is nonempty, in the OCI distribution grammar. A tag may
+   stand before the digest; the digest is what is pulled."
+  (let [path-component "[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"]
+    [:re (re-pattern (str "\\A(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)+(?::[0-9]+)?|[a-z0-9-]+:[0-9]+|localhost)"
+                          "/" path-component "(?:/" path-component ")*"
+                          "(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}\\z"))]))
 
 (def ^{:stratum 0} Isolation [:enum :isolation/shared-kernel :isolation/dedicated-kernel])
 
