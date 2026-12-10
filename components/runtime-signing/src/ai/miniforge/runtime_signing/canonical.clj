@@ -46,6 +46,9 @@
     (symbol? x) (str "#symbol" (pr-str [(namespace x) (name x)]))
 
     (integer? x) (str (biginteger x))
+    ;; A Float prints as its shortest decimal, which reads back as a
+    ;; different Double, so a value stored as EDN would stop verifying.
+    (instance? Float x) (refuse! x)
     (float? x) (pr-str (double x))
     (instance? Instant x) (str "#inst " (pr-str (str x)))
     (instance? Date x) (str "#date " (pr-str (str (.toInstant ^Date x))))
@@ -61,7 +64,8 @@
 
 (defn ^{:stratum 2} encode
   "The encoding of `x`. Throws IllegalArgumentException for a value it
-   cannot encode losslessly, or one nested deeper than `max-depth`."
+   cannot encode losslessly (a record or a Float among them), or one
+   nested deeper than `max-depth`."
   [x]
   (binding [*print-length* nil *print-level* nil *print-meta* false
             *print-namespace-maps* false *print-dup* false *print-readably* true]
@@ -69,6 +73,10 @@
               (let [child #(enc % (inc depth))]
                 (cond
                   (< max-depth depth) (refuse! v)
+
+                  ;; A record is unequal to the map of its fields, so it
+                  ;; must not share that map's encoding.
+                  (record? v) (refuse! v)
 
                   (map? v)
                   (let [entries (mapv (fn [[k item]] [(child k) item]) v)

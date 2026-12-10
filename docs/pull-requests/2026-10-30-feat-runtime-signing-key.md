@@ -25,8 +25,9 @@ contents, so a process that can write those stores can write authority.
   levels, so untrusted input cannot overflow a verifier's stack. The encoder sorts map entries and set members by their
   own encodings, prints strings readably under any caller printer binding, and refuses (throws) a map or set whose
   entries would encode alike instead of collapsing them, so distinct values never share an encoding. An Instant and a
-  Date at the same moment are unequal values, so they carry different tags (`#inst`, `#date`). `signed?` compares in
-  constant time and returns false instead of throwing on untrusted input.
+  Date at the same moment are unequal values, so they carry different tags (`#inst`, `#date`). A record is refused,
+  since it is unequal to the map of its fields, and so is a Float, which reads back from EDN as a different Double.
+  `signed?` compares in constant time and returns false instead of throwing on untrusted input.
 2. `load-or-create-key!` reads `<miniforge-home>/keys/runtime-signing.key` (or a given file), creating it when absent:
    1. The key directory is checked (see 2) before anything is created in it. The 32-byte key is written through the
      channel that creates its temporary file `rw-------` with `CREATE_NEW` (a `java.io.File` write would apply the
@@ -62,7 +63,8 @@ authority. A process running as the same user can read the key, so this alone do
   signature; an owner probe that fails is not remembered, and a later probe finds the owner. Review fixes, each
   checked by reverting it: a key directory other users can write is refused with nothing written in it; the temporary
   key is never written into a file already at its name; a key in a directory this process cannot write loads with no
-  remembered owner. 10 tests, 44 assertions with the classpath test, 0 failures.
+  remembered owner; a record never verifies against its fields' map; a Float is refused. 10 tests, 54 assertions with
+  the classpath test, 0 failures.
 2. Babashka: with the dev classpath, `bb` created a key `rw-------`, read it back unchanged, verified a signature, and
   signed an Instant and a Date differently (rerun after the review fixes).
   The existing graalvm compatibility test requires every component under bb, this one included, and passes. That test
