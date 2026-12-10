@@ -81,11 +81,18 @@
   "GitHub's answer for a PR that can no longer merge (merged, or closed
    without merging), or nil. Asked before readiness: a PR that already
    merged no longer reads as ready, and GitHub's state, not an earlier
-   attempt's record, says whether the merge happened."
+   attempt's record, says whether the merge happened. A PR merged at a
+   head other than the one `:expected-head-sha` pins external evidence to
+   is :head-changed: that evidence does not cover what merged."
   [operations worktree-path pr-number policy context head-result]
   (when (dag/ok? head-result)
-    (outcome/terminal-result operations worktree-path pr-number policy context
-                             (:data head-result))))
+    (let [observed (:data head-result)
+          expected (:expected-head-sha context)]
+      (if (and expected (= "MERGED" (:pr/state observed))
+               (not= expected (:pr/head-sha observed)))
+        (dag/err :head-changed (messages/t :merge/head-changed))
+        (outcome/terminal-result operations worktree-path pr-number policy context
+                                 observed)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

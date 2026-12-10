@@ -30,7 +30,9 @@ PR closed then reopened) and could report a stale deploy success. This version d
 2. Merge: `read-pr-head` returns the PR's head, state and merge commit from one `gh pr view`. `attempt-merge` asks
   GitHub first: MERGED reports the merge, also when readiness no longer passes; CLOSED reports `:merge-closed-unmerged`;
   only an OPEN PR goes on to readiness and a merge under the next free attempt id of `[:effect/merge run-id repo
-  pr-number head-sha]`.
+  pr-number head-sha]`. When the context pins external evidence to a head (`:expected-head-sha`, added on main for the
+  catalog's merges), a PR merged at another head is `:head-changed`, not reported merged: the evidence does not cover
+  what merged.
 3. Deploy: the basis is `[:effect/deploy execution-id kustomize-dir context namespace deployment-name manifest-sha256]`,
   opened after rendering. Each deploy takes the next free attempt id and applies; re-applying the same manifests is
   idempotent. Deploy reconciliation and outcome are unchanged from main.
@@ -53,14 +55,15 @@ PR closed then reopened) and could report a stale deploy success. This version d
   after an earlier attempt is reported without `gh pr merge` running again; a CLOSED PR is reported and not merged; a
   MERGED PR is reported while readiness fails; two attempts on an OPEN PR take attempts 0 and 1. Run against main's
   pr-lifecycle (with this PR's attempt ids added so the namespace loads), the first two fail because `gh pr merge` runs
-  again, the third because main reports `:not-ready`, and the last because main's ids are random.
+  again, the third because main reports `:not-ready`, and the last because main's ids are random. Added after merging
+  main: a PR merged at a head other than `:expected-head-sha` is `:head-changed`, and one merged at that head is
+  reported merged.
 2. `deploy_effect_id_test`: two deploys in a run take attempts 0 and 1 of the basis and both apply; a changed manifest
   starts a new basis (fails on main: random ids).
 3. `attempt_test`: ids are stable per basis and attempt; `free-attempt-id` returns attempt 0, then 1 once attempt 0 has
   a record in any state.
-4. Ran locally under the shared JVM lock: every pr-lifecycle `merge*`, `controller*` and `home_paths` test namespace,
-  effect-transaction `attempt_test`, phase-deployment `deploy_effect_id_test`. 106 tests, 0 failures. Deploy sources are
-  unchanged since the previous run of the deploy-governed, deploy-grant-registry, deploy-authority and deploy suites.
+4. Ran locally under the shared JVM lock, after merging main: every test namespace of pr-lifecycle, effect-transaction
+  and phase-deployment.
 
 ## Deployment Plan
 

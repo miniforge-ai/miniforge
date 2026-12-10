@@ -10,7 +10,7 @@
    [ai.miniforge.pr-lifecycle.merge :as merge]
    [ai.miniforge.pr-lifecycle.merge-readiness :as readiness]
    [cheshire.core :as json]
-   [clojure.test :refer [deftest is]])
+   [clojure.test :refer [deftest is testing]])
   (:import
    [java.nio.file Files]
    [java.nio.file.attribute FileAttribute]))
@@ -78,6 +78,18 @@
                          :readiness {:ready? false :blocking [:branch-not-up-to-date]})]
     (is (= "squash" (get-in result [:data :merge/sha])))
     (is (zero? @merges))))
+
+(deftest ^{:stratum 2} a-merged-pr-must-be-the-reviewed-head-test
+  (testing "a PR merged at another head than the evidence pinned is :head-changed, not merged"
+    (let [merges (atom 0)
+          result (attempt! (assoc (merge-context) :expected-head-sha "reviewed-head")
+                           merges (atom "MERGED"))]
+      (is (= :head-changed (get-in result [:error :code])))
+      (is (zero? @merges))))
+  (testing "merged at the pinned head, it is reported merged"
+    (let [result (attempt! (assoc (merge-context) :expected-head-sha head-sha)
+                           (atom 0) (atom "MERGED"))]
+      (is (= "squash" (get-in result [:data :merge/sha]))))))
 
 (deftest ^{:stratum 2} attempts-take-repeatable-ids-test
   (let [context (merge-context)
