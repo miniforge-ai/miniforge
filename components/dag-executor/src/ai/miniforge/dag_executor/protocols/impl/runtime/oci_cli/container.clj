@@ -20,6 +20,7 @@
    exec, copy, stop, remove and inspect."
   (:require
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as env-deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.messages :as messages]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.env
     :refer [env-inspect-format parse-inspected-env prepare-runtime-env! proxy-env-names
@@ -155,11 +156,19 @@
     result))
 
 (defn ^{:stratum 0} exec-in-container
-  "Execute a command in a running container."
+  "Execute a command in a running container. With a deadline (`:timeout-ms`,
+   else `default-exec-timeout-ms`), the command runs under the in-container
+   supervisor (`env-deadline/supervised-argv`), which stops it and its
+   children at the deadline: stopping the runtime CLI on the host would
+   leave them running. The host bounds the runtime CLI a little later."
   [descriptor container-id command opts]
-  (let [cmd-args (if (string? command)
-                   ["sh" "-c" command]
-                   command)
+  (let [timeout-ms (if (contains? opts :timeout-ms)
+                     (:timeout-ms opts)
+                     default-exec-timeout-ms)
+        cmd-args (env-deadline/supervised-argv timeout-ms
+                                               (if (string? command)
+                                                 ["sh" "-c" command]
+                                                 command))
         workdir-args (when (:workdir opts) ["-w" (:workdir opts)])
         env (prepare-runtime-env! (:env opts))
         full-args (concat ["exec"]
@@ -167,12 +176,10 @@
                           (:args env)
                           [container-id]
                           cmd-args)
-        timeout-ms (if (contains? opts :timeout-ms)
-                     (:timeout-ms opts)
-                     default-exec-timeout-ms)
+        host-timeout-ms (env-deadline/host-timeout-ms timeout-ms)
         start-time (System/currentTimeMillis)
         result (run-with-runtime-env
-                env #(run-runtime-process-timed timeout-ms descriptor full-args))]
+                env #(run-runtime-process-timed host-timeout-ms descriptor full-args))]
     (result/ok {:exit-code (:exit result)
                 :stdout (:out result)
                 :stderr (:err result)

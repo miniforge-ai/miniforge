@@ -70,8 +70,9 @@
   "Drains for `process`'s stdout and stderr. A stream that passes the
    capture limit stops the runtime CLI's process tree, since output cut
    short is not a result a runtime call can return. A command it runs
-   inside a container is not in that tree and runs on until the container
-   is released, as on a timeout."
+   inside a container is not in that tree: it runs on until its deadline
+   there (`env-deadline/supervised-argv`), or until the container is
+   released when it has none."
   [^Process process]
   (let [opts {:on-overflow (partial runtime-process/destroy-process-tree! process)}]
     [(runtime-process/drain-stream (.getInputStream process) opts)
