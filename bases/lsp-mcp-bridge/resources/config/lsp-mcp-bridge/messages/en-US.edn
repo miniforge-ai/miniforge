@@ -1,0 +1,17 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:lsp-mcp-bridge/messages
+ {;; lsp:setup — an existing client config it will not rewrite
+  :config/symlink-loop
+  "Too many symbolic links resolving config: {path}"
+
+  :config/unreadable
+  "Cannot read existing config, leaving it untouched: {path}"
+
+  :config/unparseable
+  "Cannot parse existing JSON config, leaving it untouched: {path}"
+
+  :config/not-one-object
+  "Expected exactly one JSON object"}}

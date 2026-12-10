@@ -28,13 +28,21 @@
             ;; Opt-in development-agent environments (#2439). No base yet, so
             ;; every brick is listed; no default project may depend on them.
             "agent-environments" {:alias "ae"
-                                  :necessary ["agent-environment" "agent-worker" "anomaly" "config" "content-hash"
-                                              "execution-grant" "file-durability" "kubernetes-target"
-                                              "llm" "logging" "messages" "redaction" "response" "tenancy"]
+                                  :necessary ["agent-environment" "agent-environment-kubernetes" "agent-worker"
+                                              "anomaly" "config" "content-hash"
+                                              "execution-grant" "file-durability"
+                                              "kubernetes-target" "llm" "logging" "messages" "redaction"
+                                              "response" "subprocess" "tenancy"]
                                   ;; llm's own tests need the agent brick, which this project
                                   ;; does not include; they run in the projects that include it.
                                   :test {:exclude ["llm"]}}
-            "data-foundry"   {:alias "df"}
+            ;; Gate-evidence harness (tracker #2421). No base, so every brick is
+            ;; listed.
+            "qualification" {:alias "qual"
+                             :necessary ["anomaly" "content-hash" "messages" "qualification"]}
+            ;; :necessary holds test-only bricks (the project's :test alias).
+            "data-foundry"   {:alias "df"
+                              :necessary ["dataset" "pipeline-pack"]}
             "miniforge-core" {:alias "core"
                               ;; Runtime-loaded via phase/namespaces.edn resource discovery
                               ;; (see components/phase/src/ai/miniforge/phase/loader.clj) and
@@ -55,7 +63,14 @@
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
                                           "tool-registry"
-                                          "workflow-compliance-scanner"]}
+                                          "workflow-compliance-scanner"]
+                              ;; cli's tests assume the full product: workflow-runner's
+                              ;; context-test requires phase-software-factory, which this
+                              ;; project does not contain, and home-agreement-test expects
+                              ;; the CLI home to be the components' ~/.miniforge, where this
+                              ;; project's app profile names ~/.miniforge-core. miniforge and
+                              ;; miniforge-tui test cli.
+                              :test {:exclude ["cli"]}}
             "miniforge"      {:alias "cli"
                               ;; Same pattern: workflow-*/phase-deployment are bundled so the
                               ;; CLI has every phase/workflow interceptor on the classpath at
@@ -100,7 +115,14 @@
                                           "workflow-deployment"
                                           "workflow-financial-etl"
                                           "workflow-opsv"
-                                          "workflow-software-factory"]}
+                                          "workflow-software-factory"
+                                          ;; Test-only (the project's :test alias):
+                                          "adapter-miniforge"
+                                          "buzzword-bingo"
+                                          "gate-classification"
+                                          "policy-calibration"
+                                          "pr-scoring"
+                                          "workflow-security-compliance"]}
             "miniforge-tui"  {:alias "tui"
                               ;; miniforge-tui is being replaced by miniforge-console; the
                               ;; bundled components below are still present so downstream

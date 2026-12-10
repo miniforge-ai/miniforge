@@ -45,6 +45,22 @@
   (let [[previous _] (swap-vals! stream update-in [:sequence-numbers workflow-id] (fnil inc 0))]
     (get-in previous [:sequence-numbers workflow-id] 0)))
 
+(defn ^{:stratum 0} continue-sequence!
+  "Start `workflow-id`'s sequence numbers on `stream` after the highest one
+   in `persisted-events`, the events earlier processes published for that
+   run, so a resumed run does not reuse them (N3 §3.21). Never lowers the
+   stream's own counter. The counter is keyed by the id value as given:
+   pass the same value the run's events are built with. Returns the next
+   sequence number."
+  [stream workflow-id persisted-events]
+  (let [after-persisted (->> persisted-events
+                             (map :event/sequence-number)
+                             (filter int?)
+                             (reduce max -1)
+                             inc)]
+    (-> (swap! stream update-in [:sequence-numbers workflow-id] (fnil max 0) after-persisted)
+        (get-in [:sequence-numbers workflow-id]))))
+
 ;; Event bus operations
 (defn ^{:stratum 0} create-event-stream
   "Create an event stream with configurable sinks.

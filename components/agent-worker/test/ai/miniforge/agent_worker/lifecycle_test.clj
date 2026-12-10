@@ -23,6 +23,7 @@
    [ai.miniforge.agent-worker.fixtures :as fx]
    [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.time Instant]))
@@ -52,6 +53,11 @@
 
 (defn- ^{:stratum 0} after-expiry [w] (.plusSeconds ^Instant (:now w) (* 2 fx/ttl-seconds)))
 
+(defn- ^{:stratum 0} after-environment-expiry
+  "After the environment expires and before its provision grant does."
+  [w]
+  (.plusSeconds ^Instant (:now w) (inc fx/environment-ttl-seconds)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} over-ceiling-usd (inc ceiling-usd))
@@ -61,6 +67,7 @@
         session (fx/start! w fake-config 1 prompt)]
     (is (= session (fx/start! w fake-config 1 prompt)))
     (is (= 1 (fake/starts (:worker w))))
+    (is (not (str/includes? (pr-str @(:worker/ledger (:wc w))) prompt)))
     (is (= (:lease/generation (:lease w)) (get-in session [:session/binding :worker/lease-generation])))
     (is (= :anomalies.agent-worker/conflicting-submission (reason (fx/start! w fake-config 1 "Something else."))))))
 
@@ -76,9 +83,7 @@
   (let [w (fresh)
         session (fx/start! w fake-config 1 prompt)
         _ (env/release! (:ec w) (:acting w) (:lease w))
-        renewed (env/acquire! (:ec w) (:acting w)
-                              (fx/issue (:acting w) :effect/provision (:provision-scope w) {} (:now w))
-                              (:request w))
+        renewed (env/acquire! (:ec w) (:acting w) (fx/provision-grant w) (:request w))
         stale-start (worker/start! (:wc w) (:acting w) (:spend w) (:environment/lease renewed)
                                    (fx/submission w fake-config 2 prompt))]
     (is (= :anomalies.agent-worker/stale-lease (reason stale-start)))
@@ -108,8 +113,9 @@
     (testing "given a cancel request → requested, and inspection reports it"
       (is (= {:cancel/requested? true} (worker/request-cancel! (:wc w) (:acting w) steered)))
       (is (= :state/cancelled (:status/state (worker/inspect (:wc w) (:acting w) steered)))))
-    (testing "given the session's files → persisted through the environment store"
-      (is (= 1 (count (worker/persist-artifacts! (:wc w) (:acting w) steered)))))))
+    (testing "given a steered session → every turn's files persisted through the environment store"
+      (is (= [(str fx/workdir "/.miniforge/fake-worker-1-1.txt") (str fx/workdir "/.miniforge/fake-worker-1-2.txt")]
+             (mapv :artifact/path (worker/persist-artifacts! (:wc w) (:acting w) steered)))))))
 
 (deftest ^{:stratum 1} test-worker-without-steering-or-cancellation-refuses-input-and-requests-nothing
   (let [w (fresh {:fake/capabilities (assoc fake/default-capabilities :capabilities/steering :steering/none
@@ -150,9 +156,10 @@
 (deftest ^{:stratum 1} test-artifacts-are-collected-after-the-environment-expires
   (let [w (fresh)
         session (fx/start! w fake-config 1 prompt)
-        expired (assoc (:wc w) :worker/environment (assoc (:ec w) :controller/clock (constantly (after-expiry w))))]
+        expired (assoc (:wc w) :worker/environment (assoc (:ec w) :controller/clock (constantly (after-environment-expiry w))))]
     (is (= :anomalies.agent-environment/environment-expired (reason (worker/inspect expired (:acting w) session))))
-    (is (= 1 (count (worker/persist-artifacts! expired (:acting w) session))))))
+    (is (= [(str fx/workdir "/.miniforge/fake-worker-1-1.txt")]
+           (mapv :artifact/path (worker/persist-artifacts! expired (:acting w) session))))))
 
 (deftest ^{:stratum 1} test-another-tenant-cannot-use-the-session
   (let [w (fresh)

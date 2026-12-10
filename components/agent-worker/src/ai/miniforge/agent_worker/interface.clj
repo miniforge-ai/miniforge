@@ -60,7 +60,8 @@
 
 (defn ^{:stratum 0} create-controller
   "A worker controller over `:workers` (selection keyword to worker), the
-   agent-environment controller `:environment`, and `:clock`."
+   agent-environment controller `:environment` (an `env/Controller`), and
+   `:clock`."
   [opts]
   (or (v/check v/ControllerOptions opts) (controller/create opts)))
 
@@ -93,7 +94,8 @@
   (or (v/check v/Acting acting schema/Session session) (lifecycle/request-cancel! wc acting session)))
 
 (defn ^{:stratum 0} persist-artifacts!
-  "Persist what the session wrote through the environment's artifact store."
+  "Persist what every turn of the session's attempt wrote through the
+   environment's artifact store."
   [wc acting session]
   (or (v/check v/Acting acting schema/Session session) (lifecycle/persist-artifacts! wc acting session)))
 

@@ -71,6 +71,15 @@
       :else (some-> (admission/grant-refusal grant acting binding config ((:worker/clock wc)))
                     (refusal/reason-anomaly {})))))
 
+(defn- ^{:stratum 0} persisted
+  "Persist what every turn of `session`'s attempt wrote, not only the
+   latest turn: steering replaces the recorded session, so the earlier
+   turns are reachable only through the record."
+  [wc acting session worker handle]
+  (let [sessions (controller/turns (controller/record wc (:session/binding session)))
+        paths (into [] (comp (mapcat (partial protocol/artifact-paths worker handle)) (distinct)) sessions)]
+    (env/persist-artifacts! (:env/controller handle) acting (:env/lease handle) paths)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} launch-refusal
@@ -175,8 +184,7 @@
 
 (defn ^{:stratum 2} persist-artifacts!
   [wc acting session]
-  (with-session wc acting session :check/none
-    #(env/persist-artifacts! (:env/controller %2) acting (:env/lease %2) (protocol/artifact-paths %1 %2 session))))
+  (with-session wc acting session :check/none (partial persisted wc acting session)))
 
 (defn ^{:stratum 2} usage
   [wc acting session]

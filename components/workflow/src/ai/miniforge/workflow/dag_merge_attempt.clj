@@ -31,6 +31,8 @@
    [ai.miniforge.workflow.dag-merge-exec :as merge-exec]
    [ai.miniforge.workflow.dag-merge-git :as merge-git]
    [ai.miniforge.workflow.merge-resolution :as merge-resolution]
+   [ai.miniforge.workflow.messages :as messages]
+   [ai.miniforge.workflow.stop-signal :as stop-signal]
    [babashka.fs :as fs]
    [clojure.string :as str]))
 
@@ -88,7 +90,7 @@
   [worktree-path task-id strategy parents input-key]
   (case strategy
     :git-merge        (merge-exec/run-git-merge!        worktree-path task-id parents input-key strategy)
-    :sequential-merge (merge-exec/run-sequential-merge! worktree-path task-id parents input-key strategy)
+    :sequential-merge (merge-exec/run-sequential-merge! worktree-path task-id parents input-key strategy 1)
     ;; Defensive — supported-merge-strategies guards upstream stop us
     ;; from reaching this branch in normal flow. If we do, surface a
     ;; typed anomaly rather than silently picking a strategy.
@@ -148,7 +150,55 @@
                                       extras))
       (anomaly/ref-write-failed-anomaly task-id ref-name commit-sha upd))))
 
-(defn ^{:stratum 0} derive-resolution-overrides
+(defn- ^{:stratum 0} conflict?
+  "True for the one merge failure the resolution sub-workflow can fix."
+  [outcome]
+  (= :anomalies/dag-multi-parent-conflict (:anomaly/category outcome)))
+
+(defn- ^{:stratum 0} resolve-in-worktree!
+  [host-repo task-id worktree conflict-anomaly resolution-overrides]
+  (merge-resolution/resolve-conflict!
+   (merge {:conflict-input conflict-anomaly
+           :host-repo host-repo
+           :worktree-path worktree
+           :task-id task-id}
+          resolution-overrides)))
+
+(defn- ^{:stratum 0} merge-rest-after-resolution!
+  "Finish a merge whose conflict has been resolved and committed in
+   `worktree`; `resolution` is that resolution's unwrapped data
+   (`:commit-sha`, `:iterations`). A :sequential-merge conflict carries
+   its `:merge/step`; the parents after that step still merge onto the
+   resolution commit, and any of them may conflict in turn. A :git-merge
+   conflict has no step: the resolution commit is the whole merge."
+  [worktree task-id parents input-key strategy conflict-anomaly resolution]
+  (if-let [step (:merge/step conflict-anomaly)]
+    (merge-exec/run-sequential-merge! worktree task-id parents input-key strategy (inc step))
+    (response/success {:commit-sha (:commit-sha resolution)} nil)))
+
+(defn- ^{:stratum 0} stop-guarded-edit-fn
+  "`edit` (a resolution agent-edit-fn) that does nothing once
+   `control-state` is stopped. A cancelled agent call returns an error
+   response, and the resolution loop would call the agent again."
+  [control-state edit]
+  (fn [& args]
+    (when-not (stop-signal/stopped? control-state) (apply edit args))))
+
+(defn- ^{:stratum 0} stop-guarded-verify-fn
+  "`verify` (a resolution verify-fn) that fails once `control-state` is
+   stopped, so a resolution the cancel cut short is never committed or
+   cached under the task's merge ref. The stop is read again after
+   `verify` returns, so a cancel during verification wins over its pass."
+  [control-state verify]
+  (fn [worktree-path]
+    (let [result (when-not (stop-signal/stopped? control-state) (verify worktree-path))]
+      (if (stop-signal/stopped? control-state)
+        (response/error (messages/t :status/stopped-control) {:data {:reason :run-stopped}})
+        result))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} derive-resolution-overrides
   "Build the resolution-overrides map handed to `resolve-conflict!`.
    Combines:
    - explicit overrides on `context` under `:dag/resolution-overrides`
@@ -161,47 +211,57 @@
    tests stay free to inject deterministic mocks. With neither
    override nor backend present, the resolution loop falls back to
    the namespace-default no-op stub (preserves Stage 2B behaviour for
-   non-LLM contexts)."
+   non-LLM contexts). With a control state on `context`, the edit fn
+   (explicit or derived) is not called once the run is stopped, and
+   verify then fails, so nothing is committed."
   [context]
   (let [explicit (get context :dag/resolution-overrides)
         llm-backend (:llm-backend context)
+        control-state (:control-state context)
         auto (when (and llm-backend (not (:agent-edit-fn explicit)))
                {:agent-edit-fn
                 (merge-resolution/agent-driven-edit-fn
                  (cond-> {:llm-backend llm-backend}
-                   (:logger context) (assoc :logger (:logger context))))})]
-    (merge auto explicit)))
-
-;------------------------------------------------------------------------------ Layer 1
+                   (:logger context) (assoc :logger (:logger context))))})
+        overrides (merge auto explicit)
+        edit (:agent-edit-fn overrides)
+        verify (get overrides :verify-fn merge-resolution/always-pass-verify-fn)]
+    ;; After a cancel the loop ends within its budget, with no LLM call and no commit.
+    (cond-> overrides
+      (and control-state edit) (assoc :agent-edit-fn (stop-guarded-edit-fn control-state edit))
+      control-state (assoc :verify-fn (stop-guarded-verify-fn control-state verify)))))
 
 (defn ^{:stratum 1} attempt-resolution!
-  "Spec §6.1 conflict path. The merge produced a conflict; spawn the
-   resolution sub-workflow to try to resolve it. On success we land a
-   resolution commit, write the namespaced ref, and return the
-   standard merge-success shape (with `:resolved?` and `:resolution-
-   iterations` for observability). On failure we return the
-   `:dag-multi-parent-unresolvable` terminal anomaly.
-
-   Stage 2B's resolution loop uses a no-op stub agent-edit-fn by
-   default, so conflicts still terminate as unresolvable — just via
-   the loop rather than an immediate anomaly. Stage 2C will inject
-   the real LLM-driven implementer."
+  "Spec §6.1 conflict path. Runs the resolution sub-workflow on the
+   conflict, then merges any :sequential-merge parents after the
+   resolved step; a later step's conflict is resolved the same way.
+   Once every parent is in, writes the namespaced ref and returns the
+   standard merge-success shape, with `:resolved?` and
+   `:resolution-iterations` (summed over every resolved conflict).
+   Returns the `:dag-multi-parent-unresolvable` anomaly when a
+   resolution fails, or a later step's non-conflict merge anomaly."
   [host-repo task-id ref-name input-key strategy parents collapsed
    conflict-anomaly worktree resolution-overrides]
-  (let [outcome (merge-resolution/resolve-conflict!
-                 (merge {:conflict-input conflict-anomaly
-                         :host-repo host-repo
-                         :worktree-path worktree
-                         :task-id task-id}
-                        resolution-overrides))]
-    (if (dag/ok? outcome)
-      (let [{:keys [commit-sha iterations]} (:data outcome)]
-        (write-ref-and-build-success
-         host-repo task-id ref-name commit-sha input-key strategy
-         parents collapsed
-         {:resolved? true :resolution-iterations iterations}))
-      ;; Outcome is the unresolvable anomaly itself — pass through.
-      outcome)))
+  (loop [conflict conflict-anomaly
+         iterations 0]
+    ;; A failed resolution is the unresolvable anomaly itself; when-let-ok
+    ;; passes it through.
+    (dag/when-let-ok [outcome (resolve-in-worktree! host-repo task-id worktree conflict
+                                                    resolution-overrides)]
+      (let [resolution (dag/unwrap outcome)
+            resolved-iterations (+ iterations (:iterations resolution))
+            merged (merge-rest-after-resolution! worktree task-id parents input-key
+                                                 strategy conflict resolution)]
+        (cond
+          (response/success? merged)
+          (write-ref-and-build-success
+           host-repo task-id ref-name (get-in merged [:output :commit-sha])
+           input-key strategy parents collapsed
+           {:resolved? true :resolution-iterations resolved-iterations})
+
+          (conflict? merged) (recur merged resolved-iterations)
+
+          :else merged)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -251,8 +311,7 @@
               ;; worktree. The conflict anomaly carries parents, paths,
               ;; strategy, input-key, exit-code, stderr — everything the
               ;; resolution agent (or its mock) needs.
-              (= :anomalies/dag-multi-parent-conflict
-                 (:anomaly/category outcome))
+              (conflict? outcome)
               (let [result (attempt-resolution!
                             host-repo task-id ref-name input-key strategy
                             parents collapsed

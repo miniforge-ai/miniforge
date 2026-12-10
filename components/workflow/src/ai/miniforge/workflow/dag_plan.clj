@@ -24,12 +24,15 @@
    (workflow-success/-failure, dag-execution-result/-error/-paused),
    level-traversal / parallelism analysis over a plan's task graph, and
    converting a plan's tasks into validated DAG tasks (dependency
-   normalization, phantom-dep dropping, stratum auto-wiring), and the
+   normalization, phantom-dep dropping, stratum auto-wiring, creator
+   deps for bricks the plan creates), and the
    plan-shape logs the orchestrator emits before a run."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.dag-executor.interface :as dag]
-   [ai.miniforge.logging.interface :as log]))
+   [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.workflow.dag-merge-git :as merge-git]
+   [ai.miniforge.workflow.dag-plan-component-deps :as component-deps]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -37,7 +40,7 @@
 (def ^{:stratum 0} zero-metrics
   "Canonical zeroed metrics for DAG / inner-workflow results. Used as
    the default when no per-task metrics flow through. Single source
-   of truth — configurable.clj aliases this so the workflow stack
+   of truth — configurable-result aliases this so the workflow stack
    doesn't drift on what an empty metrics map looks like."
   {:tokens 0 :cost-usd 0.0 :duration-ms 0})
 
@@ -49,7 +52,8 @@
    :metrics (cond-> {:tokens (:total-tokens metrics-agg 0)
                      :cost-usd (:total-cost metrics-agg 0.0)
                      :duration-ms (:total-duration metrics-agg 0)}
-              (:cost-unavailable? metrics-agg) (assoc :cost-unavailable? true))})
+              (:cost-unavailable? metrics-agg) (assoc :cost-unavailable? true)
+              (:tokens-unavailable? metrics-agg) (assoc :tokens-unavailable? true))})
 
 (defn ^{:stratum 0} dag-execution-error [completed failed error]
   {:success? false
@@ -100,10 +104,8 @@
    participates in a cycle, or because it names an id absent from
    `task-ids` entirely — would leave `ready` empty forever and spin the
    loop with no progress. Detect that stall directly (empty `ready`
-   while `remaining` is non-empty) and return an anomaly instead,
-   following the `:anomalies/dag-non-forest` convention in
-   `ai.miniforge.dag-executor.branch-registry` for plan-shape defects
-   the runtime can't reconcile."
+   while `remaining` is non-empty) and return an
+   `:anomalies/dag-unschedulable` anomaly instead."
   [task-ids deps-map]
   (loop [remaining (set task-ids)
          completed #{}
@@ -129,9 +131,10 @@
 
 ;; Plan to DAG Conversion
 (defn ^{:stratum 0} validate-deps
-  "Filter deps to only those referencing actual task IDs. Warns on phantoms."
+  "The deps that name a task in the plan, as a vector in their given
+   order without repeats. Warns on the dropped phantoms."
   [task-id raw-deps valid-task-ids logger]
-  (let [valid (set (filter valid-task-ids raw-deps))
+  (let [valid (vec (distinct (filter valid-task-ids raw-deps)))
         invalid (remove valid-task-ids raw-deps)]
     (when (seq invalid)
       (log/warn logger :dag-orchestrator :dag/phantom-deps-dropped
@@ -141,17 +144,17 @@
 
 (defn ^{:stratum 0} wire-stratum-deps
   "Auto-wire dependencies from :task/stratum when explicit deps are absent.
-   All tasks at stratum N depend on all tasks at stratum N-1.
-   No-op when no tasks have :task/stratum set."
+   All tasks at stratum N depend on all tasks at stratum N-1, in the
+   order the plan lists them. No-op when no tasks have :task/stratum set."
   [dag-tasks]
   (if-not (some :task/stratum dag-tasks)
     dag-tasks
     (let [by-stratum (group-by #(:task/stratum % 0) dag-tasks)]
       (mapv (fn [task]
               (let [s (:task/stratum task 0)]
-                (if (and (empty? (:task/deps task #{}))
+                (if (and (empty? (:task/deps task []))
                          (pos? s))
-                  (let [prev-ids (set (map :task/id (get by-stratum (dec s) [])))]
+                  (let [prev-ids (mapv :task/id (get by-stratum (dec s) []))]
                     (assoc task :task/deps prev-ids))
                   task)))
             dag-tasks))))
@@ -186,24 +189,33 @@
                         :file-count (count all-files)}}))))
 
 (defn- ^{:stratum 0} task-defs->forest-shape
-  "Adapt post-wiring task-defs (`:task/deps` set) to the shape
-   `validate-dag-forest` expects (`:task/dependencies` vec).
-
-   In v1 this fed the plan-time gate; in v2 the gate is dropped and
-   the result is used only for informational logging (so the operator
-   sees `:dag/multi-parent-detected` for fan-in plans, but the
-   orchestrator runs them anyway via `merge-parent-branches!`).
-
-   Sorts deps before vectorizing so logged payloads are deterministic
-   across runs — sets have no iteration order."
+  "Adapt post-wiring task-defs (`:task/deps` vec) to the shape
+   `dag-fan-in-tasks` reads (`:task/dependencies` vec), for the
+   informational `:dag/multi-parent-detected` log."
   [task-defs]
   (mapv (fn [t]
           {:task/id (:task/id t)
-           ;; sort-by str so heterogeneous task-id types (UUID/keyword/
-           ;; string) still produce a total order — `sort` would throw
-           ;; on a mixed set.
-           :task/dependencies (vec (sort-by str (:task/deps t #{})))})
+           :task/dependencies (:task/deps t [])})
         task-defs))
+
+(defn ^{:stratum 0} brick-exists-at
+  "A predicate true for each brick directory, such as `components/canary`,
+   present at git REF of the repository at REPO-ROOT. A path git cannot
+   resolve there counts as absent."
+  [repo-root ref]
+  (fn [brick-dir]
+    (zero? (:exit (merge-git/run-git repo-root "cat-file" "-e" (str ref ":" brick-dir))))))
+
+(defn ^{:stratum 0} log-creator-deps!
+  "Log the creator edges `add-creator-deps` ADDED, and at warn those it
+   SKIPPED because they would close a cycle."
+  [logger plan-id {:keys [added skipped]}]
+  (when (seq added)
+    (log/info logger :dag-orchestrator :dag/creator-deps-added
+              {:data {:plan-id plan-id :added added}}))
+  (when (seq skipped)
+    (log/warn logger :dag-orchestrator :dag/creator-deps-cycle-skipped
+              {:data {:plan-id plan-id :skipped skipped}})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -218,13 +230,18 @@
    :metrics (or metrics zero-metrics)})
 
 (defn ^{:stratum 1} plan-task->dag-task
-  "Convert a single plan task to a DAG task with validated deps."
+  "Convert a single plan task to a DAG task with validated deps.
+   `:task/deps` is a vector in the order a multi-parent merge hands the
+   parents to git (spec §3.1): a vector of dependencies keeps the plan's
+   declaration order; a set has none, so its normalized ids are sorted
+   by `str`."
   [t valid-task-ids plan-id workflow-id context]
-  (let [task-id (normalize-task-id (:task/id t))]
+  (let [task-id (normalize-task-id (:task/id t))
+        declared (:task/dependencies t [])
+        dep-ids (cond->> (map normalize-task-id declared)
+                  (set? declared) (sort-by str))]
     (cond-> {:task/id task-id
-             :task/deps (validate-deps task-id
-                                       (map normalize-task-id (:task/dependencies t []))
-                                       valid-task-ids
+             :task/deps (validate-deps task-id dep-ids valid-task-ids
                                        (:logger context))
              :task/description (:task/description t)
              :task/type (:task/type t :implement)
@@ -234,7 +251,8 @@
                                   (select-keys context [:llm-backend :artifact-store]))}
       (:task/component t)      (assoc :task/component (:task/component t))
       (:task/exclusive-files t) (assoc :task/exclusive-files (:task/exclusive-files t))
-      (:task/stratum t)         (assoc :task/stratum (:task/stratum t)))))
+      (:task/stratum t)         (assoc :task/stratum (:task/stratum t))
+      (:task/merge-strategy t)  (assoc :task/merge-strategy (:task/merge-strategy t)))))
 
 (defn ^{:stratum 1} compute-max-level-width
   "Widest ready-batch across the plan's dependency graph, or the
@@ -287,21 +305,33 @@
    surfaces plan shape on the dashboard so operators can see fan-in
    patterns without the orchestrator rejecting work."
   [logger plan task-defs]
-  (when-let [non-forest (dag/validate-dag-forest (task-defs->forest-shape task-defs))]
-    (log/info logger :dag-orchestrator :dag/multi-parent-detected
-              {:data {:plan-id (:plan/id plan)
-                      :multi-parent-tasks (:multi-parent-tasks non-forest)}})))
+  (let [multi-parent-tasks (dag/dag-fan-in-tasks (task-defs->forest-shape task-defs))]
+    (when (seq multi-parent-tasks)
+      (log/info logger :dag-orchestrator :dag/multi-parent-detected
+                {:data {:plan-id (:plan/id plan)
+                        :multi-parent-tasks multi-parent-tasks}}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} plan->dag-tasks [plan context]
+(defn ^{:stratum 2} plan->dag-tasks
+  "Convert PLAN's tasks to DAG tasks: validated deps, stratum auto-wiring,
+   then a dependency on each brick's creator for every task that names a
+   brick another task creates (`dag-plan-component-deps`). A brick counts
+   as created when it is absent from the spec branch, the base every root
+   task's worktree forks from."
+  [plan context]
   (let [tasks (:plan/tasks plan [])
         valid-task-ids (set (map (comp normalize-task-id :task/id) tasks))
         logger (or (:logger context) (log/create-logger {:min-level :info}))
         ctx (assoc context :logger logger)
         dag-tasks (mapv #(plan-task->dag-task % valid-task-ids (:plan/id plan) (:workflow-id context) ctx)
-                        tasks)]
-    (wire-stratum-deps dag-tasks)))
+                        tasks)
+        stratum-wired (wire-stratum-deps dag-tasks)
+        existing-brick? (brick-exists-at (merge-git/host-repo-path context)
+                                         (default-spec-branch context))
+        creator-wired (component-deps/add-creator-deps stratum-wired existing-brick?)]
+    (log-creator-deps! logger (:plan/id plan) creator-wired)
+    (:tasks creator-wired)))
 
 ;; Plan Analysis
 (defn ^{:stratum 2} parallelizable-plan? [plan]

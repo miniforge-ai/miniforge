@@ -60,10 +60,29 @@
    :requires ([lint])
    :task (lint/stratum-staged)}
 
+  lint:malli-types
+  {:doc  "Regenerate the clj-kondo types (.clj-kondo/metosin/malli-types-clj/config.edn) from every brick function's Malli schema; commit the result"
+   :task (let [exit (run-clojure-stream! "-X:dev" "ai.miniforge.malli-types/emit!")]
+           (when-not (zero? exit)
+             (System/exit exit)))}
+
+  lint:malli-types:check
+  {:doc  "Fail when the committed clj-kondo Malli types differ from the current function schemas"
+   :task (let [exit (run-clojure-stream! "-X:dev" "ai.miniforge.malli-types/check!")]
+           (when-not (zero? exit)
+             (System/exit exit)))}
+
   check:bb-classpaths
   {:doc  "Load-check entry namespaces of every bb.edn task declaring :extra-paths + :requires (catches classpath drift; load only, no task execution)"
    :requires ([ai.miniforge.bb-task-classpath.interface :as task-classpath])
    :task (let [exit (task-classpath/check-all! {})]
+           (when-not (zero? exit)
+             (System/exit exit)))}
+
+  check:resource-collisions
+  {:doc  "Fail when two resources directories on the dev classpath ship the same path (io/resource reads only the first copy)"
+   :requires ([resource-collisions])
+   :task (let [exit (resource-collisions/check-all! {})]
            (when-not (zero? exit)
              (System/exit exit)))}
 
@@ -95,6 +114,11 @@
   ;; ──────────────────────────────────────────────────────────────────────────
   ;; Testing
   ;; ──────────────────────────────────────────────────────────────────────────
+
+  test:darwin-storage
+  {:doc "Verify native storage protection in both JVM products and Babashka on macOS"
+   :requires ([darwin-storage-test])
+   :task (darwin-storage-test/run!)}
 
   test
   {:doc  "Run stable-derived changed-and-affected project tests"
@@ -151,6 +175,11 @@
   {:doc  "Run project-level integration tests"
    :requires ([test-runner])
    :task (test-runner/integration)}
+
+  test:kind
+  {:doc  "Run the opt-in agent-environment tests against a local kind cluster (needs MINIFORGE_KIND_CONTEXT and MINIFORGE_KIND_KUBECONFIG)"
+   :requires ([test-runner])
+   :task (test-runner/kind-integration)}
 
   test:dev
   {:doc  "Run development/test (task and tooling tests; poly test :all skips the development project)"
@@ -400,6 +429,14 @@
   install:poly
   {:doc  "Install Polylith CLI"
    :task (brew-install "polyfy/polylith/poly")}
+
+  install:ripgrep:apt
+  {:doc  "Install ripgrep with apt (Debian/Ubuntu, such as the CI runner); mcp-context-server's context_grep searches with it"
+   :task (doseq [command [["sudo" "apt-get" "update"]
+                          ["sudo" "apt-get" "install" "-y" "ripgrep"]]]
+           (let [exit (apply run-stream! command)]
+             (when-not (zero? exit)
+               (System/exit exit))))}
 
   install:podman
   {:doc  "Install Podman (macOS courtesy via brew) + initialize a default machine"
@@ -658,15 +695,21 @@
                dirs (when (fs/directory? root)
                       (sort (filter fs/directory? (fs/list-dir root))))
                reads (map (fn [d] (codex-gap/read-ledger (str d))) dirs)
+               consults (map (fn [d] (codex-gap/read-consultations (str d))) dirs)
                entries (vec (mapcat :entries reads))
-               skipped (reduce + 0 (keep :skipped reads))
-               anchoring (some-> (System/getenv "MINIFORGE_CODEX_PATH")
-                                 codex-gap/codex-anchoring-stats)]
+               skipped (reduce + 0 (keep :skipped (concat reads consults)))
+               codex-dir (System/getenv "MINIFORGE_CODEX_PATH")
+               anchoring (some-> codex-dir codex-gap/codex-anchoring-stats)
+               harvest (some-> codex-dir codex-gap/harvest-decisions)]
            (println (codex-gap/render-report
                      (codex-gap/build-report
                       entries {:skipped skipped
                                :run-count (count (filter (fn [r] (seq (:entries r))) reads))
-                               :anchoring anchoring}))))}
+                               :anchoring anchoring
+                               :harvest harvest
+                               :consultations (vec (mapcat :entries consults))
+                               :unreadable-consultations (count (filter codex-gap/incomplete-read? consults))
+                               :unreadable-ledgers (count (filter codex-gap/incomplete-read? reads))}))))}
 
   mcp-context-server
   {:doc     "Run MCP context server (JSON-RPC 2.0 over stdin/stdout)"
@@ -756,6 +799,26 @@
   ;; CLI Development
   ;; ──────────────────────────────────────────────────────────────────────────
 
+  catalog:setup-factory
+  {:doc "Install pinned factory tools and normal commit hooks"
+   :requires ([oss-operations])
+   :task (oss-operations/setup-factory!)}
+
+  catalog:configure
+  {:doc "Configure isolated factory and catalog checkouts"
+   :requires ([oss-operations])
+   :task (oss-operations/configure! *command-line-args*)}
+
+  catalog:publish
+  {:doc "Publish product implementation outcomes without model calls"
+   :requires ([oss-operations])
+   :task (oss-operations/publish! *command-line-args*)}
+
+  catalog:experiment
+  {:doc "Compare frozen candidate regression tests against a pinned baseline or candidate checkout"
+   :requires ([oss-experiment])
+   :task (oss-experiment/run-experiment! *command-line-args*)}
+
   miniforge
   {:doc     "Run miniforge CLI in development mode"
    :extra-paths ["bases/cli/src"
@@ -825,6 +888,8 @@
                  "components/dag-primitives/src"
                  "components/dag-executor/src"
                  "components/dag-executor/resources"
+                 "components/subprocess/src"
+                 "components/subprocess/resources"
                  "components/task-executor/src"
                  "components/task-executor/resources"
                  "components/pr-lifecycle/src"
@@ -931,6 +996,7 @@
                  "components/bb-r2/src"
                  "components/bb-r2/resources"
                  "components/bb-test-runner/src"
+                 "components/bb-test-runner/resources"
                  "components/boundary/src"
                  "components/coerce/src"
                  "components/connector/src"

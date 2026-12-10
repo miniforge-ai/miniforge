@@ -19,7 +19,8 @@
   "The worker controller's state: the selected workers, the environment
    controller every worker command goes through, and the submission
    ledger, written before a worker starts so a retry reconciles instead of
-   launching again."
+   launching again. A record keeps the submission's identity (binding,
+   config, prompt digest), never the prompt."
   (:require
    [ai.miniforge.agent-worker.session :as session]))
 
@@ -49,7 +50,7 @@
   [ledger k submission]
   (if (contains? ledger k)
     ledger
-    (assoc ledger k {:record/submission submission :record/result nil :record/cancel-requested? false})))
+    (assoc ledger k {:record/submission (session/submission-identity submission) :record/result nil})))
 
 (defn- ^{:stratum 0} reserved
   [record session]
@@ -59,9 +60,18 @@
 
 (defn ^{:stratum 0} turn-settled
   "`record` with its turn reservation cleared and, when the turn started,
-   `steered` as its session."
+   `steered` as its session and the session it replaced kept in
+   `:record/earlier`."
   [record steered]
-  (cond-> (dissoc record :record/turn-starting?) steered (assoc :record/result steered)))
+  (cond-> (dissoc record :record/turn-starting?)
+    steered (update :record/earlier (fnil conj []) (:record/result record))
+    steered (assoc :record/result steered)))
+
+(defn ^{:stratum 0} turns
+  "Every session of `record`'s attempt, oldest first: the turns steering
+   replaced, then the recorded one."
+  [record]
+  (conj (get record :record/earlier []) (:record/result record)))
 
 (defn ^{:stratum 0} settle!
   "Store the start result (session or anomaly) or a later session turn."

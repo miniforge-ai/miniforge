@@ -35,8 +35,9 @@
     "The session's `Status`.")
   (send-input! [worker env submission session text]
     "Start the next turn of a finished turn's native session with `text`,
-     under the original `submission`'s config. Returns new native
-     references, or an anomaly.")
+     under the recorded `submission`'s binding and config; it carries the
+     first prompt's digest, not the prompt. Returns new native references,
+     or an anomaly.")
   (request-cancel! [worker env session]
     "Ask the running turn to stop: `{:cancel/requested? bool}`. Whether it
      stopped is for `inspect` to say.")

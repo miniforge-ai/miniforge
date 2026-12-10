@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-worker.fixtures
   "A leased fake environment, provision and spend grants, and a worker
-   controller over the given workers."
+   controller over the given workers. The environment controller looks up
+   each provision grant `recorded` holds."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.interface :as worker]
@@ -47,6 +48,10 @@
 (defn- ^{:stratum 0} store-artifact [lease path _text]
   {:artifact/path path :artifact/location (str (:lease/environment-uid lease) ":" path)})
 
+(defn- ^{:stratum 0} grant-in [grants grant-id] (get @grants grant-id))
+
+(defn- ^{:stratum 0} recorded [grants issued] (swap! grants assoc (:grant/id issued) issued) issued)
+
 (defn ^{:stratum 0} submission
   [w cfg attempt prompt]
   {:submission/binding (worker/bind (:acting w) (:lease w) (:spend w) cfg attempt)
@@ -54,6 +59,11 @@
    :submission/prompt prompt})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} environment-ttl-seconds
+  "Shorter than the grants' TTL: the environment exports artifacts after it
+   expires only while the provision grant still authorizes the export."
+  (quot ttl-seconds 2))
 
 (defn- ^{:stratum 1} environment-request [acting run-id expires-at]
   {:environment/contract-version env/contract-version
@@ -84,6 +94,11 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
+(defn ^{:stratum 2} provision-grant
+  "A new provision grant for `w`'s run, recorded for the environment controller."
+  [w]
+  (recorded (:grants w) (issue (:acting w) :effect/provision (:provision-scope w) {} (:now w))))
+
 (defn ^{:stratum 2} world
   "A provisioned fake environment (built with `provider-opts`) and a worker
    controller over `workers`; the spend grant carries `spend-constraints`."
@@ -93,14 +108,18 @@
         acting (acting-for "worker-tenant" now)
         run-id (random-uuid)
         scope {:environment/tenant-id (:acting/tenant-id acting) :environment/run-id run-id}
+        grants (atom {})
         ec (env/create-controller {:provider provider
                                    :clock #(Instant/now)
                                    :emit! (partial collect! (atom []))
-                                   :persist! store-artifact})
-        request (environment-request acting run-id (.plusSeconds now ttl-seconds))
-        environment (env/acquire! ec acting (issue acting :effect/provision scope {} now) request)
+                                   :persist! store-artifact
+                                   :ledger (env/memory-ledger)
+                                   :current-grant (partial grant-in grants)})
+        request (environment-request acting run-id (.plusSeconds now environment-ttl-seconds))
+        provision (recorded grants (issue acting :effect/provision scope {} now))
+        environment (env/acquire! ec acting provision request)
         spend (issue acting :effect/spend {:worker/tenant-id (:acting/tenant-id acting) :worker/run-id run-id}
                      spend-constraints now)
         wc (worker/create-controller {:workers workers :environment ec :clock #(Instant/now)})]
-    {:now now :provider provider :acting acting :ec ec :wc wc :request request :provision-scope scope
+    {:now now :provider provider :acting acting :ec ec :wc wc :request request :provision-scope scope :grants grants
      :lease (:environment/lease environment) :namespace (:environment/namespace environment) :spend spend}))

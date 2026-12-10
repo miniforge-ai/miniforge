@@ -23,11 +23,14 @@
    [ai.miniforge.llm.cost :as cost]
    [ai.miniforge.llm.interface.protocols.llm-client :as p]
    [ai.miniforge.llm.protocols.impl.llm-client :as impl]
+   [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
+   [ai.miniforge.llm.protocols.impl.llm-client.responses :as responses]
    [ai.miniforge.llm.protocols.impl.llm-client.subprocess :as subprocess]
    [ai.miniforge.llm.protocols.records.llm-client :as records]
    [ai.miniforge.llm.progress-monitor :as pm]
    [ai.miniforge.llm.model-registry :as registry]
-   [ai.miniforge.llm.model-selector :as selector]))
+   [ai.miniforge.llm.model-selector :as selector]
+   [ai.miniforge.llm.usage-ledger :as usage-ledger]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,6 +38,27 @@
 (def ^{:stratum 0} backends
   "Available CLI backends."
   impl/backends)
+
+(def ^{:stratum 0} create-usage-ledger
+  "A new usage ledger for `create-client`'s `:usage-ledger` option. Every
+   call a client with the ledger completes adds its tokens and cost; read
+   the totals with `usage-totals`.
+   (create-usage-ledger)"
+  usage-ledger/create-ledger)
+
+(def ^{:stratum 0} record-usage!
+  "Add a call made outside a client (for example a backend preflight run
+   by the CLI) to a usage ledger. `response` is an LLM response map:
+   `:tokens`, `:cost-usd`, `:usage-unavailable?`. Returns `response`.
+   (record-usage! ledger response)"
+  usage-ledger/record!)
+
+(defn ^{:stratum 0} usage-totals
+  "The totals in a usage ledger: `:calls`, `:tokens`, `:cost-usd`, plus
+   `:tokens-unavailable?` / `:cost-unavailable?` when part of either is
+   unknown."
+  [ledger]
+  @ledger)
 
 (def ^{:stratum 0} call-with-cancel-signal
   "Call f with `cancelled?` (a zero-argument function) as the cancel check
@@ -168,13 +192,17 @@
    - :outputs  - Vector of outputs for sequential calls
    - :exit     - Exit code (default 0)
 
+   Each output reaches the client as the Claude CLI's result object, the
+   way a buffered call reads it.
+
    Example:
      (mock-client {:output \"Hello!\"})
      (mock-client {:outputs [\"First\" \"Second\" \"Third\"]})"
   [{:keys [output outputs exit] :or {exit 0}}]
   (let [exec-fn (if outputs
-                  (impl/mock-exec-fn-multi outputs)
-                  (impl/mock-exec-fn (or output "Mock response") :exit exit))]
+                  (impl/mock-exec-fn-multi (mapv #(completion/mock-claude-output % 0) outputs))
+                  (impl/mock-exec-fn (completion/mock-claude-output (or output "Mock response") exit)
+                                     :exit exit))]
     (records/create-client {:backend :claude :exec-fn exec-fn})))
 
 ;; Completion API
@@ -250,6 +278,13 @@
   "Check if a response indicates the provider rate-limited the request."
   [response]
   (= :anomalies.agent/rate-limited (:anomaly response)))
+
+(def ^{:stratum 0} max-turns-cut?
+  "Check if the CLI ended a response's run at its --max-turns budget, so
+   the agent stopped before it finished: whether the call succeeded (older
+   Claude CLIs exit 0 on the cut) or failed (current ones exit 1). False
+   for a run the client cut (an adaptive timeout), which routes as one."
+  responses/max-turns-cut?)
 
 ;; Progress Monitoring
 (defn ^{:stratum 0} create-progress-monitor
@@ -432,7 +467,10 @@
 
 ;; Capsule integration
 (def ^{:stratum 0} capsule-exec-fn
-  "Build a capsule-aware exec function for LLM clients running inside executors."
+  "Build a capsule-aware exec function for LLM clients running inside executors.
+   A client built with it keeps the system prompt in argv, not in a temp
+   file the capsule need not see. Its metadata marks it as a capsule exec
+   function, so a caller that wraps it must keep that metadata."
   impl/capsule-exec-fn)
 
 ;; Cost estimation — single source of truth for token → USD pricing.

@@ -1,20 +1,55 @@
-{:spec/title "Implement governed OPSV PR, Kubernetes apply, and rollback effects"
+;; Already on main — do not re-implement:
+;;   - Governed PR creation: phase-opsv actuation/actuate -> pr-emission/emit!
+;;     -> opsv-actuation/commit-pr! commits a correlated :effect/pr-create
+;;     transaction through the opsv-provider-github runtime, and refuses
+;;     missing, expired, revoked, or substituted grants before the provider
+;;     call (pr_emission_test; opsv-actuation execution_test and
+;;     execution_boundary_test).
+;;   - Kubernetes trial-deploy, effect audit, and baseline restoration and
+;;     recovery primitives in phase-opsv (boundary/kubernetes_*) and
+;;     kubernetes-target, over the Kubernetes HTTP API.
+;;   - phase-opsv run-control/stop! closes the fences, requests abort, and
+;;     revokes grants; cli.workflow-runner.control/register-opsv-run-control!
+;;     binds a run to the safe-mode stop domain.
+
+{:spec/title "Implement governed OPSV direct apply, rollback, and the production actuation host"
 
  :spec/description
- "Add provider and Kubernetes adapter protocols plus Ariadne-backed PR creation and
-  direct apply. Direct apply uses the resolved OCI/Kubernetes command surface,
-  verified rollback, postcondition monitoring, and effect reconciliation. N8
-  emergency stop revokes new mutation, stops load at a safe boundary, and invokes
-  the separately authorized recovery path."
+ "PR creation and the stop and revocation machinery exist (see the header);
+  no production host uses them, and direct apply does not exist.
+
+  Host: no production run path builds :opsv/pr-execution or calls
+  register-opsv-run-control!, so governed PR creation runs only in tests.
+
+  Direct apply: actuation-decision/input hard-codes
+  :apply-capability-valid?, :rollback-verified? and
+  :postconditions-configured? to false, so :apply-allowed never takes
+  effect, and actuation records carry empty :apply-refs and
+  :postcondition-artifact-refs. Compose the existing Kubernetes primitives
+  into direct apply with verified rollback, postcondition monitoring, and
+  effect reconciliation. N8 emergency stop or safe mode revokes new
+  mutation, stops load at a safe boundary, sets effective actuation to
+  :none, and invokes the separately authorized recovery path (N7 §5.3).
+  An N8 §3.5 full stop is different: its fence also forbids recovery, so
+  rollback is left unresolved, never executed or claimed (N7 §7.3).
+
+  Canon gaps to settle before implementing: no canonical spec names the
+  effect class for permanent apply (N10 §1.5 assigns :effect/deploy to
+  temporary trials only), and N6 §2.8's :rollback :status has no value
+  for the unresolved disposition N7 §7.3 and N8 §3.4.2 require."
 
  :spec/intent
  {:type :feature
   :scope ["components/opsv-actuation/**"
-          "components/opsv-adapter-kubernetes/**"
+          "components/phase-opsv/**"
+          "components/kubernetes-target/**"
+          "bases/cli/src/ai/miniforge/cli/workflow_runner/**"
           "projects/miniforge/deps.edn"]}
 
  :normative-refs
  ["specs/normative/N7-Operational-Policy-Synthesis.md"
+  "specs/normative/N3-event-stream.md"
+  "specs/normative/N6-evidence-provenance.md"
   "specs/normative/N8-observability-control-interface.md"
   "specs/normative/N10-governed-tool-execution.md"
   "specs/normative/N11-delta-runtime-adapter.md"
@@ -25,15 +60,23 @@
   "Every effect MUST record the IDs of its EffectTransaction, ExecutionGrant, and allowing DecisionEnvelope"
   "OPSV MUST NOT use :authority/unenforced"
   "Runtime differences MUST remain registry data and MUST NOT branch on :runtime/kind"
-  "Direct apply MUST have verified rollback and configured postconditions"
+  "Direct apply MUST satisfy the whole N7 §5.4 :apply-allowed decision: successful verification, every N4 gate including the Actuation Gate's explicit apply allowlist (N7 §5.2, §5.3), a valid scoped ExecutionGrant, verified rollback, and configured postconditions"
+  "Effective actuation defaults to :recommend-only; the host creates a PR only when the effective decision is :pr-only or above and a matching active PR-creation grant exists (N7 §5.3, §5.4)"
+  "A trial grant MUST NOT authorize PR creation or permanent apply (N7 §5.5)"
+  "Apply rollback is verified against the retained original baseline, never the candidate's observed state (N7 §6.3)"
+  "Publish :opsv.actuation/disposition after durable proposal and before provider mutation; a publication failure blocks the mutation (N3 §3.14)"
+  "Record postconditions and rollback in N6 §2.8 :postcondition-artifact-refs and :rollback; do not emit the unregistered N10 §12.1 event types"
+  "A PR body carries the evidence bundle reference and rollback instructions (N7 §7.2)"
   "All image references used by load adapters MUST be fully qualified"]
 
  :spec/acceptance-criteria
- ["PR-only records a correlated :effect/pr-create transaction and provider result"
+ ["A production run with OPSV PR emission configured records a correlated :effect/pr-create transaction and provider result"
   "Apply refuses missing, expired, revoked, mismatched, or insufficient grants before mutation"
-  "A successful apply records postcondition evidence and reconciled :effect/deploy outcome"
+  "A successful apply records postcondition evidence and a reconciled apply effect outcome"
   "A failed postcondition triggers the verified rollback and records both outcomes"
-  "Emergency stop prevents new effects and records abort, rollback, and final disposition evidence"]
+  "Emergency stop or safe mode sets effective actuation to :none, prevents new effects, and records abort, rollback (or an unresolved disposition when recovery authority is refused), and final disposition evidence"
+  "Under a persisted N8 §3.5 full stop, apply, PR creation, and rollback are all refused, including after a controller restart, and the rollback disposition is recorded as unresolved"
+  "A trial grant presented for apply or PR creation is refused before mutation"]
 
  :spec/priority
  {:tier :high
