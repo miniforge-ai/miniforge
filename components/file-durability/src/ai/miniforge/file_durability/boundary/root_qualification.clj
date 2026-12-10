@@ -27,18 +27,20 @@
         (root/->QualifiedRoot (assoc current :storage/root protected) pin)
         (boundary/unqualified-store directory profile)))))
 
-(defn- ^{:stratum 0} proven? [profile observation before peer limits]
+(defn- ^{:stratum 0} proof [profile observation before peer limits]
   ;; The child opens the path itself and runs only while it names the pinned identity;
   ;; profile, publication and lock checks then use paths relative to that directory.
-  (true? (anchored/qualify! profile (:storage/root observation) before peer
-                            (:qualification/lock-limits limits)
-                            (:qualification/probe-limits limits))))
+  ;; An anomaly (unresolved native cleanup) is returned as is, never as unqualified-store.
+  (anchored/qualify! profile (:storage/root observation) before peer
+                     (:qualification/lock-limits limits)
+                     (:qualification/probe-limits limits)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} prove! [directory profile peer limits before pin]
-  (anomaly/let-ok [observation (observed! directory profile before)]
-    (if (proven? profile observation before peer limits)
+  (anomaly/let-ok [observation (observed! directory profile before)
+                   proven (proof profile observation before peer limits)]
+    (if (true? proven)
       (confirmed! directory profile observation pin)
       (boundary/unqualified-store directory profile))))
 

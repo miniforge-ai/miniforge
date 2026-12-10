@@ -75,6 +75,17 @@ the lock after clean peer exit. The opaque handle binds to one root and its devi
 Resolving the handle and attaching a direct child recheck macOS ACLs.
 The kernel adoption is separate. No broker or effect authority is added.
 
+The child reaches the parent only through its exit status: the launcher closes
+stdout after the identity receipt, and stderr is discarded. When the lock check
+cannot confirm that its native peer exited, it throws the unreaped-peer anomaly.
+The child used to let that anomaly escape, so the runtime exited 1 and
+qualification reported unqualified storage while a peer might still hold a lock
+in the root. The child now exits with a separate status (3). Qualification then
+returns unreaped-peer with `:durability/cleanup :unresolved` and the root path.
+A child that times out, is killed or exits any other nonzero way still yields
+unqualified-store. The retained scratch path and the primary failure stay in the
+child. The non-qualification runner `check!` shares this code and returns the same anomaly.
+
 ## Testing Plan
 
 Cover unknown and mismatched profiles, temporary and remote mount types,
@@ -123,6 +134,16 @@ under the pin and restores it before confirmation. It requires refusal, no child
 permit and pin release. With the old pathname proof swapped back in, the old code
 issues a handle and the regression fails 2 assertions (refusal and pin release)
 with zero errors.
+
+The unresolved-cleanup regression has two parts. In process, the child maps a
+thrown unreaped-peer anomaly to status 3, a false lock proof to 1 and a full proof
+to 0. Through `qualify-local-root!`, a stub child that sends the pinned identity
+receipt and exits 3 yields unreaped-peer with the root path; one that exits 1
+still yields unqualified-store. Removing the child's catch fails the first part
+with one error. Removing the parent's status branch, or restoring the old boolean
+proof check in qualification, fails the second with 2 assertions.
+After the fix, on macOS with Java 21, the file-durability namespaces pass
+161 tests/747 assertions, with zero failures and errors (159 tests/741 assertions before).
 
 ## Deployment Plan
 

@@ -4,6 +4,8 @@
 (ns ai.miniforge.file-durability.qualified-root-probe-binding-integration-test
   "Qualification proof must run on the pinned directory, not on whatever the path names."
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.file-durability.anchored-probe-fixtures :as child]
+            [ai.miniforge.file-durability.anchored-probe-spec :as spec]
             [ai.miniforge.file-durability.boundary.anchored-probe-process :as process]
             [ai.miniforge.file-durability.boundary.directory-lease :as lease]
             [ai.miniforge.file-durability.boundary.local-store :as store]
@@ -26,6 +28,11 @@
   (with-redefs [store/observe observe
                 process/permit! (partial race/count-permit! permits process/permit!)]
     (race/with-pin! held #(durability/qualify-local-root! root fixtures/profile (runtime/require-peer!) fixtures/limits))))
+
+(defn- ^{:stratum 0} qualify-reported! [root status]
+  (with-redefs [store/observe fixtures/candidate
+                process/start! (partial child/reporting-child! status)]
+    (durability/qualify-local-root! root fixtures/profile (fixtures/peer root) fixtures/limits)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -51,6 +58,14 @@
     (is (= supported (not (anomaly/anomaly? result))))
     (is (empty? (fs/list-dir root)))))
 
+(defn- ^{:stratum 1} verify-reported-cleanup! [parent]
+  (let [root (prepared-root parent)
+        unresolved (qualify-reported! root spec/unresolved-cleanup-status)]
+    (is (= :anomalies.file-durability/unreaped-peer (anomaly/subtype unresolved)))
+    (is (= {:durability/path (str (fs/real-path root)) :durability/cleanup :unresolved}
+           (:anomaly/data unresolved)))
+    (is (= :anomalies.file-durability/unqualified-store (anomaly/subtype (qualify-reported! root 1))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2 :integration true} test-root-replaced-after-admission-and-restored-is-never-qualified
@@ -58,5 +73,8 @@
 
 (deftest ^{:stratum 2 :integration true} test-unchanged-root-starts-the-descriptor-bound-proof
   (support/with-root verify-retained-root-is-proven!))
+
+(deftest ^{:stratum 2 :integration true} test-unresolved-child-cleanup-is-not-reported-as-unqualified-storage
+  (support/with-root verify-reported-cleanup!))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.qualified-root-probe-binding-integration-test))
