@@ -22,51 +22,13 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as hash]
-   [ai.miniforge.dag-primitives.interface :as dag]
+   [ai.miniforge.pipeline-plan.checks :as checks]
    [ai.miniforge.pipeline-plan.identity :as identity]
    [ai.miniforge.pipeline-plan.messages :as msg]
    [ai.miniforge.pipeline-plan.schema :as schema]
-   [ai.miniforge.pipeline-plan.source :as source]
-   [clojure.edn :as edn]
-   [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]]))
+   [ai.miniforge.pipeline-plan.source :as source]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn- ^{:stratum 0} plain-node?
-  "True for a Clojure collection that is not a record, and for nil, strings,
-   characters, keywords, symbols, booleans, numbers and UUIDs. Functions,
-   atoms, records, Java collections and other objects are not plain data."
-  [x]
-  (if (coll? x)
-    (not (record? x))
-    (or (nil? x) (string? x) (char? x) (keyword? x) (symbol? x) (boolean? x) (number? x) (uuid? x))))
-
-(defn- ^{:stratum 0} reads-back?
-  "True when `x`'s canonical EDN reads back as an equal value, so a plan
-   built from it survives the wire. A keyword with a space, a float or NaN
-   does not."
-  [x]
-  (try+
-   (= x (edn/read-string (hash/canonical-edn x)))
-   (catch Exception _ false)
-   (catch map? _ false)))
-
-(defn- ^{:stratum 0} duplicate-name [stages]
-  (->> stages (map :stage/name) frequencies (filter #(< 1 (val %))) ffirst))
-
-(defn- ^{:stratum 0} unknown-dependency
-  "{:stage :dependency} for the first dependency that names no stage."
-  [stages]
-  (let [names (set (map :stage/name stages))]
-    (first (for [stage      stages
-                 dependency (get stage :stage/dependencies [])
-                 :when      (not (contains? names dependency))]
-             {:stage      (:stage/name stage)
-              :dependency dependency}))))
-
-(defn- ^{:stratum 0} dependency-entry [stage]
-  [(:stage/name stage) (set (get stage :stage/dependencies []))])
 
 (defn- ^{:stratum 0} refusal
   "An anomaly of `type`; its data carries `params` and the reason's message
@@ -93,17 +55,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} cycle-names
-  "The names of the stages a dependency cycle leaves unordered (those on it
-   and those after it), joined, or nil when every stage has an order."
-  [stages]
-  (let [sorted (dag/topological-sort (into {} (map dependency-entry) stages))]
-    (when-not (:ok? sorted)
-      (str/join ", " (sort (get-in sorted [:error :data :cycle-nodes]))))))
-
-(defn- ^{:stratum 1} plain-data? [x]
-  (every? plain-node? (tree-seq coll? seq x)))
-
 (defn- ^{:stratum 1} build-plan [request hashes]
   (let [key      (:request/key request)
         run-id   (identity/run-id key)
@@ -120,16 +71,17 @@
      :plan/stages      stages}))
 
 (defn- ^{:stratum 1} prior-problem
-  "Why `prior` cannot stand for `request`, or nil when it can."
-  [request hashes prior]
-  (let [key       (:request/key request)
+  "Why `prior` cannot stand for `plan`, the plan the request builds, or nil
+   when it can."
+  [plan prior]
+  (let [key       (:plan/request-key plan)
         prior-key (:plan/request-key prior)
         mismatch  {:key   key
                    :prior prior-key}]
     (cond
-      (not (schema/valid-plan? prior))    (refusal :invalid-input :admit/invalid-prior {})
-      (not= key prior-key)                (refusal :invalid-input :admit/key-mismatch mismatch)
-      (not= hashes (:plan/hashes prior))  (refusal :conflict :admit/conflict {:key key}))))
+      (not (schema/valid-plan? prior))                (refusal :invalid-input :admit/invalid-prior {})
+      (not= key prior-key)                            (refusal :invalid-input :admit/key-mismatch mismatch)
+      (not= (:plan/hashes plan) (:plan/hashes prior)) (refusal :conflict :admit/conflict {:key key}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -139,20 +91,12 @@
    match: the prior, unchanged. A prior with other hashes is a `:conflict`
    anomaly; an invalid request or prior is an `:invalid-input` anomaly."
   [request prior]
-  (let [valid?  (schema/valid-request? request)
-        plain?  (and valid? (plain-data? request) (reads-back? request))
-        stages  (when valid? (get-in request [:request/pipeline :pipeline/stages]))
-        dup     (duplicate-name stages)
-        unknown (unknown-dependency stages)
-        cycle   (when-not unknown (cycle-names stages))]
+  (let [[problem params] (checks/request-problem request)
+        plan             (when-not problem (build-plan request (request-hashes request)))]
     (cond
-      (not valid?)                (refusal :invalid-input :admit/invalid-request {})
-      (not plain?)                (refusal :invalid-input :admit/not-plain-data {})
-      dup                         (refusal :invalid-input :admit/duplicate-stage {:name dup})
-      unknown                     (refusal :invalid-input :admit/unknown-dependency unknown)
-      cycle                       (refusal :invalid-input :admit/dependency-cycle {:names cycle})
-      (nil? prior)                (build-plan request (request-hashes request))
-      :else                       (or (prior-problem request (request-hashes request) prior) prior))))
+      problem      (refusal :invalid-input problem params)
+      (nil? prior) plan
+      :else        (or (prior-problem plan prior) prior))))
 
 (comment
   (admit {:request/key      "nightly/2026-12-10"

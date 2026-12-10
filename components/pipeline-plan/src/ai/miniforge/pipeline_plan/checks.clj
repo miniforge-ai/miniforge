@@ -1,0 +1,100 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pipeline-plan.checks
+  "The checks a request must pass before admission builds a plan from it:
+   the request schema, plain data that reads back as the same EDN, unique
+   stage names, known dependencies and no dependency cycle."
+  (:require
+   [ai.miniforge.content-hash.interface :as hash]
+   [ai.miniforge.dag-primitives.interface :as dag]
+   [ai.miniforge.pipeline-plan.schema :as schema]
+   [clojure.edn :as edn]
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} plain-node?
+  "True for a Clojure collection that is not a record, and for nil, strings,
+   characters, keywords, symbols, booleans, numbers and UUIDs. Functions,
+   atoms, records, Java collections and other objects are not plain data."
+  [x]
+  (if (coll? x)
+    (not (record? x))
+    (or (nil? x) (string? x) (char? x) (keyword? x) (symbol? x) (boolean? x) (number? x) (uuid? x))))
+
+(defn- ^{:stratum 0} reads-back?
+  "True when `x`'s canonical EDN reads back as an equal value, so a plan
+   built from it survives the wire. A keyword with a space, a float or NaN
+   does not."
+  [x]
+  (try+
+   (= x (edn/read-string (hash/canonical-edn x)))
+   (catch Exception _ false)
+   (catch map? _ false)))
+
+(defn- ^{:stratum 0} duplicate-name [stages]
+  (->> stages (map :stage/name) frequencies (filter #(< 1 (val %))) ffirst))
+
+(defn- ^{:stratum 0} unknown-dependency
+  "{:stage :dependency} for the first dependency that names no stage."
+  [stages]
+  (let [names (set (map :stage/name stages))]
+    (first (for [stage      stages
+                 dependency (get stage :stage/dependencies [])
+                 :when      (not (contains? names dependency))]
+             {:stage      (:stage/name stage)
+              :dependency dependency}))))
+
+(defn- ^{:stratum 0} dependency-entry [stage]
+  [(:stage/name stage) (set (get stage :stage/dependencies []))])
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} cycle-names
+  "The names of the stages a dependency cycle leaves unordered (those on it
+   and those after it), joined, or nil when every stage has an order."
+  [stages]
+  (let [sorted (dag/topological-sort (into {} (map dependency-entry) stages))]
+    (when-not (:ok? sorted)
+      (str/join ", " (sort (get-in sorted [:error :data :cycle-nodes]))))))
+
+(defn- ^{:stratum 1} plain-data? [x]
+  (every? plain-node? (tree-seq coll? seq x)))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} request-problem
+  "Why `request` cannot be admitted, as [message-key params], or nil when
+   it passes every check."
+  [request]
+  (let [valid?  (schema/valid-request? request)
+        plain?  (and valid? (plain-data? request) (reads-back? request))
+        stages  (when valid? (get-in request [:request/pipeline :pipeline/stages]))
+        dup     (duplicate-name stages)
+        unknown (unknown-dependency stages)
+        cycle   (when-not unknown (cycle-names stages))]
+    (cond
+      (not valid?) [:admit/invalid-request {}]
+      (not plain?) [:admit/not-plain-data {}]
+      dup          [:admit/duplicate-stage {:name dup}]
+      unknown      [:admit/unknown-dependency unknown]
+      cycle        [:admit/dependency-cycle {:names cycle}])))
+
+(comment
+  (request-problem {:request/key "k" :request/pipeline {:pipeline/name "p" :pipeline/stages []}}))
