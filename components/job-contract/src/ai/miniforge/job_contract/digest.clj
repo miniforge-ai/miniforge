@@ -21,7 +21,8 @@
    order does not. Each kind of request is tagged, so a submit and a
    control never share a hash."
   (:require
-   [ai.miniforge.content-hash.interface :as content-hash]))
+   [ai.miniforge.content-hash.interface :as content-hash]
+   [clojure.walk :as walk]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -31,11 +32,18 @@
   {:submit  "job-contract/submit-request/v1"
    :control "job-contract/control-request/v1"})
 
+(defn- ^{:stratum 0} spelling-free
+  "`request` with each decimal's trailing zeros dropped. The wire keeps a
+   decimal's scale, so 2.5, 2.50 and 25e-1 decode to three BigDecimals
+   that print differently; this gives them one hashed form."
+  [request]
+  (walk/postwalk #(if (decimal? %) (.stripTrailingZeros ^BigDecimal %) %) request))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} request-hash
   "Lowercase SHA-256 hex of `request`, a request of `kind`."
   [kind request]
   (if-let [tag (get request-tags kind)]
-    (content-hash/content-hash [tag request])
+    (content-hash/content-hash [tag (spelling-free request)])
     (throw (IllegalArgumentException. (str "Unknown request kind: " kind)))))

@@ -40,6 +40,12 @@
   [text]
   (contract/request-hash :submit (contract/read-submit text)))
 
+(defn- ^{:stratum 0} number-submit
+  "JSON of a submit whose input `n` is the JSON number `literal`, spelled
+   as a client sent it."
+  [literal]
+  (str/replace (f/->json (f/submit-body "inputs" {"n" "@@"})) "\"@@\"" literal))
+
 (deftest ^{:stratum 0} test-kinds-never-share-a-hash
   (testing "given one value hashed as a submit and as a control → two hashes"
     (let [value (contract/read-submit (f/->json (f/submit-body)))]
@@ -59,7 +65,9 @@
           capitals (str/replace text uuid-pattern str/upper-case)]
       (is (not= text capitals))
       (is (= (contract/request-hash :control (contract/read-control text))
-             (contract/request-hash :control (contract/read-control capitals)))))))
+             (contract/request-hash :control (contract/read-control capitals))))))
+  (testing "given one decimal spelled 2.5, 2.50, 25e-1 or 2.500E0 → one hash"
+    (is (apply = (map (comp submit-hash number-submit) ["2.5" "2.50" "25e-1" "2.500E0"])))))
 
 (deftest ^{:stratum 1} test-hash-follows-content
   (testing "given a changed field, a dropped limit, or the same input array in another order → another hash"
@@ -71,7 +79,10 @@
                        (f/submit-body "resources" {"cpu_millicores" 500})
                        (dissoc (f/submit-body) "resources")
                        (f/submit-body)])]
-      (is (apply distinct? hashes)))))
+      (is (apply distinct? hashes))))
+  (testing "given two decimals one double cannot tell apart → two hashes"
+    (is (not= (submit-hash (number-submit "9007199254740992.0"))
+              (submit-hash (number-submit "9007199254740993.0"))))))
 
 (deftest ^{:stratum 1} test-hashed-form-is-pinned
   (testing "given the fixture submit → the pinned hash"
