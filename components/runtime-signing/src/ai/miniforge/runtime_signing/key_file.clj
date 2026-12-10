@@ -34,12 +34,11 @@
   (anomaly/anomaly :unavailable (msg/t message-key) {}))
 
 (defn- ^{:stratum 0} link-into-place!
-  "Link `tmp` to `path` unless a key is already there, then force the
-   directory entries."
+  "Link `tmp` to `path` unless a key is already there. `load-or-create!`
+   forces the directory entry."
   [^Path path ^Path tmp]
   (try (Files/createLink path tmp)
-       (catch FileAlreadyExistsException _ nil))
-  (durability/sync-ancestry! (.toFile (.getParent path))))
+       (catch FileAlreadyExistsException _ nil)))
 
 (defn- ^{:stratum 0} write-new!
   "Create `path` owner-only, failing if anything already has that name,
@@ -105,10 +104,16 @@
           posix? (material/posix-file-system? path)
           owner (when posix? (material/process-owner))
           published (when-not (Files/exists path material/no-follow)
-                      (publish! posix? owner path))]
-      (if (anomaly/anomaly? published)
-        published
-        (read-key posix? owner path)))
+                      (publish! posix? owner path))
+          ;; Forced on every load, not only by the process that linked the
+          ;; key: another process's link can be visible here before its
+          ;; entry is durable, and a key used to sign must survive a crash.
+          synced (when-not (anomaly/anomaly? published)
+                   (durability/sync-ancestry! (.toFile (.getParent path))))]
+      (cond
+        (anomaly/anomaly? published) published
+        (anomaly/anomaly? synced) (failure :key/unsynced)
+        :else (read-key posix? owner path)))
     (catch Exception _ (failure :key/unreadable))))
 
 (comment

@@ -33,7 +33,9 @@ contents, so a process that can write those stores can write authority.
      channel that creates its temporary file `rw-------` with `CREATE_NEW` (a `java.io.File` write would apply the
      umask), so the key never lands in a file someone else put at that name. It is forced to disk, then hard-linked
      into place. An existing or concurrently created key is never replaced. A parent of the key directory replaced
-     between the check and the write is not detected.
+     between the check and the write is not detected. Every load, not only the one that created the key, forces the
+     key's directory entries before it returns the key, and returns an anomaly when that fails. Another process's
+     link can be visible before it is durable, and a key that signed something must survive a crash.
    2. Refused with an anomaly: a key directory that is a link, not owned by this process's owner, or writable by group
      or others; a key file that is a link, not a regular file (a FIFO would block the read), not owned by this process's
      owner, or open to other users; a file over 256 bytes or not exactly 64 hex characters after trimming. The file is
@@ -55,7 +57,8 @@ authority. A process running as the same user can read the key, so this alone do
 
 ## Testing Plan
 
-1. `runtime-signing.interface-test`: a new key is `rw-------` and stable across loads; a group-readable, symlinked, or
+1. `runtime-signing.interface-test`: a new key is `rw-------` and stable across loads; loading an existing key forces
+  its directory, and a directory that cannot be forced yields no key; a group-readable, symlinked, or
   malformed key file, a padded key with trailing garbage, and a world-writable key directory are refused; a signature
   verifies, survives key reordering, and fails for a changed value, another key, nil, or a wrong signature; printer
   bindings (`*print-length* 0`, `*print-readably* false`) change nothing; `#{1 1.0}` and `#{1}` sign differently; a set
