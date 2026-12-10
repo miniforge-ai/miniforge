@@ -45,10 +45,13 @@
 (defn ^{:stratum 0} material [_ principal-id] {:material/principal-id principal-id})
 
 (defn ^{:stratum 0} accept
-  "Authenticates any principal the scenario defines, whichever caller asks."
-  [asserted]
+  "Authenticates any principal the scenario defines, whichever caller asks. With
+   `invent?`, also one it does not define, copied from a defined principal."
+  [invent? asserted]
   (let [{:directory/keys [tenants members]} ci/conformance-scenario
-        principal (get-in members [(:material/principal-id asserted) :member/principal])]
+        id (:material/principal-id asserted)
+        principal (or (get-in members [id :member/principal])
+                      (when invent? (assoc (:member/principal (val (first members))) :principal/id id)))]
     {:identity/caller "app-a"
      :identity/tenant (get tenants (:principal/tenant-id principal))
      :identity/principal principal}))
@@ -79,4 +82,7 @@
     (testing "given an adapter that refuses everything → only the refusal checks pass"
       (is (= refusal-checks (passed refusing))))
     (testing "given an adapter that accepts any principal and allows any action → refusals and denials fail"
-      (is (= permissive-checks (passed (checks (adapter accept allow))))))))
+      (is (= permissive-checks (passed (checks (adapter (partial accept false) allow))))))
+    (testing "given one that also accepts a principal that does not exist → the same-refusal check fails too"
+      (is (= (disj permissive-checks :authenticate/principal-unknown)
+             (passed (checks (adapter (partial accept true) allow))))))))

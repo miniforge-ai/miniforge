@@ -77,8 +77,20 @@ The conformance checks live in `src`, not `test`, because adapter owners outside
 
 ## Running the conformance checks against an adapter
 
-An adapter in another repo puts `components/caller-identity` and the bricks it depends on on its test
-classpath, then runs:
+An adapter in another project depends on the component with `:local/root`, pointing at
+`components/caller-identity` in a miniforge checkout. The component's own `deps.edn` brings in the bricks it
+uses the same way.
+
+```clojure
+;; deps.edn of the adapter's project
+{:aliases {:test {:extra-deps {ai.miniforge/caller-identity
+                               {:local/root "/path/to/miniforge/components/caller-identity"}}}}}
+```
+
+This `:local/root` recipe is the verified one: `check-adapter` was run from a directory outside the repo with
+only this dependency. A git-dependency recipe has not been tried.
+
+The adapter's test then runs:
 
 ```clojure
 (require '[ai.miniforge.caller-identity.interface :as ci])
@@ -106,12 +118,15 @@ classpath, then runs:
    1. every check is a map with the four keys, and the 24 check ids are distinct;
    2. an adapter that refuses every call passes only the five refusal checks;
    3. an adapter that authenticates any principal for any caller and allows every action fails the refusal
-      checks and every check where the action must be denied.
-3. `port-test`, `conformance-test` and `opt-in-profile-test`: 5 tests, 26 assertions, 0 failures.
-4. Mutation check: 15 mutants, each removing or bypassing one guard in the port or one comparison in the
-   conformance library. 14 made at least one test fail. The survivor makes the revision check count every
-   tenant as moved by an edit. No stub here has a revision that moves for one tenant only, so this PR cannot
-   catch it; the reference adapter's run in the stacked PR fails on it.
+      checks and every check where the action must be denied;
+   4. one that also authenticates a principal that does not exist fails the same-refusal check too, which
+      passes only when both logins are refused with the same subtype.
+3. `port-test`, `conformance-test` and `opt-in-profile-test`: 5 tests, 27 assertions, 0 failures.
+4. Mutation check: 16 mutants, each removing or bypassing one guard in the port or one comparison in the
+   conformance library. 15 made at least one test fail, including one that restores the old subtype-only
+   same-refusal check. The survivor makes the revision check count every tenant as moved by an edit. No stub
+   here has a revision that moves for one tenant only, so this PR cannot catch it; the reference adapter's run
+   in the stacked PR fails on it.
 5. clj-kondo and stratum-lint are clean on the changed files.
 
 ## Deployment Plan

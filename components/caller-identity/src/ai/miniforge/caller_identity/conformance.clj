@@ -78,12 +78,17 @@
 (defn- ^{:stratum 1} check-authentication [{:keys [build material]}]
   (let [adapter (build s/scenario)
         login (fn [caller principal] (port/authenticate adapter (material caller (s/id principal))))
-        tenant-of (fn [caller principal] (outcome (login caller principal) [:identity/tenant :tenant/id]))]
+        tenant-of (fn [caller principal] (outcome (login caller principal) [:identity/tenant :tenant/id]))
+        refusal (fn [result] (if (anomaly/anomaly? result) [:refused (anomaly/subtype result)] [:accepted result]))
+        unknown (login "app-a" "ghost")
+        same (anomaly/subtype unknown)]
     (conj (vec (for [[id [caller principal]] refused-logins
                      :let [result (login caller principal)]]
                  (check id :refused (if (anomaly/anomaly? result) :refused result))))
           (check :authenticate/same-refusal-whether-or-not-the-principal-exists
-                 (anomaly/subtype (login "app-a" "ghost")) (anomaly/subtype (login "app-a" "erin")))
+                 {:principal-unknown [:refused same] :principal-in-another-tenant [:refused same]}
+                 {:principal-unknown (refusal unknown)
+                  :principal-in-another-tenant (refusal (login "app-a" "erin"))})
           (check :authenticate/tenant-a-principal (s/id "tenant-a") (tenant-of "app-a" "alice"))
           (check :authenticate/tenant-b-principal (s/id "tenant-b") (tenant-of "app-b" "erin")))))
 
