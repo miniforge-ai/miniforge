@@ -6,6 +6,7 @@
             [ai.miniforge.file-durability.boundary.record-protocol :as protocol]
             [ai.miniforge.file-durability.publication-support :as support]
             [ai.miniforge.file-durability.record-fixtures :as fixture]
+            [ai.miniforge.file-durability.record-reply :as reply]
             [ai.miniforge.file-durability.record-storage-fixtures :refer [record-file]]
             [ai.miniforge.file-durability.record-worker-client :as client]
             [babashka.fs :as fs]
@@ -64,6 +65,15 @@
      (durability/prepare-protected-directory! (fs/file (fs/parent (record-file root))))
      (is (= :reserved (:record/status (completed! root (fixture/request :reserve)))))
      (is (not (fs/exists? (record-file root)))))))
+
+(deftest ^{:stratum 1 :integration true} test-unmatched-write-does-not-reserve-an-unused-id
+  (support/with-root
+   (fn [root]
+     (let [expected (:record/checksum (reply/snapshot :observed fixture/original))
+           result (completed! root (fixture/request :compare-and-write {:record/expected expected}))]
+       (is (= (reply/snapshot :conflict nil) result))
+       (is (not (fs/exists? (fs/parent (record-file root)))))
+       (is (= :created (:record/status (completed! root (fixture/request :reserve)))))))))
 
 (deftest ^{:stratum 1 :integration true} test-hot-worker-stays-on-the-retained-root
   (support/with-root

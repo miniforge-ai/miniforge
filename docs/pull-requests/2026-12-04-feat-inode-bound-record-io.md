@@ -26,6 +26,7 @@ Requests and replies have closed schemas; bytes use Base64 and canonical-content
 New records and locks are private, and directories reject unsafe existing access.
 Record reads reject symlinks, multiple hard links, and unsafe ownership or permissions.
 Publication forces file data and the relative directory ancestry.
+A failed checksum comparison cannot reserve a previously unused UUID.
 
 Each operation owns one worker process and one nonblocking OS lock.
 This avoids same-process descriptors silently releasing POSIX locks.
