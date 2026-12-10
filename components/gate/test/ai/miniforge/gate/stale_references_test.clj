@@ -282,6 +282,8 @@
     (is (= #{"a.b" "c.d" "c.e" "f.g" "h.i" "h.j"}
            (route/required-names "(ns x \"doc\" (:require [a.b :as b], (c [d :as d] e) f.g [h [i :as i] j]))")))
     (is (= #{"a.b.c" "d"} (route/required-names "(ns x (:require [a.b.c :as c] [d]))"))))
+  (testing "given a :use clause, which loads too → its namespaces"
+    (is (= #{"a.b" "c.d"} (route/required-names "(ns x (:use [a.b :only []] c.d))"))))
   (testing "given code before the ns form → the ns form is still read"
     (is (= #{"a.b"} (route/required-names "(set! *warn-on-reflection* true)\n(ns x (:require [a.b]))"))))
   (testing "given an alias-only binding, which loads nothing → none; beside :as → loaded"
@@ -511,13 +513,16 @@
             callers naming the old namespace are stale"
     (let [ledger "components/c/src/ai/m/c/ledger.clj"
           consumer "components/r/src/ai/m/r/report.clj"
-          result (check-after
-                  {ledger "(ns ai.m.c.ledger)\n(defn read-ledger [] {})"
-                   consumer "(ns ai.m.r.report (:require [ai.m.c.ledger :as l]))\n(l/read-ledger)"}
-                  {ledger "(ns ai.m.c.ledger (:require [ai.m.c.ledger-io :as io]))\n(defn summary [] (io/read-ledger))"
-                   "components/c/src/ai/m/c/ledger_io.clj" "(ns ai.m.c.ledger-io)\n(defn read-ledger [] {})"})]
+          carriers-read (atom 0)
+          result (with-redefs [route/carrier-of-ns (fn [& _] (swap! carriers-read inc) nil)]
+                   (check-after
+                    {ledger "(ns ai.m.c.ledger)\n(defn read-ledger [] {})"
+                     consumer "(ns ai.m.r.report (:require [ai.m.c.ledger :as l]))\n(l/read-ledger)"}
+                    {ledger "(ns ai.m.c.ledger (:require [ai.m.c.ledger-io :as io]))\n(defn summary [] (io/read-ledger))"
+                     "components/c/src/ai/m/c/ledger_io.clj" "(ns ai.m.c.ledger-io)\n(defn read-ledger [] {})"}))]
       (is (false? (:passed? result)))
-      (is (= [["read-ledger" [consumer]]] (mapv (juxt :token :files) (:errors result)))))))
+      (is (= [["read-ledger" [consumer]]] (mapv (juxt :token :files) (:errors result))))
+      (is (zero? @carriers-read) "a def'd name reads no carrier"))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -543,6 +548,11 @@
         (let [result (check-after (assoc (ledger-trap-files header) report base)
                                   (assoc (renamed-ledger header) report after))]
           (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+    (testing "given the same rename while a .cljc that report.clj shadows gains the old key → still denied"
+      (let [shadowed "components/a/src/ai/m/c/report.cljc"
+            result (check-after (assoc (ledger-trap-files header) report "(ns ai.m.c.report)" shadowed "(ns ai.m.c.report)")
+                                (assoc (renamed-ledger header) shadowed "(ns ai.m.c.report)\n(def m {:skipped 0})"))]
+        (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
     (testing "given the same rename while the ledger moves code from before its ns form → still denied"
       (let [pre "(set! *warn-on-reflection* true)\n"
             result (check-after (ledger-trap-files (str pre header)) (renamed-ledger (str header pre)))]
@@ -565,6 +575,8 @@
   (doseq [[shape before-head after-head]
           [["an alias-only binding" "(ns ai.m.c.ledger)\n"
             "(ns ai.m.c.ledger (:require [ai.m.c.report :as-alias report]))\n"]
+           ["a :use rewritten as a require" "(ns ai.m.c.ledger (:use [ai.m.c.report :only []]))\n"
+            "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"]
            ["a namespace quoted as data" "(ns ai.m.c.ledger)\n"
             "(ns ai.m.c.ledger)\n(def report-ns 'ai.m.c.report)\n"]
            ["a discarded or commented require" "(ns ai.m.c.ledger)\n"

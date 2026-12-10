@@ -65,15 +65,16 @@
 (defn- ^{:stratum 0} route-carrier
   "A function from a token the producer at `producer-path` removed to the
    carrier path this change routed it through (`route/carries-route?`),
-   or nil -- never for a def'd name, which no carrier's keywords hold:
-   its callers name the old namespace."
+   or nil -- never for a def'd name, which no carrier's keywords hold
+   (its callers name the old namespace), so one reads no carrier."
   [env producer-path before after]
   (let [carriers (delay (into [] (comp (keep #(route/carrier-of-ns env %))
                                        (remove #(= producer-path (:path %))))
                               (route/required-names after)))
         required-before (delay (route/required-names before))]
     (fn [token]
-      (some #(when (route/carries-route? token @required-before %) (:path %)) @carriers))))
+      (when (str/starts-with? token ":")
+        (some #(when (route/carries-route? token @required-before %) (:path %)) @carriers)))))
 
 (defn- ^{:stratum 0} rerouted-warning
   [{:keys [token producer carrier]}]

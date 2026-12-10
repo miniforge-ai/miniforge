@@ -33,10 +33,11 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} ns-libspecs
-  "[lib options] for each namespace an (ns ...) `form`'s :require clauses
-   load, read as clojure.core/load-libs reads them: a symbol, a vector
-   whose second element is a keyword or absent, a quoted libspec, or
-   each libspec of a prefix list or prefix vector under its prefix."
+  "[lib options] for each namespace an (ns ...) `form`'s :require and
+   :use clauses load, read as clojure.core/load-libs reads them: a
+   symbol, a vector whose second element is a keyword or absent, a
+   quoted libspec, or each libspec of a prefix list or prefix vector
+   under its prefix."
   [form]
   (letfn [(expand [prefix spec]
             (let [lib #(cond->> (str %) prefix (str prefix "."))]
@@ -49,7 +50,7 @@
                 (mapcat #(expand (lib (first spec)) %) (rest spec)))))]
     (when (and (seq? form) (= 'ns (first form)))
       (for [clause (drop 2 form)
-            :when (and (seq? clause) (= :require (first clause)))
+            :when (and (seq? clause) (contains? #{:require :use} (first clause)))
             spec (rest clause)
             libspec (expand nil spec)]
         libspec))))
@@ -111,14 +112,15 @@
            (and required-before (not (contains? required-before ns))))))
 
 (defn- ^{:stratum 0} ns-source-paths
-  "The non-test paths of `sources` that can declare `ns-name`, sorted."
+  "The non-test paths of `sources` that can declare `ns-name`, sorted,
+   each .clj before any .cljc: Clojure's loader prefers the .clj."
   [sources ns-name]
   (let [stem (-> ns-name (str/replace "-" "_") (str/replace "." "/"))
         suffixes [(str stem ".clj") (str stem ".cljc")]]
     (->> sources
          (filter (fn [path] (some #(or (= path %) (str/ends-with? path (str "/" %))) suffixes)))
          (remove refs/test-path?)
-         sort)))
+         (sort-by (juxt #(str/ends-with? % ".cljc") identity)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
