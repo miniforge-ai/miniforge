@@ -219,6 +219,11 @@
       (is (= :succeeded (outcome-kind result)))
       (is (empty? (get-in result [:stage/outcome :stage.outcome/artifacts]))))))
 
+(defn- ^{:stratum 1} lazy-refusing-extract
+  "An extract answer whose records are lazy and throw when read."
+  []
+  {:records (map refuse-not-ok records)})
+
 (defn- ^{:stratum 1} lazy-refusing-transform
   "A transform whose records are lazy: refusal happens when they are read."
   [records _config]
@@ -246,7 +251,8 @@
             [["an unavailable answer" answers-unavailable :transient-failure]
              ["an incorrect answer" answers-incorrect :permanent-failure]
              ["a thrown timeout anomaly" throws-timeout :transient-failure]
-             ["a thrown plain exception" throws-plain :permanent-failure]]]
+             ["a thrown plain exception" throws-plain :permanent-failure]
+             ["lazy records that throw when read" lazy-refusing-extract :permanent-failure]]]
       (is (= kind (outcome-kind (ingest (atom []) extract-fn {}))) description))))
 
 (deftest ^{:stratum 2} test-a-cancelled-stage-does-not-start
