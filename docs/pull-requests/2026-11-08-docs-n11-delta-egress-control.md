@@ -61,9 +61,10 @@ PAODO's design where it goes further than miniforge's.
    token. NetworkPolicy leaves a pod's own node reachable, so a separate node-isolation control and a probe of
    the node's addresses are required too. Only the proxy pod may reach the operator's `:private-allow` CIDRs.
    Fail closed until implemented, and selection moves to the next substrate. The NetworkPolicies exist before
-   the pods, and teardown deletes a policy only when no pod it selects remains, with no force delete. Teardown
-   does not rely on namespace deletion, which sets no order among the objects it removes. `N11D2.EG.19` and
-   Test Obligation 17 cover this.
+   the pods, and teardown deletes a policy only when no pod it selects remains, with no force delete. A pod
+   that full stop force-deleted still counts as remaining until an operator records that its containers
+   stopped. Teardown does not rely on namespace deletion, which sets no order among the objects it removes.
+   `N11D2.EG.19` and Test Obligation 17 cover this.
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
