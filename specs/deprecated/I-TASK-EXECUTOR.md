@@ -6,7 +6,8 @@
 
 # I-TASK-EXECUTOR: DAG-to-PR Lifecycle Integration
 
-**Status:** Informative
+**Status:** Deprecated. The task-executor component was removed in #2739: nothing called it, and its runner
+could not start. `workflow.dag-monitor` gives each DAG task's PR a pr-lifecycle controller.
 **Created:** 2026-02-06
 **Related specs:** N2-AGENT-AND-LOOP.md, N3-PR-LIFECYCLE-INTEGRATION.md, I-DAG-ORCHESTRATION.md
 
