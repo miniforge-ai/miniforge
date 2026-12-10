@@ -85,6 +85,16 @@
    (dag-task :b #{} "Calls widget.interface/render." ["components/panel/src/ai/miniforge/panel/core.clj"])
    (dag-task :c #{:a :b} "Add a dependency to widget." ["components/widget/deps.edn"])])
 
+(deftest ^{:stratum 1} test-add-creator-deps-appends-to-ordered-deps
+  (testing "given a task whose deps are a vector → the creator edge follows them, which keep their order"
+    (let [tasks [(dag-task :widget [] "Create widget." ["components/widget/deps.edn"])
+                 (dag-task :zeta [] "Zeta." ["components/zeta/src/ai/miniforge/zeta/core.clj"])
+                 (dag-task :alpha [] "Alpha." ["components/alpha/src/ai/miniforge/alpha/core.clj"])
+                 (dag-task :panel [:zeta :alpha] "Calls widget.interface/render."
+                           ["components/panel/src/ai/miniforge/panel/core.clj"])]
+          {wired :tasks} (sut/add-creator-deps tasks (constantly false))]
+      (is (= [:zeta :alpha :widget] (:task/deps (last wired)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-add-creator-deps-adds-the-missing-edge
