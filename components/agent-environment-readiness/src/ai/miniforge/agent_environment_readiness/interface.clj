@@ -21,13 +21,23 @@
    into a verdict. A verdict that is not ready names the reason that decides
    it and that reason's fixed exit code."
   (:require
-   [ai.miniforge.agent-environment-readiness.declaration :as declaration]))
+   [ai.miniforge.agent-environment-readiness.declaration :as declaration]
+   [ai.miniforge.agent-environment-readiness.observed :as observed]
+   [ai.miniforge.agent-environment-readiness.verdict :as verdict]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} contract-version "The contract every declaration names." declaration/contract-version)
 
 (def ^{:stratum 0} Declaration "The checks that must pass, and the timeout for them." declaration/Declaration)
+
+(def ^{:stratum 0} ObservedState "One provider-neutral read of an environment." observed/ObservedState)
+
+(def ^{:stratum 0} Evidence "An observed state, check results, and the command's exit code." verdict/Evidence)
+
+(def ^{:stratum 0} EndpointRef "Where a ready Service is reached, by cluster DNS name." verdict/EndpointRef)
+
+(def ^{:stratum 0} Verdict "Ready, or the reason that decides it and its exit code." verdict/Verdict)
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
