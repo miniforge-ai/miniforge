@@ -893,6 +893,8 @@
                  "components/effect-transaction/resources"
                  "components/execution-grant/src"
                  "components/execution-grant/resources"
+                 "components/runtime-signing/src"
+                 "components/runtime-signing/resources"
                  "components/kubernetes-target/src"
                  "components/file-durability/src"
                  "components/file-durability/resources"
