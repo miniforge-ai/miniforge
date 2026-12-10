@@ -28,7 +28,9 @@
     (.interrupt (Thread/currentThread))
     error))
 
-(defn- ^{:stratum 0} executable [path]
+(defn ^{:stratum 0} executable
+  "`path` to kubectl, or the packaged default."
+  [path]
   (or path (:executable (defaults/data))))
 
 ;------------------------------------------------------------------------------ Layer 1

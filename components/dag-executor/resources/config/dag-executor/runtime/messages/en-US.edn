@@ -39,6 +39,10 @@
   :kubernetes/pod-interrupted "Pod readiness was interrupted"
   :kubernetes/pod-ended "Pod ended with status: {phase}"
   :kubernetes/invalid-defaults "Invalid packaged Kubernetes projection defaults"
+  :kubernetes/exec-deadline "kubectl exec passed its {ms}ms bound — process stopped"
+  :kubernetes/exec-output-limit "kubectl exec output passed the {bytes}-byte capture limit — process stopped"
+  :kubernetes/exec-interrupted "kubectl exec was interrupted"
+  :kubernetes/exec-failed "kubectl exec failed: {reason}"
 
   ;; State management
   :state/task-not-found          "Task {task-id} not found"

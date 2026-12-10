@@ -32,6 +32,7 @@
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-admission :as admission]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-client :as client]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-defaults :as defaults]
+   [ai.miniforge.dag-executor.protocols.impl.kubernetes-exec :as kubernetes-exec]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-creation :as creation]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-job-resources :as resources]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-settings :as settings]
@@ -108,21 +109,6 @@
 ;; ============================================================================
 ;; Kubernetes Operations
 ;; ============================================================================
-(defn ^{:stratum 0} exec-in-pod
-  "Execute a command in a pod."
-  [kubectl-path namespace pod-name command _opts]
-  (let [cmd-args (if (string? command)
-                   ["sh" "-c" command]
-                   command)
-        full-args (concat ["exec" pod-name "-n" namespace "--"]
-                          cmd-args)
-        start-time (System/currentTimeMillis)
-        result (apply client/run-kubectl kubectl-path full-args)]
-    (result/ok {:exit-code (:exit result)
-                :stdout (:out result)
-                :stderr (:err result)
-                :duration-ms (- (System/currentTimeMillis) start-time)})))
-
 (defn ^{:stratum 0} copy-to-pod
   "Copy files from host to pod."
   [kubectl-path namespace pod-name local-path remote-path]
@@ -208,13 +194,13 @@
   (execute! [_this environment-id command opts]
     (try+
       (if-let [pod-name (get @pod-cache environment-id)]
-        (exec-in-pod kubectl-path namespace pod-name command opts)
+        (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts)
         ;; Pod name not in cache, try to look it up
         (let [pod-result (client/get-pod-for-job kubectl-path namespace environment-id)]
           (if (result/ok? pod-result)
             (let [pod-name (:pod-name (:data pod-result))]
               (swap! pod-cache assoc environment-id pod-name)
-              (exec-in-pod kubectl-path namespace pod-name command opts))
+              (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts))
             pod-result)))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
