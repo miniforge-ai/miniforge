@@ -30,6 +30,7 @@ A failed checksum comparison cannot reserve a previously unused UUID.
 
 Each operation owns one worker process and one nonblocking OS lock.
 This avoids same-process descriptors silently releasing POSIX locks.
+Reject existing special files before opening a lock. Keep the check after open.
 The native allowlist adds only this fixed entrypoint and preserves its duplex protocol.
 The existing proof entrypoints retain their original stdio behavior.
 

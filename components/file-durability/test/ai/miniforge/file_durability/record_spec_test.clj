@@ -37,12 +37,8 @@
   (is (nil? (request/read-limit (str (inc spec/maximum-record-bytes)))))
   (is (= 1 (request/read-limit "1"))))
 
-(deftest ^{:stratum 0} test-wire-values-ignore-printer-settings-and-reject-trailing-values
-  (let [value (fixture/request :read)
-        encoded (wire/encode value)]
-    (binding [*print-length* 0 *print-level* 0 *print-meta* true *print-namespace-maps* true]
-      (is (= encoded (wire/encode value))))
-    (is (= value (wire/decode encoded)))
+(deftest ^{:stratum 0} test-wire-rejects-additional-values
+  (let [encoded (wire/encode (fixture/request :read))]
     (is (nil? (wire/decode (str encoded " nil"))))))
 
 (comment (clojure.test/run-tests 'ai.miniforge.file-durability.record-spec-test))

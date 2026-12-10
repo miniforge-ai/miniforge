@@ -11,6 +11,7 @@
             [ai.miniforge.file-durability.record-storage-fixtures :as storage]
             [ai.miniforge.file-durability.record-worker-client :as client]
             [babashka.fs :as fs]
+            [babashka.process :as process]
             [clojure.test :refer [deftest is]])
   (:import [java.nio.channels FileChannel]
            [java.nio.file Files LinkOption StandardOpenOption]
@@ -27,6 +28,15 @@
   (let [retained (fs/path (str target ".retained"))]
     (fs/move target retained)
     (fs/create-sym-link target retained)))
+
+(deftest ^{:stratum 0 :integration true} test-lock-refuses-a-named-pipe-without-a-reader
+  (support/with-root
+   (fn [root]
+     (durability/prepare-protected-directory! (fs/file root layout/records-directory))
+     (process/shell "mkfifo" (str (storage/lock-file root)))
+     (let [result (client/call! root (fixture/request :reserve))]
+       (is (= protocol/refused-exit (:worker/exit result)))
+       (is (= :refused (get-in result [:worker/reply :record/status])))))))
 
 (defn- ^{:stratum 0} refused-read! [root tamper!]
   (is (= 0 (:worker/exit (client/call! root (fixture/request :reserve)))))
