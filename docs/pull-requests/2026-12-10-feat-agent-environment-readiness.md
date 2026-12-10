@@ -57,9 +57,9 @@ exit code. This PR adds those values. Running checks and reading a cluster come 
    precedence order, exit codes 80 to 87:
    1. `policy-refused`: admission refused an object;
    2. `image-architecture-mismatch`: an image was not built for its pod's node architecture;
-   3. `service-without-endpoints`: a Service selects no ready endpoint, as a selector mismatch does;
-   4. `dependency-unready`: a workload has fewer ready replicas than desired, or a Job is running;
-   5. `job-failed`: a Job failed, such as a migration;
+   3. `job-failed`: a Job failed, such as a migration;
+   4. `service-without-endpoints`: a Service selects no ready endpoint, as a selector mismatch does;
+   5. `dependency-unready`: a workload has fewer ready replicas than desired, or a Job is running;
    6. `check-failed`: a check saw something other than its expectation, or ran out of time;
    7. `readiness-timeout`: a declared check has no result, so it did not finish before the
       environment's timeout;
@@ -89,6 +89,10 @@ A check target is a Service name, not a full DNS name. The judge resolves it as
 does not choose, so a check cannot reach another namespace, a node or an outside host. Endpoint names
 are built the same way from the observed cluster domain; the endpoint reference schema checks their
 shape, not which domain they name.
+
+A root cause comes before the symptoms it causes. A failed migration Job can leave the API that
+needs its schema unready, so the API's Service has no ready endpoint. All three steps fail; the
+verdict is `job-failed`. Each reason's exit code follows its place in this order.
 
 The exit codes start at 80 to stay clear of shell codes (1, 2, 126 and above) and sysexits (64 to 78),
 so a caller can tell a verdict from a crash. `reasons.edn` is the one place they are set.
@@ -127,23 +131,25 @@ Limits of this change:
    missing workload kind or one with a dot; two results for one check; a result with two
    observations or none; an endpoint reference with a host port, node port or host, or a DNS name
    outside the cluster.
-3. `reasons_test`: the table is in precedence order, with unique nonzero exit codes; the table schema
+3. `reasons_test`: the table is in precedence order with exit codes 80 to 87; the table schema
    refuses a duplicate or zero code.
 4. `classifier_test`: ready evidence is ready with every step applied and the endpoints by cluster
    DNS name; each reason alone decides, with its exit code and no endpoints; with several reasons the
    first in precedence decides and every one is recorded; checks pass only on their expectation;
    command exit 0 never makes the verdict ready; failed steps carry pod reasons; a running Job leaves
-   a dependency unready; endpoints use a non-default cluster domain; a Deployment and a StatefulSet
+   a dependency unready; a failed Job decides over the unready API and endpoint-less Service it
+   leaves, which still fail their steps; endpoints use a non-default cluster domain; a Deployment and a StatefulSet
    named `api` give distinct steps; invalid input is an anomaly.
-5. Component suite: 22 tests, 137 assertions. With `opt-in-profile-test`, from the repo root: 24
-   tests, 144 assertions.
-6. Mutations, one at a time in one JVM: 48 mutants, each caught. They remove each closed map, the
+5. Component suite: 23 tests, 139 assertions. With `opt-in-profile-test`, from the repo root: 25
+   tests, 146 assertions.
+6. Mutations, one at a time in one JVM: 50 mutants, each caught. They remove each closed map, the
    Service-name, port, path, image and cluster DNS patterns, the exit-0 expectation, the argv's
    executable, the contract, the one-check minimum and both uniqueness checks; break the reason table
    (a duplicate code, a zero code, two reasons swapped, the table schema's checks) and precedence; and
    drop each reason from the classifier, let a missing result pass, let exit 0 mean ready, list
    endpoints when not ready and drop pod reasons from the steps. They also hardcode `cluster.local`
    again, loosen or drop the cluster domain or the workload kind, and drop the kind from step names.
+   Two restore the earlier reason table: its order, and its exit codes in the new order.
 7. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
