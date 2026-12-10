@@ -66,7 +66,6 @@
         ai.miniforge/dag-executor {:local/root "../../components/dag-executor"}
         ai.miniforge/subprocess {:local/root "../../components/subprocess"}
         ai.miniforge/pr-lifecycle {:local/root "../../components/pr-lifecycle"}
-        ai.miniforge/task-executor {:local/root "../../components/task-executor"}
         ai.miniforge/repo-dag {:local/root "../../components/repo-dag"}
         ai.miniforge/pr-train {:local/root "../../components/pr-train"}
         ai.miniforge/policy-pack {:local/root "../../components/policy-pack"}

@@ -54,7 +54,6 @@
                                           "pr-sync"
                                           "repo-dag"
                                           "reporting"
-                                          "task-executor"
                                           ;; Packaged ownership boundary; application wiring
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
@@ -93,7 +92,6 @@
                                           "pr-label-watcher"
                                           "repo-dag"
                                           "reporting"
-                                          "task-executor"
                                           ;; Packaged ownership boundary; application wiring
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
@@ -133,7 +131,6 @@
                                           "policy"
                                           "repo-dag"
                                           "reporting"
-                                          "task-executor"
                                           ;; Packaged ownership boundary; application wiring
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
