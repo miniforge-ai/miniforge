@@ -1,0 +1,127 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pipeline-plan.admit-test
+  "Admission gives stable ids, keeps the environment out of the plan,
+   reuses a matching earlier plan, and refuses a conflicting or invalid
+   request."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.pipeline-plan.interface :as plan]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private request
+  "Two independent branches that join, then a quality check, with an
+   environment holding a credential."
+  {:request/key         "nightly/2026-12-10"
+   :request/pipeline    {:pipeline/name    "Branches"
+                         :pipeline/version "1.0.0"
+                         :pipeline/mode    :full-refresh
+                         :pipeline/stages  [{:stage/name          "Ingest A"
+                                             :stage/family        :ingest
+                                             :stage/connector-ref :conn/a}
+                                            {:stage/name          "Ingest B"
+                                             :stage/family        :ingest
+                                             :stage/connector-ref :conn/b}
+                                            {:stage/name         "Join"
+                                             :stage/family       :transform
+                                             :stage/dependencies ["Ingest A" "Ingest B"]
+                                             :stage/config       {:stage/transform {:transform/type :join}}}
+                                            {:stage/name         "Check"
+                                             :stage/family       :validate
+                                             :stage/dependencies ["Join"]
+                                             :stage/config       {:stage/quality-pack {:pack/id    :checks
+                                                                                       :pack/rules [{:rule/type :custom
+                                                                                                     :rule/id   :non-empty}]}}}]}
+   :request/environment {:env/stages {"Ingest A" {:auth/credential-id "s3cret-token"}}}
+   :request/inputs      {:as-of "2026-12-10"}})
+
+(defrecord ^{:stratum 0} Connector [handle])
+
+(defn- ^{:stratum 0} refusal [x]
+  (when (anomaly/anomaly? x) [(:anomaly/type x) (get-in x [:anomaly/data :refusal/reason])]))
+
+(deftest ^{:stratum 0} test-absent-dependencies-hash-as-none
+  (testing "given a stage without dependencies, then the same stage with none listed → the first plan is reused"
+    (let [stages   [{:stage/name "Only" :stage/family :ingest}]
+          base     {:request/key      "single"
+                    :request/pipeline {:pipeline/name "Single" :pipeline/stages stages}}
+          once     (plan/admit base nil)
+          explicit (assoc-in base [:request/pipeline :pipeline/stages 0 :stage/dependencies] [])]
+      (is (identical? once (plan/admit explicit once))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private admitted (plan/admit request nil))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-admission-gives-stable-ids
+  (testing "given a request → a valid plan whose ids repeat on a second admission and whose dependencies are stage ids"
+    (let [again   (plan/admit request nil)
+          by-name (into {} (map (juxt :stage/name :stage/id)) (:plan/stages admitted))
+          join    (nth (:plan/stages admitted) 2)]
+      (is (m/validate plan/AdmittedPlan admitted))
+      (is (= admitted again))
+      (is (= 4 (count (set (vals by-name)))))
+      (is (= [(by-name "Ingest A") (by-name "Ingest B")] (:stage/dependencies join)))
+      (is (= {:transform/type :join} (get-in join [:stage/config :stage/transform]))))))
+
+(deftest ^{:stratum 2} test-another-key-is-another-run
+  (testing "given the same pipeline under another request key → other run and stage ids"
+    (let [other (plan/admit (assoc request :request/key "nightly/2026-12-11") nil)]
+      (is (not= (:plan/run-id admitted) (:plan/run-id other)))
+      (is (empty? (filter (set (map :stage/id (:plan/stages admitted))) (map :stage/id (:plan/stages other))))))))
+
+(deftest ^{:stratum 2} test-environment-is-hashed-not-copied
+  (testing "given an environment holding a credential → the plan has its hash, not its values"
+    (is (not (str/includes? (pr-str admitted) "s3cret-token")))
+    (is (not= (:environment (:plan/hashes admitted))
+              (:environment (:plan/hashes (plan/admit (dissoc request :request/environment) nil)))))))
+
+(deftest ^{:stratum 2} test-matching-prior-is-reused
+  (testing "given the plan admitted earlier for the same request → that plan, unchanged"
+    (is (identical? admitted (plan/admit request admitted)))))
+
+(deftest ^{:stratum 2} test-conflicting-reuse-is-refused
+  (testing "given the same key with another pipeline, environment or inputs → a conflict"
+    (doseq [changed [(assoc-in request [:request/pipeline :pipeline/version] "2.0.0")
+                     (assoc-in request [:request/environment :env/name] "prod")
+                     (assoc request :request/inputs {:as-of "2026-12-11"})]]
+      (is (= [:conflict :admit/conflict] (refusal (plan/admit changed admitted)))))))
+
+(deftest ^{:stratum 2} test-invalid-requests-and-priors-are-refused
+  (testing "given an invalid request or prior → an invalid-input anomaly naming its reason"
+    (doseq [[reason bad prior]
+            [[:admit/invalid-request (dissoc request :request/key) nil]
+             [:admit/invalid-request (update-in request [:request/pipeline :pipeline/stages 0] dissoc :stage/family) nil]
+             [:admit/duplicate-stage (assoc-in request [:request/pipeline :pipeline/stages 1 :stage/name] "Ingest A") nil]
+             [:admit/unknown-dependency (assoc-in request [:request/pipeline :pipeline/stages 3 :stage/dependencies] ["Nope"]) nil]
+             [:admit/dependency-cycle (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/dependencies] ["Ingest A"]) nil]
+             [:admit/dependency-cycle (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/dependencies] ["Check"]) nil]
+             [:admit/not-plain-data (assoc-in request [:request/inputs :f] inc) nil]
+             [:admit/not-plain-data (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config] {:c (->Connector 1)}) nil]
+             [:admit/not-plain-data (assoc-in request [:request/inputs :xs] (java.util.ArrayList. [1])) nil]
+             [:admit/not-plain-data (assoc-in request [:request/inputs :k] (keyword "a b")) nil]
+             [:admit/not-plain-data (assoc-in request [:request/inputs :x] ##NaN) nil]
+             [:admit/key-mismatch request (assoc admitted :plan/request-key "other")]
+             [:admit/invalid-prior request {:plan/version 1}]]]
+      (is (= [:invalid-input reason] (refusal (plan/admit bad prior))) (pr-str reason)))))

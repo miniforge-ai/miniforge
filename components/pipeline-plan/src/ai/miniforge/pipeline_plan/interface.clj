@@ -1,0 +1,50 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pipeline-plan.interface
+  "Admitted pipeline plans: a versioned, serializable value with stable run
+   and stage ids, built from a logical request before anything runs. The
+   plan holds data only; binding it to rule functions and connectors is the
+   executing side's job."
+  (:require
+   [ai.miniforge.pipeline-plan.admit :as admit]
+   [ai.miniforge.pipeline-plan.schema :as schema]
+   [ai.miniforge.pipeline-plan.wire :as wire]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} AdmittedPlan schema/AdmittedPlan)
+
+(defn ^{:stratum 0} admit
+  "Admit `request` given `prior`, the plan admitted earlier under the same
+   request key, or nil. Returns the new plan, the prior plan when the
+   pipeline, environment and inputs hash the same, a `:conflict` anomaly
+   when they do not, or an `:invalid-input` anomaly. The environment is
+   hashed, never copied into the plan."
+  [request prior]
+  (admit/admit request prior))
+
+(defn ^{:stratum 0} encode
+  "The JSON text of an admitted plan."
+  [plan]
+  (wire/encode plan))
+
+(defn ^{:stratum 0} decode
+  "The admitted plan in JSON text, or an `:invalid-input` anomaly. Decoding
+   evaluates no code and resolves no credential."
+  [text]
+  (wire/decode text))
