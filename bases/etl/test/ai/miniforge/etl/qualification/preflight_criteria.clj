@@ -16,11 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.etl.qualification.preflight-criteria
-  "Judges what the preflight gate's fixtures did, one result per criterion.
-   `observed` is {:runner {fixture-id run} :etl {fixture-id run} :packs
-   [validation] :unlisted-packs [path] :docs text}. Each result carries the
-   fixtures it judged as its faults and the runs it judged as observed
-   state."
+  "Judges what the preflight gate's fixtures did, one result per criterion,
+   from what `preflight-observe/observe` gathered. Each result carries the
+   fault fixtures it judged as its faults, and their runs and the controls'
+   runs as observed state. A missing run fails its criterion."
   (:require
    [ai.miniforge.etl.qualification.messages :as msg]
    [ai.miniforge.etl.qualification.preflight-fixtures :as fx]
@@ -28,15 +27,16 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn- ^{:stratum 0} result [id pass? reason-key faults observed]
-  (cond-> {:criterion/id       id
-           :criterion/status   (if pass? :status/pass :status/fail)
-           :criterion/faults   (vec faults)
-           :criterion/observed observed}
-    (not pass?) (assoc :criterion/reason (msg/t reason-key))))
+(defn- ^{:stratum 0} result [id pass? reason-key faults evidence]
+  (let [status (if pass? :status/pass :status/fail)
+        row    {:criterion/id       id
+                :criterion/status   status
+                :criterion/faults   (vec faults)
+                :criterion/observed evidence}]
+    (if pass? row (assoc row :criterion/reason (msg/t reason-key)))))
 
 (defn- ^{:stratum 0} runs-of [runs fixtures]
-  (into {} (map (fn [{:fixture/keys [id]}] [id (get runs id)])) fixtures))
+  (select-keys runs (map :fixture/id fixtures)))
 
 (defn- ^{:stratum 0} refused-before-io?
   "Refused with no stage run and no connector call. An ETL run has no call
@@ -75,37 +75,65 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} shipped-packs
+  "Every shipped pack validates, and none is left out of the list."
+  [{:keys [packs unlisted-packs]}]
+  (let [pass?    (boolean (and (seq packs) (every? :valid? packs) (empty? unlisted-packs)))
+        evidence {:packs    packs
+                  :unlisted unlisted-packs}]
+    (result :preflight/shipped-packs pass? :reason/shipped-packs [] evidence)))
+
 (defn- ^{:stratum 1} runner-refusal?
   "Refused before any I/O, naming exactly the expected problem by stage id."
-  [run fixture]
-  (and (refused-before-io? run)
-       (= [(expected-problem fixture)] (:problems run))))
+  [runs fixture]
+  (let [run (get runs (:fixture/id fixture))]
+    (and (refused-before-io? run)
+         (= [(expected-problem fixture)] (:problems run)))))
 
 (defn- ^{:stratum 1} etl-refusal?
   "Refused before any stage ran or anything published, naming exactly the
    expected problem. The ETL resolver mints stage ids, so the id is checked
    to be present, not equal."
-  [run fixture]
-  (let [[problem & more] (:problems run)]
+  [runs fixture]
+  (let [run              (get runs (:fixture/id fixture))
+        [problem & more] (:problems run)
+        expected         (dissoc (expected-problem fixture) :stage/id)]
     (and (refused-before-io? run)
          (nil? more)
          (uuid? (:stage/id problem))
-         (= (dissoc (expected-problem fixture) :stage/id) (dissoc problem :stage/id)))))
+         (= expected (dissoc problem :stage/id)))))
+
+(defn- ^{:stratum 1} control-ran?
+  "Ran and published."
+  [runs fixture]
+  (let [run (get runs (:fixture/id fixture))]
+    (and (true? (:success? run)) (published? run))))
 
 (defn- ^{:stratum 1} pass-through-receipt?
-  "Ran and published, with the middle stage completed and marked as a
+  "Ran and published, with the named stage completed and marked as a
    declared pass-through."
-  [run]
-  (let [middle (stage-run run (:middle fx/stage-names))]
+  [run stage-name]
+  (let [stage (stage-run run stage-name)]
+    (and (true? (:success? run))
+         (published? run)
+         (= :completed (:status stage))
+         (true? (:pass-through? stage)))))
+
+(defn- ^{:stratum 1} rule-ran?
+  "Ran and published, with the validate stage completed and no rule errors."
+  [runs fixture]
+  (let [run    (get runs (:fixture/id fixture))
+        middle (stage-run run (:middle fx/stage-names))]
     (and (true? (:success? run))
          (published? run)
          (= :completed (:status middle))
-         (true? (:pass-through? middle)))))
+         (empty? (:rule-errors middle)))))
 
 (defn- ^{:stratum 1} child-refused?
   "The spawned child failed as a configuration error and nothing published."
-  [run fixture]
-  (let [child (stage-run run (get-in fixture [:fixture/spawn :spawn/name]))]
+  [runs fixture]
+  (let [run   (get runs (:fixture/id fixture))
+        child (stage-run run (get-in fixture [:fixture/spawn :spawn/name]))]
     (and (false? (:success? run))
          (not (published? run))
          (= :failed (:status child))
@@ -114,79 +142,99 @@
 (defn- ^{:stratum 1} rule-error?
   "The validate stage failed as an execution error with only the expected
    rule-error kind, and nothing published."
-  [run fixture]
-  (let [middle (stage-run run (:middle fx/stage-names))]
+  [runs fixture]
+  (let [run    (get runs (:fixture/id fixture))
+        middle (stage-run run (:middle fx/stage-names))]
     (and (false? (:success? run))
          (not (published? run))
          (= :failed (:status middle))
          (= :execution (:error-kind middle))
          (= #{(:fixture/rule-error fixture)} (set (:rule-errors middle))))))
 
-(defn ^{:stratum 1} shipped-packs
-  "Every shipped pack validates, and none is left out of the list."
-  [{:keys [packs unlisted-packs]}]
-  (let [pass? (and (seq packs) (every? :valid? packs) (empty? unlisted-packs))]
-    (result :preflight/shipped-packs pass? :reason/shipped-packs []
-            {:packs packs :unlisted unlisted-packs})))
-
-(defn ^{:stratum 1} stage-docs
-  "The user guide has the required, optional, spawned and broken-rule
-   sections, and names every problem kind the fixtures produced."
+(defn- ^{:stratum 1} missing-docs
+  "Sections and observed problem kinds the user guide does not contain."
   [{:keys [docs] :as observed}]
-  (let [wanted  (into doc-sections (map #(str "`" % "`")) (problem-kinds observed))
-        missing (if docs (filterv #(not (str/includes? docs %)) wanted) wanted)]
-    (result :preflight/stage-docs (empty? missing) :reason/stage-docs []
-            {:doc fx/docs-path :missing missing})))
+  (let [kinds  (map #(str "`" % "`") (problem-kinds observed))
+        wanted (into doc-sections kinds)]
+    (filterv #(not (str/includes? (str docs) %)) wanted)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} before-io
   "Every refusal fixture is refused before I/O with its expected problem,
-   and the resolved control runs, so the refusals are not a runner that
-   refuses everything."
+   and every control runs, so the refusals are not a runner that refuses
+   every transform, validate, spawn or sink."
   [{:keys [runner]}]
-  (let [refusals (into fx/named-faults fx/other-refusals)
-        control  (get runner :resolved-transform)
-        pass?    (and (every? #(runner-refusal? (get runner (:fixture/id %)) %) refusals)
-                      (true? (:success? control))
-                      (published? control))]
-    (result :preflight/before-io pass? :reason/before-io refusals
-            {:refusals (runs-of runner refusals) :resolved-control control})))
+  (let [refusals fx/refusal-fixtures
+        refused? (every? (partial runner-refusal? runner) refusals)
+        ran?     (every? (partial control-ran? runner) fx/controls)
+        pass?    (and refused? ran?)
+        refused  (runs-of runner refusals)
+        controls (runs-of runner fx/controls)
+        evidence {:refusals refused
+                  :controls controls}]
+    (result :preflight/before-io pass? :reason/before-io refusals evidence)))
 
 (defn ^{:stratum 2} structured-refusal
   "Each named fault is refused with its stage and missing capability, with
    no sink call, through the pipeline runner and through the ETL entry
    point."
   [{:keys [runner etl]}]
-  (let [faults fx/named-faults
-        pass?  (every? #(and (runner-refusal? (get runner (:fixture/id %)) %)
-                             (etl-refusal? (get etl (:fixture/id %)) %))
-                       faults)]
-    (result :preflight/structured-refusal pass? :reason/structured-refusal faults
-            {:runner (runs-of runner faults) :etl (runs-of etl faults)})))
+  (let [faults      fx/named-faults
+        runner?     (every? (partial runner-refusal? runner) faults)
+        etl?        (every? (partial etl-refusal? etl) faults)
+        pass?       (and runner? etl?)
+        runner-runs (runs-of runner faults)
+        etl-runs    (runs-of etl faults)
+        evidence    {:runner runner-runs
+                     :etl    etl-runs}]
+    (result :preflight/structured-refusal pass? :reason/structured-refusal faults evidence)))
 
 (defn ^{:stratum 2} explicit-pass-through
-  "Declared pass-through runs with a receipt on both paths; a stage with no
-   processing is refused, whether preflight sees it or it is spawned."
+  "Declared pass-through runs with a receipt on both paths, spawned or not;
+   a stage with no processing is refused, spawned or not."
   [{:keys [runner etl]}]
-  (let [by-id      (into {} (map (juxt :fixture/id identity)) fx/runner-fixtures)
-        declared   [:pass-through-normalize :pass-through-validate]
-        undeclared [:validator-without-pack :transform-family-without-processing]
-        child      (by-id :spawned-child-without-processing)
-        fixtures   (mapv by-id (concat declared undeclared [(:fixture/id child)]))
-        pass?      (and (every? #(pass-through-receipt? (get runner %)) declared)
-                        (pass-through-receipt? (get etl :pass-through-validate))
-                        (every? #(runner-refusal? (get runner %) (by-id %)) undeclared)
-                        (child-refused? (get runner (:fixture/id child)) child))]
-    (result :preflight/explicit-pass-through pass? :reason/explicit-pass-through fixtures
-            {:runner (runs-of runner fixtures)
-             :etl    {:pass-through-validate (get etl :pass-through-validate)}})))
+  (let [middle      (:middle fx/stage-names)
+        declared    [:pass-through-normalize :pass-through-validate]
+        spawned     (get runner :spawned-pass-through-child)
+        spawn-name  (get-in (fx/by-id :spawned-pass-through-child) [:fixture/spawn :spawn/name])
+        undeclared  (mapv fx/by-id [:validator-without-pack :transform-family-without-processing])
+        child       (fx/by-id :spawned-child-without-processing)
+        faults      (conj undeclared child)
+        etl-run     (get etl :pass-through-validate)
+        receipts?   (every? #(pass-through-receipt? (get runner %) middle) declared)
+        spawned?    (pass-through-receipt? spawned spawn-name)
+        etl-receipt (pass-through-receipt? etl-run middle)
+        refused?    (every? (partial runner-refusal? runner) undeclared)
+        child?      (child-refused? runner child)
+        pass?       (and receipts? spawned? etl-receipt refused? child?)
+        controls    (select-keys runner (conj declared :spawned-pass-through-child))
+        evidence    {:runner   (runs-of runner faults)
+                     :controls controls
+                     :etl      {:pass-through-validate etl-run}}]
+    (result :preflight/explicit-pass-through pass? :reason/explicit-pass-through faults evidence)))
 
 (defn ^{:stratum 2} rule-execution-error
   "A rule that throws, fails an assertion or returns a malformed verdict
-   fails its stage as an execution error and publishes nothing."
+   fails its stage as an execution error and publishes nothing, while a
+   rule that accepts or rejects records completes and publishes."
   [{:keys [runner]}]
-  (let [faults (filterv :fixture/rule fx/mid-run-faults)
-        pass?  (every? #(rule-error? (get runner (:fixture/id %)) %) faults)]
-    (result :preflight/rule-execution-error pass? :reason/rule-execution-error faults
-            {:runner (runs-of runner faults)})))
+  (let [faults   fx/rule-faults
+        errors?  (every? (partial rule-error? runner) faults)
+        ran?     (every? (partial rule-ran? runner) fx/rule-controls)
+        pass?    (and errors? ran?)
+        evidence {:runner   (runs-of runner faults)
+                  :controls (runs-of runner fx/rule-controls)}]
+    (result :preflight/rule-execution-error pass? :reason/rule-execution-error faults evidence)))
+
+(defn ^{:stratum 2} stage-docs
+  "The user guide has the required, optional, spawned and broken-rule
+   sections, and names every problem kind the fixtures produced."
+  [observed]
+  (let [missing  (missing-docs observed)
+        evidence {:doc     fx/docs-path
+                  :missing missing}]
+    (result :preflight/stage-docs (empty? missing) :reason/stage-docs [] evidence)))
+
+(comment
+  (expected-problem (first fx/named-faults)))
