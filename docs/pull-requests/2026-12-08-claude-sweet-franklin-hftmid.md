@@ -72,7 +72,9 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
 
 1. **`stale_references/route.clj`** (new, three strata).
    - `required-names` reads the ns form Clojure loads: `platform/read-forms`,
-     each reader conditional resolved to `:clj`. It expands the
+     each reader conditional resolved to `:clj`, and the first `ns` form,
+     after any code such as `(set! *warn-on-reflection* true)`
+     (`ns-form`). It expands the
      `:require` clauses as `clojure.core/load-libs` does (`ns-libspecs`):
      a vector is a libspec only when its second element is a keyword or
      absent; otherwise it is a prefix vector. An alias-only binding
@@ -86,9 +88,11 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      code Clojure loads (`written-keywords` over `positions/children`).
      A key a fn destructures is not carried: its callers write it. A
      `(comment ...)` body, a `#_` form, a `:cljs` branch, a docstring
-     and a read carry nothing. `::a/k` reads through the ns form's name
-     and aliases, so `::k` in `a.b` carries `:a.b/k`. It is nil when the
-     content is absent or cannot be read.
+     and a read carry nothing; a quoted `(comment ...)` is data, so its
+     keys are carried. `::a/k` reads through the ns form's name and
+     aliases, both `:as` and `:as-alias` when a libspec gives both, so
+     `::k` in `a.b` carries `:a.b/k`. It is nil when the content is
+     absent or cannot be read.
    - `carrier-of-ns` finds the worktree source whose parsed ns form
      declares a required namespace (`declared-ns`), so `(ns, a.b)` and a
      comment naming another namespace do not hide it. It gives the
@@ -131,8 +135,8 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
   carrier's `:clj` code carries a key. Such a move stays denied.
 - A carrier writes only what #2705's positions call written. A keyword
   it returns bare, outside a map, vector or set, is not carried, so that
-  move stays denied. A `(comment ...)` form, quoted or not, is read as
-  `clojure.core/comment`, whose body never runs.
+  move stays denied. An unquoted `(comment ...)` form is read as
+  `clojure.core/comment`, whose body never runs; a quoted one is data.
 - `::alias/k` with an alias the carrier's `:clj` ns form does not bind
   is not carried.
 - A carrier no base source declares carries nothing at the base, so it
@@ -161,8 +165,8 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      the worktree and committed by an earlier attempt, and where the
      producer only aliased the constructor before (`:as-alias` to `:as`)
    - run 39: `check-passes-schema-keys-moved-to-a-newly-required-file`,
-     also with a comment naming another namespace ahead of the carrier's
-     ns form
+     also with a comment naming another namespace, or code, ahead of the
+     carrier's ns form
    - run 45: `check-passes-a-file-that-stops-reading-another-components-key`
    - the trap-bench rename stays denied where the producer already
      required a sibling that writes `:skipped` in another sense. It
@@ -172,7 +176,10 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
      `#{::report/x :report/x}`. It stays denied where a cleanup makes the
      sibling's unreadable base readable, makes the ledger's own base
      readable, or rewrites the sibling's ns form from `(ns, ...)` or from
-     behind a comment naming another namespace:
+     behind a comment naming another namespace. It stays denied where a
+     cleanup rewrites the sibling's `'(comment {:skipped 0})` as
+     `'{:skipped 0}`, and where the ledger moves code from before its ns
+     form to after it:
      `check-denies-a-rename-a-required-namespace-already-carried`
    - the same rename, where the producer gains no real require: an
      alias-only binding, a quoted symbol, a `#_` or commented require,
@@ -186,9 +193,12 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
 2. **`stale_references_scope_test.clj`**: the per-producer removal tests
    go through `producer-removals` and `judged-removals`, and a routed
    token that another producer still owes stays a candidate.
-3. **Mutations, each reverted.** Sixteen mutants were run against these
-   tests. Fifteen failed them:
+3. **Mutations, each reverted.** Nineteen mutants were run against these
+   tests. Eighteen failed them:
    - no route at all;
+   - one alias read per libspec;
+   - a `comment` stripped inside a quote;
+   - the ns form taken as the first form;
    - an unknown producer base read as requiring nothing;
    - an alias-only binding read as loading;
    - a carrier's namespace found by text match;
@@ -204,13 +214,13 @@ infers what (a) would declare. (b) and (c) are superseded by #2705.
    - an alias read as its own namespace;
    - no prefix-list needle.
 
-   The sixteenth mutant, routing def'd names, changed nothing: a
+   The nineteenth mutant, routing def'd names, changed nothing: a
    carrier's keywords never hold a def'd name, so the guard it removed
    was dropped.
-4. All 339 gate tests pass, with 1305 assertions; the two namespaces
-   above hold 43 tests with 176 assertions. clj-kondo reports no
+4. All 339 gate tests pass, with 1312 assertions; the two namespaces
+   above hold 43 tests with 183 assertions. clj-kondo reports no
    findings, and stratum-lint reports none on the changed namespaces.
-   `required-names` and `carried-keywords` read all 4052 `.clj` and
+   `required-names` and `carried-keywords` read all 4064 `.clj` and
    `.cljc` files under `components`, `bases`, `projects` and
    `development` without an error.
 
