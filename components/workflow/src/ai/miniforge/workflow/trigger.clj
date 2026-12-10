@@ -41,17 +41,24 @@
   "Load and run a workflow from a trigger's run-spec. When `opts` holds
    :prepare-run-opts, a (fn [workflow opts]), the run gets the options it
    returns for the loaded workflow; if it throws, the run does not start.
-   When loading, preparing or running throws and `opts` holds
+   When `opts` holds :release-run-opts, a (fn [run-opts]), it is called
+   with the options the run got once the run ends, however it ends, so
+   what :prepare-run-opts opened for the run is closed with it.
+   When loading, preparing, running or releasing throws and `opts` holds
    :on-run-failure, a (fn [run-spec throwable]), it is called instead of
    the throw ending unseen in the run's future. Returns nil: nothing reads
    a run's result, and a finished future would keep it."
   [run-spec input opts load-wf run-pipeline]
   (let [{:keys [workflow-id version] :or {version :latest}} run-spec
-        {:keys [prepare-run-opts on-run-failure]} opts
-        opts (dissoc opts :prepare-run-opts :on-run-failure)]
+        {:keys [prepare-run-opts release-run-opts on-run-failure]} opts
+        opts (dissoc opts :prepare-run-opts :release-run-opts :on-run-failure)]
     (try+
-      (let [workflow (:workflow (load-wf workflow-id version opts))]
-        (run-pipeline workflow input (if prepare-run-opts (prepare-run-opts workflow opts) opts)))
+      (let [workflow (:workflow (load-wf workflow-id version opts))
+            run-opts (if prepare-run-opts (prepare-run-opts workflow opts) opts)]
+        (try+
+          (run-pipeline workflow input run-opts)
+          (finally
+            (when release-run-opts (release-run-opts run-opts)))))
       (catch Object _
         (if on-run-failure
           (on-run-failure run-spec (:throwable &throw-context))
@@ -95,7 +102,9 @@
    - trigger-config: {:triggers [{:on :event/type :match {...} :run {...}}]}
    - opts: Options map, passed to workflow execution. An optional
      :prepare-run-opts (fn [workflow opts]) returns the options for one
-     run of the loaded workflow (see `fire-workflow`).
+     run of the loaded workflow, and an optional :release-run-opts
+     (fn [run-opts]) is called with them when that run ends (see
+     `fire-workflow`).
 
    Returns {:subscriber-id keyword, :stop-fn (fn [])}"
   [stream trigger-config opts]

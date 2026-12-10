@@ -193,6 +193,19 @@
                                {:on-run-failure report :prepare-run-opts (fn [_ _] (throw (ex-info "unknown backend" {})))}
                                load-wf (fn [_ _ _] :ran))
         (is (= [{:workflow-id :deploy} "unknown backend"] @failed))))
+    (testing ":release-run-opts gets the options the run got once it ends, also when it throws"
+      (let [released (atom [])
+            opts {:prepare-run-opts (fn [_ opts] (assoc opts :artifact-store :run-store))
+                  :release-run-opts #(swap! released conj %)
+                  :on-run-failure (fn [_ _] nil)}]
+        (trigger/fire-workflow {:workflow-id :deploy} {} opts load-wf (fn [_ _ _] :ran))
+        (trigger/fire-workflow {:workflow-id :deploy} {} opts load-wf (fn [_ _ _] (throw (ex-info "boom" {}))))
+        (is (= [{:artifact-store :run-store} {:artifact-store :run-store}] @released))
+        (reset! released [])
+        (trigger/fire-workflow {:workflow-id :deploy} {}
+                               (assoc opts :prepare-run-opts (fn [_ _] (throw (ex-info "refused" {}))))
+                               load-wf (fn [_ _ _] :ran))
+        (is (empty? @released) "a run refused before it began has nothing to release")))
     (testing "without :on-run-failure the throw still ends the run"
       (is (thrown? clojure.lang.ExceptionInfo
                    (trigger/fire-workflow {:workflow-id :deploy} {} {}

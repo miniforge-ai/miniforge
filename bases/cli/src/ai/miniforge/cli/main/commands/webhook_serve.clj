@@ -31,11 +31,11 @@
                       :input-from-event {:branch :pr/branch}}}]}
 
    Each triggered run gets what `mf run` passes the pipeline, from the
-   same functions: an artifact store, the event stream, the workflow's
-   LLM client, and the operator it acts for (refused when config requires
-   one and none resolves). Not `mf run`'s per-run manifest or event
-   drain. Each matching event starts its workflow at once; there is no
-   limit on concurrent runs."
+   same functions: its own artifact store, closed when the run ends, the
+   event stream, the workflow's LLM client, and the operator it acts for
+   (refused when config requires one and none resolves). Not `mf run`'s
+   per-run manifest or event drain. Each matching event starts its
+   workflow at once; there is no limit on concurrent runs."
   (:require
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.commands.webhook-triggers :as triggers]
@@ -67,15 +67,31 @@
   "The options one triggered run of `workflow` gets: `opts` plus what
    `mf run` adds at its run boundary, from the same functions. That is
    the workflow's LLM client, the operator the run acts for (resolved as
-   the run starts), and :require-operator? when config sets
-   [:tenancy :require-operator?]. Throws the :invalid-input anomaly that
-   `mf run` throws when that is set and no operator resolves, or when the
-   LLM backend is unknown, so the run never starts."
+   the run starts), :require-operator? when config sets
+   [:tenancy :require-operator?], and an artifact store of the run's own
+   (release-run! closes it), so no store and its cache outlive the run.
+   Throws the :invalid-input anomaly that `mf run` throws when that is
+   set and no operator resolves, or when the LLM backend is unknown, so
+   the run never starts. The store opens last, after every step that can
+   throw, so a refused run leaves none open."
   [workflow opts]
-  (let [acting (context/resolve-acting false)]
-    (cond-> (assoc opts :llm-backend (context/create-llm-client workflow nil false))
+  (let [acting (context/resolve-acting false)
+        llm-backend (context/create-llm-client workflow nil false)
+        require-operator? (context/require-operator?)
+        store (execution/create-artifact-store false)]
+    (cond-> (assoc opts :llm-backend llm-backend)
       acting (assoc :acting acting)
-      (context/require-operator?) (assoc :require-operator? true))))
+      require-operator? (assoc :require-operator? true)
+      store (assoc :artifact-store store))))
+
+(defn ^{:stratum 0} release-run!
+  "Close the artifact store run-options opened for one run, once the run
+   has ended. Clears the thread's interrupt status first: a run the
+   trigger cancelled can end with it set, and the store's close would then
+   stop waiting for queued writes at once."
+  [run-opts]
+  (Thread/interrupted)
+  (execution/close-artifact-store (:artifact-store run-opts)))
 
 (defn ^{:stratum 0} report-run-failure
   "Print why a triggered run of `run-spec`'s workflow did not start or
@@ -96,11 +112,10 @@
 
 (defn ^{:stratum 0} stop-all!
   "Stop the intake first, so no delivery is accepted with no trigger
-   listening, then the trigger, then close the artifact store."
-  [listener trigger store]
+   listening, then the trigger."
+  [listener trigger]
   ((:stop-fn listener))
-  (workflow/stop-trigger! trigger)
-  (execution/close-artifact-store store))
+  (workflow/stop-trigger! trigger))
 
 (defn ^{:stratum 0} announce-stop!
   "Print that the intake is stopping and run `stop-fn`."
@@ -117,19 +132,17 @@
    when `secret` is blank."
   [config secret {:keys [host port] :or {port default-port}}]
   (let [stream (es/create-event-stream {:retention es/bounded-retention})
-        store (execution/create-artifact-store false)
-        trigger (workflow/create-event-trigger stream config {:artifact-store store
-                                                              :event-stream stream
+        trigger (workflow/create-event-trigger stream config {:event-stream stream
                                                               :prepare-run-opts run-options
+                                                              :release-run-opts release-run!
                                                               :on-run-failure report-run-failure})
         listener (try+
                    (intake/start! (cond-> {:secret secret :stream stream :port port}
                                     host (assoc :host host)))
                    (catch Object _
                      (workflow/stop-trigger! trigger)
-                     (execution/close-artifact-store store)
                      (throw+)))]
-    (assoc listener :stop-fn (partial stop-all! listener trigger store))))
+    (assoc listener :stop-fn (partial stop-all! listener trigger))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -34,9 +34,11 @@ GitHub webhooks into `workflow/create-event-trigger`.
    delivery is accepted with no trigger; on SIGINT/SIGTERM the intake stops first.
    The shared event stream uses bounded retention. Each triggered run gets what `mf run` passes
    `run-pipeline`, from the same `workflow-runner.context` functions (`webhook-serve/run-options`):
-   artifact store, event stream, the loaded workflow's LLM client, the acting operator resolved as
-   the run starts, and `:require-operator?` when config sets it. An installation that refuses
-   unowned `mf run` runs refuses unowned triggered runs too.
+   event stream, the loaded workflow's LLM client, the acting operator resolved as the run starts,
+   `:require-operator?` when config sets it, and an artifact store of its own. The store opens
+   after every step that can refuse the run, and `release-run!` closes it when the run ends, as
+   `mf run` closes its store, so the store's cache of artifact contents does not outlive the run.
+   An installation that refuses unowned `mf run` runs refuses unowned triggered runs too.
 3. `bb.edn`: the `miniforge` task's classpath includes the component's resources (#2266 adds its
    `src`), so `bb miniforge` loads.
 4. The intake interface exports `sign` for clients and tests.
@@ -46,9 +48,10 @@ GitHub webhooks into `workflow/create-event-trigger`.
 6. `create-event-trigger` kept every run's future until it stopped, and a finished future keeps the
    final execution context `run-pipeline` returned. It now drops finished futures as each new run
    starts, and `fire-workflow` returns nil. Its opts may hold `:prepare-run-opts`, a
-   `(fn [workflow opts])` that returns the options for one run of the loaded workflow, and
-   `:on-run-failure`, a `(fn [run-spec throwable])` called when loading, preparing or running the
-   workflow throws. `mf webhook serve` prints that failure (`:webhook/run-failed`) and keeps serving.
+   `(fn [workflow opts])` that returns the options for one run of the loaded workflow,
+   `:release-run-opts`, a `(fn [run-opts])` called with those options when the run ends however it
+   ends, and `:on-run-failure`, a `(fn [run-spec throwable])` called when loading, preparing, running
+   or releasing throws. `mf webhook serve` prints that failure (`:webhook/run-failed`) and keeps serving.
    Without the hook the throw ends the run as before.
 
 ## Known limits
@@ -65,12 +68,16 @@ deliveries over real HTTP. `webhook-serve-test`: rule validation (event type, re
 workflow id type, `:match` and `:input-from-event` shape), exit 1 without a file, with a bad,
 missing or unreadable file, or without a readable secret file; end to end, a signed delivery POSTed
 to the running intake reaches the stream the trigger subscribes to (trigger stubbed, stream without
-sinks) and the trigger is handed `run-options`; `run-options-test`: the
-workflow's client, the operator and `:require-operator?` from config, and a refusal when config
-requires an operator and names none; `report-run-failure-test`: the workflow and reason are printed.
+sinks) and the trigger is handed `run-options` and `release-run!` and no shared artifact store;
+`run-options-test`: the workflow's client, the operator and `:require-operator?` from config, a
+new artifact store for each run, and a refusal, with no store opened, when config requires an
+operator and names none; `release-run-test`: the run's store is closed with the thread's interrupt
+status cleared first; `report-run-failure-test`: the workflow and reason are printed.
 The unreadable-file test asserts its premise, so as root it fails instead of passing vacuously.
 `trigger-test`: `fire-workflow` applies `:prepare-run-opts`, returns nil, hands a throw from the run
-or from `:prepare-run-opts` to `:on-run-failure`, and rethrows without one; `handle-trigger-event`
+or from `:prepare-run-opts` to `:on-run-failure`, and rethrows without one; it calls
+`:release-run-opts` with the run's options after a run that returns and after one that throws, and
+not when `:prepare-run-opts` refused the run; `handle-trigger-event`
 drops a finished run's future. After merging main through
 `feat/webhook-intake`, every webhook-intake test namespace, `webhook-serve-test` and `main-test` pass.
 

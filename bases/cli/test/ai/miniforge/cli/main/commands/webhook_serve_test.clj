@@ -73,20 +73,37 @@
        :infos @infos})))
 
 (deftest ^{:stratum 0} run-options-test
-  (let [workflow {:workflow/id :release-notes}]
-    (with-redefs [context/create-llm-client (fn [wf _spec _quiet] [:client-for (:workflow/id wf)])]
-      (testing "a run gets its workflow's LLM client and the operator config names"
+  (let [workflow {:workflow/id :release-notes}
+        opened (atom [])]
+    (with-redefs [context/create-llm-client (fn [wf _spec _quiet] [:client-for (:workflow/id wf)])
+                  execution/create-artifact-store (fn [_quiet] (peek (swap! opened conj (Object.))))]
+      (testing "a run gets its workflow's LLM client, the operator config names, and a store of its own"
         (with-redefs [config/load-config (constantly {:tenancy {:operator-name "ops"
                                                                 :require-operator? true}})]
-          (let [opts (sut/run-options workflow {:event-stream :stream})]
+          (let [opts (sut/run-options workflow {:event-stream :stream})
+                next-run (sut/run-options workflow {:event-stream :stream})]
             (is (= [:client-for :release-notes] (:llm-backend opts)))
             (is (contains? (:acting opts) :acting/principal-id))
             (is (true? (:require-operator? opts)))
-            (is (= :stream (:event-stream opts))))))
-      (testing "config requires an operator and names none: the run is refused"
+            (is (= :stream (:event-stream opts)))
+            (is (= @opened [(:artifact-store opts) (:artifact-store next-run)]))
+            (is (not (identical? (:artifact-store opts) (:artifact-store next-run)))))))
+      (testing "config requires an operator and names none: the run is refused before a store opens"
+        (reset! opened [])
         (with-redefs [config/load-config (constantly {:tenancy {:require-operator? true}})]
           (is (= :refused (try+ (sut/run-options workflow {})
-                                (catch [:anomaly/type :invalid-input] _ :refused)))))))))
+                                (catch [:anomaly/type :invalid-input] _ :refused)))))
+        (is (empty? @opened))))))
+
+(deftest ^{:stratum 0} release-run-test
+  (testing "the run's store is closed, with the interrupt a cancelled run can end with cleared first"
+    (let [closed (atom nil)]
+      (with-redefs [execution/close-artifact-store
+                    (fn [store] (reset! closed [store (.isInterrupted (Thread/currentThread))]))]
+        (.interrupt (Thread/currentThread))
+        (sut/release-run! {:artifact-store :run-store}))
+      (Thread/interrupted)
+      (is (= [:run-store false] @closed)))))
 
 (deftest ^{:stratum 0} report-run-failure-test
   (testing "a failed triggered run is printed with its workflow and reason"
@@ -162,6 +179,8 @@
         (is (= [rule] (get-in @seen [:config :triggers])))
         (is (identical? (:stream @seen) (get-in @seen [:opts :event-stream])))
         (is (= sut/run-options (get-in @seen [:opts :prepare-run-opts])) "each run gets run-options")
+        (is (= sut/release-run! (get-in @seen [:opts :release-run-opts])) "each run's store closes with it")
+        (is (not (contains? (:opts @seen) :artifact-store)) "no artifact store outlives a run")
         (is (= "127.0.0.1" (:host @started)) "binds loopback when --host is absent")
         (let [response @(http-client/post (str "http://127.0.0.1:" (:port @started) intake/github-path)
                                           {:headers {"X-GitHub-Event" "pull_request"
