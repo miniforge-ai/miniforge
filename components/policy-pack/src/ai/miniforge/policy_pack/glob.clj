@@ -101,7 +101,9 @@
             ;; translated. A `]` in the first position is literal.
             (= c \[)
             (let [body-start (if (= next \!) (+ i 2) (inc i))
-                  close      (loop [j (if (= (.charAt pattern body-start) \]) (inc body-start) body-start)]
+                  ;; `a[` and `a[!` end before the body: unterminated too
+                  first-lit? (and (< body-start n) (= (.charAt pattern body-start) \]))
+                  close      (loop [j (if first-lit? (inc body-start) body-start)]
                                (cond (>= j n) nil
                                      (= (.charAt pattern j) \]) j
                                      :else (recur (inc j))))]

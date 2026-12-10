@@ -123,6 +123,14 @@
     (is (false? (sut/matches? "[" "a")))
     (is (false? (sut/matches? "{" "a"))))
 
+  (testing "an unterminated class is a literal `[`, including one that ends
+            the pattern, which used to read past the end and match nothing"
+    (are [pattern path expected] (= expected (sut/matches? pattern path))
+      "a[b"  "a[b"  true
+      "a["   "a["   true
+      "a[!"  "a[!"  true
+      "a["   "a"    false))
+
   (testing "nil path is handled as a string"
     (is (false? (sut/matches? "*.clj" nil)))))
 
