@@ -139,6 +139,14 @@ resource with the expected name whose label is missing or holds another id is no
 leaves it in place, and this environment's resource counts as already gone. Removing the network MUST NOT
 stop, detach or remove a container, so a network that another environment's container still uses stays.
 
+Release MUST report success only when none of this acquisition's labeled resources remains. A labeled network
+that still has a container attached after the capsule and the sidecar are gone is such a remainder. Release
+then fails with `:egress/network-in-use`, naming the network and the attached containers. That state is a
+fault: only the executor attaches containers to the network, and only the capsule and its proxy belong there
+(§2.1). Reporting success would hide both the leftover network and the container that joined it. A release
+called again after that container has left removes the network and succeeds, and so does every release after
+it (N11 §10.2). A failed acquisition that meets the same remainder names it in its own error.
+
 Full-stop containment (N11 §4.4) can use the sidecar as its egress control. Stopping the sidecar, or detaching it
 from its outbound network, leaves the capsule no route out. Discarding the sidecar's credential values voids
 every token the capsule holds. A credential listed under §5.5 is in the capsule itself, so containment revokes it
@@ -299,9 +307,9 @@ caught, and server-sent events are not buffered.
 A token can differ in length from the value or envelope it replaces, so redaction can change a body's length.
 The proxy MUST therefore remove `Content-Length` from every intercepted response that has a body, and frame
 that body with chunked transfer coding. The client side of an intercepted connection is HTTP/1.1 only (§5.3
-item 2), so HTTP/2 framing never applies there. A response that has no body keeps its headers,
-`Content-Length` included, apart from redaction of their values. Those are responses to `HEAD` and responses
-with status `1xx`, `204` or `304`.
+item 2), so HTTP/2 framing never applies there. A response that has no body keeps its other headers,
+`Content-Length` included, apart from redaction of their values and the digest fields below. Those are
+responses to `HEAD` and responses with status `1xx`, `204` or `304`.
 
 The proxy MUST remove `Accept-Encoding` from intercepted requests. A response that arrives encoded anyway MUST
 be decoded before redaction. The proxy forwards it decoded, without `Content-Encoding`, and chunked as above.
@@ -309,6 +317,13 @@ Decoding can fail late, for example on a gzip trailer checksum. When it fails be
 response headers, the response is refused with `502` and `response-undecodable` (§7.1). After that, the proxy
 closes the client connection before the final chunk, so the client cannot take the body as complete, and
 records `response-undecodable`.
+
+Redaction also invalidates byte offsets and body digests. The proxy MUST remove `Range` and `If-Range` from
+intercepted requests, as it removes `Accept-Encoding`. A server may ignore `Range` anyway (RFC 9110 §14.2), so
+a conforming client accepts a full `200` in its place. A `206` response that arrives anyway is refused with
+`502` and `response-partial` (§7.1). The proxy MUST also remove the digest fields `Content-Digest`,
+`Repr-Digest` (RFC 9530), `Digest` and `Content-MD5` from every intercepted response, in headers and in
+trailers. A digest the upstream computed over the unredacted content would not match what the client receives.
 
 ### 5.5 Credentials the Proxy Cannot Substitute
 
@@ -403,6 +418,7 @@ The proxy MUST record each refusal and its reason for the run (§9), whichever w
 | `token-misplaced` | An issued token outside a declared auth header (§5.3) |
 | `credential-not-issued` | A declared auth header holding a value the proxy did not issue (§5.3) |
 | `response-undecodable` | An encoded response the proxy cannot decode: `502` before headers, else a closed connection (§5.4) |
+| `response-partial` | A `206` response on an intercepted connection, refused with `502` (§5.4) |
 
 ### 7.2 Agent Context
 
@@ -494,6 +510,16 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
 5. The task pod MUST set `automountServiceAccountToken: false`. A service-account token in the pod could be
    sent out through an allowed host and used against a public API endpoint.
 6. The proxy pod's ingress policy MUST admit only its task pod.
+7. The task pod's and the proxy pod's NetworkPolicies MUST exist before either pod is created. Teardown
+   deletes the task pod, then the proxy pod, and MUST delete a NetworkPolicy only when the API server returns
+   no pod that the policy selects. No pod then runs without its policy. A controller that would replace a pod,
+   such as the task's Job, is deleted before the pod. Teardown MUST NOT force-delete a pod with a zero grace
+   period. That removes the pod object before the kubelet reports its containers stopped, and they may still
+   run (N11 §4.4: an acknowledged request is not confirmed termination). A graceful delete keeps the object
+   until that report. While a selected pod remains, its policy stays and release fails, as in §2.3. Teardown
+   does not rely on deleting a namespace. §10 gives a task's objects no namespace of their own, and namespace
+   deletion sets no order among the objects it removes, so a policy could go while its pod still terminates. A
+   substrate that does give each environment a namespace deletes the pods first all the same.
 
 No Kubernetes substrate implements this yet (Annex A). Until one does, a governed Kubernetes acquisition under
 `:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster
@@ -540,7 +566,9 @@ substrate (§2.4).
 | N11D2.EG.14 | MUST | Refuse a plain tunnel whose SNI is absent, differs from the CONNECT host, or uses ECH (§3.3). |
 | N11D2.EG.15 | MUST | Substitute only in declared auth headers; refuse a token elsewhere or an outside credential there (§5.3). |
 | N11D2.EG.16 | MUST | Record every refusal with a §7.1 reason; answer in HTTP only when the connection can carry it (§3.3, §7.1). |
-| N11D2.EG.17 | MUST | Remove the capsule, then the sidecar, then the network; remove only resources labeled with this acquisition's ownership id (§2.3). |
+| N11D2.EG.17 | MUST | Remove the capsule, then the sidecar, then the network; remove only resources labeled with this acquisition's ownership id; fail release while one remains (§2.3). |
+| N11D2.EG.18 | MUST | Remove `Range` and `If-Range` from intercepted requests; refuse a `206`; remove digest fields from intercepted responses (§5.4). |
+| N11D2.EG.19 | MUST | On Kubernetes, create the NetworkPolicies before the pods; delete one only when no pod it selects remains; never force-delete a pod in teardown (§10). |
 
 ### Test Obligations
 
@@ -560,6 +588,8 @@ substrate (§2.4).
    container or network.
 8. Release removes the capsule, sidecar, and network, in that order, and a second release succeeds. A network
    with the expected name and another environment's label is left in place, and the release still succeeds.
+   With another container attached to the labeled network, release fails with `:egress/network-in-use` and
+   leaves that container attached. Once it has left, release succeeds.
 9. A planner-generated task definition naming an extra host, or a wider profile, leaves both unchanged.
 10. With Kubernetes alone registered, a governed `:standard` acquisition fails with
     `:egress/unsupported-substrate`; with Kubernetes and Podman registered, it selects Podman.
@@ -577,6 +607,11 @@ substrate (§2.4).
 15. A capsule `git clone` over HTTPS succeeds, and its `GIT_CONFIG_VALUE_n` holds a `Basic` envelope of the
     token. A listed SigV4 credential's signed request passes on its host. A listed credential sharing a
     substituted credential's host and auth header fails the launch with `:egress/credential-header-conflict`.
+16. A request to a credential host carrying `Range` and `If-Range` reaches the upstream stub without them. A
+    stub `206` response is refused with `502` and `response-partial`. A stub response with `Content-Digest`
+    and `Repr-Digest` headers and a `Content-Digest` trailer arrives without them.
+17. On Kubernetes, a task pod held in deletion keeps its NetworkPolicy, and release fails until the pod is gone.
+    No NetworkPolicy is deleted while a pod it selects remains.
 
 ---
 

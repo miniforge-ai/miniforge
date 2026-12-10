@@ -26,7 +26,9 @@ PAODO's design where it goes further than miniforge's.
    outside name resolution. Acquisition order, fail-closed cleanup, and substrate selection. Removal runs
    capsule, then sidecar, then network, on release and after a failed acquisition. It removes only resources
    labeled with the acquisition's ownership id, never one found by name alone, and never detaches a container
-   from a network. `N11D2.EG.17` and Test Obligation 8 cover this.
+   from a network. Release succeeds only when none of its labeled resources remains: a labeled network with
+   another container attached fails it with `:egress/network-in-use`. `N11D2.EG.17` and Test Obligation 8
+   cover this.
 3. **Allowlist (§3).** Sources are derived hosts, operator config, and baseline. Agent-produced artifacts
    cannot add entries. An empty list refuses everything. Checked before DNS, per request, with SNI matching on
    plain tunnels. The SNI check runs after `200 Connection Established`, so that refusal closes the tunnel
@@ -39,7 +41,9 @@ PAODO's design where it goes further than miniforge's.
    built `Basic` envelopes from responses, holding back at most the longest of them minus one byte. A token can
    differ in length from the value it replaces, so every intercepted response with a body is sent chunked
    without `Content-Length`; a response with no body keeps its headers. `N11D2.EG.9` and Test Obligation 13
-   cover this.
+   cover this. The proxy also removes `Range` and `If-Range` from intercepted requests, refuses a `206` that
+   arrives anyway, and removes digest fields such as `Content-Digest` and `Repr-Digest` from responses, since
+   redaction breaks byte offsets and digests. `N11D2.EG.18` and Test Obligation 16 cover this.
    Signed-request credentials, and credential files it cannot substitute, are refused unless the operator lists
    them. A listed credential skips the token checks, and it may not share a host and auth header with a
    substituted one. A wrapper such as git's `Basic` header env entry is built from the token, not replaced.
@@ -48,14 +52,18 @@ PAODO's design where it goes further than miniforge's.
    declarations. Codex trust must be shown by test before Codex runs under the delta.
 7. **Refusals (§7).** A `403` with a reason header when the connection can carry HTTP, and a closed tunnel for
    an SNI refusal. An undecodable response gets a `502` if its headers are not yet sent. Otherwise the
-   connection closes before the final chunk. A table names the reason for each refusal, and every refusal is
-   recorded. The agent context lists allowed hosts and says a refusal is final.
+   connection closes before the final chunk. A `206` gets a `502` with `response-partial`. A table names the
+   reason for each refusal, and every refusal is recorded. The agent context lists allowed hosts and says a
+   refusal is final.
 8. **Registry (§8).** Two new capabilities and `:flags` vectors, including the ownership label vectors; no
    `:runtime/kind` branches, no daemon API.
 9. **Kubernetes (§10).** Proxy in its own pod, NetworkPolicy with an enforcement probe, no service-account
    token. NetworkPolicy leaves a pod's own node reachable, so a separate node-isolation control and a probe of
    the node's addresses are required too. Only the proxy pod may reach the operator's `:private-allow` CIDRs.
-   Fail closed until implemented, and selection moves to the next substrate.
+   Fail closed until implemented, and selection moves to the next substrate. The NetworkPolicies exist before
+   the pods, and teardown deletes a policy only when no pod it selects remains, with no force delete. Teardown
+   does not rely on namespace deletion, which sets no order among the objects it removes. `N11D2.EG.19` and
+   Test Obligation 17 cover this.
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
