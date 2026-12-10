@@ -175,12 +175,6 @@
       (is (re-find #"core_test\.clj" (get-in result [:content 0 :text])))
       (is (not (re-find #"src/" (get-in result [:content 0 :text])))))))
 
-(deftest ^{:stratum 0} handle-context-grep-no-match-test
-  (testing "returns no matches message"
-    (swap! cache/cache-state assoc-in [:files "src/core.clj"] "(ns core)")
-    (let [result (cache/handle-context-grep {"pattern" "zzz_nonexistent_zzz"})]
-      (is (re-find #"[Nn]o matches" (get-in result [:content 0 :text]))))))
-
 (deftest ^{:stratum 0} handle-context-glob-cached-paths-test
   (testing "matches cached file paths"
     (swap! cache/cache-state assoc-in [:files "src/alpha.clj"] "a")
@@ -214,7 +208,29 @@
   (is (:isError (cache/handle-context-write {"path" "f" "content" nil}))
       "nil content rejected"))
 
+(def ^{:stratum 0} cache-file-name "context-cache.edn")
+
+(def ^{:stratum 0} partial-write-chars
+  "Characters an injected failing write emits before it throws."
+  2)
+
+(defn- ^{:stratum 0} cache-dir-file-names
+  "Names of the files in the worktree's .miniforge directory."
+  [dir]
+  (mapv #(.getName ^java.io.File %) (.listFiles (io/file dir ".miniforge"))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} handle-context-grep-no-match-test
+  (testing "returns no matches message"
+    (with-temp-dir
+      (fn [dir]
+        ;; An empty source root: the rg fallback searches it, so it must
+        ;; not be this checkout, where this very file holds the pattern.
+        (swap! cache/cache-state assoc :source-root dir)
+        (swap! cache/cache-state assoc-in [:files "src/core.clj"] "(ns core)")
+        (let [result (cache/handle-context-grep {"pattern" "zzz_nonexistent_zzz"})]
+          (is (re-find #"[Nn]o matches" (get-in result [:content 0 :text]))))))))
 
 (deftest ^{:stratum 1} flush-answers-writes-and-skips-empty-test
   (with-temp-dir
@@ -236,6 +252,7 @@
       (fn [dir]
         (let [file-path (str dir "/uncached.txt")]
           (spit file-path "filesystem content")
+          (swap! cache/cache-state assoc :source-root dir)
           (let [result (cache/handle-context-read {"path" file-path})]
             (is (= "filesystem content" (get-in result [:content 0 :text])))
             ;; Verify it was cached
@@ -358,6 +375,42 @@
               "the earlier phase's read is present in the next phase's cache")
           (is (contains? (:mtimes @cache/cache-state) "src/b.clj")
               "its mtime is restored so staleness is still detectable"))))))
+
+(deftest ^{:stratum 1} save-cache-leaves-no-temp-file-test
+  (testing "save-cache! renames into place; the .miniforge dir holds only the cache file"
+    (with-temp-dir
+      (fn [dir]
+        (let [f (io/file dir "src/c.clj")]
+          (io/make-parents f)
+          (spit f "CCC")
+          (cache/load-cache! dir dir)
+          (cache/handle-context-read {"path" "src/c.clj"})
+          (cache/save-cache!)
+          (cache/save-cache!)
+          (is (= [cache-file-name] (cache-dir-file-names dir))
+              "no leftover temp file after repeated saves"))))))
+
+(deftest ^{:stratum 1} save-cache-failure-keeps-previous-cache-test
+  (testing "a save that fails after a partial write leaves the previous cache intact"
+    (with-temp-dir
+      (fn [dir]
+        (let [f          (io/file dir "src/d.clj")
+              cache-file (io/file dir ".miniforge" cache-file-name)
+              real-spit  spit]
+          (io/make-parents f)
+          (spit f "DDD")
+          (cache/load-cache! dir dir)
+          (cache/handle-context-read {"path" "src/d.clj"})
+          (cache/save-cache!)
+          (let [saved (slurp cache-file)]
+            (with-redefs [spit (fn [target content & opts]
+                                 (apply real-spit target (subs content 0 partial-write-chars) opts)
+                                 (throw (java.io.IOException. "disk full")))]
+              (cache/save-cache!))
+            (is (= saved (slurp cache-file))
+                "the previous cache file is unchanged")
+            (is (= [cache-file-name] (cache-dir-file-names dir))
+                "the partially written temp file is removed")))))))
 
 ;; context_write handler
 (deftest ^{:stratum 1} handle-context-write-writes-to-workdir-and-caches-test

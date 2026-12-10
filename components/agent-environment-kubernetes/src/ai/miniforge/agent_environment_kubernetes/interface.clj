@@ -1,0 +1,63 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.interface
+  "API surface class 1: a Kubernetes provider for the agent-environment
+   contract. The cluster context is always named in settings, never taken
+   from kubectl's current context; each offered isolation level maps to a
+   RuntimeClass, and a level with none installed fails preflight rather
+   than running on the node default."
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.provider :as provider]
+   [ai.miniforge.agent-environment-kubernetes.settings :as settings]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} Settings
+  "Provider settings: `:kubernetes/runtimes` maps each offered isolation
+   level to its RuntimeClass (nil for the node default) and node selector."
+  settings/Settings)
+
+(defn ^{:stratum 0} default-settings
+  "The shipped defaults: a digest-pinned image and the node-default runtime
+   only. They name no context; add `:kubernetes/context` before use."
+  []
+  @settings/defaults)
+
+(defn ^{:stratum 0} settings-failure
+  "Nil when `settings` are valid, else an `invalid-settings` anomaly whose
+   data explains the failure."
+  [settings]
+  (settings/failure settings))
+
+(defn ^{:stratum 0} kubectl-run
+  "The kubectl runner `create-provider` uses by default, for callers that
+   wrap it: `(kubectl-run settings args stdin)` returns `{:kubectl/exit
+   :kubectl/out :kubectl/err}`, or a timeout or unavailable anomaly."
+  [settings args stdin]
+  (kubectl/run settings args stdin))
+
+(defn ^{:stratum 0} create-provider
+  "An `EnvironmentProvider` over `settings`, or the `invalid-settings`
+   anomaly. One namespace and one pod per environment; every call on an
+   existing environment checks the cluster and namespace its UID names,
+   and a release deletes only under that UID. `runner` (default: kubectl)
+   is `(runner settings args stdin)`, shaped like `kubectl-run`."
+  ([settings] (create-provider settings kubectl/run))
+  ([settings runner]
+   (or (settings/failure settings) (provider/->KubernetesProvider settings runner))))

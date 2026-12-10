@@ -169,12 +169,28 @@
     (with-redefs [readiness/evaluate
                   (fn [_ _ _ _] {:ready? false
                                 :checks {}
-                                :blocking [:ci-not-green]})]
+                                :blocking [:ci-not-green]})
+                  merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))]
       (let [policy (assoc merge/default-merge-policy :auto-rebase-on-stale? false)
             context {:dag-id (random-uuid) :run-id (random-uuid)
                      :task-id (random-uuid) :pr-id 123}
             result (merge/attempt-merge "/tmp" 123 policy context)]
         (is (dag/err? result))))))
+
+(deftest ^{:stratum 0} attempt-merge-refuses-a-head-that-moved-after-external-review
+  (with-redefs [readiness/evaluate (constantly {:ready? true :checks {}})
+                merge/read-pr-head (constantly (dag/ok {:pr/head-sha "new-head"}))]
+    (let [result (merge/attempt-merge "/tmp" 123 merge/default-merge-policy
+                                      {:expected-head-sha "reviewed-head"})]
+      (is (dag/err? result))
+      (is (= :head-changed (get-in result [:error :code]))))))
+
+(deftest ^{:stratum 0} attempt-merge-preserves-head-read-errors
+  (with-redefs [readiness/evaluate (constantly {:ready? true :checks {}})
+                merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))]
+    (let [result (merge/attempt-merge "/tmp" 123 merge/default-merge-policy
+                                     {:expected-head-sha "reviewed-head"})]
+      (is (= :head-unavailable (get-in result [:error :code]))))))
 
 ;------------------------------------------------------------------------------ Stage 3d: conflict-resolution dispatch
 (def ^{:stratum 0} ^:private conflicting-readiness
@@ -235,6 +251,7 @@
                                 :pr-branch "feat/x"})]
       (with-redefs [readiness/evaluate
                     (fn [_ _ _ _] conflicting-readiness)
+                    merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))
                     conflict-resolution/resolve-pr-conflicts!
                     (fn [_]
                       (reset! resolver-called? true)
@@ -266,7 +283,8 @@
             rebase / not-ready logic. With auto-rebase off, ends
             up as :not-ready."
     (with-redefs [readiness/evaluate
-                  (fn [_ _ _ _] conflicting-readiness)]
+                  (fn [_ _ _ _] conflicting-readiness)
+                  merge/read-pr-head (constantly (dag/err :head-unavailable "not read"))]
       (let [policy (assoc merge/default-merge-policy
                           :auto-rebase-on-stale? false)
             context {:dag-id (random-uuid) :run-id (random-uuid)

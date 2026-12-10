@@ -23,11 +23,17 @@
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
+   [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.github-conversation :as conversation]
+   [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.pr-lifecycle.policy-eval.fs :as policy-fs]
+   [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.pr-lifecycle.triage :as triage]
    [ai.miniforge.loop.interface :as loop]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.release-executor.interface :as release]
+   [ai.miniforge.schema.interface :as schema]
    [clojure.java.io :as io]
    [clojure.string :as str]))
 
@@ -55,6 +61,7 @@
 
    ;; Failure details
    :fix/failure-summary (:summary failure-info)
+   :fix/ci-logs (:logs failure-info)
    :fix/failing-tests (:test-failures failure-info)
    :fix/lint-errors (:lint-errors failure-info)
    :fix/build-errors (:build-errors failure-info)
@@ -80,59 +87,21 @@
 
    :fix/created-at (java.util.Date.)})
 
-(defn ^{:stratum 0} build-fix-prompt
-  "Build a prompt for the fix agent based on failure type.
-
-   Arguments:
-   - fix-context: Context from create-fix-context
-
-   Returns string prompt for the agent."
-  [fix-context]
-  (let [fix-type (:fix/type fix-context)
-        task-id (:fix/task-id fix-context)
-        summary (:fix/failure-summary fix-context)
-        affected-files (str/join ", " (:fix/affected-files fix-context))]
-    (case fix-type
-      :ci-failure
-      (str "Fix CI failures for task " task-id ".\n\n"
-           "Summary: " summary "\n\n"
-           "Affected files: " affected-files "\n\n"
-           (when-let [tests (:fix/failing-tests fix-context)]
-             (str "Failing tests:\n" (str/join "\n" (take 10 tests)) "\n\n"))
-           (when-let [lint (:fix/lint-errors fix-context)]
-             (str "Lint errors:\n" (str/join "\n" (take 10 lint)) "\n\n"))
-           (when-let [build (:fix/build-errors fix-context)]
-             (str "Build errors:\n" (str/join "\n" (take 5 build)) "\n\n"))
-           "Generate fixes to resolve these issues while maintaining the original intent.")
-
-      :review-changes
-      (str "Address review feedback for task " task-id ".\n\n"
-           "Requested changes:\n"
-           (str/join "\n\n"
-                     (->> (:fix/review-comments fix-context)
-                          (map (fn [c]
-                                 (str "- " (:file c) (when (:line c) (str ":" (:line c)))
-                                      "\n  " (:change c))))
-                          (take 10)))
-           "\n\nGenerate fixes that address these specific concerns.")
-
-      :conflict
-      (str "Resolve merge conflicts for task " task-id ".\n\n"
-           "Conflicting files: " affected-files "\n\n"
-           "Resolve the conflicts while preserving the intent of both changes.")
-
-      ;; Default
-      (str "Fix issues for task " task-id ".\n\n"
-           "Summary: " summary "\n\n"
-           "Affected files: " affected-files))))
-
 ;; Fix generation
+(defn ^{:stratum 0} blank-logs?
+  "True when CI logs (a string or a seq of lines) carry no text."
+  [logs]
+  (if (string? logs)
+    (str/blank? logs)
+    (every? str/blank? logs)))
+
 (defn ^{:stratum 0} generate-fix
   "Generate a fix using the inner loop.
 
    Arguments:
    - fix-context: Context from create-fix-context
-   - generate-fn: Generation function for the agent
+   - generate-fn: Generation function for the agent; receives a fix task
+     whose :description is fix-prompt/build-fix-prompt of the fix context
    - context: Execution context with :logger etc.
 
    Options:
@@ -144,7 +113,8 @@
                                        :or {max-iterations 3}}]
   (let [logger (:logger context)
         task {:task/id (:fix/task-id fix-context)
-              :task/type :fix}
+              :task/type :fix
+              :description (fix-prompt/build-fix-prompt fix-context)}
         loop-context (merge context
                             {:max-iterations max-iterations
                              :fix-context fix-context})]
@@ -162,6 +132,16 @@
 (defn ^{:stratum 0} apply-fix-to-worktree
   "Apply a fix artifact to the git worktree.
 
+   Each `:path` comes from the LLM, so every one is resolved before
+   anything touches disk: writes must stay inside the worktree, and a
+   `:delete` must name an entry inside it (the policy-eval.fs guards).
+   Neither may pass through a symlink (a fix never needs to) or reach the
+   worktree's git dir, where a planted hook or config would run on the
+   commit that follows. One refused path rejects the whole artifact with
+   `:fix-path-traversal`, so a hostile fix writes nothing. Each path is
+   resolved again just before its own op, since an earlier op in the
+   same artifact changes the tree the later ones are checked against.
+
    Arguments:
    - worktree-path: Path to git worktree
    - fix-artifact: Code artifact with file changes
@@ -174,37 +154,68 @@
                :data {:worktree-path worktree-path
                       :file-count (count (:code/files fix-artifact))}}))
 
-  ;; The fix artifact should contain file changes
-  ;; This would write files to the worktree
-  (let [files (:code/files fix-artifact)]
-    (try
-      (doseq [{:keys [path content action]} files]
-        (let [full-path (str worktree-path "/" path)]
-          (case action
-            :create (spit full-path content)
-            :modify (spit full-path content)
-            :delete (io/delete-file full-path true)
-            ;; Default to modify
-            (spit full-path content))))
-      (dag/ok {:files-modified (count files)
-               :paths (mapv :path files)})
-      (catch Exception e
+  (let [files        (:code/files fix-artifact)
+        resolve-path (fn [{:keys [path action]}]
+                       (if (= :delete action)
+                         (policy-fs/safe-worktree-entry-path worktree-path path)
+                         (policy-fs/safe-worktree-path worktree-path path)))
+        escaped      (into [] (comp (remove resolve-path) (map :path)) files)
+        traversal    (fn [paths]
+                       (dag/err :fix-path-traversal
+                                (str "Fix paths escape the worktree, pass through a symlink "
+                                     "(fixes never need to write through one), "
+                                     "or reach its git dir: "
+                                     (str/join ", " paths))
+                                {:paths paths}))]
+    (if (seq escaped)
+      (do
         (when logger
-          (log/error logger :pr-lifecycle :fix/apply-failed
-                     {:message "Failed to apply fix"
-                      :data {:error (.getMessage e)}}))
-        (dag/err :fix-apply-failed (.getMessage e))))))
+          (log/error logger :pr-lifecycle :fix/path-traversal
+                     {:message "Rejected fix with paths outside the worktree, through a symlink, or in its git dir"
+                      :data {:worktree-path worktree-path :paths escaped}}))
+        (traversal escaped))
+      (try
+        ;; Resolve again right before each op: an earlier op in the same
+        ;; artifact changes the tree a later path is checked against.
+        (or (reduce (fn [_ {:keys [path content action] :as file}]
+                      (if-let [full-path (resolve-path file)]
+                        (do (if (= :delete action)
+                              (io/delete-file full-path true)
+                              ;; :create, :modify, and any other action write the content
+                              (spit full-path content))
+                            nil)
+                        (reduced (traversal [path]))))
+                    nil files)
+            (dag/ok {:files-modified (count files)
+                     :paths (mapv :path files)}))
+        (catch Exception e
+          (when logger
+            (log/error logger :pr-lifecycle :fix/apply-failed
+                       {:message "Failed to apply fix"
+                        :data {:error (.getMessage e)}}))
+          (dag/err :fix-apply-failed (.getMessage e)))))))
 
 (defn ^{:stratum 0} commit-fix
-  "Commit fix changes and push to the PR branch.
+  "Stage the files the fix wrote or deleted, commit them, and push to the
+   PR branch, every git command with hooks disabled: the fix just wrote
+   LLM-proposed files, and a hook they changed must not run inside the
+   loop.
+
+   Only `files` are staged, never the whole tree: the worktree can hold
+   changes the fix did not make. They are staged and committed under
+   git's own index lock (`fix-stage`): the lock file replaces the index
+   only after the commit succeeds, so a staging or commit failure leaves
+   the index as it was, a retry never commits leftovers, and a concurrent
+   git command is never overwritten.
 
    Arguments:
    - worktree-path: Path to git worktree
    - fix-context: Fix context for commit message
    - branch: Branch name to push to
+   - files: The applied artifact's `:code/files` (`:path`, `:action`)
 
    Returns result with commit SHA."
-  [worktree-path fix-context branch logger]
+  [worktree-path fix-context branch logger files]
   (let [fix-type (:fix/type fix-context)
         commit-msg (str "fix: " (case fix-type
                                   :ci-failure "resolve CI failures"
@@ -220,15 +231,23 @@
                 {:message "Committing fix"
                  :data {:branch branch :fix-type fix-type}}))
 
-    ;; Stage and commit changes
-    (let [stage-result (release/commit-changes! worktree-path commit-msg)]
-      (if (:success? stage-result)
-        (let [push-result (release/push-branch! worktree-path branch)]
-          (if (:success? push-result)
-            (dag/ok {:commit-sha (:commit-sha stage-result)
-                     :branch branch})
-            (dag/err :push-failed (:error push-result))))
-        (dag/err :commit-failed (:error stage-result))))))
+    (let [staged (fix-stage/stage-files! worktree-path files)]
+      (if-let [stage-error (:error staged)]
+        (dag/err :stage-failed stage-error)
+        (let [commit-result (release/commit-changes! worktree-path commit-msg
+                                                     git-dir/hooks-disabled-args
+                                                     {"GIT_INDEX_FILE" (:lock staged)})]
+          (if-not (:success? commit-result)
+            (do (fix-stage/discard-index! staged)
+                (dag/err :commit-failed (:error commit-result)))
+            (if-let [install-error (fix-stage/install-index! staged)]
+              (dag/err :index-update-failed install-error)
+              (let [push-result (release/push-branch! worktree-path branch nil
+                                                      git-dir/hooks-disabled-args)]
+                (if (:success? push-result)
+                  (dag/ok {:commit-sha (:commit-sha commit-result)
+                           :branch branch})
+                  (dag/err :push-failed (:error push-result)))))))))))
 
 ;; Conversation follow-up
 (defn ^{:stratum 0} resolve-comment-thread
@@ -363,7 +382,8 @@
 
               (if (dag/ok? apply-result)
                 ;; Commit and push
-                (let [commit-result (commit-fix worktree-path fix-context branch logger)]
+                (let [commit-result (commit-fix worktree-path fix-context branch logger
+                                                (:code/files artifact))]
                   (if (dag/ok? commit-result)
                     (do
                       (when logger
@@ -425,18 +445,25 @@
    Arguments:
    - task: Task definition
    - pr-info: PR information
-   - ci-logs: CI failure logs
+   - ci-logs: CI failure logs (string or seq of lines)
    - generate-fn: Agent generation function
    - context: Execution context with :worktree-path
 
+   Without log text there is nothing to fix from, so generate-fn is not
+   called and the result is a failure with :reason :ci-logs-unavailable.
+
    Returns fix result."
   [task pr-info ci-logs generate-fn context]
-  (let [parsed-failure (triage/parse-ci-failure ci-logs)
-        failure-info (assoc parsed-failure
-                            :type :ci-failure
-                            :summary (:actionable-summary parsed-failure))]
-    (run-fix-loop task pr-info failure-info generate-fn context
-                  :worktree-path (:worktree-path context))))
+  (if (blank-logs? ci-logs)
+    (schema/failure :commit-sha (messages/system-t :fix/ci-logs-missing)
+                    {:reason :ci-logs-unavailable :attempts 0})
+    (let [parsed-failure (triage/parse-ci-failure ci-logs)
+          failure-info (assoc parsed-failure
+                              :type :ci-failure
+                              :summary (:actionable-summary parsed-failure)
+                              :logs (if (string? ci-logs) ci-logs (str/join "\n" ci-logs)))]
+      (run-fix-loop task pr-info failure-info generate-fn context
+                    :worktree-path (:worktree-path context)))))
 
 (defn ^{:stratum 2} fix-review-feedback
   "Convenience function for fixing review feedback.
@@ -502,7 +529,7 @@
   (:fix/type fix-ctx)  ; => :ci-failure
 
   ;; Build prompt
-  (build-fix-prompt fix-ctx)
+  (fix-prompt/build-fix-prompt fix-ctx)
 
   ;; Parse CI failure
   (triage/parse-ci-failure

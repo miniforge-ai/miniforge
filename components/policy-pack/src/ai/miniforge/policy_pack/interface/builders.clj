@@ -109,5 +109,6 @@
 (def ^{:stratum 0} parse-pr-diff
   "Parse a unified diff string into artifact maps. (parse-pr-diff diff-content)
    returns a vector of {:artifact/path :artifact/content (added lines)
-   :artifact/diff (raw hunk)}, or nil for blank input."
+   :artifact/diff (raw hunk)}, with :artifact/partial-content? true for a
+   file that existed, or nil for blank input."
   external-diff/parse-pr-diff)
