@@ -236,6 +236,11 @@ carries the token runs.
 4. A file secret is substituted only when the whole file is one credential value, with at most a trailing
    newline. The mounted file then holds the token. A file with other content, such as a JSON key file or a CLI
    login with several fields, falls under §5.5.
+5. A wrapper built from a credential is not a second credential. The git remote credential reaches git as a
+   `GIT_CONFIG_VALUE_n` holding an `Authorization: Basic` header, and the redaction policy marks that value too.
+   The executor MUST issue a token for the underlying credential and build the wrapper from the token. The proxy
+   then finds the token inside the `Basic` envelope (§5.3 item 3). Replacing the whole wrapper value with a token
+   would drop the header framing and break the clone.
 
 ### 5.2 Credential Hosts
 
@@ -267,6 +272,10 @@ scoped to a remote configured inside the capsule, which the agent can change.
    roots.
 6. Plain HTTP MUST NOT be substituted. The token travels as-is, and the upstream rejects it.
 
+Credential hosts and declared auth headers here are those of substituted credentials only. A credential listed
+under §5.5 has no token, so it adds no interception and no item 4 check. A SigV4 request to Bedrock carries a
+generated signature in `Authorization`, and the proxy passes it as sent.
+
 ### 5.4 Redaction
 
 On an intercepted connection the proxy MUST replace each credential value, and each `Basic` envelope it built,
@@ -274,8 +283,11 @@ with the token, in response headers and bodies. Bodies MUST stream. The proxy ho
 the longest byte sequence it replaces, minus one byte. That sequence is the longest credential value or the
 longest `Basic` envelope the proxy built, whichever is longer. A value or envelope split across chunks is then
 caught, and server-sent events are not buffered. The proxy MUST remove `Accept-Encoding` from intercepted
-requests. A response that arrives encoded anyway MUST be decoded before redaction. When the proxy cannot decode
-it, the response is refused with `response-undecodable` (§7.1).
+requests. A response that arrives encoded anyway MUST be decoded before redaction. The proxy forwards it decoded
+and chunked, without `Content-Encoding` or `Content-Length`. Decoding can fail late, for example on a gzip
+trailer checksum. When it fails before the proxy sends the response headers, the response is refused with `502`
+and `response-undecodable` (§7.1). After that, the proxy closes the client connection before the final chunk,
+so the client cannot take the body as complete, and records `response-undecodable`.
 
 ### 5.5 Credentials the Proxy Cannot Substitute
 
@@ -286,6 +298,10 @@ Signed requests (AWS SigV4 for Bedrock, Google service-account signing for Verte
    under `:miniforge/egress :in-capsule-credentials`. Otherwise the
    acquisition fails with `:egress/credential-not-substitutable`.
 2. A credential injected under that list MUST be recorded by name in evidence (N11 §8.1 permits names).
+3. A listed credential and a substituted credential MUST NOT share both a host and an auth header name. The proxy
+   could not tell a signature from an outside key there. Such a launch fails with
+   `:egress/credential-header-conflict`. On a shared host with different header names, each header follows its
+   own credential's rule.
 
 ### 5.6 OAuth
 
@@ -347,10 +363,11 @@ it completing one call through the intercepting proxy. Only §6.2's variables ar
 The proxy answers a refusal in HTTP when the connection can carry one. That covers a CONNECT refused before
 `200`, a plain HTTP request, and a request on an intercepted connection. The answer is HTTP `403` with header
 `X-Miniforge-Egress-Refused` set to the reason. The plain-text body names the refused host and the reason in one
-sentence. A response refused under §5.4 is replaced by `502` with the same header.
+sentence. A response refused under §5.4 before its headers are sent is replaced by `502` with the same header.
 
 A plain tunnel refused after `200` (§3.3 item 3) cannot carry HTTP. The proxy closes it, and MAY first send a
-TLS `access_denied` alert.
+TLS `access_denied` alert. A response that fails to decode after its headers are sent cannot carry a `502`
+either. The proxy closes the connection before the final chunk (§5.4).
 
 The proxy MUST record each refusal and its reason for the run (§9), whichever way it was delivered.
 
@@ -364,7 +381,7 @@ The proxy MUST record each refusal and its reason for the run (§9), whichever w
 | `sni-refused` | A plain tunnel with no SNI, another SNI, or Encrypted Client Hello (§3.3); recorded, not sent |
 | `token-misplaced` | An issued token outside a declared auth header (§5.3) |
 | `credential-not-issued` | A declared auth header holding a value the proxy did not issue (§5.3) |
-| `response-undecodable` | An encoded response the proxy cannot decode (§5.4) |
+| `response-undecodable` | An encoded response the proxy cannot decode: `502` before headers, else a closed connection (§5.4) |
 
 ### 7.2 Agent Context
 
@@ -446,13 +463,19 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
 3. NetworkPolicy takes effect only when the cluster's network plugin enforces it. The executor MUST show that a
    direct connection from the task pod to a public address fails. It does so before reporting a capsule acquired
    under `:restricted` or `:standard`.
-4. The task pod MUST set `automountServiceAccountToken: false`. A service-account token in the pod could be
+4. NetworkPolicy does not isolate a pod from its own node. The Kubernetes documentation says traffic to and from
+   that node is always allowed. The substrate therefore MUST name a separate node-isolation control, such as a
+   host firewall or a plugin's host-endpoint policy. Before reporting acquisition, the executor MUST also show
+   that the task pod cannot connect to its node. The probe covers the node's addresses and a port served by a
+   host-network pod.
+5. The task pod MUST set `automountServiceAccountToken: false`. A service-account token in the pod could be
    sent out through an allowed host and used against a public API endpoint.
-5. The proxy pod's ingress policy MUST admit only its task pod.
+6. The proxy pod's ingress policy MUST admit only its task pod.
 
 No Kubernetes substrate implements this yet (Annex A). Until one does, a governed Kubernetes acquisition under
-`:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1), and selection moves on
-to the next substrate (§2.4).
+`:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster
+where the item 3 or item 4 probe does not show the connection fails. Selection then moves on to the next
+substrate (§2.4).
 
 ---
 
@@ -519,9 +542,14 @@ to the next substrate (§2.4).
     whose SNI differs from the CONNECT host is closed after `200`, and the run records `sni-refused`.
 12. A request to a credential host carrying the token in its body gets `403` with `token-misplaced`. One carrying
     an outside key in its auth header gets `403` with `credential-not-issued`.
-13. A response that splits a built `Basic` envelope across two chunks arrives with the envelope replaced.
+13. A response that splits a built `Basic` envelope across two chunks arrives with the envelope replaced. A gzip
+    response whose checksum fails after its headers were sent ends without its final chunk, and the run records
+    `response-undecodable`.
 14. A `:scope :file` secret holding one API key is mounted holding the token. A JSON key file not listed under
     §5.5 fails the acquisition with `:egress/credential-not-substitutable`.
+15. A capsule `git clone` over HTTPS succeeds, and its `GIT_CONFIG_VALUE_n` holds a `Basic` envelope of the
+    token. A listed SigV4 credential's signed request passes on its host. A listed credential sharing a
+    substituted credential's host and auth header fails the launch with `:egress/credential-header-conflict`.
 
 ---
 
@@ -575,9 +603,9 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
   (`protocols/impl/kubernetes.clj`) carries no network restriction and does not set
   `automountServiceAccountToken: false`, and the executor creates no NetworkPolicy. The separate
   `components/agent-environment-kubernetes` builds one Namespace and one Pod per environment. Its pod sets
-  `automountServiceAccountToken: false`, which meets §10 item 4, but it creates no NetworkPolicy or proxy pod.
-  Only `projects/agent-environments` uses it. `components/kubernetes-target` holds an identity schema and
-  controller identity, nothing network-related.
+  `automountServiceAccountToken: false`, which meets §10 item 5. It creates no NetworkPolicy, proxy pod or node
+  isolation. Only `projects/agent-environments` uses it. `components/kubernetes-target` holds an identity
+  schema and controller identity, nothing network-related.
 
 N11 Annex A.2 already lists network policy enforcement (§8.2) as specified and not implemented.
 

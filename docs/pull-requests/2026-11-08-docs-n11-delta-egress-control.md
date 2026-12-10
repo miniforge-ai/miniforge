@@ -35,17 +35,20 @@ PAODO's design where it goes further than miniforge's.
    in declared auth headers on exact hosts and binds each request to its CONNECT host. It redacts values and
    built `Basic` envelopes from responses, holding back at most the longest of them minus one byte.
    Signed-request credentials, and credential files it cannot substitute, are refused unless the operator lists
-   them. Self-refreshing credentials are always refused. `CLAUDE_CODE_OAUTH_TOKEN` is treated as a static
-   bearer token.
+   them. A listed credential skips the token checks, and it may not share a host and auth header with a
+   substituted one. A wrapper such as git's `Basic` header env entry is built from the token, not replaced.
+   Self-refreshing credentials are always refused. `CLAUDE_CODE_OAUTH_TOKEN` is treated as a static bearer token.
 6. **CA trust (§6).** A per-capsule CA generated in the sidecar, plus a combined bundle and per-backend trust
    declarations. Codex trust must be shown by test before Codex runs under the delta.
-7. **Refusals (§7).** A `403` with a reason header when the connection can carry HTTP. A `502` for an
-   undecodable response, and a closed tunnel for an SNI refusal. A table names the reason for each refusal,
-   and every refusal is recorded. The agent context lists allowed hosts and says a refusal is final.
+7. **Refusals (§7).** A `403` with a reason header when the connection can carry HTTP, and a closed tunnel for
+   an SNI refusal. An undecodable response gets a `502` if its headers are not yet sent. Otherwise the
+   connection closes before the final chunk. A table names the reason for each refusal, and every refusal is
+   recorded. The agent context lists allowed hosts and says a refusal is final.
 8. **Registry (§8).** Two new capabilities and `:flags` vectors; no `:runtime/kind` branches, no daemon API.
 9. **Kubernetes (§10).** Proxy in its own pod, NetworkPolicy with an enforcement probe, no service-account
-   token. Only the proxy pod may reach the operator's `:private-allow` CIDRs. Fail closed until implemented,
-   and selection moves to the next substrate.
+   token. NetworkPolicy leaves a pod's own node reachable, so a separate node-isolation control and a probe of
+   the node's addresses are required too. Only the proxy pod may reach the operator's `:private-allow` CIDRs.
+   Fail closed until implemented, and selection moves to the next substrate.
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
@@ -60,7 +63,9 @@ again against `21deea8fe`. The re-check corrected the Kubernetes inventory: the 
 `agent-environment-kubernetes` component now exists. It also corrected the forge-credential scope, the
 `backends.edn` keys, the base-URL override source, the CLI `--sandbox` path, and the `--pids-limit` default.
 The six Copilot findings on the first push are fixed in the spec, and Test Obligations 11–14 and EG.16 cover
-them.
+them. The four on the second push are fixed too, covered by Test Obligations 13 and 15. The git wrapper finding
+was checked against `git_credentials.clj` and `push_auth.clj`, which build the `Basic` header into
+`GIT_CONFIG_VALUE_n`.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
