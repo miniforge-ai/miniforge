@@ -37,8 +37,11 @@ contents, so a process that can write those stores can write authority.
      the process creates in the key directory, compared as a principal, so a container run as a bare UID with no passwd
      entry still works and no other directory (such as `java.io.tmpdir`) has to be writable. A found owner is remembered
      for the process; a failed probe is not.
-   3. On a file system without POSIX permissions the key is created without them.
-3. Registered on the dev and test classpaths. Projects pick it up when execution-grant depends on it.
+   3. Where the file system provider has no POSIX modes (Windows), the key is created without them. A Unix volume
+     without POSIX modes, such as a FAT mount, is checked against the owner and modes the mount reports, and the key is
+     refused when they open it to other users.
+3. Registered on the dev and test classpaths and added to the `miniforge` project, so CI runs its tests (CI rejects a
+  component that no project tests). The other projects pick it up when execution-grant depends on it.
 
 Limits, stated in the namespace docstrings: only POSIX owner and mode bits are checked, so an ACL granting another user
 access is not detected. And a worker that can write the grant or effect stores but cannot read the key file cannot forge
