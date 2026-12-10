@@ -58,7 +58,8 @@ No production run reaches the controller's handlers today. They are called only 
 only `runner/run-pr-lifecycle!` calls. Nothing outside task-executor requires any of its namespaces, and
 `run-pr-lifecycle!` calls `(pr/subscribe! event-bus bridge-fn)` with two arguments, while `subscribe!` takes three
 or four, so it throws `ArityException` before `run-lifecycle!`. This PR fixes the handlers for when that path is
-wired; it does not fix the runner.
+wired; it does not fix the runner. #2739 tracks wiring or removing it. The PR monitor's change-request handler
+does reach `run-fix-loop` in production, so it gets this fix now.
 
 ## Testing Plan
 
@@ -93,6 +94,6 @@ No deployment or migration.
 - [x] Both controller handlers' sessions are created in the PR's worktree
 - [x] New tests fail on main
 - [x] Commit under 200 reportable lines
-- [ ] `bb pre-commit` passes
+- [x] `bb pre-commit` passes
 - [ ] CI green
 - [ ] Copilot review addressed
