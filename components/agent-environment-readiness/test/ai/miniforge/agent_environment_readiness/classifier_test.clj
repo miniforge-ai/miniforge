@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.agent-environment-readiness.fixtures :as fx]
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
+   [ai.miniforge.agent-environment-readiness.reasons :as reasons]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.test :refer [deftest is testing]]
    [malli.core :as m]))
@@ -41,10 +42,6 @@
    [:reason/command-failed #(assoc % :evidence/command-exit-code 1)]])
 
 (defn- ^{:stratum 0} verdict [evidence] (readiness/classify fx/declaration evidence))
-
-(defn- ^{:stratum 0} exit-code
-  [reason]
-  (some #(when (= reason (:reason/key %)) (:reason/exit-code %)) (readiness/reasons)))
 
 (defn- ^{:stratum 0} outcome [v] ((juxt :readiness/ready? :readiness/reason :readiness/exit-code) v))
 
@@ -81,7 +78,7 @@
   (doseq [[reason trigger] triggers
           :let [v (verdict (trigger fx/evidence))]]
     (is (m/validate readiness/Verdict v) (str reason))
-    (is (= [false reason (exit-code reason)] (outcome v)) (str reason))
+    (is (= [false reason (reasons/exit-code reason)] (outcome v)) (str reason))
     (is (= [] (:readiness/endpoints v)) (str reason))))
 
 (deftest ^{:stratum 1} test-the-first-reason-in-precedence-decides
@@ -97,7 +94,7 @@
                        (assoc-in [:evidence/observed :observed/jobs 0 :job/status] :job/failed)
                        (assoc-in [:evidence/observed :observed/workloads 1 :workload/ready] 0)
                        (assoc-in [:evidence/observed :observed/services 1 :service/ready-endpoints] #{})))]
-    (is (= [false :reason/job-failed (exit-code :reason/job-failed)] (outcome v)))
+    (is (= [false :reason/job-failed (reasons/exit-code :reason/job-failed)] (outcome v)))
     (is (= {:service-endpoints/api :reason/service-without-endpoints
             :workload-ready/deployment.api :reason/dependency-unready :job-succeeded/migrate :reason/job-failed}
            (into {} (for [s (:readiness/steps v) :when (:step/reason s)] [(:step/name s) (:step/reason s)]))))))

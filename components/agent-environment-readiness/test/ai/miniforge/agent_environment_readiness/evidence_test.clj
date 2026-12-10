@@ -34,12 +34,13 @@
 
 (deftest ^{:stratum 0} test-the-cluster-domain-and-workload-kinds-are-dns-names
   (is (not (m/validate readiness/ObservedState (dissoc fx/observed :observed/cluster-domain))))
-  (doseq [domain ["" ".cluster.local" "Cluster.local" "cluster..local" "cluster.local."]]
+  ;; The last domain is 122 characters, one past the cap that keeps endpoint names within 253.
+  (doseq [domain ["" ".cluster.local" "Cluster.local" "cluster..local" "cluster.local."
+                  (apply str (interpose "." (repeat 3 (apply str (repeat 40 "a")))))]]
     (is (not (m/validate readiness/ObservedState (assoc fx/observed :observed/cluster-domain domain))) domain))
   (testing "a workload kind is required and has no dot"
-    (doseq [workload [(dissoc (first (:observed/workloads fx/observed)) :workload/kind)
-                      (assoc (first (:observed/workloads fx/observed)) :workload/kind "apps.deployment")]]
-      (is (not (m/validate readiness/ObservedState (assoc-in fx/observed [:observed/workloads 0] workload)))))))
+    (doseq [change [#(dissoc % :workload/kind) #(assoc % :workload/kind "apps.deployment")]]
+      (is (not (m/validate readiness/ObservedState (update-in fx/observed [:observed/workloads 0] change)))))))
 
 (deftest ^{:stratum 0} test-endpoints-are-cluster-dns-names
   (let [endpoint {:endpoint/service "frontend" :endpoint/dns (str "frontend." fx/namespace-name ".svc.cluster.local")

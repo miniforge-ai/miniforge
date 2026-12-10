@@ -65,6 +65,10 @@
                          (java.util.regex.Pattern/quote service-dns-label)
                          "(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+\\z"))]])
 
+(def ^{:stratum 1} ClusterDomain
+  "A cluster domain of at most 121 characters, so `<service>.<namespace>.svc.<domain>` fits in 253."
+  [:and DnsSubdomain [:string {:max (- 253 63 63 (count service-dns-label) 3)}]])
+
 (def ^{:stratum 1} Argv "The executable, then its arguments." [:and vector? [:cat NonBlank [:* :string]]])
 
 ;------------------------------------------------------------------------------ Rich Comment

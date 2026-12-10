@@ -68,7 +68,7 @@
   [:map {:closed true}
    [:observed/environment-uid schema/NonBlank]
    [:observed/namespace schema/NamespaceName]
-   [:observed/cluster-domain schema/DnsSubdomain]
+   [:observed/cluster-domain schema/ClusterDomain]
    [:observed/refusals [:vector schema/NonBlank]]
    [:observed/workloads [:vector Workload]]
    [:observed/services [:vector Service]]
