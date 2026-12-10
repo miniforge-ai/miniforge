@@ -53,6 +53,21 @@ never looked at the envelope, so the record did not show that the runtime ever d
   built (one HMAC key, not public-key signatures), what is signed and where it is verified, which "attested" items
   remain targets, and the known limits, including that `:effect/state` and `:effect/observed` are outside the binding
   signature.
+9. Review fix: `propose!` stores the envelope with `:envelope/at` as an Instant truncated to the millisecond and binds
+  it in that form. `bind` applies `normalize-at`, the function the envelope signature already used, so the stored
+  record, the binding and the envelope signature hold one value. Before, a `java.util.Date` `:envelope/at` was bound as
+  a Date (`#date` in the canonical encoding) while the store reads the field back as an Instant (`#inst`), so the
+  unchanged proposal failed commit as `envelope-unsigned`. `propose!` now returns the record the store reads back. A
+  sub-millisecond Instant is stored truncated; the envelope signature never covered those digits.
+10. Review fix: the store refuses a new record whose bytes would not read back unchanged, returning `:invalid-input`
+  (subtype `:anomalies.effect-transaction/unstorable`) before writing anything. The new `stored_bytes` namespace holds
+  the store's encoder and decoder; `create!` writes the bytes `lossless` returns, which prints the record's wire form
+  and returns the bytes only when they read back equal. This covers each value whose printed form reads back as
+  another value (the symbols `nil`, `true` and `1`, a Float, a lone surrogate) or does not read (a symbol or keyword
+  holding a space, an Instant outside an instant field). Before, such a proposal was recorded; commit then refused it
+  as `envelope-unsigned`, or could not read it (`:fault`). Both encoders print with fixed printer bindings, like the
+  runtime-signing canonical encoder. A non-`inst?` instant field in a new record is now `:invalid-input` instead of a
+  write `:fault`. Lifecycle changes (`replace!`) are written without the check; see the note for review.
 
 ## Testing Plan
 
@@ -80,6 +95,20 @@ never looked at the envelope, so the record did not show that the runtime ever d
   the review fixes above (signing failures, fixture envelope, receipt timestamp), the miniforge project's
   execution-grant and phase-opsv integration tests: 390 tests, 0 failures. `opsv-provider-test` with the
   agent-environment and agent-worker component tests: 206 tests, 0 failures.
+4. `signed_envelope_test/the-stored-envelope-instant-is-the-one-the-binding-signs-test`: an envelope whose
+  `:envelope/at` is a millisecond `Date`, and one with a sub-millisecond `Instant`. `propose!` returns the record the
+  store reads back, the stored `:envelope/at` is the millisecond Instant, and the unchanged proposal commits. With
+  `bind` reverted: 4 failures (3 for the Date, 1 for the truncation).
+5. `store_test/a-proposal-that-reads-back-as-another-value-is-refused-test`: eight values (the symbols `nil`, `true`
+  and `1`, a symbol and a keyword holding a space, an `Instant`, a Float, a lone surrogate), each with and without a
+  signed envelope, return `:invalid-input` and record nothing. With the store check reverted: 28 failures (the binding
+  already refuses the Float and the lone surrogate when there is an envelope).
+  `a-proposal-that-reads-back-unchanged-is-recorded-test` is the positive control: a char, a `Date`, a Double, a string
+  with a newline and quotes, a symbol and a namespaced keyword are recorded and read back equal.
+6. Ran locally after the review fixes: effect-transaction 92 tests, 0 failures (32 failures with the new tests on the
+  previous head); the component namespaces listed in item 3 plus release-executor: 1134 tests, 0 failures; the miniforge
+  project integration namespaces that use effect-transaction: 174 tests, 0 failures. A propose and read-back under
+  Babashka with the `bb miniforge` classpath behaves the same.
 
 Note for review: four integration checks edit a stored record's grant id and proposal after propose (the `rebind!`
 fixture with a changed payload): `check-rebound-cascade` (load cleanup), `check-rebound-payload` (load start and load
@@ -87,6 +116,12 @@ stop) and `check-rebound-count` (baseline restoration) provider tests. The bindi
 `envelope-unsigned` before dispatch, so the provider's canonical-intent check no longer runs in them. Their assertions
 (not succeeded, no mutation) still hold. The `check-independent-pin` cases still stop at the issued-grant pin, as
 before.
+
+Note for review: the round-trip check runs on new records only. Running it on lifecycle changes too fails
+`phase-opsv/pr_boundary_test/authority-store-failure-preserves-diagnostics-and-refuses-post-test` (2 assertions): its
+effect reports an anomaly, whose `:anomaly/at` is an Instant, as `:effect/observed`. The store writes that record
+today, but it prints as `#object[java.time.Instant ...]` and cannot be read back. Refusing the write would leave a
+fired effect's outcome unrecorded, so that change is left for a separate decision.
 
 ## Deployment Plan
 
