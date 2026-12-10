@@ -53,14 +53,16 @@ runs these tests in CI.
 2. `k8s/db.yaml`: Postgres on an emptyDir with trust authentication, so the repository holds no password.
    It has a ClusterIP Service.
 3. `k8s/migrate.yaml`: a ConfigMap with `migrate.sh`, three migrations and seed rows, and the Job that runs
-   them with psql. `migrate.sh` sends one transaction to psql: it takes an advisory lock, creates
+   them with psql. `migrate.sh` first waits up to 120 s for the database (`pg_isready`), so a slow first
+   start does not spend the Job's two retries. It then sends one transaction to psql: it takes an advisory lock, creates
    `schema_migrations(version, checksum)`, and applies each pending migration. Each applied version is
    recorded with its file's sha256. A recorded version whose file changed fails the Job. Seed rows have
    fixed ids and `ON CONFLICT DO NOTHING`, so a rerun applies nothing twice.
 4. `k8s/api.yaml`: PostgREST serving schema `api` as role `web_anon`. Readiness is `/ready` on the admin
    port, which fails while the database is unreachable. It has a ClusterIP Service.
 5. `k8s/worker.yaml`: a psql loop from a ConfigMap. It takes one pending job with `FOR UPDATE SKIP LOCKED`
-   and confirms that job's order.
+   and confirms that job's order. A failed pass is logged and retried, so the worker keeps running, and
+   stays ready, while the database or its migrations are not in place.
 6. `k8s/frontend.yaml`: nginx serving a page and an ES module from ConfigMaps. `/api/` is proxied to the
    `api` Service. It has a ClusterIP Service.
 7. `hooks/smoke.sh`: run by Tilt where Tilt runs. It reads order 1 through the frontend by Service name.
@@ -149,15 +151,23 @@ Job also fails.
 4. Tilt v0.36.3 evaluates the base and `missing-dependency` Tiltfiles with `tilt alpha tiltfile-result`
    against a fake kind context. It reports no image targets. Each resource gets its intended objects and
    dependencies, and `smoke` runs `sh hooks/smoke.sh`. This builds, applies and runs nothing.
+5. A kind cluster (Kubernetes on arm64, Podman) with each namespace labelled
+   `pod-security.kubernetes.io/enforce=restricted`, manifests applied with kubectl, not Tilt:
+   1. base: every object was admitted with no warnings. The migrate Job completed on its first pod, all four
+      Deployments became ready with no restarts, and the base `smoke.sh`, run from a restricted pod in the
+      namespace, printed `fixture-shop smoke: ok`. Before the wait in `migrate.sh` and the retry in the
+      worker, the first migrate pod and two worker starts failed with "connection refused" while Postgres
+      started;
+   2. `failing-migration`: the Job failed after three pods with `relation "api.order_notes" does not exist`.
+      The worker stayed ready. The api pod stayed unready, and its Service had no ready endpoint, because the
+      rolled-back transaction left no `api` schema. A classifier must rank the failed Job above those
+      symptoms to report the intended `job-failed`.
 
 ## Known limits
 
-1. Nothing here has applied a manifest, run a pod or run SQL against Postgres. The kind/K3s tests in the
-   last #2511 PR are the first runs. Until then, these are unverified:
-   1. the three images under restricted pod security;
-   2. the psql scripts;
-   3. the nginx entrypoint with a read-only `conf.d`;
-   4. which signal each variant produces first.
+1. Testing Plan item 5 is one manual run on arm64 kind, of the base and `failing-migration` only. Not yet
+   run: Tilt itself, K3s, an amd64 node, and the `selector-mismatch`, `missing-dependency`,
+   `wrong-architecture` and `malicious-hook` variants. The kind/K3s tests in the last #2511 PR run them.
 2. Tilt refuses a context it does not recognise as local unless the Tiltfile calls `allow_k8s_contexts`.
    kind contexts pass. The context name in the room comes from the identity PR. When that name is fixed,
    the fixture needs that call, or the identity PR needs a name Tilt accepts.

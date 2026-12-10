@@ -8,11 +8,14 @@ metadata:
 data:
   # Takes one pending job with FOR UPDATE SKIP LOCKED, so two workers
   # never take the same job, then confirms the job's order and marks the
-  # job done in the same statement.
+  # job done in the same statement. A failed pass, such as one before the
+  # database or the migrations are in place, is logged and retried rather
+  # than restarting the pod, so the worker stays ready while the database
+  # or its migrations are not.
   worker.sh: |
-    set -eu
+    set -u
     while :; do
-      psql -X -q -v ON_ERROR_STOP=1 <<'SQL'
+      psql -X -q -v ON_ERROR_STOP=1 <<'SQL' || echo 'worker: pass failed, retrying' >&2
     WITH job AS (
       SELECT id, order_id FROM queue.jobs
       WHERE state = 'pending'

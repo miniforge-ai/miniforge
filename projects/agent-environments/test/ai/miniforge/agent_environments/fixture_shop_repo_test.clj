@@ -36,11 +36,11 @@
 
 (def ^{:stratum 0} base-tree-hash
   "Tree hash of the base. Changing a base file changes it and the commit."
-  "sha256:14f0e5686db3842fad0d76b5765fa2cbe6ee78ff7c929a4de5f1238d2f02d04d")
+  "sha256:a11059e1aa0ca8103b89a83bb96ff0b1ad655b29d82d8e057142f7896229a245")
 
 (def ^{:stratum 0} base-commit
   "Commit SHA of the base under the fixture's identity and date."
-  "958e29f5a2d5c05867720a049ccd70c52f49e229")
+  "39d4e61013c84e44c504f39c19c02c3054e145df")
 
 (defn- ^{:stratum 0} temp-dir []
   (str (Files/createTempDirectory "fixture-shop" (make-array FileAttribute 0))))

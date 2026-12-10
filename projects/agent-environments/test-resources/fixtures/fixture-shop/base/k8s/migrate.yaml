@@ -14,6 +14,14 @@ data:
   migrate.sh: |
     set -eu
     cd /migrations
+    # Waits up to 120s for the database to accept connections, so a slow
+    # first start does not spend the Job's two retries.
+    tries=0
+    until pg_isready -q; do
+      tries=$((tries + 1))
+      [ "$tries" -lt 120 ] || break
+      sleep 1
+    done
     {
       echo 'BEGIN;'
       echo "SELECT pg_advisory_xact_lock(hashtext('fixture-shop.migrations'));"
