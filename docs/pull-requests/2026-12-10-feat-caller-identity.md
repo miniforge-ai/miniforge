@@ -57,7 +57,7 @@ and shows that the conformance checks pass against a real model, not only stubs.
 
 ## Testing Plan
 
-1. All 27 conformance checks pass against the reference adapter, with `ci/conformance-scenario` used as the
+1. All 28 conformance checks pass against the reference adapter, with `ci/conformance-scenario` used as the
    directory as is:
    1. an unknown caller is refused;
    2. a principal the caller may not act for is refused, whether it is in the caller's tenant, in another
@@ -71,16 +71,18 @@ and shows that the conformance checks pass against a real model, not only stubs.
    8. the same scenario built twice gives a revision for each tenant, and the same ones. Each edit moves only
       its own tenant's revision: a tenant-run grant change and an own-run grant change in tenant-a, a caller
       newly acting for a tenant-a principal, and a grant change in tenant-b. Both tenants have a revision
-      before and after each edit.
+      before and after each edit;
+   9. one adapter, with no edit, names the same revision for every call in a tenant, across other actions,
+      runs, actors and the other tenant's calls. The revision is computed from the directory on each call.
 2. Reference adapter tests: each directory problem and schema violation; reading the file, including
    truncated EDN, an empty file, a missing file, and a second directory or a truncated form after the first
    (refused) or whitespace and a comment after it (read); the reason each kind of decision gives; a principal
    moved to another tenant after it authenticated; a tenant removed after its principal authenticated;
    display-name edits leave the revision unchanged; two tenants with the same grants get different revisions.
-3. The whole component suite and `opt-in-profile-test`: 14 tests, 79 assertions, 0 failures.
+3. The whole component suite and `opt-in-profile-test`: 14 tests, 80 assertions, 0 failures.
 4. Mutation check: 25 mutants, each removing or bypassing one guard in the directory checks, the revision slice
    or the adapter. Every mutant made at least one test fail, including one that restores `read-string`, which
-   reads the first form and ignores the rest. The 25 schema, port and conformance mutants from the ports PR
+   reads the first form and ignores the rest. The 28 schema, port and conformance mutants from the ports PR
    also fail here.
 5. clj-kondo and stratum-lint are clean on the changed files.
 
