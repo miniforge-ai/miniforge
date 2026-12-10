@@ -160,12 +160,23 @@ Where miniforge sends the events it must keep outside its own process.
 3. Local adapter: a directory on local disk. Each record is a new file
    written create-only through `file-durability`, and names the digest of
    the record before it, so a rewritten or missing record breaks the
-   chain that `read-range` checks.
-4. Must grant: appends by miniforge's identity.
-5. Must refuse a rewrite or deletion of an appended record, or detect it on
-   read; the local adapter detects, an object store with retention locks
-   can refuse. Must refuse any write by a tenant workload.
-6. Today, event-stream sinks are plain functions called after the
+   chain. A chain alone cannot show that its newest records were deleted
+   or its last record rewritten. So miniforge also keeps each receipt's
+   sequence number and digest in its ledger (`LedgerStore`).
+   `read-range` checks the chain up to the last receipt there, after a
+   restart too.
+4. The event-stream journal is not the local adapter. It accepts only its
+   declared record families (chain, intervention, spec snapshot, OPSV,
+   workflow lifecycle), and its listeners are best effort.
+5. Must grant: appends by miniforge's identity.
+6. Must refuse a rewrite or deletion of an appended record, or detect it on
+   read. The local adapter only detects. An identity that can write both
+   the directory and the ledger can defeat it, so it qualifies a local
+   target only. An object store with retention locks can refuse. Must
+   refuse any write by a tenant workload.
+7. Conformance covers a rewritten middle record, a rewritten last record
+   and deleted newest records, each checked after a restart.
+8. Today, event-stream sinks are plain functions called after the
    durable commit, best effort (for example `fleet-sink`). They are not an
    audit sink.
 
@@ -187,7 +198,8 @@ Where miniforge sends the events it must keep outside its own process.
 ## Delivery
 
 1. This contract.
-2. `AuditSink`: protocol, fake, directory adapter, conformance fixture.
+2. `AuditSink`: protocol, fake, directory adapter with its ledger
+   checkpoint, conformance fixture.
 3. `RegistryScope`: protocol, fake, conformance fixture.
 4. `RegistryScope` local adapter: in-cluster registry and token service.
 5. Store conformance fixtures for `LedgerStore` and `ArtifactStore`; a

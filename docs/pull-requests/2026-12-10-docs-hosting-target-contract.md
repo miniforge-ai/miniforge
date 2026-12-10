@@ -40,7 +40,8 @@ contract to be built against.
 4. Key custody: a planned `KeyCustody` port over #2269's runtime signing
    key.
 5. Audit sink: a planned `AuditSink` port, with a hash-chained directory
-   of create-only files as the local adapter.
+   of create-only files as the local adapter. Its last receipt is also kept
+   in miniforge's ledger, so deleting the newest records is detected.
 6. The suite reports through the `qualification` component, where only a
    pass counts and each result names whose adapter it ran.
 
