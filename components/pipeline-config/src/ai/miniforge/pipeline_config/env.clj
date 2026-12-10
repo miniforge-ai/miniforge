@@ -31,6 +31,21 @@
   [env-config]
   (or (:env/stages env-config) {}))
 
+(defn ^{:stratum 0} read-env-config
+  [path]
+  (try
+    ;; Read without an exists? check first, so nothing can change between
+    ;; the check and the read. NIO names the absent-file case on its own;
+    ;; java.io reports a permission error as FileNotFoundException too,
+    ;; which would mislabel an unreadable file as a missing one.
+    (let [config (-> (Files/readString (.toPath (io/file path)))
+                     edn/read-string)]
+      (schema/success :env-config config))
+    (catch NoSuchFileException _
+      (schema/failure :env-config (msg/t :env/file-not-found {:path path})))
+    (catch Exception e
+      (schema/exception-failure :env-config e))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} resolve-env-vars
@@ -49,7 +64,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} load-env-config
-  "Load an environment config EDN file.
+  "Load an environment config EDN file with its `${VAR}` placeholders
+   resolved from the process environment.
    Returns schema/success with :env-config key or schema/failure.
 
    Expected format:
@@ -57,16 +73,7 @@
       :env/connectors {:conn/file-src {:connector/type :file ...} ...}
       :env/stages {\"Stage Name\" {:key val} ...}}"
   [path]
-  (try
-    ;; Read without an exists? check first, so nothing can change between
-    ;; the check and the read. NIO names the absent-file case on its own;
-    ;; java.io reports a permission error as FileNotFoundException too,
-    ;; which would mislabel an unreadable file as a missing one.
-    (let [config (-> (Files/readString (.toPath (io/file path)))
-                     edn/read-string
-                     resolve-env-vars)]
-      (schema/success :env-config config))
-    (catch NoSuchFileException _
-      (schema/failure :env-config (msg/t :env/file-not-found {:path path})))
-    (catch Exception e
-      (schema/exception-failure :env-config e))))
+  (let [result (read-env-config path)]
+    (if (schema/failed? result)
+      result
+      (schema/success :env-config (resolve-env-vars (:env-config result))))))

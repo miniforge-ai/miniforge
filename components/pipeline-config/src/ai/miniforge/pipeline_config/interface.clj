@@ -130,10 +130,18 @@
 
 ;; -- Environment Config --
 (defn ^{:stratum 0} load-env-config
-  "Load an environment config EDN file.
+  "Load an environment config EDN file with `${VAR}` placeholders resolved
+   from the process environment.
    Returns schema/success with :env-config key or schema/failure."
   [path]
   (env/load-env-config path))
+
+(defn ^{:stratum 0} read-env-config
+  "Read an environment config EDN file as written, placeholders unresolved:
+   the form plan admission hashes and bind-plan checks.
+   Returns schema/success with :env-config key or schema/failure."
+  [path]
+  (env/read-env-config path))
 
 (defn ^{:stratum 0} extract-connector-types
   "Extract {symbolic-ref → connector-type} from env config."
