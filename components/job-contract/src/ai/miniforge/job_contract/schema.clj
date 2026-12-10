@@ -22,9 +22,9 @@
    A job is a run of a published miniforge workflow. Every map is closed.
    No request field names a tenant, role, scope, grant, entitlement,
    approval state or acceptance: identity and authorization plug in
-   through ports outside this contract, which holds only miniforge's own
-   action vocabulary. A body that claims one has an unknown field and is
-   refused. Caller `inputs` and control values are data, never authority."
+   through the `caller-identity` ports, which own miniforge's run actions.
+   A body that claims one has an unknown field and is refused. Caller
+   `inputs` and control values are data, never authority."
   (:require
    [ai.miniforge.job-contract.messages :as msg]
    [ai.miniforge.job-contract.spelling :as spelling]
@@ -37,12 +37,6 @@
   "Body revisions of /v1 this service accepts. A minor revision only adds
    optional request fields, so a body names the revision it was written to."
   #{"1.0"})
-
-(def ^{:stratum 0} actions
-  "Miniforge's action vocabulary, the only authorization terms in the
-   contract. A policy port decides whether a caller may take an action on
-   a run; who the caller is, and why it may, stay in that port."
-  #{:run/submit :run/read :run/control :run/approve :run/accept})
 
 (def ^{:stratum 0} Name
   "Lowercase name of a workflow, gate or schema, 1 to 64 characters."
@@ -79,9 +73,9 @@
    ::json])
 
 (def ^{:stratum 0} control-rules
-  "Per control kind: the action it takes, the payload keys it requires and
-   permits, and the expected-state keys it must bind to besides the job
-   revision."
+  "Per control kind: the run action it takes, one of the `caller-identity`
+   actions; the payload keys it requires and permits; and the
+   expected-state keys it must bind to besides the job revision."
   {:cancel              {:action :run/control :requires #{} :permits #{:reason} :binds #{}}
    :input               {:action :run/control :requires #{:value} :permits #{:value} :binds #{}}
    :approval-decision   {:action :run/approve :requires #{:decision} :permits #{:decision :reason}
