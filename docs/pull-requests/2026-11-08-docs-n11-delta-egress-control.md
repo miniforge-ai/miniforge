@@ -36,25 +36,33 @@ PAODO's design where it goes further than miniforge's.
 4. **Destination guard (§4).** Checks the address dialed, covering private, loopback, CGNAT,
    link-local and embedded-IPv4 forms.
 5. **Credentials (§5).** Every credential reaching the capsule becomes an opaque token. That covers env
-   credentials, forge tokens, and `:scope :file` secrets whose file holds one value. The proxy substitutes only
-   in declared auth headers on exact hosts and binds each request to its CONNECT host. It redacts values and
-   built `Basic` envelopes from responses, holding back at most the longest of them minus one byte. A token can
-   differ in length from the value it replaces, so every intercepted response with a body is sent chunked
-   without `Content-Length`; a response with no body keeps its headers. `N11D2.EG.9` and Test Obligation 13
-   cover this. The proxy also removes `Range` and `If-Range` from intercepted requests, refuses a `206` that
-   arrives anyway, and removes digest fields such as `Content-Digest` and `Repr-Digest` from responses, since
-   redaction breaks byte offsets and digests. `N11D2.EG.18` and Test Obligation 16 cover this.
+   credentials, forge tokens, and `:scope :file` secrets whose file holds one value. The hosts the proxy
+   intercepts are fixed at acquisition, forge hosts included before any forge credential is issued. A
+   credential added later for any other host fails its exec, since a tunnel opened earlier would stay opaque
+   (`N11D2.EG.8`, Test Obligation 18). Each credential host declares every auth header it accepts. Any value
+   there but a token issued for that header is refused, so an outside OAuth token in `authorization` beside an
+   issued `x-api-key` fails (`N11D2.EG.15`, Test Obligation 12). The proxy substitutes only in a credential's
+   own auth headers and binds each request to its CONNECT host.
+   It redacts values and built `Basic` envelopes from response headers, bodies and trailers, holding back at
+   most the longest of them minus one byte. A token can differ in length from the value it replaces, so every
+   intercepted response with a body is sent chunked without `Content-Length`; a response with no body keeps its
+   headers. `N11D2.EG.9` and Test Obligation 13 cover this. The proxy also removes `Range` and `If-Range` from
+   intercepted requests, refuses a `206` that arrives anyway, and removes digest fields such as
+   `Content-Digest` and `Repr-Digest` from responses, since redaction breaks byte offsets and digests. It
+   refuses a request carrying `Upgrade`, and a `101`, because WebSocket frames after a `101` pass neither the
+   request checks nor redaction. `N11D2.EG.18`, `N11D2.EG.20` and Test Obligation 16 cover this.
    Signed-request credentials, and credential files it cannot substitute, are refused unless the operator lists
-   them. A listed credential skips the token checks, and it may not share a host and auth header with a
-   substituted one. A wrapper such as git's `Basic` header env entry is built from the token, not replaced.
-   Self-refreshing credentials are always refused. `CLAUDE_CODE_OAUTH_TOKEN` is treated as a static bearer token.
+   them. A listed credential's own header is exempt from the outside-credential check, and it may not share a
+   host and auth header with a substituted one. A wrapper such as git's `Basic` header env entry is built from
+   the token, not replaced. Self-refreshing credentials are always refused. `CLAUDE_CODE_OAUTH_TOKEN` is
+   treated as a static bearer token.
 6. **CA trust (§6).** A per-capsule CA generated in the sidecar, plus a combined bundle and per-backend trust
    declarations. Codex trust must be shown by test before Codex runs under the delta.
 7. **Refusals (§7).** A `403` with a reason header when the connection can carry HTTP, and a closed tunnel for
    an SNI refusal. An undecodable response gets a `502` if its headers are not yet sent. Otherwise the
-   connection closes before the final chunk. A `206` gets a `502` with `response-partial`. A table names the
-   reason for each refusal, and every refusal is recorded. The agent context lists allowed hosts and says a
-   refusal is final.
+   connection closes before the final chunk. A `206` gets a `502` with `response-partial`, and an upgrade
+   request a `403` with `upgrade-refused`. A table names the reason for each refusal, and every refusal is
+   recorded. The agent context lists allowed hosts and says a refusal is final.
 8. **Registry (§8).** Two new capabilities and `:flags` vectors, including the ownership label vectors; no
    `:runtime/kind` branches, no daemon API.
 9. **Kubernetes (§10).** Proxy in its own pod, NetworkPolicy with an enforcement probe, no service-account
@@ -64,7 +72,12 @@ PAODO's design where it goes further than miniforge's.
    the pods, and teardown deletes a policy only when no pod it selects remains, with no force delete. A pod
    that full stop force-deleted still counts as remaining until an operator records that its containers
    stopped. Teardown does not rely on namespace deletion, which sets no order among the objects it removes.
-   `N11D2.EG.19` and Test Obligation 17 cover this.
+   `N11D2.EG.19` and Test Obligation 17 cover this. A failed probe connection counts only when a control
+   connection to the same listening address and port succeeds before and after it; otherwise the acquisition
+   fails (`N11D2.EG.21`). A pod can start unprotected while the plugin processes a new policy, so a sentinel
+   pod that the task pod's policies select passes the probes on the task pod's node before the task pod is
+   created. The substrate must name a plugin that isolates each new pod from its first container's start
+   (`N11D2.EG.22`). Test Obligation 19 covers both.
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
@@ -83,6 +96,13 @@ them. The four on the second push are fixed too, covered by Test Obligations 13 
 was checked against `git_credentials.clj` and `push_auth.clj`, which build the `Basic` header into
 `GIT_CONFIG_VALUE_n`.
 
+A second merge of main, at `008b938f0`, changed only the namespace labels of `agent-environment-kubernetes`
+among the files Annex A cites, and no Annex claim depends on them. The six findings of the third review round
+are fixed, covered by `N11D2.EG.8`, `.9`, `.15` and `.20`–`.22` and Test Obligations 12, 13, 16, 18 and 19.
+§10 item 8 follows the Pod lifecycle section of the Kubernetes NetworkPolicy documentation. It says a pod
+created before the plugin has handled a new policy may start unprotected, and the API does not show when
+handling ends.
+
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
 
@@ -95,8 +115,8 @@ then the proxy image, then executor lifecycle, then agent context.
 
 - N11 Annex A.2 already lists network policy enforcement as not implemented.
 - N11 §4.4 full-stop containment can use the sidecar as its egress control (§2.3).
-- The N13 rule-graph delivery delta PR also sets `SPEC_INDEX.md` to `0.30.0-draft`; whichever merges second
-  takes the next version.
+- The N13 rule-graph delivery delta (#2053) merged first with `SPEC_INDEX.md` at `0.30.0-draft`, so this PR's
+  entry is `0.31.0-draft`.
 
 ## Checklist
 
