@@ -68,9 +68,11 @@
   (wire/read-versioned schema/SubmitRequest schema/api-versions text))
 
 (defn ^{:stratum 0} read-control
-  "The ControlRequest JSON `text` holds, or an :invalid-input anomaly."
+  "The ControlRequest JSON `text` holds. Otherwise an anomaly, decided as
+   for `read-submit`: :unsupported for an `api_version` this service does
+   not accept, checked first; :invalid-input for anything else."
   [text]
-  (wire/read-value schema/ControlRequest text))
+  (wire/read-versioned schema/ControlRequest schema/api-versions text))
 
 (defn ^{:stratum 0} read-value
   "The `value-schema` value JSON `text` holds, or an :invalid-input anomaly."

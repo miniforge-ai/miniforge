@@ -6,8 +6,8 @@
 
 # N7 — Operational Policy Synthesis With Verification
 
-**Version:** 0.4.2-draft
-**Date:** 2026-11-15
+**Version:** 0.5.0-draft
+**Date:** 2026-12-09
 **Status:** Complete
 **Conformance:** MUST
 **Class:** Extension spec (N7+)
@@ -313,8 +313,9 @@ If any gate fails, OPSV MUST produce remediation guidance as machine-readable ou
 
 An N8 emergency stop or safe-mode entry MUST prevent new OPSV effects, abort
 active experiments at the next safe boundary, and revoke their mutation grants.
-It MUST invoke verified rollback through the separately authorized recovery path and
-record the disposition in N3/N6. Safe mode MUST set effective actuation to
+For staging trials, it MUST invoke the separately authorized recovery path
+under §5.5 and record the disposition in N3/N6. Permanent policy rollback
+follows §7.3. Safe mode MUST set effective actuation to
 `:none` per N8's A0 posture.
 An operator full stop MUST instead follow N8 §3.5: its dominant workload fence
 MUST prohibit recovery as well as forward effects. It MUST NOT invoke this
@@ -330,8 +331,9 @@ promote beyond the requested mode.
 - `:none` emits only disposition evidence and is required when N8 forbids execution.
 - `:recommend-only` alone never produces an external mutation; separate temporary effects MUST satisfy §5.5.
 - `:pr-only` requires a matching active grant for the PR-creation effect.
-- `:apply-allowed` requires successful verification, all gates, a valid scoped
-  ExecutionGrant at execution time, a verified rollback, and configured postconditions.
+- `:apply-allowed` requires successful verification, all gates, a valid exact
+  `:effect/policy-apply` grant at execution time (N10 §1.6), a verified
+  rollback plan, and configured postconditions.
 
 The decision and every authority/effect reference MUST be recorded in N6 evidence.
 
@@ -473,12 +475,15 @@ All changes MUST be emitted as artifacts with provenance per N6:
 ### 7.3 Apply emission (optional, gated)
 
 `APPLY_ALLOWED` MAY apply changes directly only when §5.4 succeeds. Apply actions
-MUST execute as N10-governed effects with verified rollback and postcondition
-monitoring. A failed postcondition MUST trigger the declared rollback and record
-both the apply and rollback outcomes as artifacts, events, and evidence.
+MUST follow the N10 §1.6 `:effect/policy-apply` contract. Verification of the
+rollback plan MUST precede apply; monitoring MUST check the declared
+postconditions after apply. A failed postcondition MUST trigger separately
+authorized rollback when the N8 posture allows it. The runtime MUST record both
+outcomes as artifacts, events, and evidence. Recovery MUST be verified against
+the retained original target state, not the observed candidate.
+When required rollback is forbidden by N8 or lacks separate authority, the runtime MUST
+retain unresolved rollback evidence instead of executing or claiming recovery.
 N8 §3.5 full stop MUST supersede workload rollback here, as in §5.5.
-The runtime MUST retain unresolved rollback disposition instead of executing
-or claiming recovery under the stopped run.
 
 ## 8. CLI/TUI extensions (N5 extension)
 
@@ -512,7 +517,7 @@ IDs are never reused; a withdrawn requirement is marked withdrawn.
 | N7.VF.3 | MUST | Bind permitted environment differences before effects and reject unrelated drift (§6.3). |
 | N7.VF.4 | MUST | Preserve the original baseline and verify recovery against its declared invariants (§6.3). |
 | N7.AC.1 | MUST | Default effective actuation to `:recommend-only`; PR emission and direct apply require the respective §5.4 authority checks (§5.3, §7.2, §7.3, §9). |
-| N7.AC.2 | MUST | Execute apply actions as N10-governed effects with verified rollback (§7.3). |
+| N7.AC.2 | MUST | Use the N10 §1.6 permanent apply class and separately authorize rollback within its verified plan (§7.3). |
 | N7.AC.3 | MUST | Record apply and performed or unresolved rollback outcomes as artifacts, events, and evidence on postcondition failure (§7.3). |
 | N7.AC.4 | MUST | Include the evidence bundle reference and rollback instructions in every emitted PR body (§7.2). |
 
@@ -618,6 +623,9 @@ end-to-end native staging conformance.
 ---
 
 **Version History:**
+
+- 0.5.0-draft (2026-12-09): Bind permanent apply to N10 §1.6's distinct effect
+  class and require separate rollback authority without expanding N8 exceptions.
 
 - 0.4.2-draft (2026-11-15): Full stop supersedes the compensation exception;
   its authority and containment contract is owned by N8 §3.5.

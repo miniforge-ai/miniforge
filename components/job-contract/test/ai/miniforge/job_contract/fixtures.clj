@@ -53,7 +53,8 @@
                   "input"               {"value" {"answer" 42}}
                   "approval_decision"   {"decision" "approve"}
                   "acceptance_decision" {"decision" "reject" "reason" "Fails review"}}]
-    (merge {"control_id" "1b4e28ba-2fa1-11d2-883f-0016d3cca427"
+    (merge {"api_version" "1.0"
+            "control_id" "1b4e28ba-2fa1-11d2-883f-0016d3cca427"
             "kind"       kind
             "expected"   {"job_revision"    3
                           "approval_id"     "6fa459ea-ee8a-3ca4-894e-db77e160355e"

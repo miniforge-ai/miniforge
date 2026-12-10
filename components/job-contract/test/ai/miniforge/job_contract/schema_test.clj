@@ -87,9 +87,13 @@
 (deftest ^{:stratum 1} test-unsupported-version-is-decided-first
   (testing "given an api_version this service does not accept → unsupported, even beside an unknown field"
     (is (refused-as? :unsupported (read-submit (f/submit-body "api_version" "1.1"))))
-    (is (refused-as? :unsupported (read-submit (f/submit-body "api_version" "2.0" "added_in_2" true)))))
-  (testing "given an api_version that is not a string → invalid"
-    (is (refused-as? :invalid-input (read-submit (f/submit-body "api_version" 1.0))))))
+    (is (refused-as? :unsupported (read-submit (f/submit-body "api_version" "2.0" "added_in_2" true))))
+    (is (refused-as? :unsupported (read-control (f/control-body "cancel" "api_version" "1.1"))))
+    (is (refused-as? :unsupported (read-control (f/control-body "cancel" "api_version" "2.0" "added_in_2" true)))))
+  (testing "given an api_version that is missing or not a string → invalid"
+    (is (refused-as? :invalid-input (read-submit (f/submit-body "api_version" 1.0))))
+    (is (refused-as? :invalid-input (read-control (dissoc (f/control-body "cancel") "api_version"))))
+    (is (refused-as? :invalid-input (read-control (f/control-body "cancel" "api_version" 1.0))))))
 
 (deftest ^{:stratum 1} test-submit-shape-refusals
   (testing "given no workflow, an unversioned or partly versioned one, a capital, a zero limit, no inputs → invalid"

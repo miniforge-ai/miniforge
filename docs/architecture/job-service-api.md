@@ -47,8 +47,9 @@ language and are upgraded on their own schedule.
 7. Requests are closed. An unknown field, including any field that names a tenant, role, scope, grant, entitlement,
    approval or acceptance, gets 400 before anything acts on the request. A body is one JSON value with no repeated
    key.
-8. A submit names its body revision in `api_version`. A revision the service does not accept gets 422; that
-   check comes before the shape check, so a field added by a later revision is not reported as unknown.
+8. Every request body, submit and control alike, names its revision in `api_version`. A revision the service
+   does not accept gets 422; that check comes before the shape check, so an older service answers a body written
+   to a later revision with an unsupported version, not with an unknown field.
 9. Responses are closed on the server: a record that does not match its schema is never sent. Clients must ignore
    response fields they do not know and treat an unknown enum value as unknown, not as an error.
 10. Idempotency: a submit's request hash is the content hash of its decoded EDN value, tagged with the request
@@ -62,10 +63,20 @@ language and are upgraded on their own schedule.
 2. A minor revision is additive only: new optional request fields, new response fields, new enum values in
    responses, new endpoints. The service accepts every minor revision of its major version that it has shipped.
 3. Anything else is a new major version under a new path prefix, served beside the old one.
-4. A deprecated major version stays served for at least six months after the release that announces it. Its
-   responses carry `Deprecation` and `Sunset` headers, and `GET /v1` lists the revisions still accepted.
+4. Proposed for the first stable version: a deprecated major version stays served for at least six months after
+   the release that announces it. Its responses carry `Deprecation` and `Sunset` headers, and `GET /v1` lists the
+   revisions still accepted.
 5. The fictional client planned for `projects/job-client-example` is the reference client; it uses only this
    contract.
+
+## Provisional and open items
+
+1. The job record's state values are provisional until the run model PR confirms them: execution (`admitted`,
+   `running`, `completed`, `failed`, `cancelled`), environment (`none`, `acquiring`, `ready`, `releasing`,
+   `released`, `uncertain`), domain (`none`, `candidate`, `validated`, `accepted`, `published`, `rejected`),
+   delivery (`none`, `pending`, `delivered`, `failed`) and control (`queued`, `applied`, `verified`, `refused`).
+2. Open: workflows cannot declare their inputs yet. Until they can, a workflow descriptor's `input_schema` is empty
+   and `inputs` is checked only as a JSON object.
 
 ## Consequences
 
