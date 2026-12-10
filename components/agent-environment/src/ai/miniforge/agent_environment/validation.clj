@@ -50,6 +50,8 @@
 
 (def ^{:stratum 0} MaybeGrant [:maybe grant/ExecutionGrant])
 
+(def ^{:stratum 0} CommandExit "The requester's command exit code; nil when it did not exit." [:maybe :int])
+
 (defn- ^{:stratum 0} file?
   [x]
   (instance? java.io.File x))

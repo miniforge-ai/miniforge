@@ -35,7 +35,7 @@
    :invalid-input #{:anomalies.agent-environment/request-expired :anomalies.agent-environment/invalid-input
                    :anomalies.agent-environment/ledger-export-invalid}
    :unsupported #{:anomalies.agent-environment/preflight-failed :anomalies.agent-environment/isolation-unavailable
-                 :anomalies.agent-environment/limits-exceeded}
+                 :anomalies.agent-environment/limits-exceeded :anomalies.agent-environment/readiness-unsupported}
    :conflict #{:anomalies.agent-environment/conflicting-request :anomalies.agent-environment/acquire-in-flight
                :anomalies.agent-environment/environment-cancelled :anomalies.agent-environment/environment-released
                :anomalies.agent-environment/environment-releasing

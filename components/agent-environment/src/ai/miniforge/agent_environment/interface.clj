@@ -21,6 +21,7 @@
    lifecycle; every call emits a receipt marked `:profile/unqualified`.
    Invalid inputs return an `:invalid-input` anomaly without a receipt."
   (:require
+   [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.agent-environment.conformance :as conformance]
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake :as fake]
@@ -75,14 +76,14 @@
    stands now, revocation included, nil when absent, or an anomaly. The
    controller is the layer that checks authority: every call after acquire
    must come from the principal that acquired the environment, and exec,
-   copy and export also need the acquire's grant to still authorize it
-   when they run. Providers check no authority of their own. `:judge`
+   copy, export and judge also need the acquire's grant to still authorize
+   it when they run. Providers check no authority of their own. `:judge`
    overrides the readiness judge's bounds in `judge.edn`, and `:sleep!`
    waits between its snapshots: `(sleep! ms)`, false when cut short
    (default: the calling thread sleeps). A bound that is not a positive
    integer, or an unknown one, is invalid input naming its key."
   [opts]
-  (or (v/check v/ControllerOptions opts judge-settings/Settings (judge-settings/resolved (:judge opts)))
+  (or (v/check v/ControllerOptions opts) (v/check judge-settings/Settings (judge-settings/resolved (:judge opts)))
       (controller/create opts)))
 
 (defn ^{:stratum 0} preflight
@@ -154,6 +155,17 @@
    them, and never another principal's; no live grant is needed."
   [c acting lease]
   (or (v/check v/Acting acting schema/Lease lease) (lifecycle/artifacts c acting lease)))
+
+(defn ^{:stratum 0} judge!
+  "The readiness Verdict for the leased environment by `declaration`, or a
+   refusal or failure anomaly. The provider, also a `ReadinessProvider`,
+   reads its state and runs each check until the declaration's timeout or
+   `:judge/max-timeout-seconds`; `command-exit-code` (nil if the requester's
+   command did not exit) never makes it ready. Checked and recorded as
+   `exec!` is; the receipt carries the verdict's reason."
+  [c acting lease declaration command-exit-code]
+  (or (v/check v/Acting acting schema/Lease lease readiness/Declaration declaration v/CommandExit command-exit-code)
+      (lifecycle/judge! c acting lease declaration command-exit-code)))
 
 (defn ^{:stratum 0} cancel!
   "Stop admitting new work and ask the provider to stop running work.

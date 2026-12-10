@@ -44,6 +44,7 @@
    :environment/copy #{:state/provisioned}
    :environment/persist-artifacts #{:state/provisioned :state/cancelled}
    :environment/artifacts #{:state/provisioned :state/cancelled}
+   :environment/judge #{:state/provisioned}
    :environment/cancel #{:state/provisioned :state/cancelled}
    :environment/release #{:state/provisioned :state/cancelled :state/cleanup-uncertain :state/releasing}})
 

@@ -1,0 +1,138 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment.judge-test
+  (:require
+   [ai.miniforge.agent-environment-readiness.interface :as readiness]
+   [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.controller :as controller]
+   [ai.miniforge.agent-environment.fake :as fake]
+   [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.agent-environment.lease :as lease]
+   [ai.miniforge.agent-environment.ledger-faults :as faults]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m])
+  (:import
+   [java.time Instant]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} declaration
+  "A declaration of command checks named `check-names`, each allowed longer than any judge call here."
+  [timeout-seconds & check-names]
+  {:declaration/contract readiness/contract-version :declaration/timeout-seconds timeout-seconds
+   :declaration/checks (mapv #(hash-map :check/name % :check/kind :check/command :check/timeout-seconds 3600
+                                        :check/argv ["bin/check" (name %)] :check/expect-exit-code 0)
+                             check-names)})
+
+(defn- ^{:stratum 0} outcome [v] ((juxt :readiness/ready? :readiness/reason :readiness/exit-code) v))
+
+(defn- ^{:stratum 0} slow-exec
+  "An exec function that keeps each command's timeout in `seen` and moves `time` on 20 seconds."
+  [seen time]
+  (fn [command]
+    (swap! seen conj (:exec/timeout-ms command))
+    (swap! time #(.plusSeconds ^Instant % 20))
+    {:exec/exit 0 :exec/stdout "" :exec/stderr ""}))
+
+(defn- ^{:stratum 0} faked [opts] (fn [_time] (env/fake-provider opts)))
+
+(defn- ^{:stratum 0} leased-world
+  "An environment acquired on `(make-provider time)`, judged by a controller on the clock `time` with `options`."
+  [make-provider options]
+  (let [time (atom (Instant/now))
+        w (fx/world (make-provider time) :isolation/shared-kernel)
+        c (faults/controller-over w (get-in w [:c :controller/ledger]) (merge {:clock #(deref time)} options))
+        timed (assoc w :c c :time time)]
+    (assoc timed :lease (:environment/lease (fx/acquire timed (:a timed) (fx/request timed (:a timed)))))))
+
+(defn- ^{:stratum 0} judge [w decl & [exit-code]] (env/judge! (:c w) (:a w) (:lease w) decl exit-code))
+
+(defn- ^{:stratum 0} entry [w] (controller/entry (:c w) (lease/lease-key (:lease w))))
+
+(defn- ^{:stratum 0} namespace-of
+  [w]
+  (:target/namespace (controller/target (controller/entry (:c w) (lease/lease-key (:lease w))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} one-check (declaration 60 :a))
+
+(defn- ^{:stratum 1} in-flight [w] (map :admission/operation (vals (:entry/admissions (entry w)))))
+
+(deftest ^{:stratum 1} test-checks-share-the-deadline-and-one-not-started-by-it-has-no-result
+  (let [seen (atom [])
+        w (leased-world #(env/fake-provider {:fake/exec-fn (slow-exec seen %)}) {})]
+    (is (= [false :reason/readiness-timeout 86] (outcome (judge w (declaration 30 :a :b :c)))))
+    (is (= [30000 10000] @seen)))
+  (testing "given a declaration longer than the controller's cap → the cap bounds the checks"
+    (let [seen (atom [])
+          w (leased-world #(env/fake-provider {:fake/exec-fn (slow-exec seen %)})
+                          {:judge {:judge/max-timeout-seconds 25}})]
+      (judge w (declaration 900 :a :b))
+      (is (= [25000 5000] @seen)))))
+
+(defn- ^{:stratum 1} checks-run [w] (map :check/name (fake/checks (:controller/provider (:c w)) (namespace-of w))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-a-provider-failure-ends-the-judge
+  (testing "given an environment gone from the provider → its anomaly, receipted failed"
+    (let [w (leased-world (faked {}) {})]
+      (fake/forget-namespace! (:controller/provider (:c w)) (namespace-of w))
+      (is (= :not-found (:anomaly/type (judge w one-check))))
+      (is (= [:outcome/failed] (fx/outcomes w :environment/judge)))
+      (is (empty? (in-flight w)))))
+  (testing "given a state that fails its schema → the classifier's anomaly"
+    (let [w (leased-world (faked {:fake/observed-fn #(assoc % :observed/extra true)}) {})]
+      (is (= :anomalies.agent-environment-readiness/invalid-evidence (anomaly/subtype (judge w one-check))))))
+  (testing "given a check whose end the provider did not see → the call stays in flight"
+    (let [unseen (constantly (anomaly/anomaly :timeout "client timed out" {:call/may-still-run? true}))
+          w (leased-world (faked {:fake/exec-fn unseen}) {})]
+      (is (= :timeout (:anomaly/type (judge w one-check))))
+      (is (= [:environment/judge] (in-flight w))))))
+
+(deftest ^{:stratum 2} test-invalid-input-is-refused-without-a-receipt
+  (let [w (leased-world (faked {}) {})
+        before (count @(:receipts w))]
+    (is (= [:anomalies.agent-environment/invalid-input :anomalies.agent-environment/invalid-input]
+           (map anomaly/subtype [(judge w (declaration 60)) (judge w one-check "exited")])))
+    (is (= before (count @(:receipts w))))))
+
+(deftest ^{:stratum 2} test-a-ready-environment-is-judged-from-its-state-and-every-check
+  (let [w (leased-world (faked {}) {})
+        verdict (judge w (declaration 60 :migrated :seeded))]
+    (is (m/validate readiness/Verdict verdict))
+    (is (= [true nil 0] (outcome verdict)))
+    (is (= [:migrated :seeded] (checks-run w)))
+    (is (= [:outcome/applied] (fx/outcomes w :environment/judge)))
+    (is (every? #(m/validate env/Receipt %) @(:receipts w)))
+    (is (empty? (in-flight w)))
+    (testing "given the requester's command exited nonzero → its reason, on the receipt too"
+      (is (= [false :reason/command-failed 87] (outcome (judge w one-check 1))))
+      (is (= :reason/command-failed (:receipt/reason (last @(:receipts w))))))))
+
+(deftest ^{:stratum 2} test-the-judge-is-refused-without-the-port-or-for-another-environment
+  (let [w (leased-world (fn [_] (faults/counting (env/fake-provider) (atom {}) (atom {}))) {})]
+    (is (= :anomalies.agent-environment/readiness-unsupported (anomaly/subtype (judge w one-check))))
+    (is (= [:outcome/refused] (fx/outcomes w :environment/judge))))
+  (testing "given a state naming another environment → refused before any check runs"
+    (let [w (leased-world (faked {:fake/observed-fn #(assoc % :observed/environment-uid "another")}) {})]
+      (is (= :anomalies.agent-environment/uid-mismatch (anomaly/subtype (judge w one-check))))
+      (is (empty? (checks-run w)))
+      (is (= [:outcome/refused] (fx/outcomes w :environment/judge))))))

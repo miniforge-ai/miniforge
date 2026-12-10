@@ -51,7 +51,7 @@
   (doseq [[overrides k] [[{:judge/max-attempts 0} :judge/max-attempts]
                          [{:judge/retry-interval-seconds 1.5} :judge/retry-interval-seconds]
                          [{:judge/max-timeout-seconds nil} :judge/max-timeout-seconds]
-                         [{:judge/max-atempts 3} :judge/max-atempts]]]
+                         [{:judge/max-atempts 3} :judge/max-atempts] ["fast" :judge]]]
     (testing (str "given " overrides " → refused, naming " k)
       (let [refused (env/create-controller (options overrides))]
         (is (= :anomalies.agent-environment/invalid-input (anomaly/subtype refused)))
