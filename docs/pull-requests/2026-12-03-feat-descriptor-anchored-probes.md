@@ -108,6 +108,23 @@ The qualified-host positive runs only in the local retained-directory harness.
 After merging main, the file-durability component suite passed 49 tests/295 assertions on macOS.
 The file-durability project integration namespaces passed 87 tests/361 assertions.
 
+### Bare-metal Linux XFS qualification
+
+On 2026-12-09, a clean checkout of `8fa85b68b8ddb422cf081c7f09accbf35078b397`
+passed the native packet on writable XFS on a directly attached SATA/AHCI drive.
+The host detector reported no virtualization.
+Both Java 21 products and source Babashka ran serially.
+Each passed 20 tests and 74 assertions, with no failures or errors.
+
+Each run required the production observer to select `:linux-block-posix` on XFS.
+It also required the retained worker to qualify that profile.
+An unsupported-store refusal could not pass this check.
+The packet exercised retained peer locking, descriptor-relative publication after path
+replacement, and the real Linux mount-table reader.
+The harness exited successfully and left the approved scratch directory and checkout clean.
+The runner and native test sources are unchanged from the tested commit.
+This does not qualify other filesystems or prove end-to-end durable run recovery.
+
 ## Deployment Plan
 
 Local qualification probes only. No workload execution or live infrastructure actions.
