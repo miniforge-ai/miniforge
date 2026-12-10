@@ -106,6 +106,17 @@
     (is (= "a\\\nb" (sut/unescape-literal-text "a\\\\\\nb"))
         "three backslashes then n = escaped backslash, then a real newline")))
 
+(deftest ^{:stratum 0} inline-arrays-split-only-between-items-test
+  (testing "a comma inside quotes or a brace group stays in its item"
+    (are [raw expected] (= expected (sut/parse-frontmatter-value raw))
+      "[\"src/{a,b}/**\", \"x\"]"     ["src/{a,b}/**" "x"]
+      "[src/{a,b}/**, x]"             ["src/{a,b}/**" "x"]
+      "['{x,y}.md', \"*.{c,h}\"]"     ["{x,y}.md" "*.{c,h}"]
+      "[\"a, b\"]"                    ["a, b"]
+      "[\"say \\\"hi, there\\\"\"]"  ["say \\\"hi, there\\\""]
+      "[a, b]"                        ["a" "b"]
+      "[]"                            [])))
+
 (deftest ^{:stratum 0} unescape-literal-text-passes-non-strings-through-test
   (testing "parsed booleans and inline arrays are returned as-is"
     (are [v] (= v (sut/unescape-literal-text v))

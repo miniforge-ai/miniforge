@@ -37,6 +37,24 @@
     (and (str/starts-with? s "'")  (str/ends-with? s "'"))  (subs s 1 (dec (count s)))
     :else s))
 
+;; A comma separates items only outside quotes and outside a `{...}`
+;; group, so a brace glob such as `src/{a,b}/**` stays one item, quoted or
+;; not. A backslash inside double quotes keeps the next character literal.
+(defn- ^{:stratum 0} split-array-items
+  "The items of an inline array's inner text, untrimmed."
+  [inner]
+  (loop [[c & more :as cs] (seq inner) open-quote nil depth 0 item (StringBuilder.) items []]
+    (cond
+      (empty? cs) (conj items (str item))
+      (and (= open-quote \") (= c \\) more)
+      (recur (next more) open-quote depth (.append (.append item c) (first more)) items)
+      open-quote (recur more (when-not (= c open-quote) open-quote) depth (.append item c) items)
+      (#{\" \'} c) (recur more c depth (.append item c) items)
+      (= c \{) (recur more nil (inc depth) (.append item c) items)
+      (and (= c \}) (pos? depth)) (recur more nil (dec depth) (.append item c) items)
+      (and (= c \,) (zero? depth)) (recur more nil depth (StringBuilder.) (conj items (str item)))
+      :else (recur more nil depth (.append item c) items))))
+
 (def ^{:stratum 0} ^:private escape-sequence-re
   "One backslash plus the character it escapes. `.` excludes a newline, so a
    value's trailing lone backslash simply does not match and survives as-is."
@@ -86,8 +104,7 @@
                   str/trim)]
     (if (str/blank? inner)
       []
-      (->> (str/split inner #",")
-           (mapv (comp strip-quotes str/trim))))))
+      (mapv (comp strip-quotes str/trim) (split-array-items inner)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

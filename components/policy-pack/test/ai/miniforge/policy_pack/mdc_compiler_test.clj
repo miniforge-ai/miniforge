@@ -524,6 +524,13 @@
       (is (= ["a/**" "b/**"] (get-in inline [:rule/applies-to :exclude-globs])))
       (is (= ["a/**"] (get-in single [:rule/applies-to :exclude-globs])))))
 
+  (testing "a brace glob in an inline array stays one glob"
+    (let [rule (:rule (sut/mdc->rule
+                       "x.mdc" (str "---\ndewey: \"001\"\nglobs: [\"src/**/*.{clj,cljc}\"]\n"
+                                    "excludeGlobs: [\"{vendor,dist}/**\", \"x\"]\n---\nBody")))]
+      (is (= ["src/**/*.{clj,cljc}"] (get-in rule [:rule/applies-to :file-globs])))
+      (is (= ["{vendor,dist}/**" "x"] (get-in rule [:rule/applies-to :exclude-globs])))))
+
   (testing "excludeGlobs is kept without globs — an alwaysApply rule is still
             path-tested by scanners and gates, so the carve-out must reach them"
     (let [content (str "---\ndewey: \"001\"\nalwaysApply: true\n"
