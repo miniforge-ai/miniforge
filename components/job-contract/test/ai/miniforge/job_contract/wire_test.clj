@@ -81,6 +81,16 @@
                               [contract/ControlRequest (assoc control :kind :approve-all)]]]
         (is (= :fault (:anomaly/type (contract/write-value schema value))) (pr-str value))))))
 
+(deftest ^{:stratum 0} test-ratios-are-never-written
+  (testing "given an input holding a ratio, which Cheshire would write as a rounded double → a fault, no text"
+    (let [submit (contract/read-submit (f/->json (f/submit-body)))]
+      (is (= [:fault :anomalies.job-contract/invalid-record]
+             ((juxt :anomaly/type :anomaly/subtype)
+              (contract/write-value contract/SubmitRequest (assoc-in submit [:inputs "n"] 9007199254740993/2)))))
+      (testing "and the same value as a decimal → written with every digit"
+        (is (str/includes? (contract/write-value contract/SubmitRequest (assoc-in submit [:inputs "n"] 4503599627370496.5M))
+                           "4503599627370496.5"))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-requests-write-back-as-read

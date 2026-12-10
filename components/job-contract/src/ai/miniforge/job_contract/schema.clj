@@ -68,8 +68,13 @@
   "Any JSON value as the wire reader returns it: string keys, vector
    arrays, integers as longs or bigints, decimals as BigDecimal so no
    digit is lost. A number beyond a double's range is refused, since a
-   client reading numbers as doubles would get infinity."
-  [:schema {:registry {::json [:or :nil :boolean [:and number? [:> ##-Inf] [:< ##Inf]] :string
+   client reading numbers as doubles would get infinity. So is a ratio:
+   the reader never makes one, and Cheshire writes one as a double,
+   dropping digits."
+  [:schema {:registry {::json [:or :nil :boolean
+                               [:and number? [:fn {:error/message (msg/t :schema/ratio)} (complement ratio?)]
+                                [:> ##-Inf] [:< ##Inf]]
+                               :string
                                [:vector [:ref ::json]]
                                [:map-of :string [:ref ::json]]]}}
    ::json])

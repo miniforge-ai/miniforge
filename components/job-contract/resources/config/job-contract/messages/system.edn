@@ -12,4 +12,5 @@
 
   ;; Cross-field refusals (schema.clj)
   :schema/blank-text           "must hold more than whitespace"
+  :schema/ratio                "must be an integer or a decimal, not a ratio"
   :schema/control-inconsistent "payload or expected state does not fit the control kind"}}
