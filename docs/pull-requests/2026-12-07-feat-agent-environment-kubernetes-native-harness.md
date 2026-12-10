@@ -183,6 +183,10 @@ check after the install: a server-side dry run of a namespace create as the acco
 by the policy. On kind it was refused with the policy's message, and nothing was created; on a
 renamed copy installed without the policy binding (then deleted), the same dry run was admitted.
 
+Enforcement of both policies has been shown on kind only. The account's delete and exec rights are safe
+only where the API server enforces them, so before an operator uses the provider on another cluster,
+run `bb test:native` there with the provider's token. The K3s run (Testing Plan item 7) is pending.
+
 ## Related Issues/PRs
 
 Issue #2507; parent tracker issue #2439; builds on #2666; includes #2709 (TLS hostname pin), which
