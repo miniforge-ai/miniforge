@@ -19,7 +19,8 @@
   "Whether the PR monitor may start a change-request fix. The fix loop
    writes and commits in the monitor's worktree and then pushes the PR's
    head branch by name, so the worktree must have that branch checked out,
-   at exactly the PR's polled head commit or the commit this monitor
+   with no uncommitted or untracked files (the implementer collects every
+   dirty file into its fix), at exactly the PR's polled head commit or the commit this monitor
    pushed on top of it (an earlier fix this cycle). Any other commit could
    be unpublished local history that the push would publish. A matching
    name alone is not enough: a fork's PR from its own `main` would then
@@ -71,6 +72,12 @@
     (when (and branch sha)
       {:branch branch :sha sha})))
 
+(defn ^{:stratum 1} dirty?
+  "True when `worktree-path` has uncommitted changes or untracked files,
+   or git cannot say."
+  [worktree-path]
+  (not= "" (git-output worktree-path "status" "--porcelain" "--untracked-files=all")))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} fix-refusal
@@ -99,4 +106,11 @@
           (log/warn logger :pr-monitor :handler/worktree-not-on-pr-branch
                     {:message message :data {:pr-number (:pr/number pr-info)}}))
         (schema/failure :fix message {:reason :worktree-not-on-pr-branch
-                                      :pr/branch branch :pr/sha sha :checked-out head})))))
+                                      :pr/branch branch :pr/sha sha :checked-out head}))
+
+      (dirty? worktree-path)
+      (let [message (messages/system-t :monitor/worktree-dirty {:path worktree-path})]
+        (when logger
+          (log/warn logger :pr-monitor :handler/worktree-dirty
+                    {:message message :data {:pr-number (:pr/number pr-info)}}))
+        (schema/failure :fix message {:reason :worktree-dirty})))))

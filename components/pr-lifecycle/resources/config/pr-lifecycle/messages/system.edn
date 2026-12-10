@@ -27,6 +27,10 @@
   :monitor/worktree-not-on-pr-branch
   "Not fixing: {path} has {checked-out} at {head} checked out, not the PR branch {branch} at {sha} or at a fix this monitor pushed on top of it. This comment is skipped and not retried; the monitor fixes only the PR whose head it has checked out."
 
+  ;; monitor-fix-guard — the fix would commit and push every dirty file
+  :monitor/worktree-dirty
+  "Not fixing: {path} has uncommitted changes or untracked files, which the fix would commit and push with it. This comment is skipped and not retried; commit, stash or remove them first."
+
   :monitor-state/invalid-watermarks
   "PR monitor watermarks file {path} does not hold a map of PR number to watermark; miniforge will not overwrite it."
 

@@ -17,7 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.monitor-fix-guard-test
   "A change-request fix starts only with a generate-fn and the PR's branch
-   checked out in the monitor's worktree."
+   checked out, clean, in the monitor's worktree."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
@@ -48,11 +48,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} temp-repo
-  "A git repository on branch feat/x with one commit; returns its path."
+  "A git repository on branch feat/x with one commit of README; returns
+   its path."
   []
   (let [dir (str (fs/create-temp-dir))]
     (git! dir "init" "-q" "-b" "feat/x")
-    (git! dir "commit" "-q" "--allow-empty" "-m" "pr head")
+    (spit (str dir "/README") "readme")
+    (git! dir "add" "README")
+    (git! dir "commit" "-q" "-m" "pr head")
     dir))
 
 (deftest ^{:stratum 1} fix-refusal-test
@@ -69,7 +72,8 @@
         (is (= :worktree-not-on-pr-branch
                (:reason (sut/fix-refusal (config calls) {:pr/branch "main" :pr/sha "fork-tip"} nil))))))
     (testing "the PR's branch at its polled head, or at the fix this monitor pushed on top of it"
-      (with-redefs [sut/checked-out-branch (constantly {:branch "feat/x" :sha "c2"})]
+      (with-redefs [sut/checked-out-branch (constantly {:branch "feat/x" :sha "c2"})
+                    sut/dirty? (constantly false)]
         (is (nil? (sut/fix-refusal (config calls) {:pr/branch "feat/x" :pr/sha "c2"} nil)))
         (is (nil? (sut/fix-refusal (config calls) {:pr/branch "feat/x" :pr/sha "c1"} "c2")))))
     (is (zero? @calls))))
@@ -97,6 +101,7 @@
           pr-info {:pr/number 7 :pr/branch "feat/x" :pr/sha "c1"}
           fix! #(handlers/handle-change-request monitor pr-info {:comment {:comment/id % :comment/body "Rename foo"}})]
       (with-redefs [sut/checked-out-branch (fn [_] {:branch "feat/x" :sha @head})
+                    sut/dirty? (constantly false)
                     state/get-or-create-budget (fn [_ pr-number] (budget/create-budget pr-number {}))
                     state/change-budget! (fn [_ _ pr-budget f & _] (f pr-budget))
                     fix-loop/run-fix-loop (fn [& _] {:success? true :commit-sha (reset! head (str "f" (swap! fixes inc)))})
@@ -116,6 +121,15 @@
     (try
       (testing "branch and commit are read from the checkout"
         (is (= {:branch "feat/x" :sha pr-sha} (sut/checked-out-branch dir))))
+      (testing "an untracked file, or a change to a tracked one, would be committed with the fix"
+        (spit (str dir "/notes.txt") "local notes")
+        (is (= :worktree-dirty (:reason (sut/fix-refusal {:worktree-path dir :generate-fn (fn [& _])}
+                                                         {:pr/branch "feat/x" :pr/sha pr-sha} nil))))
+        (fs/delete (str dir "/notes.txt"))
+        (spit (str dir "/README") "edited")
+        (is (sut/dirty? dir))
+        (git! dir "checkout" "-q" "--" "README")
+        (is (not (sut/dirty? dir))))
       (testing "a local commit on top of the PR's head that this monitor did not push is refused"
         (git! dir "commit" "-q" "--allow-empty" "-m" "unpushed")
         (is (= :worktree-not-on-pr-branch
