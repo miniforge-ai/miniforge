@@ -4,19 +4,18 @@
 (ns ai.miniforge.effect-transaction.stored-bytes
   "The bytes the store writes for a record, and the record it reads back.
 
-   A record crosses the disk as its EDN wire form (instants as ISO-8601
-   strings), printed and encoded as UTF-8. Some values print as text that
-   reads back as another value: the symbols `nil`, `true` and `1` read as
-   nil, true and 1, a symbol or keyword holding a space reads as two
-   tokens, a Float reads as a Double, and a lone surrogate is written as
-   `?`. Some print as text that does not read at all, such as an Instant
-   outside an instant field (`#object`). `lossless` reads its own bytes
-   back and returns them only when they read back as the wire form. Like
-   the runtime-signing canonical encoder, both encoders print readably
-   whatever the caller's printer bindings."
+   A record crosses the disk as its EDN wire form, printed by
+   `wire-text/print-wire` and encoded as UTF-8, and is read back by
+   `wire-text/read-wire`. Some values print as text that reads back as
+   another value: the symbols `nil`, `true` and `1` read as nil, true and
+   1, a symbol or keyword holding a space reads as two tokens, a Float
+   reads as a Double, and a lone surrogate is written as `?`. `lossless`
+   reads its own bytes back and returns them only when they read back as
+   the wire form. `wire-text` fixes the printer bindings, so the caller's
+   cannot change the bytes."
   (:require
    [ai.miniforge.effect-transaction.codec :as codec]
-   [clojure.edn :as edn])
+   [ai.miniforge.effect-transaction.wire-text :as wire-text])
   (:import
    [java.nio.charset StandardCharsets]))
 
@@ -25,14 +24,12 @@
 (defn- ^{:stratum 0} print-wire
   "UTF-8 bytes of `wire` printed as EDN. A lone surrogate becomes `?`."
   ^bytes [wire]
-  (binding [*print-length* nil *print-level* nil *print-meta* false
-            *print-namespace-maps* false *print-dup* false *print-readably* true]
-    (.getBytes ^String (pr-str wire) StandardCharsets/UTF_8)))
+  (.getBytes ^String (wire-text/print-wire wire) StandardCharsets/UTF_8))
 
 (defn- ^{:stratum 0} read-wire
   "The EDN value `bs` holds as UTF-8 text. Throws when it does not read."
   [^bytes bs]
-  (edn/read-string (String. bs StandardCharsets/UTF_8)))
+  (wire-text/read-wire (String. bs StandardCharsets/UTF_8)))
 
 ;------------------------------------------------------------------------------ Layer 1
 

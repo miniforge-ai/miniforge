@@ -63,11 +63,18 @@ never looked at the envelope, so the record did not show that the runtime ever d
   (subtype `:anomalies.effect-transaction/unstorable`) before writing anything. The new `stored_bytes` namespace holds
   the store's encoder and decoder; `create!` writes the bytes `lossless` returns, which prints the record's wire form
   and returns the bytes only when they read back equal. This covers each value whose printed form reads back as
-  another value (the symbols `nil`, `true` and `1`, a Float, a lone surrogate) or does not read (a symbol or keyword
-  holding a space, an Instant outside an instant field). Before, such a proposal was recorded; commit then refused it
-  as `envelope-unsigned`, or could not read it (`:fault`). Both encoders print with fixed printer bindings, like the
-  runtime-signing canonical encoder. A non-`inst?` instant field in a new record is now `:invalid-input` instead of a
-  write `:fault`. Lifecycle changes (`replace!`) are written without the check; see the note for review.
+  another value (the symbols `nil`, `true` and `1`, a Float, a lone surrogate, a symbol or keyword holding a space).
+  Before, such a proposal was recorded; commit then refused it as `envelope-unsigned`. A non-`inst?` instant field in a
+  new record is now `:invalid-input` instead of a write `:fault`. Lifecycle changes (`replace!`) are written without the
+  check; see the note for review.
+11. Merge with main after #2753: the store's text now comes from `wire-text`, which prints every instant as `#inst`,
+  reads it back as an Instant and fixes the printer bindings. `stored_bytes` prints and reads through it, and
+  `persist!` normalizes a record's instants before encoding and returns the normalized record, as main does. An
+  Instant outside an instant field now reads back as written, so a proposal holding one is recorded, not refused.
+  Because the store now reads every nested java.util.Date back as an Instant, `bind` signs the record with its
+  instants normalized the same way. Without that, the OPSV PR proposal, which holds a copy of its envelope whose
+  `:envelope/at` is a Date, failed commit as `envelope-unsigned` (26 assertions in `phase-opsv/pr_boundary_test`).
+  A new test proposes and commits such a proposal; the mutant without the normalization fails it.
 
 ## Testing Plan
 
@@ -117,11 +124,11 @@ stop) and `check-rebound-count` (baseline restoration) provider tests. The bindi
 (not succeeded, no mutation) still hold. The `check-independent-pin` cases still stop at the issued-grant pin, as
 before.
 
-Note for review: the round-trip check runs on new records only. Running it on lifecycle changes too fails
-`phase-opsv/pr_boundary_test/authority-store-failure-preserves-diagnostics-and-refuses-post-test` (2 assertions): its
-effect reports an anomaly, whose `:anomaly/at` is an Instant, as `:effect/observed`. The store writes that record
-today, but it prints as `#object[java.time.Instant ...]` and cannot be read back. Refusing the write would leave a
-fired effect's outcome unrecorded, so that change is left for a separate decision.
+Note for review: the round-trip check runs on new records only. Before #2753, running it on lifecycle changes too
+failed `phase-opsv/pr_boundary_test/authority-store-failure-preserves-diagnostics-and-refuses-post-test`: its effect
+reports an anomaly, whose `:anomaly/at` is an Instant, as `:effect/observed`, which printed as `#object[...]`. That
+Instant now reads back. Refusing a lifecycle write for any other such value would still leave a fired effect's
+outcome unrecorded, so that change is left for a separate decision.
 
 ## Deployment Plan
 

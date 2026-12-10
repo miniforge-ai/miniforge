@@ -16,11 +16,13 @@
    the millisecond, whatever `inst?` type the envelope holds. The OPSV PR
    receipt keeps a copy of the envelope whose `:envelope/at` is a
    millisecond java.util.Date, and that copy still verifies. The record
-   stores and binds the envelope in that form, the one the store reads
-   back, so an unchanged proposal still verifies at commit."
+   stores and binds the envelope in that form, and its other instants as
+   `wire-text` stores them, the form the store reads back, so an unchanged
+   proposal still verifies at commit."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.messages :as msg]
+   [ai.miniforge.effect-transaction.wire-text :as wire-text]
    [ai.miniforge.runtime-signing.interface :as signing])
   (:import
    [java.time Instant]
@@ -67,23 +69,27 @@
         (catch Exception _ envelope)))))
 
 (defn ^{:stratum 1} bind
-  "`t`, its envelope's `:envelope/at` normalized as the envelope signature
-   covers it, carrying the runtime signature over its binding fields; `t`
-   so normalized but unsigned when the key cannot load (commit then
-   refuses it). The store reads a java.util.Date back as an Instant, so
-   binding the Date would not verify at commit. A binding the signer
-   cannot encode losslessly (a char, a path, a lone surrogate, nesting
-   past its depth bound) is an `:invalid-input` anomaly."
+  "`t` with every instant as the store reads it back (`wire-text`) and its
+   envelope's `:envelope/at` as the envelope signature covers it, carrying
+   the runtime signature over its binding fields; `t` so normalized but
+   unsigned when the key cannot load (commit then refuses it). The store
+   reads every java.util.Date back as an Instant, so binding a Date, such
+   as the one in the OPSV proposal's copy of its envelope, would not verify
+   at commit. A binding that cannot be normalized (a Date and an Instant of
+   one moment as two keys) or encoded losslessly (a char, a path, a lone
+   surrogate, nesting past its depth bound) is an `:invalid-input` anomaly."
   [t]
-  (let [key-bytes (signing/load-or-create-key!)
-        t (cond-> t (contains? t :effect/envelope) (update :effect/envelope normalize-at))]
-    (if (anomaly/anomaly? key-bytes)
-      t
-      (try
-        (assoc t :effect/signature (signing/sign key-bytes (select-keys t binding-keys)))
-        (catch Exception e
-          (anomaly/anomaly :invalid-input (msg/t :record/unencodable)
-                           {:effect/id (:effect/id t) :error (ex-message e)}))))))
+  (let [key-bytes (signing/load-or-create-key!)]
+    ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
+    (try
+      (let [t (cond-> (wire-text/normalize-instants t)
+                (contains? t :effect/envelope) (update :effect/envelope normalize-at))]
+        (if (anomaly/anomaly? key-bytes)
+          t
+          (assoc t :effect/signature (signing/sign key-bytes (select-keys t binding-keys)))))
+      (catch Exception e
+        (anomaly/anomaly :invalid-input (msg/t :record/unencodable)
+                         {:effect/id (:effect/id t) :error (ex-message e)})))))
 
 (defn ^{:stratum 1} binding-signed?
   "True only when `t` carries this runtime's signature over its binding."

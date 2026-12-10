@@ -91,11 +91,11 @@
 
 (deftest ^{:stratum 1} a-proposal-that-reads-back-as-another-value-is-refused-test
   ;; Each value prints as EDN that reads back as another value (nil, true,
-  ;; 1, two tokens, a Double, "?") or cannot be read at all (an Instant
-  ;; prints as #object). Refused with or without an envelope to sign.
+  ;; 1, two tokens, a Double, "?"). Refused with or without an envelope to
+  ;; sign.
   (doseq [[label value] [[:nil-symbol (symbol "nil")] [:true-symbol (symbol "true")]
                          [:number-symbol (symbol "1")] [:spaced-symbol (symbol "a b")]
-                         [:spaced-keyword (keyword "a b")] [:instant now]
+                         [:spaced-keyword (keyword "a b")]
                          [:float (float 1.1)] [:lone-surrogate (str (char 0xD800))]]
           envelope [nil (fx/sign-envelope {:envelope/id (random-uuid) :envelope/decision :allow})]]
     (testing (str (name label) (when envelope " with an envelope"))
@@ -110,7 +110,7 @@
         (is (= [] (fx/list-records dir)) "nothing is recorded")))))
 
 (deftest ^{:stratum 1} a-proposal-that-reads-back-unchanged-is-recorded-test
-  (doseq [value [\x (Date/from now) 1.5 (str "line" \newline "\"quoted\"") 'nil-ish :ns/k]]
+  (doseq [value [\x (Date/from now) now 1.5 (str "line" \newline "\"quoted\"") 'nil-ish :ns/k]]
     (let [dir (tmp-dir)
           t (fx/propose! dir {:effect-class :effect/merge :grant-id (random-uuid)
                               :proposal {:pr/title value}}
@@ -143,7 +143,7 @@
         (is (= :proposed (:effect/state from-disk)))
         (is (= (:effect/proposal t) (:effect/proposal from-disk)))
         (is (= now (:effect/at from-disk))
-            "the instant round-trips — EDN has no Instant reader, so it crosses as ISO-8601")))
+            "the instant round-trips — a top-level instant field crosses as ISO-8601 text")))
     (testing "an absent id reads as nil, not a fabricated record"
       (is (nil? (fx/read-record dir (random-uuid)))))))
 

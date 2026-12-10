@@ -21,6 +21,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.messages :as msg]
    [ai.miniforge.effect-transaction.stored-bytes :as stored-bytes]
+   [ai.miniforge.effect-transaction.wire-text :as wire-text]
    [clojure.java.io :as io])
   (:import
    [java.io File]
@@ -99,23 +100,28 @@
 
 (defn- ^{:stratum 1} read-file
   [^File file]
+  ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
   (try
     (stored-bytes/decode (Files/readAllBytes (.toPath file)))
     (catch Exception ex
       (read-failure file ex))))
 
 (defn- ^{:stratum 1} persist!
-  "Write the bytes `encode` makes of `record` through `publish!`, or
-   refuse, writing nothing, when `encode` returns nil."
+  "Write the bytes `encode` makes of `record`, with every instant an
+   Instant as a later read gives it back, through `publish!`. Returns that
+   record, so it can be the next transition's expected value. Refuses,
+   writing nothing, when `encode` returns nil."
   [^File target record encode publish!]
   (let [^File tmp (temp-file target)]
+    ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
     (try
-      (if-let [bs (encode record)]
-        (do (io/make-parents target)
-            (io/copy bs tmp)
-            (publish! tmp target)
-            record)
-        (unstorable record))
+      (let [stored (wire-text/normalize-instants record)]
+        (if-let [bs (encode stored)]
+          (do (io/make-parents target)
+              (io/copy bs tmp)
+              (publish! tmp target)
+              stored)
+          (unstorable record)))
       (catch FileAlreadyExistsException _
         (id-conflict record))
       (catch Exception ex
@@ -200,3 +206,6 @@
       files
       (let [records (into [] xform files)]
         (or (some anomaly-value records) records)))))
+
+(comment
+  (read-record "/tmp/fx-store" (random-uuid)))

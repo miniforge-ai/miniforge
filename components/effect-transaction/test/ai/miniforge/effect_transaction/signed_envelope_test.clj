@@ -110,6 +110,27 @@
         (is (= :succeeded (:effect/state done)) "the unchanged proposal commits")
         (is (= 1 calls))))))
 
+(deftest ^{:stratum 1} a-proposal-holding-a-date-commits-test
+  ;; The OPSV PR proposal holds a copy of its envelope whose :envelope/at is a
+  ;; java.util.Date. The store keeps every instant as an Instant, so the binding
+  ;; signs the proposal in that form and still verifies at commit.
+  (let [dir (fixture/tmp-dir)
+        g (fixture/merge-grant)
+        envelope (fx/sign-envelope allowing)
+        copy (assoc envelope :envelope/at (Date. (inst-ms fixture/now)))
+        t (fx/propose! dir {:effect-id (get-in g [:grant/scope :effect/id])
+                            :effect-class :effect/merge
+                            :grant-id (:grant/id g)
+                            :envelope-id (:envelope/id envelope)
+                            :envelope envelope
+                            :proposal (assoc fixture/merge-proposal :opsv/envelope copy)}
+                       fixture/now)
+        stored (fx/read-record dir (:effect/id t))
+        [done calls] (commit-calls dir t g)]
+    (is (= t stored) "propose! returns the record the store reads back")
+    (is (= :succeeded (:effect/state done)))
+    (is (= 1 calls))))
+
 (deftest ^{:stratum 1} a-proposal-that-cannot-be-signed-is-refused-test
   (doseq [[label value] [[:char \x] [:lone-surrogate (str (char 0xD800))]]]
     (testing (name label)
