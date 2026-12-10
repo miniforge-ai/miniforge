@@ -40,7 +40,9 @@ When the implementer writes beyond its declared files, that stand-in fails open.
    - New `declared-scope`: the existing strict-priority resolution (`:task/scope`, then `:task/files-in-scope`, then
      the intent's `:scope`), extracted unchanged.
    - New `artifact-paths` and `changed-outside`: the paths the artifact under review records as changed
-     (`:code/files` paths and `:code/file-paths`), cleaned, minus those the declared scope covers.
+     (`:code/files` paths and `:code/file-paths`), cleaned, minus those the declared scope covers. The artifact is
+     resolved with the reviewer's own `artifact/extract-artifact-and-id` (`:task/artifact`, then `:artifact`, then the
+     input), so the scope covers the same artifact the gates check.
    - `effective-review-scope` returns the declared scope followed by those paths. It still raises when no level
      declares a scope; changed files alone do not stand in for one.
    - Both callers follow: the prompt's Scope section lists the added files, and the post-LLM partition keeps findings
@@ -80,11 +82,12 @@ implementer into adjacent files.
   blocking finding on the unplanned `tool-policy.edn` write stays in `:review/issues` and `:review/blocking-issues`;
   one on an untouched file stays an observation; the prompt's Scope section lists the unplanned write.
 - `reviewer/scope_test`: the scope adds changed paths in artifact order, adds nothing the declared scope covers, reads
-  paths-only artifacts and artifacts passed as the input, dedupes and trims, and still raises with no declared scope.
+  paths-only artifacts and artifacts under `:artifact` or passed as the input, dedupes and trims, and still raises with
+  no declared scope.
   `review-adds-exactly-the-curator-scope-deviations-test` pins agreement with the curator, including a sibling file
   that shares a directory's name prefix.
-- On `main` the new assertions fail (9 failures); on this branch the reviewer, scope, prompts, curator and
-  implementer task-section tests pass: 75 tests, 357 assertions.
+- On `main` the new assertions fail (10 failures); on this branch the reviewer, scope, prompts, curator and
+  implementer task-section tests pass: 75 tests, 358 assertions.
 
 ## Deployment Plan
 

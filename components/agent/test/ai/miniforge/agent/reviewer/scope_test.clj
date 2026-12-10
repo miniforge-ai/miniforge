@@ -199,6 +199,13 @@
              {:task/files-in-scope [planned-file]
               :task/artifact {:code/file-paths [(first unplanned-files) planned-file]}}))))
 
+  (testing "given the artifact under `:artifact`, as the reviewer also accepts →
+            its files count as changes"
+    (is (= [planned-file (first unplanned-files)]
+           (scope/effective-review-scope
+             {:task/files-in-scope [planned-file]
+              :artifact (artifact-changing [(first unplanned-files)])}))))
+
   (testing "given the artifact as the input itself → its files count as changes"
     (is (= [planned-file (first unplanned-files)]
            (scope/effective-review-scope

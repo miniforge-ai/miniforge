@@ -22,6 +22,7 @@
    outside them: findings in scope drive the verdict, the rest are advisory.
    A task without a declared scope is a programmer error."
   (:require [ai.miniforge.agent.messages :as msg]
+            [ai.miniforge.agent.reviewer.artifact :as artifact]
             [ai.miniforge.agent.scope-paths :as paths]
             [clojure.string :as str]))
 
@@ -38,11 +39,12 @@
        not-empty))
 
 (defn- ^{:stratum 0} artifact-paths
-  "The paths the artifact under review records the task changing."
+  "The paths the artifact under review records the task changing, resolved
+   the way the reviewer resolves the artifact its gates check."
   [input]
-  (let [artifact (get input :task/artifact input)]
-    (concat (keep :path (:code/files artifact))
-            (:code/file-paths artifact))))
+  (let [[reviewed _] (artifact/extract-artifact-and-id input)]
+    (concat (keep :path (:code/files reviewed))
+            (:code/file-paths reviewed))))
 
 ;; Per-file matching
 (defn ^{:stratum 0} in-scope-issue?
