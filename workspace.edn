@@ -28,17 +28,18 @@
             ;; Opt-in development-agent environments (#2439). No base yet, so
             ;; every brick is listed; no default project may depend on them.
             "agent-environments" {:alias "ae"
-                                  :necessary ["agent-environment" "agent-environment-kubernetes" "agent-worker"
+                                  :necessary ["agent-environment" "agent-environment-kubernetes"
+                                              "agent-environment-readiness" "agent-worker"
                                               "anomaly" "content-hash"
                                               "execution-grant" "file-durability"
                                               "kubernetes-target" "messages" "subprocess" "tenancy"]}
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
             ;; listed.
             "qualification" {:alias "qual"
-                             :necessary ["anomaly" "content-hash" "messages" "qualification"]}
+                             :necessary ["anomaly" "content-hash" "file-durability" "messages" "qualification" "resource-cleanup"]}
             ;; :necessary holds test-only bricks (the project's :test alias).
             "data-foundry"   {:alias "df"
-                              :necessary ["dataset" "pipeline-pack" "pipeline-plan"]}
+                              :necessary ["dataset" "pipeline-pack" "pipeline-plan" "qualification"]}
             "miniforge-core" {:alias "core"
                               ;; Runtime-loaded via phase/namespaces.edn resource discovery
                               ;; (see components/phase/src/ai/miniforge/phase/loader.clj) and
@@ -54,7 +55,6 @@
                                           "pr-sync"
                                           "repo-dag"
                                           "reporting"
-                                          "task-executor"
                                           ;; Packaged ownership boundary; application wiring
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
@@ -93,7 +93,6 @@
                                           "pr-label-watcher"
                                           "repo-dag"
                                           "reporting"
-                                          "task-executor"
                                           ;; Packaged ownership boundary; application wiring
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
@@ -133,7 +132,6 @@
                                           "policy"
                                           "repo-dag"
                                           "reporting"
-                                          "task-executor"
                                           ;; Packaged ownership boundary; application wiring
                                           ;; lands in a later Ariadne 3a change.
                                           "tenancy"
@@ -153,6 +151,7 @@
                                           "bb-etl-runner"
                                           "bb-generate-icon"
                                           "bb-platform"
+                                          "bb-qualify"
                                           "bb-r2"
                                           "bb-task-classpath"
                                           "bb-test-runner"]}}}

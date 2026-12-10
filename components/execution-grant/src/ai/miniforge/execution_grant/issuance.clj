@@ -24,6 +24,7 @@
    [ai.miniforge.execution-grant.issuance.policy :as policy]
    [ai.miniforge.execution-grant.issuance.selection :as selection]
    [ai.miniforge.execution-grant.messages :as msg]
+   [ai.miniforge.execution-grant.signature :as signature]
    [ai.miniforge.execution-grant.temporal :as temporal]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -67,10 +68,13 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(defn ^{:stratum 2} issue [breach-dir request now]
+(defn ^{:stratum 2} issue
+  "Issue a policy-derived grant signed by the runtime key, or the refusal
+   or key anomaly."
+  [breach-dir request now]
   (let [options (prepare breach-dir request now)]
     (if (anomaly/anomaly? options)
       options
-      (core/issue options (temporal/->instant now)))))
+      (signature/sign (core/issue options (temporal/->instant now))))))
 
 (comment ::one-runtime-issuer-and-one-breach-history-gate)

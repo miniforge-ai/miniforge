@@ -44,6 +44,7 @@
         ai.miniforge/decision-envelope         {:local/root "../../components/decision-envelope"}
         ai.miniforge/effect-transaction        {:local/root "../../components/effect-transaction"}
         ai.miniforge/execution-grant           {:local/root "../../components/execution-grant"}
+        ai.miniforge/runtime-signing           {:local/root "../../components/runtime-signing"}
         ai.miniforge/kubernetes-target         {:local/root "../../components/kubernetes-target"}
         ai.miniforge/failure-classifier        {:local/root "../../components/failure-classifier"}
         ai.miniforge/file-durability           {:local/root "../../components/file-durability"}
@@ -60,10 +61,12 @@
 
  :aliases
  {:test {:extra-paths ["../../bases/etl/test"
+                       "../../bases/etl/test-resources"
                        "../../components/workbench-etl-adapter/test"]
          ;; Test-only: no base requires these, so the uberjar leaves them out.
          :extra-deps {ai.miniforge/dataset         {:local/root "../../components/dataset"}
                       ai.miniforge/dataset-schema  {:local/root "../../components/dataset-schema"}
                       ai.miniforge/metric-registry {:local/root "../../components/metric-registry"}
-                      ai.miniforge/pipeline-pack   {:local/root "../../components/pipeline-pack"}}}
+                      ai.miniforge/pipeline-pack   {:local/root "../../components/pipeline-pack"}
+                      ai.miniforge/qualification   {:local/root "../../components/qualification"}}}
   :uberjar {:main ai.miniforge.etl.main}}}
