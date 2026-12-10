@@ -38,7 +38,8 @@
    symbol, a vector whose second element is a keyword or absent, or each
    libspec of a prefix list or prefix vector under its prefix. `ns`
    quotes each clause, so `(quote a)` is a prefix list loading
-   `quote.a`."
+   `quote.a`. A :use clause's options carry `:use true`, as load-libs
+   passes them."
   [form]
   (letfn [(expand [prefix spec]
             (let [lib #(cond->> (str %) prefix (str prefix "."))]
@@ -52,8 +53,8 @@
       (for [clause (drop 2 form)
             :when (and (seq? clause) (contains? #{:require :use} (first clause)))
             spec (rest clause)
-            libspec (expand nil spec)]
-        libspec))))
+            [lib opts] (expand nil spec)]
+        [lib (cond-> opts (= :use (first clause)) (assoc :use true))]))))
 
 (defn- ^{:stratum 0} libspec-aliases
   "[alias namespace] for each alias a libspec binds: Clojure binds both
@@ -64,17 +65,19 @@
 
 (defn- ^{:stratum 0} loaded-lib
   "The namespace a libspec loads, or nil for an alias-only binding
-   (`:as-alias` without `:as`), which loads nothing."
-  [[lib {:keys [as as-alias]}]]
-  (when (or as (not as-alias))
+   (`:as-alias` without `:as`, outside :use), which loads nothing."
+  [[lib {:keys [as as-alias use]}]]
+  (when (or as use (not as-alias))
     lib))
 
 (defn- ^{:stratum 0} ns-form
-  "The first (ns name ...) form among `forms`, else nil: code such as
-   `(set! *warn-on-reflection* true)` may precede it. Its second element
-   is the namespace it declares."
+  "The first (ns name ...) form among `forms` or a top-level `do`'s
+   body, else nil: code such as `(set! *warn-on-reflection* true)` may
+   precede it. Its second element is the namespace it declares."
   [forms]
-  (some #(when (and (seq? %) (= 'ns (first %)) (second %)) %) forms))
+  (let [head? (fn [sym form] (and (seq? form) (= sym (first form))))]
+    (some #(when (and (head? 'ns %) (second %)) %)
+          (mapcat #(tree-seq (partial head? 'do) rest %) forms))))
 
 (defn- ^{:stratum 0} written-keywords
   "The keywords `form` writes, `data?` true when `form` is written: those
@@ -112,15 +115,13 @@
            (and required-before (not (contains? required-before ns))))))
 
 (defn- ^{:stratum 0} ns-source-paths
-  "The non-test paths of `sources` that can declare `ns-name`, sorted,
-   each .clj before any .cljc: Clojure's loader prefers the .clj."
+  "The non-test paths of `sources` that can declare `ns-name`."
   [sources ns-name]
   (let [stem (-> ns-name (str/replace "-" "_") (str/replace "." "/"))
         suffixes [(str stem ".clj") (str stem ".cljc")]]
     (->> sources
          (filter (fn [path] (some #(or (= path %) (str/ends-with? path (str "/" %))) suffixes)))
-         (remove refs/test-path?)
-         (sort-by (juxt #(str/ends-with? % ".cljc") identity)))))
+         (remove refs/test-path?))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -150,12 +151,12 @@
 (defn ^{:stratum 1} carried-keywords
   "The keywords `content` writes (`written-keywords`) in the code Clojure
    loads (`loaded-forms`), an auto-resolved one read through its ns
-   form's name and aliases; nil when `content` is absent or cannot be
-   read. Public for tests."
+   form's name and aliases; nil when `content` cannot be read. Public
+   for tests."
   [content]
   (let [decl (ns-form (loaded-forms (platform/read-forms (str content))))
         aliases (into {:current (second decl)} (mapcat libspec-aliases) (ns-libspecs decl))]
-    (when-let [forms (some-> content str (platform/read-forms aliases))]
+    (when-let [forms (platform/read-forms (str content) aliases)]
       (into #{}
             (comp (mapcat #(written-keywords false %)) (map str) (remove #(str/starts-with? % "::")))
             (loaded-forms forms)))))
@@ -163,23 +164,26 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} carrier-of-ns
-  "{:path :ns :before :after} for the worktree source whose ns form
-   declares `ns-name` (`declared-ns`), or nil; before and after are its
-   `carried-keywords`, before nil when no base source declares it or the
-   base holds syntax-quote output (`syntax-quoted?`), unknown. A
-   changed path's after is `after-of`'s (nil when deleted); an unchanged
-   path's is its base content. The before is the namespace's in `base`'s
-   tree, wherever it was declared, so a carrier moved from .cljc to .clj
-   does not seem to gain its keywords."
+  "{:path :ns :before :after} for the one worktree source that can
+   declare `ns-name`, when it does (`declared-ns`), else nil -- nil too
+   when several can, since which one Clojure loads turns on the
+   classpath. Before and after are its `carried-keywords`. Before is
+   nil, unknown, unless the base tree's one such source declares
+   `ns-name` without syntax-quote output (`syntax-quoted?`); it is read
+   from wherever the base held the namespace, so a carrier moved from
+   .cljc to .clj does not seem to gain its keywords. A changed path's
+   after is `after-of`'s (nil when deleted); an unchanged path's is its
+   base content."
   [{:keys [worktree base changed after-of sources base-sources]} ns-name]
   (let [base-paths (ns-source-paths @base-sources ns-name)
         befores (zipmap base-paths (map #(repo/before-content worktree base %) base-paths))
+        sole #(when (= 1 (count %)) (first %))
         declares? #(= ns-name (declared-ns %))
-        before (first (filter declares? (map befores base-paths)))]
-    (some (fn [path]
-            (let [after (if (contains? changed path) (get after-of path) (get befores path))]
-              (when (declares? after)
-                {:path path :ns ns-name
-                 :before (when-not (syntax-quoted? before) (carried-keywords before))
-                 :after (carried-keywords after)})))
-          (ns-source-paths @sources ns-name))))
+        before (sole (vals befores))
+        [path after] (sole (keep #(when-let [after (if (contains? changed %) (get after-of %) (get befores %))]
+                                    [% after])
+                                 (ns-source-paths @sources ns-name)))]
+    (when (declares? after)
+      {:path path :ns ns-name
+       :before (when (and (declares? before) (not (syntax-quoted? before))) (carried-keywords before))
+       :after (carried-keywords after)})))

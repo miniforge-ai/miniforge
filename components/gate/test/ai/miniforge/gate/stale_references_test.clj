@@ -284,8 +284,10 @@
     (is (= #{"a.b.c" "d"} (route/required-names "(ns x (:require [a.b.c :as c] [d]))"))))
   (testing "given (quote a) in a clause, which ns quotes again → the prefix list it is"
     (is (= #{"quote.a"} (route/required-names "(ns x (:require (quote a)))"))))
-  (testing "given a :use clause, which loads too → its namespaces"
-    (is (= #{"a.b" "c.d"} (route/required-names "(ns x (:use [a.b :only []] c.d))"))))
+  (testing "given a :use clause, which loads too, :as-alias or not → its namespaces"
+    (is (= #{"a.b" "c.d"} (route/required-names "(ns x (:use [a.b :as-alias b :only []] c.d))"))))
+  (testing "given the ns form inside a top-level do → still read"
+    (is (= #{"a.b"} (route/required-names "(do (ns x (:require [a.b])))"))))
   (testing "given code before the ns form → the ns form is still read"
     (is (= #{"a.b"} (route/required-names "(set! *warn-on-reflection* true)\n(ns x (:require [a.b]))"))))
   (testing "given an alias-only binding, which loads nothing → none; beside :as → loaded"
@@ -547,15 +549,23 @@
                                  [["(ns ai.m.c.report)\n(def sample '(comment {:skipped 0}))"
                                    "(ns ai.m.c.report)\n(def sample '{:skipped 0})"]
                                   ["(ns ai.m.c.report)\n(def sample `{:skipped 0})"
-                                   "(ns ai.m.c.report)\n(def sample {:skipped 0})"]])]
+                                   "(ns ai.m.c.report)\n(def sample {:skipped 0})"]
+                                  ["(ns ai.m.c.other)" "(ns ai.m.c.report)\n(defn header [n] {:skipped n})"]])]
       (testing (str "given the same rename while a cleanup rewrites that sibling from " base " to " after " → still denied")
         (let [result (check-after (assoc (ledger-trap-files header) report base)
                                   (assoc (renamed-ledger header) report after))]
           (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
-    (testing "given the same rename while a .cljc that report.clj shadows gains the old key → still denied"
-      (let [shadowed "components/a/src/ai/m/c/report.cljc"
-            result (check-after (assoc (ledger-trap-files header) report "(ns ai.m.c.report)" shadowed "(ns ai.m.c.report)")
-                                (assoc (renamed-ledger header) shadowed "(ns ai.m.c.report)\n(def m {:skipped 0})"))]
+    (doseq [other ["components/a/src/ai/m/c/report.cljc" "components/a/doc/ai/m/c/report.clj"]
+            gainers [[other] [report other]]]
+      (testing (str "given the same rename while " gainers " of report.clj and " other " gain the old key → still denied")
+        (let [result (check-after (assoc (ledger-trap-files header) report "(ns ai.m.c.report)" other "(ns ai.m.c.report)")
+                                  (into (renamed-ledger header) (for [path gainers] [path "(ns ai.m.c.report)\n(def m {:skipped 0})"])))]
+          (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+    (testing "given the same rename while a cleanup makes report.clj readable beside a report.cljc → still denied"
+      (let [body "(ns ai.m.c.report)\n(defn header [n] {:skipped n})"
+            result (check-after (assoc (ledger-trap-files header) report (str body "\n(def bad #\"[\")")
+                                       "components/c/src/ai/m/c/report.cljc" "(ns ai.m.c.report)")
+                                (assoc (renamed-ledger header) report body))]
         (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
     (testing "given the same rename while the ledger moves code from before its ns form → still denied"
       (let [pre "(set! *warn-on-reflection* true)\n"
@@ -579,7 +589,10 @@
   (doseq [[shape before-head after-head]
           [["an alias-only binding" "(ns ai.m.c.ledger)\n"
             "(ns ai.m.c.ledger (:require [ai.m.c.report :as-alias report]))\n"]
-           ["a :use rewritten as a require" "(ns ai.m.c.ledger (:use [ai.m.c.report :only []]))\n"
+           ["a :use rewritten as a require" "(ns ai.m.c.ledger (:use [ai.m.c.report :as-alias report :only []]))\n"
+            "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"]
+           ["an ns form unwrapped from a top-level do"
+            "(do (ns ai.m.c.ledger (:require [ai.m.c.report :as report])))\n"
             "(ns ai.m.c.ledger (:require [ai.m.c.report :as report]))\n"]
            ["a namespace quoted as data" "(ns ai.m.c.ledger)\n"
             "(ns ai.m.c.ledger)\n(def report-ns 'ai.m.c.report)\n"]
