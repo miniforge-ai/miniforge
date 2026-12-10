@@ -19,11 +19,13 @@ language and are upgraded on their own schedule.
 
 1. Miniforge owns the run lifecycle: admission, execution, controls, approvals, acceptance, delivery and the records
    of each.
-2. The caller's identity provider and policy engine plug in through ports. An identity port turns a request into an
-   authenticated principal. A policy port answers whether that principal may take an action on a run.
-3. The contract holds only miniforge's action vocabulary: `:run/submit`, `:run/read`, `:run/control` (cancel, input),
-   `:run/approve` and `:run/accept`. It holds no tenant, role, membership, directory or entitlement shape; those
-   stay in the ports.
+2. The consuming application's identity model plugs in through the two ports of the `caller-identity` component.
+   `Authenticator` turns a request's authentication material into the caller, the principal it acts for and that
+   principal's tenant. `Authorizer` answers whether that acting context may take a run action on a run.
+3. `caller-identity` owns miniforge's run actions: `:run/submit`, `:run/read`, `:run/control`, `:run/approve` and
+   `:run/accept`. The contract maps each control kind to one of them: cancel and input to `:run/control`, the
+   approval and acceptance decisions to `:run/approve` and `:run/accept`. It holds no tenant, role, membership,
+   directory or entitlement shape; those stay behind the ports.
 
 ## Decision
 
@@ -42,8 +44,13 @@ language and are upgraded on their own schedule.
 5. A submit names a workflow by `id` and `version` and carries `inputs`, a JSON object the service checks against
    the inputs that workflow declares. It may ask for `cpu_millicores` and `memory_mib` limits, the two that OCI
    runtimes and Kubernetes both take. A limit above the service's ceiling is refused, never lowered quietly.
-6. Authentication goes through the identity port. Its first adapter, planned in #2508, verifies HMAC-SHA256 signed
-   requests whose canonical form names the acting principal. TLS terminates at the platform ingress.
+6. Every request goes through `Authenticator`, then `Authorizer`. The material asserts the principal it acts for
+   in `:material/principal-id`; each adapter adds and checks its own keys. `Authenticator` answers
+   `{:identity/caller :identity/tenant :identity/principal}`, and the tenant comes from that answer, never from
+   the request. `Authorizer` answers `{:decision/allowed? :decision/reason :decision/policy-revision}`. The
+   reference adapter, for local use and tests, reads a static directory and trusts the caller id it is given.
+   Signed-request authentication is planned in #2508 as an adapter concern; its scheme is not settled. TLS
+   terminates at the platform ingress.
 7. Requests are closed. An unknown field, including any field that names a tenant, role, scope, grant, entitlement,
    approval or acceptance, gets 400 before anything acts on the request. A body is one JSON value with no repeated
    key.
@@ -88,7 +95,7 @@ language and are upgraded on their own schedule.
 ## Alternatives considered
 
 1. Class 2 (first-party): rejected, because the callers are third-party applications with their own release cycle.
-2. OIDC or JWT caller tokens as the first identity adapter: deferred. They need a JOSE library, a JWKS source and
-   key rotation; another identity adapter can take them later without changing this contract.
+2. OIDC or JWT caller tokens in miniforge: deferred. They need a JOSE library, a JWKS source and key rotation; an
+   `Authenticator` adapter can take them later without changing this contract.
 3. Caller-defined job profiles with repository, tool and limit entitlements: rejected. Entitlements are policy
-   data, which belongs to the policy port, and a published workflow already defines what a run does.
+   data, which belongs behind `Authorizer`, and a published workflow already defines what a run does.
