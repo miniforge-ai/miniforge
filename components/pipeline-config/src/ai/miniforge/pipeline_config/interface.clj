@@ -72,9 +72,11 @@
   "Bind an admitted plan for execution: its stages, with the plan's ids and
    dependencies, resolved against this worker's connector refs, dataset refs
    and rule registry, with stage configs from the environment. `supplied` is
-   {:environment <as written> :inputs <map>}; each must hash to the plan's
-   hash, or the result is schema/failure. Returns schema/success with
-   :pipeline."
+   {:environment <as read-env-config reads it> :inputs <map>}; each must
+   hash to the plan's hash, or the result is an :invalid-input
+   schema/failure whose :bind/mismatch names the field. Returns
+   schema/success with :pipeline, whose id is the plan's run id; binding the
+   same plan twice gives equal pipelines."
   [plan supplied resolution-context]
   (plan-binding/bind-plan plan supplied resolution-context))
 

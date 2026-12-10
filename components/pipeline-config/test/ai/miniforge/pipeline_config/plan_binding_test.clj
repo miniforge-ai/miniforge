@@ -24,40 +24,43 @@
    [ai.miniforge.pipeline-config.interface :as pc]
    [ai.miniforge.pipeline-plan.interface :as plan]
    [ai.miniforge.pipeline.interface :as pipeline]
+   [ai.miniforge.schema.interface :as schema]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} request
-  "An ingest and a quality check, with symbolic connector and dataset refs.
-   The environment is as written: its placeholder is not interpolated."
-  {:request/key         "nightly/2026-12-10"
-   :request/pipeline    {:pipeline/name    "Bound"
-                         :pipeline/version "1.0.0"
-                         :pipeline/mode    :full-refresh
-                         :pipeline/input-datasets  []
-                         :pipeline/output-datasets [:ds/clean]
-                         :pipeline/stages  [{:stage/name            "Ingest"
-                                             :stage/family          :ingest
-                                             :stage/connector-ref   :conn/in
-                                             :stage/input-datasets  []
-                                             :stage/output-datasets [:ds/raw]}
-                                            {:stage/name            "Check"
-                                             :stage/family          :validate
-                                             :stage/dependencies    ["Ingest"]
-                                             :stage/input-datasets  [:ds/raw]
-                                             :stage/output-datasets [:ds/clean]
-                                             :stage/config          {:stage/quality-pack {:pack/id    :checks
-                                                                                          :pack/rules [{:rule/type :custom
-                                                                                                        :rule/id   :non-empty}]}}}]}
-   :request/environment {:env/stages {"Ingest" {:path "${PLAN_BINDING_TEST_UNSET}/in.csv"}}}
-   :request/inputs      {:as-of "2026-12-10"}})
+(def ^{:stratum 0} ingest-name "Ingest")
+
+(def ^{:stratum 0} check-name "Check")
+
+(def ^{:stratum 0} host-variable
+  "An environment variable every test host sets, so binding has a
+   placeholder it can resolve."
+  "PATH")
 
 (def ^{:stratum 0} connector-id (random-uuid))
 
 (def ^{:stratum 0} raw-id (random-uuid))
 
 (def ^{:stratum 0} clean-id (random-uuid))
+
+(defn- ^{:stratum 0} placeholder [variable]
+  (str "${" variable "}"))
+
+(defn- ^{:stratum 0} stage
+  "A stage as a request declares it: symbolic dataset refs, no id."
+  [stage-name family inputs outputs & {:as extra}]
+  (merge {:stage/name            stage-name
+          :stage/family          family
+          :stage/input-datasets  inputs
+          :stage/output-datasets outputs}
+         extra))
+
+(defn- ^{:stratum 0} supplied-from
+  "The environment and inputs a worker is handed for `request`."
+  [request]
+  {:environment (:request/environment request)
+   :inputs      (:request/inputs request)})
 
 (defn- ^{:stratum 0} non-empty-check [record]
   {:valid?  (boolean (seq record))
@@ -68,51 +71,70 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} request
+  "An ingest and a quality check with symbolic connector and dataset refs.
+   The environment is as written: its placeholder is unresolved."
+  (let [search-path {:search-path (placeholder host-variable)}
+        pack        {:pack/id    :checks
+                     :pack/rules [{:rule/type :custom
+                                   :rule/id   :non-empty}]}
+        ingest      (stage ingest-name :ingest [] [:ds/raw] :stage/connector-ref :conn/in)
+        check       (stage check-name :validate [:ds/raw] [:ds/clean]
+                           :stage/dependencies [ingest-name]
+                           :stage/config {:stage/quality-pack pack})]
+    {:request/key         "nightly/2026-12-10"
+     :request/pipeline    {:pipeline/name            "Bound"
+                           :pipeline/version         "1.0.0"
+                           :pipeline/mode            :full-refresh
+                           :pipeline/input-datasets  []
+                           :pipeline/output-datasets [:ds/clean]
+                           :pipeline/stages          [ingest check]}
+     :request/environment {:env/stages {ingest-name search-path}}
+     :request/inputs      {:as-of "2026-12-10"}}))
+
 (def ^{:stratum 1} context
-  (pc/create-resolution-context
-   {:connector-refs {:conn/in connector-id}
-    :dataset-refs   {:ds/raw   raw-id
-                     :ds/clean clean-id}
-    :rule-registry  {:non-empty (dq/custom-rule :non-empty non-empty-check)}}))
-
-(def ^{:stratum 1} admitted (plan/admit request nil))
-
-(def ^{:stratum 1} supplied
-  {:environment (:request/environment request)
-   :inputs      (:request/inputs request)})
+  (let [rule (dq/custom-rule :non-empty non-empty-check)]
+    (pc/create-resolution-context
+     {:connector-refs {:conn/in connector-id}
+      :dataset-refs   {:ds/raw   raw-id
+                       :ds/clean clean-id}
+      :rule-registry  {:non-empty rule}})))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-binding-keeps-the-plans-ids
   (testing "given an admitted plan → a valid pipeline with the plan's run id, stage ids and dependencies, the same on every bind"
-    (let [bound    (:pipeline (pc/bind-plan admitted supplied context))
-          again    (:pipeline (pc/bind-plan admitted supplied context))
+    (let [admitted (plan/admit request nil)
+          bound    (:pipeline (pc/bind-plan admitted (supplied-from request) context))
+          again    (:pipeline (pc/bind-plan admitted (supplied-from request) context))
           plan-ids (mapv (juxt :stage/id :stage/dependencies) (:plan/stages admitted))]
-      (is (:success? (pipeline/validate-pipeline bound)))
+      (is (schema/succeeded? (pipeline/validate-pipeline bound)))
       (is (= (:plan/run-id admitted) (:pipeline/id bound)))
       (is (= plan-ids (mapv (juxt :stage/id :stage/dependencies) (:pipeline/stages bound))))
       (is (= bound again)))))
 
 (deftest ^{:stratum 2} test-binding-resolves-the-workers-refs
-  (testing "given this worker's refs, rules and environment → each stage resolved against them"
-    (let [bound  (:pipeline (pc/bind-plan admitted supplied context))
-          ingest (stage-named bound "Ingest")
-          check  (stage-named bound "Check")
+  (testing "given this worker's refs, rules and environment → each stage resolved against them, placeholders interpolated"
+    (let [bound  (:pipeline (pc/bind-plan (plan/admit request nil) (supplied-from request) context))
+          ingest (stage-named bound ingest-name)
+          check  (stage-named bound check-name)
           [rule] (get-in check [:stage/config :stage/quality-pack :pack/rules])]
       (is (= connector-id (:stage/connector-ref ingest)))
       (is (= [raw-id] (:stage/output-datasets ingest)))
       (is (= [[raw-id] [clean-id]] ((juxt :stage/input-datasets :stage/output-datasets) check)))
-      (is (= (get-in supplied [:environment :env/stages "Ingest"]) (:stage/config ingest)))
+      (is (= {:search-path (System/getenv host-variable)} (:stage/config ingest)))
       (is (fn? (:rule/check-fn rule))))))
 
 (deftest ^{:stratum 2} test-other-environment-or-inputs-are-refused
-  (testing "given an environment or inputs other than the admitted ones → a failure naming which"
-    (doseq [[field other]
-            [[:environment (assoc-in supplied [:environment :env/stages "Ingest" :path] "/data/in.csv")]
-             [:environment (dissoc supplied :environment)]
-             [:inputs (assoc-in supplied [:inputs :as-of] "2026-12-11")]
-             [:inputs (dissoc supplied :inputs)]]]
-      (let [result (pc/bind-plan admitted other context)]
-        (is (false? (:success? result)) (pr-str other))
-        (is (= field (:bind/mismatch result)) (pr-str other))
-        (is (= :invalid-input (get-in result [:anomaly :anomaly/type])) (pr-str other))))))
+  (testing "given an environment or inputs other than the admitted ones → an :invalid-input failure naming which"
+    (let [admitted (plan/admit request nil)
+          supplied (supplied-from request)]
+      (doseq [[field other]
+              [[:environment (assoc-in supplied [:environment :env/stages ingest-name :search-path] (System/getenv host-variable))]
+               [:environment (dissoc supplied :environment)]
+               [:inputs (assoc-in supplied [:inputs :as-of] "2026-12-11")]
+               [:inputs (dissoc supplied :inputs)]]]
+        (let [result (pc/bind-plan admitted other context)]
+          (is (schema/failed? result) (pr-str other))
+          (is (= field (:bind/mismatch result)) (pr-str other))
+          (is (= :invalid-input (get-in result [:anomaly :anomaly/type])) (pr-str other)))))))
