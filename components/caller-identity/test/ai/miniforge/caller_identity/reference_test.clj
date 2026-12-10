@@ -48,6 +48,16 @@
     (testing "given two tenants with the same grants → different revisions"
       (is (not= (revision-of no-members "tenant-a") (revision-of no-members "tenant-b"))))))
 
+(deftest ^{:stratum 0} test-a-revision-ignores-the-callers-printer-settings
+  (let [no-callers (assoc s/scenario :directory/callers {})
+        revisions #(vec (for [directory [s/scenario no-callers] tenant ["tenant-a" "tenant-b"]]
+                          (revision/policy-revision directory (s/id tenant))))
+        plain (revisions)]
+    (testing "given *print-length* 1, *print-level* 1 and *print-meta* → the same revisions as without them"
+      (is (= plain (binding [*print-length* 1 *print-level* 1 *print-meta* true] (revisions)))))
+    (testing "given each tenant, with and without its delegations → four revisions"
+      (is (apply distinct? plain)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} harness {:build ci/reference-adapter :material material})

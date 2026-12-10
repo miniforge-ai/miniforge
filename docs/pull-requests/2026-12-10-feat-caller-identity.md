@@ -78,12 +78,14 @@ and shows that the conformance checks pass against a real model, not only stubs.
    truncated EDN, an empty file, a missing file, and a second directory or a truncated form after the first
    (refused) or whitespace and a comment after it (read); the reason each kind of decision gives; a principal
    moved to another tenant after it authenticated; a tenant removed after its principal authenticated;
-   display-name edits leave the revision unchanged; two tenants with the same grants get different revisions.
-3. The whole component suite and `opt-in-profile-test`: 14 tests, 80 assertions, 0 failures.
+   display-name edits leave the revision unchanged; two tenants with the same grants get different revisions;
+   under `*print-length*` 1, `*print-level*` 1 and `*print-meta*` true, each tenant's revision, with and without
+   its delegations, equals the one computed without those bindings (#2760 pins them in `content-hash`).
+3. The whole component suite and `opt-in-profile-test`: 15 tests, 83 assertions, 0 failures.
 4. Mutation check: 25 mutants, each removing or bypassing one guard in the directory checks, the revision slice
    or the adapter. Every mutant made at least one test fail, including one that restores `read-string`, which
    reads the first form and ignores the rest. The 28 schema, port and conformance mutants from the ports PR
-   also fail here.
+   also fail here. So does `content-hash` printing with a plain `pr-str`, under the printer-binding test.
 5. clj-kondo and stratum-lint are clean on the changed files.
 
 ## Deployment Plan
