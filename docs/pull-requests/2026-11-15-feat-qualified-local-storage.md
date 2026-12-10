@@ -101,6 +101,10 @@ qualify and resolve a disposable APFS root, attach a protected child and release
 the owned handle. Each runtime mode passes four assertions.
 These are runtime/storage-contract checks, not power-loss certification or
 proof that an unsupported hosted VM qualifies as persistent authority storage.
+Positive qualification has been observed only on macOS APFS. No run has yet
+qualified a Linux XFS root: CI's Linux hosts use ext4, which the profile refuses,
+so they exercise only the refusal path. A Linux deployment stays unqualified
+until a run on its own XFS volume records admission.
 
 Seven lifetime fault controls produce 2 / 2 / 2 / 1 / 1 / 1 / 2 expected failures
 and zero errors on Java 21 and Babashka. They cover before-pin identity binding,
