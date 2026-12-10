@@ -93,9 +93,9 @@ not when `:prepare-run-opts` refused the run; `handle-trigger-event` drops a fin
 `stop-runs!` returns only after a cancelled run's own cleanup ends, returns a run that ignores
 interruption when the wait ends, and a run cancelled before it begins never runs; the shipped
 trigger defaults pass their schema. `stop-all-reports-unfinished-runs-test`: runs still running
-after the wait are printed by workflow, and nothing is printed when all ended. After merging main
-through `feat/webhook-intake`, every webhook-intake test namespace, `webhook-serve-test` and
-`main-test` pass.
+after the wait are printed by workflow, and nothing is printed when all ended. After merging main,
+which now holds #2266, every webhook-intake test namespace, `trigger-test` and `webhook-serve-test`
+pass.
 
 ## Deployment Plan
 
@@ -105,7 +105,7 @@ listener.
 
 ## Related Issues/PRs
 
-- #2266 (base): the `webhook-intake` component.
+- #2266 (merged, was this PR's base): the `webhook-intake` component.
 
 ## Checklist
 
