@@ -58,7 +58,7 @@
 
 (def ^{:stratum 1} ^:private changed-config
   "The first stage's EDN with another limit, its ids and fields unchanged."
-  (pr-str (assoc-in (first (:plan/stages admitted)) [:stage/config :limit] 11)))
+  (pr-str (update-in (first (:plan/stages admitted)) [:stage/config :limit] inc)))
 
 (deftest ^{:stratum 1} test-encoding-refuses-a-non-plan
   (testing "given a value that is not an admitted plan → an invalid-input anomaly"
@@ -85,7 +85,7 @@
             [[:wire/unreadable "{"]
              [:wire/unreadable (tamper encoded ["plan/stages" 0 "edn"] "#=(java.lang.System/exit 1)")]
              [:wire/unreadable (tamper encoded ["plan/stages" 0 "edn"] "#object[java.lang.Object 0x1 \"x\"]")]
-             [:wire/invalid (tamper encoded ["plan/version"] 2)]
+             [:wire/invalid (tamper encoded ["plan/version"] (inc (:plan/version admitted)))]
              [:wire/invalid (tamper encoded ["plan/hashes" "inputs"] "abc")]
              [:wire/fields-disagree (tamper encoded ["plan/stages" 0 "family"] "transform")]
              [:wire/fields-disagree (tamper encoded ["plan/stages" 1 "dependencies"] [])]

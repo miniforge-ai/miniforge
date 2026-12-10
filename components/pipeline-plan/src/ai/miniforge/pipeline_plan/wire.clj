@@ -54,7 +54,14 @@
 (defn- ^{:stratum 0} read-stage-edn [stage-json]
   (edn/read-string (get stage-json "edn")))
 
-(defn- ^{:stratum 0} ids-derive?
+(defn- ^{:stratum 0} derived-id?
+  "True when `stage`'s id derives from `run-id` and the stage's name."
+  [run-id stage]
+  (= (:stage/id stage) (identity/stage-id run-id (:stage/name stage))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} ids-derive?
   "True when the run id derives from the request key, each stage id from the
    run id and the stage's name, and every dependency is a stage of the plan."
   [plan]
@@ -62,10 +69,8 @@
         stages    (:plan/stages plan)
         stage-ids (set (map :stage/id stages))]
     (and (= run-id (:plan/run-id plan))
-         (every? #(= (:stage/id %) (identity/stage-id run-id (:stage/name %))) stages)
+         (every? (partial derived-id? run-id) stages)
          (every? stage-ids (mapcat :stage/dependencies stages)))))
-
-;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} stage-json [stage]
   (let [stage-edn (hash/canonical-edn stage)]

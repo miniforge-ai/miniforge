@@ -48,3 +48,9 @@
    evaluates no code and resolves no credential."
   [text]
   (wire/decode text))
+
+(comment
+  (decode (encode (admit {:request/key      "nightly/2026-12-10"
+                          :request/pipeline {:pipeline/name   "P"
+                                             :pipeline/stages [{:stage/name "A" :stage/family :ingest}]}}
+                         nil))))

@@ -62,7 +62,8 @@
     (first (for [stage      stages
                  dependency (get stage :stage/dependencies [])
                  :when      (not (contains? names dependency))]
-             {:stage (:stage/name stage) :dependency dependency}))))
+             {:stage      (:stage/name stage)
+              :dependency dependency}))))
 
 (defn- ^{:stratum 0} dependency-entry [stage]
   [(:stage/name stage) (set (get stage :stage/dependencies []))])
@@ -122,10 +123,12 @@
   "Why `prior` cannot stand for `request`, or nil when it can."
   [request hashes prior]
   (let [key       (:request/key request)
-        prior-key (:plan/request-key prior)]
+        prior-key (:plan/request-key prior)
+        mismatch  {:key   key
+                   :prior prior-key}]
     (cond
       (not (schema/valid-plan? prior))    (refusal :invalid-input :admit/invalid-prior {})
-      (not= key prior-key)                (refusal :invalid-input :admit/key-mismatch {:key key :prior prior-key})
+      (not= key prior-key)                (refusal :invalid-input :admit/key-mismatch mismatch)
       (not= hashes (:plan/hashes prior))  (refusal :conflict :admit/conflict {:key key}))))
 
 ;------------------------------------------------------------------------------ Layer 2

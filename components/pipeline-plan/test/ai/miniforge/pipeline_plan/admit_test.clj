@@ -61,9 +61,11 @@
 
 (deftest ^{:stratum 0} test-absent-dependencies-hash-as-none
   (testing "given a stage without dependencies, then the same stage with none listed → the first plan is reused"
-    (let [stages   [{:stage/name "Only" :stage/family :ingest}]
+    (let [stages   [{:stage/name   "Only"
+                     :stage/family :ingest}]
           base     {:request/key      "single"
-                    :request/pipeline {:pipeline/name "Single" :pipeline/stages stages}}
+                    :request/pipeline {:pipeline/name   "Single"
+                                       :pipeline/stages stages}}
           once     (plan/admit base nil)
           explicit (assoc-in base [:request/pipeline :pipeline/stages 0 :stage/dependencies] [])]
       (is (identical? once (plan/admit explicit once))))))
@@ -77,11 +79,13 @@
 (deftest ^{:stratum 2} test-admission-gives-stable-ids
   (testing "given a request → a valid plan whose ids repeat on a second admission and whose dependencies are stage ids"
     (let [again   (plan/admit request nil)
-          by-name (into {} (map (juxt :stage/name :stage/id)) (:plan/stages admitted))
-          join    (nth (:plan/stages admitted) 2)]
+          stages  (:plan/stages admitted)
+          by-name (into {} (map (juxt :stage/name :stage/id)) stages)
+          join    (some #(when (= "Join" (:stage/name %)) %) stages)
+          names   (map :stage/name (get-in request [:request/pipeline :pipeline/stages]))]
       (is (m/validate plan/AdmittedPlan admitted))
       (is (= admitted again))
-      (is (= 4 (count (set (vals by-name)))))
+      (is (= (count names) (count (set (vals by-name)))))
       (is (= [(by-name "Ingest A") (by-name "Ingest B")] (:stage/dependencies join)))
       (is (= {:transform/type :join} (get-in join [:stage/config :stage/transform]))))))
 

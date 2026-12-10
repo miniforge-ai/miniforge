@@ -16,7 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-plan.messages
-  "Message catalog for the pipeline-plan component."
+  "System-locale message catalog for the pipeline-plan component. Its
+   texts are anomaly messages, read by callers and logs."
   (:require
    [ai.miniforge.messages.interface :as messages]))
 
@@ -25,5 +26,8 @@
 (def ^{:stratum 0} t
   "Translate a pipeline-plan message."
   (messages/create-translator
-   "config/pipeline-plan/messages/en-US.edn"
+   "config/pipeline-plan/messages/system.edn"
    :pipeline-plan/messages))
+
+(comment
+  (t :admit/duplicate-stage {:name "Ingest"}))
