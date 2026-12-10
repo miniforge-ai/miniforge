@@ -23,7 +23,10 @@ PAODO's design where it goes further than miniforge's.
 1. **Profiles (§1).** `:restricted` becomes an exact-host allowlist; `:standard` adds a baseline list and is the
    governed default; `:full` is refused in governed mode. Only operator configuration sets the profile.
 2. **Topology (§2).** One internal network and one proxy sidecar per capsule. No host reachability and no
-   outside name resolution. Acquisition order, fail-closed cleanup, and substrate selection.
+   outside name resolution. Acquisition order, fail-closed cleanup, and substrate selection. Removal runs
+   capsule, then sidecar, then network, on release and after a failed acquisition. It removes only resources
+   labeled with the acquisition's ownership id, never one found by name alone, and never detaches a container
+   from a network. `N11D2.EG.17` and Test Obligation 8 cover this.
 3. **Allowlist (§3).** Sources are derived hosts, operator config, and baseline. Agent-produced artifacts
    cannot add entries. An empty list refuses everything. Checked before DNS, per request, with SNI matching on
    plain tunnels. The SNI check runs after `200 Connection Established`, so that refusal closes the tunnel
@@ -33,7 +36,10 @@ PAODO's design where it goes further than miniforge's.
 5. **Credentials (§5).** Every credential reaching the capsule becomes an opaque token. That covers env
    credentials, forge tokens, and `:scope :file` secrets whose file holds one value. The proxy substitutes only
    in declared auth headers on exact hosts and binds each request to its CONNECT host. It redacts values and
-   built `Basic` envelopes from responses, holding back at most the longest of them minus one byte.
+   built `Basic` envelopes from responses, holding back at most the longest of them minus one byte. A token can
+   differ in length from the value it replaces, so every intercepted response with a body is sent chunked
+   without `Content-Length`; a response with no body keeps its headers. `N11D2.EG.9` and Test Obligation 13
+   cover this.
    Signed-request credentials, and credential files it cannot substitute, are refused unless the operator lists
    them. A listed credential skips the token checks, and it may not share a host and auth header with a
    substituted one. A wrapper such as git's `Basic` header env entry is built from the token, not replaced.
@@ -44,7 +50,8 @@ PAODO's design where it goes further than miniforge's.
    an SNI refusal. An undecodable response gets a `502` if its headers are not yet sent. Otherwise the
    connection closes before the final chunk. A table names the reason for each refusal, and every refusal is
    recorded. The agent context lists allowed hosts and says a refusal is final.
-8. **Registry (§8).** Two new capabilities and `:flags` vectors; no `:runtime/kind` branches, no daemon API.
+8. **Registry (§8).** Two new capabilities and `:flags` vectors, including the ownership label vectors; no
+   `:runtime/kind` branches, no daemon API.
 9. **Kubernetes (§10).** Proxy in its own pod, NetworkPolicy with an enforcement probe, no service-account
    token. NetworkPolicy leaves a pod's own node reachable, so a separate node-isolation control and a probe of
    the node's addresses are required too. Only the proxy pod may reach the operator's `:private-allow` CIDRs.

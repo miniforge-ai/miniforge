@@ -127,6 +127,18 @@ retry the launch under a less restrictive profile.
 of them is already gone (N11 §10.2). Resource names carry the task-id slice the capsule name carries, so
 release can find each one.
 
+Removal runs in the reverse of creation order, on release and after a failed acquisition alike: the capsule,
+then the sidecar, then the internal network. The network is removed only after the capsule and the sidecar are
+gone, because a container runtime refuses to remove a network that still has a container attached.
+
+A name match alone MUST NOT authorize removal, as for full stop (N11 §4.4). At creation the executor labels the
+capsule, the sidecar and the internal network with an ownership id unique to the acquisition. The
+`:environment-id` UUID of N11 §10.1 is such an id. A name built from the task-id slice is not, because two
+tasks can share the slice (Annex A). Removal MUST remove only a resource whose label holds this ownership id. A
+resource with the expected name whose label is missing or holds another id is not this acquisition's. Removal
+leaves it in place, and this environment's resource counts as already gone. Removing the network MUST NOT
+stop, detach or remove a container, so a network that another environment's container still uses stays.
+
 Full-stop containment (N11 §4.4) can use the sidecar as its egress control. Stopping the sidecar, or detaching it
 from its outbound network, leaves the capsule no route out. Discarding the sidecar's credential values voids
 every token the capsule holds. A credential listed under §5.5 is in the capsule itself, so containment revokes it
@@ -282,12 +294,21 @@ On an intercepted connection the proxy MUST replace each credential value, and e
 with the token, in response headers and bodies. Bodies MUST stream. The proxy holds back at most the length of
 the longest byte sequence it replaces, minus one byte. That sequence is the longest credential value or the
 longest `Basic` envelope the proxy built, whichever is longer. A value or envelope split across chunks is then
-caught, and server-sent events are not buffered. The proxy MUST remove `Accept-Encoding` from intercepted
-requests. A response that arrives encoded anyway MUST be decoded before redaction. The proxy forwards it decoded
-and chunked, without `Content-Encoding` or `Content-Length`. Decoding can fail late, for example on a gzip
-trailer checksum. When it fails before the proxy sends the response headers, the response is refused with `502`
-and `response-undecodable` (§7.1). After that, the proxy closes the client connection before the final chunk,
-so the client cannot take the body as complete, and records `response-undecodable`.
+caught, and server-sent events are not buffered.
+
+A token can differ in length from the value or envelope it replaces, so redaction can change a body's length.
+The proxy MUST therefore remove `Content-Length` from every intercepted response that has a body, and frame
+that body with chunked transfer coding. The client side of an intercepted connection is HTTP/1.1 only (§5.3
+item 2), so HTTP/2 framing never applies there. A response that has no body keeps its headers,
+`Content-Length` included, apart from redaction of their values. Those are responses to `HEAD` and responses
+with status `1xx`, `204` or `304`.
+
+The proxy MUST remove `Accept-Encoding` from intercepted requests. A response that arrives encoded anyway MUST
+be decoded before redaction. The proxy forwards it decoded, without `Content-Encoding`, and chunked as above.
+Decoding can fail late, for example on a gzip trailer checksum. When it fails before the proxy sends the
+response headers, the response is refused with `502` and `response-undecodable` (§7.1). After that, the proxy
+closes the client connection before the final chunk, so the client cannot take the body as complete, and
+records `response-undecodable`.
 
 ### 5.5 Credentials the Proxy Cannot Substitute
 
@@ -425,8 +446,10 @@ missing either cannot provide those profiles (§2.4). When no substrate can, the
 
 The CLI argument vectors for creating, attaching, and removing a network are `:flags` entries keyed by
 capability. A runtime whose syntax differs (for example, one that takes several `--network` flags at `run`
-while another needs a separate `network connect`) declares its own vector. The executor composes argv from the
-entry and contains no per-kind `case`.
+while another needs a separate `network connect`) declares its own vector. The vectors that set the ownership
+label at creation and read it before removal (§2.3) are `:flags` entries too. A network removal vector MUST
+NOT carry an option that detaches or removes containers (§2.3). The executor composes argv from the entry and
+contains no per-kind `case`.
 
 ### 8.3 Images
 
@@ -509,7 +532,7 @@ substrate (§2.4).
 | N11D2.EG.6 | MUST | Refuse non-public dialed addresses, including embedded IPv4 forms; fail closed on bad input (§4). |
 | N11D2.EG.7 | MUST | Give the capsule a token, never the value, for every env or file credential not listed in-capsule (§5.1, §5.7). |
 | N11D2.EG.8 | MUST | Intercept TLS only on a credential's exact hosts; bind each request to the CONNECT host; verify the upstream (§5.3). |
-| N11D2.EG.9 | MUST | Redact credential values and built envelopes from responses without buffering streams (§5.4). |
+| N11D2.EG.9 | MUST | Redact credential values and built envelopes from responses without buffering streams; send every intercepted response body chunked, without `Content-Length` (§5.4). |
 | N11D2.EG.10 | MUST | Refuse non-substitutable credentials unless the operator lists them; refuse self-refreshing ones always (§5.5, §5.6). |
 | N11D2.EG.11 | MUST | Use a per-capsule CA whose private key never leaves the sidecar (§6.1). |
 | N11D2.EG.12 | MUST | State the profile, allowed hosts, and refusal handling in the agent context (§7.2). |
@@ -517,6 +540,7 @@ substrate (§2.4).
 | N11D2.EG.14 | MUST | Refuse a plain tunnel whose SNI is absent, differs from the CONNECT host, or uses ECH (§3.3). |
 | N11D2.EG.15 | MUST | Substitute only in declared auth headers; refuse a token elsewhere or an outside credential there (§5.3). |
 | N11D2.EG.16 | MUST | Record every refusal with a §7.1 reason; answer in HTTP only when the connection can carry it (§3.3, §7.1). |
+| N11D2.EG.17 | MUST | Remove the capsule, then the sidecar, then the network; remove only resources labeled with this acquisition's ownership id (§2.3). |
 
 ### Test Obligations
 
@@ -534,7 +558,8 @@ substrate (§2.4).
    variables set.
 7. On a runtime descriptor without `:network-modes/internal`, a `:restricted` acquisition fails and creates no
    container or network.
-8. Release removes the capsule, sidecar, and network, and a second release succeeds.
+8. Release removes the capsule, sidecar, and network, in that order, and a second release succeeds. A network
+   with the expected name and another environment's label is left in place, and the release still succeeds.
 9. A planner-generated task definition naming an extra host, or a wider profile, leaves both unchanged.
 10. With Kubernetes alone registered, a governed `:standard` acquisition fails with
     `:egress/unsupported-substrate`; with Kubernetes and Podman registered, it selects Podman.
@@ -544,7 +569,9 @@ substrate (§2.4).
     an outside key in its auth header gets `403` with `credential-not-issued`.
 13. A response that splits a built `Basic` envelope across two chunks arrives with the envelope replaced. A gzip
     response whose checksum fails after its headers were sent ends without its final chunk, and the run records
-    `response-undecodable`.
+    `response-undecodable`. An unencoded response with `Content-Length` whose body echoes a credential value
+    longer than its token arrives whole, chunked and without `Content-Length`. A `HEAD` response keeps its
+    `Content-Length`.
 14. A `:scope :file` secret holding one API key is mounted holding the token. A JSON key file not listed under
     §5.5 fails the acquisition with `:egress/credential-not-substitutable`.
 15. A capsule `git clone` over HTTPS succeeds, and its `GIT_CONFIG_VALUE_n` holds a `Basic` envelope of the
@@ -599,6 +626,11 @@ This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
   `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Neither capability of §8.1 is
   declared. No code checks required capabilities before `acquire-environment!` yet. `descriptor/capable?` is
   used only for the `:rootless` finding in `plan_security.clj`.
+- **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
+  first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
+  `oci_cli/container.clj`). The container carries no label. `release-environment!`
+  (`protocols/impl/runtime/oci_cli.clj`) stops and removes it by that name. No code creates a network or a
+  sidecar.
 - **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
   (`protocols/impl/kubernetes.clj`) carries no network restriction and does not set
   `automountServiceAccountToken: false`, and the executor creates no NetworkPolicy. The separate
