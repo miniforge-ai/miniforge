@@ -34,7 +34,8 @@ PAODO's design where it goes further than miniforge's.
    plain tunnels. The SNI check runs after `200 Connection Established`, so that refusal closes the tunnel
    rather than answering `403`.
 4. **Destination guard (§4).** Checks the address dialed, covering private, loopback, CGNAT,
-   link-local and embedded-IPv4 forms.
+   link-local and embedded-IPv4 forms. The miniforge host's, the runtime host's and every node's own addresses
+   are refused even when public or under `:private-allow` (`N11D2.EG.6`, Test Obligation 4).
 5. **Credentials (§5).** Every credential reaching the capsule becomes an opaque token. That covers env
    credentials, forge tokens, and `:scope :file` secrets whose file holds one value. An empty value, such as an
    image credential the executor blanks, and an executor-built `GIT_CONFIG_KEY_n` are not credentials by name;
@@ -43,8 +44,10 @@ PAODO's design where it goes further than miniforge's.
    credential added later for any other host fails its exec, since a tunnel opened earlier would stay opaque
    (`N11D2.EG.8`, Test Obligation 18). Each credential host declares every auth header it accepts. Any value
    there but a token issued for that header is refused, so an outside OAuth token in `authorization` beside an
-   issued `x-api-key` fails (`N11D2.EG.15`, Test Obligation 12). The proxy substitutes only in a credential's
-   own auth headers and binds each request to its CONNECT host.
+   issued `x-api-key` fails (`N11D2.EG.15`, Test Obligation 12). A host also declares its auth parameters
+   (query or body field names), and a request naming one is refused; GitHub's and Anthropic's hosts declare
+   none. The proxy substitutes only in a credential's own auth headers and binds each request to its CONNECT
+   host.
    It redacts values and built `Basic` envelopes from response headers, bodies and trailers, holding back at
    most the longest of them minus one byte. A token can differ in length from the value it replaces, so every
    intercepted response with a body is sent chunked without `Content-Length`; a response with no body keeps its
@@ -69,19 +72,19 @@ PAODO's design where it goes further than miniforge's.
    refusal, and every refusal is recorded. The agent context lists allowed hosts and says a refusal is final.
 8. **Registry (§8).** Two new capabilities and `:flags` vectors, including the ownership label vectors; no
    `:runtime/kind` branches, no daemon API.
-9. **Kubernetes (§10).** Proxy in its own pod, NetworkPolicy with an enforcement probe, no service-account
-   token. NetworkPolicy leaves a pod's own node reachable, so a separate node-isolation control and a probe of
-   the node's addresses are required too. Only the proxy pod may reach the operator's `:private-allow` CIDRs.
-   Fail closed until implemented, and selection moves to the next substrate. The NetworkPolicies exist before
-   the pods, and teardown deletes a policy only when no pod it selects remains, with no force delete. A pod
-   that full stop force-deleted still counts as remaining until an operator records that its containers
-   stopped. Teardown does not rely on namespace deletion, which sets no order among the objects it removes.
-   `N11D2.EG.19` and Test Obligation 17 cover this. A failed probe connection counts only when a control
-   connection to the same listening address and port succeeds before and after it; otherwise the acquisition
-   fails (`N11D2.EG.21`). A pod can start unprotected while the plugin processes a new policy, so a sentinel
-   pod that the task pod's policies select passes the probes on the task pod's node before the task pod is
-   created. The substrate must name a plugin that isolates each new pod from its first container's start
-   (`N11D2.EG.22`). Test Obligation 19 covers both.
+9. **Kubernetes (§10).** Proxy in its own pod, NetworkPolicy with an enforcement probe, no service-account token.
+   NetworkPolicy leaves a pod's own node reachable, so a separate node-isolation control and a probe of the node's
+   addresses are required too. Only the proxy pod may reach the operator's `:private-allow` CIDRs. Fail closed
+   until implemented, and selection moves to the next substrate. The NetworkPolicies exist before the pods, and
+   teardown deletes a policy only when no pod it selects remains, with no force delete. A pod that disappears
+   without the kubelet's report that its containers terminated, after a force delete or after PodGC removes it once
+   its Node object is deleted, still counts as remaining until an operator records that its containers stopped.
+   Teardown does not rely on namespace deletion, which sets no order among the objects it removes. `N11D2.EG.19`
+   and Test Obligation 17 cover this. A failed probe connection counts only when a control connection to the same
+   listening address and port succeeds before and after it; otherwise the acquisition fails (`N11D2.EG.21`). A pod
+   can start unprotected while the plugin processes a new policy, so a sentinel pod that the task pod's policies
+   select passes the probes on the task pod's node before the task pod is created. The substrate must name a plugin
+   that isolates each new pod from its first container's start (`N11D2.EG.22`). Test Obligation 19 covers both.
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
@@ -108,7 +111,10 @@ created before the plugin has handled a new policy may start unprotected, and th
 handling ends. The two findings of the fourth round are fixed too, covered by `N11D2.EG.7` and `.20` and Test
 Obligations 15 and 16. The `credential-word-pattern` claim was checked against `oci_cli/env.clj` and
 `oci_cli/git_credentials.clj`. `KEY` matches every `GIT_CONFIG_KEY_n` name that `git-credential-env` builds,
-and `untrusted-env-blanks` sets empty values under credential names.
+and `untrusted-env-blanks` sets empty values under credential names. The three findings of the fifth round
+are fixed too, covered by `N11D2.EG.6`, `.15` and `.19` and Test Obligations 4, 12 and 17. GitHub's end of
+query-parameter credentials on 2021-09-08 was checked against its deprecation notice. To offset the fifth
+round, text that repeated other sections was cut from §1, §2.3, §3.3, §5.4, §7.1 and §11.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
