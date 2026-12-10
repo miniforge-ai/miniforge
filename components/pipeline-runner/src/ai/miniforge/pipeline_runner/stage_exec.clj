@@ -25,6 +25,7 @@
             [ai.miniforge.pipeline-runner.processing-stage
              :refer [execute-transform-stage execute-validate-stage]]
             [ai.miniforge.pipeline-runner.stage-result :refer [stage-result]]
+            [ai.miniforge.pipeline.interface :as pipeline]
             [ai.miniforge.response.interface :as response]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -52,6 +53,11 @@
 (defn- ^{:stratum 0} cancelled-result [{:stage/keys [id name]}]
   (let [message (msg/t :run/stage-cancelled {:name name})]
     (stage-result id name :cancelled {:error-message message})))
+
+(defn- ^{:stratum 0} unknown-family-result [{:stage/keys [id name family]}]
+  (let [message (msg/t :run/unknown-family {:name name :family family})]
+    (stage-result id name :failed {:error-message message
+                                   :error-kind    :configuration})))
 
 (defn- ^{:stratum 0} outcome-kind
   "How a stage ended. A failure is transient only when its anomaly category
@@ -85,6 +91,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} attempt-stage
+  "A cancelled stage does not start. A stage whose family is not a stage
+   family fails as a configuration error before dispatch, so no transform or
+   pass-through runs for it."
+  [stage-def connectors context inputs]
+  (let [known-family? (contains? pipeline/stage-families (:stage/family stage-def))]
+    (cond
+      (cancelled? context) (cancelled-result stage-def)
+      (not known-family?)  (unknown-family-result stage-def)
+      :else                (run-stage stage-def connectors context inputs))))
+
 (defn- ^{:stratum 1} outcome
   "The typed outcome of a stage result. Records a domain rule rejected are
    counted under :stage.outcome/rejected; a rejection is a record's outcome,
@@ -103,11 +120,10 @@
   "Run one bound stage on `inputs`, {:datasets {stage-name records} :records
    [...]} from its dependencies, and return its stage result with
    :stage/outcome. When the context's :cancelled? fn returns true the stage
-   does not start and no connector opens."
+   does not start and no connector opens. A stage whose :stage/family is
+   missing or not a stage family is a permanent configuration failure."
   [stage-def connectors context inputs]
-  (let [result (if (cancelled? context)
-                 (cancelled-result stage-def)
-                 (run-stage stage-def connectors context inputs))]
+  (let [result (attempt-stage stage-def connectors context inputs)]
     (assoc result :stage/outcome (outcome result))))
 
 (comment

@@ -10,6 +10,7 @@
   :run/connector-not-found  "No connector found for ref: {ref}"
   :run/stage-failed         "Stage failed: {name}"
   :run/stage-cancelled      "Stage {name} was cancelled before it started."
+  :run/unknown-family       "Stage {name} has family {family}, which is not a stage family."
   :run/processing-unresolved
   "Stage {name} has no resolved transform or quality pack and does not declare :stage/pass-through? true"
   :run/quality-rule-errors

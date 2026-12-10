@@ -132,6 +132,19 @@
      :pipeline/created-at      now
      :pipeline/updated-at      now}))
 
+(defn- ^{:stratum 0} refuse-not-ok
+  "A per-record transform step that throws on a record that is not ok."
+  [record]
+  (if (:ok? record)
+    record
+    (throw (ex-info "record is not ok" {:record record}))))
+
+(defn- ^{:stratum 0} record-call
+  "A transform that notes each call in `calls` and returns its records."
+  [calls records _config]
+  (swap! calls conj :transform)
+  records)
+
 (defn- ^{:stratum 0} outcome-kind [result]
   (get-in result [:stage/outcome :stage.outcome/kind]))
 
@@ -205,6 +218,25 @@
       (is (= [:connect :publish] @calls))
       (is (= :succeeded (outcome-kind result)))
       (is (empty? (get-in result [:stage/outcome :stage.outcome/artifacts]))))))
+
+(defn- ^{:stratum 1} lazy-refusing-transform
+  "A transform whose records are lazy: refusal happens when they are read."
+  [records _config]
+  (map refuse-not-ok records))
+
+(deftest ^{:stratum 1} test-an-unknown-family-fails-before-dispatch
+  (testing "given a stage whose family is missing or not a stage family → a permanent failure, and its transform never runs"
+    (doseq [family [:no-such-family nil]]
+      (let [calls     (atom [])
+            stage-def (assoc (stage :transform {:stage/transform {:transform/type :record-call}})
+                             :stage/family family)
+            context   {:transforms {:record-call (partial record-call calls)}}
+            result    (runner/execute-stage stage-def {} context (inputs-of records))]
+        (is (= :permanent-failure (outcome-kind result)) (pr-str family))
+        (is (empty? @calls) (pr-str family))))
+    (let [stage-def (assoc (stage :transform pass-through) :stage/family :no-such-family)
+          result    (runner/execute-stage stage-def {} {} (inputs-of records))]
+      (is (= :permanent-failure (outcome-kind result))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -285,3 +317,11 @@
       (is (= :cancelled (get-in result [:pipeline-run :pipeline-run/status])))
       (is (= [:succeeded :cancelled] (mapv outcome-kind stage-runs)))
       (is (= (:error-message (second stage-runs)) (:error result))))))
+
+(deftest ^{:stratum 2} test-a-lazy-transform-that-throws-fails-its-stage
+  (testing "given a transform whose lazy records throw when read → the stage fails as permanent, nothing throws"
+    (let [transform-def (stage :transform {:stage/transform {:transform/type :lazy-refusing}})
+          context       {:transforms {:lazy-refusing lazy-refusing-transform}}
+          result        (runner/execute-stage transform-def {} context (inputs-of records))]
+      (is (= :failed (:status result)))
+      (is (= :permanent-failure (outcome-kind result))))))
