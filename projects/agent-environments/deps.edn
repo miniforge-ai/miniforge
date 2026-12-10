@@ -14,6 +14,7 @@
         ai.miniforge/config {:local/root "../../components/config"}
         ai.miniforge/content-hash {:local/root "../../components/content-hash"}
         ai.miniforge/execution-grant {:local/root "../../components/execution-grant"}
+        ai.miniforge/runtime-signing {:local/root "../../components/runtime-signing"}
         ai.miniforge/file-durability {:local/root "../../components/file-durability"}
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
         ai.miniforge/kubernetes-target {:local/root "../../components/kubernetes-target"}
@@ -23,7 +24,7 @@
 
  ;; Cross-process tests start their own JVMs, so they run under
  ;; `bb test:integration`, not Polylith's :test alias.
- :aliases {:integration {:extra-paths ["test"]}
+ :aliases {:integration {:extra-paths ["test" "test-resources"]}
            ;; Real-cluster tests for the Kubernetes provider; `bb test:kind` runs
            ;; them, CI does not.
-           :kind {:extra-paths ["test" "kind"]}}}
+           :kind {:extra-paths ["test" "test-resources" "kind"]}}}
