@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.reviewer.scope-test
   "Tests for `ai.miniforge.agent.reviewer.scope` — extracted from
    `ai.miniforge.agent.reviewer-test` as part of the PR #1039 decomposition.
@@ -24,15 +23,17 @@
    matching with boundary semantics, and the partition helper."
   (:require
    [clojure.test :refer [deftest is testing]]
+   [ai.miniforge.agent.curator :as curator]
    [ai.miniforge.agent.reviewer.scope :as scope]))
+
+;------------------------------------------------------------------------------ Layer 0
 
 ;------------------------------------------------------------------------------ Factories
 ;; Factories per standards rule 400 (testing/factory-functions): any test data
 ;; map constructed more than once, or any map with more than 3 fields, comes
 ;; from a `defn-` factory. Repeated `{:severity :file :description}` shapes
 ;; below all flow through `review-issue`.
-
-(defn- review-issue
+(defn- ^{:stratum 0} review-issue
   "Build a canonical-shape `ReviewIssue` map for tests. Defaults to the
    smallest valid issue; overrides via keyword args."
   [& {:keys [severity file description suggestion line]
@@ -43,16 +44,26 @@
     suggestion (assoc :suggestion suggestion)
     line       (assoc :line line)))
 
-(def ^:private sample-scope
+(def ^{:stratum 0} ^:private sample-scope
   ["components/foo/src" "components/bar/src" "bases/cli/src/main.clj"])
+
+(def ^{:stratum 0} ^:private planned-file
+  "components/agent/src/ai/miniforge/agent/artifact_session/cli_config.clj")
+
+(def ^{:stratum 0} ^:private unplanned-files
+  ["components/agent/resources/config/agent/tool-policy.edn"
+   "components/agent/src/ai/miniforge/agent/tool_policy.clj"])
+
+(defn- ^{:stratum 0} artifact-changing
+  "A curated artifact whose `:code/files` change `paths`, as the curator emits it."
+  [paths]
+  {:code/files (mapv (fn [path] {:path path :content "" :action :modify}) paths)})
 
 ;; The 2026-06-04 eliminate-requiring-resolve dogfood used directory-prefix
 ;; scope entries throughout (`components/foo/src`, `bases/cli/src`, ...);
 ;; mirror that shape so test coverage tracks production usage.
-
 ;------------------------------------------------------------------------------ effective-review-scope
-
-(deftest effective-review-scope-priority-test
+(deftest ^{:stratum 0} effective-review-scope-priority-test
   (testing "task/scope wins over task/files-in-scope and intent/scope"
     (is (= ["explicit/path.clj"]
            (scope/effective-review-scope
@@ -82,7 +93,7 @@
            (scope/effective-review-scope
              {:task/scope ["a.clj" "a.clj" "b.clj" "a.clj"]})))))
 
-(deftest effective-review-scope-missing-throws-test
+(deftest ^{:stratum 0} effective-review-scope-missing-throws-test
   (testing "no scope signal anywhere → IllegalArgumentException (required-scope contract)"
     ;; PR #1039: the pre-#1039 nil-fallback ('review every file') silently
     ;; reintroduced the 2026-06-04 scope-creep pathology; missing scope is
@@ -98,9 +109,10 @@
     (is (thrown? IllegalArgumentException
                  (scope/effective-review-scope {:task/scope ["" "   " nil]})))))
 
-;------------------------------------------------------------------------------ in-scope-issue?
+;------------------------------------------------------------------------------ Layer 1
 
-(deftest in-scope-issue?-test
+;------------------------------------------------------------------------------ in-scope-issue?
+(deftest ^{:stratum 1} in-scope-issue?-test
   (testing "directory prefix match"
     (is (scope/in-scope-issue? sample-scope
                                (review-issue :file "components/foo/src/inner.clj"))))
@@ -134,8 +146,7 @@
     (is (scope/in-scope-issue? sample-scope (review-issue :file "  ")))))
 
 ;------------------------------------------------------------------------------ partition-issues-by-scope
-
-(deftest partition-issues-by-scope-test
+(deftest ^{:stratum 1} partition-issues-by-scope-test
   (testing "partitioned in-scope and out-of-scope vectors"
     (let [issues [(review-issue :file "components/foo/src/a.clj"   :description "in")
                   (review-issue :file "components/baz/src/b.clj"   :description "out" :severity :warning)
@@ -153,8 +164,7 @@
            (scope/partition-issues-by-scope sample-scope [])))))
 
 ;------------------------------------------------------------------------------ filter-applied-event factory
-
-(deftest filter-applied-event-test
+(deftest ^{:stratum 1} filter-applied-event-test
   (testing "factory builds the canonical telemetry payload shape"
     (let [payload (scope/filter-applied-event
                     {:scope          sample-scope
@@ -167,3 +177,60 @@
       (is (= :initial     (get-in payload [:data :retry-path])))
       (is (string?        (get-in payload [:data :message]))
           "carries a localized human-readable message"))))
+
+;------------------------------------------------------------------------------ effective-review-scope: changed paths
+(deftest ^{:stratum 1} effective-review-scope-adds-changed-paths-test
+  (testing "given a DAG task that also writes files its plan did not name →
+            the planned file, then each unplanned write"
+    (is (= (into [planned-file] unplanned-files)
+           (scope/effective-review-scope
+             {:task/files-in-scope [planned-file]
+              :task/artifact (artifact-changing (conj unplanned-files planned-file))}))))
+
+  (testing "given changes the declared scope already covers → nothing added"
+    (is (= ["components/agent"]
+           (scope/effective-review-scope
+             {:task/scope ["components/agent"]
+              :task/artifact (artifact-changing (conj unplanned-files planned-file))}))))
+
+  (testing "given a paths-only artifact → its recorded paths count as changes"
+    (is (= [planned-file (first unplanned-files)]
+           (scope/effective-review-scope
+             {:task/files-in-scope [planned-file]
+              :task/artifact {:code/file-paths [(first unplanned-files) planned-file]}}))))
+
+  (testing "given the artifact as the input itself → its files count as changes"
+    (is (= [planned-file (first unplanned-files)]
+           (scope/effective-review-scope
+             (assoc (artifact-changing [(first unplanned-files)])
+                    :task/files-in-scope [planned-file])))))
+
+  (testing "given a path changed twice or padded → added once, trimmed"
+    (is (= [planned-file (first unplanned-files)]
+           (scope/effective-review-scope
+             {:task/files-in-scope [planned-file]
+              :task/artifact (assoc (artifact-changing [(first unplanned-files)])
+                                    :code/file-paths [(str " " (first unplanned-files) " ")])}))))
+
+  (testing "given changed files but no declared scope → still raises"
+    (is (thrown? IllegalArgumentException
+                 (scope/effective-review-scope
+                   {:task/artifact (artifact-changing unplanned-files)})))))
+
+(deftest ^{:stratum 1} review-adds-exactly-the-curator-scope-deviations-test
+  (testing "given one declared scope and one set of writes → the paths review
+            adds to the scope are the curator's scope deviations"
+    (let [declared ["components/agent/src/ai/miniforge/agent/artifact_session"]
+          ;; A sibling file sharing the directory's name prefix is outside it.
+          sibling  "components/agent/src/ai/miniforge/agent/artifact_session.clj"
+          written  (into [planned-file sibling] unplanned-files)
+          curated  (curator/curate-implement-output
+                     {:implementer-result {:status :success
+                                           :output (artifact-changing written)}
+                      :worktree-path "/tmp/ignored"
+                      :intent-scope declared})
+          review   (scope/effective-review-scope
+                     {:task/scope declared
+                      :task/artifact (artifact-changing written)})]
+      (is (= (get-in curated [:output :code/scope-deviations])
+             (sort (drop (count declared) review)))))))

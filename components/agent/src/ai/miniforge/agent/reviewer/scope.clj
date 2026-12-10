@@ -16,20 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent.reviewer.scope
-  "Scope resolution and per-file matching for the reviewer agent's
-   scope-bound verdict (PR #1037 + #1039).
+  "The reviewer's effective scope and the partition of LLM findings by it.
 
-   The reviewer LLM emits findings across the whole artifact; this
-   namespace resolves the task's effective scope from the spec / DAG
-   sub-task / dispatch layer and partitions findings into in-scope
-   (drives the verdict) and out-of-scope (advisory).
-
-   Scope is REQUIRED. The 2026-06-04 eliminate-requiring-resolve
-   dogfood failed 20/20 sub-tasks because the reviewer held narrow
-   refactors to the full standards bar across all changed files. A
-   missing-scope fallback ('review every file') would silently
-   reintroduce that pathology, so a missing scope is a programmer
-   error — `effective-review-scope` raises rather than returning nil."
+   The scope is the task's declared paths plus each path its artifact changes
+   outside them: findings in scope drive the verdict, the rest are advisory.
+   A task without a declared scope is a programmer error."
   (:require [ai.miniforge.agent.messages :as msg]
             [ai.miniforge.agent.scope-paths :as paths]
             [clojure.string :as str]))
@@ -45,6 +36,13 @@
        distinct
        vec
        not-empty))
+
+(defn- ^{:stratum 0} artifact-paths
+  "The paths the artifact under review records the task changing."
+  [input]
+  (let [artifact (get input :task/artifact input)]
+    (concat (keep :path (:code/files artifact))
+            (:code/file-paths artifact))))
 
 ;; Per-file matching
 (defn ^{:stratum 0} in-scope-issue?
@@ -77,34 +75,20 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} effective-review-scope
-  "Resolve the effective scope vector for a review task.
-
-   Strict priority — uses the most specific signal available and ignores
-   broader ones underneath it. Order:
-
-   1. `:task/scope` — set explicitly by the dispatch layer for this task.
-   2. `:task/files-in-scope` — a DAG sub-task's per-task scope from the
-      planner (`dag-orchestrator/task-sub-input`).
-   3. `(:scope task/intent)` — the spec-level scope, when intent is an
-      EDN map carrying it.
-
-   Merging across levels would dilute per-task narrowness with the broader
-   spec scope, which defeats the purpose. Returns a deduped vector of
-   non-blank strings.
-
-   Raises `IllegalArgumentException` when no scope signal is present —
-   spec authors must declare `:spec/intent {:scope [...]}` or callers
-   must supply per-task scope. The pre-#1039 fallback ('nil → review
-   every file') silently reintroduced the 2026-06-04 scope-creep
-   pathology, so the contract is required-scope at this boundary."
+(defn- ^{:stratum 1} declared-scope
+  "The most specific scope a task declares: `:task/scope` (dispatch layer),
+   then `:task/files-in-scope` (a DAG task's planned files), then the
+   intent's `:scope` (the spec). Levels are not merged, because the spec's
+   broader scope would dilute a task's. Nil when no level has a usable path."
   [input]
-  (let [intent (:task/intent input)
-        resolved (or (clean-scope-paths (:task/scope input))
-                     (clean-scope-paths (:task/files-in-scope input))
-                     (when (map? intent) (clean-scope-paths (:scope intent))))]
-    (or resolved
-        (throw (IllegalArgumentException. (msg/t :reviewer.scope/missing))))))
+  (let [intent (:task/intent input)]
+    (or (clean-scope-paths (:task/scope input))
+        (clean-scope-paths (:task/files-in-scope input))
+        (when (map? intent) (clean-scope-paths (:scope intent))))))
+
+(defn- ^{:stratum 1} changed-outside [scope input]
+  (remove (partial paths/in-scope? scope)
+          (clean-scope-paths (artifact-paths input))))
 
 (defn ^{:stratum 1} partition-issues-by-scope
   "Split `issues` against `scope` and return
@@ -113,3 +97,19 @@
   (let [{in true out false} (group-by #(in-scope-issue? scope %) issues)]
     {:in-scope     (vec in)
      :out-of-scope (vec out)}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} effective-review-scope
+  "The paths a review judges: the declared scope, then each path the
+   artifact changes outside it. A file the task wrote is judged whether or
+   not the plan named it; a file it left alone outside the declared scope
+   is not. Returns a deduped vector of non-blank strings.
+
+   Raises `IllegalArgumentException` when no level declares a scope:
+   reviewing every file without one reintroduces the scope creep the
+   declared scope exists to stop."
+  [input]
+  (let [declared (or (declared-scope input)
+                     (throw (IllegalArgumentException. (msg/t :reviewer.scope/missing))))]
+    (into declared (changed-outside declared input))))
