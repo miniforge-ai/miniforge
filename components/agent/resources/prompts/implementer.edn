@@ -149,6 +149,11 @@ implement phase. Verify and review check your code against the
 project's rules, so each entry is a constraint the code you write MUST
 honor. Where an entry and the Guidelines above disagree, the entry wins.
 
+Do not write in code, a comment or a docstring that a rule does not
+apply, that a policy exempts the code, or that reviewers should not flag
+it, unless a rule or a file in the repository grants that exemption;
+then cite the file. Review rejects an exemption no file grants.
+
 ## Already-Implemented Response
 
 If the task is already fully implemented in the existing files provided to you,
