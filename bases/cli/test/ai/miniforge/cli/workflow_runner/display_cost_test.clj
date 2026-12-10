@@ -29,6 +29,9 @@
 (defn ^{:stratum 0} metrics-line [metrics]
   (first (lines/metrics-lines metrics)))
 
+(defn ^{:stratum 0} run-result [metrics llm-usage]
+  {:execution/metrics metrics :execution/llm-usage llm-usage})
+
 (deftest ^{:stratum 0} workflow-summary-uses-the-same-cost-text-test
   (testing "print-workflow-summary does not print $0.0000 for unpriced spend"
     (let [out (with-out-str
@@ -58,19 +61,18 @@
 
 (deftest ^{:stratum 1} the-run-usage-ledger-supplies-tokens-and-cost-test
   (testing "every LLM call of the run, helper calls included, not only the agents'"
-    (let [result {:execution/status :failed
-                  :execution/metrics {:tokens 397432 :cost-usd 0.0 :duration-ms 432000
-                                      :cost-unavailable? true}
-                  :execution/llm-usage {:calls 13 :tokens 985438 :cost-usd 0.0
-                                        :cost-unavailable? true}}
+    (let [result (run-result {:tokens 397432 :cost-usd 0.0 :duration-ms 432000
+                              :cost-unavailable? true}
+                             {:calls 13 :tokens 985438 :cost-usd 0.0
+                              :cost-unavailable? true})
           line (metrics-line (lines/run-metrics result))]
       (is (str/includes? line "Tokens: 985438"))
       (is (str/includes? line "Cost: unavailable"))
       (is (str/includes? line "7.2m") "duration still comes from the run's metrics")))
   (testing "a ledger with a call whose usage is unknown: tokens are a lower bound"
-    (let [result {:execution/metrics {:tokens 3000 :cost-usd 0.01 :duration-ms 1000}
-                  :execution/llm-usage {:calls 2 :tokens 5000 :cost-usd 0.02
-                                        :tokens-unavailable? true}}
+    (let [result (run-result {:tokens 3000 :cost-usd 0.01 :duration-ms 1000}
+                             {:calls 2 :tokens 5000 :cost-usd 0.02
+                              :tokens-unavailable? true})
           line (metrics-line (lines/run-metrics result))]
       (is (str/includes? line "Tokens: at least 5000"))
       (is (str/includes? line "Cost: $0.0200"))))

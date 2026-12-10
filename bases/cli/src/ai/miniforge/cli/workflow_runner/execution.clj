@@ -86,8 +86,7 @@
           (reset! completed? true)
           (display/print-result result opts)
           result)
-        ;; The run's usage ledger counted every call its LLM client made,
-        ;; helper calls included; phase metrics hold only the agents' own.
+        ;; The ledger counts helper calls too; phase metrics hold only the agents'.
         (let [result (cond-> (execute-workflow-pipeline run-pipeline workflow workflow-input context artifact-store event-stream)
                        usage-ledger (assoc :execution/llm-usage (llm/usage-totals usage-ledger)))]
           (lifecycle/publish-completion-event event-stream workflow-id result)

@@ -68,6 +68,12 @@
                                  :opts opts})))]
       {:result @result :events @captured :out out})))
 
+(defn- ^{:stratum 0} ledger-with [& token-counts]
+  (let [ledger (llm/create-usage-ledger)]
+    (doseq [tokens token-counts]
+      (llm/record-usage! ledger {:tokens tokens}))
+    ledger))
+
 (defn- ^{:stratum 0} execute-recording-closes
   "Run `execute-with-events` with `overrides` merged over a minimal input,
    recording every store handed to `artifact/close-store`. Returns
@@ -125,17 +131,12 @@
 
 (deftest ^{:stratum 1} execute-with-events-reports-the-run-usage-ledger-test
   (testing "the ledger's totals ride on the result as :execution/llm-usage"
-    (let [ledger (llm/create-usage-ledger)
-          _ (llm/record-usage! ledger {:tokens 225301})
-          _ (llm/record-usage! ledger {:tokens 397432})
-          {:keys [result]} (execute-recording-closes {:usage-ledger ledger})]
-      (is (= {:calls 2 :tokens 622733 :cost-usd 0.0 :cost-unavailable? true}
+    (let [{:keys [result]} (execute-recording-closes {:usage-ledger (ledger-with 225301 397432)})]
+      (is (= {:calls 2 :tokens (+ 225301 397432) :cost-usd 0.0 :cost-unavailable? true}
              (:execution/llm-usage result)))))
   (testing "a sandbox failure still reports what workflow selection spent"
-    (let [ledger (llm/create-usage-ledger)
-          _ (llm/record-usage! ledger {:tokens 900})
-          {:keys [result]} (execute-recording-closes
-                            {:usage-ledger ledger
+    (let [{:keys [result]} (execute-recording-closes
+                            {:usage-ledger (ledger-with 900)
                              :context {:sandbox-error {:error {:message "no runtime"}}}})]
       (is (= :failed (:execution/status result)))
       (is (= 900 (get-in result [:execution/llm-usage :tokens])))))

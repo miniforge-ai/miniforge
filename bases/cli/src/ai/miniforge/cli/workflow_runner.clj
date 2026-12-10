@@ -203,8 +203,7 @@
           {:keys [load-workflow run-pipeline]} (setup/resolve-workflow-interface)
           ;; Create initial LLM client for workflow selection
           backend-override (:backend opts)
-          ;; Counts every LLM call of the run, helper calls included, for
-          ;; the summary and the result's :execution/llm-usage.
+          ;; Counts every LLM call of the run, helper calls too, for the summary.
           usage-ledger (llm/create-usage-ledger)
           selection-llm-client (context/create-llm-client nil spec quiet backend-override
                                                           usage-ledger)
