@@ -21,6 +21,7 @@
    acting context may take a run action. An identity adapter supplies the identity model.
    Functions return a value or an anomaly; none throws."
   (:require
+   [ai.miniforge.caller-identity.port :as port]
    [ai.miniforge.caller-identity.schema :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -28,3 +29,21 @@
 (def ^{:stratum 0} actions
   "Miniforge's run actions: `:run/submit`, `read`, `control`, `approve` and `accept`."
   schema/actions)
+
+(defn ^{:stratum 0} authenticate
+  "`{:identity/caller id :identity/tenant t :identity/principal p}` from `authenticator`
+   for `material`, which asserts `:material/principal-id`; else an anomaly. The answer is
+   a tenancy Identity plus the caller, so `establish-acting` takes it as is. An answer for
+   another principal, or one placed outside that principal's tenant, is refused as invalid
+   adapter output."
+  [authenticator material]
+  (port/authenticate authenticator material))
+
+(defn ^{:stratum 0} authorize
+  "`{:decision/allowed? b :decision/reason kw :decision/policy-revision s}` from
+   `authorizer` for the tenancy ActingContext `acting` taking `action`, one of `actions`,
+   on `resource` (`:resource/tenant-id`, `:resource/owner-id`); else an anomaly. An
+   adapter that allows an action on another tenant's run is refused as invalid adapter
+   output."
+  [authorizer acting action resource]
+  (port/authorize authorizer acting action resource))
