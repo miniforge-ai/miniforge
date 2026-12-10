@@ -60,5 +60,10 @@
 
  :aliases
  {:test {:extra-paths ["../../bases/etl/test"
-                       "../../components/workbench-etl-adapter/test"]}
+                       "../../components/workbench-etl-adapter/test"]
+         ;; Test-only: no base requires these, so the uberjar leaves them out.
+         :extra-deps {ai.miniforge/dataset         {:local/root "../../components/dataset"}
+                      ai.miniforge/dataset-schema  {:local/root "../../components/dataset-schema"}
+                      ai.miniforge/metric-registry {:local/root "../../components/metric-registry"}
+                      ai.miniforge/pipeline-pack   {:local/root "../../components/pipeline-pack"}}}
   :uberjar {:main ai.miniforge.etl.main}}}

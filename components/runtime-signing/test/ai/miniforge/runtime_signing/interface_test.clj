@@ -4,6 +4,7 @@
 (ns ai.miniforge.runtime-signing.interface-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.file-durability.interface :as durability]
    [ai.miniforge.runtime-signing.interface :as signing]
    [ai.miniforge.runtime-signing.key-file :as key-file]
    [ai.miniforge.runtime-signing.key-material :as material]
@@ -188,6 +189,32 @@
       (Files/setPosixFilePermissions (.toPath (.getParentFile file)) (PosixFilePermissions/fromString "r-x------"))
       (with-redefs [material/known-owner (atom nil)]
         (is (= (seq created) (seq (signing/load-or-create-key! file))))))))
+
+(deftest ^{:stratum 1} every-load-forces-the-key-directory-test
+  (testing "given a key another process linked → loading it forces its directory before returning it"
+    (let [file (key-file)
+          created (signing/load-or-create-key! file)
+          synced (atom [])]
+      (with-redefs [durability/sync-ancestry! (fn [dir] (swap! synced conj dir) {:synced dir})]
+        (is (= (seq created) (seq (signing/load-or-create-key! file)))))
+      (is (= [(.getParentFile (.getAbsoluteFile file))] @synced))))
+  (testing "given a directory that cannot be forced → no key is returned"
+    (let [file (key-file)]
+      (signing/load-or-create-key! file)
+      (with-redefs [durability/sync-ancestry! (fn [_] (anomaly/anomaly :unavailable "sync failed" {}))]
+        (is (anomaly/anomaly? (signing/load-or-create-key! file))))))
+  (testing "given no key yet and a directory that cannot be forced → no key is returned"
+    (with-redefs [durability/sync-ancestry! (fn [_] (anomaly/anomaly :unavailable "sync failed" {}))]
+      (is (anomaly/anomaly? (signing/load-or-create-key! (key-file))))))
+  (testing "given a file system without POSIX modes (Windows) → the key loads without forcing its directory"
+    (let [file (key-file)
+          synced (atom 0)]
+      (with-redefs [material/posix-file-system? (constantly false)
+                    durability/sync-ancestry! (fn [_] (swap! synced inc) (anomaly/anomaly :unavailable "no sync" {}))]
+        (let [created (signing/load-or-create-key! file)]
+          (is (not (anomaly/anomaly? created)))
+          (is (= (seq created) (seq (signing/load-or-create-key! file))))))
+      (is (zero? @synced)))))
 
 (deftest ^{:stratum 1} a-key-is-never-written-into-an-existing-file-test
   (testing "given a file already at the temporary name → creation fails and the file is untouched"

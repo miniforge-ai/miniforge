@@ -131,6 +131,8 @@
                        "components/tenancy/src"
                        "components/effect-transaction/src"
                        "components/effect-transaction/resources"
+                       "components/webhook-intake/src"
+                       "components/webhook-intake/resources"
                        "components/policy-clause/src"
                        "components/policy-pack/src"
                        "components/policy-pack/resources"
@@ -267,6 +269,8 @@
                        "components/bb-data-plane-http/src"
                        "components/bb-data-plane-http/resources"
                        "components/bb-etl-runner/src"
+                       "components/bb-qualify/src"
+                       "components/bb-qualify/resources"
                        "components/bb-task-classpath/src"]
          :extra-deps {ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
@@ -405,7 +409,8 @@
                      ai.miniforge/bb-generate-icon {:local/root "components/bb-generate-icon"}
                      ai.miniforge/bb-r2            {:local/root "components/bb-r2"}
                      ai.miniforge/bb-data-plane-http {:local/root "components/bb-data-plane-http"}
-                     ai.miniforge/bb-etl-runner    {:local/root "components/bb-etl-runner"}}}
+                     ai.miniforge/bb-etl-runner    {:local/root "components/bb-etl-runner"}
+                     ai.miniforge/bb-qualify       {:local/root "components/bb-qualify"}}}
 
   :test {:extra-paths ["development/test"
                        "projects/miniforge/test-provider"
@@ -482,6 +487,7 @@
                        "components/resource-cleanup/test"
                        "components/tenancy/test"
                        "components/effect-transaction/test"
+                       "components/webhook-intake/test"
                        "components/policy-clause/test"
                        "components/policy-pack/test"
                        "components/pr-train/test"
@@ -577,6 +583,7 @@
                        "components/bb-r2/test"
                        "components/bb-data-plane-http/test"
                        "components/bb-etl-runner/test"
+                       "components/bb-qualify/test"
                        "components/bb-task-classpath/test"]
          :extra-deps {ai.miniforge/schema {:local/root "components/schema"}
                       ai.miniforge/config {:local/root "components/config"}
@@ -680,7 +687,8 @@
                       ai.miniforge/bb-generate-icon {:local/root "components/bb-generate-icon"}
                       ai.miniforge/bb-r2            {:local/root "components/bb-r2"}
                       ai.miniforge/bb-data-plane-http {:local/root "components/bb-data-plane-http"}
-                      ai.miniforge/bb-etl-runner    {:local/root "components/bb-etl-runner"}}}
+                      ai.miniforge/bb-etl-runner    {:local/root "components/bb-etl-runner"}
+                      ai.miniforge/bb-qualify       {:local/root "components/bb-qualify"}}}
 
   :conformance {:extra-paths ["development/test"
                               "tests/conformance"

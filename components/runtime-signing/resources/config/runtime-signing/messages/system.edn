@@ -4,6 +4,7 @@
 
 {:runtime-signing/messages
  {:key/unreadable "The runtime signing key could not be read or created"
+  :key/unsynced "The runtime signing key's directory entry could not be made durable"
   :key/linked "The runtime signing key path is a symbolic link"
   :key/not-regular "The runtime signing key path is not a regular file"
   :key/unsafe-directory "The runtime signing key's directory is a link, owned by another user, or writable by others"

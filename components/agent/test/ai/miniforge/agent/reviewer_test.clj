@@ -258,6 +258,35 @@
        " :review/summary \"mixed\"}\n"
        "```"))
 
+;; Linux dogfood run 32: a DAG task planned to change one file also moved a
+;; vector into two others, and review approved a blocking defect in one of
+;; them as an out-of-scope observation.
+(def ^{:stratum 0} ^:private planned-file
+  "components/agent/src/ai/miniforge/agent/artifact_session/cli_config.clj")
+
+(def ^{:stratum 0} ^:private unplanned-file
+  "components/agent/resources/config/agent/tool-policy.edn")
+
+(def ^{:stratum 0} ^:private untouched-file
+  "components/agent/src/ai/miniforge/agent/tool_supervisor.clj")
+
+(defn- ^{:stratum 0} blocking-issue [file description]
+  {:severity :blocking :file file :description description})
+
+(defn- ^{:stratum 0} review-content
+  "The LLM's reply carrying `review` as the reviewer prompt asks for it."
+  [review]
+  (str "```clojure\n" (pr-str review) "\n```"))
+
+(defn- ^{:stratum 0} dag-review-input
+  "Review input as `build-review-task` builds it for a DAG task: the plan's
+   files at `:task/files-in-scope`, the curated artifact at `:task/artifact`."
+  [planned written]
+  (let [files (mapv (fn [path] {:path path :content "" :action :modify}) written)]
+    {:task/title          "T"
+     :task/files-in-scope planned
+     :task/artifact       {:code/files files}}))
+
 ;; Tool-disallow-list — the reviewer is forced onto the MCP context cache and
 ;; blocked from all mutation (Fable #4 context side, reviewer rewire).
 (deftest ^{:stratum 0} reviewer-disallowed-tools-contents-test
@@ -305,6 +334,12 @@
              (:review/summary result))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private unplanned-write-review
+  {:review/decision :changes-requested
+   :review/issues   [(blocking-issue unplanned-file "unplanned-write blocker")
+                     (blocking-issue untouched-file "untouched-file blocker")]
+   :review/summary  "mixed"})
 
 (def ^{:stratum 1} ^:private valid-review-blocking-description
   (test-t :reviewer-test/valid-review-blocking-description))
@@ -905,6 +940,29 @@
       (is (true? (:over-after-shed? r))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} test-reviewer-judges-dag-task-writes-outside-planned-files
+  (testing "given a DAG task that writes a file its plan did not name → a blocking
+            finding there blocks; one in a file the task left alone stays advisory"
+    (let [user-prompt (atom nil)]
+      (with-redefs [model/resolve-llm-client-for-role (fn [_role client] client)
+                    llm/chat (fn [_client prompt _opts]
+                               (reset! user-prompt prompt)
+                               (mock-llm-response (review-content unplanned-write-review)))
+                    llm/success? :success?
+                    llm/get-content :content]
+        (let [reviewer (reviewer/create-reviewer {:llm-backend ::mock-backend
+                                                  :gates []})
+              input    (dag-review-input [planned-file] [planned-file unplanned-file])
+              review   (:artifact (core/invoke reviewer {} input))]
+          (is (= :changes-requested (:review/decision review)))
+          (is (= ["unplanned-write blocker"] (mapv :description (:review/issues review))))
+          (is (= ["unplanned-write blocker"] (:review/blocking-issues review)))
+          (is (= ["untouched-file blocker"]
+                 (mapv :description (:review/out-of-scope-observations review))))
+          (is (str/includes? @user-prompt (str "- " unplanned-file "\n"))
+              "the prompt's scope lists the unplanned write, so the LLM reports
+               findings there as issues"))))))
 
 (deftest ^{:stratum 2} test-reviewer-uses-parseable-content-even-when-backend-flags-failure
   (testing "parseable review content still drives the decision when backend success? is false"

@@ -56,6 +56,8 @@
 
 (def ^{:stratum 0} Command "One command to run inside an environment." schema/Command)
 
+(def ^{:stratum 0} Controller "What `create-controller` returns." v/Controller)
+
 (defn ^{:stratum 0} create-controller
   "A controller over `:provider` that keeps its leases in `:ledger`, a
    `LedgerStore` (see `interface.ledger`); controllers sharing one store
