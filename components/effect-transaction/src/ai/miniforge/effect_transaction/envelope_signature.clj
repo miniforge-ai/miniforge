@@ -10,11 +10,19 @@
    and proposal together. Commit refuses a record whose envelope is
    missing, names another id, does not allow, or does not verify, and one
    whose binding does not verify, so a signed envelope copied into another
-   record, or a proposal changed after it was recorded, does not commit."
+   record, or a proposal changed after it was recorded, does not commit.
+
+   The envelope signature covers `:envelope/at` as an Instant truncated to
+   the millisecond, whatever `inst?` type the envelope holds. The OPSV PR
+   receipt keeps a copy of the envelope whose `:envelope/at` is a
+   millisecond java.util.Date, and that copy still verifies."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.messages :as msg]
-   [ai.miniforge.runtime-signing.interface :as signing]))
+   [ai.miniforge.runtime-signing.interface :as signing])
+  (:import
+   [java.time Instant]
+   [java.time.temporal ChronoUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -25,20 +33,37 @@
   [:effect/id :effect/class :effect/grant-id :effect/envelope-id
    :effect/envelope :effect/proposal])
 
-(defn- ^{:stratum 0} unsigned-fields [envelope]
-  (dissoc envelope :envelope/signature))
+(defn- ^{:stratum 0} unsigned-fields
+  "What the envelope signature covers: `envelope` without its signature,
+   with `:envelope/at`, the only `inst?` field in `DecisionEnvelope`, as an
+   Instant truncated to the millisecond. A value that is not `inst?` is
+   left as it is, so it fails verification instead of throwing."
+  [envelope]
+  (let [fields (dissoc envelope :envelope/signature)
+        at (:envelope/at fields)]
+    (cond
+      (instance? Instant at) (assoc fields :envelope/at (.truncatedTo ^Instant at ChronoUnit/MILLIS))
+      (inst? at) (assoc fields :envelope/at (Instant/ofEpochMilli (inst-ms at)))
+      :else fields)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} sign
-  "`envelope` carrying the runtime signature. When the runtime key cannot
-   load, the envelope is returned unsigned and commit refuses it."
+  "`envelope` carrying the runtime signature. It is returned unsigned when
+   the runtime key cannot load, and when a field holds a value the signer
+   cannot encode losslessly, such as a lone surrogate in a reason or
+   obligation detail. Commit refuses an unsigned envelope, and `propose!`
+   refuses one it cannot encode as `:invalid-input`."
   [envelope]
   (let [key-bytes (signing/load-or-create-key!)]
     (if (or (anomaly/anomaly? key-bytes) (not (map? envelope)) (anomaly/anomaly? envelope))
       envelope
-      (assoc envelope :envelope/signature
-             (signing/sign key-bytes (unsigned-fields envelope))))))
+      ;; Plain try: effect-transaction has no slingshot dependency (rule 211,
+      ;; case 1). signing/sign throws only for a value it cannot encode.
+      (try
+        (assoc envelope :envelope/signature
+               (signing/sign key-bytes (unsigned-fields envelope)))
+        (catch Exception _ envelope)))))
 
 (defn ^{:stratum 1} bind
   "`t` carrying the runtime signature over its binding fields, or `t`

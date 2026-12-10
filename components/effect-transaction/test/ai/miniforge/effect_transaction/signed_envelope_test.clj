@@ -9,7 +9,10 @@
    [ai.miniforge.effect-transaction.interface :as fx]
    [ai.miniforge.effect-transaction.store :as store]
    [clojure.string :as str]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.time Instant]
+   [java.util Date]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -105,3 +108,25 @@
                                  fixture/now)]
         (is (= :invalid-input (:anomaly/type refused)) "an anomaly, not a thrown exception")
         (is (empty? (fx/list-records dir)) "nothing is recorded")))))
+
+(deftest ^{:stratum 1} an-envelope-that-cannot-be-signed-is-returned-unsigned-test
+  (doseq [[label value] [[:lone-surrogate (str (char 0xD800))] [:char \x]]]
+    (testing (name label)
+      (let [dir (fixture/tmp-dir)
+            g (fixture/merge-grant)
+            envelope (fx/sign-envelope
+                      (assoc allowing :envelope/obligations
+                             [{:obligation/type :obligation/audit-recorded :obligation/detail value}]))
+            refused (propose-with! dir g (:envelope/id envelope) envelope)]
+        (is (not (contains? envelope :envelope/signature)) "returned unsigned, not thrown")
+        (is (= :invalid-input (:anomaly/type refused)) "propose! returns its anomaly")
+        (is (empty? (fx/list-records dir)) "nothing is recorded")))))
+
+(deftest ^{:stratum 1} an-envelope-verifies-after-its-instant-becomes-a-millisecond-date-test
+  (let [at (Instant/parse "2026-09-27T00:00:00.123456789Z")
+        envelope (fx/sign-envelope (assoc allowing :envelope/at at))]
+    (is (fx/envelope-signed? (assoc envelope :envelope/at (Date. (inst-ms at))))
+        "the copy the OPSV PR receipt keeps still verifies")
+    (is (not (fx/envelope-signed? (assoc envelope :envelope/at (Date. (inc (inst-ms at)))))))
+    (is (not (fx/envelope-signed? (assoc envelope :envelope/at (str at))))
+        "a timestamp that is not inst? fails verification without throwing")))

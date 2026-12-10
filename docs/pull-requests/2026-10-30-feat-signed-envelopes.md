@@ -23,8 +23,11 @@ never looked at the envelope, so the record did not show that the runtime ever d
 
 1. `DecisionEnvelope` gains optional `:envelope/signature` (64 hex). Envelopes that do not authorize an effect (phase
   gates) stay unsigned and valid.
-2. effect-transaction `sign-envelope` signs an envelope with the runtime key; when the key cannot load, the envelope
-  stays unsigned and commit refuses it. `envelope-signed?` verifies one.
+2. effect-transaction `sign-envelope` signs an envelope with the runtime key; when the key cannot load, or a field
+  holds a value the signer cannot encode (a lone surrogate in an obligation detail), the envelope stays unsigned and
+  commit refuses it. `envelope-signed?` verifies one. The signature covers `:envelope/at` as an Instant truncated to
+  the millisecond, so the OPSV PR receipt's copy of the envelope, whose `:envelope/at` is a millisecond
+  `java.util.Date`, still verifies when phase-opsv publishes it as `:opsv/decision-envelope`.
 3. `propose!` takes `:envelope` and keeps it on the record as `:effect/envelope`. The codec writes its `:envelope/at` as
   ISO text, like the record's own timestamps; a nested `Instant` was written as `#object[...]` and the record did not
   read back.
@@ -58,18 +61,25 @@ never looked at the envelope, so the record did not show that the runtime ever d
   the effect; a record whose proposal is swapped, or whose envelope is replaced by another signed one, in the store
   after propose is refused the same way; a signed allowing envelope commits (positive control); a signed envelope with
   an `Instant` survives the store and still verifies; a proposal whose title is a char or a lone surrogate returns
-  `:invalid-input` and records nothing.
+  `:invalid-input` and records nothing; an envelope whose obligation detail is a char or a lone surrogate is returned
+  unsigned instead of throwing, and `propose!` with it returns `:invalid-input`; an envelope signed with a
+  sub-millisecond `Instant` still verifies after `:envelope/at` becomes a millisecond `Date`.
 2. Updated fixtures to propose with a signed allowing envelope: effect-transaction `fixtures/propose-merge!`,
   opsv-actuation `execution_fixtures/allowing-envelope`, the `opsv-provider-test` fixture CI runs explicitly, and in the
   miniforge project's integration tests `opsv_commit_fixtures/proposal` (shared by the load and replica provider
   fixtures) and `kubernetes_effect_record_fixtures/propose!`, which takes the audit fixture's actual decision.
-  `phase-opsv/governance_test` asserts the minted envelope is signed;
+  opsv-actuation `execution_fixtures/propose-altered!` passes that envelope too, so each case in
+  `malformed-durable-payload-never-reaches-provider-test` and `governance-corruption-is-refused-test` reaches, and
+  asserts, the check it names: the stored-payload check, or the grant scope recheck (`scope-mismatch`) for
+  `:pr/head-sha` and `:pr/governance-hash`, which the grant binds. `phase-opsv/governance_test` asserts the minted
+  envelope is signed; `phase-opsv/pr_audit_test` asserts the published `:opsv/decision-envelope` verifies;
   `kubernetes_baseline_restoration_execution_integration_test` asserts the committed record carries the signed
   decision (74 failures in that namespace without the `kubernetes_forward_transaction` change).
 3. Ran locally: every test namespace in execution-grant, effect-transaction, opsv-actuation, phase-opsv,
-  phase-deployment, decision-envelope, runtime-signing, and pr-lifecycle's merge tests: 808 tests, 0 failures. The
-  miniforge project's execution-grant and phase-opsv integration tests: 390 tests, 0 failures. `opsv-provider-test`
-  with the agent-environment and agent-worker component tests: 206 tests, 0 failures.
+  phase-deployment, decision-envelope, runtime-signing, and pr-lifecycle's merge tests: 814 tests, 0 failures. Before
+  the review fixes above (signing failures, fixture envelope, receipt timestamp), the miniforge project's
+  execution-grant and phase-opsv integration tests: 390 tests, 0 failures. `opsv-provider-test` with the
+  agent-environment and agent-worker component tests: 206 tests, 0 failures.
 
 Note for review: four integration checks edit a stored record's grant id and proposal after propose (the `rebind!`
 fixture with a changed payload): `check-rebound-cascade` (load cleanup), `check-rebound-payload` (load start and load

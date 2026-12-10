@@ -73,6 +73,7 @@
                  :effect-class :effect/pr-create
                  :grant-id (:grant/id grant)
                  :envelope-id (:envelope/id decision)
+                 :envelope decision
                  :proposal (alter payload)}]
     (effect/propose! dir options now)))
 
