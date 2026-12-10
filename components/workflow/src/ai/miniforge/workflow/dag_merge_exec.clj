@@ -31,18 +31,23 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} enumerate-conflicts
-  "Parse `git ls-files --unmerged` output into a per-path summary
+  "Parse `git ls-files --unmerged -z` output into a per-path summary
    `[{:path <path> :stages [<stage>...]}]`.
 
    `git ls-files --unmerged` emits one line per stage entry per
    conflicted path (typically stages 1/2/3 = base/ours/theirs); we
    collapse to one entry per path with the observed stages so the
    resolution sub-workflow (Stage 2) sees each conflicted path once
-   alongside which stages git surfaced for it."
+   alongside which stages git surfaced for it.
+
+   `-z` keeps paths verbatim. Without it git C-quotes names with
+   non-ASCII bytes, double quotes, backslashes or control characters,
+   and no file in the worktree has the quoted name."
   [worktree-path]
-  (let [r (merge-git/run-git worktree-path "ls-files" "--unmerged")
+  (let [r (merge-git/run-git worktree-path "ls-files" "--unmerged" "-z")
         lines (when (zero? (:exit r))
-                (->> r :out str str/split-lines (remove str/blank?)))]
+                (->> (str/split (str (:out r)) #"\u0000")
+                     (remove str/blank?)))]
     (->> lines
          (map anomaly/parse-unmerged-line)
          anomaly/summarize-conflicts-by-path)))

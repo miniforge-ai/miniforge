@@ -42,22 +42,24 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} extract-conflict-paths
-  "Run `git diff --name-only --diff-filter=U` in `worktree-path` to
+  "Run `git diff --name-only --diff-filter=U -z` in `worktree-path` to
    list paths the index has marked unmerged. Returns a vector of
    relative path strings (possibly empty), or a dag/err if git
-   itself failed.
+   itself failed. Paths are verbatim: without `-z`, git C-quotes names
+   with non-ASCII bytes, double quotes, backslashes or control
+   characters.
 
    Spec §6.1 conflict-input requires this list — the resolution
    agent reads each path's content (via build-resolution-task in
-   workflow.merge-resolution) so the LLM can see what to fix."
+   workflow.merge-resolution.prompt) so the LLM can see what to fix."
   [worktree-path]
   (let [r (run-cmd worktree-path
-                   ["git" "diff" "--name-only" "--diff-filter=U"])]
+                   ["git" "diff" "--name-only" "--diff-filter=U" "-z"])]
     (if (dag/ok? r)
       (let [out (:output (:data r))]
-        (dag/ok (if (str/blank? out)
-                  []
-                  (vec (str/split-lines out)))))
+        (dag/ok (->> (str/split out #"\u0000")
+                     (remove str/blank?)
+                     vec)))
       r)))
 
 (defn ^{:stratum 1} rev-parse

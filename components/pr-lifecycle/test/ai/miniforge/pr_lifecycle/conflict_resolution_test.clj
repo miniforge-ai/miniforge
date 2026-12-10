@@ -121,9 +121,9 @@
       (is (= [] (:merge/conflicts input))))))
 
 (defn- ^{:stratum 1} temp-conflict-repo!
-  "Set up a real repo with an induced conflict between two branches.
-   Returns the repo path; caller deletes when done."
-  []
+  "Set up a real repo with an induced conflict on `path` between two
+   branches. Returns the repo path; caller deletes when done."
+  [path]
   (let [repo (str (fs/create-temp-dir {:prefix "pr-conflict-test-"}))]
     (run-git! repo "init" "-b" "main")
     (run-git! repo "config" "user.email" "test@miniforge.ai")
@@ -134,12 +134,12 @@
     (run-git! repo "add" "README.md")
     (run-git! repo "commit" "-m" "init")
     (run-git! repo "checkout" "-b" "branch-a" "main")
-    (spit (str repo "/conflict.txt") "from a\n")
-    (run-git! repo "add" "conflict.txt")
+    (spit (str repo "/" path) "from a\n")
+    (run-git! repo "add" path)
     (run-git! repo "commit" "-m" "a")
     (run-git! repo "checkout" "main")
-    (spit (str repo "/conflict.txt") "from main\n")
-    (run-git! repo "add" "conflict.txt")
+    (spit (str repo "/" path) "from main\n")
+    (run-git! repo "add" path)
     (run-git! repo "commit" "-m" "main")
     ;; merge attempt produces the conflict markers + unmerged index
     (let [m (shell/sh "git" "-C" repo "merge" "--no-edit"
@@ -243,11 +243,21 @@
             vector of relative paths. Real-git fixture rather than
             a mock — the filter behaviour is git's, not ours, so a
             mock would just re-encode our own assumption."
-    (let [repo (temp-conflict-repo!)]
+    (let [repo (temp-conflict-repo! "conflict.txt")]
       (try
         (let [r (git/extract-conflict-paths repo)]
           (is (dag/ok? r))
           (is (= ["conflict.txt"] (:data r))))
+        (finally (fs/delete-tree repo))))))
+
+(deftest ^{:stratum 2} extract-conflict-paths-keeps-paths-verbatim-test
+  (testing "given a conflict on a name git C-quotes by default → the path
+            names the file in the worktree, not git's quoted form"
+    (let [repo (temp-conflict-repo! "say \"hi\".txt")]
+      (try
+        (let [r (git/extract-conflict-paths repo)]
+          (is (dag/ok? r))
+          (is (= ["say \"hi\".txt"] (:data r))))
         (finally (fs/delete-tree repo))))))
 
 ;------------------------------------------------------------------------------ resolve-pr-conflicts! (orchestrator)
@@ -259,7 +269,7 @@
             then push-resolution!s the result. We mock push by
             redef'ing push-resolution! — the real `git push` would
             fail without a configured remote."
-    (let [repo (temp-conflict-repo!)
+    (let [repo (temp-conflict-repo! "conflict.txt")
           mock-resolve (fn [{:keys [worktree-path]}]
                          (spit (str worktree-path "/conflict.txt")
                                "from a\nfrom main\n")
@@ -298,7 +308,7 @@
             would silently bind task-id to nil in the resolver and
             land nil in the commit/anomaly metadata — pin the
             contract so a future regression fires here instead."
-    (let [repo (temp-conflict-repo!)
+    (let [repo (temp-conflict-repo! "conflict.txt")
           captured (atom nil)
           mock-resolve (fn [opts]
                          (reset! captured opts)
@@ -336,7 +346,7 @@
             resolve-pr-conflicts! passes it through unchanged so
             the caller can surface it to the human review path the
             same way it would for a comment-loop failure."
-    (let [repo (temp-conflict-repo!)
+    (let [repo (temp-conflict-repo! "conflict.txt")
           terminal {:anomaly/category :anomalies/dag-multi-parent-unresolvable
                     :anomaly/message  "Merge conflict could not be auto-resolved"
                     :resolution/reason :budget-exhausted}
