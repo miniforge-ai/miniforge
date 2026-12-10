@@ -110,6 +110,21 @@
            (select-keys (run-cmd {:triggers (temp-file (pr-str {:triggers [rule]})) :port 0})
                         [:exit :errors])))))
 
+(deftest ^{:stratum 1} unreadable-files-exit-1-test
+  (let [unreadable (fn [content]
+                     (let [path (temp-file content)]
+                       (.setReadable (fs/file path) false false)
+                       path))]
+    (testing "a trigger file the user cannot read"
+      (is (= {:exit 1 :errors ["triggers-invalid"]}
+             (select-keys (run-cmd {:triggers (unreadable (pr-str {:triggers [rule]}))}) [:exit :errors]))))
+    (testing "a webhook secret file the user cannot read"
+      (is (= {:exit 1 :errors ["start-refused"]}
+             (select-keys (run-cmd {:triggers (temp-file (pr-str {:triggers [rule]}))
+                                    :secret-file (unreadable "s3cret")
+                                    :port 0})
+                          [:exit :errors]))))))
+
 (deftest ^{:stratum 1} intake-and-trigger-share-a-stream-test
   (testing "a signed delivery reaches the stream the trigger listens on"
     (let [started (atom nil) hook (atom nil) seen (atom nil) published (atom [])

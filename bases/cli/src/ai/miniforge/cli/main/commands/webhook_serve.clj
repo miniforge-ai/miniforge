@@ -57,10 +57,11 @@
   8788)
 
 (defn ^{:stratum 0} read-file
-  "Contents of the file at `path`, or nil when there is none to read."
+  "Contents of the file at `path`, or nil when there is none, or it
+   cannot be read (no read permission, an I/O error)."
   [path]
   (when (and (not (str/blank? path)) (.isFile (io/file path)))
-    (slurp path)))
+    (try+ (slurp path) (catch java.io.IOException _ nil))))
 
 (defn ^{:stratum 0} run-options
   "The options one triggered run of `workflow` gets: `opts` plus what
