@@ -611,7 +611,8 @@
   ;; Webhook intake
   :webhook/triggers-required "--triggers <file.edn> is required: the trigger rules that decide which events start which workflows."
   :webhook/triggers-invalid "{path} is not a readable trigger file. Every rule is a map with :on (one of :pr/merged :pr/opened :pr/ci-failed), :repo \"owner/name\" and :run {:workflow-id <keyword>}. When given, :branch-pattern must compile, and :match and :run :input-from-event must be maps."
-  :webhook/start-refused "{reason} Pass --secret-file <file> holding the webhook secret."
+  :webhook/secret-required "--secret-file <file> is required: a readable file holding the webhook secret, without which no delivery can be verified."
+  :webhook/start-refused "mf webhook serve did not start: {reason}"
   :webhook/listening "Receiving GitHub webhooks at {url} with {count} trigger rule(s). Press Ctrl+C to stop."
   :webhook/stopping "Stopping webhook intake..."
   :webhook/run-failed "Triggered run of {workflow-id} failed: {reason}"

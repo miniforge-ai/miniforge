@@ -28,6 +28,7 @@
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.cli.workflow-runner.execution :as execution]
+   [ai.miniforge.config.interface :as config-resources]
    [ai.miniforge.event-stream.interface :as es]
    [ai.miniforge.webhook-intake.interface :as intake]
    [ai.miniforge.workflow.interface :as workflow]
@@ -37,6 +38,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [org.httpkit.client :as http-client]
+   [org.httpkit.server :as http-server]
    [slingshot.slingshot :refer [throw+ try+]])
   (:import [java.util.concurrent CountDownLatch TimeUnit]))
 
@@ -52,6 +54,11 @@
        "\"pull_request\":{\"number\":7,\"merged\":true,\"merge_commit_sha\":\"abc\","
        "\"head\":{\"ref\":\"feat/x\",\"sha\":\"def\",\"repo\":{\"full_name\":\"miniforge-ai/miniforge\"}},"
        "\"base\":{\"ref\":\"main\",\"repo\":{\"full_name\":\"miniforge-ai/miniforge\"}}}}"))
+
+(def ^{:stratum 0} bad-config-files
+  "A value failing its schema in each config file the server reads at
+   startup, by classpath resource."
+  {"config/webhook-intake/listener.edn" {:webhook-intake/max-body-bytes 0}})
 
 (def ^{:stratum 0} wait-ms
   "Upper bound for a step a test waits on, so one that never happens
@@ -150,6 +157,8 @@
           (is (= (url-for url-host) url))
           (is (= port (.getPort (java.net.URI. url))))
           (is (= url-host (.getHost (java.net.URI. url)))))))
+    (testing "an IPv6 zone ID's % is written %25 (RFC 6874)"
+      (is (= (url-for "[fe80::1%25en0]") (sut/listening-url "fe80::1%en0" port))))
     (testing "a host already in brackets is not bracketed again"
       (is (= (url-for "[::1]") (sut/listening-url "[::1]" port))))))
 
@@ -199,9 +208,25 @@
     (is (= ["triggers-invalid"] (:errors (run-cmd {:triggers (temp-file "[]")}))))
     (is (= ["triggers-invalid"] (:errors (run-cmd {:triggers "/no/such/rules.edn"})))))
   (testing "no webhook secret file"
-    (is (= {:exit 1 :errors ["start-refused"]}
+    (is (= {:exit 1 :errors ["secret-required"]}
            (select-keys (run-cmd {:triggers (temp-file (pr-str {:triggers [rule]})) :port 0})
                         [:exit :errors])))))
+
+(deftest ^{:stratum 1} bad-config-refuses-the-start-test
+  (testing "a config file that fails its schema refuses the start before the intake binds a port"
+    (let [real-read config-resources/read-config-resource-or]
+      (doseq [[resource bad] bad-config-files]
+        (let [bound (atom false)]
+          (with-redefs [config-resources/read-config-resource-or
+                        (fn [path fallback] (if (= resource path) bad (real-read path fallback)))
+                        http-server/run-server (fn [& _] (reset! bound true))]
+            (is (= {:exit 1 :errors ["start-refused"]}
+                   (select-keys (run-cmd {:triggers (temp-file (pr-str {:triggers [rule]}))
+                                          :secret-file (temp-file "s3cret")
+                                          :port 0})
+                                [:exit :errors]))
+                resource))
+          (is (false? @bound) resource))))))
 
 (deftest ^{:stratum 1} unreadable-files-exit-1-test
   (let [unreadable (fn [content]
@@ -219,7 +244,7 @@
         (is (= {:exit 1 :errors ["triggers-invalid"]}
                (select-keys (run-cmd {:triggers (unreadable (pr-str {:triggers [rule]}))}) [:exit :errors]))))
       (testing "a webhook secret file the user cannot read"
-        (is (= {:exit 1 :errors ["start-refused"]}
+        (is (= {:exit 1 :errors ["secret-required"]}
                (select-keys (run-cmd {:triggers (temp-file (pr-str {:triggers [rule]}))
                                       :secret-file (unreadable "s3cret")
                                       :port 0})

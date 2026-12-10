@@ -60,11 +60,12 @@
   "The URL the intake serves GitHub deliveries on at `host` and `port`.
    An IPv6 literal (any host with a colon; hostnames and IPv4 addresses
    have none) goes in brackets, as URLs require (RFC 3986), so --host ::1
-   prints http://[::1]:<port>/..., not http://::1:<port>/.... A host
-   already in brackets is left as given."
+   prints http://[::1]:<port>/..., not http://::1:<port>/.... A zone ID's
+   % is written %25 (RFC 6874): fe80::1%en0 prints [fe80::1%25en0]. A
+   host already in brackets is left as given."
   [host port]
   (let [url-host (if (and (str/includes? host ":") (not (str/starts-with? host "[")))
-                   (str "[" host "]")
+                   (str "[" (str/replace host "%" "%25") "]")
                    host)]
     (str "http://" url-host ":" port intake/github-path)))
 
@@ -159,8 +160,8 @@
 (defn ^{:stratum 1} start!
   "Subscribe the trigger to a new event stream, then start the intake
    publishing to it, so no delivery is accepted before a trigger
-   listens. Returns {:host :port :stop-fn}; throws the intake's anomaly
-   when `secret` is blank."
+   listens. Returns {:host :port :stop-fn}; throws an :invalid-input anomaly,
+   before any port is bound, when `secret` is blank or a config file fails its schema."
   [config secret {:keys [host port] :or {port default-port}}]
   (let [stream (es/create-event-stream {:retention es/bounded-retention})
         trigger (workflow/create-event-trigger stream config {:prepare-run-opts run-options
@@ -179,7 +180,8 @@
 (defn ^{:stratum 2} webhook-serve-cmd
   "Entry point for `mf webhook serve`."
   [{:keys [triggers secret-file] :as opts}]
-  (let [config (some-> (read-file triggers) triggers/trigger-config)]
+  (let [config (some-> (read-file triggers) triggers/trigger-config)
+        secret (some-> (read-file secret-file) str/trim)]
     (cond
       (str/blank? triggers)
       (do (display/print-error (messages/t :webhook/triggers-required))
@@ -189,9 +191,13 @@
       (do (display/print-error (messages/t :webhook/triggers-invalid {:path triggers}))
           (shared/exit! 1))
 
+      (str/blank? secret)
+      (do (display/print-error (messages/t :webhook/secret-required))
+          (shared/exit! 1))
+
       :else
       (try+
-        (let [{:keys [host port stop-fn]} (start! config (some-> (read-file secret-file) str/trim) opts)]
+        (let [{:keys [host port stop-fn]} (start! config secret opts)]
           (add-shutdown-hook! (partial announce-stop! stop-fn))
           (display/print-info (messages/t :webhook/listening
                                           {:url (listening-url host port)

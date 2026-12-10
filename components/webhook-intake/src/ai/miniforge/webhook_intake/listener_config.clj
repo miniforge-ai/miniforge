@@ -18,9 +18,14 @@
 (ns ai.miniforge.webhook-intake.listener-config
   "Configuration-as-data for the intake's HTTP listener. The values live
    in config/webhook-intake/listener.edn; the defs here are the fallbacks
-   when that resource is absent or fails config-schema."
-  (:require [ai.miniforge.config.interface :as config]
-            [malli.core :as m]))
+   when that resource is absent. A resource that fails config-schema
+   refuses the start."
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.config.interface :as config]
+            [ai.miniforge.webhook-intake.messages :as messages]
+            [malli.core :as m]
+            [malli.error :as me]
+            [slingshot.slingshot :refer [throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -65,9 +70,15 @@
 
 ;------------------------------------------------------------------------------ Layer 2
 
-(def ^{:stratum 2} loaded
-  "The listener config, read once; {} when the resource is absent,
-   unreadable or fails config-schema, so the fallbacks apply."
-  (delay
-    (let [from-resource (config/read-config-resource-or config-resource {})]
-      (if (m/validate config-schema from-resource) from-resource {}))))
+(defn ^{:stratum 2} load-config
+  "The listener config from config-resource, or `from-resource` when given;
+   {} when the resource is absent or unreadable, so the fallbacks apply.
+   Throws an :invalid-input anomaly naming each key that fails config-schema."
+  ([] (load-config (config/read-config-resource-or config-resource {})))
+  ([from-resource]
+   (when-let [errors (me/humanize (m/explain config-schema from-resource))]
+     (let [listed (binding [*print-namespace-maps* false] (pr-str errors))
+           message (messages/system-t :intake/config-invalid {:resource config-resource :errors listed})]
+       (throw+ (anomaly/anomaly :invalid-input message {:config/resource config-resource :config/errors errors})
+               message)))
+   from-resource))

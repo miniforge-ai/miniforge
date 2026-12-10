@@ -17,12 +17,12 @@
 ;; limitations under the License.
 (ns ai.miniforge.webhook-intake.listener-test
   "The listener needs a secret, binds loopback by default, serves signed
-   deliveries over real HTTP, and takes its limits from listener-config."
+   deliveries over real HTTP, and takes its limits from a config it refuses when bad."
   (:require
+   [ai.miniforge.config.interface :as config]
    [ai.miniforge.event-stream.interface :as event-stream]
    [ai.miniforge.webhook-intake.handler :as handler]
    [ai.miniforge.webhook-intake.listener :as sut]
-   [ai.miniforge.webhook-intake.listener-config :as listener-config]
    [ai.miniforge.webhook-intake.signature :as signature]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]]
@@ -55,6 +55,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(deftest ^{:stratum 1} start-refuses-a-bad-config-test
+  (testing "a listener config that fails its schema refuses the start before a port is bound"
+    (let [bound (atom false)]
+      (with-redefs [config/read-config-resource-or (constantly {:webhook-intake/max-body-bytes 0})
+                    http/run-server (fn [& _] (reset! bound true))]
+        (is (= :invalid-input
+               (try+ (sut/start! {:secret secret :stream (event-stream/create-event-stream {:sinks []})})
+                     (catch [:anomaly/type :invalid-input] refusal (:anomaly/type refusal))))))
+      (is (false? @bound)))))
+
 (defn ^{:stratum 1} signed-headers
   "Headers GitHub sends with `body`, signed with `secret`."
   [body delivery-id]
@@ -67,7 +77,7 @@
   (testing "the body limit and the stop wait come from the listener config"
     (let [stopped (atom nil)
           real-stop http/server-stop!
-          {:keys [port stop-fn]} (with-redefs [listener-config/loaded (delay small-limits)]
+          {:keys [port stop-fn]} (with-redefs [config/read-config-resource-or (constantly small-limits)]
                                    (sut/start! {:secret secret
                                                 :stream (event-stream/create-event-stream {:sinks []})}))
           url (str "http://127.0.0.1:" port handler/github-path)]

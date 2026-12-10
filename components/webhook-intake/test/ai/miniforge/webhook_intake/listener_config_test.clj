@@ -17,12 +17,14 @@
 ;; limitations under the License.
 (ns ai.miniforge.webhook-intake.listener-config-test
   "The shipped listener limits pass their schema, the lookups read them,
-   and the fallbacks apply when config is silent."
+   the fallbacks apply when the file is absent; a bad file is refused."
   (:require
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.webhook-intake.listener-config :as sut]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
-   [malli.core :as m]))
+   [malli.core :as m]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -35,9 +37,22 @@
   (testing "config/webhook-intake/listener.edn passes its schema and is what the listener loads"
     (let [shipped (config/read-config-resource-or sut/config-resource nil)]
       (is (m/validate sut/config-schema shipped))
-      (is (= shipped @sut/loaded))
+      (is (= shipped (sut/load-config)))
       (is (contains? shipped :webhook-intake/stop-timeout-ms))
       (is (contains? shipped :webhook-intake/max-body-bytes)))))
+
+(deftest ^{:stratum 0} load-config-test
+  (testing "an absent file gives the fallbacks"
+    (with-redefs [config/read-config-resource-or (fn [_path fallback] fallback)]
+      (is (= {} (sut/load-config)))
+      (is (= sut/default-max-body-bytes (sut/max-body-bytes (sut/load-config))))))
+  (testing "a value that fails the schema refuses with an :invalid-input anomaly naming the key"
+    (doseq [[bad k] [[{:webhook-intake/stop-timeout-ms 0} :webhook-intake/stop-timeout-ms]
+                     [{:webhook-intake/max-body-bytes (inc sut/max-body-bytes-ceiling)} :webhook-intake/max-body-bytes]
+                     [{:webhook-intake/max-body sut/default-max-body-bytes} :webhook-intake/max-body]]]
+      (let [refusal (try+ (sut/load-config bad) (catch [:anomaly/type :invalid-input] refusal refusal))]
+        (is (= :invalid-input (:anomaly/type refusal)) (pr-str bad))
+        (is (str/includes? (str (:anomaly/message refusal)) (str k)) (pr-str bad))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

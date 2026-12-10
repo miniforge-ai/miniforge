@@ -31,7 +31,8 @@ GitHub webhooks into `workflow/create-event-trigger`.
    listener running. The secret comes only from `--secret-file`: not argv, which other users can
    read, nor an environment variable, which every subprocess of a triggered workflow would inherit.
    A trigger or secret file that cannot be read is reported like a missing one (exit 1), not as an
-   uncaught `IOException`. The trigger subscribes before the intake starts listening, so no
+   uncaught `IOException` (the secret's refusal is `:webhook/secret-required`, item 8). The trigger
+   subscribes before the intake starts listening, so no
    delivery is accepted with no trigger; on SIGINT/SIGTERM the intake stops first, then the trigger,
    which waits for its runs (item 7). Runs still running when that wait ends are printed by workflow
    (`:webhook/runs-unfinished`) and the shutdown hook returns.
@@ -86,13 +87,21 @@ GitHub webhooks into `workflow/create-event-trigger`.
    `:webhook-intake/stop-timeout-ms` (5000) and `:webhook-intake/max-body-bytes` (5 MiB), checked
    against `listener-config/config-schema`: positive ints, the body limit at most 25 MiB, which
    covers GitHub's 25 MB payload cap. `start!` reads them through `listener-config/stop-timeout-ms`
-   and `max-body-bytes`. The `default-` defs apply when the resource is absent or fails the schema,
-   as `workflow/trigger-defaults` does for the run stop wait. The component's `deps.edn` now names
-   `config` and `malli`, which its source requires.
+   and `max-body-bytes`. The `default-` defs apply only when the resource is absent. A file that
+   fails its schema throws an `:invalid-input` anomaly whose message (`:intake/config-invalid`)
+   names each failing key from malli's humanized errors; `listener-config/load-config` checks it
+   before `start!` binds a port, so a bad file refuses `mf webhook serve` through its
+   `:invalid-input` catch (`:webhook/start-refused`) before it accepts a delivery.
+   That message no longer ends with the `--secret-file` hint; a missing or unreadable secret file
+   is now its own refusal, `:webhook/secret-required`, checked before anything starts. The
+   component's `deps.edn` now names `config`, `malli` and `slingshot`, which its source requires.
+   A file that is present but not readable EDN still gives the defaults, as an absent one does:
+   `config/read-config-resource-or` does not tell the two apart.
 9. `mf webhook serve` prints the URL it listens on through `webhook-serve/listening-url`, which
    puts an IPv6 literal in brackets: `--host ::1` prints `http://[::1]:8788/webhooks/github`, not
-   `http://::1:8788/...`, which is not a URL. Hostnames and IPv4 addresses go in as given, and a
-   host already in brackets is not bracketed again.
+   `http://::1:8788/...`, which is not a URL. A zone ID's `%` is written `%25` (RFC 6874), so
+   `fe80::1%en0` prints `[fe80::1%25en0]`. Hostnames and IPv4 addresses go in as given, and a host
+   already in brackets is not bracketed again.
 
 ## Known limits
 
@@ -154,9 +163,16 @@ limit over the ceiling, a string and an unknown key. `start-uses-configured-limi
 256-byte limit configured, the merged fixture gets 413 and a 2-byte body reaches the handler (401),
 and stop hands http-kit the configured wait. Five mutants each fail a test: `start!` ignoring either
 configured value, either lookup ignoring config, and the schema without its ceiling.
+`load-config-test`: a value failing the schema (a zero, a body limit over the ceiling, an unknown
+key) throws an `:invalid-input` anomaly whose message names the key, and an absent file gives the
+defaults. `start-refuses-a-bad-config-test`: the listener refuses before `run-server` is called.
+`bad-config-refuses-the-start-test`: a bad listener file makes `mf webhook serve` print
+`start-refused` and exit 1 with no port bound. Restoring the silent fallback in `load-config` gives
+10 failures and errors.
 `listening-url-test`: an IPv4 address and a hostname go in as given; `::1` and `::` are bracketed and
-`java.net.URI` reads the port and host back; `[::1]` is not bracketed twice. Dropping the brackets
-fails 6 assertions, bracketing every host 3, and bracketing an already bracketed host 1.
+`java.net.URI` reads the port and host back; `fe80::1%en0` prints `[fe80::1%25en0]`; `[::1]` is not
+bracketed twice. Dropping the brackets fails 7 assertions, bracketing every host 3, bracketing an
+already bracketed host 1, and leaving the zone ID's `%` unescaped 1.
 
 ## Deployment Plan
 

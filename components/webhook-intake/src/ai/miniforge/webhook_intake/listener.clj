@@ -41,12 +41,13 @@
   "Start the intake on `:host` (default loopback) and `:port` (0 picks a
    free one), publishing to `:stream`. The body limit and the stop wait
    come from listener-config. Throws an :invalid-input anomaly when
-   `:secret` is blank. Returns {:host :port :stop-fn}."
+   `:secret` is blank or that config fails its schema, before binding.
+   Returns {:host :port :stop-fn}."
   [{:keys [host port secret stream] :or {host default-host port 0}}]
   (when (str/blank? secret)
     (let [refusal (anomaly/anomaly :invalid-input (messages/system-t :intake/secret-required) {})]
       (throw+ refusal (:anomaly/message refusal))))
-  (let [config @listener-config/loaded
+  (let [config (listener-config/load-config)
         stop-timeout-ms (listener-config/stop-timeout-ms config)
         intake {:secret secret :stream stream :seen (deliveries/new-seen)}
         server (http/run-server (handler/create-handler intake)
