@@ -30,7 +30,9 @@
    [clojure.java.io :as io]
    [clojure.edn :as edn]
    [ai.miniforge.tui-views.messages :as msg]
-   [ai.miniforge.tui-views.model :as model]))
+   [ai.miniforge.tui-views.model :as model])
+  (:import
+   [java.nio.file Files StandardCopyOption]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -482,7 +484,10 @@
         dst (io/file arch-dir (str wf-id ".edn"))]
     (if (.exists src)
       (try
-        (.renameTo src dst)
+        ;; Files/move throws on failure (File/renameTo only returns false),
+        ;; so a failed move lands in the catch and the index entry is kept.
+        (Files/move (.toPath src) (.toPath dst)
+                    (into-array StandardCopyOption [StandardCopyOption/REPLACE_EXISTING]))
         ;; Remove from index
         (let [idx (read-index opts)]
           (write-index! (dissoc idx wf-id) opts))

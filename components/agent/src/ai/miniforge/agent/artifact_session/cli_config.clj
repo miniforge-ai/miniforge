@@ -70,25 +70,27 @@
 (def ^{:stratum 0} ^:private toml-table-pattern
   #"^\[[^]]+\]\s*$")
 
-(defn ^{:stratum 0} write-cursor-mcp-config!
-  "Write or update .cursor/mcp.json with mcpServers.artifact entry.
+(def ^{:stratum 0} ^:private cursor-mcp-unparseable-backup-suffix
+  "Suffix of the copy kept of a .cursor/mcp.json that is not a JSON object,
+   so replacing it never destroys the user's only copy."
+  ".unparseable.bak")
 
-   If the file exists, merges into existing JSON. Creates .cursor/ dir if needed.
-
-   Returns the path to the config file."
-  [config-root server-cmd]
-  (let [{:keys [command args]} server-cmd
-        root (or config-root (System/getProperty "user.dir"))
-        dir (io/file root ".cursor")
-        config-file (io/file dir "mcp.json")
-        entry {"command" command "args" args}
-        existing (when (.exists config-file)
-                   (try (json/parse-string (slurp config-file))
-                        (catch Exception _ {})))
-        config (assoc-in (or existing {}) ["mcpServers" "artifact"] entry)]
-    (.mkdirs dir)
-    (spit config-file (json/generate-string config {:pretty true}))
-    (str config-file)))
+(defn- ^{:stratum 0} read-cursor-mcp-config
+  "Parse an existing .cursor/mcp.json. Returns the JSON object map, {} for
+   a blank file, or nil when the content is not a JSON object (unparseable
+   or another JSON type)."
+  [^java.io.File config-file]
+  (let [text   (slurp config-file)
+        ;; `parse-string` stops after the first value and ignores what follows,
+        ;; so a file like `{} {"keep": 1}` would read as `{}`. `parsed-seq`
+        ;; yields every top-level value; exactly one object is the only
+        ;; content safe to merge into.
+        values (try+
+                (doall (json/parsed-seq (java.io.StringReader. text)))
+                (catch Exception _ nil))]
+    (cond
+      (str/blank? text)                         {}
+      (and (= 1 (count values)) (map? (first values))) (first values))))
 
 (defn- ^{:stratum 0} mcp-tool->cursor-permission
   "Translate one agent-agnostic `mcp-tools` entry into a Cursor permission
@@ -262,6 +264,31 @@
   (tool-supervisor/role-tools @tool-supervisor/tool-policy role))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} write-cursor-mcp-config!
+  "Write or update .cursor/mcp.json with mcpServers.artifact entry.
+
+   If the file exists, merges into existing JSON. Creates .cursor/ dir if needed.
+   An existing file that is not a JSON object is copied to
+   `mcp.json.unparseable.bak` (never overwriting an earlier copy) before it is
+   replaced, so the user's content is not silently lost.
+
+   Returns the path to the config file."
+  [config-root server-cmd]
+  (let [{:keys [command args]} server-cmd
+        root (or config-root (System/getProperty "user.dir"))
+        dir (io/file root ".cursor")
+        config-file (io/file dir "mcp.json")
+        backup-file (io/file dir (str "mcp.json" cursor-mcp-unparseable-backup-suffix))
+        entry {"command" command "args" args}
+        existing (when (.exists config-file)
+                   (read-cursor-mcp-config config-file))
+        config (assoc-in (or existing {}) ["mcpServers" "artifact"] entry)]
+    (when (and (.exists config-file) (nil? existing) (not (.exists backup-file)))
+      (fs/copy config-file backup-file {:copy-attributes true}))
+    (.mkdirs dir)
+    (spit config-file (json/generate-string config {:pretty true}))
+    (str config-file)))
 
 (defn ^{:stratum 1} resolve-miniforge-command
   "Resolve the miniforge command to use for spawning subprocesses.

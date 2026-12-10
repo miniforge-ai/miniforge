@@ -24,7 +24,10 @@
    [ai.miniforge.gate.policy-pack.checks :as checks]
    [ai.miniforge.gate.registry :as registry]
    [clojure.java.io :as io]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing use-fixtures]]
+   [ai.miniforge.schema.interface :as schema]))
+
+(use-fixtures :once (schema/instrument-fixture 'ai.miniforge.gate.interface))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -310,6 +313,20 @@
       (is (= :failed (by-id :r/a)) "verify-phase rule violated → failed")
       (is (= :skipped-by-phase (by-id :r/b)) "review-only rule → skipped in verify")
       (is (every? #(= "wf-evidence" (:workflow/id %)) rule-events)))))
+
+(deftest ^{:stratum 1} rule-applied-events-name-the-execution-test
+  (testing "given a workflow context (:execution/id, no :workflow/id) → each rule-applied event names the run"
+    (let [stream      (event-stream/create-event-stream {:sinks []})
+          captured    (atom [])
+          _           (event-stream/subscribe! stream :collector #(swap! captured conj %))
+          run-id      (random-uuid)
+          ctx         (assoc (ctx-with [(pack (content-scan-rule :phases #{:verify}))])
+                             :event-stream stream
+                             :execution/id run-id)
+          _           (sut/check-policy-verify dirty-artifact ctx)
+          rule-events (filterv #(= :gate/rule-applied (:event/type %)) @captured)]
+      (is (seq rule-events))
+      (is (every? #(= run-id (:workflow/id %)) rule-events)))))
 
 (deftest ^{:stratum 1} evidence-emission-never-breaks-the-gate-test
   (testing "the gate verdict stands even with no event stream wired"

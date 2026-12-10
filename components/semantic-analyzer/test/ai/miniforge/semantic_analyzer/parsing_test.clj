@@ -79,6 +79,14 @@
       (is (= "" (:current result)))
       (is (= "Semantic analysis violation" (:rationale result))))))
 
+(deftest ^{:stratum 0} raw->violation-grade-test
+  (testing "the judge's grade, as the keyword or its name, is kept"
+    (doseq [grade [:minor "minor" ":minor" " :minor\n"]]
+      (is (= :minor (:semantic/grade (sut/raw->violation {} "f.clj" {:grade grade}))))))
+  (testing "no grade, or one off the scale, is none"
+    (doseq [grade [nil "trivial" :std/minor 3]]
+      (is (not (contains? (sut/raw->violation {} "f.clj" {:grade grade}) :semantic/grade))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 ;; ============================================================================

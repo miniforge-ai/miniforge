@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.lsp-mcp-bridge.mcp.server-test
   "Integration test: MCP server protocol via subprocess.
 
@@ -27,8 +26,10 @@
   (:import
    [java.io BufferedReader BufferedWriter InputStreamReader OutputStreamWriter]))
 
+;------------------------------------------------------------------------------ Layer 0
+
 ;; Helper: send a JSON line and read response
-(defn send-recv
+(defn ^{:stratum 0} send-recv
   "Send a JSON-RPC message and read one line response."
   [^BufferedWriter writer ^BufferedReader reader msg]
   (let [json-str (json/generate-string msg)]
@@ -39,13 +40,18 @@
     (when-let [line (.readLine reader)]
       (json/parse-string line true))))
 
-(deftest mcp-initialize-and-tools-list-test
+(def ^{:stratum 0} bridge-command
+  "Starts the bridge through its bb.edn task, which carries the bridge's
+   classpath and Maven deps; `bb check:bb-classpaths` keeps that task
+   loading. Run from the workspace root."
+  ["bb" "lsp-mcp-bridge"])
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} mcp-initialize-and-tools-list-test
   (testing "MCP server responds to initialize and tools/list"
     (let [proc (ProcessBuilder.
-                 (into-array String
-                   ["bb" "-cp"
-                    "bases/lsp-mcp-bridge/src:components/tool-registry/resources:components/response/src"
-                    "-m" "ai.miniforge.lsp-mcp-bridge.main"]))
+                 (into-array String bridge-command))
           _ (.redirectErrorStream proc false)
           _ (doto (.environment proc)
               (.put "MINIFORGE_PROJECT_DIR" (System/getProperty "user.dir")))
@@ -117,13 +123,10 @@
         (finally
           (.destroy process))))))
 
-(deftest mcp-tools-call-unknown-tool-test
+(deftest ^{:stratum 1} mcp-tools-call-unknown-tool-test
   (testing "MCP server returns error for unknown tool"
     (let [proc (ProcessBuilder.
-                 (into-array String
-                   ["bb" "-cp"
-                    "bases/lsp-mcp-bridge/src:components/tool-registry/resources:components/response/src"
-                    "-m" "ai.miniforge.lsp-mcp-bridge.main"]))
+                 (into-array String bridge-command))
           _ (doto (.environment proc)
               (.put "MINIFORGE_PROJECT_DIR" (System/getProperty "user.dir")))
           process (.start proc)

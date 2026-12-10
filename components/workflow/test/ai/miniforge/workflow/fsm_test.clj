@@ -317,6 +317,20 @@
                 after (fsm/transition-execution
                        machine maxed {:type :phase/fail :phase/verdict :review/backend-timeout})]
             (is (= :failed (fsm/execution-status machine after))))))
+      (testing ":review/reviewer-failed (the reviewer errored before producing
+                a review) is a TRANSIENT infra verdict — it retries review on
+                the infra budget and never redirects into on-fail :implement,
+                which cannot fix a reviewer that did not run"
+        (let [evt {:type :phase/fail :phase/verdict :review/reviewer-failed}
+              after (fsm/transition-execution machine at-review evt)]
+          (is (= :review (fsm/current-phase-id machine after)))
+          (is (= 1 (get after :infra-retry-count 0)))
+          (is (= 0 (get after :redirect-count 0))))
+        (let [maxed (engine/update-context
+                     at-review assoc :infra-retry-count (defaults/max-infra-retries))
+              after (fsm/transition-execution
+                     machine maxed {:type :phase/fail :phase/verdict :review/reviewer-failed})]
+          (is (= :failed (fsm/execution-status machine after)))))
       (testing ":phase/verdict :repair-requested follows on-fail to :implement"
         (let [evt {:type :phase/fail :phase/verdict :repair-requested}
               after (fsm/transition-execution machine at-review evt)]
@@ -422,10 +436,12 @@
   (testing "Phase 3c: implement joins the guarded :phase/fail array.
             :implement/empty-diff and :implement/already-implemented-invalid
             are work-terminal (retrying would hit the same wall).
-            :implement/rate-limited, :implement/network-dropped, and
-            :implement/backend-timeout are TRANSIENT infra verdicts — they
-            retry the implement phase on a dedicated infra budget, go
-            terminal once it is spent, and never redirect to on-fail."
+            :implement/rate-limited is a TRANSIENT infra verdict — it
+            retries the implement phase on a dedicated infra budget, goes
+            terminal once it is spent, and never redirects to on-fail.
+            :implement/network-dropped and :implement/backend-timeout come
+            only after implement spent its own in-place retries, so they
+            go terminal without the infra retry."
     (let [workflow {:workflow/id :impl-verdict-test
                     :workflow/pipeline [{:phase :plan}
                                         {:phase :implement :on-fail :plan}
@@ -457,29 +473,20 @@
                    :phase/verdict :implement/already-implemented-invalid}
               after (fsm/transition-execution machine at-implement evt)]
           (is (= :failed (fsm/execution-status machine after)))))
-      (testing ":implement/network-dropped is a TRANSIENT infra verdict —
-                retries implement on its infra budget before going
-                terminal; never redirects to on-fail :plan (the operator
-                surfaces for manual resume once connectivity is restored)."
-        (let [evt {:type :phase/fail :phase/verdict :implement/network-dropped}
-              after (fsm/transition-execution machine at-implement evt)]
-          (is (= :implement (fsm/current-phase-id machine after)))
-          (is (= 1 (get after :infra-retry-count 0)))
-          (is (= 0 (get after :redirect-count 0)) "redirect budget untouched")))
-      (testing ":implement/backend-timeout is a TRANSIENT infra verdict —
-                retries implement on its infra budget; companion to
-                :review/backend-timeout, same shape on the implement phase.
-                Never redirects to on-fail :plan."
-        (let [evt {:type :phase/fail :phase/verdict :implement/backend-timeout}
-              after (fsm/transition-execution machine at-implement evt)]
-          (is (= :implement (fsm/current-phase-id machine after)))
-          (is (= 1 (get after :infra-retry-count 0)))
-          (is (= 0 (get after :redirect-count 0)) "redirect budget untouched")))
+      (doseq [verdict [:implement/network-dropped :implement/backend-timeout]]
+        (testing (str verdict " comes after implement's own retries →
+                       terminal with the infra budget unspent; never
+                       redirects to on-fail :plan")
+          (let [evt {:type :phase/fail :phase/verdict verdict}
+                after (fsm/transition-execution machine at-implement evt)]
+            (is (= :failed (fsm/execution-status machine after)))
+            (is (= 0 (get after :infra-retry-count 0)) "infra budget untouched")
+            (is (= 0 (get after :redirect-count 0)) "redirect budget untouched"))))
       (testing "implement infra budget spent → terminal :failed (never on-fail)"
         (let [maxed (engine/update-context
                      at-implement assoc :infra-retry-count (defaults/max-infra-retries))
               after (fsm/transition-execution
-                     machine maxed {:type :phase/fail :phase/verdict :implement/backend-timeout})]
+                     machine maxed {:type :phase/fail :phase/verdict :implement/rate-limited})]
           (is (= :failed (fsm/execution-status machine after)))))
       (testing ":repair-requested follows on-fail (here :plan) + counter"
         (let [evt {:type :phase/fail :phase/verdict :repair-requested}

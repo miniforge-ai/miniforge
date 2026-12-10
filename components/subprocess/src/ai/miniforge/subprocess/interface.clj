@@ -17,10 +17,14 @@
 ;; limitations under the License.
 (ns ai.miniforge.subprocess.interface
   "Bounded capture of a child process's stdout and stderr, so no stream a
-   child writes can grow the JVM heap without limit."
+   child writes can grow the JVM heap without limit, stopping a child
+   with every process it started, and running one command to its end
+   under a deadline with both."
   (:require
    [ai.miniforge.subprocess.capture :as capture]
-   [ai.miniforge.subprocess.config :as config]))
+   [ai.miniforge.subprocess.config :as config]
+   [ai.miniforge.subprocess.run :as run]
+   [ai.miniforge.subprocess.termination :as termination]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -51,6 +55,15 @@
   ([stream] (capture/drain-stream stream {}))
   ([stream opts] (capture/drain-stream stream opts)))
 
+(defn ^{:stratum 0} read-bounded
+  "`drain-stream` on the calling thread, for a caller that already reads on
+   a thread of its own: read `stream` to its end with the same limit and
+   `:on-overflow`, close it, and return the handle for `drained-text`,
+   `drained-bytes`, `overflowed?` and `capture-limit`. The handle has no
+   `:future`, so it is not for `cancel-drain!`."
+  ([stream] (capture/read-bounded stream {}))
+  ([stream opts] (capture/read-bounded stream opts)))
+
 (defn ^{:stratum 0} drained-text
   "The kept bytes as UTF-8 text, ending in a note when the stream was cut,
    so a reader of the text can tell. Safe to call while the drain runs."
@@ -79,6 +92,28 @@
    future cancelled after. A no-op on a finished drain."
   [handle]
   (capture/cancel-drain! handle))
+
+(defn ^{:stratum 0} stop-tree!
+  "Stop `process` and every process it started. Its descendants are listed
+   first, while it lives. Each live one, leaf first, then the process, gets
+   SIGTERM; after up to `grace-ms` for all of them to exit, every survivor
+   gets SIGKILL and all get up to `grace-ms` more. Returns true when the
+   process and the listed descendants are no longer alive. An interrupt on
+   the calling thread never shortens a wait; it is kept and set again on
+   return."
+  [process grace-ms]
+  (termination/stop-tree! process grace-ms))
+
+(defn ^{:stratum 0} run-bounded
+  "Run `argv` in `:dir` (default: this process's directory) to its end
+   within `:timeout-ms` (required), keeping at most `:max-bytes` of each
+   stream (default `max-captured-bytes`).
+   Returns `{:outcome :exited :exit n :out s :err s}`; `{:outcome o :out s
+   :err s}` for `:timed-out`, `:overflowed` or `:interrupted`, each having
+   stopped the process and its live descendants with `:grace-ms` per
+   signal; or `{:outcome :not-started}` when the command cannot start."
+  [argv opts]
+  (run/run-bounded argv opts))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

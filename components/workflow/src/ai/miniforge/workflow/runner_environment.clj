@@ -28,15 +28,18 @@
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.phase.interface.boundary-commit :as boundary-commit]
    [ai.miniforge.phase.interface.task-base :as task-base]
+   [ai.miniforge.resource-cleanup.interface :as cleanup]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.workflow.boundary.environment :as boundary]
+   [ai.miniforge.workflow.checkpoint-branch :as checkpoint-branch]
    [ai.miniforge.workflow.context :as context]
    [ai.miniforge.workflow.environment-notifications :as notifications]
    [ai.miniforge.workflow.environment-records :as records]
    [ai.miniforge.workflow.governed-environment :as governed]
    [ai.miniforge.workflow.messages :as messages]
    [ai.miniforge.workflow.runner-defaults :as defaults]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+ throw+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -161,11 +164,13 @@
    The commit message names in trailers every phase whose work the commit
    holds: PHASE, and any earlier phase whose own persist committed nothing
    (`track-unpersisted`), so release can tell implement's work from what a
-   checking phase left behind."
+   checking phase left behind. `:base-sha` is the commit the environment
+   was cut from, which a local persist bundles from."
   [context phase env-id]
   (let [metadata    (get context :execution/environment-metadata)
         branch      (get context :execution/task-branch)
         base-branch (:base-branch metadata)
+        base-sha    (:base-sha metadata)
         phases      (sort-by name (conj (set (get context :execution/unpersisted-phases)) phase))
         message     (boundary-commit/with-phase-trailers
                       (messages/t :env/persist-message {:phase (name phase)})
@@ -175,7 +180,8 @@
              :workflow-id (get context :execution/id)
              :task-id     env-id}
       branch      (assoc :branch branch)
-      base-branch (assoc :base-branch base-branch))))
+      base-branch (assoc :base-branch base-branch)
+      base-sha    (assoc :base-sha base-sha))))
 
 (defn- ^{:stratum 0} gate-denial
   "How the gates judged phase RAN in PHASE-CTX: :secrets-detected when
@@ -220,7 +226,96 @@
                               :execution-mode execution-mode
                               :config/key [:llm :codex :network-access?]})))
 
+(defn- ^{:stratum 0} pin-checkpoint-commit!
+  "For a CHECKPOINT that recorded its commit, the result of putting its
+   branch at that commit; otherwise RESTORED, the bundle restore's result.
+   The bundle's tip is the task's latest persist, which on a rewind is work
+   the re-run must not start from. The pin runs whether or not the restore
+   worked: it needs only the commit, which the host repo often holds."
+  [repo-path {:keys [branch commit-sha]} restored]
+  (if commit-sha
+    (checkpoint-branch/pin-branch! (or repo-path ".") branch commit-sha)
+    restored))
+
+(defn- ^{:stratum 0} restore-refusal
+  "A `:conflict` anomaly when CHECKPOINT recorded its commit and RESULT,
+   what `restore-local-workspace-checkpoint!` returned for it, is a
+   failure; nil otherwise, including when no restore ran. A checkpoint
+   without a commit has nothing to hold the branch to, so its failed
+   restore only warns, as before."
+  [{:keys [branch commit-sha bundle-path]} result]
+  (when (and commit-sha (some? result) (not (dag/ok? result)))
+    (anomaly/anomaly :conflict
+                     (messages/t :env/restore-refused {:branch     branch
+                                                       :commit-sha commit-sha
+                                                       :error      (get-in result [:error :message])})
+                     {:workspace/branch      branch
+                      :workspace/commit-sha  commit-sha
+                      :workspace/bundle-path bundle-path
+                      :restore/error         (:error result)})))
+
+(defn- ^{:stratum 0} pinned-commit
+  "The commit PINNED holds for a CHECKPOINT that recorded its commit; nil
+   when nothing was pinned. PINNED is what
+   `restore-local-workspace-checkpoint!` returned."
+  [{:keys [commit-sha]} pinned]
+  (when (and commit-sha (some? pinned) (dag/ok? pinned))
+    (dag/unwrap pinned)))
+
+(defn- ^{:stratum 0} start-mismatch
+  "A `:conflict` anomaly when a worktree for BRANCH that must start at
+   EXPECTED has its HEAD at ACTUAL instead; nil when they match. ACTUAL is
+   nil when HEAD could not be read, which is a mismatch."
+  [branch expected actual]
+  (when (not= expected actual)
+    (anomaly/anomaly :conflict
+                     (messages/t :env/resume-start-mismatch {:branch   branch
+                                                             :expected expected
+                                                             :actual   actual})
+                     {:workspace/branch     branch
+                      :workspace/commit-sha expected
+                      :workspace/start-sha  actual})))
+
+(defn- ^{:stratum 0} worktree-head
+  "HEAD of ENVIRONMENT's worktree, or nil when it cannot be read. When the
+   read throws, as it does on an interrupt, ENVIRONMENT is released before
+   the cause propagates: the runner installs its own cleanup only after
+   acquisition returns."
+  [environment]
+  (try+ (boundary/head-sha (:worktree-path environment))
+    (catch Object _
+      (cleanup/after-failure!
+       (:throwable &throw-context)
+       #(boundary/release! (:executor environment) (:environment-id environment))))))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} started-at-checkpoint
+  "ENVIRONMENT when its worktree's HEAD is the commit its CHECKPOINT was
+   pinned at, or when nothing was pinned; otherwise the `start-mismatch`
+   anomaly, after releasing ENVIRONMENT. Other attempts share the branch,
+   so one can move it between the pin and `git worktree add`. HEAD is read
+   from the worktree here: the environment's recorded `:base-sha` falls
+   back to what the provisioner resolved when HEAD cannot be read."
+  [checkpoint pinned environment]
+  (let [expected (pinned-commit checkpoint pinned)
+        mismatch (when (and expected environment)
+                   (start-mismatch (:branch checkpoint) expected (worktree-head environment)))]
+    (if mismatch
+      (do (boundary/release! (:executor environment) (:environment-id environment))
+          mismatch)
+      environment)))
+
+(defn ^{:stratum 1} require-start! [expected branch environment]
+  (when expected
+    (let [actual (when environment (worktree-head environment))]
+      (when (not= expected actual)
+        (boundary/release! (:executor environment) (:environment-id environment))
+        (response/throw-anomaly! :anomalies.executor/acquisition-failed
+                                 (messages/t :env/pinned-start-mismatch
+                                             {:branch branch :expected expected :actual actual})
+                                 {:workspace/commit-sha expected :workspace/start-sha actual}))))
+  environment)
 
 (defn- ^{:stratum 1} restore-local-workspace-checkpoint!
   "Restore a persisted local workspace branch before acquiring a worktree.
@@ -228,7 +323,11 @@
    Local resume must make the last persisted branch visible before
    `git worktree add` runs. Governed runtimes restore inside the capsule;
    local worktrees are acquired from a host ref, so the host ref has to
-   exist first."
+   exist first. A checkpoint that recorded its commit then has the branch
+   put at it (`pin-checkpoint-commit!`).
+
+   Returns that result, an error result when it threw, or nil when there is
+   nothing to restore."
   [executor repo-path {:keys [bundle-path branch] :as checkpoint}]
   (when (and executor bundle-path branch)
     (try
@@ -242,14 +341,14 @@
                     {:message (messages/t :env/restore-failed
                                           {:error (str result)})
                      :data checkpoint}))
-        result)
+        (pin-checkpoint-commit! repo-path checkpoint result))
       (catch Exception e
         (boundary/preserve-critical! e)
         (log/warn env-logger :workflow :workflow/restore-failed
                   {:message (messages/t :env/restore-failed
                                         {:error (ex-message e)})
                    :data checkpoint})
-        nil))))
+        (dag/err :archive-restore-failed (str (ex-message e)))))))
 
 (defn ^{:stratum 1} persist-workspace-at-phase-boundary!
   "Persist workspace at phase completion.
@@ -385,50 +484,71 @@
   "Acquire an isolated execution environment before pipeline starts.
    Boundary wrapper around the anomaly-returning executor availability check.
 
-   Returns env map, or nil (local) / throws (governed) on failure. Governed
+   Returns an env map. Explicit acquisition refusals throw in either mode.
+   Unavailable local executors and unexpected local exceptions still return nil. Governed
    acquisition failure deliberately escalates for legacy runner callers that
    rely on try+ exception flow; prefer anomaly-returning helpers such as
-   `check-executor-for-mode` for non-boundary branching.
+   `check-executor-for-mode` for non-boundary branching. A local resume whose
+   checkpoint commit cannot be restored (`restore-refusal`) throws
+   `:anomalies.executor/acquisition-failed` and acquires nothing: a
+   worktree cut from the branch as it stands would start from the wrong
+   commit. A worktree that does not start at the pinned commit
+   (`start-mismatch`) is released and throws the same anomaly.
 
    `runner-preparation/acquire-environment`, its only caller, runs
    `refuse-local-when-governed-required!` first."
   [workflow-id {:keys [repo-url branch repo-path execution-mode executor-config
                        runtime-config resume-workspace]}]
-  (let [mode (get {:governed :governed} execution-mode :local)]
-    (try
-      (let [fns      (dag-executor-fns)
-            config   (with-runtime-config (registry-config-for-mode mode executor-config)
-                                          runtime-config)
-            registry ((:create-registry fns) config)
-            executor (select-capsule-executor registry mode fns)
-            branch   (or (:branch resume-workspace) branch)
-            env-config (cond-> {}
-                         repo-url (assoc :repo-url repo-url)
-                         branch   (assoc :branch branch)
-                         repo-path (assoc :repo-path repo-path))]
-        (when-let [a (check-executor-for-mode
-                      executor mode
-                      (when-not executor (runtime-selection-failure registry fns)))]
-          ;; Boundary throw: acquire-execution-environment! is the
-          ;; runner's escalation point for governed-mode unavailability.
-          ;; The slingshot shape preserves the contract that legacy
-          ;; try+ callers above this layer rely on.
-          (response/throw-anomaly! :anomalies.executor/unavailable
-                                   (:anomaly/message a)
-                                   (merge {:anomaly.executor/mode (get-in a [:anomaly/data :mode])
-                                           :hint (get-in a [:anomaly/data :hint])}
-                                          (select-keys (:anomaly/data a) [:runtime-selection]))))
-        (when (= :local mode)
-          (restore-local-workspace-checkpoint! executor repo-path resume-workspace))
-        (when executor
-          (if (= :governed mode)
-            (governed/acquire! executor workflow-id mode env-config fns)
-            (build-env-record executor workflow-id mode env-config fns))))
-      (catch Exception e
-        (boundary/preserve-critical! e)
-        (when (= :governed mode) (throw e))
-        (log/warn env-logger :workflow :workflow/env-acquisition-failed
-                  {:message (messages/t :env/acquisition-failed {:error (ex-message e)})})
-        nil))))
+  (let [mode (get {:governed :governed} execution-mode :local)
+        acquired
+        (try+
+          (let [fns      (dag-executor-fns)
+                config   (with-runtime-config (registry-config-for-mode mode executor-config)
+                                              runtime-config)
+                registry ((:create-registry fns) config)
+                executor (select-capsule-executor registry mode fns)
+                branch   (or (:branch resume-workspace) branch)
+                env-config (cond-> {}
+                             repo-url (assoc :repo-url repo-url)
+                             branch   (assoc :branch branch)
+                             repo-path (assoc :repo-path repo-path))]
+            (when-let [a (check-executor-for-mode
+                          executor mode
+                          (when-not executor (runtime-selection-failure registry fns)))]
+              ;; Boundary throw: acquire-execution-environment! is the
+              ;; runner's escalation point for governed-mode unavailability.
+              ;; The slingshot shape preserves the contract that legacy
+              ;; try+ callers above this layer rely on.
+              (response/throw-anomaly! :anomalies.executor/unavailable
+                                       (:anomaly/message a)
+                                       (merge {:anomaly.executor/mode (get-in a [:anomaly/data :mode])
+                                               :hint (get-in a [:anomaly/data :hint])}
+                                              (select-keys (:anomaly/data a) [:runtime-selection]))))
+            (let [restored (when (= :local mode)
+                             (restore-local-workspace-checkpoint! executor repo-path resume-workspace))]
+              ;; A refused restore stops here, before a worktree is cut.
+              (or (restore-refusal resume-workspace restored)
+                  (when executor
+                    (if (= :governed mode)
+                      (governed/acquire! executor workflow-id mode env-config fns)
+                      (started-at-checkpoint
+                       resume-workspace restored
+                       (build-env-record executor workflow-id mode env-config fns)))))))
+          (catch [:anomaly/category :anomalies.executor/acquisition-failed] _
+            (boundary/preserve-critical! (:throwable &throw-context))
+            (throw+))
+          (catch Object _
+            (let [e (:throwable &throw-context)]
+              (boundary/preserve-critical! e)
+              (when (= :governed mode) (throw+))
+              (log/warn env-logger :workflow :workflow/env-acquisition-failed
+                        {:message (messages/t :env/acquisition-failed {:error (ex-message e)})})
+              nil)))]
+    ;; Thrown outside the try, whose local-mode catch only warns.
+    (when (anomaly/anomaly? acquired)
+      (response/throw-anomaly! :anomalies.executor/acquisition-failed
+                               (:anomaly/message acquired)
+                               (:anomaly/data acquired)))
+    acquired))
 
 (comment ::workflow-environment-lifetime)

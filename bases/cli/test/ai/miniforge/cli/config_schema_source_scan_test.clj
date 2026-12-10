@@ -44,17 +44,27 @@
    config, with what it is. A new file whose get-in on such a local is
    not the user config belongs here; one that is belongs in the schema."
   {"agent/budget.clj"                    "the agent's budget config"
+   "cli/catalog/factory.clj"             "the catalog config (config/cli/catalog.edn)"
+   "cli/catalog/state.clj"               "the catalog config (config/cli/catalog.edn)"
    "config/governance.clj"               "a governance resource; [:governance k] is read from user-cfg"
-   "dag_executor/protocols/impl/worktree.clj" "the worktree executor's registry config"
+   "dag_executor/protocols/impl/worktree/executor.clj" "the worktree executor's registry config"
    "phase_deployment/provision.clj"      "the phase config"
    "phase_deployment/validate.clj"       "the phase config"
    "phase_software_factory/release.clj"  "the release phase context"
+   "phase_software_factory/release_publish.clj" "the release phase config"
    "pipeline_runner/processing_stage.clj" "a pipeline stage"
    "policy_calibration/runner.clj"       "the calibration run config"
    "reliability/dependency_health.clj"   "the dependency-health config"
    "training_capture/quality.clj"        "the training-capture quality config"
    "workflow/state_publication.clj"      "a workflow state definition"
    "workflow/state_structure_scan.clj"   "a workflow state definition"})
+
+(def ^{:stratum 0} ^:private context-sections
+  "Top-level user-config sections the workflow context has a key of its
+   own for, with what the context keeps there. A path into one of these
+   counts only on a `user-config-expression`: phases read and write it on
+   ctx and its updated copies."
+  {:execution "the run's execution state: phases completed, review history, status"})
 
 (defn- ^{:stratum 0} source-files
   "Every .clj/.cljc file under components/*/src and bases/*/src."
@@ -83,9 +93,10 @@
   "{path #{file}} for every literal get-in / assoc-in / update-in on the
    user config in src: on an expression that may be it (see
    `user-config-expression`, minus `not-user-config` files), or with a
-   path that starts at one of its top-level sections."
+   path that starts at one of its top-level sections other than
+   `context-sections`."
   []
-  (let [roots (set (map first (keys sut/schema)))]
+  (let [roots (apply disj (set (map first (keys sut/schema))) (keys context-sections))]
     (reduce (fn [acc [path file]] (update acc path (fnil conj #{}) file))
             {}
             (for [f (remove (fn [file] (some #(str/ends-with? (str file) %) (keys not-user-config)))

@@ -27,6 +27,7 @@ See `standards/miniforge/agents.md` for the full catalog. Key rules:
 |------------|------|
 | Understand architecture | `standards/miniforge/foundations/stratified-design` |
 | Write Clojure code | `standards/miniforge/languages/clojure` |
+| Change a view, style, script or message catalog | `standards/miniforge/foundations/ui-restraint` |
 | Work with Polylith | `standards/miniforge/frameworks/polylith` |
 | Create a branch | `standards/miniforge/workflows/git-branch-management` |
 | **Commit code** | **`standards/miniforge/workflows/pre-commit-discipline`** (CRITICAL) |
@@ -150,9 +151,8 @@ Adversarial review remains necessary because green CI alone cannot establish cor
 
 ## PR Merge Gate
 
-This applies to every session and every PR in this repo.
-It is the shared rule `standards/miniforge/workflows/pr-merge-gate.mdc` (dewey 723), repeated here because sessions
-load this file even when the `standards` submodule is not checked out. Keep the two in step.
+The rule is `standards/miniforge/workflows/pr-merge-gate.mdc` (dewey 723); read it in full.
+It applies to every session and every PR in this repo. The summary below is its core.
 
 - Open PRs ready for review, never as drafts.
   Automatic Copilot review skips drafts, and a draft adds a manual step for the operator.
