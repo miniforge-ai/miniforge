@@ -124,11 +124,12 @@
   (into (sorted-map) (update-vals files #(str digest-prefix (sha256-hex %)))))
 
 (defn ^{:stratum 1} tree-hash
-  "`sha256:<hex>` of the `sha256sum` lines of `digests` in path order. In
-   a written repository, `git ls-files | LC_ALL=C sort | xargs sha256sum |
-   sha256sum` prints the same hex."
+  "`sha256:<hex>` of the `sha256sum` lines of `digests` in path order,
+   whatever order the map iterates in. In a written repository, `git
+   ls-files | LC_ALL=C sort | xargs sha256sum | sha256sum` prints the same
+   hex; string order and C byte order agree for the fixture's ASCII paths."
   [digests]
-  (->> digests
+  (->> (sort-by key digests)
        (map (fn [[path digest]] (str (subs digest (count digest-prefix)) "  " path "\n")))
        (apply str)
        sha256-hex

@@ -72,6 +72,12 @@
         run (subprocess/run-bounded argv {:dir repo :timeout-ms fixture/git-timeout-ms})]
     (into (sorted-set) (str/split-lines (:out run)))))
 
+(deftest ^{:stratum 0} test-the-tree-hash-does-not-depend-on-map-order
+  (let [sorted (fixture/digests (fixture/files))
+        unordered (into {} (shuffle (seq sorted)))]
+    (is (= (fixture/tree-hash sorted) (fixture/tree-hash unordered)))
+    (is (= (fixture/tree-hash sorted) (fixture/tree-hash (into {} (reverse (seq sorted))))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} written
