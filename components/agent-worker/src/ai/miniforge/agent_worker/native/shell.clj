@@ -82,9 +82,10 @@
 (defn ^{:stratum 1} command-line [argv] (str/join " " (map quote-arg argv)))
 
 (defn ^{:stratum 1} status-script
+  "Running while the wrapper lives; its exit file counts only after, as the harness may write it."
   [dir pid]
-  (str "if [ -f " (quote-arg (turn-file dir "exit")) " ]; then cat " (quote-arg (turn-file dir "exit"))
-       "; elif kill -0 " (quote-arg pid) " 2>/dev/null; then echo running; else echo gone; fi"))
+  (str "if kill -0 " (quote-arg pid) " 2>/dev/null; then echo running; elif [ -f " (quote-arg (turn-file dir "exit"))
+       " ]; then cat " (quote-arg (turn-file dir "exit")) "; else echo gone; fi"))
 
 (defn ^{:stratum 1} cancel-script
   "Signal the harness's whole process group (the id `launch-script` wrote to

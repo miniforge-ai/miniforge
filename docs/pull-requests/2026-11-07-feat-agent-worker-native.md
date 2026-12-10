@@ -53,10 +53,13 @@ expose real capability differences.
    missing fails the selected worker. The harness runs under `setsid` as its own process group,
    whose id the wrapper writes to `pgid` before waiting outside the group; cancel sends TERM to the
    whole group, so tools the harness started stop with it, and the wrapper still records the exit.
+   A turn is running while its wrapper lives; the exit file counts only after the wrapper exits,
+   since the harness can write files and could write that one early.
 6. `config/agent-worker/native.edn` is validated against `schema/NativeConfig` when first read:
    backend, settings-file flag, tool list, every capability and a positive command timeout. Codex
    may declare only `:budget/none` and `:steering/none`, since its llm command line takes neither a
-   budget nor a session to resume. An
+   budget nor a session to resume. Each entry's backend and declared worker must be the ones its
+   key names, so no entry launches another harness under its name. An
    invalid file makes `create` return `native-config-invalid` with the failing keys; a missing one
    still gives `worker-unavailable`.
 
@@ -73,7 +76,9 @@ and the launch and cancel lines for the harness process group are unit-tested. T
 run in the pinned busybox image: a harness that started a child process, cancelled through the
 recorded group id, left neither running, and the wrapper recorded exit 143. The shipped native settings validate; a bad
 timeout and a missing capability are
-refused with the key named, and so are Codex settings that claim a budget or steering. The llm parser test checks the
+refused with the key named, and so are Codex settings that claim a budget or steering, and
+Codex's settings stored under the Claude key. The status line checks the wrapper before the exit file. The llm parser
+test checks the
 init frame's id is announced and is not the
 resumable `:session-id`. No real harness runs in CI.
 

@@ -51,7 +51,8 @@
   (testing "given a live process or nothing at all → running, or unknown"
     (is (= :state/running (:status/state (shell/status-of "running"))))
     (is (= :state/unknown (:status/state (shell/status-of "gone"))))
-    (is (= :state/unknown (:status/state (shell/status-of nil))))))
+    (is (= :state/unknown (:status/state (shell/status-of nil)))))
+  (is (str/starts-with? (shell/status-script "/w/d" "42") "if kill -0 '42' 2>/dev/null; then echo running;")))
 
 (deftest ^{:stratum 0} test-credential-check-names-only-safe-variables
   (is (= "test -n \"${A_KEY:-}${B_TOKEN:-}\"" (shell/credential-script #{"B_TOKEN" "A_KEY" "x;rm -rf /"}))))

@@ -45,10 +45,9 @@
       (:output-tokens message-usage) (update :output-tokens (fnil + 0) (:output-tokens message-usage)))))
 
 (defn- ^{:stratum 0} with-billed-input
-  "`usage` with :input-tokens counting every billed input token. Claude
-   reports cache writes and cache reads apart from :input-tokens; Codex's
-   :cached-input-tokens is already inside its :input-tokens, so it is not
-   added again. A usage that reports none of them keeps :input-tokens absent."
+  "`usage` with :input-tokens counting every billed input token. Claude reports cache writes and
+   reads apart from :input-tokens; Codex's :cached-input-tokens is inside its :input-tokens, so it
+   is not added again. A usage that reports none of them keeps :input-tokens absent."
   [usage]
   (let [counts (filter number? (map #(get usage %) [:input-tokens :cache-creation-input-tokens :cache-read-input-tokens]))]
     (cond-> usage (seq counts) (assoc :input-tokens (reduce + counts)))))

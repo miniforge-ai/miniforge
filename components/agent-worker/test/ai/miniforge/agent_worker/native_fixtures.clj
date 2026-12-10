@@ -55,7 +55,7 @@
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
       (str/includes? script "& echo $!") (if (= :pid missing) ok (assoc ok :exec/stdout (str harness-pid "\n")))
-      (str/starts-with? script "if [ -f") (assoc ok :exec/stdout completed-exit)
+      (str/starts-with? script "if kill -0") (assoc ok :exec/stdout completed-exit)
       :else ok)))
 
 (defn ^{:stratum 1} launched-scripts

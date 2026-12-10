@@ -63,9 +63,8 @@
    [:capabilities/usage [:enum :usage/at-exit :usage/unavailable]]])
 
 (def ^{:stratum 0} backend-capability-limits
-  "Capability values a native backend's command line can honor, where it
-   cannot honor them all: the llm Codex args take neither a budget nor a
-   session to resume, so Codex may declare only no budget and no steering."
+  "Capability values a backend's command line honors, where not all: the llm Codex args take
+   neither a budget nor a session to resume, so Codex declares no budget and no steering."
   {:codex {:capabilities/budget #{:budget/none}
            :capabilities/steering #{:steering/none}}})
 
@@ -73,6 +72,12 @@
   "True when `settings` declare only capability values its backend honors."
   [limits {:native/keys [backend capabilities]}]
   (every? (fn [[k allowed]] (contains? allowed (get capabilities k))) (get limits backend)))
+
+(defn ^{:stratum 0} entries-name-their-worker?
+  "True when each native entry's backend and declared worker are the ones its key names."
+  [config]
+  (every? (fn [[k settings]] (= [(keyword (name k)) k] [(:native/backend settings) (get-in settings [:native/capabilities :capabilities/worker])]))
+          (get config :agent-worker/native)))
 
 (def ^{:stratum 0} usage-quantities [:usage/input-tokens :usage/output-tokens :usage/cost-usd])
 
@@ -139,9 +144,11 @@
 
 (def ^{:stratum 2} NativeConfig
   "The whole native settings resource, validated when it is first read."
-  [:map {:closed true}
-   [:agent-worker/command-timeout-ms {:optional true} pos-int?]
-   [:agent-worker/native [:map-of [:enum :worker/claude :worker/codex] NativeSettings]]])
+  [:and
+   [:map {:closed true}
+    [:agent-worker/command-timeout-ms {:optional true} pos-int?]
+    [:agent-worker/native [:map-of [:enum :worker/claude :worker/codex] NativeSettings]]]
+   [:fn {:error/message "an entry's backend or worker is not the one its key names"} entries-name-their-worker?]])
 
 (def ^{:stratum 2} Usage
   [:and

@@ -85,7 +85,9 @@
     (testing "given Codex claiming a budget or steering its command line ignores → refused"
       (is (= :anomalies.agent-worker/native-config-invalid
              (reason (codex-claims :capabilities/budget :budget/observed))
-             (reason (codex-claims :capabilities/steering :steering/between-turns)))))))
+             (reason (codex-claims :capabilities/steering :steering/between-turns)))))
+    (testing "given Codex's settings under the Claude key → refused"
+      (is (= :anomalies.agent-worker/native-config-invalid (reason (settings/validated settings/config-resource (assoc-in shipped (pop claude-capabilities) (get-in shipped (pop codex-capabilities))))))))))
 
 (def ^{:stratum 1} claude-message-a (claude-message "msg-a" 3 2))
 
