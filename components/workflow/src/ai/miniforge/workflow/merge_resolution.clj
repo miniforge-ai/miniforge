@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.workflow.merge-resolution
   "Automated resolution of multi-parent merge conflicts (v2 Stage 2B,
    spec §6.1).
@@ -47,53 +46,16 @@
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.response.interface :as response]
+   [ai.miniforge.workflow.merge-resolution.config :as config]
+   [ai.miniforge.workflow.merge-resolution.prompt :as prompt]
    [ai.miniforge.workflow.messages :as messages]
-   [clojure.edn :as edn]
-   [clojure.java.io :as io]
    [clojure.java.shell :as shell]
    [clojure.string :as str]))
 
-;; Constants -----------------------------------------------------------
-;; Configuration is data, not code. Tunables live under
-;; resources/config/workflow/dag/merge-resolution-defaults.edn so they
-;; can be audited and overridden without touching the namespace.
-
-(def ^:private resolution-defaults-path
-  "config/workflow/dag/merge-resolution-defaults.edn")
-
-(def ^:private resolution-defaults
-  "Loaded once at namespace load. Throws (loud) if the resource is
-   missing — that would be a packaging bug, not a runtime condition."
-  (delay
-    (-> resolution-defaults-path
-        io/resource
-        slurp
-        edn/read-string)))
-
-(defn- default-budget
-  "Spec §10.6 budget shape: `{:max-iterations N :stagnation-cap M}`.
-   Loaded from the EDN config; see the comments there for the
-   calibration rationale."
-  []
-  (:default-budget @resolution-defaults))
-
-(defn- min-stagnation-cap
-  "Floor on the consecutive-recurrence count that terminates the
-   loop. Misconfigured zero or negative would never terminate; the
-   floor prevents that."
-  []
-  (:min-stagnation-cap @resolution-defaults))
-
-(defn- no-recurrence-count
-  "The 'no recurrence yet' value for the consecutive-recurrence
-   counter. Named so loop arity reads as intent rather than a stray
-   `0`."
-  []
-  (:no-recurrence-count @resolution-defaults))
+;------------------------------------------------------------------------------ Layer 0
 
 ;; Stub agent + verify --------------------------------------------------
-
-(defn no-op-agent-edit-fn
+(defn ^{:stratum 0} no-op-agent-edit-fn
   "Stage 2B's default `agent-edit-fn`: does nothing. With this stub the
    curator finds the same conflict markers each iteration, recurring-
    conflict fires, and the loop terminates as if the agent gave up.
@@ -106,7 +68,7 @@
                      :edits/files []}
                     nil))
 
-(defn always-pass-verify-fn
+(defn ^{:stratum 0} always-pass-verify-fn
   "Stage 2B's default `verify-fn`: assumes verify passes once markers
    are gone. Stage 4 will wire this to a real `bb test` invocation per
    spec §6.1.1. Until then, the curator's marker check IS the
@@ -116,103 +78,15 @@
   [_worktree-path]
   (response/success {:verify/skipped? true} nil))
 
-;; Resolution prompt builders (Stage 2C, spec §6.1.3) ------------------
-;; Pure-data assembly of the task input that the implementer agent
-;; will receive when Stage 2C's `agent-driven-edit-fn` lands in a
-;; follow-up slice. Splitting the prompt-building helpers from the
-;; agent-invocation closure keeps each slice independently reviewable
-;; and lets a policy pack swap catalog templates without touching the
-;; invocation wiring.
-;;
-;; Spec §6.1.3 — policy-overridable prompts. The default prompt
-;; templates live in the workflow message catalog under
-;; :dag.merge.resolution.prompt/*. A loaded policy pack can substitute
-;; its own templates through the same plumbing the policy interface
-;; already uses for other agent prompts — that override happens at the
-;; messages/t lookup layer, not here.
-
-(defn- format-parent-line
-  [parent]
-  (messages/t :dag.merge.resolution.prompt/parent-line
-              {:task-id    (:task/id parent)
-               :commit-sha (:commit-sha parent)}))
-
-(defn- format-conflict-line
-  [conflict]
-  (messages/t :dag.merge.resolution.prompt/conflict-line
-              {:path   (:path conflict)
-               :stages (str/join "/" (:stages conflict))}))
-
-(defn- build-resolution-prompt
-  "Build the resolution-task description from the conflict-input.
-   Iteration count and max-iterations let the prompt give the agent
-   awareness of its budget. Returns a string suitable for
-   `:task/description` on the implementer's task input."
-  [conflict-input iteration max-iterations]
-  (let [parents (:merge/parents conflict-input)
-        conflicts (:merge/conflicts conflict-input)
-        strategy (:merge/strategy conflict-input)]
-    (str/join "\n\n"
-              [(messages/t :dag.merge.resolution.prompt/header
-                           {:parent-count (count parents)})
-               (messages/t :dag.merge.resolution.prompt/iteration
-                           {:iteration (inc iteration)
-                            :max-iterations max-iterations})
-               (messages/t :dag.merge.resolution.prompt/strategy-line
-                           {:strategy strategy})
-               (str (messages/t :dag.merge.resolution.prompt/parents-header)
-                    "\n"
-                    (str/join "\n" (map format-parent-line parents)))
-               (str (messages/t :dag.merge.resolution.prompt/conflicts-header)
-                    "\n"
-                    (str/join "\n" (map format-conflict-line conflicts)))
-               (messages/t :dag.merge.resolution.prompt/instructions)])))
-
-(defn- read-conflict-file
-  "Slurp one conflicted file from `worktree-path`. Returns the
-   `{:path :content :truncated?}` map the implementer's
-   `format-existing-files` expects, or nil if the file is missing or
-   unreadable (skip rather than fail — the agent can still try to
-   resolve markers in the files we did manage to read; the curator's
-   marker scan on the next iteration is the authoritative gate)."
-  [worktree-path conflict]
-  (let [rel-path (:path conflict)
-        f (io/file worktree-path rel-path)]
-    (when (and (.exists f) (.canRead f))
-      (try {:path rel-path
-            :content (slurp f)
-            :truncated? false}
-           (catch Exception _ nil)))))
-
-(defn- build-resolution-task
-  "Build the task map agent.implementer expects.
-
-   `:task/existing-files` is a vector of `{:path :content :truncated?}`
-   maps — the shape the implementer's `format-existing-files` and
-   context-cache writer expect. Path-strings would yield nil paths and
-   nil contents in the prompt and poison the session context-cache.
-   Files that can't be read are skipped (logged would be better but
-   the resolution loop owns logging; here we just emit what the agent
-   can see)."
-  [conflict-input worktree-path iteration max-iterations]
-  {:task/description       (build-resolution-prompt conflict-input
-                                                    iteration max-iterations)
-   :task/type              :merge-resolution
-   :task/existing-files    (->> (:merge/conflicts conflict-input)
-                                (keep (partial read-conflict-file
-                                                worktree-path))
-                                vec)
-   :task/worktree-path     worktree-path})
-
 ;; Resolution agent invocation (Stage 2C) ------------------------------
 ;; The agent-driven edit-fn invokes the existing implementer agent
 ;; (agent/create-implementer + agent/invoke) on the synthetic task
-;; built above. The implementer's tool-call plumbing (Edit/Write) does
-;; the actual file edits in the worktree; the agent-edit-fn just
-;; builds the task input and reports the invocation result up to the
-;; resolution loop, which checks markers cleared on the next pass.
-
-(defn agent-driven-edit-fn
+;; built by `merge-resolution.prompt`. The implementer's tool-call
+;; plumbing (Edit/Write) does the actual file edits in the worktree;
+;; the agent-edit-fn just builds the task input and reports the
+;; invocation result up to the resolution loop, which checks markers
+;; cleared on the next pass.
+(defn ^{:stratum 0} agent-driven-edit-fn
   "Construct an `agent-edit-fn` that delegates to the existing
    implementer agent for actual conflict resolution. Spec §6.1.
 
@@ -231,12 +105,12 @@
    The max-iterations argument feeds the prompt so the agent knows
    its budget; falls back to the default-budget if absent."
   [{:keys [llm-backend logger max-iterations]}]
-  (let [max-iters (or max-iterations (:max-iterations (default-budget)))
+  (let [max-iters (or max-iterations (:max-iterations (config/default-budget)))
         impl     (agent/create-implementer (cond-> {}
                                              logger (assoc :logger logger)))]
     (fn agent-edit-step [worktree-path conflict-input iteration]
-      (let [task (build-resolution-task conflict-input worktree-path
-                                        iteration max-iters)
+      (let [task (prompt/build-resolution-task conflict-input worktree-path
+                                               iteration max-iters)
             invoke-ctx (cond-> {:execution/worktree-path worktree-path}
                          llm-backend (assoc :llm-backend llm-backend))]
         (try (agent/invoke impl task invoke-ctx)
@@ -248,8 +122,7 @@
                         :iteration iteration}})))))))
 
 ;; Anomaly + result factories ------------------------------------------
-
-(defn- unresolvable-anomaly
+(defn- ^{:stratum 0} unresolvable-anomaly
   "Spec §6.1 terminal: the resolution sub-workflow couldn't produce a
    clean merge within budget / before the curator declared the agent
    stuck. Carries enough context for an operator dashboard to surface
@@ -277,7 +150,7 @@
    :resolution/iterations iterations
    :resolution/last-attempt-ref last-attempt-ref})
 
-(defn- resolution-success
+(defn- ^{:stratum 0} resolution-success
   "Successful resolution result. The orchestrator wraps this in
    `merge-ok-result` after writing the namespaced ref."
   [commit-sha iterations]
@@ -288,13 +161,38 @@
 ;; Git helpers ---------------------------------------------------------
 ;; Defensive against shell exceptions so the loop branches on `:exit`
 ;; rather than wrapping in try/catch at every call site.
-
-(defn- run-git
+(defn- ^{:stratum 0} run-git
   [cwd & args]
   (try (apply shell/sh "git" "-C" cwd args)
        (catch Exception e {:exit -1 :out "" :err (.getMessage e)})))
 
-(defn- commit-resolution!
+;; Loop helpers --------------------------------------------------------
+(defn- ^{:stratum 0} run-curator-check
+  "Spec §6.1.2: invoke the merge-resolution curator on the current
+   worktree state, threading the prior iteration's conflicted-paths
+   so recurring-conflict can fire."
+  [worktree-path prior-paths]
+  (agent/curate {:curator/kind :merge-resolution
+                 :worktree-path worktree-path
+                 :prior-conflicted-paths prior-paths}))
+
+(defn- ^{:stratum 0} curator-error-code
+  "Pull the structured `:code` keyword from a curator error response.
+   Returns nil for a success response."
+  [curator-result]
+  (when (response/error? curator-result)
+    (get-in curator-result [:error :data :code])))
+
+(defn- ^{:stratum 0} curator-conflicted-paths
+  "Pull the conflicted-paths vector from a curator error response —
+   used as the next iteration's `:prior-conflicted-paths` input so
+   recurrence detection can fire."
+  [curator-result]
+  (get-in curator-result [:error :data :conflicted-paths]))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} commit-resolution!
   "Stage the agent's edits and commit them in `worktree-path`. Returns
    `(response/success {:commit-sha <sha>})` on success, or
    `(response/error <message> {:data {:git-result ...}})` on failure.
@@ -326,32 +224,7 @@
               (response/success {:commit-sha (str/trim (:out head))} nil)
               (commit-failed head))))))))
 
-;; Loop helpers --------------------------------------------------------
-
-(defn- run-curator-check
-  "Spec §6.1.2: invoke the merge-resolution curator on the current
-   worktree state, threading the prior iteration's conflicted-paths
-   so recurring-conflict can fire."
-  [worktree-path prior-paths]
-  (agent/curate {:curator/kind :merge-resolution
-                 :worktree-path worktree-path
-                 :prior-conflicted-paths prior-paths}))
-
-(defn- curator-error-code
-  "Pull the structured `:code` keyword from a curator error response.
-   Returns nil for a success response."
-  [curator-result]
-  (when (response/error? curator-result)
-    (get-in curator-result [:error :data :code])))
-
-(defn- curator-conflicted-paths
-  "Pull the conflicted-paths vector from a curator error response —
-   used as the next iteration's `:prior-conflicted-paths` input so
-   recurrence detection can fire."
-  [curator-result]
-  (get-in curator-result [:error :data :conflicted-paths]))
-
-(defn- terminal-result
+(defn- ^{:stratum 1} terminal-result
   "Build the terminal anomaly when the loop can't make progress.
    Centralizes message + iteration accounting."
   [{:keys [conflict-input reason iterations last-attempt-ref]}]
@@ -361,9 +234,10 @@
               :iterations iterations
               :last-attempt-ref last-attempt-ref))))
 
-;; Public API ----------------------------------------------------------
+;------------------------------------------------------------------------------ Layer 2
 
-(defn resolve-conflict!
+;; Public API ----------------------------------------------------------
+(defn ^{:stratum 2} resolve-conflict!
   "Run the v2 conflict-resolution iteration loop per spec §6.1.
 
    Inputs (a single map for clarity at the call site):
@@ -377,7 +251,7 @@
    - `:task-id`         — for the resolution commit message + anomaly
      payload.
    - `:budget`          — `{:max-iterations N :stagnation-cap M}`;
-     defaults to `default-budget`.
+     defaults to `config/default-budget`.
    - `:agent-edit-fn`   — `(fn [worktree-path conflict-input iteration])`;
      mutates the worktree to (try to) resolve markers. Defaults to
      `no-op-agent-edit-fn` (no real LLM agent yet — Stage 2C wires it
@@ -398,11 +272,11 @@
            agent-edit-fn verify-fn]
     :or   {agent-edit-fn  no-op-agent-edit-fn
            verify-fn      always-pass-verify-fn}}]
-  (let [budget (or budget (default-budget))
+  (let [budget (or budget (config/default-budget))
         parents (:merge/parents conflict-input)
         max-iterations (:max-iterations budget)
-        stagnation-floor (min-stagnation-cap)
-        no-recurrence (no-recurrence-count)
+        stagnation-floor (config/min-stagnation-cap)
+        no-recurrence (config/no-recurrence-count)
         ;; Spec §10.6: stagnation-cap is the consecutive-recurrence
         ;; count that terminates the loop. Floored at min-stagnation-cap
         ;; so a misconfigured zero or negative can't loop forever.
