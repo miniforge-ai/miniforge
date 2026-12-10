@@ -19,15 +19,17 @@
   "Whether the PR monitor may start a change-request fix. The fix loop
    writes and commits in the monitor's worktree and then pushes the PR's
    head branch by name, so the worktree must have that branch checked out,
-   with no uncommitted or untracked files (the implementer collects every
-   dirty file into its fix), at exactly the PR's polled head commit or the
-   commit this monitor pushed on top of it (an earlier fix this cycle).
+   with no uncommitted or untracked files but the implementer's session
+   checkpoint (the implementer collects every other dirty file into its
+   fix), at exactly the PR's polled head commit or the commit this
+   monitor pushed on top of it (an earlier fix this cycle).
    Any other commit could be unpublished local history the push would
    publish. A matching name alone is not enough either: a fork's PR from
    its own `main` would then commit onto, and push to, this repository's
    `main`. Git runs without the variables that bind it to another
    repository, as the fix loop's own git commands do."
   (:require
+   [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.messages :as messages]
    [ai.miniforge.release-executor.interface :as release]
@@ -50,6 +52,13 @@
                                   "git" args)]
     (when (zero? exit)
       (str/trim out))))
+
+(def ^{:stratum 0} checkpoint-exclusion
+  "Pathspec that leaves the implementer's session checkpoint
+   (`agent/session-checkpoint-path`, relative to the worktree the
+   implementer runs in) out of a `git status` run there. With only
+   exclusions, git reports the rest of the tree as with no pathspec."
+  (str ":(exclude)" agent/session-checkpoint-path))
 
 (def ^{:stratum 0} lock-file-name
   "The fix lock's file in the worktree's git dir (`with-fix-lock`)."
@@ -125,9 +134,14 @@
 
 (defn ^{:stratum 1} dirty?
   "True when `worktree-path` has uncommitted changes or untracked files,
-   or git cannot say."
+   or git cannot say. The implementer's session checkpoint does not count
+   (`checkpoint-exclusion`): the implementer rewrites it after every
+   session and never puts it in a fix. `--no-literal-pathspecs` keeps the
+   exclusion working under GIT_LITERAL_PATHSPECS, which would make it a
+   path that matches nothing and every worktree look clean."
   [worktree-path]
-  (not= "" (git-output worktree-path "status" "--porcelain" "--untracked-files=all")))
+  (not= "" (git-output worktree-path "--no-literal-pathspecs" "status" "--porcelain"
+                       "--untracked-files=all" "--" checkpoint-exclusion)))
 
 ;------------------------------------------------------------------------------ Layer 2
 

@@ -81,6 +81,21 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    is the login its replies are posted under, and to the `--author` value only when gh reports none. It was
    always the `--author` value, so watching another login's PRs would read the monitor's own replies as new
    change requests and spend fix budget on them. The work-list path already used the gh login.
+10. The implementer's session checkpoint no longer reaches a fix or blocks the next one. After each session the
+    implementer writes its Claude session id to `.miniforge/session-id` in its working directory, a path only
+    miniforge's own repository ignores. In any other repository git reports it as a changed file: the fix loop
+    wrote, committed and pushed it with the fix, and, committed or not, the rewritten file left the worktree dirty,
+    so the guard refused every later fix. Now:
+    1. The path is one public constant, `implementer.session/session-checkpoint-path`, exported as
+       `agent/session-checkpoint-path`.
+    2. `implementer.collect/collect-session-artifact` drops that one path from the files it collects, locally and
+       in a capsule, and returns nil when no other file is left. Other files under `.miniforge/` are still
+       collected. The filter sits in the implementer, not beside `file-artifacts`' own manifest filter, because
+       `file_artifacts.clj` spans 6 layers and a commit touching it fails stratum-lint (SL003). The synthetic
+       artifact's `:code/summary` ("N files collected ...") is built there and still counts the checkpoint.
+    3. The guard's `dirty?` runs `git status` with the pathspec `:(exclude).miniforge/session-id` and
+       `--no-literal-pathspecs`, so `GIT_LITERAL_PATHSPECS` cannot turn the exclusion into a path that matches
+       nothing and make every worktree look clean.
 
 ## Testing Plan
 
@@ -118,6 +133,12 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
 8. `pr-monitor-test/fresh-author-path-skips-worklist-test`: with `--author alice` and gh authenticated as
    another login, the monitor's `:self-author` is the gh login. It fails with `:self-author` set from
    `--author`.
+9. `implementer.collect-test`: in a temporary repository that does not ignore `.miniforge/`, a session that
+   writes its checkpoint and one file collects only that file, locally and through a capsule executor; a session
+   that writes only its checkpoint collects nothing. `monitor-fix-guard-test/session-checkpoint-is-not-dirt-test`:
+   the untracked checkpoint alone, or a committed one the next session rewrote, leaves the worktree clean; another
+   untracked file makes it dirty, also under `GIT_LITERAL_PATHSPECS`. Each test fails with its half of change 10
+   reverted.
 
 ## Deployment Plan
 

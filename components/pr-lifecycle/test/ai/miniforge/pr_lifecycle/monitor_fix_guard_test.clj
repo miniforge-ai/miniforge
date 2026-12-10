@@ -20,6 +20,7 @@
    worktree that has the PR's branch checked out at the polled head, or at
    the fix this monitor pushed on top of it."
   (:require
+   [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
@@ -162,6 +163,31 @@
         (is (= :worktree-not-on-pr-branch (guard nil))))
       (testing "the same commit, pushed by this monitor as a fix"
         (is (nil? (guard (git! dir "rev-parse" "HEAD")))))
+      (finally (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 2} session-checkpoint-is-not-dirt-test
+  (let [dir (temp-repo)
+        checkpoint (str (fs/path dir agent/session-checkpoint-path))]
+    (try
+      ;; A repository that does not ignore .miniforge/, whatever the host's
+      ;; global excludes file says.
+      (git! dir "config" "core.excludesFile" "/dev/null")
+      (fs/create-dirs (fs/parent checkpoint))
+      (spit checkpoint "session-1")
+      (testing "given only the implementer's untracked session checkpoint → clean"
+        (is (false? (sut/dirty? dir))))
+      (testing "given a committed checkpoint the next session rewrote → clean"
+        (git! dir "add" agent/session-checkpoint-path)
+        (git! dir "commit" "-q" "-m" "fix with checkpoint")
+        (spit checkpoint "session-2")
+        (is (false? (sut/dirty? dir))))
+      (testing "given another untracked file as well → dirty"
+        (spit (str dir "/notes.txt") "local notes")
+        (is (true? (sut/dirty? dir))))
+      (testing "given GIT_LITERAL_PATHSPECS in the environment → still dirty"
+        (with-redefs [release/local-git-env
+                      (constantly (assoc (into {} (System/getenv)) "GIT_LITERAL_PATHSPECS" "1"))]
+          (is (true? (sut/dirty? dir)))))
       (finally (fs/delete-tree dir)))))
 
 (deftest ^{:stratum 2} probes-use-the-local-git-env-test
