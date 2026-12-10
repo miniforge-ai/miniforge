@@ -21,6 +21,7 @@
    fields it does not know. A job's state fields move independently:
    execution finishing says nothing about whether its result is accepted."
   (:require
+   [ai.miniforge.caller-identity.interface :as caller-identity]
    [ai.miniforge.job-contract.schema :as schema]
    [ai.miniforge.job-contract.spelling :as spelling]))
 
@@ -82,7 +83,7 @@
    [:approval-id :uuid]
    [:gate schema/Name]
    [:candidate-hash {:optional true} schema/Sha256Hex]
-   [:policy-revision schema/Sha256Hex]
+   [:policy-revision caller-identity/PolicyRevision]
    [:expires-at Timestamp]])
 
 (def ^{:stratum 1} Timeline
@@ -119,7 +120,7 @@
    [:created-at Timestamp]
    [:revision schema/Revision]
    [:history-hash schema/Sha256Hex]
-   [:policy-revision schema/Sha256Hex]
+   [:policy-revision caller-identity/PolicyRevision]
    [:execution (state-of execution-states [:attempt [:int {:min 0}]])]
    [:environment (state-of environment-states)]
    [:domain (state-of domain-states [:candidate-hash {:optional true} schema/Sha256Hex])]

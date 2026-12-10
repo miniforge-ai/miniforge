@@ -46,7 +46,7 @@
           :created-at        at
           :revision          7
           :history-hash      f/digest
-          :policy-revision   f/digest
+          :policy-revision   "bundle-42"
           :execution         {:state :completed :attempt 1}
           :environment       {:state :released}
           :domain            {:state :candidate :candidate-hash f/digest}
@@ -54,7 +54,7 @@
           :cancellation      {}
           :cleanup           {:requested-at at :applied-at at :outcome :uncertain}
           :pending-approvals [{:approval-id run-id :gate "review" :candidate-hash f/digest
-                               :policy-revision f/digest :expires-at at}]
+                               :policy-revision "bundle-42" :expires-at at}]
           :controls          [{:control-id run-id :kind :approval-decision :state :queued :requested-at at}]}
          overrides))
 
@@ -89,6 +89,12 @@
     (doseq [value [(job :tenant-id run-id)
                    (job :domain {:state :approved})
                    (job :execution {:state :completed :attempt 1 :accepted true})]]
+      (is (= :fault (:anomaly/type (contract/write-value contract/Job value))) (pr-str value)))))
+
+(deftest ^{:stratum 2} test-policy-revision-is-opaque
+  (testing "given a job or a pending approval whose revision has a space → a fault, no text"
+    (doseq [value [(job :policy-revision "bundle 42")
+                   (update-in (job) [:pending-approvals 0] assoc :policy-revision "bundle 42")]]
       (is (= :fault (:anomaly/type (contract/write-value contract/Job value))) (pr-str value)))))
 
 (deftest ^{:stratum 2} test-record-reading-is-strict

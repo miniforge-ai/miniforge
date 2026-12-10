@@ -31,7 +31,9 @@ key and same request hash, same run) needs a hash that does not change with JSON
    1. A job's execution, environment, domain and delivery states move independently, so a finished execution
       says nothing about whether its result was accepted.
    2. Cancellation and cleanup keep requested, applied and verified times apart.
-   3. Pending approvals bind to a policy revision and, when they guard a candidate, to its hash.
+   3. Pending approvals bind to a policy revision and, when they guard a candidate, to its hash. A policy revision,
+      on a job or an approval, is `caller-identity`'s `PolicyRevision`: the `Authorizer`'s own label, opaque to
+      miniforge. Candidate and history hashes stay sha256 hex.
    4. Instants are `java.time.Instant` in EDN and ISO-8601 UTC strings on the wire.
 2. `digest`: the request hash is the content hash of a request's decoded value, tagged by request kind. Key order,
    whitespace and uuid case leave it unchanged; a submit and a control never share one.
@@ -48,13 +50,15 @@ key and same request hash, same run) needs a hash that does not change with JSON
 
 ## Testing Plan
 
-1. `record_test`: 4 tests and 17 assertions. Each record round-trips through JSON; a job's wire keys, enum values,
+1. `record_test`: 5 tests and 19 assertions. Each record round-trips through JSON; a job's wire keys, enum values,
    instants and uuids are spelled as the ADR says; a job with an undeclared field or state is never written; an
-   impossible date, an instant without a zone or a hyphenated key is refused on reading.
+   impossible date, an instant without a zone or a hyphenated key is refused on reading. The fixture job carries
+   the policy revision `bundle-42`; a revision with a space, on the job or on its approval, is never written.
 2. `digest_test`: 5 tests and 7 assertions. The hash ignores JSON spelling, follows content and array order,
    separates request kinds and matches the pinned value; an unknown kind is a programmer error.
 3. Mutation checks against the brick tests: opening the `Job` map, skipping validation before a write, accepting an
    instant without a zone, dropping the kind tag from the hash and hashing an unknown kind each fail named tests.
+   So do loosening a job's or an approval's policy revision to any string, or narrowing it to sha256 hex.
 4. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
