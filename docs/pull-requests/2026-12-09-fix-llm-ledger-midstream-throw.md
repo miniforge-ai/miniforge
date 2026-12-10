@@ -36,6 +36,10 @@ per-message usage the same way.
    through the call's own recorder before rethrowing. `record-call!` adds
    nothing more for a call that recorded itself, so the call counts once.
    The `record-own!` binding moves up so the catch can use it.
+3. Comment only: the `CLIClient` comment and the `record-call!` docstring
+   said only an empty-stream retry records its own invocations. Since
+   #2590's last rounds every streaming path does, before its final
+   callback; both now say so.
 
 ## Testing Plan
 

@@ -34,8 +34,8 @@
   ;; throws is added as a call whose usage is unknown. The ledger wraps
   ;; the backend call, not the system-prompt file: a failed file write
   ;; starts no CLI and spends nothing. A streaming call gets the ledger's
-  ;; per-call recorder on the client, since an empty stream retried
-  ;; without streaming records each of its two invocations itself.
+  ;; per-call recorder on the client: it records each backend invocation
+  ;; itself, before its final callback, which may throw.
   (complete* [this request]
     (impl/call-with-system-prompt
      this request
