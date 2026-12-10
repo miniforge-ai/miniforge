@@ -435,7 +435,9 @@
 
 (def ^{:stratum 0} create-event-trigger
   "Subscribe to an event stream and fire workflows on matching events. Args:
-   [event-stream trigger-config opts]. Returns
+   [event-stream trigger-config opts]; `opts` reach each run, and an
+   optional :prepare-run-opts (fn [workflow opts]) in them returns the
+   options for one run of the loaded workflow. Returns
    {:subscriber-id keyword :stop-fn (fn [])}."
   configurable/create-event-trigger)
 

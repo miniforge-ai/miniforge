@@ -165,3 +165,33 @@
                  :pr/repo    "org/other-repo"}))
           (is (empty? @fired))
           (trigger/stop-trigger! handle))))))
+
+(deftest ^{:stratum 0} fire-workflow-test
+  (let [load-wf (fn [workflow-id _version _opts] {:workflow {:workflow/id workflow-id}})]
+    (testing "the run gets the options :prepare-run-opts returns for the loaded workflow"
+      (let [seen (atom nil)
+            prepare (fn [workflow opts] (assoc opts :llm-backend [:client-for (:workflow/id workflow)]))]
+        (trigger/fire-workflow {:workflow-id :deploy} {} {:artifact-store :store :prepare-run-opts prepare}
+                               load-wf (fn [_ _ opts] (reset! seen opts)))
+        (is (= {:artifact-store :store :llm-backend [:client-for :deploy]} @seen))))
+    (testing "without :prepare-run-opts the run gets opts as given"
+      (let [seen (atom nil)]
+        (trigger/fire-workflow {:workflow-id :deploy} {} {:artifact-store :store}
+                               load-wf (fn [_ _ opts] (reset! seen opts)))
+        (is (= {:artifact-store :store} @seen))))
+    (testing "the run's result is not kept by its future"
+      (is (nil? (trigger/fire-workflow {:workflow-id :deploy} {} {}
+                                       load-wf (fn [_ _ _] {:execution/status :completed})))))))
+
+(deftest ^{:stratum 0} handle-trigger-event-drops-finished-runs-test
+  (testing "a finished run's future leaves the atom when the next run starts"
+    (let [finished (future :finished)
+          release  (promise)
+          futures  (atom [finished])]
+      @finished
+      (trigger/handle-trigger-event [{:on :pr/merged :run {:workflow-id :deploy}}] {} futures
+                                    (fn [_ _ _] {:workflow {}}) (fn [_ _ _] @release)
+                                    {:event/type :pr/merged})
+      (is (= 1 (count @futures)))
+      (is (not-any? #(identical? finished %) @futures))
+      (deliver release nil))))

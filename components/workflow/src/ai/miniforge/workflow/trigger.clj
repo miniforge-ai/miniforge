@@ -37,12 +37,19 @@
 
 ;; Trigger execution
 (defn ^{:stratum 0} fire-workflow
-  "Load and run a workflow from a trigger's run-spec. Returns the future."
+  "Load and run a workflow from a trigger's run-spec. When `opts` holds
+   :prepare-run-opts, a (fn [workflow opts]), the run gets the options it
+   returns for the loaded workflow; if it throws, the run does not start.
+   Returns nil: nothing reads a run's result, and a finished future would
+   keep it."
   [run-spec input opts load-wf run-pipeline]
   (let [{:keys [workflow-id version] :or {version :latest}} run-spec
+        {:keys [prepare-run-opts]} opts
+        opts      (dissoc opts :prepare-run-opts)
         wf-result (load-wf workflow-id version opts)
         workflow  (:workflow wf-result)]
-    (run-pipeline workflow input opts)))
+    (run-pipeline workflow input (if prepare-run-opts (prepare-run-opts workflow opts) opts))
+    nil))
 
 (defn ^{:stratum 0} cancel-futures!
   "Cancel all pending futures and clear the atom."
@@ -59,14 +66,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} handle-trigger-event
-  "Process a single event against all trigger rules, firing matching workflows."
+  "Process a single event against all trigger rules, firing matching
+   workflows. Finished runs leave `futures-atom` as each new run joins it,
+   so a long-lived trigger does not hold one future per run it started."
   [triggers opts futures-atom load-wf run-pipeline event]
   (doseq [trigger triggers]
     (when (match/matches-trigger? trigger event)
       (let [input    (or (match/extract-input trigger event) {})
             run-spec (:run trigger)
             f        (future (fire-workflow run-spec input opts load-wf run-pipeline))]
-        (swap! futures-atom conj f)))))
+        (swap! futures-atom #(conj (filterv (complement future-done?) %) f))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -77,7 +86,9 @@
    Arguments:
    - stream: Event stream to subscribe to
    - trigger-config: {:triggers [{:on :event/type :match {...} :run {...}}]}
-   - opts: Options map, passed to workflow execution
+   - opts: Options map, passed to workflow execution. An optional
+     :prepare-run-opts (fn [workflow opts]) returns the options for one
+     run of the loaded workflow (see `fire-workflow`).
 
    Returns {:subscriber-id keyword, :stop-fn (fn [])}"
   [stream trigger-config opts]

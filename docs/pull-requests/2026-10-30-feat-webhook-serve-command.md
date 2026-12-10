@@ -37,6 +37,10 @@ GitHub webhooks into `workflow/create-event-trigger`.
 5. `workflow/trigger.clj` split for rule 210: `event-value`, `matches-trigger?` and `extract-input`
    move unchanged to `workflow/trigger-match`, so `trigger.clj` keeps three layers. Its unused
    `create-merge-trigger` is removed; the interface's goes through `configurable`.
+6. `create-event-trigger` kept every run's future until it stopped, and a finished future keeps the
+   final execution context `run-pipeline` returned. It now drops finished futures as each new run
+   starts, and `fire-workflow` returns nil. Its opts may hold `:prepare-run-opts`, a
+   `(fn [workflow opts])` that returns the options for one run of the loaded workflow.
 
 ## Known limits
 
@@ -50,7 +54,8 @@ Keep trigger rules narrow (`:repo`, `:branch-pattern`).
 deliveries over real HTTP. `webhook-serve-test`: rule validation (event type, repo, pattern,
 workflow), exit 1 without a file, with a bad or missing file, or without a secret file; end to end,
 a signed delivery POSTed to the running intake reaches the stream the trigger subscribes to (trigger
-stubbed, stream without sinks). After merging main through `feat/webhook-intake`, every
+stubbed, stream without sinks). `trigger-test`: `fire-workflow` applies `:prepare-run-opts` and
+returns nil; `handle-trigger-event` drops a finished run's future. After merging main through `feat/webhook-intake`, every
 webhook-intake test namespace, `webhook-serve-test` and `main-test` pass.
 
 ## Deployment Plan
