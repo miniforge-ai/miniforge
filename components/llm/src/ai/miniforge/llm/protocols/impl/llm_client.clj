@@ -267,6 +267,22 @@
   [client]
   (get client :usage-ledger/record-own! identity))
 
+(defn ^{:stratum 0} interrupted-stream-response
+  "For the usage ledger, what a stream that threw had reported by then.
+   Its usage is exact once the CLI's final usage arrived (Claude's result
+   frame, Codex's turn.completed); before that it is per-message usage, a
+   lower bound, marked unavailable. Its cost is the one reported, else the
+   table estimate for exact usage, as for a stream that returns."
+  [usage final-usage cost model]
+  (let [exact? (cli-output/complete-usage? final-usage)
+        cost (or cost (when exact? (cost-estimate/known-estimate usage model)))]
+    (cond-> {:success false}
+      (some? usage) (assoc :usage usage
+                           :tokens (+ (or (:input-tokens usage) 0)
+                                      (or (:output-tokens usage) 0)))
+      (number? cost) (assoc :cost-usd cost)
+      (not exact?) (assoc :usage-unavailable? true))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} call-with-system-prompt
@@ -424,8 +440,13 @@
                       (settings/network-monitor-enabled?) (assoc :backend-key backend))
           stream-opts (merge base-opts
                              (prompts/exec-opts-for-prompt-via prompt-via prompt))
-          ;; A stream that throws (an interrupt on cancel, a read failure)
-          ;; still logs the lines it could not parse before rethrowing.
+          ;; Each backend invocation goes to the usage ledger as soon as
+          ;; its outcome is known, so neither a retry that throws nor a
+          ;; final callback that throws loses one.
+          record-own! (usage-recorder client)
+          ;; A stream that throws (an on-chunk callback, an interrupt on
+          ;; cancel, a read failure) still logs the lines it could not parse,
+          ;; and records the usage it reported, before rethrowing.
           result (try+
                    (stream-fn
                      full-cmd
@@ -437,6 +458,9 @@
                      stream-opts)
                    (catch Object _
                      (cli-output/log-parse-anomalies! logger backend @parse-anomalies)
+                     (record-own! (interrupted-stream-response @accumulated-usage @final-usage
+                                                               @accumulated-cost
+                                                               (:model request-with-model)))
                      (throw+)))
           exit-code (:exit result)
           timeout-info (:timeout result)
@@ -466,10 +490,6 @@
           fallback? (and (not (false? (:empty-stream-fallback? request)))
                          (cli-output/blank-streaming-success? exit-code final-content
                                                               tool-call-count usage))
-          ;; Each backend invocation goes to the usage ledger as soon as
-          ;; its outcome is known, so neither a retry that throws nor a
-          ;; final callback that throws loses one.
-          record-own! (usage-recorder client)
           ;; The empty first invocation exited 0, so the backend ran it, and
           ;; it reported no usage, though it may have reported its cost.
           _ (when fallback?

@@ -85,13 +85,12 @@
 (defn ^{:stratum 2} record-call!
   "Make one LLM call and add its usage to `ledger`; return the response.
 
-   `call` takes one argument, `record-own!`. A call that makes more than
-   one backend invocation (an empty stream retried without streaming)
-   calls it with each invocation's response, or with a usage-unknown one
-   for an invocation that threw, as soon as that outcome is known, so a
-   later throw (the caller's final callback) loses nothing. A call that
-   recorded anything itself is not added again, whether it returns or
-   throws.
+   `call` takes one argument, `record-own!`. A streaming call calls it
+   with each backend invocation's response (two when an empty stream is
+   retried without streaming), or with what an invocation that threw had
+   reported, as soon as that outcome is known, so a later throw (the
+   caller's final callback) loses nothing. A call that recorded anything
+   itself is not added again, whether it returns or throws.
 
    Otherwise its response is added, and a call that throws (an interrupt
    from the stall watchdog or a run stop, a stream read failure) is added
