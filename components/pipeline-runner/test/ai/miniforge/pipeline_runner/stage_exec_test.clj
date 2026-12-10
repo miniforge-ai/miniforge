@@ -18,6 +18,7 @@
 (ns ai.miniforge.pipeline-runner.stage-exec-test
   (:require [clojure.test :refer [deftest is testing]]
             [ai.miniforge.connector.interface :as conn]
+            [ai.miniforge.data-quality.interface :as dq]
             [ai.miniforge.pipeline-runner.interface :as runner]
             [ai.miniforge.response.interface :as response]))
 
@@ -32,11 +33,23 @@
    {:id  "c"
     :ok? true}])
 
+(def ^{:stratum 0} pass-through
+  {:stage/pass-through? true})
+
 (def ^{:stratum 0} running
   {:cancelled? (constantly false)})
 
 (def ^{:stratum 0} cancelled
   {:cancelled? (constantly true)})
+
+(defn- ^{:stratum 0} ok-check
+  "Passes a record whose :ok? is true."
+  [record]
+  {:valid?  (:ok? record)
+   :message "record is not ok"})
+
+(defn- ^{:stratum 0} throwing-check [_record]
+  (throw (IllegalStateException. "rule broke")))
 
 (defn- ^{:stratum 0} answers-unavailable []
   (response/make-anomaly :anomalies/unavailable "source is down"))
@@ -104,6 +117,21 @@
   {:datasets {"ingest" batch}
    :records  batch})
 
+(defn- ^{:stratum 0} pipeline
+  "A pipeline of `stages` with the fields validation requires."
+  [stages]
+  (let [id  (random-uuid)
+        now (java.time.Instant/now)]
+    {:pipeline/id              id
+     :pipeline/name            "Stage outcomes"
+     :pipeline/version         "1.0.0"
+     :pipeline/stages          stages
+     :pipeline/mode            :full-refresh
+     :pipeline/input-datasets  []
+     :pipeline/output-datasets []
+     :pipeline/created-at      now
+     :pipeline/updated-at      now}))
+
 (defn- ^{:stratum 0} outcome-kind [result]
   (get-in result [:stage/outcome :stage.outcome/kind]))
 
@@ -111,6 +139,15 @@
 
 (defn- ^{:stratum 1} extracts []
   {:records records})
+
+(def ^{:stratum 1} rejecting-rule
+  (dq/custom-rule :ok ok-check))
+
+(def ^{:stratum 1} warning-rule
+  (dq/custom-rule :ok ok-check :severity :warning))
+
+(def ^{:stratum 1} throwing-rule
+  (dq/custom-rule :throws throwing-check))
 
 (defn- ^{:stratum 1} ingest
   "Run an ingest stage whose connector logs to `calls` and answers extract
@@ -120,6 +157,31 @@
         ingest-def    (assoc (stage :ingest {}) :stage/connector-ref connector-ref)
         connectors    {connector-ref (source calls extract-fn)}]
     (runner/execute-stage ingest-def connectors context (inputs-of []))))
+
+(defn- ^{:stratum 1} validate
+  "Run a validate stage holding `rule` over `batch`."
+  [rule batch]
+  (let [quality-pack {:pack/id    :pack
+                      :pack/rules [rule]}
+        validate-def (stage :validate {:stage/quality-pack quality-pack})]
+    (runner/execute-stage validate-def {} {} (inputs-of batch))))
+
+(defn- ^{:stratum 1} two-stage-run
+  "Run ingest then a pass-through normalize through the local scheduler."
+  [calls extract-fn context]
+  (let [connector-ref (random-uuid)
+        raw           [(random-uuid)]
+        clean         [(random-uuid)]
+        ingest-def    (assoc (stage :ingest {})
+                             :stage/connector-ref connector-ref
+                             :stage/output-datasets raw)
+        dependencies  [(:stage/id ingest-def)]
+        normalize-def (assoc (stage :normalize pass-through)
+                             :stage/dependencies dependencies
+                             :stage/input-datasets raw
+                             :stage/output-datasets clean)
+        connectors    {connector-ref (source calls extract-fn)}]
+    (runner/execute-pipeline (pipeline [ingest-def normalize-def]) connectors context)))
 
 (deftest ^{:stratum 1} test-a-missing-connector-is-permanent
   (testing "given an ingest stage whose connector is not bound → a permanent failure"
@@ -167,3 +229,43 @@
       (is (= :records (:artifact/kind artifact)))
       (is (= (count records) (:artifact/count artifact)))
       (is (= (:stage/id result) (:artifact/stage-id artifact))))))
+
+(deftest ^{:stratum 2} test-rejected-records-are-counted
+  (testing "given an error rule that rejects one record → succeeded, the rejection counted"
+    (let [outcome    (:stage/outcome (validate rejecting-rule records))
+          [artifact] (:stage.outcome/artifacts outcome)
+          rejected   (count (remove :ok? records))]
+      (is (= :succeeded (:stage.outcome/kind outcome)))
+      (is (= rejected (:stage.outcome/rejected outcome)))
+      (is (= (- (count records) rejected) (:artifact/count artifact))))))
+
+(deftest ^{:stratum 2} test-warnings-are-not-rejections
+  (testing "given a warning rule that flags one record → nothing rejected, every record kept"
+    (let [outcome    (:stage/outcome (validate warning-rule records))
+          [artifact] (:stage.outcome/artifacts outcome)]
+      (is (zero? (:stage.outcome/rejected outcome)))
+      (is (= (count records) (:artifact/count artifact))))))
+
+(deftest ^{:stratum 2} test-a-throwing-rule-is-a-permanent-failure
+  (testing "given a rule that throws → a permanent execution failure, not a rejection"
+    (let [result (validate throwing-rule records)]
+      (is (= :permanent-failure (outcome-kind result)))
+      (is (zero? (get-in result [:stage/outcome :stage.outcome/rejected]))))))
+
+(deftest ^{:stratum 2} test-stage-runs-carry-outcomes
+  (testing "given a two-stage run → each stage run carries its outcome"
+    (let [result     (two-stage-run (atom []) extracts {})
+          stage-runs (get-in result [:pipeline-run :pipeline-run/stage-runs])]
+      (is (:success? result))
+      (is (= :completed (get-in result [:pipeline-run :pipeline-run/status])))
+      (is (= [:succeeded :succeeded] (mapv outcome-kind stage-runs))))))
+
+(deftest ^{:stratum 2} test-a-cancelled-stage-halts-the-run
+  (testing "given a run whose context cancels → the first stage is cancelled, the rest skipped"
+    (let [calls      (atom [])
+          result     (two-stage-run calls extracts cancelled)
+          stage-runs (get-in result [:pipeline-run :pipeline-run/stage-runs])]
+      (is (not (:success? result)))
+      (is (= :cancelled (get-in result [:pipeline-run :pipeline-run/status])))
+      (is (= [:cancelled] (mapv outcome-kind stage-runs)))
+      (is (empty? @calls)))))
