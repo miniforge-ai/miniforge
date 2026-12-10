@@ -40,6 +40,8 @@ arrived from outside the process: there was no inbound route.
    to no events is answered 202 and not recorded: `X-GitHub-Event` is not signed either, so a
    captured body replayed as a `ping`, or with no event header, must not mark the genuine delivery
    done before its events are published.
+5. `bb.edn`: the `miniforge` task's `:extra-paths` lists `components/webhook-intake/src`, since
+   `projects/miniforge` depends on the component (`bb-miniforge-classpath-test` checks this).
 
 The webhook must use content type `application/json`.
 
