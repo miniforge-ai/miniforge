@@ -66,7 +66,7 @@
   (str/trim (:out (shell/sh "git" "-C" dir "rev-parse" "HEAD"))))
 
 (defn ^{:stratum 0} persist-attempt!
-  "Write FILES ({path content}) into DIR and commit them, as the
+  "Write `files` ({path content}) into `dir` and commit them, as the
    implement phase's boundary persistence commits an attempt's work."
   [dir files]
   (doseq [[path content] files]

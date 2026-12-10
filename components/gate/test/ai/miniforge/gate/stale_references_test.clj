@@ -22,8 +22,9 @@
    the fixture, per feedback: fixtures match the real producer's output."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
-            [ai.miniforge.gate.git-fixtures :refer [fifo-link! head-of persist-attempt! relative-to-cwd
-                                                    temp-git-repo without-blocking]]
+            [ai.miniforge.gate.git-fixtures :refer [fifo-link! head-of persist-attempt!
+                                                    relative-to-cwd temp-git-repo
+                                                    without-blocking]]
             [ai.miniforge.gate.stale-references :as stale]
             [ai.miniforge.gate.stale-references.check :as check]
             [ai.miniforge.gate.stale-references.repo :as repo])
