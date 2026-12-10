@@ -119,9 +119,14 @@
 
 (def ^{:stratum 0} rule-controls
   "Rules that run: one accepts every record, one rejects the first. A
-   rejection is a quality result, so both stages complete and publish."
-  [{:fixture/id :rule-accepts :fixture/rule :accepts}
-   {:fixture/id :rule-rejects-first :fixture/rule :rejects-first}])
+   rejection is a quality result, so both stages complete and publish.
+   `:fixture/rejected` lists the input-record indexes the rule rejects."
+  [{:fixture/id       :rule-accepts
+    :fixture/rule     :accepts
+    :fixture/rejected []}
+   {:fixture/id       :rule-rejects-first
+    :fixture/rule     :rejects-first
+    :fixture/rejected [0]}])
 
 (def ^{:stratum 0} shipped-packs
   "Every pipeline under packs/data-foundry, with the env it validates with."

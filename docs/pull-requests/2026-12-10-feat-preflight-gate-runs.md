@@ -11,9 +11,10 @@
 The fixtures and runs behind the `pipeline/preflight` qualification gate
 for #2422. Each fixture runs through the pipeline runner and through the
 ETL entry point, and the result is plain data: connector calls, preflight
-problems, stage runs, receipts, rule errors and whether anything was
-published. The shipped Data Foundry packs are validated, and the user
-guide and pack files are read for the config hash. A follow-up PR judges
+problems, stage runs, receipts, rule errors, quality-report counts with
+each rejected record's index, and whether anything was published. The
+shipped Data Foundry packs are validated, and the user guide and pack
+files are read for the config hash. A follow-up PR judges
 this data against the #2422 acceptance rows and registers the gate.
 
 ## Motivation
@@ -36,7 +37,8 @@ All in `bases/etl/test/ai/miniforge/etl/qualification/`:
       source-only connector.
    2. Controls that must run: a resolved transform; declared pass-through
       on a normalize stage, a validate stage and a spawned child; a rule
-      that accepts every record and one that rejects one.
+      that accepts every record and one that rejects the first. Each rule
+      control lists the record indexes it rejects (`:fixture/rejected`).
    3. Faults only a run can show: a spawned child with no processing, and
       rules that throw, throw `AssertionError` or return a malformed
       verdict. The check fns are named and keyed by `:fixture/rule`.
@@ -68,6 +70,9 @@ All in `bases/etl/test/ai/miniforge/etl/qualification/`:
    4. Every shipped pack validates, none is unlisted, and the config holds
       each pack's and the user guide's text.
    5. The temp directory is gone after `with-temp-dir`.
+   6. The accepting and rejecting rule controls record different quality
+      reports: total, passed and failed counts, and the rejecting rule's
+      violation on record 0.
 
 ## Deployment Plan
 

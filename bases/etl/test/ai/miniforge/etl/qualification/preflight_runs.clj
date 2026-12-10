@@ -82,10 +82,20 @@
   (mapv #(select-keys % [:stage/id :stage/name :preflight/problem :preflight/ref])
         (:preflight/problems result)))
 
-(defn- ^{:stratum 0} stage-run-summary [stage-run]
-  (let [rule-errors (mapv :error/kind (:quality/rule-errors stage-run))]
-    (assoc (select-keys stage-run [:stage/name :status :error-kind :pass-through?])
-           :rule-errors rule-errors)))
+(defn- ^{:stratum 0} stage-run-summary
+  "A stage run's status and rule errors and, for a stage that ran a quality
+   pack, the report's counts and each rejected record's index and rule."
+  [stage-run]
+  (let [rule-errors (mapv :error/kind (:quality/rule-errors stage-run))
+        report      (:quality-report stage-run)
+        violations  (mapv #(select-keys % [:record-index :rule-id]) (:report/violations report))
+        quality     {:total      (:report/total report)
+                     :passed     (:report/passed report)
+                     :failed     (:report/failed report)
+                     :violations violations}
+        summary     (select-keys stage-run [:stage/name :status :error-kind :pass-through?])]
+    (cond-> (assoc summary :rule-errors rule-errors)
+      report (assoc :quality quality))))
 
 ;; Files
 (defn ^{:stratum 0} workspace-root

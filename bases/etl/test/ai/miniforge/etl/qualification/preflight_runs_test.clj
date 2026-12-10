@@ -86,3 +86,14 @@
       (is (false? (:published? (:unresolved-transform etl))))
       (is (= :execution (:error-kind throws)))
       (is (= #{:rule/threw} (set (:rule-errors throws)))))))
+
+(deftest ^{:stratum 1} test-quality-results-are-recorded
+  (testing "given a rule that accepts every record and one that rejects the first → their quality reports differ by that record"
+    (doseq [fixture fx/rule-controls]
+      (let [quality  (:quality (stage-named (get-in @observed [:runner (:fixture/id fixture)]) (:middle fx/stage-names)))
+            rejected (:fixture/rejected fixture)
+            total    (count fx/input-records)]
+        (is (= [total (- total (count rejected)) (count rejected)]
+               ((juxt :total :passed :failed) quality))
+            (pr-str (:fixture/id fixture)))
+        (is (= rejected (mapv :record-index (:violations quality))) (pr-str (:fixture/id fixture)))))))
