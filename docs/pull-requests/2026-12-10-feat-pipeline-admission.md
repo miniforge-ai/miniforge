@@ -29,7 +29,8 @@ reuse, and survives JSON.
    id is a name-based UUID of the run id and the stage's name. The same
    request gives the same ids in any process.
 2. `admit request prior`:
-   1. Refuses, as `:invalid-input` anomalies: a request off the schema; a
+   1. Refuses, as `:invalid-input` anomalies, through `checks`: a request
+      off the schema; a
       value that is not plain data (a function, record, atom or Java
       collection) or whose EDN does not read back equal (a keyword with a
       space, a float, NaN); two stages with one name; a dependency on no
@@ -39,18 +40,27 @@ reuse, and survives JSON.
    3. `:plan/hashes` hold content hashes of the pipeline, the environment
       as written and the inputs. The environment is not copied into the
       plan, so a credential in an env file cannot reach the wire.
-   4. With a prior plan under the same key, the same hashes return the prior
-      unchanged; other hashes are a `:conflict` anomaly. A prior under
-      another key, or not a plan, is `:invalid-input`.
+   4. With a prior plan under the same key: a prior equal to the plan the
+      request builds is returned unchanged; other hashes are a `:conflict`
+      anomaly. A prior under another key, not a plan, or altered after
+      admission (the same hashes with another stage config or run id) is
+      `:invalid-input`.
+   5. `rebuilds?`: a plan is determined by its request key, pipeline and
+      hashes. This rebuilds the request a plan carries, runs every
+      admission check on it, and requires the plan built from it to be
+      equal.
 3. `wire`: JSON. Run and stage ids, names, families, dependencies and
    hashes are plain JSON fields an orchestrator outside the JVM can
    schedule by. The pipeline and each full stage are canonical EDN
-   strings, read back with `clojure.edn`, which evaluates nothing. Decoding
-   refuses unreadable text, a plan off the schema, a stage whose JSON
-   fields disagree with its EDN, ids that do not derive from the request
-   key and stage names, and a pipeline that, rebuilt from the plan's info
-   and stages, does not hash to `:plan/hashes :pipeline`. A changed stage
-   config is caught there.
+   strings, read back with `clojure.edn`, which evaluates nothing. Encoding
+   refuses a plan that does not rebuild, such as one holding an atom in a
+   stage config. Decoding refuses unreadable text, a plan off the schema, a
+   stage whose JSON fields disagree with its EDN, a pipeline that, rebuilt
+   from the plan's info and stages, does not hash to
+   `:plan/hashes :pipeline` (a changed stage config), and a plan that does
+   not rebuild: ids that do not derive from the request key and stage
+   names, a duplicate or self-dependent stage, or stages inside the
+   pipeline info, even with the pipeline hash recomputed.
 4. `source`: the pipeline as hashed (a stage's own `:stage/id` dropped,
    absent dependencies as none) and the same pipeline rebuilt from a plan.
 5. Every refusal's data carries `:refusal/reason`, its message key.
@@ -58,8 +68,11 @@ reuse, and survives JSON.
 6. Wiring: the component's paths in the root `:dev` and `:test` aliases and
    a dependency of the data-foundry project.
 
-Not in this PR: binding a plan to rule functions and connectors and the
-single-stage executor (A4), spawn decisions as data (A5), the execution
+Hashes and wire EDN go through `content-hash/canonical-edn`; #2757 makes
+its output independent of the caller's printer bindings.
+
+Not in this PR: binding a plan to rule functions and connectors (A4; the
+single-stage executor it feeds is #2751), spawn decisions as data (A5), the execution
 backend protocol and ETL runner selection (A6), and the fresh-JVM parity
 gate (A7). Timeout and retry policy fields wait for the durable run store
 (#2424).
@@ -77,15 +90,20 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       environment or inputs under the same key is `:admit/conflict`.
    5. A stage with no dependencies key and the same stage with none listed
       hash alike, so the first plan is reused.
-   6. Thirteen invalid requests or priors each give their own reason.
+   6. Fifteen invalid requests or priors each give their own reason,
+      including a prior altered after admission (another stage config,
+      another run id).
 2. `wire-test`: a plan round-trips through JSON unchanged; ids, names,
-   families and dependencies are plain JSON; ten bad texts (not JSON, an
-   EDN `#=` eval form, an unknown tag, a later version, a malformed hash,
-   two disagreeing fields, a changed request key, a changed stage config,
-   changed pipeline info) each give their reason; encoding a non-plan is
-   refused.
-3. Mutation checks: disabling the id derivation check, the field agreement
-   check, the plain-data or read-back check, the prior check, the
+   families and dependencies are plain JSON; thirteen bad texts (not JSON,
+   an EDN `#=` eval form, an unknown tag, a later version, a malformed
+   hash, two disagreeing fields, a changed request key, a changed stage
+   config, changed pipeline info, and three forged plans with a recomputed
+   pipeline hash: a self-dependent stage, a duplicate stage, stages inside
+   the pipeline info) each give their reason; encoding refuses a non-plan,
+   a plan holding an atom, and a plan with a foreign run id.
+3. Mutation checks: disabling the rebuild check, the field agreement
+   check, the plain-data or read-back check, the prior checks (including
+   the comparison with the rebuilt plan), the
    duplicate, dependency or cycle check, the pipeline hash check, or using
    random stage ids each fails a test.
 
