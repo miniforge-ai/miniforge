@@ -115,7 +115,12 @@
       "[\"a, b\"]"                    ["a, b"]
       "[\"say \\\"hi, there\\\"\"]"  ["say \\\"hi, there\\\""]
       "[a, b]"                        ["a" "b"]
-      "[]"                            [])))
+      "[]"                            []
+      "[\"server/\",]"                ["server/"]
+      "[a, b, ]"                      ["a" "b"]
+      "[\"\", a]"                     ["" "a"]
+      "[docs/owner's-guide.md, src/**]" ["docs/owner's-guide.md" "src/**"]
+      "[dir/\\{name/**, vendor/**]"   ["dir/\\{name/**" "vendor/**"])))
 
 (deftest ^{:stratum 0} unescape-literal-text-passes-non-strings-through-test
   (testing "parsed booleans and inline arrays are returned as-is"

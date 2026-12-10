@@ -39,17 +39,22 @@
 
 ;; A comma separates items only outside quotes and outside a `{...}`
 ;; group, so a brace glob such as `src/{a,b}/**` stays one item, quoted or
-;; not. A backslash inside double quotes keeps the next character literal.
+;; not. A quote opens a quoted item only as the item's first non-blank
+;; character, so the apostrophe in `owner's-guide.md` is text. A backslash,
+;; except inside single quotes, keeps itself and the next character in the
+;; item and changes no quote or brace state, so `dir/\{x` opens no group.
+;; Blank items after the last comma are dropped, as `str/split` dropped
+;; them, so `[a,]` is `["a"]`; a quoted empty item `""` is not blank.
 (defn- ^{:stratum 0} split-array-items
   "The items of an inline array's inner text, untrimmed."
   [inner]
   (loop [[c & more :as cs] (seq inner) open-quote nil depth 0 item (StringBuilder.) items []]
     (cond
-      (empty? cs) (conj items (str item))
-      (and (= open-quote \") (= c \\) more)
+      (empty? cs) (->> (conj items (str item)) rseq (drop-while str/blank?) reverse vec)
+      (and (= c \\) more (not= open-quote \'))
       (recur (next more) open-quote depth (.append (.append item c) (first more)) items)
       open-quote (recur more (when-not (= c open-quote) open-quote) depth (.append item c) items)
-      (#{\" \'} c) (recur more c depth (.append item c) items)
+      (and (#{\" \'} c) (str/blank? item)) (recur more c depth (.append item c) items)
       (= c \{) (recur more nil (inc depth) (.append item c) items)
       (and (= c \}) (pos? depth)) (recur more nil (dec depth) (.append item c) items)
       (and (= c \,) (zero? depth)) (recur more nil depth (StringBuilder.) (conj items (str item)))

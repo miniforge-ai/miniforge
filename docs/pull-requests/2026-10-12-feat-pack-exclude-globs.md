@@ -39,7 +39,10 @@ own examples, and a pattern using one matched nothing.
    group is a literal, as in `PathMatcher`, so `a}b` matches `a}b`. The regex is compiled with DOTALL, so `**`
    crosses a newline in a path, which git allows: `vendor/**` excludes `vendor/x<newline>y.js`. The `.mdc`
    frontmatter parser splits an inline array only at commas outside quotes and brace groups, so
-   `globs: ["src/**/*.{clj,cljc}"]` compiles to one glob; it used to split at every comma.
+   `globs: ["src/**/*.{clj,cljc}"]` compiles to one glob; it used to split at every comma. A quote opens a
+   quoted item only at the item's start, so `[docs/owner's-guide.md, src/**]` is two items; a backslash outside
+   single quotes changes no quote or brace state, so `dir/\{x` opens no group; and blank items after the last
+   comma are dropped as before, so `["server/",]` is one item and adds no empty `excludePathContains` entry.
 2. **`registry.support`.** `glob-matches?` delegates to `glob`. `artifact-matches-globs?` is the one scope
    implementation: an include glob (any path when there are none) and no exclude glob. `rule-applies?` and
    `applicability/rule-applies-to-artifact?` already call it. `path-in-scope?` (new, Layer 2) is its single-path
