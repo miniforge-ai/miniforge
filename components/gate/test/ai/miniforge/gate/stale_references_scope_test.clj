@@ -204,14 +204,22 @@
       (is (= [report] (:survives-in err)))
       (is (str/includes? (:message err) "still appears in")))))
 
-(deftest ^{:stratum 0} removed-per-file-judges-each-producer-alone
+(defn ^{:stratum 0} candidate-tokens
+  "The tokens `check/removed-per-file` keeps as candidates when the change
+   re-routed none."
+  [befores paths after-of]
+  (:candidates (check/removed-per-file befores paths after-of (constantly (constantly nil)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} removed-per-file-judges-each-producer-alone
   (is (= [":skipped"]
-         (check/removed-per-file ["{:skipped 0}" "{:x 1 :skipped 2}"]
-                                 ["a.clj" "b.clj"]
-                                 {"a.clj" "{:torn-lines 0}" "b.clj" "{:x 1 :skipped 2}"}))
+         (candidate-tokens ["{:skipped 0}" "{:x 1 :skipped 2}"]
+                           ["a.clj" "b.clj"]
+                           {"a.clj" "{:torn-lines 0}" "b.clj" "{:x 1 :skipped 2}"}))
       "removed from a.clj even though b.clj still has it"))
 
-(deftest ^{:stratum 0} deleted-producer-loses-every-token
+(deftest ^{:stratum 1} deleted-producer-loses-every-token
   (is (= [":skipped"]
-         (check/removed-per-file ["{:skipped 0}"] ["gone.clj"] {}))
+         (candidate-tokens ["{:skipped 0}"] ["gone.clj"] {}))
       "no after-content means every token of the before is removed"))
