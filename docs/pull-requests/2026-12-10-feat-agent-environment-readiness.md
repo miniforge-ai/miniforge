@@ -47,8 +47,8 @@ exit code. This PR adds those values. Running checks and reading a cluster come 
    admission refusals, workloads with their kind and desired and ready counts, each pod's node
    architecture, image architectures and waiting and terminated reasons, Services with their ports
    and ready endpoints, and Jobs as running, succeeded or failed. The cluster domain is required:
-   clusters can set one other than `cluster.local`. It is at most 121 characters, so every endpoint
-   name built from it fits in 253.
+   clusters can set one other than `cluster.local`. Its labels are at most 63 characters and it is
+   at most 121 in all, so every endpoint name built from it is a valid DNS name of at most 253.
 4. `verdict`: the evidence (an observed state, at most one result per check, the requester's command
    exit code if it exited) and the verdict shape. A check result holds exactly one observation: a
    status, a connection, an exit code or a timeout. An endpoint reference is a Service name, its
@@ -91,6 +91,9 @@ does not choose, so a check cannot reach another namespace, a node or an outside
 are built the same way from the observed cluster domain; the endpoint reference schema checks their
 shape, not which domain they name.
 
+Object names (pods, Jobs, workloads) follow Kubernetes' subdomain check, which caps only the total
+length. The cluster domain and endpoint names also cap each label at 63 characters, as DNS does.
+
 A root cause comes before the symptoms it causes. A failed migration Job can leave the API that
 needs its schema unready, so the API's Service has no ready endpoint. All three steps fail; the
 verdict is `job-failed`. Each reason's exit code follows its place in this order.
@@ -125,10 +128,11 @@ Limits of this change:
    of 1; an empty or blank-executable argv; an unknown key, kind or contract; a qualified check name;
    no checks; a check declared twice.
 2. `evidence_test`: the fixture observed state and evidence are valid. Refused: an unknown key at the
-   state, workload, pod, image, Service and Job levels; a missing, malformed or 122-character
-   cluster domain; a missing workload kind or one with a dot; two results for one check; a result
-   with two observations or none; an endpoint reference with a host port, node port or host, or a
-   DNS name outside the cluster.
+   state, workload, pod, image, Service and Job levels; a missing or malformed cluster domain, one
+   of 122 characters, or one with a 64-character label; a missing workload kind or one with a dot;
+   two results for one check; a result with two observations or none; an endpoint reference with a
+   host port, node port or host, a DNS name outside the cluster, or a 64-character domain label. A
+   121-character cluster domain and 63-character domain labels are accepted.
 3. `reasons_test`: the table is in precedence order with exit codes 80 to 87; the table schema
    refuses a duplicate or zero code.
 4. `classifier_test`: ready evidence is ready with every step applied and the endpoints by cluster
@@ -138,16 +142,17 @@ Limits of this change:
    a dependency unready; a failed Job decides over the unready API and endpoint-less Service it
    leaves, which still fail their steps; endpoints use a non-default cluster domain; a Deployment
    and a StatefulSet named `api` give distinct steps; invalid input is an anomaly.
-5. Component suite: 23 tests, 141 assertions. With `opt-in-profile-test`, from the repo root: 25
-   tests, 148 assertions.
-6. Mutations, one at a time in one JVM: 52 mutants, each caught. They remove each closed map, the
+5. Component suite: 23 tests, 145 assertions. With `opt-in-profile-test`, from the repo root: 25
+   tests, 152 assertions.
+6. Mutations, one at a time in one JVM: 54 mutants, each caught. They remove each closed map, the
    Service-name, port, path, image and cluster DNS patterns, the exit-0 expectation, the argv's
    executable, the contract, the one-check minimum and both uniqueness checks; break the reason table
    (a duplicate code, a zero code, two reasons swapped, the table schema's checks) and precedence; and
    drop each reason from the classifier, let a missing result pass, let exit 0 mean ready, list
    endpoints when not ready and drop pod reasons from the steps. They also hardcode `cluster.local`
    again, loosen or drop the cluster domain or the workload kind, raise the domain's cap back to
-   253, and drop the kind from step names.
+   253 or lower it to 120, let a domain label pass 63 characters in the cluster domain or an
+   endpoint name, and drop the kind from step names.
    Two restore the earlier reason table: its order, and its exit codes in the new order.
 7. clj-kondo and stratum-lint are clean.
 

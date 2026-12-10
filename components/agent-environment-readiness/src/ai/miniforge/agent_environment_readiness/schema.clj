@@ -24,6 +24,10 @@
 
 (def ^{:stratum 0} max-dns-label-length "The most characters an RFC 1035 or RFC 1123 label may have." 63)
 
+(def ^{:stratum 0} dns-label-pattern
+  "Regex source for an RFC 1123 label: lowercase letters, digits and inner hyphens, at most 63 characters."
+  "[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?")
+
 (def ^{:stratum 0} NonBlank [:re #"\S"])
 
 (def ^{:stratum 0} DnsLabel
@@ -59,7 +63,7 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} DnsSubdomain
-  "An RFC 1123 subdomain, at most 253 characters: most Kubernetes object names, and a cluster domain."
+  "An RFC 1123 subdomain as Kubernetes checks object names: at most 253 characters, labels not capped one by one."
   [:and [:string {:max max-dns-name-length}]
    [:re #"\A[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*\z"]])
 
@@ -68,16 +72,15 @@
   [:and [:string {:max max-dns-name-length}]
    [:re (re-pattern (str "\\A[a-z]([-a-z0-9]{0,61}[a-z0-9])?\\.[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\\."
                          (java.util.regex.Pattern/quote service-dns-label)
-                         "(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)+\\z"))]])
+                         "(?:\\." dns-label-pattern ")+\\z"))]])
+
+(def ^{:stratum 1} ClusterDomain
+  "A cluster domain: labels of at most 63 characters, at most 121 in all, so
+   `<service>.<namespace>.svc.<domain>` is a DNS name of at most 253."
+  [:and [:string {:max (- max-dns-name-length (* 2 max-dns-label-length) (count service-dns-label) (count "..."))}]
+   [:re (re-pattern (str "\\A" dns-label-pattern "(?:\\." dns-label-pattern ")*\\z"))]])
 
 (def ^{:stratum 1} Argv "The executable, then its arguments." [:and vector? [:cat NonBlank [:* :string]]])
-
-;------------------------------------------------------------------------------ Layer 2
-
-(def ^{:stratum 2} ClusterDomain
-  "A cluster domain of at most 121 characters, so `<service>.<namespace>.svc.<domain>` fits in 253."
-  [:and DnsSubdomain
-   [:string {:max (- max-dns-name-length (* 2 max-dns-label-length) (count service-dns-label) (count "..."))}]])
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
