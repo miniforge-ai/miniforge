@@ -63,6 +63,18 @@
    :merge/input-key "test-key"
    :merge/conflicts [{:path "src/conflict.txt" :stages ["1" "2" "3"]}]})
 
+(defn- ^{:stratum 0} with-extra-conflicts [input paths]
+  (update input :merge/conflicts into
+          (map (fn [path] {:path path :stages ["1" "2" "3"]}))
+          paths))
+
+(def ^{:stratum 0} ^:private banner-path "web/ws.js")
+
+(def ^{:stratum 0} ^:private comment-banner
+  "A comment whose `====` underline matches the conflict-marker pattern,
+   as in components/web-dashboard/resources/public/js/htmx-ws.js."
+  "/*\nWebSockets Extension\n============================\n*/\n")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} commit-file! [cwd path content message]
@@ -110,34 +122,39 @@
 
             The mock agent fixes the original conflict file but
             introduces markers in a different newly-tracked file each
-            iteration. Since git grep only sees tracked files, the
-            agent must `git add` each new file for the curator scan
-            to detect it (this is also what a real LLM agent would
-            do — emit code via Edit/Write tools, then have the
+            iteration. The curator scans only the merge's conflicted
+            paths, so the conflict input lists every churn file. Since
+            git grep only sees tracked files, the agent must also
+            `git add` each new file (this is also what a real LLM agent
+            would do — emit code via Edit/Write tools, then have the
             agent loop run git add)."
-    (let [churn-fn
+    (let [max-iterations 3
+          churn-path (fn [iteration] (str "src/churn-" iteration ".txt"))
+          churn-fn
           (fn [worktree _conflict iteration]
             ;; Iteration 0 fixes the original conflict file (so its
             ;; markers go away) but introduces markers in a new file.
             ;; Iterations 1+ shift to new files (keeping path-set
             ;; changing). All files are git-add'd so the scan sees them.
             (write-file! worktree "src/conflict.txt" "fixed-by-mock\n")
-            (let [new-path (str "src/churn-" iteration ".txt")]
+            (let [new-path (churn-path iteration)]
               (write-file! worktree new-path
                            "<<<<<<< a\nfoo\n=======\nbar\n>>>>>>> b\n")
               (run-git! worktree "add" "src/conflict.txt" new-path))
             (response/success nil nil))
           result (sut/resolve-conflict!
-                  {:conflict-input (conflict-input)
+                  {:conflict-input (with-extra-conflicts
+                                    (conflict-input)
+                                    (map churn-path (range max-iterations)))
                    :host-repo *repo*
                    :worktree-path *worktree*
                    :task-id "task-c"
                    :agent-edit-fn churn-fn
-                   :budget {:max-iterations 3 :stagnation-cap 2}})]
+                   :budget {:max-iterations max-iterations :stagnation-cap 2}})]
       (is (= :anomalies/dag-multi-parent-unresolvable
              (:anomaly/category result)))
       (is (= :budget-exhausted (:resolution/reason result)))
-      (is (= 3 (:resolution/iterations result))
+      (is (= max-iterations (:resolution/iterations result))
           "iteration count matches the budget cap"))))
 
 ;------------------------------------------------------------------------------ Tests: agent makes partial progress
@@ -148,9 +165,10 @@
             on the iteration that DID change the path set.
 
             Iteration 1 fixes src/conflict.txt and introduces a
-            different conflicted file (src/new.txt, git-add'd so
-            git grep sees it). Iteration 2+ does nothing — same
-            path set as left behind ⇒ recurring."
+            different conflicted file (src/new.txt, listed in the
+            conflict input and git-add'd so the curator's scan sees
+            it). Iteration 2+ does nothing — same path set as left
+            behind ⇒ recurring."
     (let [iteration (atom 0)
           partial-fn (fn [worktree _conflict _i]
                        (let [n (swap! iteration inc)]
@@ -163,7 +181,8 @@
                                      "src/new.txt"))
                          (response/success nil nil)))
           result (sut/resolve-conflict!
-                  {:conflict-input (conflict-input)
+                  {:conflict-input (with-extra-conflicts (conflict-input)
+                                                         ["src/new.txt"])
                    :host-repo *repo*
                    :worktree-path *worktree*
                    :task-id "task-c"
@@ -234,6 +253,23 @@
         (is (= 1 (:iterations data))
             "first-iteration success")
         (is (true? (:resolved? data)))))))
+
+(deftest ^{:stratum 2} marker-like-line-outside-conflicts-test
+  (testing "A tracked file outside the merge's conflicted paths, whose
+            comment banner matches the marker pattern, does not block
+            the resolution: the curator scans only the conflicted
+            paths."
+    (write-file! *worktree* banner-path comment-banner)
+    (run-git! *worktree* "add" banner-path)
+    (let [result (sut/resolve-conflict!
+                  {:conflict-input (conflict-input)
+                   :host-repo *repo*
+                   :worktree-path *worktree*
+                   :task-id "task-c"
+                   :agent-edit-fn write-resolved-content!})]
+      (is (dag/ok? result))
+      (is (= 1 (:iterations (:data result)))
+          "first-iteration success"))))
 
 ;------------------------------------------------------------------------------ Tests: terminal anomalies
 (deftest ^{:stratum 2} verify-failure-counts-as-no-progress-test

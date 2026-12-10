@@ -170,11 +170,14 @@
 (defn- ^{:stratum 0} run-curator-check
   "Spec §6.1.2: invoke the merge-resolution curator on the current
    worktree state, threading the prior iteration's conflicted-paths
-   so recurring-conflict can fire."
-  [worktree-path prior-paths]
-  (agent/curate {:curator/kind :merge-resolution
-                 :worktree-path worktree-path
-                 :prior-conflicted-paths prior-paths}))
+   so recurring-conflict can fire. The curator scans only the paths
+   the merge left conflicted."
+  [worktree-path conflict-input prior-paths]
+  (let [conflict-paths (mapv :path (:merge/conflicts conflict-input))]
+    (agent/curate {:curator/kind :merge-resolution
+                   :worktree-path worktree-path
+                   :scan-paths conflict-paths
+                   :prior-conflicted-paths prior-paths})))
 
 (defn- ^{:stratum 0} curator-error-code
   "Pull the structured `:code` keyword from a curator error response.
@@ -297,7 +300,7 @@
         (do
           ;; The agent edits the worktree (or doesn't, if it's the stub).
           (agent-edit-fn worktree-path conflict-input iteration)
-          (let [curator (run-curator-check worktree-path prior-paths)
+          (let [curator (run-curator-check worktree-path conflict-input prior-paths)
                 code    (curator-error-code curator)]
             (cond
               ;; Curator: agent is stuck on the same path set. Track

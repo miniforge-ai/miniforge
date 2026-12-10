@@ -605,8 +605,10 @@ checks:
 
 1. **`:curator/markers-not-resolved`** — the agent terminated but
    conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`) are still in
-   the working tree. Treat as immediate failure of this iteration;
-   if it recurs, escalate to terminal anomaly per §6.1.
+   the files the merge left conflicted. Other files are not scanned,
+   because a tracked file can hold a marker-like line, such as a
+   `====` comment banner. Treat as immediate failure of this
+   iteration; if it recurs, escalate to terminal anomaly per §6.1.
 2. **`:curator/recurring-conflict`** — the conflicted file set
    from this iteration matches the previous iteration's set
    (same paths, same conflict markers post-edit). The agent isn't
