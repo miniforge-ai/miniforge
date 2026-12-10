@@ -119,6 +119,14 @@ a flow the per-task policy omits. §10 item 9 now has the executor read every po
 task pod and at release, and refuse one that widens the task's flows, covered by `N11D2.EG.23` and Test
 Obligation 20.
 
+The seventh round found that no policy isolated the task pod for ingress. NetworkPolicy allows the replies of each
+connection it allows, so another pod could connect to a listener in the task pod and read the workspace outside the
+proxy while every probe still passed. §10 item 10 now has the acquisition's own policies isolate the sentinel and
+the task pod for ingress, allowing none. NetworkPolicy cannot refuse traffic from a pod's own node, so item 4's
+node-isolation control refuses connections from the node into both pods too, and neither pod declares a network
+probe. Item 9 also refuses another policy that allows ingress to either pod. `N11D2.EG.23`, `N11D2.EG.24` and Test
+Obligations 20 and 21 cover this. The Kubernetes claims were checked against the NetworkPolicy documentation.
+
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
 
