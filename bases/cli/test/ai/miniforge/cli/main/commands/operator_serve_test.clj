@@ -37,8 +37,19 @@
             "mf-operator-serve" (make-array java.nio.file.attribute.FileAttribute 0))))
 
 (defn- ^{:stratum 0} eventually
+  "Whether PRED holds within 30 seconds, checked every 10 ms. A serve on a
+   loaded machine (the full suite running beside agents, 4 CPUs) took more
+   than 5 seconds to start its consumer. PRED holding returns at once, so
+   only a failing check waits the whole budget."
   [pred]
-  (some true? (repeatedly 500 #(do (Thread/sleep 10) (boolean (pred))))))
+  (let [budget-ns (* 30 1000 1000 1000)
+        poll-ms   10
+        deadline  (+ (System/nanoTime) budget-ns)]
+    (loop []
+      (cond
+        (pred)                          true
+        (< (System/nanoTime) deadline) (do (Thread/sleep poll-ms) (recur))
+        :else                           false))))
 
 (def ^{:stratum 0} acknowledge-request
   (str "{\"~:event/type\":\"~:supervisory/intervention-requested\","
