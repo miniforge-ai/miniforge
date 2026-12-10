@@ -55,7 +55,11 @@
                                                           :workflow/version "1.0.0"
                                                           :workflow/pipeline [{:phase :plan}
                                                                               {:phase :implement}]}})
-                          sut/run-pipeline (fn [_ _ o] (reset! run-opts o) {:execution/status :completed})]
+                          ;; As the runner: the owner hook runs once the run is claimed.
+                          sut/run-pipeline (fn [_ _ o]
+                                             ((:on-run-owned o) (:workflow-id o))
+                                             (reset! run-opts o)
+                                             {:execution/status :completed})]
               (with-out-str
                 (try (sut/resume-workflow (str (random-uuid)) (assoc opts :quiet true))
                      (catch clojure.lang.ExceptionInfo e (reset! thrown e)))))]

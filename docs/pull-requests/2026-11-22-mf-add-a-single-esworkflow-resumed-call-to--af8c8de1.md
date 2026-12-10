@@ -8,8 +8,8 @@
 
 ## Overview
 
-`miniforge resume <id>` now publishes one `:workflow/resumed` event before
-the pipeline runs. The event names the phase the run resumes at, the FSM
+`miniforge resume <id>` now publishes one `:workflow/resumed` event once the
+runner holds the run's owner lock, before any phase runs. The event names the phase the run resumes at, the FSM
 state it continues from, and the phases it skips. This implements
 `work/workflow-resume-emits-resumed-event.spec.edn`, now moved to
 `work/done/`.
@@ -34,8 +34,8 @@ tests found more. The later commits fix them.
 
 1. `bases/cli/src/ai/miniforge/cli/main/commands/resume.clj`:
    1. Publishes `:workflow/resumed` through the existing
-      `es/workflow-resumed`, after every refusal check and before
-      `run-pipeline`.
+      `es/workflow-resumed`, after every refusal check, from
+      `run-pipeline`'s `:on-run-owned` hook (#2741).
    2. `resume-phase` (was `resume-print-phase`) returns the phase keyword.
       The printed line uses its name; the event keeps the keyword, so a
       namespaced phase such as `:opsv/verify` keeps its namespace. Before,
@@ -59,7 +59,16 @@ tests found more. The later commits fix them.
       saved events under its id and still starts at 0. The run's events
       are read a second time for this: `reconstruct-context` reads them
       but returns only a count.
-   8. From the dogfood commit: a second `throw-resume-anomaly!` on the
+   8. Everything the resume publishes runs in that hook: the sequence
+      continuation, a new attempt's inherited workspace checkpoints, and
+      the event. The command's live-run check only probes the owner lock,
+      and `run-pipeline` takes it later. So two resumes of one run started
+      together both published, at the same sequence number, before the
+      runner refused one. The spec says a refused resume publishes no
+      `:workflow/resumed`. Copilot found this race. In the hook, the lock is
+      held, a refused start publishes nothing, and the saved sequence is
+      read under the lock.
+   9. From the dogfood commit: a second `throw-resume-anomaly!` on the
       workflow identity is removed. `resolve-resume-workflow` already
       throws on that same value before returning it. The unknown-phase
       print fallback now comes from the message catalog
@@ -70,7 +79,7 @@ tests found more. The later commits fix them.
       tests errored. They now use a real stream with no sinks.
    2. The in-place workspace test expected no events; it now expects only
       the resume event.
-   3. New: one event before `run-pipeline` in the spec's five-phase example
+   3. New: one event before the phases run in the spec's five-phase example
       with no snapshot. Also a failed phase as the resume phase, a
       `--from-phase` rewind, and a snapshot parked in a namespaced phase.
       Also no event when no phase remains, none when spec drift refuses the
@@ -79,6 +88,9 @@ tests found more. The later commits fix them.
    4. New: with 7 numbered events saved in the run's directory, a resume
       under the run's own id numbers its event 7; a new attempt numbers
       from 0.
+   5. New: a resume the runner refuses because the run is live publishes
+      nothing. The test stubs of `run-pipeline` call `:on-run-owned` as the
+      runner does, and refuse first when told the run is live.
 
 Not changed: a restored snapshot without `:execution/current-phase` is
 reported at the pipeline's first phase. The printed line already did this,
@@ -86,18 +98,16 @@ and the spec defines the event's phase as the printed one.
 
 ## Testing Plan
 
-1. The five resume test files: 41 tests, 170 assertions, 0 failures.
+1. The five resume test files: 42 tests, 172 assertions, 0 failures.
 2. With the dogfood commit's `resume.clj`, the new tests fail 7
    assertions: the namespaced phase, the FSM state, and the event with no
    phase. Without the sequence change, the sequence test fails (0, not 7).
-3. Every `bases/cli` test namespace, run locally: 606 tests, 9 failures.
-   The same 9 fail on `main` at `ed0986fe7`, in
-   `config-schema-source-scan-test` and `resume-records-test`, which this
-   PR does not touch.
-4. The PR's `Test` check does not run base tests here. Its stable-derived
-   scope selected no bases for this PR. So the green check on the dogfood
-   commit never ran the resume tests that failed.
-5. CI runs the rest.
+   With the hook's work done before `run-pipeline` instead, the
+   refused-resume test fails.
+3. Since #2691, CI's `Test` check runs the `cli` base's tests. On
+   `26067bdec` it ran every `cli` namespace, the resume tests included,
+   and passed. Before that, the green check on the dogfood commit had run
+   none of the resume tests that failed locally.
 
 ## Deployment Plan
 
@@ -108,6 +118,7 @@ None. Takes effect on the next resume.
 1. #2471: `gh pr create --head`, the release fix that blocked this run.
 2. #2459: reviewer prompt overflow fixed before this run.
 3. #2599: `es/continue-sequence!`, which this PR calls.
+4. #2741: `run-pipeline`'s `:on-run-owned` hook, where this PR publishes.
 
 ## Checklist
 

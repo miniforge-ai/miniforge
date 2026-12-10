@@ -538,32 +538,37 @@
 
             ;; Runtime wiring (CLI concern — stays here)
             event-stream (es/create-event-stream)
-            ;; Resumed under its own id, the run continues its sequence
-            ;; (N3 §3.21); a new attempt's id has no saved events yet.
-            _ (es/continue-sequence! event-stream resume-run-id (read-event-file resume-run-id))
             _supervisor (supervisory/attach! event-stream)
             ;; The correlator emits `:supervisory/automation-edge-upserted`
             ;; alongside the supervisory snapshots.
             _correlator (correlator/attach! event-stream)
             control-state (es/create-control-state)
             llm-client (context/create-llm-client workflow nil quiet)
-            ;; A new attempt keeps the run's workspace checkpoints under its
-            ;; own id, so a retry or rewind of the attempt can restore them.
-            _ (when new-attempt?
+            ;; Called by run-pipeline once it holds the run's owner lock
+            ;; (`:on-run-owned`): a resume the lock refuses publishes
+            ;; nothing, and the saved sequence is read under the lock.
+            publish-as-owner!
+            (fn [run-id]
+              ;; Resumed under its own id, the run continues its sequence
+              ;; (N3 §3.21); a new attempt's id has no saved events yet.
+              (es/continue-sequence! event-stream run-id (read-event-file run-id))
+              ;; A new attempt keeps the run's workspace checkpoints under its
+              ;; own id, so a retry or rewind of the attempt can restore them.
+              (when new-attempt?
                 (doseq [checkpoint (inherited-workspaces
                                     (wr/extract-workspace-checkpoints (read-event-file workflow-id))
                                     from-phase
                                     (:completed-phases reconstructed))]
-                  (es/publish! event-stream (es/workspace-persisted event-stream resume-run-id checkpoint))))
-            ;; Skipped phases come from the full workflow pipeline: the
-            ;; trimmed remaining-pipeline no longer holds them. With no
-            ;; phase left to name, the event would not validate.
-            _ (when resumed-at
+                  (es/publish! event-stream (es/workspace-persisted event-stream run-id checkpoint))))
+              ;; Skipped phases come from the full workflow pipeline: the
+              ;; trimmed remaining-pipeline no longer holds them. With no
+              ;; phase left to name, the event would not validate.
+              (when resumed-at
                 (es/publish! event-stream
-                             (es/workflow-resumed event-stream resume-run-id
+                             (es/workflow-resumed event-stream run-id
                                                   (resumed-from-state machine-snapshot)
                                                   resumed-at
-                                                  (skipped-phases (:workflow/pipeline workflow) resumed-at))))]
+                                                  (skipped-phases (:workflow/pipeline workflow) resumed-at)))))]
 
         (try
           ;; Governed control path: the resumed run gets the same
@@ -582,6 +587,7 @@
                                       ;; The id registered above: ensures events land under
                                       ;; the same id the control plane tracks this run as.
                                       :workflow-id resume-run-id
+                                      :on-run-owned publish-as-owner!
                                       :origin-id origin-id
                                       :workflow-run/correlation-id correlation-id
                                       :event-stream event-stream

@@ -277,10 +277,13 @@
 
 (defn- ^{:stratum 0} resume-with
   "Run `resume-workflow` over `reconstructed` with every runtime seam
-   stubbed; returns what reached `run-pipeline`, the events published
-   before it ran (`:events-at-run`), and the control registration. The
-   workflow id is `::workflow-id` in `opts`, else fresh; the workflow's
-   pipeline is `::pipeline`, else plan, implement, verify."
+   stubbed; returns what reached `run-pipeline`, the events published by
+   the time its phases would run (`:events-at-run`), and the control
+   registration. Like the runner, the stub calls `:on-run-owned` with the
+   run id; with `::owner-busy` it refuses the run first, as the owner lock
+   does for a live run, and the result has `:refused? true`. The workflow
+   id is `::workflow-id` in `opts`, else fresh; the workflow's pipeline is
+   `::pipeline`, else plan, implement, verify."
   [reconstructed opts]
   (let [captured (atom {})
         create-stream es/create-event-stream]
@@ -303,10 +306,15 @@
                                                                            {:phase :implement}
                                                                            {:phase :verify}])}})
                   sut/run-pipeline (fn [workflow input run-opts]
+                                     (when (::owner-busy opts)
+                                       (throw (ex-info "run is live" {::refused true})))
+                                     ((:on-run-owned run-opts) (:workflow-id run-opts))
                                      (swap! captured assoc :workflow workflow :input input :opts run-opts
                                             :events-at-run (es/get-events (:stream @captured)))
                                      {:execution/status :completed})]
-      (sut/resume-workflow (get opts ::workflow-id (random-uuid)) (assoc opts :quiet true))
+      (try (sut/resume-workflow (get opts ::workflow-id (random-uuid)) (assoc opts :quiet true))
+           (catch clojure.lang.ExceptionInfo e
+             (if (::refused (ex-data e)) (swap! captured assoc :refused? true) (throw e))))
       @captured)))
 
 (defn- ^{:stratum 0} resumed-events
@@ -727,7 +735,7 @@
       (is (= {:from-state :checkpointed :from-phase :implement :skipping [:explore :plan]}
              (resume-summary event)))
       (is (valid-resumed-event? event))
-      (is (= published (resumed-events events-at-run)) "published before run-pipeline")))
+      (is (= published (resumed-events events-at-run)) "published before the phases run")))
   (testing "given a failed implement result → implement is the resume phase, not a skipped one"
     (is (= [{:from-state :checkpointed :from-phase :implement :skipping [:explore :plan]}]
            (map resume-summary
@@ -775,6 +783,15 @@
       (with-running-run run-id #(is (= events-already-saved (resumed-number {})))))
     (testing "given a new attempt → numbered from 0 under its own id, not after the run's events"
       (with-running-run run-id #(is (zero? (resumed-number {:run-id (str (random-uuid))})))))))
+
+(deftest ^{:stratum 1} a-resume-the-runner-refuses-publishes-nothing-test
+  (testing "given a run that is live by the time run-pipeline claims it → no event published"
+    (let [{:keys [stream refused?]}
+          (resume-with {:completed-phases [:explore :plan :verify]
+                        :phase-results {:explore {} :plan {} :verify {}}}
+                       {::pipeline five-phase-pipeline ::owner-busy true})]
+      (is (true? refused?))
+      (is (empty? (es/get-events stream))))))
 
 (deftest ^{:stratum 1} a-snapshot-resume-names-its-fsm-state-and-full-phase-test
   (testing "given a snapshot parked in a namespaced phase → the snapshot's state keyword and
