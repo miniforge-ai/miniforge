@@ -55,6 +55,12 @@
   [gate-failures]
   {:phase :verify :gate-failures gate-failures})
 
+(def ^{:stratum 0} dag-task-input
+  "The files and acceptance criteria `dag-sub-workflow/task-sub-input` puts
+   on a DAG task's sub-workflow input, from its plan task."
+  {:files-in-scope ["docs/architecture/adr-n5.md"]
+   :task/acceptance-criteria ["ADR file exists at docs/architecture/adr-n5.md"]})
+
 ;------------------------------------------------------------------------------ Test Fixtures
 (def ^{:stratum 0} mock-plan-result
   {:plan/id (random-uuid)
@@ -105,7 +111,7 @@
 (deftest ^{:stratum 0} default-config-test
   (testing "implement phase has correct default configuration"
     (is (= :implementer (:agent implement/default-config)))
-    (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates implement/default-config)))
+    (is (= [:syntax :format :lint :repo-lint :no-secrets :codex-consultation :stale-references] (:gates implement/default-config)))
     (is (map? (:budget implement/default-config)))
     (is (= 30000 (get-in implement/default-config [:budget :tokens])))
     (is (= 3 (get-in implement/default-config [:budget :iterations])))
@@ -138,7 +144,7 @@
     (let [defaults (phase/phase-defaults :implement)]
       (is (some? defaults))
       (is (= :implementer (:agent defaults)))
-      (is (= [:syntax :format :lint :no-secrets :codex-consultation :stale-references] (:gates defaults))))))
+      (is (= [:syntax :format :lint :repo-lint :no-secrets :codex-consultation :stale-references] (:gates defaults))))))
 
 (deftest ^{:stratum 0} base-ref-candidates-include-resume-merge-base-ranges-test
   (testing "resumed workspaces diff from the original spec base to restored HEAD"
@@ -1165,6 +1171,43 @@
   (testing "no prior denial -> key absent"
     (let [{:keys [task]} (implement/build-implement-task (create-base-context))]
       (is (not (contains? task :task/gate-failures))))))
+
+(deftest ^{:stratum 2} a-dag-task's-files-and-criteria-reach-the-implementer-test
+  ;; Linux dogfood run 18: the plan gave task A the ADR path in its files
+  ;; and acceptance criteria; the implementer, shown neither, picked
+  ;; another name, and review (scoped to the planned path) blocked.
+  (testing "given a DAG sub-workflow input → the task carries its files and
+            criteria, and the prompt shows each one"
+    (let [{files :files-in-scope criteria :task/acceptance-criteria} dag-task-input
+          ctx (update (create-base-context) :execution/input merge dag-task-input)
+          {:keys [task]} (implement/build-implement-task ctx)
+          text (agent/implementer-task->text task)]
+      (is (= files (:task/files-in-scope task)))
+      (is (= criteria (:task/acceptance-criteria task)))
+      (doseq [line (concat (map pr-str files) criteria)]
+        (is (str/includes? text (str "- " line))))))
+  (testing "given a hand-written plan's lone-string criterion → the prompt
+            renders it as one criterion"
+    (let [criterion (first (:task/acceptance-criteria dag-task-input))
+          ctx (update (create-base-context) :execution/input merge
+                      (assoc dag-task-input :task/acceptance-criteria criterion))
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (str/includes? (agent/implementer-task->text task) (str "- " criterion)))))
+  (testing "given an input with neither, empty ones (a DAG task's default
+            criteria are []), or a hand-written plan's scalars → neither
+            key, and no throw"
+    (doseq [input-extra [{} {:files-in-scope [] :task/acceptance-criteria []}
+                         {:files-in-scope :all :task/acceptance-criteria 3}]]
+      (let [ctx (update (create-base-context) :execution/input merge input-extra)
+            {:keys [task]} (implement/build-implement-task ctx)]
+        (is (not (contains? task :task/files-in-scope)))
+        (is (not (contains? task :task/acceptance-criteria))))))
+  (testing "given a spec run's scope, which the CLI runner nests under
+            :context → no task paths (they are reference files there)"
+    (let [ctx (assoc-in (create-base-context) [:execution/input :context :files-in-scope]
+                        (:files-in-scope dag-task-input))
+          {:keys [task]} (implement/build-implement-task ctx)]
+      (is (not (contains? task :task/files-in-scope))))))
 
 (deftest ^{:stratum 2} build-implement-task-puts-failing-tests-in-front-test
   ;; Series 8 (2026-09-04): head 30 + tail 25 lines of a 6,681-line run

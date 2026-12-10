@@ -75,6 +75,13 @@
   [k]
   (printing/plain-content-hash k))
 
+(def ^{:stratum 0} LedgerKey
+  "The keys `key-name` names alike exactly when they are equal, given they
+   also read back as written. The content hash names 1N apart from 1, and a
+   Date like the Instant for its moment, a float like a double it does not
+   equal, a keyword printed with a space like two keywords."
+  [:vector [:or :uuid :string :keyword :int]])
+
 (defn- ^{:stratum 0} read-text
   "The UTF-8 text of `file`, or nil only when it does not exist. Malformed
    UTF-8 throws to the I/O boundary rather than reading as replacement
@@ -144,6 +151,16 @@
     (thunk)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+;; Plain try: this component has no slingshot dependency (rule 211, exemption 1).
+(defn ^{:stratum 1} nameable-key?
+  "True for a key `key-name` names apart from every unequal key: a
+   `LedgerKey` that encodes and reads back as itself. A string holding an
+   unpaired surrogate has no UTF-8 form, and the content hash reads it as `?`."
+  [k]
+  (try
+    (and (m/validate LedgerKey k) (some? (lossless-bytes k)))
+    (catch Exception _ false)))
 
 (defn- ^{:stratum 1} mismatch
   [^File target record decoded]
@@ -220,6 +237,14 @@
       :else (first values))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} key-refusal
+  "nil for a key a durable store can name, else the refusal: `key-name`
+   would give an equal key another file, or an unequal key the same one."
+  [k]
+  (when-not (nameable-key? k)
+    (refusal/reason-anomaly :anomalies.agent-environment/invalid-input
+                            {:ledger/key k :ledger/detail :ledger/unnameable-key})))
 
 (defn ^{:stratum 2} record-files
   "Every record file under `dir`; none before the first write, and the

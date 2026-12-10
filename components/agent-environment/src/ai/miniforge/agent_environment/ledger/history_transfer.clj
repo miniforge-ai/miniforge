@@ -108,15 +108,6 @@
                                                                {:ledger/key k :ledger/revision revision})
                                                              conflicts)})))
 
-(defn- ^{:stratum 0} named-apart
-  "Each of `chains` whose key equals a held one named apart, as a conflict
-   at revision 1: the journal lists equal keys once, hiding a history."
-  [chains held-keys]
-  (let [names (reduce (fn [m held] (update m held (fnil conj #{}) (chain-files/name-of held))) {} held-keys)]
-    (for [{k :ledger/key :as chain} chains
-          :when (seq (disj (get names k #{}) (chain-files/name-of k)))]
-      (assoc chain :restore/conflict 1))))
-
 (defn- ^{:stratum 0} publish-step
   "Publish `text` as `k`'s record at `revision` under `dir`; a refusal ends the run."
   [dir k _ [revision text]]
@@ -168,15 +159,12 @@
 
 (defn- ^{:stratum 1} content-failure
   "The refusal for an export whose texts no longer match its digest, or
-   that holds two chains for one key or one directory: equal keys can name
-   two directories (1 and 1N), and unequal ones one (a Date and an Instant
-   for one moment). Run after every text has read and every key has a name."
+   that holds two chains for one key. Run after every key has a name, so
+   two keys share a directory only when they are equal."
   [{:ledger-history/keys [chains digest]}]
-  (let [ks (map :ledger/key chains)]
-    (cond
-      (not= digest (digest-of chains)) (transfer/invalid :ledger-export/digest-mismatch {})
-      (not= (count chains) (count (set ks)) (count (set (map chain-files/name-of ks))))
-      (transfer/invalid :ledger-export/duplicate-key {}))))
+  (cond
+    (not= digest (digest-of chains)) (transfer/invalid :ledger-export/digest-mismatch {})
+    (not= (count chains) (count (set (map :ledger/key chains)))) (transfer/invalid :ledger-export/duplicate-key {})))
 
 (defn- ^{:stratum 1} replayed
   "Export `chain` read and linked as the journal reads it, with each
@@ -191,7 +179,7 @@
         replay (chain/extended k nil {:chain/revisions [] :chain/records (numbered reads)})
         misplaced (when-not (anomaly/anomaly? replay) (misplaced-revision records))]
     (cond
-      (nil? (chain-files/name-of k)) (transfer/invalid :history/broken-chain {:ledger/key k :ledger/revision 1})
+      (nil? (chain-files/name-of k)) (transfer/invalid :ledger/unnameable-key {:ledger/key k})
       unread (transfer/invalid :history/invalid-record {:ledger/key k :ledger/revision unread})
       gap (transfer/invalid :history/missing-record {:ledger/key k :ledger/revision gap})
       (anomaly/anomaly? replay) (chain-refusal replay)
@@ -240,7 +228,6 @@
                      _ (content-failure doc)
                      held-keys (chain-files/chain-keys dir)
                      _ (first-refusal (mapv (partial exported-chain dir) held-keys))
-                     _ (conflict-failure (named-apart chains held-keys))
                      plan (first-refusal (mapv (partial planned dir) chains))
                      _ (conflict-failure plan)]
       (reduce (fn [restored {k :ledger/key :as chain}]

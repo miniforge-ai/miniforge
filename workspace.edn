@@ -36,7 +36,9 @@
             ;; listed.
             "qualification" {:alias "qual"
                              :necessary ["anomaly" "content-hash" "file-durability" "messages" "qualification" "resource-cleanup"]}
-            "data-foundry"   {:alias "df"}
+            ;; :necessary holds test-only bricks (the project's :test alias).
+            "data-foundry"   {:alias "df"
+                              :necessary ["dataset" "pipeline-pack"]}
             "miniforge-core" {:alias "core"
                               ;; Runtime-loaded via phase/namespaces.edn resource discovery
                               ;; (see components/phase/src/ai/miniforge/phase/loader.clj) and
@@ -109,7 +111,14 @@
                                           "workflow-deployment"
                                           "workflow-financial-etl"
                                           "workflow-opsv"
-                                          "workflow-software-factory"]}
+                                          "workflow-software-factory"
+                                          ;; Test-only (the project's :test alias):
+                                          "adapter-miniforge"
+                                          "buzzword-bingo"
+                                          "gate-classification"
+                                          "policy-calibration"
+                                          "pr-scoring"
+                                          "workflow-security-compliance"]}
             "miniforge-tui"  {:alias "tui"
                               ;; miniforge-tui is being replaced by miniforge-console; the
                               ;; bundled components below are still present so downstream

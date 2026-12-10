@@ -167,7 +167,7 @@
       (with-redefs [println (fn [& _] nil)]
         (let [dag-tasks (dag-orch/plan->dag-tasks plan {})]
           ;; Task B should only have task-a as a dep; phantom is dropped
-          (is (= #{task-a} (:task/deps (second dag-tasks))))
+          (is (= [task-a] (:task/deps (second dag-tasks))))
           ;; Task A has no deps
           (is (empty? (:task/deps (first dag-tasks)))))))))
 
@@ -188,7 +188,7 @@
       (with-redefs [println (fn [& _] nil)]
         (let [dag-tasks (dag-orch/plan->dag-tasks plan {})]
           ;; task-a string should resolve; phantom string should be dropped
-          (is (= #{task-a} (:task/deps (second dag-tasks)))))))))
+          (is (= [task-a] (:task/deps (second dag-tasks)))))))))
 
 (deftest ^{:stratum 0} test-plan->dag-tasks-all-deps-valid
   (testing "valid dependencies are preserved unchanged"
@@ -207,7 +207,7 @@
                               :task/dependencies [task-a task-b]}]}
           dag-tasks (dag-orch/plan->dag-tasks plan {})
           task-c-dag (first (filter #(= task-c (:task/id %)) dag-tasks))]
-      (is (= #{task-a task-b} (:task/deps task-c-dag))))))
+      (is (= [task-a task-b] (:task/deps task-c-dag))))))
 
 (deftest ^{:stratum 0} test-plan->dag-tasks-keyword-task-ids
   (testing "keyword task IDs are preserved and dependencies resolve against them"
@@ -224,7 +224,7 @@
       (is (= :task-a id-a))
       (is (= :task-b id-b))
       ;; Dependency resolved correctly
-      (is (= #{id-a} (:task/deps (second dag-tasks)))))))
+      (is (= [id-a] (:task/deps (second dag-tasks)))))))
 
 (deftest ^{:stratum 0} test-plan->dag-tasks-keyword-deps-resolve
   (testing "keyword dependencies resolve to the correct normalized task IDs"
@@ -241,7 +241,7 @@
           dag-tasks (dag-orch/plan->dag-tasks plan {})
           ids (into {} (map (juxt :task/description :task/id) dag-tasks))
           gamma-task (first (filter #(= "Gamma" (:task/description %)) dag-tasks))]
-      (is (= #{(ids "Alpha") (ids "Beta")} (:task/deps gamma-task))))))
+      (is (= [(ids "Alpha") (ids "Beta")] (:task/deps gamma-task))))))
 
 (deftest ^{:stratum 0} test-plan->dag-tasks-mixed-id-types
   (testing "plan with mixed UUID and keyword IDs preserves both consistently"
@@ -259,7 +259,7 @@
       ;; Keyword task ID preserved as-is
       (is (= :keyword-task (:task/id (second dag-tasks))))
       ;; Dependency on UUID task resolves
-      (is (= #{uuid-id} (:task/deps (second dag-tasks)))))))
+      (is (= [uuid-id] (:task/deps (second dag-tasks)))))))
 
 (deftest ^{:stratum 0} test-plan->dag-tasks-string-non-uuid-ids
   (testing "non-UUID string task IDs are preserved and dependencies resolve against them"
@@ -275,7 +275,7 @@
           id-test (:task/id (second dag-tasks))]
       (is (= "build-fixtures" id-build))
       (is (= "run-tests" id-test))
-      (is (= #{id-build} (:task/deps (second dag-tasks)))))))
+      (is (= [id-build] (:task/deps (second dag-tasks)))))))
 
 (deftest ^{:stratum 0} test-phantom-deps-caused-stuck-tasks-before-fix
   (testing "regression: phantom deps no longer cause silently stuck tasks"

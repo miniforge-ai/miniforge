@@ -16,11 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references.check
-  "The :stale-references gate: a keyword or def'd name a change removes
-   from a non-test producer's code, measured from the task's base commit,
-   fails it where a file outside the change still references it -- any
-   file for a namespaced keyword, else one importing the producer's family
-   that is neither a test nor in the producer's component."
+  "The :stale-references gate: a keyword a non-test producer's code
+   produces, or a name it defs, that a change removes (measured from the
+   task's base commit) fails it where a file outside the change still
+   references it -- any file for a namespaced keyword, else one importing
+   the producer's family that is neither a test nor in its component."
   (:require [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.registry :as registry]
             [ai.miniforge.gate.stale-references :as refs]
@@ -30,11 +30,12 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} removed-per-file
-  "Tokens removed from any single producer: present in a file's before
-   and absent from that same file's after. `after-of` maps path to
-   after-content; a producer with no after-content -- deleted, or
-   unreadable -- has lost every token it had. Longest first,
-   deduplicated. Public for tests."
+  "Tokens removed from any single producer: produced by a file's before
+   and not named by that same file's after (`refs/removed-tokens`, each
+   read from its content, not its code).
+   `after-of` maps path to after-content; a producer with no
+   after-content -- deleted, or unreadable -- has lost every token it had.
+   Longest first, deduplicated. Public for tests."
   [befores paths after-of]
   (->> (map (fn [before path]
               (refs/removed-tokens [before] [(get after-of path "")]))
@@ -78,7 +79,7 @@
         before-code (update-vals before-of refs/code-text)
         after-code (update-vals after-of refs/code-text)
         stale (into []
-                    (for [[family {:keys [befores] producer-paths :paths}] (refs/producer-families paths before-code)
+                    (for [[family {producer-paths :paths}] (refs/producer-families paths before-code)
                           ;; A family nobody names any more (renamed out of
                           ;; the worktree) has NO consumers -- an empty set,
                           ;; so its bare tokens match nothing.
@@ -89,7 +90,7 @@
                                                              (remove #(and own-component
                                                                            (str/starts-with? % own-component))))
                                                        (refs/import-needles family)))]
-                          token (removed-per-file befores producer-paths after-code)
+                          token (removed-per-file (map before-of producer-paths) producer-paths after-of)
                           :let [in-scope? (if (refs/namespaced-keyword? token)
                                             (constantly true)
                                             @consumers)
