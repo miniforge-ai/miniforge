@@ -118,11 +118,8 @@
         g (fixture/merge-grant)
         envelope (fx/sign-envelope allowing)
         copy (assoc envelope :envelope/at (Date. (inst-ms fixture/now)))
-        t (fx/propose! dir {:effect-id (get-in g [:grant/scope :effect/id])
-                            :effect-class :effect/merge
-                            :grant-id (:grant/id g)
-                            :envelope-id (:envelope/id envelope)
-                            :envelope envelope
+        t (fx/propose! dir {:effect-id (get-in g [:grant/scope :effect/id]) :effect-class :effect/merge
+                            :grant-id (:grant/id g) :envelope-id (:envelope/id envelope) :envelope envelope
                             :proposal (assoc fixture/merge-proposal :opsv/envelope copy)}
                        fixture/now)
         stored (fx/read-record dir (:effect/id t))
