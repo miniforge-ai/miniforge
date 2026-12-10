@@ -18,4 +18,5 @@
   :anomalies.agent-environment-kubernetes/file-read-failed "The file could not be read in the environment"
   :anomalies.agent-environment-kubernetes/path-outside-scratch "File calls may only name plain paths under the environment's scratch volumes: no control characters, no empty, . or .. segments"
   :anomalies.agent-environment-kubernetes/path-escapes-scratch "The path resolves through a symlink to outside the environment's scratch volumes"
-  :anomalies.agent-environment-kubernetes/cluster-read-failed "The API server did not answer the read, or answered with an error other than not found"}}
+  :anomalies.agent-environment-kubernetes/cluster-read-failed "The API server did not answer the read, or answered with an error other than not found"
+  :anomalies.agent-environment-kubernetes/server-unsupported "The API server is older than Kubernetes {minimum}, the first to serve ValidatingAdmissionPolicy v1; nothing was installed"}}

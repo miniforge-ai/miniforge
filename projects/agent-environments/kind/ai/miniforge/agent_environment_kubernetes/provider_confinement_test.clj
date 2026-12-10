@@ -70,7 +70,10 @@
 
 (defn- ^{:stratum 0} forbidden? [result] (str/includes? (str (:kubectl/err result)) "(Forbidden)"))
 
-(defn- ^{:stratum 0} installed? [install] (= (repeat 5 :outcome/applied) (map :step/outcome (:install/steps install))))
+(defn- ^{:stratum 0} installed?
+  "Every install step applied: the steps stop at the first failure, so the grant last and applied."
+  [install]
+  (= [:step/grant-applied :outcome/applied] ((juxt :step/name :step/outcome) (peek (:install/steps install)))))
 
 (defn- ^{:stratum 0} polled
   "`(poll)` until `done?` holds, at most 30 tries a second apart: policies and parameters load asynchronously."

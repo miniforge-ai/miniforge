@@ -37,9 +37,10 @@
 # Needs Kubernetes 1.30 or later (ValidatingAdmissionPolicy v1). kubectl
 # apply goes on past an object it cannot create, so one apply on an older
 # cluster would bind the roles with nothing confining them. The installer
-# applies the policy step and the parameter, checks that every policy, its
-# binding and the parameter exist, and applies the grant step only if each
-# of those succeeded:
+# reads the server's version and installs nothing below 1.30. It applies
+# the policy step and the parameter, checks that every policy, its binding
+# and the parameter exist, and applies the grant step only if each of those
+# succeeded:
 #   kubectl apply -f provider-rbac.yaml -l miniforge.ai/install-step=policy
 #   kubectl apply -f <the derived parameter>
 #   kubectl get -n miniforge-agent-environment \
@@ -332,8 +333,10 @@ spec:
 # its own account, so a token cannot hand pod access to another subject or
 # reach pods in a namespace the provider did not make. It matches
 # RoleBinding creation only, so its expressions type-check against that
-# schema alone. A subject's `namespace` is read by that name: Kubernetes
-# 1.37 does not escape it, and `__namespace__` reads as absent there.
+# schema alone. A subject's `namespace` is read by that name: the admission
+# plugin declares `object` untyped, so a field is looked up by its own name
+# on every version that serves this policy. The escaped `__namespace__`
+# names it only in typed variables, and reads as absent here.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:

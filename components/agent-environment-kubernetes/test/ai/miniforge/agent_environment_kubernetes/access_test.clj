@@ -38,7 +38,12 @@
   {"shared-kernel.runtime-class" "" "shared-kernel.node-selector" "" "shared-kernel.tolerations" ""})
 
 (def ^{:stratum 0} step-names
-  [:step/runtime-classes-read :step/policy-applied :step/parameter-applied :step/policy-found :step/grant-applied])
+  [:step/server-version-checked :step/runtime-classes-read :step/policy-applied :step/parameter-applied :step/policy-found :step/grant-applied])
+
+(defn- ^{:stratum 0} version-out
+  "What `kubectl version -o json` prints for an API server of minor `minor`."
+  [minor]
+  (json/generate-string {:clientVersion {:major "1" :minor "35"} :serverVersion {:major "1" :minor minor}}))
 
 (defn- ^{:stratum 0} outcomes [install] (mapv (juxt :step/name :step/outcome) (:install/steps install)))
 
@@ -55,6 +60,7 @@
   [calls answers]
   (let [class-json (json/generate-string {:metadata {:name fx/kata} :scheduling kata-scheduling})
         healthy [[["config" "view"] (fx/result 0 fx/server)]
+                 [["version"] (fx/result 0 (version-out "37"))]
                  [["get" "runtimeclass"] (fx/result 0 class-json)]]]
     (kubernetes/install-access! (fx/settings) (fx/provider-runner calls (into answers healthy)))))
 
@@ -109,15 +115,33 @@
   (testing "given the lookup failing → no grant applied, and the failed call kept"
     (let [calls (atom [])
           install (installed calls [[["get" "-n"] fx/not-found]])]
-      (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/failed] (mapv second (outcomes install))))
+      (is (= [:outcome/applied :outcome/applied :outcome/applied :outcome/applied :outcome/failed] (mapv second (outcomes install))))
       (is (= fx/not-found (:install/failure install)))
       (is (not-any? #(= "miniforge.ai/install-step=grant" (last (:args %))) @calls))))
   (testing "given a RuntimeClass that cannot be read → nothing applied"
     (let [calls (atom [])
           install (installed calls [[["get" "runtimeclass"] fx/unreachable]])]
-      (is (= [[:step/runtime-classes-read :outcome/failed]] (outcomes install)))
+      (is (= [[:step/server-version-checked :outcome/applied] [:step/runtime-classes-read :outcome/failed]] (outcomes install)))
       (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (:install/failure install))))
       (is (not-any? #(= "apply" (first (:args %))) @calls))))
   (testing "given invalid settings → refused before any call"
     (is (= :anomalies.agent-environment-kubernetes/invalid-settings
            (anomaly/subtype (kubernetes/install-access! (kubernetes/default-settings) (fx/provider-runner (atom []) [])))))))
+
+(deftest ^{:stratum 2} test-the-install-refuses-a-server-older-than-the-minimum
+  (testing "given Kubernetes 1.29 → refused before any other call, naming the version found"
+    (let [calls (atom [])
+          install (installed calls [[["version"] (fx/result 0 (version-out "29"))]])]
+      (is (= [[:step/server-version-checked :outcome/failed]] (outcomes install)))
+      (is (= :anomalies.agent-environment-kubernetes/server-unsupported (anomaly/subtype (:install/failure install))))
+      (is (= [1 29] (get-in (:install/failure install) [:anomaly/data :server/version])))
+      (is (= ["config" "version"] (mapv (comp first :args) @calls)))))
+  (testing "given a server whose version cannot be read → cluster-read-failed, nothing applied"
+    (let [calls (atom [])
+          install (installed calls [[["version"] fx/unreachable]])]
+      (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (:install/failure install))))
+      (is (not-any? #(= "apply" (first (:args %))) @calls))))
+  (testing "given a managed cluster's minor such as 30+ → accepted; no server version → nil"
+    (is (= [1 30] (access/server-version (version-out "30+"))))
+    (is (= :outcome/applied (get-in (installed (atom []) [[["version"] (fx/result 0 (version-out "30+"))]]) [:install/steps 0 :step/outcome])))
+    (is (nil? (access/server-version (json/generate-string {:clientVersion {:major "1" :minor "35"}}))))))

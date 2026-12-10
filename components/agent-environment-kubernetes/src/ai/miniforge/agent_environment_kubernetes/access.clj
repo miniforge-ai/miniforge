@@ -25,6 +25,7 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [ai.miniforge.agent-environment-kubernetes.messages :as msg]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
@@ -47,15 +48,41 @@
    "miniforge-agent-environment-provider-pods"
    "miniforge-agent-environment-provider-rolebindings"])
 
-(defn ^{:stratum 0} step-applied
-  "`{:install/steps ...}` with `step-name` added: applied when `result` is
-   a successful call, else failed with `result` kept as the failure."
-  [install step-name result]
-  (if (cluster/ok? result)
-    (update install :install/steps conj (step/named step-name :outcome/applied))
-    (-> install
-        (update :install/steps conj (step/named step-name :outcome/failed))
-        (assoc :install/failure result))))
+(def ^{:stratum 0} minimum-server
+  "The oldest Kubernetes `[major minor]` the install accepts: the first to
+   serve ValidatingAdmissionPolicy v1. Each policy reads `object` untyped,
+   so a field named like a CEL keyword, such as a subject's `namespace`,
+   is read by its own name on every version from this one."
+  [1 30])
+
+(defn ^{:stratum 0} server-version
+  "`[major minor]` of the API server from `kubectl version -o json`, digits
+   only, since a managed cluster can print a minor such as `30+`; nil when
+   the output names no server version."
+  [out]
+  (let [{:keys [major minor]} (:serverVersion (json/parse-string out true))
+        number #(some-> (re-find #"^[0-9]+" (str %)) parse-long)]
+    (when (and (number major) (number minor))
+      [(number major) (number minor)])))
+
+(defn ^{:stratum 0} called
+  "A step's failure from one kubectl call's `result`: nil when it succeeded."
+  [result]
+  (when-not (cluster/ok? result) result))
+
+(defn ^{:stratum 0} performed
+  "Run `steps`, each `[step-name f]` whose `(f)` returns nil when the step
+   succeeded or else its failure, stopping at the first failure.
+   `{:install/steps [...]}`, with `:install/failure` holding that failure."
+  [steps]
+  (reduce (fn [install [step-name f]]
+            (if-let [failure (f)]
+              (reduced (-> install
+                           (update :install/steps conj (step/named step-name :outcome/failed))
+                           (assoc :install/failure failure)))
+              (update install :install/steps conj (step/named step-name :outcome/applied))))
+          {:install/steps []}
+          steps))
 
 (defn ^{:stratum 0} level-data
   "One isolation level's parameter entries: its RuntimeClass, empty for the
@@ -86,6 +113,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} server-unsupported
+  "nil when the API server `run` reaches is `minimum-server` or later; else
+   the reason: the read's anomaly, or `server-unsupported` with the version
+   found."
+  [run]
+  (let [result (run ["version" "-o" "json"] nil)
+        found (when (cluster/ok? result) (server-version (:kubectl/out result)))]
+    (cond
+      (not (cluster/ok? result)) (cluster/unreadable result)
+      (and found (not (neg? (compare found minimum-server)))) nil
+      :else (anomaly/sub-anomaly :unsupported :anomalies.agent-environment-kubernetes/server-unsupported
+                                 (msg/t :anomalies.agent-environment-kubernetes/server-unsupported
+                                        {:minimum (str/join "." minimum-server)})
+                                 {:server/version found :server/minimum minimum-server}))))
+
 (def ^{:stratum 1} installed
   "What must exist before the grant step: each policy, its binding, and the parameter."
   (conj (vec (for [policy policies
@@ -112,24 +154,22 @@
 
 (defn ^{:stratum 2} install!
   "Install the provider's access through `run`, stopping at the first step
-   that fails: read each RuntimeClass `settings` name, apply the policy
-   step, apply the parameter, look up every policy, binding and the
-   parameter, then apply the grant step. `{:install/steps [...]}`, with
-   `:install/failure` holding the failed call's result."
+   that fails: check that the API server is `minimum-server` or later, read
+   each RuntimeClass `settings` name, apply the policy step, apply the
+   parameter, look up every policy, binding and the parameter, then apply
+   the grant step. `{:install/steps [...]}`, with `:install/failure`
+   holding the failed call's result or the check's anomaly."
   [run settings]
-  (let [found (schedulings run settings)
+  (let [found (delay (schedulings run settings))
         manifest (slurp (io/resource rbac-resource))
-        calls [[:step/policy-applied #(run ["apply" "-f" "-" "-l" (str install-step-label "=policy")] manifest)]
-               [:step/parameter-applied #(run ["apply" "-f" "-"] (json/generate-string (parameter settings found)))]
-               [:step/policy-found #(run (into ["get" "-n" (:namespace manifests/provider-account) "-o" "name"] installed) nil)]
-               [:step/grant-applied #(run ["apply" "-f" "-" "-l" (str install-step-label "=grant")] manifest)]]]
-    (if (anomaly/anomaly? found)
-      (step-applied {:install/steps []} :step/runtime-classes-read found)
-      (reduce (fn [install [step-name call]]
-                (let [done (step-applied install step-name (call))]
-                  (if (:install/failure done) (reduced done) done)))
-              {:install/steps [(step/named :step/runtime-classes-read :outcome/applied)]}
-              calls))))
+        applied #(called (run ["apply" "-f" "-" "-l" (str install-step-label "=" %)] manifest))]
+    (performed
+     [[:step/server-version-checked #(server-unsupported run)]
+      [:step/runtime-classes-read #(when (anomaly/anomaly? @found) @found)]
+      [:step/policy-applied #(applied "policy")]
+      [:step/parameter-applied #(called (run ["apply" "-f" "-"] (json/generate-string (parameter settings @found))))]
+      [:step/policy-found #(called (run (into ["get" "-n" (:namespace manifests/provider-account) "-o" "name"] installed) nil))]
+      [:step/grant-applied #(applied "grant")]])))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
