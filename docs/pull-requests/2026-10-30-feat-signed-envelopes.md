@@ -32,11 +32,17 @@ never looked at the envelope, so the record did not show that the runtime ever d
   envelope and proposal), so a signed envelope copied into another record, or a proposal changed in the store after it
   was recorded (a swapped deploy YAML), does not commit.
 5. Commit refuses with `:failed`, outcome `:envelope-unsigned`, when the proposal's envelope is missing, names another
-  id than `:effect/envelope-id`, does not allow, or does not verify, or when the binding does not verify. It runs right
-  after the grant signature check, on both commit paths. Release effects committed with `:authority/unenforced` are not
-  checked, as before.
-6. Mint sites: merge and deploy sign the envelope `gate/decide` returns in their authority `prepare`; OPSV governance
-  signs the envelope it mints. Each passes the envelope to `propose!`.
+  id than `:effect/envelope-id`, does not allow, or does not verify, or when the binding does not verify. The check is
+  in `authorization/evaluate`, right after the grant signature check, so every commit path runs it: `commit!` and both
+  arities of `commit-current!`. Release effects committed with `:authority/unenforced` are not checked, as before.
+6. Mint sites, each signing the envelope it returns: merge (`pr-lifecycle/merge_authority`) and deploy
+  (`phase-deployment/deploy_authority`) sign what `gate/decide` returns in `prepare`; OPSV signs in
+  `phase-opsv/governance_evaluation/decision`, the one OPSV mint site on main, from which PR actuation
+  (`governance/evaluate`), experiment preflight, recovery-plan admission and recovery-effect admission all take their
+  envelope. Proposal sites pass that envelope to `propose!`: `merge_transaction/propose!`,
+  `deploy_transaction/propose!`, `opsv-actuation/execution/propose!` (OPSV PR creation), and
+  `phase-opsv/boundary/kubernetes_forward_transaction/execute!` (the OPSV Kubernetes effects main commits: load
+  creation, load start, replica trial and baseline restoration).
 7. `propose!` returns an `:invalid-input` anomaly, recording nothing, when the binding cannot be encoded losslessly (a
   char, a path, a lone surrogate, nesting past 64 levels), instead of throwing; merge and deploy then take their anomaly
   path and revoke the grant they issued.
@@ -54,10 +60,23 @@ never looked at the envelope, so the record did not show that the runtime ever d
   an `Instant` survives the store and still verifies; a proposal whose title is a char or a lone surrogate returns
   `:invalid-input` and records nothing.
 2. Updated fixtures to propose with a signed allowing envelope: effect-transaction `fixtures/propose-merge!`,
-  opsv-actuation `execution_fixtures/allowing-envelope`, and the `opsv-provider-test` fixture CI runs explicitly.
-  `phase-opsv/governance_test` now also asserts the minted envelope is signed.
+  opsv-actuation `execution_fixtures/allowing-envelope`, the `opsv-provider-test` fixture CI runs explicitly, and in the
+  miniforge project's integration tests `opsv_commit_fixtures/proposal` (shared by the load and replica provider
+  fixtures) and `kubernetes_effect_record_fixtures/propose!`, which takes the audit fixture's actual decision.
+  `phase-opsv/governance_test` asserts the minted envelope is signed;
+  `kubernetes_baseline_restoration_execution_integration_test` asserts the committed record carries the signed
+  decision (74 failures in that namespace without the `kubernetes_forward_transaction` change).
 3. Ran locally: every test namespace in execution-grant, effect-transaction, opsv-actuation, phase-opsv,
-  phase-deployment, decision-envelope, and pr-lifecycle's merge tests: 441 tests, 0 failures after the fixes above.
+  phase-deployment, decision-envelope, runtime-signing, and pr-lifecycle's merge tests: 808 tests, 0 failures. The
+  miniforge project's execution-grant and phase-opsv integration tests: 390 tests, 0 failures. `opsv-provider-test`
+  with the agent-environment and agent-worker component tests: 206 tests, 0 failures.
+
+Note for review: four integration checks edit a stored record's grant id and proposal after propose (the `rebind!`
+fixture with a changed payload): `check-rebound-cascade` (load cleanup), `check-rebound-payload` (load start and load
+stop) and `check-rebound-count` (baseline restoration) provider tests. The binding check now refuses those records as
+`envelope-unsigned` before dispatch, so the provider's canonical-intent check no longer runs in them. Their assertions
+(not succeeded, no mutation) still hold. The `check-independent-pin` cases still stop at the issued-grant pin, as
+before.
 
 ## Deployment Plan
 

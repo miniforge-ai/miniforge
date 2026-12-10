@@ -206,7 +206,7 @@ on records, grants on actions) and a unification *across* them
 
 ## Implementation status: signatures
 
-Status as of 2026-10-29. Where the tables above say "runtime-signed"
+Status as of 2026-12-09. Where the tables above say "runtime-signed"
 or "attested", this is what is built.
 
 1. **Key and algorithm.** The `runtime-signing` component holds one
@@ -219,7 +219,8 @@ or "attested", this is what is built.
    over its issued fields (revocation is recorded later as a separate
    marker and is outside the signature). The `DecisionEnvelope` that
    allows an effect, when it is minted for that effect: merge, deploy,
-   and OPSV PR creation. When the runtime proposes the effect it also
+   OPSV PR creation, and the OPSV Kubernetes experiment and recovery
+   effects. When the runtime proposes the effect it also
    signs the record's binding: effect id, grant id, envelope and
    proposal. Envelopes from phase gating are not signed.
 3. **Verified.** At effect commit, in `effect-transaction`. A grant
