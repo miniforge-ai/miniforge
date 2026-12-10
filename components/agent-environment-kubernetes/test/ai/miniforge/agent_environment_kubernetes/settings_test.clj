@@ -65,7 +65,19 @@
       (is (nil? (with-image "localhost/tool"))))
     (testing "given a tag before the digest → valid; a malformed tag → invalid"
       (is (nil? (with-image "docker.io/library/busybox:1.37")))
-      (is (some? (with-image "docker.io/library/busybox:-bad"))))))
+      (is (some? (with-image "docker.io/library/busybox:-bad"))))
+    (testing "given several path components, `__` or `-` inside one, or a registry port → valid"
+      (doseq [path ["ghcr.io/org/team/tool" "ghcr.io/org/my__tool" "registry.example.com:5000/my-org/tool.cli_v2"]]
+        (is (nil? (with-image path)) path)))
+    (testing "given an empty component, a trailing slash, or a separator at a component's edge → invalid"
+      (doseq [path ["docker.io//busybox" "ghcr.io/org//tool" "ghcr.io/org/tool/" "ghcr.io/org/-tool" "ghcr.io/org/tool."
+                    "ghcr.io/org/_tool"]]
+        (is (some? (with-image path)) path)))
+    (testing "given a hyphen inside a host label → valid; at either end of one → invalid"
+      (doseq [image ["my-registry.example.com/team/tool" "reg-1:5000/tool"]]
+        (is (nil? (with-image image)) image))
+      (doseq [image ["-docker.io/library/busybox" "docker-.io/library/busybox" "reg-:5000/tool"]]
+        (is (some? (with-image image)) image)))))
 
 (deftest ^{:stratum 1} test-a-dedicated-kernel-always-names-a-runtime-class
   (is (= :anomalies.agent-environment-kubernetes/invalid-settings
