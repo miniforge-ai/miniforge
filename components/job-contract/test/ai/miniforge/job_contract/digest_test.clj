@@ -98,6 +98,17 @@
            ((juxt :anomaly/type :anomaly/subtype) (contract/read-submit (prompt-submit "\\ud800")))))
     (is (re-matches #"[0-9a-f]{64}" (submit-hash (prompt-submit "?"))))))
 
+(deftest ^{:stratum 1} test-hash-ignores-the-callers-printer-settings
+  (testing "given *print-length* 0, *print-level* 1 and *print-meta* → the hashes computed without them"
+    (let [submit (contract/read-submit (f/->json (f/submit-body)))
+          other (contract/read-submit (f/->json (f/submit-body "inputs" {"prompt" "Add a health check."})))
+          hashes #(vector (contract/request-hash :submit submit) (contract/request-hash :control submit)
+                          (contract/request-hash :submit other))
+          plain (hashes)]
+      (is (= plain (binding [*print-length* 0 *print-level* 1 *print-meta* true] (hashes))))
+      (is (apply distinct? plain))
+      (is (= pinned-submit-hash (first plain))))))
+
 (deftest ^{:stratum 1} test-hashed-form-is-pinned
   (testing "given the fixture submit → the pinned hash"
     (is (= pinned-submit-hash (submit-hash (f/->json (f/submit-body)))))))

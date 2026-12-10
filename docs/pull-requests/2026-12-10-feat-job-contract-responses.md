@@ -53,6 +53,10 @@ key and same request hash, same run) needs a hash that does not change with JSON
    request tags stay at v1.
 4. `content-hash` encodes strings as UTF-8, which writes a lone surrogate as `?`. The first PR refuses unpaired
    surrogates on reading, so two requests that differ only that way never reach the hash.
+5. `content-hash` prints with the caller's printer bindings pinned, since #2760. A test here checks that under
+   `*print-length*` 0 a submit, the same value hashed as a control and another submit keep their own hashes, and
+   the fixture submit keeps its pinned one. `*print-namespace-maps*` still reaches the digest; #2760 leaves that
+   setting as an open decision.
 
 ## Testing Plan
 
@@ -60,13 +64,14 @@ key and same request hash, same run) needs a hash that does not change with JSON
    instants and uuids are spelled as the ADR says; a job with an undeclared field or state is never written; an
    impossible date, an instant without a zone or a hyphenated key is refused on reading. The fixture job carries
    the policy revision `bundle-42`; a revision with a space, on the job or on its approval, is never written.
-2. `digest_test`: 6 tests and 11 assertions. The hash ignores JSON spelling, including how a decimal is written,
+2. `digest_test`: 7 tests and 14 assertions. The hash ignores JSON spelling, including how a decimal is written,
+   and the caller's printer bindings,
    follows content, array order and every digit of a decimal, separates request kinds and matches the pinned value;
    an unknown kind is a programmer error. A prompt holding a lone surrogate is refused, where the same prompt with
    `?` reads and hashes.
 3. Mutation checks against the brick tests: opening the `Job` map, skipping validation before a write, accepting an
    instant without a zone, dropping the kind tag from the hash and hashing an unknown kind each fail named tests. So
-   do hashing a decimal with its trailing zeros, or as a double.
+   do hashing a decimal with its trailing zeros, or as a double, and `content-hash` printing with a plain `pr-str`.
    So do loosening a job's or an approval's policy revision to any string, or narrowing it to sha256 hex.
 4. clj-kondo and stratum-lint are clean.
 
