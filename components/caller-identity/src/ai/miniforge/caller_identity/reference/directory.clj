@@ -27,7 +27,9 @@
    [clojure.java.io :as io]
    [malli.core :as m]
    [malli.error :as me]
-   [slingshot.slingshot :refer [throw+ try+]]))
+   [slingshot.slingshot :refer [throw+ try+]])
+  (:import
+   [java.io PushbackReader]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -50,15 +52,23 @@
 (defn ^{:stratum 0} tenant-id-of [member]
   (get-in member [:member/principal :principal/tenant-id]))
 
-;; A local file only, never a URL. `Object` also matches ex-info under try+; an Error propagates.
+;; A local file only, never a URL. It holds exactly one EDN value: a second form, whole or
+;; truncated, is refused, so an edit appended to the file is never silently ignored.
+;; Whitespace and comments may follow. `Object` also matches ex-info under try+; an Error
+;; propagates.
 (defn ^{:stratum 0} read-edn [path]
-  (try+
-   (edn/read-string (slurp (io/file path)))
-   (catch Error _ (throw+))
-   (catch Object _
-     (let [message (ex-message (:throwable &throw-context))]
-       (refusal/refusal :invalid-input :anomalies.caller-identity/unreadable-directory
-                        {:path (str path) :message message})))))
+  (let [unreadable (fn [data]
+                     (refusal/refusal :invalid-input :anomalies.caller-identity/unreadable-directory
+                                      (assoc data :path (str path))))]
+    (try+
+     (with-open [reader (PushbackReader. (io/reader (io/file path)))]
+       (let [end (Object.)
+             value (edn/read reader)]
+         (if (identical? end (edn/read {:eof end} reader))
+           value
+           (unreadable {:problem :directory/more-than-one-form}))))
+     (catch Error _ (throw+))
+     (catch Object _ (unreadable {:message (ex-message (:throwable &throw-context))})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
