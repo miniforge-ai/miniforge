@@ -204,6 +204,26 @@
       (is (= [report] (:survives-in err)))
       (is (str/includes? (:message err) "still appears in")))))
 
+(deftest ^{:stratum 0} import-needles-open-a-prefix-list-for-a-dotted-family
+  (is (= ["[a.b" "'a.b" "(a.b"] (stale/import-needles "a.b")))
+  (is (= ["[producer" "'producer"] (stale/import-needles "producer"))
+      "an undotted family would also open every call to a function of that name"))
+
+(deftest ^{:stratum 0} prefix-list-importer-is-a-consumer
+  (testing "given a consumer that requires the family through a prefix list → it is stale"
+    (let [producer "src/ai/m/c/ledger.clj"
+          consumer "src/ai/m/other/report.clj"
+          dir (temp-git-repo
+               {producer "(ns ai.m.c.ledger)\n(defn read [] {:skipped 0})"
+                consumer "(ns ai.m.other.report (:require (ai.m.c [ledger :as l])))\n(:skipped (l/read))"})
+          new-producer "(ns ai.m.c.ledger)\n(defn read [] {:torn-lines 0})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (check/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= [[consumer]] (mapv :files (:errors result)))))))
+
 (defn ^{:stratum 0} candidate-tokens
   "The tokens `check/removed-per-file` keeps as candidates when the change
    re-routed none."
