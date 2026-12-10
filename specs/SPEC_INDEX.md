@@ -542,7 +542,6 @@ These documents provide guidance, examples, and context but do NOT define contra
   evidence-bearing projection across code, policy, decisions, incidents, claims, and data lineage
 - [informative/I-PHASE-HANDOFF-ENVELOPES.md](informative/I-PHASE-HANDOFF-ENVELOPES.md) - Typed phase-transition
   envelopes for durable repair and context handoffs
-- [informative/I-TASK-EXECUTOR.md](informative/I-TASK-EXECUTOR.md) - DAG-to-PR lifecycle integration
 
 ### Operational Workflows (N10 Extensions)
 
@@ -562,6 +561,8 @@ Documents superseded by normative specs. Retained for reference during migration
 - [deprecated/OSS_PAID_ROADMAP.md](deprecated/OSS_PAID_ROADMAP.md) - Superseded; strategy docs moved to private repo
 - [deprecated/REVISED_TIMELINE.md](deprecated/REVISED_TIMELINE.md) - Merged into roadmap
 - [deprecated/AGENT_STATUS_STREAMING.md](deprecated/AGENT_STATUS_STREAMING.md) - Content extracted to N3
+- [deprecated/I-TASK-EXECUTOR.md](deprecated/I-TASK-EXECUTOR.md) - Component removed (#2739); `workflow.dag-monitor`
+  monitors DAG task PRs
 
 ---
 
