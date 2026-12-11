@@ -30,14 +30,14 @@
   "The projects a default installation is built from."
   ["projects/miniforge" "projects/miniforge-core" "projects/data-foundry"])
 
-(def ^{:stratum 0} opt-in-project
-  "The project that carries the development-agent environment profile."
-  "projects/agent-environments")
+(def ^{:stratum 0} opt-in-projects
+  "The projects that carry opt-in profiles."
+  ["projects/agent-environments" "projects/job-service"])
 
 (def ^{:stratum 0} opt-in-bricks
   "Bricks only an opt-in project may contain."
   #{"components/agent-environment" "components/agent-environment-kubernetes"
-    "components/agent-environment-readiness" "components/agent-worker"})
+    "components/agent-environment-readiness" "components/agent-worker" "components/caller-identity"})
 
 (defn- ^{:stratum 0} local-roots
   "Repo-relative directories `dir`'s deps.edn names as `:local/root`."
@@ -62,8 +62,8 @@
         (contains? seen dir) (recur seen more)
         :else (recur (conj seen dir) (concat more (local-roots dir)))))))
 
-(deftest ^{:stratum 1} test-opt-in-project-carries-every-opt-in-brick
-  (is (set/subset? opt-in-bricks (set (local-roots opt-in-project)))))
+(deftest ^{:stratum 1} test-opt-in-projects-carry-every-opt-in-brick
+  (is (set/subset? opt-in-bricks (set (mapcat local-roots opt-in-projects)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

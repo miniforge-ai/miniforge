@@ -37,6 +37,10 @@
                                   ;; llm's own tests need the agent brick, which this project
                                   ;; does not include; they run in the projects that include it.
                                   :test {:exclude ["llm"]}}
+            ;; Opt-in hosted job service (#2508). No base yet, so every brick is
+            ;; listed; no default project may depend on them.
+            "job-service" {:alias "js"
+                           :necessary ["anomaly" "caller-identity" "messages" "tenancy"]}
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
             ;; listed.
             "qualification" {:alias "qual"
