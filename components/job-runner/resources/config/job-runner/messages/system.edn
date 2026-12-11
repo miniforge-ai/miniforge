@@ -1,0 +1,13 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+;; One message per refusal subtype the job runner returns.
+{:job-runner/messages
+ {:anomalies.job-runner/invalid-input "The launch or the runner's settings do not match the job runner's schema"
+  :anomalies.job-runner/adapter-failed "The job runner adapter threw"
+  :anomalies.job-runner/invalid-adapter-output "The job runner adapter answered a value of the wrong shape"
+  :anomalies.job-runner/queue-full "The runner's queue is full; the run was not queued and will not run"
+  :anomalies.job-runner/shut-down "The runner is shut down and takes no new runs"
+  :anomalies.job-runner/unreadable-settings "The in-process runner config is missing or is not EDN"
+  :anomalies.job-runner/invalid-settings "The in-process runner config failed validation"}}
