@@ -37,16 +37,16 @@
   "A pass carrying one warning: the check could not run."
   [message-key]
   {:passed?  true
-   :warnings [{:type    :repo-lint-skipped
+   :warnings [{:type    :lint-skipped
                :message (messages/t message-key)}]})
 
 (defn- ^{:stratum 0} declaration-denial
   "A denial for a declaration at the base that cannot be used: DECL is
    `{:status :unreadable}` or `{:status :invalid :errors e}`."
   [{:keys [status errors]}]
-  (let [message-key (if (= :unreadable status) :repo-lint/unreadable :repo-lint/invalid)]
+  (let [message-key (if (= :unreadable status) :lint/unreadable :lint/invalid)]
     {:passed? false
-     :errors  [{:type    :repo-lint-declaration
+     :errors  [{:type    :lint-declaration
                 :message (messages/t message-key {:path   declaration/config-path
                                                   :errors (pr-str errors)})}]}))
 
@@ -68,8 +68,8 @@
   (let [paths  (declaration/changed-paths ctx base)
         errors (if paths
                  (into [] (keep #(linter-error ctx paths %)) linters)
-                 [{:type    :repo-lint-unlisted-changes
-                   :message (messages/t :repo-lint/no-changes)}])]
+                 [{:type    :lint-unlisted-changes
+                   :message (messages/t :lint/no-changes)}])]
     (if (seq errors)
       {:passed? false :errors errors}
       {:passed? true})))
@@ -85,9 +85,9 @@
                        (git-change/resolve-base ctx (git-change/base-candidates artifact ctx)))
         decl         (when base (declaration/declaration ctx base))]
     (cond
-      (not inspectable?)           (skipped :repo-lint/no-worktree)
-      (nil? base)                  (skipped :repo-lint/no-base)
-      (= :unlisted (:status decl)) (skipped :repo-lint/no-listing)
+      (not inspectable?)           (skipped :lint/no-worktree)
+      (nil? base)                  (skipped :lint/no-base)
+      (= :unlisted (:status decl)) (skipped :lint/no-listing)
       (= :absent (:status decl))   {:passed? true}
       (= :declared (:status decl)) (declared-result ctx base (:linters decl))
       :else                        (declaration-denial decl))))

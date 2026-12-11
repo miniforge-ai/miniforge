@@ -81,7 +81,7 @@
   "The task's base commit: a repo declaring a stratum-lint stand-in that
    prints `sl003-line` and exits 1, as stratum-lint does on a finding."
   {".miniforge/config.edn"
-   (pr-str {:repo-lint/linters [{:id         :stratum-lint
+   (pr-str {:lint/linters [{:id         :stratum-lint
                                  :extensions ["clj"]
                                  :command    ["sh" "-c" (str "echo '" sl003-line "'; exit 1") "stratum-lint"]}]})
    "src/narrow.clj" "(ns narrow)\n"})

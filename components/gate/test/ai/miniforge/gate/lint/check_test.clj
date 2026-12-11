@@ -15,7 +15,7 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.gate.repo-lint-test
+(ns ai.miniforge.gate.lint.check-test
   "The :repo-lint gate against real temp git repos. The repo's declared
    linter is a stand-in script that prints, for each over-budget file it is
    given, the exact SL003 line stratum-lint emits, and exits 1 as
@@ -40,7 +40,7 @@
 (defn ^{:stratum 0} declaration-edn
   "A repo-local config declaring one linter that runs `command`."
   [command & {:as extra}]
-  (pr-str {:repo-lint/linters [(merge {:id         :stratum-lint
+  (pr-str {:lint/linters [(merge {:id         :stratum-lint
                                        :extensions ["clj" "cljc"]
                                        :command    command}
                                       extra)]}))
@@ -76,7 +76,7 @@
 (deftest ^{:stratum 0} test-nowhere-to-run-skips-with-a-warning
   (let [result (gate/check-gate :repo-lint {:code/base-refs ["HEAD"]} {})]
     (is (true? (:passed? result)))
-    (is (= :repo-lint-skipped (-> result :warnings first :type)))))
+    (is (= :lint-skipped (-> result :warnings first :type)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -98,17 +98,17 @@
 (deftest ^{:stratum 1} test-an-unusable-declaration-denies
   (testing "given linters missing their :command → denied, naming the config"
     (let [dir    (git-fixture/temp-git-repo
-                  {".miniforge/config.edn" (pr-str {:repo-lint/linters [{:id :x :extensions ["clj"]}]})})
+                  {".miniforge/config.edn" (pr-str {:lint/linters [{:id :x :extensions ["clj"]}]})})
           result (check dir (git-fixture/head-of dir))]
       (is (false? (:passed? result)))
-      (is (= :repo-lint-declaration (-> result :errors first :type)))
+      (is (= :lint-declaration (-> result :errors first :type)))
       (is (str/includes? (-> result :errors first :message) ".miniforge/config.edn"))))
   (testing "given a config that is not EDN → denied"
-    (let [dir (git-fixture/temp-git-repo {".miniforge/config.edn" "{:repo-lint/linters"})]
+    (let [dir (git-fixture/temp-git-repo {".miniforge/config.edn" "{:lint/linters"})]
       (is (false? (:passed? (check dir (git-fixture/head-of dir)))))))
   (testing "given a second form after the config map → denied, not read as the first form alone"
     (let [dir (git-fixture/temp-git-repo {".miniforge/config.edn" (str "{}\n" (declaration-edn ["true"]))})]
-      (is (= :repo-lint-declaration (-> (check dir (git-fixture/head-of dir)) :errors first :type))))))
+      (is (= :lint-declaration (-> (check dir (git-fixture/head-of dir)) :errors first :type))))))
 
 (deftest ^{:stratum 1} test-a-linter-that-cannot-start-denies
   (testing "given a command that cannot start → denied"
@@ -223,8 +223,8 @@
         _    (write! dir {"src/wide.clj" wide-src})
         via  #(check dir base {:execution/execute-fn (executor-failing dir %)})]
     (testing "given git cannot list the base → skipped with a warning"
-      (is (= [true :repo-lint-skipped] ((juxt :passed? (comp :type first :warnings)) (via "ls-tree")))))
+      (is (= [true :lint-skipped] ((juxt :passed? (comp :type first :warnings)) (via "ls-tree")))))
     (testing "given the declaration is listed but git cannot read it → denied"
-      (is (= :repo-lint-declaration (-> (via "cat-file") :errors first :type))))
+      (is (= :lint-declaration (-> (via "cat-file") :errors first :type))))
     (testing "given git cannot list the changed files → denied"
-      (is (= :repo-lint-unlisted-changes (-> (via "diff") :errors first :type))))))
+      (is (= :lint-unlisted-changes (-> (via "diff") :errors first :type))))))

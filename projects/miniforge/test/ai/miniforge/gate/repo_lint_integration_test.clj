@@ -18,9 +18,9 @@
 (ns ai.miniforge.gate.repo-lint-integration-test
   "The :repo-lint gate with a declared linter that outlives its deadline.
    The call waits that deadline out, so this runs with the project's
-   integration tests; the gate component's repo-lint-test covers the rest."
+   integration tests; the gate component's lint.check-test covers the rest."
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture]
-            [ai.miniforge.gate.repo-lint-test :as repo-lint]
+            [ai.miniforge.gate.lint.check-test :as check-test]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
@@ -40,9 +40,9 @@
 (deftest ^{:stratum 1} test-a-linter-past-its-deadline-denies
   (testing "given a command past its :timeout-ms → denied with the deadline"
     (let [dir    (git-fixture/temp-git-repo
-                  {".miniforge/config.edn" (repo-lint/declaration-edn outliving-command :timeout-ms short-timeout-ms)})
+                  {".miniforge/config.edn" (check-test/declaration-edn outliving-command :timeout-ms short-timeout-ms)})
           base   (git-fixture/head-of dir)
-          _      (repo-lint/write! dir {"src/wide.clj" repo-lint/wide-src})
-          result (repo-lint/check dir base)]
+          _      (check-test/write! dir {"src/wide.clj" check-test/wide-src})
+          result (check-test/check dir base)]
       (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) (str short-timeout-ms " ms"))))))
