@@ -161,14 +161,15 @@
    without using `gh` to fetch metadata; `--url <pr-url>` is the default
    user-facing flow.
 
-   A `--standards` path that is not a directory exits 1 before anything is
-   checked out: none of the rules asked for could run."
+   A `--standards` path that is not a directory, or a `--pack` that cannot
+   be found, exits 1 before anything is checked out: none of the rules
+   asked for could run."
   [opts]
   (let [{:keys [url repo base]} opts
-        no-dir (options/standards-refusal opts)]
+        refusal (or (options/standards-refusal opts) (options/missing-pack opts))]
     (cond
-      no-dir
-      (do (display/print-error (:anomaly/message no-dir))
+      refusal
+      (do (display/print-error (:anomaly/message refusal))
           (shared/exit! 1))
 
       ;; --repo + --base path: operate on existing checkout

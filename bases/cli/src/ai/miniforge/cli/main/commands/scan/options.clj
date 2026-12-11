@@ -18,13 +18,13 @@
 (ns ai.miniforge.cli.main.commands.scan.options
   "Pack, repo-config and rule-selector resolution for the scan command,
    split out of `commands.scan` (rule 210: that namespace measured 6
-   layers, max 3). Nothing here prints; a file that does not parse, or a
-   `--standards` path that is not a directory, comes back as an anomaly for
-   `commands.scan` to report.
+   layers, max 3). Nothing here prints; a file that does not parse, a
+   pack that cannot be found, or a `--standards` path that is not a
+   directory, comes back as an anomaly for the command to report.
 
    Layer 0: EDN reading, the rules selector, the `--standards` check
    Layer 1: one pack by name or path, the repo config
-   Layer 2: the packs a repo config declares"
+   Layer 2: the packs a repo config declares, the `--pack` check"
   (:require
    [babashka.fs :as fs]
    [clojure.edn :as edn]
@@ -74,9 +74,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} resolve-pack
-  "Resolve a pack by name or path. Returns the loaded pack map, nil when not
-   found, or a canonical `:invalid-input` anomaly (subtype `:anomalies.scan/edn-parse-error`)
-   when the file exists but is malformed."
+  "Resolve a pack by name or path. Returns the loaded pack map, a
+   `:not-found` anomaly (subtype `:anomalies.scan/pack-not-found`) when no
+   file and no bundled pack has that name, or a canonical `:invalid-input`
+   anomaly (subtype `:anomalies.scan/edn-parse-error`) when the file exists
+   but is malformed. A pack that cannot be found is not skipped: none of
+   the rules asked for would run."
   [pack-ref]
   (cond
     (fs/exists? pack-ref)
@@ -84,8 +87,11 @@
 
     :else
     (let [resource-path (str "policy_pack/packs/" pack-ref ".pack.edn")]
-      (when-let [url (io/resource resource-path)]
-        (safe-read-edn resource-path (slurp url))))))
+      (if-let [url (io/resource resource-path)]
+        (safe-read-edn resource-path (slurp url))
+        (anomaly/sub-anomaly :not-found :anomalies.scan/pack-not-found
+                             (messages/t :scan/pack-not-found {:pack pack-ref})
+                             {:pack pack-ref})))))
 
 (defn ^{:stratum 1} load-repo-config
   "Load .miniforge/config.edn from the repo root. Returns nil if absent,
@@ -100,13 +106,25 @@
 
 (defn ^{:stratum 2} resolve-packs-from-config
   "Load all packs declared in :repo/packs.
-   Returns merged pack map, nil (no packs declared / no rules), or
-   the first parse-error anomaly if any declared pack failed to parse."
+   Returns the merged pack map, nil when no pack is declared, or the first
+   anomaly of a declared pack that cannot be found or does not parse. The
+   merged pack is kept when it has no rules: the packs the repo chose are
+   the rule source, and the standards directory is not scanned in their
+   place."
   [repo-config]
   (let [pack-names (get repo-config :repo/packs [])]
     (when (seq pack-names)
       (let [results (mapv resolve-pack pack-names)]
-        (if-let [err (some #(when (anomaly/anomaly? %) %) results)]
-          err
-          (let [rules (vec (mapcat :pack/rules (remove nil? results)))]
-            (when (seq rules) {:pack/rules rules})))))))
+        (or (some #(when (anomaly/anomaly? %) %) results)
+            {:pack/rules (vec (mapcat :pack/rules results))})))))
+
+(defn ^{:stratum 2} missing-pack
+  "The `:not-found` anomaly when `opts` names a `:pack` that no file and no
+   bundled pack has, so none of its rules could run; nil otherwise. A pack
+   file that does not parse is not reported here: the command fails on it
+   when it loads the pack."
+  [opts]
+  (when-let [pack-ref (get opts :pack)]
+    (let [pack (resolve-pack pack-ref)]
+      (when (= :anomalies.scan/pack-not-found (:anomaly/subtype pack))
+        pack))))

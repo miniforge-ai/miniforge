@@ -289,8 +289,10 @@
         (is (= "miniforge/foundations" (:pack/id pack)))
         (is (seq (:pack/rules pack))))))
 
-  (testing "returns nil for nonexistent pack"
-    (is (nil? (resolve-pack "nonexistent-pack-9999")))))
+  (testing "a name with no file and no bundled pack is a :not-found anomaly naming it"
+    (let [missing (resolve-pack "nonexistent-pack-9999")]
+      (is (= [:not-found :anomalies.scan/pack-not-found {:pack "nonexistent-pack-9999"}]
+             [(:anomaly/type missing) (anomaly/subtype missing) (:anomaly/data missing)])))))
 
 (deftest ^{:stratum 1} resolve-pack-from-file-test
   (testing "loads pack from file path"
@@ -408,6 +410,25 @@
         (testing "with no --standards, a missing default is not refused"
           (is (nil? (options/standards-refusal {})))
           (is (= [] (:exits (run-scan-cmd {:repo repo :pack "kubernetes-1.0.0"})))))))))
+
+(deftest ^{:stratum 1} scan-refuses-a-pack-that-cannot-be-found-test
+  (testing "repo-config packs with no rules are kept, so the standards are not scanned in their place"
+    (let [empty-pack (doto (File/createTempFile "empty-pack" ".edn") (.deleteOnExit))]
+      (spit empty-pack (pr-str {:pack/rules []}))
+      (is (= {:pack/rules []} (:pack (build-scan-opts {} {:repo/packs [(.getPath empty-pack)]}))))))
+  (testing "a repo-config pack that cannot be found is the :not-found anomaly, not a scan without it"
+    (is (= :anomalies.scan/pack-not-found
+           (anomaly/subtype (build-scan-opts {} {:repo/packs ["foundations-1.0.0" "nonexistent-pack-9999"]})))))
+  (with-refusal-fixtures
+    (fn [repo _ _]
+      (let [scanned (atom false)]
+        (testing "scan --pack with a name that cannot be found exits 1, naming it once, before any scan"
+          (let [{:keys [exits output]}
+                (with-redefs [compliance-scanner/scan (fn [& _] (reset! scanned true) nil)]
+                  (run-scan-cmd {:repo repo :pack "nonexistent-pack-9999"}))]
+            (is (= [1] exits))
+            (is (= 1 (count (re-seq #"Pack nonexistent-pack-9999 is neither a file nor a bundled pack" output))))
+            (is (false? @scanned))))))))
 
 (deftest ^{:stratum 1} scan-cmd-prints-each-skipped-and-refused-file-test
   (with-refusal-fixtures

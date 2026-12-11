@@ -18,8 +18,8 @@
 (ns ai.miniforge.cli.main.commands.pr-review-test
   "Tests for `run-pr-review!` when the review fails because its scan
    refused a rule, and when its scan skipped a file; and for `--standards`
-   in `pr review` and `pr review-monitor`: the default, and a named path
-   that is not a directory."
+   and `--pack` in `pr review` and `pr review-monitor`: the default, a
+   named path that is not a directory, and a pack that cannot be found."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -90,18 +90,26 @@
           (sut/run-pr-review! "/repo" {:base-ref "origin/main"})))
       (is (= "standards/miniforge" @seen)))))
 
-(deftest ^{:stratum 0} review-commands-refuse-a-named-standards-path-that-is-not-a-directory-test
+(defn- ^{:stratum 0} run-review-cmd
+  "Run review command `cmd` on `opts` with exits recorded and the review,
+   checkout and PR listing stubbed. Returns `{:calls [:review | :checkout |
+   :list ...] :exits [<code> ...] :output <stdout and stderr>}`."
+  [cmd opts]
+  (let [calls (atom []) exits (atom [])
+        output (with-out-str
+                 (binding [*err* *out*]
+                   (with-redefs [shared/exit!              #(swap! exits conj %)
+                                 sut/run-pr-review!        (fn [& _] (swap! calls conj :review))
+                                 pr-lifecycle/parse-pr-url (fn [_] (swap! calls conj :checkout) {})
+                                 pr-lifecycle/poll-open-prs (fn [& _] (swap! calls conj :list) {})]
+                     (cmd opts))))]
+    {:calls @calls :exits @exits :output output}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} review-commands-refuse-a-named-standards-path-that-is-not-a-directory-test
   (let [missing (str (System/getProperty "java.io.tmpdir") "/no-such-standards-" (random-uuid))
-        run     (fn [cmd opts]
-                  (let [calls (atom []) exits (atom [])
-                        output (with-out-str
-                                 (binding [*err* *out*]
-                                   (with-redefs [shared/exit!              #(swap! exits conj %)
-                                                 sut/run-pr-review!        (fn [& _] (swap! calls conj :review))
-                                                 pr-lifecycle/parse-pr-url (fn [_] (swap! calls conj :checkout) {})
-                                                 pr-lifecycle/poll-open-prs (fn [& _] (swap! calls conj :list) {})]
-                                     (cmd opts))))]
-                    {:calls @calls :exits @exits :output output}))
+        run     run-review-cmd
         named   (re-pattern (str "Standards path \\Q" missing "\\E is not a directory"))]
     (testing "pr review, by path or by URL, exits 1 naming the path, before any checkout or review"
       (doseq [opts [{:repo "." :base "origin/main"} {:url "https://github.com/o/r/pull/1"}]]
@@ -120,3 +128,25 @@
              (select-keys (run pr/pr-review-cmd {:repo "." :base "origin/main"}) [:calls :exits])))
       (is (= {:calls [:list] :exits []}
              (select-keys (run monitor/pr-review-monitor-cmd {:repo "." :author "me"}) [:calls :exits]))))))
+
+(deftest ^{:stratum 1} review-commands-refuse-a-pack-that-cannot-be-found-test
+  (let [named #"Pack nonexistent-pack-9999 is neither a file nor a bundled pack"]
+    (testing "pr review, by path or by URL, exits 1 naming the pack, before any checkout or review"
+      (doseq [opts [{:repo "." :base "origin/main"} {:url "https://github.com/o/r/pull/1"}]]
+        (let [{:keys [calls exits output]}
+              (run-review-cmd pr/pr-review-cmd (assoc opts :pack "nonexistent-pack-9999"))]
+          (is (= [1] exits) opts)
+          (is (re-find named output) opts)
+          (is (= [] calls) opts))))
+    (testing "pr review-monitor exits 1 the same way, before listing any PR"
+      (let [{:keys [calls exits output]}
+            (run-review-cmd monitor/pr-review-monitor-cmd
+                            {:repo "." :author "me" :pack "nonexistent-pack-9999"})]
+        (is (= [1] exits))
+        (is (re-find named output))
+        (is (= [] calls))))
+    (testing "a bundled pack is not refused"
+      (is (= {:calls [:review] :exits []}
+             (select-keys (run-review-cmd pr/pr-review-cmd {:repo "." :base "origin/main"
+                                                             :pack "foundations-1.0.0"})
+                          [:calls :exits]))))))
