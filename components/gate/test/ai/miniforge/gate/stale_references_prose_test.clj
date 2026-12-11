@@ -52,10 +52,12 @@
     (is (= [] (stale/removed-tokens ["(ns a)\nv'(comment (def workflow {:workflow/id 1}))"] ["(ns a)\nv'"])))
     (doseq [head ["#_ :ignored comment" "^:m comment" "comment\\a"]]
       (is (= [] (stale/removed-tokens [(str "(ns a)\n(" head " {:ledger/skipped 0})")] ["(ns a)"])))))
-  (testing "given rich comments as a map value, set members or map keys
-            beside a removed read → the read is not removed"
+  (testing "given rich comments as a map value, set members or map keys,
+            some beside a number equal to their offset, beside a removed
+            read → the read is not removed"
     (doseq [coll ["{:example (clojure.core/comment :unused)}" "#{(clojure.core/comment :a) (clojure.core/comment :b)}"
-                  "{(clojure.core/comment :a) 1 (clojure.core/comment :b) 2}"]]
+                  "{(clojure.core/comment :a) 1 (clojure.core/comment :b) 2}" "#{22 (clojure.core/comment :a)}"
+                  "{23 1 (clojure.core/comment :a) 2}"]]
       (is (= [] (stale/removed-tokens [(str "(ns a)\n(def opts " coll ")\n(defn f [m] (get m :read/only))")]
                                       [(str "(ns a)\n(def opts " coll ")\n(defn f [m] m)")])))))
   (testing "given a key right before a rich comment, deleted → it is removed"

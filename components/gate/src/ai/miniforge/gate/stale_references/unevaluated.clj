@@ -95,16 +95,15 @@
   (= "java.lang.StackOverflowError" (.getName (class e))))
 
 (defn ^{:stratum 0} stand-in
-  "What replaces S, the text at offset START of a span of KIND, keeping
-   its length and line breaks so every offset holds (`subs` counts UTF-16
-   chars): spaces for a discarded form, which reads as nothing; for a rich
-   comment, START between spaces in the first blanked run that fits it
-   (spaces where none does, possible only past offset 99,999), so it
-   reads as one form apart from its neighbors, distinct from any other."
-  [s kind start]
-  (let [blank (str/escape s #(when-not (#{\return \newline} %) \space))
-        n     (str " " start " ")]
-    (if (= :comment kind) (str/replace-first blank (str/replace n #"." " ") n) blank)))
+  "What replaces S, the text of a span of KIND, keeping its length and
+   line breaks so every offset holds (`subs` counts UTF-16 chars): spaces
+   for a discarded form, which reads as nothing; for a rich comment,
+   `##NaN` between spaces in its first run of seven blanked chars (its
+   head's `comment` makes one), so it reads as one form apart from its
+   neighbors, equal to no form, not even another `##NaN`."
+  [s kind]
+  (let [blank (str/escape s #(when-not (#{\return \newline} %) \space))]
+    (if (= :comment kind) (str/replace-first blank "       " " ##NaN ") blank)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -141,7 +140,7 @@
   [text spans]
   (let [cuts (partition 2 1 (concat [0] (mapcat #(take 2 %) spans) [(count text)]))
         kept (map #(apply subs text %) (take-nth 2 cuts))
-        gone (map (fn [[start end kind]] (stand-in (subs text start end) kind start)) spans)]
+        gone (map (fn [[start end kind]] (stand-in (subs text start end) kind)) spans)]
     (apply str (interleave kept (concat gone [""])))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -161,9 +160,9 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  ;; A rich comment reads as its offset, a discarded form as nothing
+  ;; A rich comment reads as `##NaN`, a discarded form as nothing
   (evaluated-text "(def a 1)\n(comment :x)\n#_ :gone/key (def b 1)")
-  ;; => "(def a 1)\n 10         \n             (def b 1)"
+  ;; => "(def a 1)\n ##NaN      \n             (def b 1)"
 
   ;; Quoted data keeps its comment lists; `#_` discards in data too
   (evaluated-text "'[(comment :x) #_ :y]")

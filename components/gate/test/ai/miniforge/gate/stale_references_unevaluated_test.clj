@@ -86,11 +86,10 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} numbered
+(defn ^{:stratum 1} replaced
   "BEFORE then FORM, a rich comment, as `evaluated-text` replaces FORM."
   [before form]
-  (let [n (str " " (count before) " ")]
-    (str before (str/replace-first (blanked form) (str/replace n #"." " ") n))))
+  (str before (str/replace-first (blanked form) "       " " ##NaN ")))
 
 (deftest ^{:stratum 1} evaluated-text-keeps-code
   (doseq [[shows text] evaluated-forms]
@@ -102,9 +101,9 @@
 
 (deftest ^{:stratum 2} evaluated-text-replaces-unevaluated-forms-whole
   (doseq [[shows form] rich-comments]
-    (testing (str "given " shows " between code → it reads as its offset,
+    (testing (str "given " shows " between code → it reads as `##NaN`,
                    line breaks kept, and the code around it is unchanged")
-      (is (= (str (numbered code-before form) code-after)
+      (is (= (str (replaced code-before form) code-after)
              (unevaluated/evaluated-text (str code-before form code-after))))))
   (doseq [[shows form] discarded-forms]
     (testing (str "given " shows " between code → it is blanked, line breaks
@@ -115,33 +114,33 @@
 (deftest ^{:stratum 2} evaluated-text-bounds
   (testing "given a rich comment no delimiter closes → it runs to the end, as
             the reader reads it"
-    (is (= (numbered code-before "(comment (f :gone/key)") (unevaluated/evaluated-text (str code-before "(comment (f :gone/key)")))))
+    (is (= (replaced code-before "(comment (f :gone/key)") (unevaluated/evaluated-text (str code-before "(comment (f :gone/key)")))))
   (testing "given a discarded form at the end of a vector → only the form is
             blanked, not the vector's closing bracket"
     (is (= (str "[:kept/key " (blanked "#_:gone/key") "]") (unevaluated/evaluated-text "[:kept/key #_:gone/key]"))))
   (testing "given unevaluated forms at the start, at the end and side by side
             → each is replaced and only the text between them is kept"
-    (is (= (str (numbered (str (blanked "#_:gone/a") " ") "(comment :gone/b)") (blanked "#_:gone/c"))
+    (is (= (str (replaced (str (blanked "#_:gone/a") " ") "(comment :gone/b)") (blanked "#_:gone/c"))
            (unevaluated/evaluated-text "#_:gone/a (comment :gone/b)#_:gone/c"))))
   (testing "given a rich comment right after a token, a symbol ending in a
             quote or a character literal, or a qualified one nested in a fn
-            → it reads as its offset, spaced apart as the reader reads it"
-    (is (= (numbered ":kept/a" "(comment :gone/b)") (unevaluated/evaluated-text ":kept/a(comment :gone/b)")))
-    (is (= (numbered "value'" "(comment :gone/b)") (unevaluated/evaluated-text "value'(comment :gone/b)")))
-    (is (= (numbered "\\a" "(comment :gone/b)") (unevaluated/evaluated-text "\\a(comment :gone/b)")))
-    (is (= (str (numbered "(defn f [] " "(clojure.core/comment (def b 2))") " :kept/key)")
+            → it reads as `##NaN`, spaced apart as the reader reads it"
+    (is (= (replaced ":kept/a" "(comment :gone/b)") (unevaluated/evaluated-text ":kept/a(comment :gone/b)")))
+    (is (= (replaced "value'" "(comment :gone/b)") (unevaluated/evaluated-text "value'(comment :gone/b)")))
+    (is (= (replaced "\\a" "(comment :gone/b)") (unevaluated/evaluated-text "\\a(comment :gone/b)")))
+    (is (= (str (replaced "(defn f [] " "(clojure.core/comment (def b 2))") " :kept/key)")
            (unevaluated/evaluated-text "(defn f [] (clojure.core/comment (def b 2)) :kept/key)"))))
   (testing "given a local named comment → a nested call to it is kept, and a
             top-level rich comment is still replaced"
-    (is (= (numbered "(fn [comment] (comment :kept/key))\n" "(comment :gone/key)")
+    (is (= (replaced "(fn [comment] (comment :kept/key))\n" "(comment :gone/key)")
            (unevaluated/evaluated-text "(fn [comment] (comment :kept/key))\n(comment :gone/key)"))))
   (testing "given qualified rich comments as a map value, a reader-conditional
-            branch or set members → each reads as its own offset, one form"
-    (is (= (str (numbered "(def opts {:example " "(clojure.core/comment :gone)") "})")
+            branch or set members → each reads as `##NaN`, one form"
+    (is (= (str (replaced "(def opts {:example " "(clojure.core/comment :gone)") "})")
            (unevaluated/evaluated-text "(def opts {:example (clojure.core/comment :gone)})")))
-    (is (= (str (numbered "#?(:clj " "(clojure.core/comment :gone/key)") " :cljs 1)")
+    (is (= (str (replaced "#?(:clj " "(clojure.core/comment :gone/key)") " :cljs 1)")
            (unevaluated/evaluated-text "#?(:clj (clojure.core/comment :gone/key) :cljs 1)")))
-    (is (= (str (numbered (str (numbered "#{" "(clojure.core/comment :a)") " ") "(clojure.core/comment :b)") "}")
+    (is (= (str (replaced (str (replaced "#{" "(clojure.core/comment :a)") " ") "(clojure.core/comment :b)") "}")
            (unevaluated/evaluated-text "#{(clojure.core/comment :a) (clojure.core/comment :b)}"))))
   (testing "given forms nested deeper than the stack can read → the text is
             unchanged, and no Error escapes"
