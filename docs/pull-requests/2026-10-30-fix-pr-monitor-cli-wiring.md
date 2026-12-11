@@ -100,6 +100,29 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        nothing and make every worktree look clean.
 11. `monitor-fix-guard/fix-refusal` builds the set of allowed head commits with `hash-set`. The `#{sha pushed}`
     literal threw `Duplicate key` when the two were equal: both nil, or a push recorded at the polled head.
+12. A fix session's local git calls act on the fix worktree. `fix-generate-fn` runs the implementer inside
+    `clojure.java.shell/with-sh-env` set to `release/local-git-env`, so the session's pre-session snapshot and file
+    collection (`file-artifacts`, which runs `sh` without `:env`) drop `GIT_DIR`, `GIT_WORK_TREE`,
+    `GIT_INDEX_FILE` and git's other repository variables, as the guard's and the commit's git calls do. Before, with
+    those inherited, the guard checked the fix worktree while collection read another repository's status. The
+    binding is in the CLI because `file_artifacts.clj` spans 6 layers (SL003); the implement phase still runs those
+    calls with the inherited environment, as on main.
+13. A session reads only the role files it wrote. `create-session!` records the modification time and size of each
+    `.miniforge/<role>.edn` already in an explicit worktree (`readers/role-file-stamps`), and `run-session` skips
+    a role file that still has them (`readers/stale-roles`). The monitor reuses the PR's worktree, and with
+    `.miniforge/` ignored the guard passes, so the previous fix's `implement.edn` (an old `:already-implemented`, or
+    old code) was read as the next fix's result, ahead of its collected files. The check covers every host session
+    with an explicit worktree, so an implement repair turn that does not rewrite `implement.edn` no longer gets the
+    previous turn's. Nine `with-session` tests in `artifact-session-test` and `artifact-session-error-test` wrote
+    their role file before the session as a shortcut for an agent writing it; they now write it in the session
+    body. `artifact_session_error_test.clj` had no stratum metadata, so a separate mechanical commit first adds what
+    `stratum-lint --fix` gives it.
+14. Session cleanup restores `.codex/config.toml` and `.cursor/mcp.json` byte for byte. `write-mcp-config!` keeps
+    each file's bytes from before it writes (nil when absent) and the bytes it writes; `cleanup-session!` puts the
+    original back, or deletes a file the session created, while the file still holds what the session wrote. The
+    old cleanup removed the artifact entry and re-serialized the rest (pretty-printed JSON, trimmed TOML), so a
+    tracked config became a change the implementer collected and the fix pushed. A config the agent changed in
+    the session still gets the entry-removing cleanup, which keeps the agent's change.
 
 ## Testing Plan
 
@@ -145,6 +168,18 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
    reverted.
 10. `monitor-fix-guard-test/fix-refusal-test`: a push recorded at the polled head is not refused, and a PR map with
     no `:pr/sha` and no recorded push is refused as `:worktree-not-on-pr-branch`. Both throw with the literal.
+11. `pr-monitor-agent-test` runs fixes through the monitor's generate-fn and the real implementer in temporary
+    repositories, with only the agent's session replaced by one that writes given files:
+    1. `fix-session-ignores-inherited-repository-env-test`: with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`
+       of another repository bound as the environment `sh` inherits, the fix collects the file it wrote.
+    2. `earlier-fix-role-file-is-not-the-next-fix-test`: two consecutive fixes in a worktree that ignores
+       `.miniforge/`; the first writes `implement.edn` with `:already-implemented`, and the second's artifact is
+       the file it wrote.
+    3. `tracked-agent-configs-keep-their-bytes-test`: with a tracked compact `.cursor/mcp.json` and a tracked
+       `.codex/config.toml` with no final newline, a no-op fix collects nothing, both files keep their bytes and
+       `git status` is clean.
+
+    Each fails with its change (12, 13 or 14) reverted.
 
 ## Deployment Plan
 
@@ -162,7 +197,9 @@ monitor's change requests for that checkout are refused and not retried.
   `{:body :path :line}` review comments (`fix-prompt/review-change`).
 - Follow-ups: cross-repository detection from `isCrossRepository` in the poller; retrying refused
   comments (the loop advances its watermark before routing; `monitor_loop.clj` needs a split first);
-  a tool-disabled completion API in the llm component.
+  a tool-disabled completion API in the llm component; the implement phase's local git calls in
+  `file-artifacts` still inherit the repository variables (`file_artifacts.clj` needs a split first); a
+  `.cursor/mcp.json.unparseable.bak` copy the session makes of a non-JSON `mcp.json` stays in the worktree.
 
 ## Checklist
 
