@@ -2,7 +2,8 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.kubernetes-effect-record-fixtures
-  (:require [ai.miniforge.effect-transaction.interface :as effect]
+  (:require [ai.miniforge.effect-transaction.envelope-signature :as signature]
+            [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.effect-transaction.store :as transactions]
             [ai.miniforge.execution-grant.opsv-commit-fixtures :as commit]
             [ai.miniforge.execution-grant.opsv-scope-fixtures :as clock]
@@ -25,10 +26,14 @@
     (when (= :proposed (:effect/state record))
       (bound (assoc fixture :recovery/runtime {:context ctx :input request}) proposal record issued))))
 
-(defn- ^{:stratum 1} replace! [fixture proposal issued]
+(defn- ^{:stratum 1} replace!
+  "The stored record with `issued`'s grant and `proposal`, its binding signed
+   again as propose! signs it, so a commit reaches the provider's own checks."
+  [fixture proposal issued]
   (let [directory (get-in fixture [:runtime :effects-directory])
         old (:recovery/record fixture)
-        changed (assoc old :effect/grant-id (:grant/id issued) :effect/proposal proposal)
+        changed (cond-> (assoc old :effect/grant-id (:grant/id issued) :effect/proposal proposal)
+                  (:effect/envelope old) signature/bind)
         stored (transactions/transition! directory old changed)]
     (is (= changed stored))
     (when (= changed stored) (bound fixture proposal stored issued))))

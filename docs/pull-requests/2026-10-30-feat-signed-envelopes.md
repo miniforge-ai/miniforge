@@ -75,6 +75,11 @@ never looked at the envelope, so the record did not show that the runtime ever d
   instants normalized the same way. Without that, the OPSV PR proposal, which holds a copy of its envelope whose
   `:envelope/at` is a Date, failed commit as `envelope-unsigned` (26 assertions in `phase-opsv/pr_boundary_test`).
   A new test proposes and commits such a proposal; the mutant without the normalization fails it.
+12. Review fix: `bind` checks the record's nesting depth before it normalizes the record's instants, so a proposal
+  nested past the signing bound returns `:invalid-input` and records nothing, instead of overflowing the stack in the
+  walk. runtime-signing exports `within-depth?`, which counts depth as `encode` does and stops one level past the
+  bound. The four rebound integration checks now sign the changed record's binding again, as `propose!` would, so
+  they reach the provider's own proposal check and assert its refusal (`:unknown-outcome`, no mutation).
 
 ## Testing Plan
 
@@ -119,10 +124,10 @@ never looked at the envelope, so the record did not show that the runtime ever d
 
 Note for review: four integration checks edit a stored record's grant id and proposal after propose (the `rebind!`
 fixture with a changed payload): `check-rebound-cascade` (load cleanup), `check-rebound-payload` (load start and load
-stop) and `check-rebound-count` (baseline restoration) provider tests. The binding check now refuses those records as
-`envelope-unsigned` before dispatch, so the provider's canonical-intent check no longer runs in them. Their assertions
-(not succeeded, no mutation) still hold. The `check-independent-pin` cases still stop at the issued-grant pin, as
-before.
+stop) and `check-rebound-count` (baseline restoration) provider tests. `rebind!` signs the changed binding again, so
+the provider's canonical-intent check runs in them, and each asserts its refusal. Skipping the owned-load provider's
+`reconstruct!` or the restoration provider's `same-proposal?` fails them. The `check-independent-pin` cases still stop
+at the issued-grant pin, as before.
 
 Note for review: the round-trip check runs on new records only. Before #2753, running it on lifecycle changes too
 failed `phase-opsv/pr_boundary_test/authority-store-failure-preserves-diagnostics-and-refuses-post-test`: its effect
