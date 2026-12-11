@@ -165,6 +165,14 @@
   {:check/name :unterminated :check/kind :check/command :check/timeout-seconds 1
    :check/argv ["sh" "-c" "printf partial >&2; sleep 10"] :check/expect-exit-code 0})
 
+(def ^{:stratum 0} long-bound-ms
+  "A bound far longer than a check that exits at once. Its seconds, 29.517, mark the watchdog's sleeper in `ps`."
+  29517)
+
+(def ^{:stratum 0} fast-check
+  "A check that exits at once."
+  {:check/name :fast :check/kind :check/command :check/timeout-seconds 30 :check/argv ["true"] :check/expect-exit-code 0})
+
 (defn- ^{:stratum 0} timed
   "Call `f`: its answer and the milliseconds it took."
   [f]
@@ -253,6 +261,11 @@
   (if (and (= "create" (first args)) (str/includes? (str stdin) "\"kind\":\"Pod\""))
     admission-refusal
     (run settings args stdin)))
+
+(def ^{:stratum 1} sleeper-probe
+  "Print `alive` while a process holding the long bound's seconds runs in the container, `stopped` once none does.
+   The bracket keeps the probe's own command line from matching."
+  (str "if ps | grep -q '[2]9.517'; then echo " alive-marker "; else echo " stopped-marker "; fi"))
 
 (defn- ^{:stratum 1} await-ready
   "Poll a readiness thunk until ready or out of attempts."
@@ -471,6 +484,9 @@
         (testing "given stderr with no closing newline, then the bound → timed out"
           (is (= {:result/check :unterminated :result/timed-out? true}
                  (protocol/run-check! provider leased unterminated-check check-bound-ms))))
+        (testing "given a check that exits at once under a long bound → no watchdog sleeper is left"
+          (is (= {:result/check :fast :result/exit-code 0} (protocol/run-check! provider leased fast-check long-bound-ms)))
+          (is (= stopped-marker (process-state provider leased sleeper-probe))))
         (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
 
 (deftest ^{:stratum 2} test-file-calls-stay-in-the-scratch-volumes

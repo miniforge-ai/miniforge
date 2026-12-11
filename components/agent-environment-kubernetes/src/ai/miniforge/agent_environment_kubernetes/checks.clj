@@ -65,11 +65,14 @@
    or once the check itself exits, so no process it left behind holds the
    output streams open. Exit with the check's status, or write
    `timed-out-marker` to stderr on a line of its own and exit
-   `timed-out-exit` once the watchdog killed the group. The shell's own
-   notices go to /dev/null and the watchdog holds no output stream, so
-   kubectl exec returns as soon as the check ends."
+   `timed-out-exit` once the watchdog killed the group. The watchdog sleeps
+   in a child it kills and reaps when cancelled first, so no timer outlives
+   a check; once the sleep ends it ignores cancelling, so a timeout is always
+   reported. The shell's own notices go to /dev/null and the watchdog holds
+   no output stream, so kubectl exec returns as soon as the check ends."
   (str "s=$1; shift; exec 3>&2 2>/dev/null; setsid \"$@\" 2>&3 3>&- & c=$!; "
-       "( sleep \"$s\"; kill -KILL -\"$c\" ) >/dev/null 3>&- & w=$!; "
+       "( sleep \"$s\" & z=$!; trap 'kill \"$z\"; wait \"$z\"; exit 1' TERM; wait \"$z\"; trap '' TERM; "
+       "kill -KILL -\"$c\" ) >/dev/null 3>&- & w=$!; "
        "wait \"$c\"; r=$?; kill -KILL -\"$c\"; kill \"$w\"; "
        "if wait \"$w\"; then echo >&3; echo " timed-out-marker " >&3; exit " timed-out-exit "; fi; exit $r"))
 
