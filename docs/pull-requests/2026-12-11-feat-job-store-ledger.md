@@ -135,7 +135,7 @@ which write commits each, and what a reader sees when a process stops between th
 
 ## Testing Plan
 
-1. `conformance_test`: the memory adapter passes the 19 core checks; the ledger adapter on a memory, a file
+1. `conformance_test`: the memory adapter passes the 20 core checks; the ledger adapter on a memory, a file
    and a journal ledger passes them plus the five fault checks, and on the file and journal ledgers the
    reopen check. The create cut-off check cuts each of a create's four writes: the claim, two scope lists,
    the run. The contention check, `:contention/create-gives-up`, runs a create on a ledger whose every write
@@ -168,7 +168,7 @@ which write commits each, and what a reader sees when a process stops between th
    walk appended to the store and read back after a reopen equals the walk done in memory: the run, the
    events, and no uncommitted events.
 4. Counts: 17 tests, 389 assertions, 0 failures for `job-store` (`poly test project:js brick:job-store:job-run`, on
-   681247aee); `job-run` 17 tests, 227 assertions; poly check OK. The ledger adapter passes the race check as #2808
+   97d2889da); `job-run` 17 tests, 227 assertions; poly check OK. The ledger adapter passes the race check as #2808
    now states it (revision 1, only the winner's event, the winner's run stored) on all three ledgers.
 5. Mutants: 40 of 40 caught. A script applied each mutant, ran the five job-store test namespaces, and restored the
    file byte-identically, checked by SHA-256. Mutants 1 to 32 ran on 7bf9c8d37, with a passing baseline (14 tests,
