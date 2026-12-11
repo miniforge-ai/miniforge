@@ -306,11 +306,9 @@
    swapped for a link. `linked-config?` starts below the root, so it
    cannot see that; a root that was already a link then is recorded as
    one and is not moved. A session with no recorded identity counts as
-   moved."
+   moved while its root can be read."
   [session]
-  (let [recorded (:config-root-id session)]
-    (or (nil? recorded)
-        (not= recorded (readers/path-identity (:config-root session))))))
+  (not= (:config-root-id session) (readers/path-identity (:config-root session))))
 
 (defn ^{:stratum 0} allowlist-refused?
   "True when `response` is `cursor-allowlist-refusal`'s."
@@ -559,9 +557,10 @@
    which holds them when there is no workdir, is deleted without
    following links (`fs/delete-tree`).
    When the config root itself was moved or swapped for a link since the
-   session was created (`config-root-moved?`), no config file is touched:
-   the message is printed on stderr and returned as a `:conflict`
-   anomaly. Returns nil otherwise.
+   session was created (`config-root-moved?`), no config file is touched,
+   and a session directory that is that root is removed only when it is
+   a link or empty: the message is printed on stderr and returned as a
+   `:conflict` anomaly. Returns nil otherwise.
 
    Arguments:
    - session - Session map from create-session!"
@@ -578,8 +577,12 @@
           (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
           (str/ends-with? path "cli.json") (cleanup-cursor-permissions!
                                              path (get-in (:mcp-config-restore session) [path :original])))))
+    ;; A moved root that is the session directory is no longer ours: a
+    ;; link or an empty directory there is removed, any other is left.
     (try+
-     (fs/delete-tree (:dir session))
+     (if (and moved? (= (:dir session) (:config-root session)))
+       (fs/delete-if-exists (:dir session))
+       (fs/delete-tree (:dir session)))
      (catch Object _ nil))
     (when moved?
       (let [message (msg/t :artifact-session/config-root-moved {:root (:config-root session)})]
