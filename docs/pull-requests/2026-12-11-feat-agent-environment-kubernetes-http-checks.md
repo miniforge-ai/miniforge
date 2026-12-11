@@ -12,7 +12,7 @@ For issue #2511, PR 3b, second of two parts: the Kubernetes provider runs HTTP r
 check runs in a check pod of its own, from the pinned `:kubernetes/check-image`, in the environment's
 namespace. The pod sends one HTTP/1.0 GET to the Service's cluster IP and writes the status it got to
 its termination message. The provider reads the pod until its container ends, then deletes it and
-waits until it is gone.
+waits until it is gone. A cancel now also deletes every check pod in the namespace.
 
 API surface class 1: in-process EDN. Cluster access: pod create, get and delete in each environment
 namespace; the first part added delete. Base branch: the first part, #2827
@@ -35,7 +35,8 @@ needs nothing from the requester's image, and nothing in the workload can reach 
    1. `:kubernetes/check-start-ms`, default 15000: how long a check pod has to start before the check's
       own timeout counts;
    2. `:kubernetes/check-poll-ms`, default 200: how often the provider reads the pod.
-2. `check-pod` (new): `ran` runs one `{:pod/image :pod/argv}` in a check pod:
+2. `check-pod` (new): `ran` runs one `{:pod/image :pod/argv}` in a check pod, timing its wait on the
+   clock it is given (`system-clock` in production: `System/nanoTime` and a sleep):
    1. it names the pod `check-` and a random UUID, so a check's own name never reaches the pod name;
    2. the window is the check's timeout plus `check-start-ms`, measured on the provider's monotonic
       clock from before the create, and also the pod's `activeDeadlineSeconds`, rounded up;
@@ -53,16 +54,20 @@ needs nothing from the requester's image, and nothing in the workload can reach 
    6. a container that ended is reported whatever the delete did. Any other answer is reported only
       once the pod is gone. Otherwise the pod may still run: an anomaly is marked
       `:call/may-still-run?`, and a timeout becomes the delete's anomaly, `check-pod-interrupted`, or
-      `check-pod-undeleted`, each marked.
+      `check-pod-undeleted`, each marked;
+   7. `cleared!` deletes every pod labelled `miniforge.ai/readiness-check=true` in a namespace, with
+      `--grace-period=1 --wait=true`.
 3. `checks`:
    1. `http-script`, run by `sh -c` with its values as arguments, none inside the script. It checks for
-      `timeout`, `nc`, `head` and `tr`, then sends `GET <path> HTTP/1.0` with `Host: <service>:<port>`
-      and `Connection: close` through `timeout -s KILL <seconds> nc <ip> <port>`, and keeps the first
-      line of the answer. It writes the status code when that line is an HTTP/1.0 or 1.1 status line;
-      `miniforge-check-timed-out` when `timeout` killed `nc` (exit 137); otherwise
+      `nc`, `mkfifo`, `sleep` and `head`, then sends `GET <path> HTTP/1.0` with `Host: <service>:<port>`
+      and `Connection: close` through `nc <ip> <port>`, in the background, writing into a FIFO in /tmp.
+      `head -n 1` reads the first line from the FIFO; `nc` is then killed, so a server that holds its
+      connection open after the status line does not hold the check. A watchdog kills `nc` after the
+      timeout, in whole seconds. It writes the status code when the line is an HTTP/1.0 or 1.1 status
+      line; `miniforge-check-timed-out` when no line came and `nc` was killed (exit 137); otherwise
       `miniforge-check-unanswered`. Without one of the four programs it writes
-      `miniforge-check-unsupported`. It always exits 0. `set -f` keeps the words of the status line,
-      which the script splits, from globbing;
+      `miniforge-check-unsupported`. It always exits 0 once it has written. The status line is cut with
+      parameter expansions, never split into words, so nothing in it is globbed;
    2. `http-result` maps the pod's end: a status from 100 to 599 to `:result/status`; unanswered to
       `:result/connected? false`; timed out to `:result/timed-out? true`; unsupported to
       `check-unsupported`. Any other end, a non-zero exit or another message, is `check-probe-failed`
@@ -73,12 +78,18 @@ needs nothing from the requester's image, and nothing in the workload can reach 
    4. `call-ms`: a check's call may take its timeout plus `check-grace-ms`, plus `check-start-ms` for a
       check that runs in a pod of its own.
 4. `provider`: the target passed to a check also carries the isolation level the namespace records,
-   which the check pod is labelled and placed for. `run-check!` gives the call `call-ms`.
+   which the check pod is labelled and placed for. `run-check!` gives the call `call-ms`. `cancel!`
+   reports two steps: `:step/workload-stopped`, as before, and `:step/check-pods-stopped`, run through
+   `cleared!`. That step is applied once the pods are gone; failed when the cancel was refused before
+   the delete, or the API refused the delete or it never started; uncertain otherwise, as when the
+   wait timed out. The cancel's outcome is applied only when both steps are, so the lifecycle clears a
+   call marked `:call/may-still-run?` only once its check pod is gone. The RBAC comments say why the
+   provider deletes pods.
 5. Messages for `check-pod-refused`, `check-pod-unstarted`, `check-pod-interrupted`,
    `check-pod-undeleted` and `check-probe-failed`. `check-unsupported` now names HTTP checks on a
    headless or ExternalName Service and a check image lacking one of the four programs.
-6. Tests: `check_pod_test` (new), `checks_test`, `readiness_port_test` and `settings_test`; see the
-   testing plan.
+6. Tests: `check_pod_test` (new), `checks_test`, `provider_test`, `readiness_port_test` and
+   `settings_test`, and the cancel assertions in `kind_conformance_test`; see the testing plan.
 
 ## Design Notes
 
@@ -91,11 +102,24 @@ One request to one address. The script connects to the cluster IP the API gives,
 follows no redirect: a 302 is the status 302. The Host header names the Service and port, as a client
 inside the namespace would send.
 
-Three bounds end a check. In the pod, `timeout -s KILL` stops `nc` after the check's timeout, rounded
-up to whole seconds. The provider stops reading at the window, the timeout plus `check-start-ms`, and
+Three bounds end a check. In the pod, the script's watchdog kills `nc` after the check's timeout,
+rounded up to whole seconds. The provider stops reading at the window, the timeout plus `check-start-ms`, and
 deletes the pod. The pod's `activeDeadlineSeconds` is the same window, so the kubelet ends it even if
 the provider is gone. The call itself may take `check-grace-ms` past the window for the create, the
 reads and the delete.
+
+Why a FIFO, `head` and the script's own watchdog. In the first version `nc` piped into `head`, under
+`timeout`. A server that sent its status line and held the connection open kept `nc` reading, and
+the pipeline waited for `timeout`: on the kind cluster such a server took the full 10 s timeout to
+read as 200. Killing `nc` once the first line is in needs the line read apart from `nc`. Two
+busybox behaviours, seen on the kind cluster with the pinned image, shaped how:
+
+1. ash's own `open` of a FIFO and its `read` builtin end with "Interrupted system call" whenever a
+   background child exits, which read as unanswered or timed out at once. An external `head` in a
+   command substitution reads the FIFO whole.
+2. busybox `timeout` leaves a watchdog process holding the FIFO's write end until the timeout, so a
+   refused connection would have waited out the timeout. A subshell of `sleep` and `kill -KILL` holds
+   nothing open; once the script exits, the pod's PID namespace ends with it.
 
 Timing seen on the kind cluster: from create to the result, 0.3 s for an answer. A check sent while
 kube-proxy has not yet programmed a new Service reads as timed out, not refused, since nothing answers
@@ -124,10 +148,13 @@ Contract for image checks (3c), recorded here because they will run in the same 
    a time.
 4. A check pod that cannot be scheduled, or is evicted before its container ends, reads as timed out at
    the window; only image errors end the wait early.
+5. A cancel deletes every check pod in the namespace, so a judge call running on the same lease at the
+   time loses its check pod, and that check ends with an anomaly. Cancel stops all work in the room by
+   design; see the follow-up below on two judge calls at once.
 
 ## Testing Plan
 
-1. Unit tests (`clojure -M:dev:test`) for the component: 116 tests, 609 assertions, no failures.
+1. Unit tests (`clojure -M:dev:test`) for the component: 118 tests, 619 assertions, no failures.
    `clj-kondo` and the stratum lint are clean.
    1. `check_pod_test`: a pod read until it ends, named by the prefix and a UUID, read and deleted by
       that name, with the deadline and placement asked for; a container that ended is reported even
@@ -136,13 +163,18 @@ Contract for image checks (3c), recorded here because they will run in the same 
       marked; an image error gives `check-pod-unstarted`; a failed read gives its anomaly; a quota
       refusal gives `check-pod-refused` naming the quota, with no read and no delete; a create that
       never ran makes no other call; a lost create is deleted; an interrupt gives
-      `check-pod-interrupted`, marked, deletes without waiting and leaves the flag set;
+      `check-pod-interrupted`, marked, deletes without waiting and leaves the flag set; on a fake
+      clock, one read per millisecond of a 21 ms window and one at its end, and a pause longer than
+      what is left cut to the window's end;
    2. `checks_test`: every mapping of `http-result`, including exits and messages that are not a
       status; the probe's image, argv and Host header; HTTP on a missing, headless or ExternalName
       Service; `call-ms`;
    3. `readiness_port_test`: an HTTP check through the provider, labelled and placed as its namespace
       records, every call after the endpoint read given the timeout, the grace and the start allowance;
-   4. `settings_test`: a missing or bad start or poll setting is named.
+   4. `settings_test`: a missing or bad start or poll setting is named;
+   5. `provider_test`: a cancel deletes the check pods by their label after the workload's stop, and
+      waits; refused or unsent gives failed; a lost answer or a wait that timed out gives uncertain;
+      a cancel refused by its guard gives failed for both steps.
 2. Unit mutants, each reverted byte-identical: 24 of 24 killed. Three survived the first run (an
    interrupted pause that went on reading, a wait of 0 seconds, and the provider ignoring `call-ms`);
    the tests now count the reads after an interrupt, check `whole-seconds` at 0 ms, and check every
@@ -152,12 +184,19 @@ Contract for image checks (3c), recorded here because they will run in the same 
    rule for a refused create, the start allowance, and kubectl's error; and in `checks`, statuses from
    0, the exit read after the status, unanswered read as connected, the pod's timeout, the unsupported
    marker, the start allowance in `call-ms`, the port in the Host header, HTTP checks themselves, and the
-   headless Service rule; and the isolation level on the target.
-3. The rendered `http-script` in check pods on the kind cluster, with only images already on the node:
-   nginx-unprivileged answered `/` with 200, `/missing` with 404, and `/index.html?a=1&b=*` with 200,
-   unglobbed, and logged the Host header `web:80`; a server that accepts and never answers gave
-   timed out at 2.8 s under a 2 s timeout, measured from the create; a Service with no endpoints gave
-   unanswered.
+   headless Service rule; and the isolation level on the target. Ten more ran on the review fixes, all
+   killed: the check-pod step read as applied on a guard refusal or always; cancel without the
+   delete; the delete before the workload's stop; the delete without `--wait=true`, by the label key
+   alone, or without `--ignore-not-found`; a pause not cut to the window; the wait on the JVM's clock
+   rather than the one given; and a production pause that never sleeps. 34 of 34 in all.
+3. The rendered `http-script` in check-pod-shaped pods on the kind cluster (user 65534, read-only
+   root, an emptyDir at /tmp, the pinned image), with only images already on the node; the rendered
+   source is byte-identical to the script run. nginx-unprivileged answered `/` with 200, `/missing`
+   with 404, and `/index.html?a=1&b=*` with 200, unglobbed, and logged the Host header `web:80`. A
+   server that sends `HTTP/1.1 200 OK` and holds the connection 30 s gave 200 in about 1 s under a
+   10 s timeout; the first version took the full 10 s. A server that accepts and never answers gave
+   timed out at 3 s under a 3 s timeout. A Service with no endpoints, and a port nothing listens on,
+   gave unanswered.
 4. Cluster cases for HTTP checks through the provider are in the next PR, stacked on this one. They run
    against this head before either part of 3b merges, and their results will be recorded here.
 
