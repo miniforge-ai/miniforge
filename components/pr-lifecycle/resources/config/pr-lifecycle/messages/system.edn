@@ -151,9 +151,9 @@
   :fix/approved-config-unreadable
   "Fix not started: the approved git configuration of {path} cannot be read: {error}"
   :fix/approve-helper-in-worktree
-  "the git configuration of {path} runs a program from the checkout or its git directory ({keys}), which a fix session can rewrite, so it cannot be approved. Point {keys} at a program outside the checkout first"
+  "the git configuration of {path}, or the PATH git runs with, has commands the fix loop cannot check, or that can run a file from the checkout or its git directory ({keys}), so it cannot be approved. Change {keys} first"
   :fix/helper-in-worktree
-  "Fix not started: the git configuration of {path} runs a program from the checkout or its git directory ({keys}), which a fix session can rewrite. Point {keys} at a program outside the checkout, then approve its configuration with `mf pr monitor --approve-config --repo {path}`."
+  "Fix not started: the git configuration of {path}, or the PATH git runs with, has commands the fix loop cannot check, or that can run a file from the checkout or its git directory ({keys}), so a fix session could change what they run. Change {keys}, then approve its configuration with `mf pr monitor --approve-config --repo {path}`."
   :fix/config-not-approved
   "Fix not started: no git configuration is approved for {path}. Inspect it, then approve its configuration with `mf pr monitor --approve-config --repo {path}`."
   :fix/git-config-not-approved

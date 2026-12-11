@@ -216,7 +216,8 @@
       (try
         (process/sh {:dir (str dir) :env git-env} "git" "init" "-q")
         (process/sh {:dir (str dir) :env git-env} "git" "config" "url.https://u:fake-pass@host/.insteadOf" "fake")
-        (process/sh {:dir (str dir) :env git-env} "git" "config" "filter.x.process" "/usr/bin/git-lfs filter-process")
+        (spit (str (fs/path home "git-lfs")) "")
+        (process/sh {:dir (str dir) :env git-env} "git" "config" "filter.x.process" (str (fs/path home "git-lfs") " filter-process"))
         (with-redefs [mf-config/miniforge-home       (constantly (str home))
                       pr-lifecycle/create-pr-monitor (fn [_] (reset! started true) (fake-monitor))
                       app-config/pr-monitor-config   (constantly cli-cfg)
@@ -226,7 +227,7 @@
                       messages/t                     noop-t]
           (is (nil? (run-cmd {:approve-config true :repo (str dir)}))))
         (is (some #{"  url.*.insteadof"} @msgs))
-        (is (some #{"  filter.x.process = /usr/bin/git-lfs filter-process"} @msgs))
+        (is (some #{(str "  filter.x.process = " (fs/path home "git-lfs") " filter-process")} @msgs))
         (is (not-any? #(str/includes? % "fake-pass") @msgs))
         (is (not @started))
         (finally

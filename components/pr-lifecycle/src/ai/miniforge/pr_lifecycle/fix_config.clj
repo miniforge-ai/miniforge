@@ -30,12 +30,13 @@
    worktree, which can assign a filter, and where the git dir is. A
    snapshot holds digests, never values: a credential helper line or an
    insteadOf URL can hold a secret, and `fix-trust` writes snapshots to
-   disk. It also names the program keys whose command runs a file a fix
-   session can write (`worktree-helpers`): an unchanged command does not
+   disk. It also names the entries the fix loop may not run with
+   (`worktree-helpers`, `fix-helpers`): an unchanged command does not
    mean an unchanged program."
   (:require
    [ai.miniforge.config.interface :as mf-config]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
+   [ai.miniforge.pr-lifecycle.fix-helpers :as fix-helpers]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [slingshot.slingshot :refer [try+]]))
@@ -85,75 +86,19 @@
       (str (subs k 0 first-dot) ".*" (subs k last-dot))
       k)))
 
-;; Helper programs
-(defn ^{:stratum 0} program-key?
-  "True when config key `k`, as `git config --list` gives it (section
-   and name lower-cased), names a program git runs: a filter driver; the
-   ssh, askpass, fsmonitor and git proxy commands; a gpg program or ssh
-   signing key command; a credential helper; an external diff, diff
-   textconv or diff command; a merge driver; a remote's receive-pack or
-   upload-pack, which a push or fetch over a local path runs here."
-  [k]
-  (boolean (re-matches (re-pattern (str/join "|" ["filter\\..+\\.(clean|smudge|process)"
-                                                  "core\\.(sshcommand|askpass|fsmonitor|gitproxy)"
-                                                  "gpg\\.(.+\\.)?program" "gpg\\.ssh\\.defaultkeycommand"
-                                                  "credential\\.(.+\\.)?helper"
-                                                  "diff\\.external" "diff\\..+\\.(textconv|command)"
-                                                  "merge\\..+\\.driver"
-                                                  "remote\\..+\\.(receivepack|uploadpack)"]))
-                       (str k))))
-
-(defn ^{:stratum 0} named-paths
-  "The words of helper command `value` that name a file: the script an
-   `sh`, `bash` or `python` program runs (its first argument that is not
-   an option, unless it takes its code from -c or -m), and every word
-   with a `/` that is not a URL (the part after `=` for a word that has
-   one). Words are split on whitespace, with quotes and a leading `!`
-   removed; shell is not parsed."
-  [value]
-  (let [words (mapv #(str/replace % #"^!|[\"']" "") (str/split (str/trim (str value)) #"\s+"))
-        [program & args] words
-        script (when (and (re-matches #"sh|bash|python[0-9.]*" (str (last (str/split (str program) #"/"))))
-                          (not-any? #{"-c" "-m"} args))
-                 (first (remove #(str/starts-with? % "-") args)))]
-    (->> words
-         (map #(last (str/split % #"=" 2)))
-         (filter #(and (str/includes? % "/") (not (str/includes? % "://"))))
-         (cons script)
-         (remove str/blank?)
-         distinct)))
-
-(defn ^{:stratum 0} inside?
-  "True when `path`, a file a helper command names, is one a fix session
-   can write: a relative path, which git resolves in the worktree, or a
-   path under one of `roots`, as written or with its links resolved. A
-   path from `~` or a variable is not followed."
-  [roots path]
-  (cond
-    (re-find #"^[~$]" path)           false
-    (not (str/starts-with? path "/")) true
-    :else (let [f (io/file path)]
-            (boolean (some (fn [p] (some #(or (= p %) (str/starts-with? p (str % "/"))) roots))
-                           [(str (.normalize (.toPath f))) (.getCanonicalPath f)])))))
-
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} program-entries
-  "The entries of config `entries` whose key is a `program-key?`, by key."
-  [entries]
-  (into (sorted-map) (filter (comp program-key? key)) entries))
-
 (defn ^{:stratum 1} worktree-helpers
-  "The key names (`key-name`) of the program keys in config `entries`
-   with a value that names a file `inside?` `roots`, sorted; nil when
-   `entries` is."
-  [entries roots]
+  "The key names (`key-name`) of the entries of config `entries` the fix
+   loop may not run with in context `ctx` (`fix-helpers/refused?`), and
+   PATH when the PATH git runs with is unsafe (`fix-helpers/context`),
+   sorted; nil when `entries` is."
+  [entries ctx]
   (when entries
     (->> entries
-         (filter (fn [[k values]]
-                   (and (program-key? k)
-                        (some #(some (partial inside? roots) (named-paths %)) values))))
+         (filter (fn [[k values]] (some #(fix-helpers/refused? ctx k %) values)))
          (map (comp key-name key))
+         (concat (when (:unsafe-path? ctx) ["PATH"]))
          distinct
          sort
          vec)))
@@ -220,10 +165,10 @@
    worktree config's too, when extensions.worktreeConfig is set).
    :attributes is the digest of the info/attributes file, and
    :attributes-file of the file core.attributesFile names, else the
-   user's (`user-attributes-path`). :worktree-helpers names the program
-   keys whose command runs a file in the worktree or its git dirs
-   (`worktree-helpers`). None of these git commands runs a program the
-   config names. A part git cannot read is nil."
+   user's (`user-attributes-path`). :worktree-helpers names the entries
+   the fix loop may not run with (`worktree-helpers`), read with git's
+   exec path and `git-env`'s HOME and PATH. None of these git commands
+   runs a program the config names. A part git cannot read is nil."
   [worktree-path git-env]
   (let [[git-dir common-dir attributes]
         (some-> (fix-head/git-output worktree-path git-env "rev-parse" "--path-format=absolute"
@@ -233,27 +178,25 @@
                                    "--get" "core.attributesFile")
         listed (entries (fix-head/git-out worktree-path git-env
                                           "config" "--show-scope" "--includes" "--list" "-z"))
-        roots (for [p (remove nil? [(str worktree-path) git-dir common-dir])
-                    form [(str (.normalize (.toPath (.getAbsoluteFile (io/file p)))))
-                          (.getCanonicalPath (io/file p))]]
-                form)]
+        ctx (fix-helpers/context worktree-path [git-dir common-dir] git-env
+                                 (fix-head/git-output worktree-path git-env "--exec-path"))]
     {:git-dir          git-dir
      :common-dir       common-dir
      :config           (fingerprint listed)
-     :worktree-helpers (worktree-helpers listed roots)
+     :worktree-helpers (worktree-helpers listed ctx)
      :attributes       (some-> attributes file-digest)
      :attributes-file  (some-> (if named (worktree-file worktree-path named) (user-attributes-path git-env))
                                file-digest)}))
 
 (defn ^{:stratum 2} helper-values
-  "The program keys (`program-key?`) of the git configuration in
+  "The program keys (`fix-helpers/program-key?`) of the git configuration in
    `worktree-path`, read with `git-env`, with their values, by key; nil
    when git cannot read it. Held in memory only: a value can hold a
    secret."
   [worktree-path git-env]
   (some-> (fix-head/git-out worktree-path git-env "config" "--show-scope" "--includes" "--list" "-z")
           entries
-          program-entries))
+          fix-helpers/program-entries))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

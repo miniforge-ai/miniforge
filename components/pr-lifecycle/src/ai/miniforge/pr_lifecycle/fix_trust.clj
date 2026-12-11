@@ -170,9 +170,9 @@
    (the config key names approved, subsections shown as *) :cleared (the
    quarantine record, or nil) :helpers (each program key with its
    values, for the operator to read; not recorded)}, or an anomaly when
-   git cannot read the configuration, when a program key in it runs a
-   file in the worktree or its git dirs (`fix-config/worktree-helpers`),
-   or when the record cannot be written. An unreadable quarantine record
+   git cannot read the configuration, when it has an entry the fix loop
+   may not run with (`fix-config/worktree-helpers`), or when the record
+   cannot be written. An unreadable quarantine record
    is deleted too, and reported as nothing cleared."
   [worktree-path]
   (let [canonical (canonical-path worktree-path)
@@ -217,9 +217,8 @@
    records one. `snapshot` is a delay of its configuration now, forced
    only when those allow a fix, so no git runs otherwise. Refused too
    when git cannot read the configuration, when it is not the approved
-   one, which also quarantines the worktree, and when a program key in
-   it runs a file in the worktree or its git dirs
-   (`fix-config/worktree-helpers`), which a session can rewrite."
+   one, which also quarantines the worktree, and when it has an entry
+   the fix loop may not run with (`fix-config/worktree-helpers`)."
   [worktree-path snapshot]
   (let [held (quarantine worktree-path)
         approved (when-not held (approved-record worktree-path))

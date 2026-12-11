@@ -423,9 +423,9 @@
    records one), and before any that can run a program the git
    configuration names, its configuration must be the approved one
    (`fix-trust/admission-refusal!`), else :fix-git-config-changed and no
-   session (:fix-config-unreadable when git cannot read it), and no
-   program it names may run a file in the worktree or its git dirs, else
-   :fix-helper-in-worktree.
+   session (:fix-config-unreadable when git cannot read it), and it may
+   hold no entry the fix loop may not run with
+   (`fix-config/worktree-helpers`), else :fix-helper-in-worktree.
    The base is pinned when the loop starts: the PR branch's tip on
    origin (`fix-head/remote-tip`). Before each attempt HEAD and the PR
    branch must be at it (`fix-head/state`), else the loop stops as

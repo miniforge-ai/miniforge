@@ -141,15 +141,20 @@
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 0} a-helper-outside-the-checkout-is-accepted-test
-  (testing "filter.lfs.process runs /usr/bin/git-lfs filter-process: approved and listed with its value, and the fix is pushed"
-    (let [{:keys [base dir remote]} (unapproved-checkout!)]
+  (testing "filter.lfs.process runs git-lfs filter-process, found on PATH outside the checkout: approved and listed with its value, and the fix is pushed"
+    (let [{:keys [base dir remote]} (unapproved-checkout!)
+          bin (str (fs/path base "bin"))
+          env (update (release/local-git-env) "PATH" #(str bin ":" %))]
       (try
-        (git! dir "config" "filter.lfs.process" "/usr/bin/git-lfs filter-process")
-        (is (= ["/usr/bin/git-lfs filter-process"]
-               (get-in (fix-trust/approve! dir) [:helpers "filter.lfs.process"])))
-        (let [result (run-fix! dir (fn []) {})]
-          (is (:success? result))
-          (is (= (:commit-sha result) (git! remote "rev-parse" "fix/x"))))
+        (fs/create-dirs bin)
+        (spit (str (fs/path bin "git-lfs")) "#!/bin/sh\nexit 1\n")
+        (git! dir "config" "filter.lfs.process" "git-lfs filter-process")
+        (with-redefs [release/local-git-env (constantly env)]
+          (is (= ["git-lfs filter-process"]
+                 (get-in (fix-trust/approve! dir) [:helpers "filter.lfs.process"])))
+          (let [result (run-fix! dir (fn []) {})]
+            (is (:success? result))
+            (is (= (:commit-sha result) (git! remote "rev-parse" "fix/x")))))
         (finally (fs/delete-tree base))))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -254,7 +259,7 @@
         (let [result (run-fix! dir (fn []) {#'fix/check-fix (then-configure fix/check-fix dir)
                                             #'fix-stage/stage-files! (counting fix-stage/stage-files! stages)})]
           (is (= :fix-git-config-changed (:reason result)))
-          (is (= ["core.sshcommand"] (:changed result)))
+          (is (= ["core.sshcommand" "worktree-helpers"] (:changed result)))
           (is (zero? @stages))
           (is (unchanged? co)))
         (finally (fs/delete-tree base))))))

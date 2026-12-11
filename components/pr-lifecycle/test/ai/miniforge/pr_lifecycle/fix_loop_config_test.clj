@@ -83,41 +83,6 @@
       (is (not (str/includes? (pr-str fp) "fake-pass")))
       (is (not (str/includes? (pr-str fp) "fake-value"))))))
 
-(deftest ^{:stratum 0} worktree-helpers-test
-  (testing "the program keys whose command names a file in the checkout (relative) or under a root"
-    (doseq [[entries expected]
-            [[{"filter.x.clean" ["sh scripts/filter.sh"]} ["filter.*.clean"]]
-             [{"filter.x.clean" ["bash -e filter.sh"]} ["filter.*.clean"]]
-             [{"diff.x.textconv" ["python3 conv.py"]} ["diff.*.textconv"]]
-             [{"core.sshcommand" ["ssh -F ./ssh_config"]} ["core.sshcommand"]]
-             [{"gpg.program" ["/repo/tools/gpg"]} ["gpg.program"]]
-             [{"credential.helper" ["!tools/helper get"]} ["credential.helper"]]
-             [{"credential.https://host.helper" ["./h"]} ["credential.*.helper"]]
-             [{"remote.origin.receivepack" ["./rp"]} ["remote.*.receivepack"]]
-             [{"core.gitproxy" ["tools/proxy"]} ["core.gitproxy"]]
-             [{"gpg.ssh.defaultkeycommand" ["/repo/.git/key"]} ["gpg.*.defaultkeycommand"]]
-             [{"filter.lfs.process" ["/usr/bin/git-lfs filter-process"]} []]
-             [{"filter.lfs.clean" ["git-lfs clean -- %f"]} []]
-             [{"core.sshcommand" ["ssh -o UserKnownHostsFile=/dev/null -i ~/.ssh/id_test"]} []]
-             [{"merge.x.driver" ["sh -c 'merge-tool %A %B'"]} []]
-             [{"credential.helper" ["store --file=$HOME/creds"]} []]
-             [{"gpg.program" ["/repository/gpg"]} []]
-             [{"core.editor" ["./edit"]} []]]]
-      (is (= expected (fix-config/worktree-helpers entries ["/repo"])) (pr-str entries)))))
-
-(deftest ^{:stratum 0} a-link-into-the-checkout-is-inside-test
-  (testing "an absolute path outside the checkout that links into it is inside; the link's own directory is not a root"
-    (let [base (fs/create-temp-dir {:prefix "helper-link-"})
-          root (str (fs/create-dirs (fs/path base "repo")))
-          link (str (fs/path base "bin" "helper"))]
-      (try
-        (fs/create-dirs (fs/parent link))
-        (spit (str (fs/path root "helper")) "")
-        (fs/create-sym-link link (fs/path root "helper"))
-        (is (fix-config/inside? [(.getCanonicalPath (io/file root))] link))
-        (is (not (fix-config/inside? [(.getCanonicalPath (io/file root))] (str (fs/path base "bin" "other")))))
-        (finally (fs/delete-tree base))))))
-
 (deftest ^{:stratum 0} an-ext-remote-never-runs-test
   (testing "protocol.ext.allow=always and an ext:: origin: the fix loop's git does not run its command"
     (let [{:keys [base dir]} (checkout!)
@@ -181,7 +146,9 @@
         (let [result (run-session! dir #(git! dir "config" "--file" user-config "core.sshCommand" "fake")
                                {#'release/local-git-env (constantly env)})]
           (is (refused-before-commit? co result))
-          (is (= ["core.sshcommand"] (:changed result))))
+          ;; "fake" resolves to no program, so the set of helpers the fix
+          ;; loop may not run with changes too.
+          (is (= ["core.sshcommand" "worktree-helpers"] (:changed result))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} an-include-of-a-worktree-file-is-read-test
@@ -192,7 +159,7 @@
                                         (spit (io/file dir "extra.cfg") "[core]\n\tsshCommand = fake\n"))
                                {})]
           (is (refused-before-commit? co result))
-          (is (= #{"include.path" "core.sshcommand"} (set (:changed result)))))
+          (is (= #{"include.path" "core.sshcommand" "worktree-helpers"} (set (:changed result)))))
         (finally (fs/delete-tree base)))))
   (testing "the include was there before the session, which only edits the included file: refused"
     (let [{:keys [base dir] :as co} (checkout!)]
@@ -202,7 +169,7 @@
         (fix-trust/approve! dir)
         (let [result (run-session! dir #(spit (io/file dir "extra.cfg") "[core]\n\tsshCommand = fake\n") {})]
           (is (refused-before-commit? co result))
-          (is (= #{"x.y" "core.sshcommand"} (set (:changed result)))))
+          (is (= #{"x.y" "core.sshcommand" "worktree-helpers"} (set (:changed result)))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} a-filter-the-session-adds-never-runs-test
@@ -213,13 +180,16 @@
                                         (assign-filter! dir))
                                {})]
           (is (refused-before-commit? co result))
-          (is (= #{"filter.*.clean" "info/attributes"} (set (:changed result))))
+          (is (= #{"filter.*.clean" "info/attributes" "worktree-helpers"} (set (:changed result))))
           (is (not (fs/exists? marker))))
         (finally (fs/delete-tree base)))))
   (testing "the driver was configured before the session, which only assigns it in info/attributes: refused"
-    (let [{:keys [base dir marker] :as co} (checkout!)]
+    (let [{:keys [base dir marker] :as co} (checkout!)
+          driver (str (fs/path base "filter.sh"))]
       (try
-        (git! dir "config" "filter.fake.clean" (str "touch '" marker "'; cat"))
+        (spit driver (str "#!/bin/sh\ntouch '" marker "'\ncat\n"))
+        (fs/set-posix-file-permissions driver "rwx------")
+        (git! dir "config" "filter.fake.clean" driver)
         (fix-trust/approve! dir)
         (let [result (run-session! dir #(assign-filter! dir) {})]
           (is (refused-before-commit? co result))

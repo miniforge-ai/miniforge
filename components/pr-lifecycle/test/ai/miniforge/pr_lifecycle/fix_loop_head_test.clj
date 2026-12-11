@@ -372,7 +372,7 @@
           credential (fs/create-temp-file {:prefix "fix-loop-filter-"})]
       (try
         (spit (str credential) fake-credential)
-        (git! dir "config" "filter.expand.clean" (str "cat '" credential "'"))
+        (git! dir "config" "filter.expand.clean" (str "cat " credential))
         (fix-trust/approve! dir)
         (let [result (push-fix! dir {:code/files [{:path "fix.txt" :content "harmless\n" :action :create}]} {})]
           (is (= :fix-commit-rejected (:reason result)))
