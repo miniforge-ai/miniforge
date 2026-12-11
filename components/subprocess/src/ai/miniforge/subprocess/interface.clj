@@ -33,6 +33,12 @@
    :subprocess/max-captured-bytes in config/subprocess/capture.edn."
   config/max-captured-bytes)
 
+(def ^{:stratum 0} ownership-margin-ms
+  "How long before an exited leader's :exited a member of its group must
+   have started for `stop-group!` to treat the group as the leader's:
+   :subprocess/ownership-margin-ms in config/subprocess/termination.edn."
+  config/ownership-margin-ms)
+
 (def ^{:stratum 0} output-limit-exit-code
   "Exit code for a child its caller stopped because a stream passed the
    capture limit. 141 is 128 + SIGPIPE, what a shell reports for a writer
@@ -103,6 +109,35 @@
    return."
   [process grace-ms]
   (termination/stop-tree! process grace-ms))
+
+(defn ^{:stratum 0} group-leader
+  "The pid, start time and session id of `process`, a child started as
+   the leader of a session of its own, read once it has started and
+   while it runs; :session, its session id, is kept only when it is its
+   pid, and is left out where ps gives no session ids, as on macOS. Nil
+   for a Process with no native handle. `stop-group!` takes it."
+  [process]
+  (termination/group-leader process))
+
+(defn ^{:stratum 0} stop-group!
+  "Once the group leader `leader` (`group-leader`) has exited, stop the
+   processes still in its group: SIGTERM, then SIGKILL after up to
+   `grace-ms`, each through a ProcessHandle made when the group was
+   listed, never `kill` with a group id. Refused, with nothing signalled,
+   for a group id not above 1, this process or its group, a leader whose
+   start time is unknown, and a leader pid that is live now (the leader
+   itself or another process with its pid). Also refused, as
+   :ownership-unknown, when no listed member started at least the
+   configured margin (config/subprocess/termination.edn) before
+   `leader`'s :exited, the instant its exit was seen, which the caller
+   records before calling: the group's id may then have been freed and
+   taken by another process. Refused as :session-mismatch when a member
+   still alive is not in the leader's :session, and as :session-unknown when only one
+   of :session and the session listing is there. Pid 1 and this process
+   are never signalled. Returns {:stopped? :members} or {:stopped? false
+   :refused reason}."
+  [leader grace-ms]
+  (termination/stop-group! leader grace-ms))
 
 (defn ^{:stratum 0} run-bounded
   "Run `argv` in `:dir` (default: this process's directory) to its end

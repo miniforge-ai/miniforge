@@ -21,10 +21,13 @@
    lint.check-test covers the rest with a stand-in. One linter outlives its
    deadline. The other is the clj-kondo this repository declares, run in a
    worktree of this repository as in a task's, given run 27's defect, for
-   implement's artifact and for verify's."
+   implement's artifact and for verify's. The worktree's declaration is cut
+   to that clj-kondo entry: the others (stratum-lint resolves a private
+   repository CI cannot fetch) would add their own results to each one."
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture]
             [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.gate.lint.check-test :as check-test]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
             [clojure.string :as str]
@@ -65,6 +68,17 @@
   (shell/sh "git" "-C" dir "-c" "user.name=test" "-c" "user.email=test@test"
             "-c" "commit.gpgsign=false" "-c" "core.hooksPath=/dev/null"
             "commit" "-q" "-m" "task base"))
+
+(def ^{:stratum 0} declaration-path
+  "Where a repository declares its linters."
+  ".miniforge/config.edn")
+
+(defn ^{:stratum 0} clj-kondo-only
+  "DECLARATION-EDN, the text of a declaration, with :lint/linters cut to
+   its :clj-kondo entry, as EDN text."
+  [declaration-edn]
+  (pr-str (update (edn/read-string declaration-edn) :lint/linters
+                  (fn [linters] (filterv #(= :clj-kondo (:id %)) linters)))))
 
 (def ^{:stratum 0} run-27-path
   "Where run 27 wrote the namespace."
@@ -116,8 +130,9 @@
 
 (defn ^{:stratum 1} with-repo-worktree
   "F called with a detached worktree of this repository's HEAD in a temp
-   directory, removed after: a task's worktree, with the committed
-   .miniforge/config.edn, bb.edn and tasks the declared command runs."
+   directory, removed after: a task's worktree, with the bb.edn and tasks
+   the declared command runs, and a commit on HEAD that cuts the
+   committed declaration to its clj-kondo entry (`clj-kondo-only`)."
   [f]
   (let [root (repo-root)
         dir  (str (Files/createTempDirectory "mf-lint-wt" (make-array FileAttribute 0)))
@@ -125,6 +140,7 @@
     (when-not (zero? (:exit add))
       (throw (ex-info "git worktree add failed" add)))
     (try
+      (commit! dir {declaration-path (clj-kondo-only (slurp (io/file dir declaration-path)))})
       (f dir)
       (finally
         (shell/sh "git" "-C" root "worktree" "remove" "--force" dir)))))
