@@ -59,6 +59,20 @@
       (is (= :anomalies.agent-environment-kubernetes/server-unresolved (anomaly/subtype (endpoint-given (fx/result 0 "\nsandbox.example.invalid")))))
       (is (= :anomalies.agent-environment-kubernetes/server-unresolved (anomaly/subtype (endpoint-given fx/unreachable)))))))
 
+(deftest ^{:stratum 0} test-a-runtime-class-scheduling-is-read-with-its-selector-keys-whole
+  (let [scheduling-of #(cluster/runtime-class-scheduling (fx/scripted (atom []) [[["get" "runtimeclass"] %]]) fx/kata)
+        scheduled {:scheduling {:nodeSelector {"katacontainers.io/kata-runtime" "true"}
+                                :tolerations [{:key "pool" :operator "Exists" :effect "NoSchedule"}]}}]
+    (testing "given a class with scheduling → its selector by string key and its tolerations"
+      (is (= {:nodeSelector {"katacontainers.io/kata-runtime" "true"}
+              :tolerations [{:key "pool" :operator "Exists" :effect "NoSchedule"}]}
+             (scheduling-of (fx/result 0 (json/generate-string scheduled))))))
+    (testing "given a class without scheduling → both empty; given no class → nil"
+      (is (= {:nodeSelector {} :tolerations []} (scheduling-of (fx/result 0 (json/generate-string {:handler "runc"})))))
+      (is (nil? (scheduling-of (fx/result 0 "")))))
+    (testing "given a failed read → cluster-read-failed, never absence"
+      (is (= :anomalies.agent-environment-kubernetes/cluster-read-failed (anomaly/subtype (scheduling-of fx/unreachable)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-namespace-identity-is-absent-only-when-the-api-says-so
@@ -91,7 +105,8 @@
 (deftest ^{:stratum 1} test-only-an-answered-refusal-counts-as-refused
   (testing "given the API server refusing → refused"
     (is (cluster/refused? (fx/refusal "AlreadyExists")))
-    (is (cluster/refused? (fx/refusal "Forbidden"))))
+    (is (cluster/refused? (fx/refusal "Forbidden")))
+    (is (cluster/refused? fx/policy-refusal) "an admission policy's refusal"))
   (testing "given a lost answer, success or not-found → not refused"
     (is (not (cluster/refused? lost)))
     (is (not (cluster/refused? (fx/result 0 ""))))
