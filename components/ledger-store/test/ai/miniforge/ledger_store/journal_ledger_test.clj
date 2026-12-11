@@ -23,7 +23,8 @@
    [ai.miniforge.ledger-store.chain-files :as chain-files]
    [ai.miniforge.ledger-store.codec :as codec]
    [ai.miniforge.ledger-store.disk :as disk]
-   [ai.miniforge.ledger-store.fixtures :refer [failing-placements forcing-failed latch-timeout-ms pausing placed-then-failing still-waiting-ms]]
+   [ai.miniforge.ledger-store.fixtures :refer [failing-placements forcing-failed latch-timeout-ms pausing placed-then-failing
+                                               restore-ledger-history! still-waiting-ms]]
    [ai.miniforge.ledger-store.interface :as env]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.java.io :as io]
@@ -153,6 +154,22 @@
       (let [s (store-at (temp-dir))]
         (store/write-entry! s [1 "run" :task] nil (entry-at 1))
         (is (= (entry-at 1) (:ledger/entry (store/read-entry s [(int 1) "run" :task]))))))))
+
+(deftest ^{:stratum 1} test-an-export-never-holds-a-first-append-that-failed
+  (testing "given an export queued behind a key's first append, which fails → the export holds no chain, and restores"
+    (let [dir (temp-dir)
+          export (str (io/file (temp-dir) "export.edn"))
+          placed (CountDownLatch. 1)
+          resume (CountDownLatch. 1)]
+      (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 (pausing placed resume))]
+        (let [writer (future (store/write-entry! (env/journal-ledger dir) k nil (entry-at 1)))
+              _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
+              exporter (future (env/export-ledger-history! dir export))]
+          (is (= ::waiting (deref exporter still-waiting-ms ::waiting)))
+          (.countDown resume)
+          (is (= :anomalies.agent-environment/ledger-unavailable (reason (deref writer latch-timeout-ms nil))))
+          (is (= [0 0] ((juxt :ledger-history/keys :ledger-history/records) (deref exporter latch-timeout-ms nil))))))
+      (is (not (anomaly/anomaly? (restore-ledger-history! (temp-dir) export)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

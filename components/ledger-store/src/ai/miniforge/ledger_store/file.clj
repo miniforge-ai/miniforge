@@ -37,7 +37,7 @@
   [dir]
   (anomaly/let-ok [files (disk/record-files dir)]
     (let [records (mapv #(disk/with-record-lock % (partial disk/read-record %)) files)]
-      (or (first (filter anomaly/anomaly? records)) records))))
+      (or (first (filter anomaly/anomaly? records)) (filterv :ledger/revision records)))))
 
 (defn- ^{:stratum 0} written
   "Publish `entry` as `k`'s next record while `revision` is still the
@@ -62,14 +62,14 @@
 (defrecord ^{:stratum 1} FileLedger [dir unsettled-keys]
   ledger/LedgerStore
   (read-entry [_ k]
-    (anomaly/let-ok [_ (or (disk/key-refusal k) (disk/unsettled unsettled-keys k))
-                     stored (disk/with-lock dir k (partial disk/read-record (disk/record-file dir k)))]
+    (anomaly/let-ok [_ (disk/key-refusal k)
+                     stored (disk/with-lock dir k (partial disk/settled unsettled-keys k
+                                                           (partial disk/read-record (disk/record-file dir k))))]
       (if (= k (get stored :ledger/key k)) (select-keys stored [:ledger/entry :ledger/revision]) (disk/misplaced k))))
   (write-entry! [_ k revision entry]
     (or (disk/key-refusal k)
-        (disk/unsettled unsettled-keys k)
-        (disk/noting-unsettled! unsettled-keys k (disk/with-lock dir k (partial written dir k revision entry)))))
-  (entries [_] (or (disk/any-unsettled unsettled-keys) (listed dir))))
+        (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial written dir k revision entry)))))
+  (entries [_] (disk/settled-listing unsettled-keys (listed dir))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

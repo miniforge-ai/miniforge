@@ -107,7 +107,7 @@
     (let [ks (vec (distinct (concat listed-keys (keys @seen))))
           heads (mapv #(disk/with-lock dir % (partial head seen dir %)) ks)]
       (or (first (filter anomaly/anomaly? heads))
-          (mapv row ks heads)))))
+          (filterv :ledger/revision (mapv row ks heads))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -119,9 +119,8 @@
         unsettled-keys (atom #{})]
     (reify ledger/LedgerStore
       (read-entry [_ k]
-        (or (disk/key-refusal k) (disk/unsettled unsettled-keys k) (disk/with-lock dir k (partial stored seen dir k))))
+        (or (disk/key-refusal k) (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial stored seen dir k)))))
       (write-entry! [_ k revision entry]
         (or (disk/key-refusal k)
-            (disk/unsettled unsettled-keys k)
-            (disk/noting-unsettled! unsettled-keys k (disk/with-lock dir k (partial written seen dir k revision entry)))))
-      (entries [_] (or (disk/any-unsettled unsettled-keys) (listed seen dir))))))
+            (disk/with-lock dir k (partial disk/settled unsettled-keys k (partial written seen dir k revision entry)))))
+      (entries [_] (disk/settled-listing unsettled-keys (listed seen dir))))))

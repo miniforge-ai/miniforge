@@ -23,14 +23,16 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.file-durability.interface :as durability]
-   [ai.miniforge.ledger-store.fixtures :refer [failing-placements forcing-failed]]
+   [ai.miniforge.ledger-store.fixtures :refer [failing-placements forcing-failed latch-timeout-ms pausing placed-then-failing
+                                               still-waiting-ms]]
    [ai.miniforge.ledger-store.interface :as sut]
    [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.java.io :as io]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.nio.file Files]
-   [java.nio.file.attribute FileAttribute]))
+   [java.nio.file.attribute FileAttribute]
+   [java.util.concurrent CountDownLatch TimeUnit]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -110,6 +112,39 @@
         (is (= [:ledger/undo-failed :ledger/undo-failed :ledger/undo-failed]
                (mapv ledger-detail [(store/read-entry s k) (store/write-entry! s k 1 {:n 2}) (store/entries s)])))
         (is (= {:ledger/entry {:n 1} :ledger/revision 1} (store/read-entry (open) k)))))))
+
+(deftest ^{:stratum 2} test-a-durable-store-refuses-callers-queued-behind-a-failed-undo
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind ": given a read, a write and a listing queued behind a write whose undo fails → each is refused")
+      (let [s (open)
+            _ (store/write-entry! s k nil {:n 1})
+            placed (CountDownLatch. 1)
+            resume (CountDownLatch. 1)]
+        (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 2 (pausing placed resume))
+                      durability/sync-ancestry! (constantly forcing-failed)]
+          (let [writer (future (store/write-entry! s k 1 {:n 2}))
+                _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
+                queued [(future (store/read-entry s k)) (future (store/write-entry! s k 1 {:n 3})) (future (store/entries s))]]
+            (is (= [::waiting ::waiting ::waiting] (mapv #(deref % still-waiting-ms ::waiting) queued)))
+            (.countDown resume)
+            (is (some? (get-in (deref writer latch-timeout-ms nil) [:anomaly/data :ledger/undo])))
+            (is (= [:ledger/undo-failed :ledger/undo-failed :ledger/undo-failed]
+                   (mapv #(ledger-detail (deref % latch-timeout-ms nil)) queued)))))))))
+
+(deftest ^{:stratum 2} test-a-durable-store-never-lists-a-first-write-that-failed
+  (doseq [[kind open] (durable-stores)]
+    (testing (str kind ": given a listing queued behind a key's first write, which fails → the listing has no row for it")
+      (let [s (open)
+            placed (CountDownLatch. 1)
+            resume (CountDownLatch. 1)]
+        (with-redefs [durability/publish-bytes! (placed-then-failing durability/publish-bytes! 1 (pausing placed resume))]
+          (let [writer (future (store/write-entry! s k nil {:n 1}))
+                _ (.await placed latch-timeout-ms TimeUnit/MILLISECONDS)
+                lister (future (store/entries s))]
+            (is (= ::waiting (deref lister still-waiting-ms ::waiting)))
+            (.countDown resume)
+            (is (= :anomalies.agent-environment/ledger-unavailable (reason (deref writer latch-timeout-ms nil))))
+            (is (= [] (deref lister latch-timeout-ms nil)))))))))
 
 (deftest ^{:stratum 2} test-invalid-inputs-are-refused-as-data
   (doseq [result [(sut/file-ledger "")

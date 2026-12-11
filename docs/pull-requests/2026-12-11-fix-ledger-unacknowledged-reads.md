@@ -41,11 +41,14 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
    4. `with-record-lock`: `with-lock` for the key a record file belongs to, for listings that start from
       files.
    5. The `with-lock` docstring says readers hold the lock too.
-   6. `unsettled`, `noting-unsettled!` and `any-unsettled`: each open store keeps the set of keys whose undo
-      failed. Reads, writes and listings refuse such a key with `ledger-unavailable` and detail
-      `:ledger/undo-failed`.
+   6. `settled` and `settled-listing`: each open store keeps the set of keys whose undo failed. Reads,
+      writes and listings refuse such a key with `ledger-unavailable` and detail `:ledger/undo-failed`.
+      `settled` checks and notes the key while the caller holds the key's lock. A caller queued behind the
+      failing write is therefore refused, not served the write. `settled-listing` checks after the listing,
+      since a key's write can fail while the listing waits for its lock.
 2. `file.clj`:
-   1. `read-entry` and `entries` read each record under its key's lock.
+   1. `read-entry` and `entries` read each record under its key's lock. A listing drops a record that
+      is gone by the time it holds the lock, as when a first write was undone.
    2. `written` passes the stored record to `publish!`.
    3. `FileLedger` gains an `unsettled-keys` field, the set the `disk.clj` helpers use.
 3. `journal.clj`:
@@ -56,7 +59,10 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
       behind. A file that existed before the write is never removed.
    4. The `seen` cache still changes only on a successful write.
    5. The store keeps an `unsettled-keys` set, as the file ledger does.
-4. `history_transfer.clj`: `export!` reads each chain under its key's lock.
+   6. `entries` drops a key whose chain has no record once it holds the lock, as when a first append was
+      undone.
+4. `history_transfer.clj`: `export!` reads each chain under its key's lock, then drops a chain with no
+   record (`recorded`). Restore refuses an empty chain, so the export would not restore.
 5. `interface.clj` in `ledger-store`, and `agent-environment`'s copy of the `file-ledger` docstring, say
    reads hold the key's lock.
 6. Test `fixtures.clj`: `placed-then-failing`, `failing-placements` and `pausing` simulate a write that
@@ -82,6 +88,11 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
    the failed publish left one behind.
 3. A writer that crashes between placing its record and forcing it may leave the record visible after a
    restart. No caller received an acknowledgement, so the write's outcome was unknown either way.
+4. Journal `entries` and history export find keys by reading each chain's first record, without the lock.
+   If a key's first append is undone between listing its directory and reading that record, the listing is
+   refused as `ledger-unavailable` with detail `:ledger/missing-file`. Retrying succeeds. The file ledger reads a
+   vanished record as absent and
+   drops it.
 
 ## Testing Plan
 
@@ -103,11 +114,17 @@ Infrastructure: `ledger-store`, plus one docstring in `agent-environment`. Base 
       record makes a write target a file that exists. The write is refused and the file stays.
    4. `test-a-reader-paused-across-a-write-never-rolls-the-store-back` now also checks that the write
       waits for the paused reader. Before, the write ran while the reader was paused.
+   5. `test-an-export-never-holds-a-first-append-that-failed`: an export waits behind a key's first append,
+      which fails. The export holds no chain, and it restores.
 3. `interface_test`, across the file and journal stores:
    1. `test-a-durable-store-never-reads-a-write-that-failed`: after a write fails once placed, the same
       store and a reopened one read the earlier entry.
    2. `test-a-durable-store-whose-undo-failed-refuses-the-key-until-reopened`: when the undo fails too,
       reads, writes and listings return `:ledger/undo-failed`, and a reopened store reads the earlier entry.
+   3. `test-a-durable-store-refuses-callers-queued-behind-a-failed-undo`: a read, a write and a listing
+      wait behind a write whose undo fails. Each returns `:ledger/undo-failed`.
+   4. `test-a-durable-store-never-lists-a-first-write-that-failed`: a listing waits behind a key's first
+      write, which fails. The listing is empty.
 
 Each failure is simulated by replacing `durability/publish-bytes!` with one that places and forces the
 file, then reports a forcing failure. `test-a-write-no-reader-would-accept-writes-nothing` also checks
@@ -117,11 +134,11 @@ that a journal write refused before anything is written carries no `:ledger/undo
 
 One JVM run of `ledger-store`'s five test namespaces and `agent-environment`'s six ledger namespaces
 (`file-ledger-controller`, `journal-ledger-controller`, `history-transfer-controller`, `ledger-transfer`,
-`ledger-seam`, `judge`): 94 tests, 545 assertions, 0 failures, 0 errors.
+`ledger-seam`, `judge`): 97 tests, 561 assertions, 0 failures, 0 errors.
 
 ### Mutants
 
-18 mutants of the source, each run against `ledger-store`'s tests. All 18 are caught:
+26 mutants of the source, each run against `ledger-store`'s tests. All 26 are caught:
 
 1. Reads without the lock: file `read-entry` and `entries`; journal `read-entry`, `entries` and
    `history`; history export.
@@ -129,8 +146,10 @@ One JVM run of `ledger-store`'s five test namespaces and `agent-environment`'s s
    removal that deletes nothing, a removal that ignores a failed directory force.
 3. Journal removal: never removing, removing a file that existed before the write, removing when the failed
    publish left nothing behind.
-4. Unsettled keys: never noted, ignored by a file read, ignored by a file listing, ignored by a journal
-   write.
+4. Unsettled keys: never noted, never refused, a listing that never checks. In each store, a read or write
+   that checks before taking the lock and notes after releasing it, and a listing that checks only before it
+   starts.
+5. Absent rows and empty chains kept: file and journal listings, history export.
 
 ## Deployment Plan
 
@@ -148,4 +167,5 @@ creates one.
 - [x] Reads hold the key's lock in both stores and in history export
 - [x] A write that fails after placement is undone before the lock is released
 - [x] An undo that fails is reported
-- [ ] Copilot review addressed
+- [x] Copilot review of 41504f9af addressed
+- [ ] Copilot review of the next head addressed

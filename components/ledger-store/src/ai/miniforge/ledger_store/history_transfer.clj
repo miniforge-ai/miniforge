@@ -97,6 +97,13 @@
   [results]
   (or (first (filter anomaly/anomaly? results)) results))
 
+(defn- ^{:stratum 0} recorded
+  "The chains in `chains` that hold a record. A key whose first append was
+   undone while export waited for its lock has none, and restore refuses
+   an empty chain."
+  [chains]
+  (filterv (comp seq :history/records) chains))
+
 (defn- ^{:stratum 0} conflict-failure
   "The conflict for the planned chains that conflict with `dir`, naming
    each key and the revision it conflicts at; or nil."
@@ -208,7 +215,8 @@
   [dir file]
   (let [dir (io/file dir)]
     (anomaly/let-ok [ks (chain-files/chain-keys dir)
-                     chains (first-refusal (mapv #(disk/with-lock dir % (partial exported-chain dir %)) (sort-by disk/key-name ks)))
+                     exported (first-refusal (mapv #(disk/with-lock dir % (partial exported-chain dir %)) (sort-by disk/key-name ks)))
+                     chains (recorded exported)
                      digest (digest-of chains)
                      _ (disk/write-document! (io/file file) {:ledger-history/format history-format
                                                              :ledger-history/chains chains

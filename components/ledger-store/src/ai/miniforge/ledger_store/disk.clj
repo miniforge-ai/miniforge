@@ -122,7 +122,7 @@
     (when (= [value] (codec/read-values (String. bytes StandardCharsets/UTF_8)))
       bytes)))
 
-(defn ^{:stratum 0} unsettled
+(defn- ^{:stratum 0} unsettled
   "The refusal for key `k` once a write to it failed and its undo failed
    too, so this store cannot tell which record the key holds; else nil.
    `unsettled-keys` belongs to one open store: a store opened later reads
@@ -132,7 +132,7 @@
     (refusal/reason-anomaly :anomalies.agent-environment/ledger-unavailable
                             {:ledger/key k :ledger/detail :ledger/undo-failed})))
 
-(defn ^{:stratum 0} noting-unsettled!
+(defn- ^{:stratum 0} noting-unsettled!
   "`result`, a write's result for key `k`, after adding `k` to
    `unsettled-keys` when the write's undo failed."
   [unsettled-keys k result]
@@ -202,10 +202,20 @@
   (let [synced (durability/sync-ancestry! (.getParentFile file))]
     (when (anomaly/anomaly? synced) (unavailable :withdraw file (:anomaly/message synced)))))
 
-(defn ^{:stratum 1} any-unsettled
-  "The refusal for the first key in `unsettled-keys`, or nil when there is none."
-  [unsettled-keys]
-  (some (partial unsettled unsettled-keys) @unsettled-keys))
+(defn ^{:stratum 1} settled
+  "`thunk`'s result, a read or write of key `k` made holding its lock,
+   unless `k` is unsettled; `k` is noted when the thunk was a write whose
+   undo failed. Both happen under the lock, so a caller queued behind that
+   write is refused rather than reading it."
+  [unsettled-keys k thunk]
+  (or (unsettled unsettled-keys k) (noting-unsettled! unsettled-keys k (thunk))))
+
+(defn ^{:stratum 1} settled-listing
+  "`listing`, read under each key's lock, unless a key is unsettled once it
+   is done: then that key's refusal. A key's write can fail while the
+   listing waits for its lock, so this is checked after listing."
+  [unsettled-keys listing]
+  (or (some (partial unsettled unsettled-keys) @unsettled-keys) listing))
 
 (defn- ^{:stratum 1} with-io-failure
   "Run `thunk` at the store's file I/O boundary: a thrown exception becomes
