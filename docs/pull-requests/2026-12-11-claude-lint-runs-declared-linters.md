@@ -36,9 +36,10 @@ Every implement round's `:lint` gate passed, in 8-18 ms.
 The trace, checked against current main (054da05):
 
 1. `:lint` never ran a linter. With `:policy-packs` in ctx, it ran
-   `policy-pack/check-artifact`. No production code puts `:policy-packs` in a
-   gate ctx (`git grep ':policy-packs'` over `components/*/src` and
-   `bases/*/src` finds only the gate itself). Without packs, it called
+   `policy-pack/check-artifact`. The one production code path that sets
+   `:policy-packs` on a ctx is deployment's provision phase
+   (`phase_deployment/provision.clj`), and its gates are
+   `[:policy-pack :provision-validated]`, never `:lint`. Without packs, it called
    `check-unused-vars`, which returned `[]`. `gate/capabilities.clj` and
    `:lint/description` still described it as a clj-kondo gate.
 2. Implement gates see the curated, paths-only artifact. They do not see file
