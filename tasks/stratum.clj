@@ -25,7 +25,8 @@
    that no longer fits alongside the dispatcher in one file."
   (:require
    [babashka.process :as p]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [task-messages :as msg]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -47,7 +48,7 @@
   (doseq [f files]
     (let [{:keys [exit err]} (p/sh "git" "add" "--" f)]
       (when-not (zero? exit)
-        (println "❌ Failed to re-stage" f "after autofix:" err)
+        (println (msg/t :severity/error) (msg/t :stratum/restage-failed {:file f}) err)
         (System/exit exit)))))
 
 (def ^{:stratum 0} ^:private budget-mode-env
@@ -72,8 +73,9 @@
    autofixing would risk silently staging work-in-progress the developer
    left out on purpose."
   [files]
-  (println "⚠️  Skipping autofix for partially-staged file(s) — checking only:"
-           (str/join ", " files))
+  (println (msg/t :severity/warning)
+           (msg/t :stratum/partially-staged-check-only)
+           (str/join (msg/t :list/separator) files))
   (let [{:keys [exit out err]} (apply p/sh {:out :string :err :string}
                                       "bb" "-Sdeps" stratum-lint-deps
                                       "-m" "stratum-lint.interface"
@@ -81,8 +83,7 @@
     (when-not (str/blank? out) (println out))
     (when-not (str/blank? err) (binding [*out* *err*] (println err)))
     (when-not (zero? exit)
-      (println "❌ Stratified-design lint failed — stage the file fully to"
-               "allow autofix, or fix headings by hand. Exit code:" exit)
+      (println (msg/t :severity/error) (msg/t :stratum/check-only-failed {:exit exit}))
       (System/exit exit))))
 
 (defn ^{:stratum 1} post-fix-lint!
@@ -102,14 +103,14 @@
                                       files)
         warn? (= "warn" (System/getenv budget-mode-env))]
     (when-not (str/blank? out)
-      (println (if warn? "⚠️" "❌")
-               "Stratified-design findings remain after autofix (often a namespace split needed for an over-budget file):")
+      (println (msg/t (if warn? :severity/warning :severity/error))
+               (msg/t :stratum/findings-remain))
       (println out))
     (when-not (str/blank? err) (binding [*out* *err*] (println err)))
     (cond
       (not (contains? #{0 1} exit))
       (do
-        (println "❌ Post-fix lint pass could not run — exit code:" exit)
+        (println (msg/t :severity/error) (msg/t :stratum/post-fix-check-failed {:exit exit}))
         (System/exit exit))
 
       (and (= 1 exit) (not warn?))
@@ -132,7 +133,7 @@
     (when-not (str/blank? err) (binding [*out* *err*] (println err)))
     (if-not (zero? exit)
       (do
-        (println "❌ Stratified-design lint could not auto-fix — exit code:" exit)
+        (println (msg/t :severity/error) (msg/t :stratum/autofix-failed {:exit exit}))
         (System/exit exit))
       (do
         (restage! files)
