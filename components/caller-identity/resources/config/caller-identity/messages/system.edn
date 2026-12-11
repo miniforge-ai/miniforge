@@ -1,0 +1,8 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:caller-identity/messages
+ {:anomalies.caller-identity/invalid-input "Caller identity inputs failed validation"
+  :anomalies.caller-identity/adapter-failed "The identity adapter failed instead of returning a value or an anomaly"
+  :anomalies.caller-identity/invalid-adapter-output "The identity adapter returned a value outside its port's contract"}}

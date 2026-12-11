@@ -161,6 +161,14 @@
    pass-through control."
   (into named-faults (filter #(= :pass-through-validate (:fixture/id %))) controls))
 
+(def ^{:stratum 1} refusal-fixtures
+  "Every fixture preflight must refuse."
+  (into named-faults other-refusals))
+
+(def ^{:stratum 1} rule-faults
+  "The broken-rule fixtures."
+  (filterv :fixture/rule mid-run-faults))
+
 (def ^{:stratum 1} rule-checks
   {:throws            throwing-check
    :assertion-error   asserting-check
@@ -169,6 +177,13 @@
    :rejects-first     reject-first-check})
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} fixtures
+  "Every fixture the scenario runs, for the report's fixture hash."
+  {:input         input-records
+   :runner        runner-fixtures
+   :etl           etl-fixtures
+   :shipped-packs shipped-packs})
 
 (def ^{:stratum 2} by-id
   "Runner fixtures by :fixture/id."

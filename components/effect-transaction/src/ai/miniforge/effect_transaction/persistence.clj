@@ -21,7 +21,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.codec :as codec]
    [ai.miniforge.effect-transaction.messages :as msg]
-   [clojure.edn :as edn]
+   [ai.miniforge.effect-transaction.wire-text :as wire-text]
    [clojure.java.io :as io])
   (:import
    [java.io File]
@@ -93,19 +93,25 @@
 
 (defn- ^{:stratum 1} read-file
   [^File file]
+  ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
   (try
-    (codec/<-wire (edn/read-string (slurp file :encoding "UTF-8")))
+    (codec/<-wire (wire-text/read-wire (slurp file :encoding "UTF-8")))
     (catch Exception ex
       (read-failure file ex))))
 
 (defn- ^{:stratum 1} persist!
+  "Publish `record` through `publish!`. Returns it with every instant an
+   Instant, as a later read gives it back, so it can be the next
+   transition's expected value."
   [^File target record publish!]
   (let [^File tmp (temp-file target)]
+    ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
     (try
-      (io/make-parents target)
-      (spit tmp (pr-str (codec/->wire record)) :encoding "UTF-8")
-      (publish! tmp target)
-      record
+      (let [stored (wire-text/normalize-instants record)]
+        (io/make-parents target)
+        (spit tmp (wire-text/print-wire (codec/->wire stored)) :encoding "UTF-8")
+        (publish! tmp target)
+        stored)
       (catch FileAlreadyExistsException _
         (id-conflict record))
       (catch Exception ex
@@ -185,3 +191,6 @@
       files
       (let [records (into [] xform files)]
         (or (some anomaly-value records) records)))))
+
+(comment
+  (read-record "/tmp/fx-store" (random-uuid)))

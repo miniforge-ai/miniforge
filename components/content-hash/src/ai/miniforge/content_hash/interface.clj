@@ -26,25 +26,12 @@
    miniforge-family repo (thesium-workflows, miniforge-fleet, etc.) that
    needs tamper-evident hashing of arbitrary EDN-shaped data."
   (:require
-   [ai.miniforge.content-hash.core :as core]))
+   [ai.miniforge.content-hash.digest :as digest]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} ^:private plain-printing
-  "The printer settings canonical EDN is printed under, whatever the caller
-   has bound. `clojure.main` binds `*print-namespace-maps*` true for `-m`,
-   `-e` and scripts, and a bound length or level limit truncates output."
-  {#'*print-length*         nil
-   #'*print-level*          nil
-   #'*print-meta*           false
-   #'*print-dup*            false
-   #'*print-readably*       true
-   #'*print-namespace-maps* false})
-
-;------------------------------------------------------------------------------ Layer 1
-
 ;; Canonical EDN
-(defn ^{:stratum 1} canonical-edn
+(defn ^{:stratum 0} canonical-edn
   "Return a deterministic EDN string for `x`.
 
    Maps are serialized with keys sorted under a stable, type-aware
@@ -52,7 +39,8 @@
    instants render as `#inst` literals whether they arrive as a
    `java.time.Instant` or a `java.util.Date`; other scalars pass
    through. Logically equal inputs produce identical output regardless
-   of original insertion order and of the caller's printer bindings.
+   of original insertion order, and regardless of the caller's printer
+   bindings except `*print-namespace-maps*`.
 
    Throws `IllegalArgumentException` in two cases, rather than hashing
    a value under a rendering nothing has checked or quietly losing one:
@@ -66,15 +54,15 @@
      (canonical-edn {:b 2 :a 1}) ;; => \"{:a 1, :b 2}\"
      (canonical-edn {:a 1 :b 2}) ;; => \"{:a 1, :b 2}\""
   [x]
-  (with-bindings plain-printing (core/canonical-edn x)))
+  (digest/canonical-edn x))
 
 ;; SHA-256 content hash
-(defn ^{:stratum 1} content-hash
+(defn ^{:stratum 0} content-hash
   "Compute the SHA-256 hex digest of `x`'s canonical EDN.
 
    Returns a lowercase 64-character hex string. Equal data produces equal
-   hashes, whatever the caller's printer bindings; distinct data produces
-   distinct hashes (with cryptographic probability).
+   hashes; distinct data produces distinct hashes (with cryptographic
+   probability).
 
    Throws the same `IllegalArgumentException` cases `canonical-edn`
    does — an unsupported `inst?` type, or a map/set whose entries would
@@ -84,7 +72,4 @@
      (content-hash {:a 1 :b 2})
      ;; => \"c7e0...\" (64-char hex string)"
   [x]
-  (with-bindings plain-printing (core/content-hash x)))
-
-(comment
-  (canonical-edn {:a/x 1 :a/y 2}))
+  (digest/content-hash x))
