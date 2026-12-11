@@ -1,0 +1,111 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(audit-sink): a conformance fixture for audit sink adapters
+
+## Overview
+
+This PR adds `run-conformance` to the `audit-sink` interface. It runs the
+checks the hosting-target contract sets for need 5 against any `AuditSink`
+adapter. The in-memory sink passes them all. API surface class 1:
+in-process protocols and EDN values.
+
+## Motivation
+
+Issue #2734 asks for a port, a fake, a local adapter and a conformance
+fixture for each need. The port and the in-memory fake came in #2774. This
+is the second of three PRs for the audit sink; the directory adapter
+follows and must pass this fixture. A target owner's adapter, such as an
+object store with retention locks, qualifies the same way.
+
+## Layer
+
+Application: a test fixture over the port. It touches no disk or network
+itself.
+
+## Changes in Detail
+
+1. `conformance.clj`: the fixture. `conformance/checks.clj` holds what it
+   appends, how it tampers, and how it judges a read.
+   1. A target is a map. `:open` opens a sink over the target's storage;
+      opening again stands for a restart.
+   2. Two optional hooks tamper with what the target stores. `:rewrite!`
+      stores, in an entry's place, a well-formed entry for another record,
+      linked to the entry before. `:delete!` removes an entry. Only the
+      adapter's owner knows its storage, so the target supplies them.
+   3. Each check takes a fresh target, appends three records, and reads
+      through a sink opened after the appends.
+2. The checks:
+   1. `:check/append-read-roundtrip`: a fourth record is appended after a
+      restart. Receipts number all four from 1, with distinct digests.
+      After another restart, all four read back with those numbers and
+      digests, and a one-entry range reads back alone.
+   2. `:check/rewritten-middle-entry-detected`,
+      `:check/rewritten-last-entry-detected` and
+      `:check/deleted-newest-entries-detected`: after the tampering and a
+      restart, the read is a `chain-broken` anomaly.
+3. Outcomes are `:check/passed`, `:check/failed` or `:check/unrun`, as in
+   `agent-environment`'s fixture. A detection check whose hook the target
+   lacks is unrun, never passed. A check that throws fails, and the rest
+   still run.
+4. `interface.clj`: `run-conformance`, which calls the fixture.
+5. The hosting-target contract names the fixture under need 5.
+
+## Testing Plan
+
+1. `conformance_test.clj` runs the fixture against nine targets, defined
+   in `conformance_targets.clj`.
+   1. The in-memory sink passes every check. Each detection comes from its
+      own fault: `:chain/unlinked` for the middle entry,
+      `:chain/checkpoint-mismatch` for the last, `:chain/missing` for the
+      deleted ones.
+   2. A sink with a write cache, serving reads from its own appends until
+      a restart, passes every check. A fixture that read without a restart
+      would fail it.
+   3. A sink that reads back whatever it holds passes the roundtrip and
+      fails every detection check.
+   4. Four sinks fail the roundtrip:
+      1. One numbers from 1 again after a restart.
+      2. One loses appends made after a restart.
+      3. One gives every entry the same digest.
+      4. One reads past a range's end.
+   5. A target with no hooks leaves the detection checks unrun.
+   6. A sink that throws fails each check, and all four still run.
+2. Mutations of the fixture, each run once against both test namespaces.
+   1. Caught, twelve of thirteen:
+      1. A detection check passing without a chain-broken read.
+      2. A missing hook passed instead of unrun.
+      3. No catch around a check.
+      4. No restart before the roundtrip's fourth append, or before its
+         read.
+      5. The roundtrip ignoring its numbering, its whole read, or its
+         one-entry range.
+      6. Receipts' digests not checked.
+      7. No middle rewrite, or no last rewrite.
+      8. A detection check reading through the sink that appended.
+   2. Not caught: deleting only the newest entry instead of the two
+      newest. No adapter here detects one deletion and misses two.
+   3. The first run left five uncaught. One roundtrip read repeated
+      another and was removed; the broken and caching sinks in item 1
+      were added for the rest.
+3. The existing `interface_test.clj` passes unchanged.
+
+## Deployment Plan
+
+Nothing calls the fixture outside tests yet. The suite command that runs
+every need's fixture against a configured target is a later PR.
+
+## Related Issues/PRs
+
+1. Part of #2734.
+2. Builds on #2774, the port and the in-memory fake.
+
+## Checklist
+
+- [x] Fixture with the contract's three detection checks and a roundtrip
+- [x] In-memory sink passes it
+- [x] Tests show each check can fail
+- [ ] Directory adapter (next PR)

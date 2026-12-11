@@ -9,6 +9,7 @@
    an identity that can write both stores can defeat it."
   (:require
    [ai.miniforge.agent-environment.interface :as agent-environment]
+   [ai.miniforge.audit-sink.conformance :as conformance]
    [ai.miniforge.audit-sink.memory :as memory]
    [ai.miniforge.audit-sink.sink :as sink]))
 
@@ -29,6 +30,15 @@
    takes a string, keyword, UUID or integer `sink-id`."
   [entries ledger sink-id]
   (sink/->ChainedSink entries ledger (sink/ledger-key sink-id)))
+
+(defn ^{:stratum 0} run-conformance
+  "Run the checks every audit sink adapter must pass against targets from
+   `:make-target` (`conformance/run` says what a target holds). Returns one
+   `{:check/id :check/outcome :check/detail}` per check; only
+   `:check/passed` counts, and a check the target gives no hook for is
+   `:check/unrun`."
+  [opts]
+  (conformance/run opts))
 
 ;------------------------------------------------------------------------------ Layer 1
 
