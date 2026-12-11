@@ -30,7 +30,8 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]
    [malli.core :as m]
-   [malli.util :as mu])
+   [malli.util :as mu]
+   [slingshot.slingshot :refer [throw+]])
   (:import
    [java.io StringReader]))
 
@@ -131,6 +132,10 @@
     (is (= (repeat 3 (repeat 3 [:fault :anomalies.job-service/port-failed]))
            (map (comp (partial map failure) operations-with)
                 [{:now f/throwing} {:now inc} {:now (constantly "noon")}]))))
+  (testing "a clock that throws a keyword with throw+ is a fault from each operation; an Error propagates"
+    (is (= (repeat 3 [:fault :anomalies.job-service/port-failed])
+           (map failure (operations-with {:now #(throw+ :clock-gone)}))))
+    (is (thrown? AssertionError (operations-with {:now #(throw (AssertionError. "clock assert"))}))))
   (testing "a run id source that answers nil is a fault from submit!, the one operation that reads it"
     (is (= [:fault :anomalies.job-service/port-failed] (failure (submitted-with {:run-id (constantly nil)}))))))
 

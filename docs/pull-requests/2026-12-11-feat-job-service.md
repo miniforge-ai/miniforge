@@ -47,10 +47,10 @@ Application. One new opt-in component, `job-service`, added to the `job-service`
 4. `ceiling` and `config/job-service/ceilings.edn`: the most one job may ask for of each limit in a SubmitRequest's
    `resources`. The file is read and checked against `Ceilings` when the namespace loads. A missing or malformed file
    is a fault, not a throw, and `service` returns it when the ports carry no `:ceilings`.
-5. `injected`: calls the `:now` and `:run-id` functions and turns a throw or a value of the wrong type into a
-   `port-failed` fault.
+5. `injected`: calls the clock, the run id source and the job store. A throw becomes a `port-failed` fault, and so
+   does a clock or id source answering a value of the wrong type.
 6. `refusal` and the message catalog: one message per refusal subtype, and `caught?`, the `try+` selector for what
-   the service turns into a fault.
+   the service turns into a fault: anything thrown but an Error.
 7. Wiring: `deps.edn` paths, the `job-service` project and its `:necessary` list, and the opt-in brick list in
    `development/test/opt_in_profile_test.clj`.
 
@@ -78,11 +78,12 @@ Application. One new opt-in component, `job-service`, added to the `job-service`
    Workflows cannot declare inputs yet (the open item in `docs/architecture/job-service-api.md`), and `submit!`
    checks `inputs` only as a JSON object. A nonempty schema would advertise a requirement the service does not
    enforce.
-5. Injected clock and ids. The service calls `:now` and `:run-id` through `injected`. A throw, ex-info or an
-   Exception, or a value that is not an `Instant` or a UUID, becomes a `port-failed` fault, so `workflows`,
-   `inspect` and `submit!` answer an anomaly instead of throwing. An Error still propagates. The job-store port does
-   not wrap an adapter's throw the way the identity ports do, so a store adapter's throw is the one exception that
-   passes through; the follow-ups move that wrapping into `job-store`.
+5. Ports that throw. The service calls `:now`, `:run-id` and each job store operation through `injected`. Anything
+   thrown but an Error (ex-info, an Exception, or any object thrown with `throw+`) becomes a `port-failed` fault, and
+   so does a clock or id source answering a value that is not an `Instant` or a UUID. An anomaly a store returns passes
+   through unchanged. So `workflows`, `inspect`,
+   `submit!` and `readiness` answer an anomaly instead of throwing; only an Error propagates. The identity ports
+   already wrap their adapters the same way.
 6. Run persistence. `create-run!` returns only once the store holds the run, so a submit's answer never names a run
    the store lacks. A store that refuses the write answers `not-write-ready`. Its message says a retry with the same
    key is safe, which holds because the store admits a key once per scope.
@@ -117,8 +118,8 @@ Application. One new opt-in component, `job-service`, added to the `job-service`
    | `not-write-ready` | `:unavailable` | `not-write-ready` |
 
    Other anomalies pass through unchanged, with no `:job-service/error`: an identity adapter's fault, a store fault
-   such as `history-broken`, `run-id-taken` if an injected id source repeats, or a `port-failed` fault from the clock
-   or id source. The HTTP PR maps those to an `internal` code.
+   such as `history-broken`, `run-id-taken` if an injected id source repeats, or a `port-failed` fault from the clock,
+   the id source or the store. The HTTP PR maps those to an `internal` code.
 12. Simple versus easy. The easy option was to leave the tenant check to the Authorizer, one decision point. But then a
     cross-tenant read would answer `forbidden`, telling the caller that the run exists, and the answer would depend on
     each adapter. The service makes that comparison itself from data it already holds. Time, run ids, the catalog and
@@ -157,23 +158,26 @@ Application. One new opt-in component, `job-service`, added to the `job-service`
       one `invalid-ceilings`. `Ceilings` names exactly the limits the contract's `resources` takes.
    10. Replays and read: under an Authorizer that denies `:run/read`, a fresh submit answers the Job and its replay
        answers only the run id. A replay through an Authorizer that allows the read answers the run as it is now.
-   11. Injected ports: a clock that throws ex-info, one called with the wrong arity (an Exception) and one answering
-       a string are `port-failed` faults from `workflows`, `inspect` and `submit!`. A run id source answering nil is
-       one from `submit!`, the only operation that draws a run id.
+   11. Injected ports: a clock that throws ex-info, one called with the wrong arity (an Exception), one answering a
+       string and one that throws a keyword with `throw+` are `port-failed` faults from `workflows`, `inspect` and
+       `submit!`. A clock that throws an AssertionError propagates it. A run id source answering nil is a fault from
+       `submit!`, the only operation that draws a run id.
+   12. Store throws: a store whose create throws gives the fault from `submit!`, and one whose read throws gives it
+       from `inspect` and makes `readiness` report not ready.
 2. `inspect_test`, with caller-identity's conformance scenario behind its reference adapter:
    1. The owner and a principal granted reads of any run in the tenant read the run, as a valid `Job`.
    2. A same-tenant principal without that grant gets exactly the `forbidden` anomaly, with only the decision reason.
    3. A principal of another tenant gets the same answer for the run's id as for an unknown id.
    4. An unknown principal is `not-authenticated`. A malformed id is `invalid-request`.
-3. Counts: 10 tests, 37 assertions, 0 failures for `job-service` (`poly test project:js brick:job-service`); poly
+3. Counts: 11 tests, 42 assertions, 0 failures for `job-service` (`poly test project:js brick:job-service`); poly
    check OK; the opt-in profile test 2 tests, 7 assertions; clj-kondo and stratum-lint clean.
-4. Mutants: 39 of 39 caught, one per guard. A script applied each mutant, ran the two job-service test namespaces
-   through the shared JVM lock, and restored the file byte-identically, checked by SHA-256. 36 ran on 6dadfe3c1
-   after a passing baseline (10 tests, 37 assertions). The next commit, d92999343, changed the catch selector in
-   `injected` and `ceiling` and added `refusal/caught?`. The 12 mutants of those three files ran on d92999343 after
-   the same baseline and were caught: rows 35 to 37 are new there, and row 34 now narrows the new selector. Rows 28
-   to 39 cover Copilot's first review. The REPL comment blocks do not run when a namespace loads; each block's
-   samples were evaluated once to check they work.
+4. Mutants: 42 of 42 caught, one per guard. A script applied each mutant, ran the two job-service test namespaces
+   through the shared JVM lock, and restored the file byte-identically, checked by SHA-256. All 42 ran on 6486c313e
+   after a passing baseline (11 tests, 40 assertions). 8c0970e3b then widened `refusal/caught?`; the 12 mutants of
+   `injected`, `refusal` and `ceiling`, which use it, ran again on 8c0970e3b after a passing baseline (11 tests, 42
+   assertions) and were caught. Rows 38 and 39 are the new `caught?` mutants. Rows 28 to 42 cover Copilot's reviews
+   and the store wrapping. The REPL comment blocks do not run when a namespace loads; each block's samples were
+   evaluated once to check they work.
 
    | # | Mutant | File | Result |
    |---|---|---|---|
@@ -210,23 +214,27 @@ Application. One new opt-in component, `job-service`, added to the `job-service`
    | 31 | submission: the run id source is called unchecked | `ai/miniforge/job_service/service.clj` | caught |
    | 32 | Ports: a workflow with a nonempty input schema is accepted | `ai/miniforge/job_service/interface.clj` | caught |
    | 33 | answer: a value of the wrong type is used | `ai/miniforge/job_service/injected.clj` | caught |
-   | 34 | answer: a throw is not caught | `ai/miniforge/job_service/injected.clj` | caught |
-   | 35 | caught?: ex-info is not caught | `ai/miniforge/job_service/refusal.clj` | caught |
-   | 36 | caught?: an Exception is not caught | `ai/miniforge/job_service/refusal.clj` | caught |
-   | 37 | read-ceilings: an unreadable file throws | `ai/miniforge/job_service/ceiling.clj` | caught |
-   | 38 | now: the clock's answer is not checked | `ai/miniforge/job_service/injected.clj` | caught |
-   | 39 | run-id: the run id's answer is not checked | `ai/miniforge/job_service/injected.clj` | caught |
+   | 34 | called: a throw is not caught | `ai/miniforge/job_service/injected.clj` | caught |
+   | 35 | submit!: the store's create is called unwrapped | `ai/miniforge/job_service/service.clj` | caught |
+   | 36 | inspect: the store's read is called unwrapped | `ai/miniforge/job_service/service.clj` | caught |
+   | 37 | readiness: the store's probe read is called unwrapped | `ai/miniforge/job_service/service.clj` | caught |
+   | 38 | caught?: only an Exception is caught | `ai/miniforge/job_service/refusal.clj` | caught |
+   | 39 | caught?: an Error is caught too | `ai/miniforge/job_service/refusal.clj` | caught |
+   | 40 | read-ceilings: an unreadable file throws | `ai/miniforge/job_service/ceiling.clj` | caught |
+   | 41 | now: the clock's answer is not checked | `ai/miniforge/job_service/injected.clj` | caught |
+   | 42 | run-id: the run id's answer is not checked | `ai/miniforge/job_service/injected.clj` | caught |
 
 ## Size
 
-`bb pr-budget` counts 687 reportable lines, over the 600 ceiling. The PR opened at 566; the REPL comment blocks
-(18) and the fixes for Copilot's first review (140, 98 and 25, partly replacing earlier lines) brought it to 687. The
-commits count 123, 188, 137, 118, 0 (this doc), 18, 140, 98 and 25. The events operation and its cursor already
-moved to their own PR.
+`bb pr-budget` counts 724 reportable lines, over the 600 ceiling. The PR opened at 566. The REPL comment blocks (18),
+the fixes for Copilot's reviews (140, 98, 25 and 17, partly replacing earlier lines) and the job store wrapping (70)
+brought it to 724. The commits count 123, 188, 137, 118, 0 (this doc), 18, 140, 98, 25, 0, 70, 0, 17, 0 and 0. The
+events operation and its cursor already moved to their own PR.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the 87 lines over are the REPL comment blocks rule 210 asks for and the fixes for
-Copilot's first review (a read check on replay, the input-free catalog check, checked clock and id calls). Splitting the
-fixes into a later PR would merge the replay read bypass first.
+MINIFORGE_PR_BUDGET_OVERRIDE: the 124 lines over are the REPL comment blocks rule 210 asks for, the fixes for Copilot's
+reviews (a read check on replay, the input-free catalog check, checked clock and id calls, any non-Error throw caught)
+and the same check on job store calls. Splitting them into a later PR would merge the replay read bypass and the
+unchecked port calls first.
 
 ## Deployment Plan
 
@@ -246,16 +254,14 @@ Nothing deploys. The component is reached only through the opt-in `job-service` 
 5. An `internal` error code in `job-contract`, in the HTTP PR, for anomalies that carry no `:job-service/error`.
 6. Per-workflow input validation: once workflows declare inputs, `submit!` checks `inputs` against the
    descriptor's `input-schema`, and `Ports` accepts nonempty schemas.
-7. The `job-store` port wraps an adapter's throw as a fault, as the `caller-identity` ports do, so no exception
-   passes through the service.
 
 ## Rules Review Notes
 
 1. Each source namespace ends with a short REPL `(comment …)` block, as `languages/clojure` (210) asks. The
    interface's block builds a service from the test fixtures' ports.
-2. Catches use slingshot `try+` (211) with one predicate selector, `refusal/caught?`: ex-info data or an
-   Exception. A class-only `try+` with no other slingshot use is the form the rule rejects, and `catch Exception`
-   alone would miss ex-info under `try+`.
+2. Catches use slingshot `try+` (211) with one predicate selector, `refusal/caught?`: anything thrown but an Error.
+   A class-only `try+` with no other slingshot use is the form the rule rejects, and `catch Exception` alone would
+   miss ex-info and other `throw+` objects under `try+`.
 3. Test names keep the `-test` suffix and plain `testing` sentences used across those components.
 
 ## Related Issues/PRs
