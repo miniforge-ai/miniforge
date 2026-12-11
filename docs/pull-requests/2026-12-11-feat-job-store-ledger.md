@@ -112,8 +112,10 @@ which write commits each, and what a reader sees when a process stops between th
    `job-run/transition` and requires the stored run, history hash included. A missing record is `history-broken`
    with `:job-store/missing-event`. A changed event, a changed or redirected previous hash, or a run whose
    admission no longer gives its chain's start is `:job-store/link-mismatch`. A run changed outside its hashes
-   is `:job-store/replay-mismatch`. `uncommitted-events` reads through the same `chain`, so it refuses a broken
-   chain instead of reporting a committed record as uncommitted.
+   is `:job-store/replay-mismatch`. A stored revision that is not a natural number is
+   `:job-store/malformed-revision`, refused before the walk starts. An admission that no longer admits gives no
+   hash to end at, so a run that also lost its history hash is `link-mismatch` too. `uncommitted-events` reads
+   through the same `chain`, so it refuses a broken chain instead of reporting a committed record as uncommitted.
 6. **Authorization stays out of the store.** It answers for whatever scope or run it is named. A service
    that lists `["tenant-a"]` must first have the Authorizer approve tenant-wide listing; one that reads a run
    by id authorizes against the scope `read-run` returns before releasing the run.
@@ -145,7 +147,9 @@ which write commits each, and what a reader sees when a process stops between th
       `missing-event`. An event changed after commit is `link-mismatch`, and so are a revision-1 record whose
       previous hash alone was changed, a previous hash redirected to a copy of its record under another key, and a
       run whose admission no longer gives its chain's start; for these three both `run-history` and
-      `uncommitted-events` refuse. A run changed outside its hashes is `replay-mismatch`.
+      `uncommitted-events` refuse. So is a revision-0 run that lost both its admission time and its history
+      hash. A stored revision that is missing or a string is `malformed-revision` from both reads. A run changed
+      outside its hashes is `replay-mismatch`.
    2. A ledger that refuses everything makes every operation `store-unavailable`.
    3. `ledger-backed-store` refuses a value that is not a ledger store.
    4. A run entry naming this claim but another request digest is never returned: a replay is
@@ -167,10 +171,10 @@ which write commits each, and what a reader sees when a process stops between th
 3. `property_test`: 24 seeded random walks of valid transitions, alternating file and journal ledgers. Each
    walk appended to the store and read back after a reopen equals the walk done in memory: the run, the
    events, and no uncommitted events.
-4. Counts: 17 tests, 389 assertions, 0 failures for `job-store` (`poly test project:js brick:job-store:job-run`, on
-   06d4293f1); `job-run` 17 tests, 227 assertions; poly check OK. The ledger adapter passes the race check as #2808
+4. Counts: 17 tests, 392 assertions, 0 failures for `job-store` (`poly test project:js brick:job-store:job-run`, on
+   2c96b68da); `job-run` 17 tests, 227 assertions; poly check OK. The ledger adapter passes the race check as #2808
    now states it (revision 1, only the winner's event, the winner's run stored) on all three ledgers.
-5. Mutants: 40 of 40 caught. A script applied each mutant, ran the five job-store test namespaces, and restored the
+5. Mutants: 42 of 42 caught. A script applied each mutant, ran the five job-store test namespaces, and restored the
    file byte-identically, checked by SHA-256. Mutants 1 to 32 ran on 7bf9c8d37, with a passing baseline (14 tests,
    369 assertions). Mutants 33 to 38 cover the review fixes since (the retry bound, the recovery order and the
    listing order) and ran on 80bb79afa, with a passing baseline (17 tests, 385 assertions). Thirty-one of the first
@@ -182,7 +186,10 @@ which write commits each, and what a reader sees when a process stops between th
    conformance order check. Mutants 39 and 40, from the history link thread, ran on 720b2de88 with a passing
    baseline (17 tests, 389 assertions); both failed an assertion in `broken-history-test`. Mutant 39 fails the
    changed-event and redirected-previous cases; mutant 40 fails the case whose admission no longer gives its chain's
-   start.
+   start. Mutants 41 and 42, from the malformed-revision thread, ran on 2c96b68da with a passing baseline (17 tests,
+   392 assertions), with 39 and 40 again on the reshaped `chain`, all four caught. Mutant 41 drops the revision
+   check: both malformed-revision cases raise the original error from `pos?`. Mutant 42 lets a missing admitted
+   hash match a missing history hash and fails the revision-0 case. On that run mutant 40 also fails it.
 
 | # | Mutant | File | Result |
 |---|---|---|---|
@@ -226,26 +233,29 @@ which write commits each, and what a reader sees when a process stops between th
 | 38 | listed-runs: returns the scope list's order | `ai/miniforge/job_store/ledger.clj` | caught |
 | 39 | chain: a record's key is not checked | `ai/miniforge/job_store/ledger/entries.clj` | caught |
 | 40 | chain: the walk's end is not checked | `ai/miniforge/job_store/ledger/entries.clj` | caught |
+| 41 | chain: a stored revision is not checked before the walk | `ai/miniforge/job_store/ledger/entries.clj` | caught |
+| 42 | chain: no admitted hash matches no history hash | `ai/miniforge/job_store/ledger/entries.clj` | caught |
 
 1. Other checks: poly check OK; clj-kondo, stratum-lint and the stratum autofix are clean on every changed
    file; the pre-commit hook passed on every commit.
 
 ## Size
 
-`bb pr-budget` counts 705 reportable lines, over the 600 ceiling, measured from its merge base with
-`main`. It was 542 when the PR opened. Review found four faults in the adapter's own
-guarantees, and their fixes and tests added 163 lines:
+`bb pr-budget` counts 723 reportable lines, over the 600 ceiling, measured from its merge base with
+`main`. It was 542 when the PR opened. Review found five faults in the adapter's own
+guarantees, and their fixes and tests added 181 lines:
 
 1. A write that kept losing its compare-and-set retried forever inside a request.
 2. `uncommitted-events` could report committed events as uncommitted while appends ran.
 3. Listings of two scopes could return the same runs in different orders.
 4. The history chain trusted each record's previous hash.
+5. A stored run with a malformed revision made the history reads throw.
 
 They fix this adapter's own guarantees, so they stay with it rather than in a later PR.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 705 reportable lines. The lines over 600 are fixes from review to the ledger adapter's
-own guarantees (the bound on lost-race retries, the recovery read order, the listing order and the history link
-checks), with their tests.
+MINIFORGE_PR_BUDGET_OVERRIDE: 723 reportable lines. The lines over 600 are fixes from review to the ledger adapter's
+own guarantees (the bound on lost-race retries, the recovery read order, the listing order, the history link checks
+and the malformed-revision check), with their tests.
 
 ## Deployment Plan
 
