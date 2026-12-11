@@ -75,6 +75,9 @@ Measured over this repo's 6,439 tracked paths and the 63 rules of the shipped pa
    or files inside a submodule. The counts above are over tracked paths, so they do not change.
 6. A `.mdc` file whose `globs` or `excludeGlobs` holds a pattern that does not compile no longer compiles, and an
    EDN pack with one fails schema validation. The shipped packs and the pinned standards have none.
+7. A pack read without either check is refused where the rule's scope is applied. `compile-pack-checks` returns
+   an anomaly, so the gate blocks on the pack. `check-artifact` fails. The scanner skips the rule, and the judge
+   reports `:status :error` for it. Before, the pattern matched no path.
 
 ## Glob Classes in Inline Arrays
 
@@ -136,15 +139,34 @@ nothing reported it. The matcher treats each shape the same in `globs` and `excl
    refusing `{}` alone would be arbitrary.
 3. A `}` outside a group is a literal, as before.
 
-`glob/valid?` tells whether a pattern compiles. Loading refuses a rule whose pattern does not:
+`glob/valid?` tells whether a pattern compiles. Loading refuses a rule whose pattern does not, and so does each
+caller that applies a rule's scope:
 
 1. The rule schema checks every `:file-globs` and `:exclude-globs` pattern. The error sits at the pattern's index
    and names it: `'vendor/{a,b' is not a valid glob …`. The policy-pack loader validates EDN packs against it.
 2. `mdc->rule` fails the file: `frontmatter excludeGlobs has 'vendor/{a,b', which is not a valid glob …`. The pack
    compiles without that rule and lists the failure in its warnings, which `bb standards:pack` prints.
-3. Two paths still skip both checks, so a bad pattern from them still matches nothing. The CLI reads an EDN pack
-   named by `--pack` or `:repo/packs` without schema validation. The scanners that compile a standards directory
-   at run time drop the pack's warnings, so a refused rule is missing without notice there.
+3. Some packs skip both checks. The CLI reads an EDN pack named by `--pack` or `:repo/packs` with
+   `edn/read-string`, and an embedder passes `:policy-packs` to the gate as data. So each caller that applies a
+   rule's path scope checks the patterns again first. `policy-pack/scope-glob-anomaly` returns an `:invalid-input`
+   anomaly naming the rule, the key and the pattern, and the caller refuses the rule on it:
+   1. `compile-pack-checks` returns the anomaly for a pack holding such a rule, disabled rules included, since
+      resolving packs can enable a rule whose scope came from a disabled one. The gate then blocks with
+      `:policy-pack/compile-failed` before any check or judge call.
+   2. `check-artifact` fails with one `:policy-pack/invalid-glob` blocking entry and runs no rule.
+   3. The judge's `select-files-for-rule` returns the anomaly before listing a file, so `analyze-rule` reports
+      `:status :error` with its message. `analyze-rule-on-files` does the same.
+   4. The compliance scanner does not run such a content-scan rule and lists the anomaly under the scan result's
+      new `:rules-refused` key. This is the path `--pack` and `:repo/packs` reach. The CLI's `--semantic` pass
+      reads the compiled standards or the bundled pack, not `--pack`.
+
+   The other callers need no check. `analyze-rules-on-files` serves only the gate's judge, which holds rules from
+   packs `compile-pack-checks` accepted. The registry validates a pack against the schema when it registers.
+   `agent-behavior` uses scope to pick prompt guidance, from schema-validated user packs and the bundled packs.
+   Governance-provenance has no caller outside its tests.
+4. Two reporting gaps remain. `miniforge scan` and `miniforge pr-review` do not print `:rules-refused`; `scan.clj`
+   must be split (SL003) before it can be edited. The scanners that compile a standards directory at run time
+   drop the pack's warnings, so a rule the `.mdc` compiler refused is missing without notice there.
 
 All 225 globs in the bundled packs, and every glob in the 63 pinned `.mdc` files, compile.
 
@@ -153,7 +175,8 @@ All 225 globs in the bundled packs, and every glob in the 63 pinned `.mdc` files
 1. On the merged tree, run the suites of every touched component and of every caller of a changed function. The
    components are policy-pack, compliance-scanner, semantic-analyzer, gate and governance-provenance. The callers'
    tests are `phase.agent-behavior-test`, the mcp-context-server context-cache tests, and the cli `scan-test` and
-   `command-exit-code-test`.
+   `command-exit-code-test`. The scope-time refusal adds phase-deployment's `deploy-authority-test` and
+   workflow-compliance-scanner's `phases-test`, callers of `check-artifact` and the scanner.
 2. `clj-kondo` and stratum lint on every changed Clojure file: clean.
 3. New and changed tests:
    1. `glob_test`: each syntax form, and agreement with `PathMatcher` over a pattern × path table outside `**/`.
@@ -193,6 +216,15 @@ All 225 globs in the bundled packs, and every glob in the 63 pinned `.mdc` files
        pattern beside it has none. `mdc_compiler_test`: an unclosed and a nested group in `excludeGlobs`, and an
        unclosed group in `globs`, fail the file and name the key and pattern. In a pack the bad file counts as
        failed, its warning names the pattern, and the good file compiles.
+   11. `scope_refusal_test`, on a pack read with `edn/read-string`: `scope-glob-anomaly` names the rule, key and
+       pattern under either key and passes valid globs; `compile-pack-checks` refuses the pack, the rule disabled
+       or not; `check-artifact` blocks with one entry and finds nothing on the excluded file. `core_test`
+       (`analyze-rule-invalid-exclude-glob-test`): such a pack, read as the CLI's `safe-read-edn` reads it, over
+       a temp repo tracking `src/core.clj` and `vendor/a/x.clj`, gives `:status :error` naming `vendor/{a,b`,
+       and no prompt reaches the judge. `changed_files_test`: `analyze-rule-on-files` the same. `scan_test`:
+       the scanner runs the rule on no file and `:rules-refused` names it. The gate's `policy_pack_test`: an
+       acting semantic rule with such an exclusion blocks with `:policy-pack/compile-failed` naming the pattern,
+       and the judge never runs.
 4. The behavior-change counts above come from a Babashka script that runs both selections over `git ls-files`.
 5. Mutants of the tracked-file restriction, each loaded over `selection` in one JVM and run against
    `selection_test`; the source file was never edited, and its SHA-256 matched before and after:
@@ -226,9 +258,22 @@ All 225 globs in the bundled packs, and every glob in the 63 pinned `.mdc` files
    2. `mdc->rule` checking no glob: killed.
    3. `mdc->rule` checking only `globs`, or only `excludeGlobs`, each as its own mutant: each killed.
    4. `valid?` accepting every string: killed.
-9. The policy-pack, compliance-scanner and semantic-analyzer suites with the cli `scan-test`: 488 tests, 5133
-   assertions, all passing. The gate, governance-provenance, `phase.agent-behavior-test`, cli
-   `command-exit-code-test` and mcp-context-server context-cache suites: 405 tests, 1640 assertions, all passing.
+9. Mutants of the scope-time refusal, loaded the same way and run against `scope_refusal_test`, `core_test`,
+   `changed_files_test`, `selection_test`, `scan_test` and the gate's `policy_pack_test`. After each policy-pack
+   mutant the policy-pack interface was reloaded, since it holds the functions by value. All six source files'
+   SHA-256 matched before and after:
+   1. `select-files-for-rule` without the check: killed (`analyze-rule` sent `vendor/a/x.clj` and
+      `src/core.clj` to the judge).
+   2. `analyze-rule-on-files` without the check: killed.
+   3. The scanner without the check: killed (it flagged the files the exclusion names).
+   4. `compile-pack-checks` without the check: killed (the gate ran the judge).
+   5. `compile-pack-checks` checking only enabled rules: killed.
+   6. `check-artifact` without the check: killed.
+   7. `scope-glob-anomaly` checking only `:file-globs`: killed.
+10. The policy-pack, compliance-scanner and semantic-analyzer suites with the cli `scan-test`: 493 tests, 5159
+    assertions, all passing. The gate, governance-provenance, `phase.agent-behavior-test`, phase-deployment
+    `deploy-authority-test`, workflow-compliance-scanner `phases-test` and cli `command-exit-code-test` suites:
+    391 tests, 1611 assertions, all passing. Every bundled pack passes `compile-pack-checks`.
 
 ## Deployment Plan
 
@@ -250,5 +295,5 @@ on those rules upstream.
 - [x] Selection changes measured rule by rule over this repo
 - [x] Whole-repo scans read only files Git tracks
 - [x] A tracked-file listing that fails inside a work tree is reported, not taken for an empty scan
-- [x] A rule glob that does not compile is refused at load, and the error names the pattern
+- [x] A rule glob that does not compile is refused at load and where a rule's scope is applied, naming the pattern
 - [x] Suites of touched components and callers green on the merged tree
