@@ -48,7 +48,9 @@ language and are upgraded on their own schedule.
    the principal it acts for in `:material/principal-id`; each adapter adds and checks its own keys.
    `Authenticator` answers `{:identity/caller :identity/tenant :identity/principal}`, and the tenant comes from
    that answer, never from the request. `Authorizer` answers
-   `{:decision/allowed? :decision/reason :decision/policy-revision}`. The reference adapter, for local use and
+   `{:decision/allowed? :decision/reason :decision/policy-revision}` for an action on a run of one workflow: its
+   tenant, its owner, and the workflow by id and version. Discovery lists the workflows the caller may submit. A
+   read the `Authorizer` denies gets the answer an unknown run id gets. The reference adapter, for local use and
    tests, reads a static directory and trusts the caller id it is given. Signed-request authentication is planned
    in #2508 as an adapter concern; its scheme is not settled. TLS terminates at the platform ingress. A policy
    revision is the `Authorizer`'s own label, opaque to miniforge: `PolicyRevision` in `caller-identity`, visible

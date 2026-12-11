@@ -37,6 +37,11 @@
    ["carol" :run/control "alice" "tenant-a" :denied/not-granted]
    ["erin" :run/read "alice" "tenant-a" :denied/cross-tenant]])
 
+(defn ^{:stratum 0} every-workflow
+  "`scenario` with every member's grants covering both of its workflows."
+  [scenario]
+  (update scenario :directory/members update-vals #(assoc % :member/workflows #{"implement" "deploy"})))
+
 (deftest ^{:stratum 0} test-a-revision-hashes-the-tenant-id-and-grants-not-display-names
   (let [revision-of (fn [directory tenant] (revision/policy-revision directory (s/id tenant)))
         renamed (-> s/scenario
@@ -83,11 +88,23 @@
       (testing (str "given " actor " " action " on " owner "'s run → " reason)
         (let [acting (s/acting adapter harness actor)]
           (is (= reason (:decision/reason (ci/authorize adapter acting action (s/run owner run-tenant))))))))
+    (testing "given bob submitting a deploy run, a workflow his grants do not cover → workflow not granted"
+      (is (= :denied/workflow-not-granted
+             (:decision/reason (ci/authorize adapter (s/acting adapter harness "bob") :run/submit
+                                             (s/run "bob" "tenant-a" "deploy"))))))
     (testing "given material without a caller id, or an unknown caller → invalid input, unknown caller"
       (is (= :anomalies.caller-identity/invalid-input
              (anomaly/subtype (ci/authenticate adapter {:material/principal-id (s/id "alice")}))))
       (is (= :anomalies.caller-identity/unknown-caller
              (anomaly/subtype (ci/authenticate adapter (material "app-z" (s/id "alice")))))))))
+
+(deftest ^{:stratum 2} test-the-workflow-checks-catch-an-adapter-that-ignores-workflows
+  (testing "given grants that cover every workflow → exactly the workflow denials and the workflow edit fail"
+    (is (= #{:authorize/bob-submit-bob-deploy-run-in-tenant-a :authorize/carol-read-alice-deploy-run-in-tenant-a
+             :revision/workflow-grant-edit}
+           (set (map :check/id (remove :check/passed? (ci/check-adapter
+                                                       (assoc harness :build
+                                                              (comp ci/reference-adapter every-workflow))))))))))
 
 (deftest ^{:stratum 2} test-an-acting-context-the-directory-no-longer-supports-is-refused
   (let [alice (s/acting (ci/reference-adapter s/scenario) harness "alice")
