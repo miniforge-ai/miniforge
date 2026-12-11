@@ -126,8 +126,9 @@
    and those after it), joined, or nil when every stage has an order."
   [stages]
   (let [sorted (dag/topological-sort (into {} (map dependency-entry) stages))]
-    (when-not (:ok? sorted)
-      (str/join ", " (sort (get-in sorted [:error :data :cycle-nodes]))))))
+    (when-not (dag/ok? sorted)
+      (let [failure (dag/unwrap-anomaly sorted)]
+        (str/join ", " (sort (get-in failure [:anomaly/data :error-data :cycle-nodes])))))))
 
 (defn- ^{:stratum 1} plain-data? [x]
   (every? plain-node? (tree-seq coll? seq x)))

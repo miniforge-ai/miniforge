@@ -132,6 +132,11 @@
       (is (nil? (refusal (plan-of paired))))
       (is (not= (:plan/run-id (plan-of paired)) (:plan/run-id (plan-of question)))))))
 
+(deftest ^{:stratum 1} test-cycle-refusal-names-the-unordered-stages
+  (testing "given a first stage that depends on the last → the refusal names every stage the cycle leaves unordered"
+    (let [cyclic (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/dependencies] ["Check"])]
+      (is (= "Check, Ingest A, Join" (get-in (plan/admit cyclic nil) [:anomaly/data :names]))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-admission-gives-stable-ids

@@ -49,7 +49,8 @@ reuse, and survives JSON.
       printed text, so they can sort in a cycle by insertion order and
       equal maps hash apart); two
       stages with one name; a dependency on no stage; and a dependency
-      cycle.
+      cycle, naming the stages it leaves unordered (read through
+      dag-primitives' `ok?` and `unwrap-anomaly`, not the result map).
    2. With no prior plan, builds one: stages keep their declared data, gain
       a stable `:stage/id`, and list dependencies as stage ids.
    3. `:plan/hashes` hold content hashes of the pipeline, the environment
@@ -142,6 +143,8 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       `AtomicLong` in place of `10`, hashes as a record, a version of
       `1N` or an `AtomicLong`, pipeline info sorted by a comparator that
       throws on `:pipeline/stages`).
+   8. A first stage depending on the last is refused naming every stage
+      the cycle leaves unordered: `Check, Ingest A, Join`.
 2. `wire-test`: a plan round-trips through JSON unchanged; ids, names,
    families and dependencies are plain JSON; thirteen bad texts (not JSON,
    an EDN `#=` eval form, an unknown tag, a later version, a malformed
