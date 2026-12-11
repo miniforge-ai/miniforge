@@ -22,6 +22,7 @@
    read from this process, its oldest ancestor or a child the test
    starts; none is written by hand."
   (:require
+   [ai.miniforge.subprocess.config :as config]
    [ai.miniforge.subprocess.termination :as sut]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -154,14 +155,20 @@
 
 (deftest ^{:stratum 2} ownership-test
   (let [exited (Instant/now)
-        early (.minusSeconds exited 1)
+        cutoff (.minusMillis exited config/ownership-margin-ms)
+        early (.minusSeconds cutoff 1)
         late (.plusSeconds exited 1)
         refused {:stopped? false :refused :ownership-unknown}]
-    (testing "a member that started at or before the exit shows the group is the leader's: every member is stopped"
+    (testing "the margin covers the second a Linux start time can be off by"
+      (is (<= 1000 config/ownership-margin-ms)))
+    (testing "a member that started at least the margin before the exit shows the group is the leader's: every member is stopped"
       (let [[result signals] (stubbed-stop! exited [early late])]
         (is (= {:stopped? true :members 2} result))
         (is (= 2 (count signals))))
-      (is (= {:stopped? true :members 1} (first (stubbed-stop! exited [exited])))))
+      (is (= {:stopped? true :members 1} (first (stubbed-stop! exited [cutoff])))))
+    (testing "a member that started within the margin before the exit, or at it, does not count: refused"
+      (is (= [refused []] (stubbed-stop! exited [(.plusMillis cutoff 1)])))
+      (is (= [refused []] (stubbed-stop! exited [exited]))))
     (testing "only members that started after the exit: refused, nothing signalled"
       (is (= [refused []] (stubbed-stop! exited [late late]))))
     (testing "a member with no start time does not count"

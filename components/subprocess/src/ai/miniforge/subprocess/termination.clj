@@ -31,6 +31,7 @@
    The catches here are plain `try`: this component has no slingshot
    dependency (rule 211's first exemption)."
   (:require
+   [ai.miniforge.subprocess.config :as config]
    [clojure.string :as str])
   (:import
    (java.io File)
@@ -154,20 +155,27 @@
 
 (defn ^{:stratum 0} ownership-shown?
   "True when one of `members`, handles for the processes listed in the
-   group an exited leader led, started at or before `exited`, the instant
-   that leader's exit was seen. The group's id only becomes free once
-   every process holding it as group or session id has exited, which is
-   after the leader's exit, so a process that took the id since started
-   after it: a member that started at or before the exit is the leader's,
-   the id was never freed, and so every member is the leader's. A member
-   with no start time does not count, and nil `exited` shows nothing."
-  [members exited]
+   group an exited leader led, started at least `margin-ms` before
+   `exited`, the instant that leader's exit was seen. The group's id only
+   becomes free once every process holding it as group or session id has
+   exited, which is after the leader's exit, so a process that took the
+   id since started after it: a member that started before the exit is
+   the leader's, the id was never freed, and so every member is the
+   leader's. The margin is there because on Linux the JDK reads a start
+   time as the boot time in whole seconds plus the start tick, which can
+   be off by up to about 1 s: a process that took the id just after the
+   exit could read as started before it. A member that started within the
+   margin does not count, which can refuse a stop of the leader's own
+   members and leave them running; neither does a member with no start
+   time, and nil `exited` shows nothing."
+  [members ^Instant exited margin-ms]
   (boolean
    (and exited
-        (some (fn [^ProcessHandle handle]
-                (when-let [^Instant start (.orElse (.startInstant (.info handle)) nil)]
-                  (not (.isAfter start ^Instant exited))))
-              members))))
+        (let [cutoff (.minusMillis exited (long margin-ms))]
+          (some (fn [^ProcessHandle handle]
+                  (when-let [^Instant start (.orElse (.startInstant (.info handle)) nil)]
+                    (not (.isAfter start cutoff))))
+                members)))))
 
 (defn- ^{:stratum 0} process-slice
   "Wait up to `left-ns` for `process`: true once it exited, false when it
@@ -269,8 +277,9 @@
 
    `leader` carries :exited, the instant its exit was seen, recorded
    before any listing. Members are signalled only when one of them
-   started at or before it (`ownership-shown?`); otherwise the stop is
-   refused as :ownership-unknown and they keep running. If the group
+   started at least `config/ownership-margin-ms` before it
+   (`ownership-shown?`); otherwise the stop is refused as
+   :ownership-unknown and they keep running. If the group
    emptied and another process took its id, the members listed would be
    that process's. Refusing can leave the leader's own processes running;
    that is chosen over signalling processes not shown to be its. A group
@@ -290,7 +299,8 @@
         (cond
           refusal                     {:stopped? false :refused refusal}
           (nil? (get again own-pid))  {:stopped? false :refused :unlisted}
-          (and (seq members) (not (ownership-shown? members (:exited leader))))
+          (and (seq members)
+               (not (ownership-shown? members (:exited leader) config/ownership-margin-ms)))
           {:stopped? false :refused :ownership-unknown}
           :else
           (do (signal-handles! false members)

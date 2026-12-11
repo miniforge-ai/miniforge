@@ -29,7 +29,7 @@
   (:import
    (java.io BufferedReader InputStreamReader)
    (java.lang ProcessHandle)
-   (java.time Instant)
+   (java.time Duration Instant)
    (java.util.concurrent TimeUnit TimeoutException)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -72,6 +72,17 @@
   [^Process process]
   (.close (.getOutputStream process))
   (.waitFor process))
+
+(defn- ^{:stratum 0} outlive-margin!
+  "Wait until each of `handles` started more than the ownership margin
+   ago, by the start time `stop-group!` reads, as the members an agent
+   leaves after running a while did. A handle with no start time is not
+   waited for."
+  [handles]
+  (doseq [^ProcessHandle h handles]
+    (when-let [^Instant start (.orElse (.startInstant (.info h)) nil)]
+      (let [left (.toMillis (Duration/between (Instant/now) (.plusMillis start (inc sut/ownership-margin-ms))))]
+        (when (pos? left) (Thread/sleep left))))))
 
 (defn- ^{:stratum 0} clean-up!
   "Test cleanup: the test's own children that are still running."
@@ -135,6 +146,7 @@
             left (handles (printed-pids leader-process 2))]
         (try
           (is (= 2 (count left)))
+          (outlive-margin! left)
           (is (zero? (exit! leader-process)))
           (is (every? #(.isAlive ^ProcessHandle %) left))
           (is (= {:stopped? true :members 2} (sut/stop-group! (assoc leader :exited (Instant/now)) grace-ms)))

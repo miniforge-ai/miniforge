@@ -33,6 +33,12 @@
    :subprocess/max-captured-bytes in config/subprocess/capture.edn."
   config/max-captured-bytes)
 
+(def ^{:stratum 0} ownership-margin-ms
+  "How long before an exited leader's :exited a member of its group must
+   have started for `stop-group!` to treat the group as the leader's:
+   :subprocess/ownership-margin-ms in config/subprocess/termination.edn."
+  config/ownership-margin-ms)
+
 (def ^{:stratum 0} output-limit-exit-code
   "Exit code for a child its caller stopped because a stream passed the
    capture limit. 141 is 128 + SIGPIPE, what a shell reports for a writer
@@ -119,7 +125,8 @@
    for a group id not above 1, this process or its group, a leader whose
    start time is unknown, and a leader pid that is live now (the leader
    itself or another process with its pid). Also refused, as
-   :ownership-unknown, when no listed member started at or before
+   :ownership-unknown, when no listed member started at least the
+   configured margin (config/subprocess/termination.edn) before
    `leader`'s :exited, the instant its exit was seen, which the caller
    records before calling: the group's id may then have been freed and
    taken by another process. Pid 1 and this process are never signalled.

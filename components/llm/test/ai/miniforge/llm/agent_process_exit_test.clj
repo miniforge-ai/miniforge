@@ -33,6 +33,7 @@
   (:import
    [java.io BufferedReader InputStreamReader]
    [java.lang ProcessHandle]
+   [java.time Duration Instant]
    [java.util.concurrent RejectedExecutionException TimeUnit TimeoutException]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -134,6 +135,17 @@
   (when-not (contains? (sut/processes reg) process)
     (deliver left true)))
 
+(defn- ^{:stratum 0} outlive-margin!
+  "Wait until each of `handles` started more than the ownership margin
+   ago, by the start time `stop-group!` reads, as the members an agent
+   leaves after running a while did. A handle with no start time is not
+   waited for."
+  [handles]
+  (doseq [^ProcessHandle h handles]
+    (when-let [^Instant start (.orElse (.startInstant (.info h)) nil)]
+      (let [left (.toMillis (Duration/between (Instant/now) (.plusMillis start (inc process-tree/ownership-margin-ms))))]
+        (when (pos? left) (Thread/sleep left))))))
+
 (defn- ^{:stratum 0} elapsed-ms
   [start-ns]
   (quot (- (System/nanoTime) start-ns) group-stops/nanos-per-ms))
@@ -233,6 +245,7 @@
             left (vec (live-handles (map parse-long (take 2 (output-lines process)))))]
         (try
           (is (= 2 (count left)))
+          (outlive-margin! left)
           (.close (.getOutputStream process))
           (is (.waitFor process exit-wait-ms TimeUnit/MILLISECONDS))
           (group-stops/await! (#'agent-processes/exit-stop-grace-ms))
@@ -324,6 +337,7 @@
             eof (future (doall (drop 2 lines)))]
         (try
           (is (= 2 (count left)))
+          (outlive-margin! left)
           (.close (.getOutputStream process))
           (is (.waitFor process exit-wait-ms TimeUnit/MILLISECONDS))
           (is (every? gone? left) "the child and grandchild were stopped")
