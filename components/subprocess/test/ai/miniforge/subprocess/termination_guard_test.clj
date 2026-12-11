@@ -96,6 +96,35 @@
       (is (nil? (sessions {})))
       (is (nil? (sessions nil))))))
 
+(deftest ^{:stratum 0} group-leader-session-test
+  (let [own (ProcessHandle/current)
+        pid (.pid own)
+        ;; The session the leader was started in, before its setsid ran:
+        ;; this process's parent's pid, read, never written by hand.
+        inherited (.pid ^ProcessHandle (.get (.parent own)))
+        ;; A Process whose handle is this live process: group-leader only
+        ;; reads it, and the session listing is stubbed.
+        process (proxy [Process] [] (toHandle [] own))
+        reads (atom 0)
+        leader (fn [& ids]
+                 (reset! reads 0)
+                 (with-redefs [sut/process-sessions (fn [_ _]
+                                                      (let [n (swap! reads inc)]
+                                                        (some->> (nth ids (dec (min n (count ids)))) (hash-map pid))))]
+                   (sut/group-leader process)))]
+    (testing "a session id that is never the leader's pid in session-reads listings: no :session, and the stop is refused"
+      (let [result (leader inherited)]
+        (is (= sut/session-reads @reads))
+        (is (= pid (:pid result)))
+        (is (not (contains? result :session)))
+        (is (= :session-unknown (sut/session-refusal result {pid inherited} [pid])))))
+    (testing "the pid read once setsid has run: kept"
+      (is (= pid (:session (leader inherited inherited pid))))
+      (is (= 3 @reads)))
+    (testing "no session ids, as on macOS: one listing, no :session"
+      (is (not (contains? (leader nil) :session)))
+      (is (= 1 @reads)))))
+
 (deftest ^{:stratum 0} an-unwritable-temp-dir-gives-no-listing-test
   (testing "the listing's temp file cannot be made, in a read-only or a missing directory: nil, which group-refusal refuses as :unlisted"
     (let [dir (.toFile (Files/createTempDirectory "ps-groups-ro" (make-array FileAttribute 0)))]

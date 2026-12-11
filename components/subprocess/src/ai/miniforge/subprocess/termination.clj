@@ -280,20 +280,24 @@
    it runs: `stop-group!` stops the group it leads only while that pid is
    not another process's, and only members in its session. :session is
    from `process-sessions`, listed again, up to `session-reads` times in
-   all, while the process runs and its session id is not its pid. It is
-   nil where the listing gives no session ids, as on macOS, or does not
-   list the process. Nil for a Process with no native handle."
+   all, while the process runs and its session id is not its pid, and is
+   kept only when it is the pid: any other id is the session the process
+   was started in, before the launcher's setsid ran, and its members are
+   not the process's. Left out where no read gives the pid, where the
+   listing gives no session ids, as on macOS, or does not list the
+   process. Nil for a Process with no native handle."
   [^Process process]
   (try
-    (let [handle (.toHandle process)
-          pid    (.pid handle)]
-      {:pid     pid
-       :start   (.orElse (.startInstant (.info handle)) nil)
-       :session (loop [n 1]
-                  (let [session (get (process-sessions nil listing-timeout-ms) pid)]
-                    (if (and session (not= session pid) (< n session-reads) (.isAlive handle))
-                      (recur (inc n))
-                      session)))})
+    (let [handle  (.toHandle process)
+          pid     (.pid handle)
+          session (loop [n 1]
+                    (let [session (get (process-sessions nil listing-timeout-ms) pid)]
+                      (cond
+                        (= pid session) session
+                        (and session (< n session-reads) (.isAlive handle)) (recur (inc n)))))]
+      (cond-> {:pid   pid
+               :start (.orElse (.startInstant (.info handle)) nil)}
+        session (assoc :session session)))
     (catch UnsupportedOperationException _ nil)))
 
 (defn ^{:stratum 2} stop-tree!

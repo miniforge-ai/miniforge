@@ -113,9 +113,9 @@
 (defn ^{:stratum 0} group-leader
   "The pid, start time and session id of `process`, a child started as
    the leader of a session of its own, read once it has started and
-   while it runs; :session is nil where ps gives no session ids, as on
-   macOS. Nil for a Process with no native handle. `stop-group!` takes
-   it."
+   while it runs; :session, its session id, is kept only when it is its
+   pid, and is left out where ps gives no session ids, as on macOS. Nil
+   for a Process with no native handle. `stop-group!` takes it."
   [process]
   (termination/group-leader process))
 
