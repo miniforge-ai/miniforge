@@ -22,7 +22,9 @@
   (:require
    [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-store.conformance-scenario :as sc]
-   [ai.miniforge.job-store.interface.protocol :as store]))
+   [ai.miniforge.job-store.interface.protocol :as store])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -78,6 +80,15 @@
   [s scopes]
   (mapv #(mapv :run/id (store/list-runs s %)) scopes))
 
+(defn- ^{:stratum 0} listed-in-order
+  "Three runs created newest first, alternating between two callers of one
+   tenant, as the tenant's and each caller's listing return them."
+  [s]
+  (doseq [[caller n seconds] [["gina" 14 2] ["hal" 15 1] ["gina" 16 0]]]
+    (store/create-run! s (assoc-in (sc/submission ["tenant-f" caller] (str "key-" n) :a n)
+                                   [:submission/admission :run/created-at] (.plusSeconds ^Instant sc/t0 seconds))))
+  (mapv #(mapv :run/id (store/list-runs s %)) [["tenant-f"] ["tenant-f" "gina"] ["tenant-f" "hal"]]))
+
 (defn- ^{:stratum 0} listing-summary
   "How many runs `scope` lists, and whether `run-id` is one of them."
   [s scope run-id]
@@ -112,6 +123,7 @@
         {:job-store/keys [admission events]} (store/run-history s (sc/id 1))
         scopes [["tenant-a"] ["tenant-a" "alice"] ["tenant-a/alice"] ["tenant-b"] ["tenant-c"]]
         listed (listed-ids s scopes)
+        ordered (listed-in-order s)
         race (raced s (sc/id 4) 0 [(first sc/path) sc/cancel])
         {admitted-at-once :at-once/created runs-at-once :at-once/runs}
         (created-at-once s ["tenant-d"] [["key-1" :a 7] ["key-1" :a 8] ["key-2" :a 9]])
@@ -144,4 +156,6 @@
      (sc/check :history/replays-to-the-hash [sc/path (:run/history-hash (peek walked))]
                [events (replayed-hash admission events)])
      (sc/check :history/refusals-leave-nothing-uncommitted [] (store/uncommitted-events s (sc/id 1)))
-     (sc/check :list/scoped [[(sc/id 1) (sc/id 6)] [(sc/id 1)] [(sc/id 10)] [(sc/id 4)] []] listed)]))
+     (sc/check :list/scoped [[(sc/id 1) (sc/id 6)] [(sc/id 1)] [(sc/id 10)] [(sc/id 4)] []] listed)
+     (sc/check :list/oldest-first-in-every-scope [[(sc/id 16) (sc/id 15) (sc/id 14)] [(sc/id 16) (sc/id 14)] [(sc/id 15)]]
+               ordered)]))
