@@ -30,6 +30,8 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defrecord ^{:stratum 0} Hashes [pipeline environment inputs])
+
 (def ^{:stratum 0} ^:private admitted
   (plan/admit {:request/key      "nightly/2026-12-10"
                :request/pipeline {:pipeline/name   "Wire"
@@ -86,7 +88,9 @@
              [:wire/not-admitted (assoc admitted :plan/run-id (random-uuid))]
              [:wire/not-admitted (update-in admitted [:plan/stages 0 :stage/config :limit] inc)]
              [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :at] same-moment)]
-             [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :limit] (java.util.concurrent.atomic.AtomicLong. 10))]]]
+             [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :limit] (java.util.concurrent.atomic.AtomicLong. 10))]
+             [:wire/not-admitted (update admitted :plan/hashes map->Hashes)]
+             [:wire/not-admitted (assoc admitted :plan/version (java.util.concurrent.atomic.AtomicLong. 1))]]]
       (is (= reason (refusal-reason (plan/encode value))) (pr-str reason)))))
 
 ;------------------------------------------------------------------------------ Layer 2

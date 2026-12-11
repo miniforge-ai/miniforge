@@ -61,6 +61,8 @@
 
 (defrecord ^{:stratum 0} Connector [handle])
 
+(defrecord ^{:stratum 0} Hashes [pipeline environment inputs])
+
 (defn- ^{:stratum 0} refusal [x]
   (when (anomaly/anomaly? x) [(:anomaly/type x) (get-in x [:anomaly/data :refusal/reason])]))
 
@@ -168,6 +170,9 @@
                [:admit/invalid-prior request {:plan/version 1}]
                [:admit/invalid-prior request (assoc-in admitted [:plan/stages 0 :stage/config] {:changed true})]
                [:admit/invalid-prior request (assoc admitted :plan/run-id (random-uuid))]
+               [:admit/invalid-prior request (update admitted :plan/hashes map->Hashes)]
+               [:admit/invalid-prior request (assoc admitted :plan/version (java.util.concurrent.atomic.AtomicLong. 1))]
+               [:admit/invalid-prior request (assoc admitted :plan/version 1N)]
                [:admit/invalid-prior limited (assoc-in limited-plan limit-path 10N)]
                [:admit/invalid-prior limited (assoc-in limited-plan limit-path (java.util.concurrent.atomic.AtomicLong. 10))]]]
         (is (= [:invalid-input reason] (refusal (plan/admit bad prior))) (pr-str reason))))))

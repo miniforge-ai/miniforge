@@ -88,6 +88,7 @@
                         :prior prior-key}]
     (cond
       (not valid?)                                    (refusal :invalid-input :admit/invalid-prior {})
+      (not (checks/plain-plan? prior))                (refusal :invalid-input :admit/invalid-prior {})
       (not= key prior-key)                            (refusal :invalid-input :admit/key-mismatch mismatch)
       (not= (:plan/hashes plan) (:plan/hashes prior)) (refusal :conflict :admit/conflict {:key key})
       (checks/request-problem prior-request)          (refusal :invalid-input :admit/invalid-prior {})
@@ -116,14 +117,17 @@
    pipeline hash, and the plan built from it is equal. A plan altered
    outside admission (an extra or self-dependent stage, a changed stage
    config, a value that is not plain data, an id that does not derive) is
-   not. The pipeline is hashed only once the checks pass, since hashing
-   throws on some values the checks refuse."
+   not, nor is a plan holding a record, a mutable number or another
+   number spelling anywhere, its hashes and version included. The pipeline
+   is hashed only once the checks pass, since hashing throws on some
+   values the checks refuse."
   [plan]
   (let [key      (:plan/request-key plan)
         pipeline (source/plan-pipeline plan)
         request  {:request/key      key
                   :request/pipeline pipeline}]
-    (and (nil? (checks/request-problem request))
+    (and (checks/plain-plan? plan)
+         (nil? (checks/request-problem request))
          (let [hashes (assoc (:plan/hashes plan) :pipeline (source/pipeline-hash pipeline))]
            (= plan (build-plan request hashes))))))
 

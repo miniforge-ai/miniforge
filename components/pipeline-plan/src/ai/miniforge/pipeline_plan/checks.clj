@@ -143,5 +143,18 @@
       unknown      [:admit/unknown-dependency unknown]
       cycle        [:admit/dependency-cycle {:names cycle}])))
 
+(defn ^{:stratum 2} plain-plan?
+  "True when `plan` as a whole passes the value checks a request passes:
+   plain data that reads back from its canonical EDN, no collection map
+   keys, numbers in their one spelling. A record, a mutable number or
+   another spelling anywhere in it, its hashes and version included,
+   fails. Equality with a rebuilt plan does not catch these: a record of
+   hashes equals itself, and an AtomicLong of 1 equals 1."
+  [plan]
+  (and (plain-data? plan)
+       (reads-back? plan)
+       (not (collection-keyed? plan))
+       (not (numbers-spelled-apart? plan))))
+
 (comment
   (request-problem {:request/key "k" :request/pipeline {:pipeline/name "p" :pipeline/stages []}}))
