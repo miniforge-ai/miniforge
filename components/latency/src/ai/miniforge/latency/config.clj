@@ -34,12 +34,14 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} checked
-  "`config` when it conforms to `Config`; else throws, naming each failing key and why."
+  "`config` when it conforms to `Config`; else throws, naming each failing key and why, in full whatever
+   print limits the caller has bound."
   [config]
   (if (m/validate schema/Config config)
     config
     (let [errors (me/humanize (m/explain schema/Config config))
-          named (binding [*print-namespace-maps* false] (pr-str errors))]
+          named (binding [*print-namespace-maps* false *print-length* nil *print-level* nil *print-meta* false]
+                  (pr-str errors))]
       (throw (ex-info (t :latency/invalid-config {:errors named}) {:resource resource :errors errors})))))
 
 ;------------------------------------------------------------------------------ Layer 2

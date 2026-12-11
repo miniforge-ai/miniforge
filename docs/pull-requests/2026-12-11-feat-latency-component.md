@@ -43,7 +43,7 @@ not a change within one bucket, so a part that moves a call across an edge is th
       throws leaves no span;
    3. `summary`: from a call span and the spans inside it, the call's milliseconds and bucket, each part
       name's milliseconds and share, the largest part (the first to appear among equals), and the call's
-      attributes.
+      attributes. The totals come from one pass over the spans.
 5. Registration: the root `:dev` and `:test` paths, and the `agent-environments` project, which is how CI
    tests the component until a default project uses it. It is not an opt-in brick.
 
@@ -81,20 +81,23 @@ Not instrumented here; each would time its own calls on its own clock:
       span;
    3. `summary` of an 11.5 s call with three observations, three checks and two pauses: each part's total
       and share, `:latency/waiting`, the pause largest, the attributes kept, a valid `Summary`. Equal parts
-      give the first to appear; no parts give no largest; a 0 ms call gives shares of 0.0; a call without
+      give the first to appear, also with 20 of them, past the size where a map keeps insertion order, in
+      either order; no parts give no largest; a 0 ms call gives shares of 0.0; a call without
       attributes gives none.
 2. `config_test`: the shipped buckets and their edges. Refused, naming the failing key: edges out of order,
    equal edges, an edge of 0, a bucket without an edge, a bucket with an unknown key, an unqualified bucket
    name, no buckets, buckets as a map, no `:latency/beyond`, and an unknown top-level key. No config at all
-   is refused; a good config is returned as given. With bad shipped buckets, `timed` throws before its work
+   is refused; a good config is returned as given. With the caller's `*print-length*` and `*print-level*`
+   at 0, the message still names the failing key. With bad shipped buckets, `timed` throws before its work
    runs.
-3. Mutations, one at a time in one JVM, each reverted byte-identical: 19 mutants, each caught. They make an
+3. Mutations, one at a time in one JVM, each reverted byte-identical: 23 mutants, each caught. They make an
    edge inclusive, drop the name beyond the edges, reverse a span's duration, read the clock after the thunk,
-   read the buckets after the thunk,
-   pick the last of equal parts or the smallest part as the largest, divide by a 0 ms call, drop the call's
-   attributes, bucket a span by its start or a summary by a fixed name, accept equal edges, an edge of 0, a
-   bucket with an unknown key, no buckets or an unknown top-level key, skip the config check, bucket every
-   duration as 0 ms, and sum every span into each part.
+   read the buckets after the thunk, pick the last of equal parts or the smallest part as the largest, break
+   ties in map order, divide by a 0 ms call, drop the call's attributes, bucket a span by its start or a
+   summary by a fixed name, accept equal edges, an edge of 0, a bucket with an unknown key, no buckets or an
+   unknown top-level key, skip the config check, keep the caller's print length or print level, bucket every
+   duration as 0 ms, keep only each part's last span, and total every part as 0. Binding `*print-meta*` to
+   false has no mutant: the errors carry no metadata, so no test can tell it apart.
 4. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan

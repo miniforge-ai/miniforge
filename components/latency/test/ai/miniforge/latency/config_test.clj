@@ -56,6 +56,11 @@
       (let [thrown (try (config/checked bad) nil (catch clojure.lang.ExceptionInfo e e))]
         (is (contains? (:errors (ex-data thrown)) failing))
         (is (re-find (re-pattern (str failing)) (str (ex-message thrown)))))))
+  (testing "given the caller's print limits at 0 → the message still names the failing key"
+    (let [thrown (binding [*print-length* 0 *print-level* 0]
+                   (try (config/checked (assoc (config-of 100) :latency/edge 5)) nil
+                        (catch clojure.lang.ExceptionInfo e e)))]
+      (is (re-find #":latency/edge" (str (ex-message thrown))))))
   (testing "given no config at all → refused"
     (is (thrown? clojure.lang.ExceptionInfo (config/checked nil))))
   (testing "given an edge of 0 → refused at that edge, not only as out of order"

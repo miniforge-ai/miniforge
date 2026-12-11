@@ -54,10 +54,9 @@
   [call parts]
   (let [total (:span/ms call)
         names (distinct (map :span/name parts))
-        by-name (into {} (map (fn [part-name]
-                                [part-name (transduce (comp (filter #(= part-name (:span/name %))) (map :span/ms))
-                                                      + parts)]))
-                      names)
+        by-name (reduce (fn [totals {part-name :span/name ms :span/ms}]
+                          (assoc totals part-name (+ (get totals part-name 0) ms)))
+                        {} parts)
         share #(if (pos? total) (double (/ % total)) 0.0)]
     (cond-> {:summary/name (:span/name call)
              :summary/ms total

@@ -69,6 +69,10 @@
     (is (m/validate latency/Summary result)))
   (testing "given parts of equal time → the first to appear is the largest"
     (is (= :b (:summary/largest (latency/summary (span :call 10) [(span :b 5) (span :a 5)])))))
+  (testing "given more equal parts than a small map holds in order → the first to appear, either way round"
+    (doseq [order [(range 20) (reverse (range 20))]]
+      (let [parts (map #(span (keyword (str "part-" %)) 5) order)]
+        (is (= (:span/name (first parts)) (:summary/largest (latency/summary (span :call 100) parts)))))))
   (testing "given no parts → no parts and no largest"
     (is (= [{} nil] ((juxt :summary/parts :summary/largest) (latency/summary (span :call 10) [])))))
   (testing "given a call of 0 ms → every share 0.0"
