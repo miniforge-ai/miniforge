@@ -168,7 +168,10 @@
           (git! dir "config" "core.sshCommand" before)
           (is (:keys (fix-trust/approve! dir)))
           (git! dir "config" "core.sshCommand" after)
-          (is (= :fix-git-config-changed (:reason (run-fix! dir (fn []) {})))))
+          (let [result (run-fix! dir (fn []) {})]
+            (is (= :fix-git-config-changed (:reason result)))
+            ;; The key itself, not only the digest of the files it names.
+            (is (some #{"core.sshcommand"} (:changed result)))))
         (finally (fs/delete-tree base))))))
 
 ;------------------------------------------------------------------------------ Layer 1
@@ -241,6 +244,29 @@
             (is (= ["filter.*.clean"] (:keys result))))
           (is (not (fs/exists? marker)))
           (finally (fs/delete-tree base)))))))
+
+(deftest ^{:stratum 1} ssh-linked-into-the-checkout-is-refused-test
+  (testing "no ssh command is configured, and ssh in a PATH directory outside the checkout links to a checkout file: refused at approval and at admission, naming ssh; the file never runs"
+    (let [{:keys [base dir marker]} (unapproved-checkout!)
+          bin (str (fs/path base "bin"))
+          linked (io/file dir "tools-ssh")
+          env (assoc (release/local-git-env) "PATH" (str bin ":" (System/getenv "PATH")))]
+      (try
+        (fs/create-dirs bin)
+        (spit linked (str "#!/bin/sh\ntouch '" marker "'\n"))
+        (.setExecutable linked true)
+        (fs/create-sym-link (fs/path bin "ssh") (.toPath linked))
+        (with-redefs [release/local-git-env (constantly env)]
+          (let [refused (fix-trust/approve! dir)]
+            (is (anomaly/anomaly? refused))
+            (is (= ["ssh"] (get-in refused [:anomaly/data :keys]))))
+          (is (not (fs/exists? (approved-file dir))))
+          (fix-trust/adopt! dir))
+        (let [result (run-fix! dir (fn []) {#'release/local-git-env (constantly env)})]
+          (is (= :fix-helper-in-worktree (:reason result)))
+          (is (= ["ssh"] (:keys result))))
+        (is (not (fs/exists? marker)))
+        (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} a-new-monitor-approves-the-config-it-starts-on-test
   (testing "a monitor with no saved state approves its checkout's config; a change after it is refused before ls-remote, also after another new monitor starts there"

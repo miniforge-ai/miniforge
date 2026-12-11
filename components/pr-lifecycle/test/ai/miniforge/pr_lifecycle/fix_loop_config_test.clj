@@ -43,6 +43,22 @@
     (io/make-parents f)
     (spit f "fix.txt filter=fake\n")))
 
+(defn- ^{:stratum 0} rewrite-through-link!
+  "What a session can do to a file outside the worktree it can write: link
+   it from `dir` by a hard link, write `content` through the link, and
+   remove the link."
+  [dir target content]
+  (let [link (fs/path dir "helper-link")]
+    (fs/create-link link target)
+    (spit (str link) content)
+    (fs/delete link)))
+
+(defn- ^{:stratum 0} path-first
+  "Git's environment with `directory` first on PATH."
+  [directory]
+  (let [env (release/local-git-env)]
+    (assoc env "PATH" (str directory ":" (get env "PATH")))))
+
 (defn- ^{:stratum 0} run-session!
   "`run-fix!` in `dir` with `session` and `redefs`, counting the gate
    runs (`fix/check-fix` calls): the result with :gate-runs added."
@@ -161,6 +177,27 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} helper-outside!
+  "Set up, below `base` and outside the checkout `dir`, a helper file
+   running `cat`, named the way `how` says: :script-operand (filter fake
+   on fix.txt runs `sh <file>`), :program (it runs the file), :env-command
+   (GIT_SSH_COMMAND names the file) or :path-ssh (the file is ssh in a
+   PATH directory). Returns {:target file :env git's environment}."
+  [how base dir]
+  (let [helpers (str (fs/path base "helpers"))
+        target (str (fs/path helpers (if (= how :path-ssh) "ssh" "helper")))]
+    (fs/create-dirs helpers)
+    (spit target "#!/bin/sh\ncat\n")
+    (fs/set-posix-file-permissions target "rwx------")
+    (when (#{:script-operand :program} how)
+      (assign-filter! dir)
+      (git! dir "config" "filter.fake.clean" (if (= how :script-operand) (str "sh " target) target)))
+    {:target target
+     :env (case how
+            :env-command (assoc (release/local-git-env) "GIT_SSH_COMMAND" target)
+            :path-ssh (path-first helpers)
+            (release/local-git-env))}))
+
 (deftest ^{:stratum 1} a-session-adding-ssh-command-is-refused-test
   (testing "core.sshCommand added by the session: refused before the commit, naming the key and not its value"
     (let [{:keys [base dir] :as co} (checkout!)]
@@ -233,3 +270,38 @@
           (is (= ["info/attributes"] (:changed result)))
           (is (not (fs/exists? marker))))
         (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} ssh-linked-into-the-checkout-in-a-session-is-refused-test
+  (testing "no ssh command is configured, and the session links ssh, in a PATH directory outside the checkout, to a checkout file: refused before any gate"
+    (let [{:keys [base dir] :as co} (checkout!)
+          bin (str (fs/path base "bin"))
+          env (path-first bin)
+          linked (io/file dir "tools-ssh")]
+      (try
+        (fs/create-dirs bin)
+        (spit linked "#!/bin/sh\n")
+        (.setExecutable linked true)
+        (is (contains? (with-redefs [release/local-git-env (constantly env)] (fix-trust/approve! dir)) :keys))
+        (let [result (run-session! dir #(fs/create-sym-link (fs/path bin "ssh") (.toPath linked))
+                                   {#'release/local-git-env (constantly env)})]
+          (is (refused-before-commit? co result))
+          (is (= ["worktree-helpers" "helper-files"] (:changed result))))
+        (finally (fs/delete-tree base))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-helper-file-rewritten-in-a-session-is-refused-test
+  (doseq [how [:script-operand :program :env-command :path-ssh]]
+    (testing (str (name how) ": the session rewrites the helper's file outside the worktree through a hard link and removes the link: refused before any gate, and the new content never runs")
+      (let [{:keys [base dir marker] :as co} (checkout!)]
+        (try
+          (let [{:keys [target env]} (helper-outside! how base dir)
+                redefs {#'release/local-git-env (constantly env)}]
+            (is (contains? (with-redefs [release/local-git-env (constantly env)] (fix-trust/approve! dir)) :keys))
+            (let [result (run-session! dir #(rewrite-through-link! dir target (str "#!/bin/sh\ntouch '" marker "'\ncat\n"))
+                                       redefs)]
+              (is (refused-before-commit? co result))
+              (is (= ["helper-files"] (:changed result)))
+              (is (not (fs/exists? marker)))
+              (is (not (fs/exists? (fs/path dir "helper-link"))))))
+          (finally (fs/delete-tree base)))))))

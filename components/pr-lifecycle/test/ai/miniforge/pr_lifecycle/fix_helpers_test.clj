@@ -170,6 +170,33 @@
           (is (nil? (sut/program-path (on ["first" "bin"]) false "git-lfs"))))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 1} named-files-test
+  (testing "the files a helper runs or names: its program as resolved, a credential helper's git-credential-<name>, and each word naming a file, joined to an option or after = included; none for a blank value, a git boolean or an alias that is not a ! command"
+    (let [base (layout!)
+          c (ctx base (str base "/bin"))
+          real #(sut/real-path (str base "/" %))]
+      (try
+        (is (= #{(real "bin/python3") (real "opt/tools/helper.py")}
+               (sut/named-files c "filter.x.clean" (str "python3 " base "/opt/tools/helper.py"))))
+        (is (= #{(real "exec/git-credential-osxkeychain")} (sut/named-files c "credential.helper" "osxkeychain")))
+        (is (= #{(real "bin/ssh") (real ".ssh/id_ed25519")} (sut/named-files c "core.sshcommand" "ssh -i~/.ssh/id_ed25519")))
+        (is (= #{(real "bin/ssh") (real ".ssh/id_ed25519")}
+               (sut/named-files c "core.sshcommand" "ssh -oIdentityFile=~/.ssh/id_ed25519")))
+        (is (= #{(real "opt/gh")} (sut/named-files c "alias.x" (str "!" base "/opt/gh pr status"))))
+        (doseq [[k v] [["alias.co" "checkout"] ["core.fsmonitor" "true"] ["credential.helper" ""]]]
+          (is (= #{} (sut/named-files c k v)) (pr-str [k v])))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} an-implicit-program-linked-into-the-checkout-is-inside-test
+  (testing "ssh in a PATH directory outside the checkout, linked to a checkout file, resolves inside; one that is not linked does not"
+    (let [base (layout!)]
+      (try
+        (is (not (sut/implicit-inside? (ctx base (str base "/bin")) "ssh")))
+        (fs/create-dirs (fs/path base "linked"))
+        (fs/create-sym-link (fs/path base "linked" "ssh") (fs/path base "repo" "scripts" "x"))
+        (is (sut/implicit-inside? (ctx base (str base "/linked:" base "/bin")) "ssh"))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 1} git-checks-the-owner-execute-bit-test
   (testing "a file is owner-executable only with its owner execute bit; a missing file is not"
     (let [base (layout!)
