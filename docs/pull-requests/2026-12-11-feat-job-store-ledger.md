@@ -65,7 +65,9 @@ which write commits each, and what a reader sees when a process stops between th
       first by `:run/created-at`, ties by run id, as the protocol states (#2808). The order cannot come from
       the lists: each takes ids in the order its writes land. A create that lists its run under the tenant,
       then pauses while another create runs whole, leaves the tenant list as `[A B]` and the caller list as
-      `[B A]`; a create refused after its tenant list write and retried later does the same.
+      `[B A]`; a create refused after its tenant list write and retried later does the same. Ties use
+      `java.util.UUID/compareTo`, which compares signed longs, so a future paging cursor must be compared by
+      the store, not by clients as strings.
    5. So a create cut off at any write leaves nothing a listing shows, and a run that exists is in every
       list of its scope, because the lists are written before it. No list holds an id twice, since an id is
       added only when absent and two writers of one list cannot both succeed. Replaying the submission
