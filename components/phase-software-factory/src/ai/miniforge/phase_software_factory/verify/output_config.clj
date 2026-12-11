@@ -79,8 +79,9 @@
   "The message of the exception `poly test` throws for a test statement it
    could not run, `Error while evaluating form (do ...)`. That exception's
    data is the trailing `{:form (do ...)}` map, so only a line holding this
-   message has poly's trailer to strip. The line can start with the
-   exception: output the test writes meanwhile can split poly's line."
+   message has poly's trailer to strip. Poly prints the exception twice:
+   after its `Couldn't run test statement` prefix, and again as the head
+   of its stack trace, a line that starts with the exception."
   "Error while evaluating form")
 
 (def ^{:stratum 0} max-compile-errors
