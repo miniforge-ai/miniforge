@@ -399,6 +399,13 @@
    :requires ([release])
    :task (release/stable!)}
 
+  stable:ci-tag
+  {:doc  "Tag GITHUB_SHA stable after its main CI run passed every job (ci.yml's stable-tag job runs this)"
+   :requires ([release])
+   :task (when (:error (release/tag-ci-commit! (System/getenv "GITHUB_SHA")
+                                              (System/getenv "GITHUB_RUN_ID")))
+           (System/exit 1))}
+
   ;; ──────────────────────────────────────────────────────────────────────────
   ;; Installers (via Homebrew)
   ;; ──────────────────────────────────────────────────────────────────────────
