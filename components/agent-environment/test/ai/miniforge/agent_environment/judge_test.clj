@@ -230,3 +230,35 @@
            ((juxt :anomaly/type anomaly/subtype) (judge w (declaration 1 :a)))))
     (is (= [1000 [:outcome/failed] [] []]
            [(- (inst-ms (clock)) before) (fx/outcomes w :environment/judge) (checks-run w) (in-flight w)]))))
+
+(deftest ^{:stratum 2} test-an-interrupted-judge-settles-its-call-and-keeps-the-interrupt
+  (doseq [[label make-opts expected kept]
+          [["a read" (fn [waiting] {:fake/observe-ms 60000
+                                    :fake/wait! #(do (deliver waiting true) (Thread/sleep (long %)))})
+            :anomalies.agent-environment/observe-interrupted []]
+           ["a check" (fn [waiting] {:fake/exec-fn (fn [_] (deliver waiting true) @(promise))})
+            :anomalies.agent-environment/check-interrupted [:environment/judge]]]]
+    (testing (str "given " label " interrupted → " (name expected) ", receipted failed, the interrupt flag set")
+      (let [waiting (promise)
+            answer (promise)
+            w (leased-world (faked (make-opts waiting)) {})
+            judging (Thread. #(deliver answer [(judge w (declaration 120 :a))
+                                               (.isInterrupted (Thread/currentThread))]))]
+        (.start judging)
+        (deref waiting 10000 nil)
+        (.interrupt judging)
+        (let [[result flag] (deref answer 10000 [:no-answer])]
+          (is (= [expected true] [(anomaly/subtype result) flag]))
+          (is (= [[:outcome/failed] kept] [(fx/outcomes w :environment/judge) (in-flight w)])))))))
+
+(deftest ^{:stratum 2} test-a-check-counts-in-flight-until-it-ends
+  (let [during (promise)
+        w (leased-world (faked {:fake/exec-fn (fn [_] (@during) {:exec/exit 0 :exec/stdout "" :exec/stderr ""})}) {})
+        stopped #(some (fn [step] (when (= :step/workload-stopped (:step/name step)) (:step/outcome step)))
+                       (:receipt/steps (first (faults/receipts-of w :environment/cancel))))]
+    (deliver during #(env/cancel! (:c w) (:a w) (:lease w)))
+    (judge w one-check)
+    (testing "given a cancel while a check runs → the workload's stop is not reported applied"
+      (is (= :outcome/uncertain (stopped))))
+    (testing "given the check ended → nothing left counted in flight"
+      (is (= 0 (get-in @(:state (:controller/provider (:c w))) [(namespace-of w) :in-flight]))))))

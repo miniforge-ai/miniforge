@@ -20,6 +20,7 @@
    UID, readiness, files, cancellation and the commands and checks run in it."
   (:require
    [ai.miniforge.agent-environment.messages :as msg]
+   [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]))
 
@@ -67,8 +68,8 @@
                             :files {} :cancelled? false})))
 
 (defn ^{:stratum 0} cancel-outcome
-  "A fake cannot stop a scripted exec mid-call: with one running, a cancel
-   is unconfirmed; with none, it is applied; with no namespace, it failed."
+  "A fake cannot stop a scripted exec or check mid-call: with one running, a
+   cancel is unconfirmed; with none, it is applied; with no namespace, it failed."
   [space]
   (cond
     (nil? space) :outcome/failed
@@ -88,6 +89,13 @@
    without this controller's generation."
   [world namespace]
   (update world namespace assoc :uid (str (random-uuid)) :generation nil))
+
+(defn ^{:stratum 0} interrupted
+  "A readiness call cut short by an interrupt, as `reason` with `data`; the
+   thread's interrupt flag is set again for the caller."
+  [reason data]
+  (.interrupt (Thread/currentThread))
+  (refusal/reason-anomaly reason data))
 
 (defn ^{:stratum 0} wait
   "The fake's default way to spend `ms`: the calling thread sleeps."
@@ -172,22 +180,28 @@
       (exited (exec-fn {:exec/argv (:check/argv check) :exec/timeout-ms timeout-ms})))))
 
 (defn ^{:stratum 1} with-check
-  "`world` with `check` recorded, only while `target`'s namespace still has
-   its UID."
+  "`world` with `check` recorded and counted in flight, as `started` counts
+   a command, only while `target`'s namespace still has its UID."
   [world target check]
-  (if (live world target)
-    (update-in world [(:target/namespace target) :checks] (fnil conj []) check)
-    world))
+  (let [namespace (:target/namespace target)]
+    (if (live world target)
+      (-> world
+          (update-in [namespace :checks] (fnil conj []) check)
+          (update-in [namespace :in-flight] (fnil inc 0)))
+      world)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} checking!
-  "Record `check`, then run it against `observed-fn`'s read of the baseline;
-   a namespace that no longer has `target`'s UID is a missing target."
+  "Record `check` and count it in flight, then run it against
+   `observed-fn`'s read of the baseline until it ends; a namespace that no
+   longer has `target`'s UID is a missing target."
   [state target observed-fn exec-fn check timeout-ms]
   (let [[before _] (swap-vals! state with-check target check)]
     (if (live before target)
-      (named (check-outcome (observed-fn (baseline-state target)) exec-fn check timeout-ms) check)
+      (try
+        (named (check-outcome (observed-fn (baseline-state target)) exec-fn check timeout-ms) check)
+        (finally (swap! state counted (:target/namespace target) (:target/uid target) dec)))
       (missing target))))
 
 (defn ^{:stratum 2} running!

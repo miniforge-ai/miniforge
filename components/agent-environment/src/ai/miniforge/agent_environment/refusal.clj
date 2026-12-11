@@ -44,7 +44,8 @@
                :anomalies.agent-environment/uid-mismatch :anomalies.agent-environment/operation-not-admitted
                :anomalies.agent-environment/ledger-conflict :anomalies.agent-environment/claim-lost
                :anomalies.agent-environment/ledger-restore-conflict}
-   :unavailable #{:anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable}
+   :unavailable #{:anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable
+                 :anomalies.agent-environment/observe-interrupted :anomalies.agent-environment/check-interrupted}
    :timeout #{:anomalies.agent-environment/observe-timeout}})
 
 (def ^{:stratum 0} refusal-types

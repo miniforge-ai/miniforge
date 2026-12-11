@@ -66,10 +66,14 @@
      and namespace; or an anomaly. The read must end within `timeout-ms`:
      past it, stop collecting and return an `observe-timeout` anomaly. A
      read changes nothing in the environment, so that anomaly is never
-     marked as one whose end was unseen.")
+     marked as one whose end was unseen. An interrupt is never thrown: the
+     read returns an `observe-interrupted` anomaly, with the thread's
+     interrupt flag set again for its caller.")
   (run-check! [provider target check timeout-ms]
     "Run one declared `check` against the environment, stopping it after
      `timeout-ms`. Returns its check result, named by the check's name: the
      status, the connection, the exit code, or `:result/timed-out?` once the
      provider stopped it at the timeout. An anomaly when it could not run
-     the check; one whose end was unseen is marked as for `exec!`."))
+     the check; one whose end was unseen is marked as for `exec!`. An
+     interrupt is never thrown: the call returns a `check-interrupted`
+     anomaly marked that way, with the thread's interrupt flag set again."))

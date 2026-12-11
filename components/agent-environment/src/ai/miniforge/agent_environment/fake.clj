@@ -29,7 +29,9 @@
    of an empty, ready environment to the one it reports and checks run
    against; a command or image check runs through the exec function. A
    read takes `:fake/observe-ms` (default 0), spent through `:fake/wait!`
-   (default: the thread sleeps), and stops at its timeout when longer."
+   (default: the thread sleeps), and stops at its timeout when longer. A
+   read or check interrupted returns an anomaly, the check's marked as one
+   whose end was unseen, with the interrupt flag set again."
   (:require
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
@@ -77,15 +79,21 @@
   protocol/ReadinessProvider
   (observe-state [_ target timeout-ms]
     (let [takes-ms (get opts :fake/observe-ms 0)]
-      ((get opts :fake/wait! world/wait) (min takes-ms timeout-ms))
-      (cond
-        (> takes-ms timeout-ms) (refusal/reason-anomaly :anomalies.agent-environment/observe-timeout
-                                                        {:timeout-ms timeout-ms})
-        (world/live @state target) ((get opts :fake/observed-fn identity) (world/baseline-state target))
-        :else (world/missing target))))
+      (try
+        ((get opts :fake/wait! world/wait) (min takes-ms timeout-ms))
+        (cond
+          (> takes-ms timeout-ms) (refusal/reason-anomaly :anomalies.agent-environment/observe-timeout
+                                                          {:timeout-ms timeout-ms})
+          (world/live @state target) ((get opts :fake/observed-fn identity) (world/baseline-state target))
+          :else (world/missing target))
+        (catch InterruptedException _
+          (world/interrupted :anomalies.agent-environment/observe-interrupted {})))))
   (run-check! [_ target check timeout-ms]
-    (world/checking! state target (get opts :fake/observed-fn identity) (get opts :fake/exec-fn world/echo)
-                     check timeout-ms)))
+    (try
+      (world/checking! state target (get opts :fake/observed-fn identity) (get opts :fake/exec-fn world/echo)
+                       check timeout-ms)
+      (catch InterruptedException _
+        (world/interrupted :anomalies.agent-environment/check-interrupted {:call/may-still-run? true})))))
 
 (defn ^{:stratum 0} replace-uid!
   "Recreate `namespace` under a new UID and without this controller's

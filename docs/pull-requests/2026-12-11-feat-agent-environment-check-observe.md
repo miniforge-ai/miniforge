@@ -39,13 +39,18 @@ mistake.
    2. `run-check!`: run one declared check for at most a given number of milliseconds and return its
       check result, or an anomaly marked as for `exec!` when its end was unseen.
 
-   Both refuse a target whose UID is not the environment's. A separate protocol leaves the Kubernetes
+   Both refuse a target whose UID is not the environment's. Neither throws on an interrupt: each returns
+   an anomaly (`observe-interrupted`, or `check-interrupted` marked as an unseen end) with the thread's
+   interrupt flag set again, so the judge's admission and receipt settle as for any provider anomaly.
+   The boundary is the provider's, as for `exec!`; the Kubernetes provider's kubectl boundary already
+   turns an interrupt into `kubectl-interrupted` this way. A separate protocol leaves the Kubernetes
    provider working unchanged until it implements the port in PR 3.
 2. `fake`: the fake implements the port. It reads an environment as empty and ready, unless
    `:fake/observed-fn` maps that read to another. An HTTP or TCP check reaches only a Service the read
    lists with a ready endpoint on the check's port; a command or image check runs its argv through the
    exec function. `fake/checks` lists the checks run in a namespace. A read takes `:fake/observe-ms`,
-   spent through `:fake/wait!` (default: the thread sleeps), and stops at its budget when longer.
+   spent through `:fake/wait!` (default: the thread sleeps), and stops at its budget when longer. A
+   check counts itself in flight while it runs, as an exec does, so a cancel meanwhile is unconfirmed.
 3. `judge_settings` and `resources/config/agent-environment/judge.edn`: the judge's bounds as config
    (rule 007): `:judge/max-timeout-seconds` 900, `:judge/max-attempts` 60,
    `:judge/retry-interval-seconds` 15. A controller's `:judge` option overrides any of them;
@@ -136,6 +141,9 @@ Open questions:
    change within one call, so retrying them only spends the wait.
 2. `judge!` checks for the port before the forged-tenant check, so a forged tenant on a provider
    without the port is refused `readiness-unsupported` rather than as a forged tenant.
+3. Not verified: after an interrupt, the restored flag may make a disk ledger's FileChannel write fail
+   when the call settles. The memory ledger the tests use is unaffected. The exec path with
+   `kubectl-interrupted` settles the same way, so this is not specific to the judge.
 
 ## Testing Plan
 
@@ -173,15 +181,20 @@ Open questions:
    10. a check timeout, a declaration and cap, or a retry interval of `Long/MAX_VALUE` seconds still
       ends in a receipted verdict, with no pause;
    11. a read slower than a one-second declaration ends the call at one second, `observe-timeout`,
-      receipted failed, with no check run and nothing in flight.
+      receipted failed, with no check run and nothing in flight;
+   12. a judge interrupted during a read returns `observe-interrupted`, receipted failed, with its
+      admission cleared; one interrupted during a check returns `check-interrupted`, receipted failed,
+      with its admission kept as an unseen end. Either way the thread's interrupt flag is still set;
+   13. a cancel while a check runs reports the workload's stop uncertain, not applied, and nothing is
+      left counted in flight once the check ends.
 4. `readiness_conformance_test`: the fake passes `run-readiness`. A provider without the port fails
    both port checks while cleanup and receipts still pass; a fake that reaches the absent Service
    fails the judge check, as does one whose every check fails; a port that runs a check for another
    UID fails the UID check. A provider whose read overruns a short budget fails the bounded-read
    check.
-5. The component's whole suite, run in one JVM: 221 tests, 916 assertions, no failures. The
+5. The component's whole suite, run in one JVM: 223 tests, 924 assertions, no failures. The
    existing tests pass unchanged.
-6. Mutations, one at a time in one JVM, each reverted byte-identical: 41 mutants, each caught. In
+6. Mutations, one at a time in one JVM, each reverted byte-identical: 47 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
    exit code and the receipt reason; swap the check timeout's `min` for `max`; run a check past the
    deadline; swallow a provider anomaly; ignore the cap; allow one attempt too many or a pause with
@@ -194,7 +207,9 @@ Open questions:
    any verdict for the absent Service, any ready verdict, any answer for another UID, and return no
    port checks. For the review fixes they drop the entry recheck after the grant lookup, read after
    the deadline, read with no budget, have the fake ignore or wait past its read budget, multiply
-   before clamping, let the suite ignore a read's time, and type `observe-timeout` as a fault.
+   before clamping, let the suite ignore a read's time, and type `observe-timeout` as a fault. For the
+   second review they let an interrupt escape a read or a check, clear the restored flag, mark an
+   interrupted check as seen, and skip counting a check in flight or uncounting it.
 7. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
@@ -214,8 +229,9 @@ Issue #2511; parent tracker issue #2439. Builds on #2752.
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 705 reportable lines. Review fixes to the port, judge! and suite contract.
+MINIFORGE_PR_BUDGET_OVERRIDE: 765 reportable lines. Review fixes to the port, judge! and suite contract.
 
 The port, the operation, its bounds, the retry and the conformance suite form one reviewable contract. The lines
 over 600 are review fixes to that contract: the failed-command fix, the recheck after the grant lookup, the
-overflow-safe conversions and the read budget, with their tests.
+overflow-safe conversions, the read budget, and the fake's interrupt handling and in-flight count for checks,
+with their tests.
