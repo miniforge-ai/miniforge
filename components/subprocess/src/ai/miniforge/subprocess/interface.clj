@@ -111,9 +111,11 @@
   (termination/stop-tree! process grace-ms))
 
 (defn ^{:stratum 0} group-leader
-  "The pid and start time of `process`, a child started as the leader of
-   a process group of its own, read once it has started; nil for a
-   Process with no native handle. `stop-group!` takes it."
+  "The pid, start time and session id of `process`, a child started as
+   the leader of a session of its own, read once it has started and
+   while it runs; :session is nil where ps gives no session ids, as on
+   macOS. Nil for a Process with no native handle. `stop-group!` takes
+   it."
   [process]
   (termination/group-leader process))
 
@@ -129,8 +131,11 @@
    configured margin (config/subprocess/termination.edn) before
    `leader`'s :exited, the instant its exit was seen, which the caller
    records before calling: the group's id may then have been freed and
-   taken by another process. Pid 1 and this process are never signalled.
-   Returns {:stopped? :members} or {:stopped? false :refused reason}."
+   taken by another process. Refused as :session-mismatch when a member
+   is not in the leader's :session, and as :session-unknown when only one
+   of :session and the session listing is there. Pid 1 and this process
+   are never signalled. Returns {:stopped? :members} or {:stopped? false
+   :refused reason}."
   [leader grace-ms]
   (termination/stop-group! leader grace-ms))
 

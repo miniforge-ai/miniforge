@@ -146,6 +146,9 @@
             left (handles (printed-pids leader-process 2))]
         (try
           (is (= 2 (count left)))
+          (is (= (when (termination/process-sessions nil termination/listing-timeout-ms) (:pid leader))
+                 (:session leader))
+              "where ps gives session ids, the leader's is its own pid")
           (outlive-margin! left)
           (is (zero? (exit! leader-process)))
           (is (every? #(.isAlive ^ProcessHandle %) left))

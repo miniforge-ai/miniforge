@@ -86,6 +86,16 @@
   (testing "ps lists this process with a group id"
     (is (pos? (get (sut/process-groups nil sut/listing-timeout-ms) (.pid (ProcessHandle/current)) 0)))))
 
+(deftest ^{:stratum 0} process-sessions-test
+  (let [own (.pid (ProcessHandle/current))
+        sessions #(with-redefs [sut/ps-column (constantly %)] (sut/process-sessions nil sut/listing-timeout-ms))]
+    (testing "a listing that gives this process a session id above 0 is kept"
+      (is (= {own own} (sessions {own own}))))
+    (testing "no session ids: this process at 0, as macOS's ps gives, or unlisted, or no listing (ps rejects sid)"
+      (is (nil? (sessions {own 0})))
+      (is (nil? (sessions {})))
+      (is (nil? (sessions nil))))))
+
 (deftest ^{:stratum 0} an-unwritable-temp-dir-gives-no-listing-test
   (testing "the listing's temp file cannot be made, in a read-only or a missing directory: nil, which group-refusal refuses as :unlisted"
     (let [dir (.toFile (Files/createTempDirectory "ps-groups-ro" (make-array FileAttribute 0)))]
@@ -136,20 +146,33 @@
 
 (defn- ^{:stratum 1} stubbed-stop!
   "stop-group! for a leader seen to exit at `exited`, whose group lists
-   one member per start time in `starts`, with both listings, the
-   leader's pid lookup and the member handles stubbed: nothing is looked
-   up or signalled. The pids are those of exited children. Returns the
-   result and the signals the stub handles got."
-  [exited starts]
-  (let [[leader-pid & member-pids] (exited-pids (inc (count starts)))
-        own (.pid (ProcessHandle/current))
-        signals (atom [])
-        handles (mapv #(stub-handle %1 %2 signals) member-pids starts)
-        listing (into {own own} (map (fn [pid] [pid leader-pid])) member-pids)]
-    (with-redefs [sut/process-groups (constantly listing)
-                  sut/process-state (constantly nil)
-                  sut/member-handles (fn [pids] (filterv #(some #{(.pid ^ProcessHandle %)} pids) handles))]
-      [(sut/stop-group! {:pid leader-pid :start (Instant/now) :exited exited} 10) @signals])))
+   one member per start time in `starts`, with the group and session
+   listings, the leader's pid lookup and the member handles stubbed:
+   nothing is looked up or signalled. The pids are those of exited
+   children. With `recorded?` the leader's :session is its pid, as for a
+   session leader. `sessions` is nil for a session listing with no
+   session ids, else one entry per member: :same (the leader's pid),
+   :other (this process's pid) or :missing. Returns the result and the
+   signals the stub handles got."
+  ([exited starts] (stubbed-stop! exited starts false nil))
+  ([exited starts recorded? sessions]
+   (let [[leader-pid & member-pids] (exited-pids (inc (count starts)))
+         own (.pid (ProcessHandle/current))
+         signals (atom [])
+         handles (mapv #(stub-handle %1 %2 signals) member-pids starts)
+         listing (into {own own} (map (fn [pid] [pid leader-pid])) member-pids)
+         session-of {:same leader-pid :other own}
+         session-listing (when sessions
+                           (into {own own} (keep (fn [[pid s]] (when-let [v (session-of s)] [pid v])))
+                                 (map vector member-pids sessions)))]
+     (with-redefs [sut/process-groups (constantly listing)
+                   sut/process-sessions (constantly session-listing)
+                   sut/process-state (constantly nil)
+                   sut/member-handles (fn [pids] (filterv #(some #{(.pid ^ProcessHandle %)} pids) handles))]
+       [(sut/stop-group! (cond-> {:pid leader-pid :start (Instant/now) :exited exited}
+                           recorded? (assoc :session leader-pid))
+                         10)
+        @signals]))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -175,6 +198,25 @@
       (is (= [refused []] (stubbed-stop! exited [nil late]))))
     (testing "no exit instant shows nothing"
       (is (= [refused []] (stubbed-stop! nil [early late]))))))
+
+(deftest ^{:stratum 2} session-test
+  (let [exited (Instant/now)
+        early (.minusSeconds (.minusMillis exited config/ownership-margin-ms) 1)
+        late (.plusSeconds exited 1)
+        refused #(vector {:stopped? false :refused %} [])]
+    (testing "every member in the leader's recorded session: stopped"
+      (let [[result signals] (stubbed-stop! exited [early early] true [:same :same])]
+        (is (= {:stopped? true :members 2} result))
+        (is (= 2 (count signals)))))
+    (testing "a member in another session, even one that started before the exit, or missing from the session listing: refused, nothing signalled"
+      (is (= (refused :session-mismatch) (stubbed-stop! exited [early early] true [:same :other])))
+      (is (= (refused :session-mismatch) (stubbed-stop! exited [early early] true [:same :missing]))))
+    (testing "no session ids in the listing and none recorded, as on macOS: the start-time check alone decides"
+      (is (= {:stopped? true :members 1} (first (stubbed-stop! exited [early] false nil))))
+      (is (= (refused :ownership-unknown) (stubbed-stop! exited [late] false nil))))
+    (testing "a session recorded at launch but no session ids in the listing, or the reverse: refused"
+      (is (= (refused :session-unknown) (stubbed-stop! exited [early] true nil)))
+      (is (= (refused :session-unknown) (stubbed-stop! exited [early] false [:same]))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

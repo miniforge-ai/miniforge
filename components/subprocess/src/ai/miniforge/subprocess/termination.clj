@@ -47,6 +47,12 @@
   "How long `process-groups` waits for ps."
   10000)
 
+(def ^{:stratum 0} session-reads
+  "How many times `group-leader` lists a starting leader's session id
+   while it is not the leader's pid: the session launcher's setsid can
+   run just after the JVM's start returns."
+  5)
+
 (defn- ^{:stratum 0} descendants-of
   "The processes `process` started, leaf first, listed while it is alive:
    once it dies they are re-parented and drop out of the list. A Process
@@ -71,17 +77,6 @@
   (doseq [^ProcessHandle handle handles :when (.isAlive handle)]
     (if force? (.destroyForcibly handle) (.destroy handle))))
 
-(defn ^{:stratum 0} group-leader
-  "The pid and start time of `process`, read once it has started:
-   `stop-group!` stops the group it leads only while that pid is not
-   another process's. Nil for a Process with no native handle."
-  [^Process process]
-  (try
-    (let [handle (.toHandle process)]
-      {:pid   (.pid handle)
-       :start (.orElse (.startInstant (.info handle)) nil)})
-    (catch UnsupportedOperationException _ nil)))
-
 (defn ^{:stratum 0} process-state
   "The start time of the live process with `pid` now, as {:start}, or nil
    when there is none."
@@ -90,23 +85,24 @@
     (when (.isAlive handle)
       {:start (.orElse (.startInstant (.info handle)) nil)})))
 
-(defn ^{:stratum 0} process-groups
-  "Each process's group id by pid, from `ps -A -o pid= -o pgid=`; nil
-   when ps fails or does not finish within `timeout-ms`. The output goes
-   to a temp file in `dir` (nil: the JVM's temp directory), so the wait
-   is bounded whatever ps does; a temp file that cannot be made gives nil
-   too. An interrupt gives nil and is set again."
-  [^File dir timeout-ms]
+(defn ^{:stratum 0} ps-column
+  "Each process's value of ps keyword `column` by pid, from `ps -A -o
+   pid= -o <column>=`; nil when ps fails, rejects the keyword, or does
+   not finish within `timeout-ms`. The output goes to a temp file in
+   `dir` (nil: the JVM's temp directory), so the wait is bounded whatever
+   ps does; a temp file that cannot be made gives nil too. An interrupt
+   gives nil and is set again."
+  [^File dir timeout-ms column]
   (try
     (let [out (File/createTempFile "ps-groups" ".txt" dir)]
       (try
-        (let [p (.start (doto (ProcessBuilder. ^java.util.List ["ps" "-A" "-o" "pid=" "-o" "pgid="])
+        (let [p (.start (doto (ProcessBuilder. ^java.util.List ["ps" "-A" "-o" "pid=" "-o" (str column "=")])
                           (.redirectOutput out)
                           (.redirectError ProcessBuilder$Redirect/DISCARD)))]
           (if (and (.waitFor p timeout-ms TimeUnit/MILLISECONDS) (zero? (.exitValue p)))
             (into {}
-                  (keep #(let [[pid pgid] (str/split (str/trim %) #"\s+")]
-                           (when (and pid pgid) [(parse-long pid) (parse-long pgid)])))
+                  (keep #(let [[pid value] (str/split (str/trim %) #"\s+")]
+                           (when (and pid value) [(parse-long pid) (parse-long value)])))
                   (str/split-lines (slurp out)))
             (do (.destroyForcibly p) nil)))
         (finally (.delete out))))
@@ -114,6 +110,26 @@
       (.interrupt (Thread/currentThread))
       nil)
     (catch java.io.IOException _ nil)))
+
+(defn ^{:stratum 0} session-refusal
+  "Why the members of the group `leader` led, with pids `member-pids`,
+   may not be signalled for their sessions, or nil. `sessions` is a
+   `process-sessions` listing taken after the members were listed, nil
+   where the listing gives no session ids. A process can join a group
+   only within its own session, so a member in another session than the
+   leader's :session was never the leader's: a group id freed and reused
+   inside another session could hold an older process that joined it.
+   :session-mismatch when a member's session is not :session, missing
+   included; :session-unknown when :session was recorded and the listing
+   gives no session ids, or the listing gives them and none was
+   recorded. Nil when neither has them, as on macOS, where the start-time
+   check (`ownership-shown?`) stands alone."
+  [leader sessions member-pids]
+  (let [session (:session leader)]
+    (cond
+      (nil? sessions) (when session :session-unknown)
+      (nil? session) :session-unknown
+      (not-every? #(= session (get sessions %)) member-pids) :session-mismatch)))
 
 (defn ^{:stratum 0} group-refusal
   "Why the group `leader` (`group-leader`) led may not be stopped, or nil
@@ -212,6 +228,22 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn ^{:stratum 1} process-groups
+  "Each process's group id by pid (`ps-column` pgid); nil when ps fails
+   or does not finish within `timeout-ms`. `dir` is as in `ps-column`."
+  [^File dir timeout-ms]
+  (ps-column dir timeout-ms "pgid"))
+
+(defn ^{:stratum 1} process-sessions
+  "Each process's session id by pid (`ps-column` sid), or nil when the
+   listing gives no session ids: ps fails or rejects the keyword, as
+   macOS's does, or lists this process with no session id above 0. Read
+   from the listing, not from the OS name."
+  [^File dir timeout-ms]
+  (let [sessions (ps-column dir timeout-ms "sid")]
+    (when (pos? (get sessions (.pid (ProcessHandle/current)) 0))
+      sessions)))
+
 (defn- ^{:stratum 1} signal!
   "Send every live descendant, then the process, SIGTERM, or SIGKILL when
    `force?`. The process is signalled through its handle, never
@@ -241,6 +273,28 @@
       (until-deadline! (partial handle-slice handle) until interrupted))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} group-leader
+  "The pid, start time and session id of `process`, a child started as
+   the leader of a session of its own, read once it has started and while
+   it runs: `stop-group!` stops the group it leads only while that pid is
+   not another process's, and only members in its session. :session is
+   from `process-sessions`, listed again, up to `session-reads` times in
+   all, while the process runs and its session id is not its pid. It is
+   nil where the listing gives no session ids, as on macOS, or does not
+   list the process. Nil for a Process with no native handle."
+  [^Process process]
+  (try
+    (let [handle (.toHandle process)
+          pid    (.pid handle)]
+      {:pid     pid
+       :start   (.orElse (.startInstant (.info handle)) nil)
+       :session (loop [n 1]
+                  (let [session (get (process-sessions nil listing-timeout-ms) pid)]
+                    (if (and session (not= session pid) (< n session-reads) (.isAlive handle))
+                      (recur (inc n))
+                      session)))})
+    (catch UnsupportedOperationException _ nil)))
 
 (defn ^{:stratum 2} stop-tree!
   [^Process process grace-ms]
@@ -283,7 +337,15 @@
    emptied and another process took its id, the members listed would be
    that process's. Refusing can leave the leader's own processes running;
    that is chosen over signalling processes not shown to be its. A group
-   with no members is {:stopped? true :members 0}."
+   with no members is {:stopped? true :members 0}.
+
+   Members are also signalled only when each is in `leader`'s :session,
+   recorded at launch, by a session listing taken after the second group
+   listing (`session-refusal`): an older process of another session can
+   join a group id reused there, and its start time would pass. Refused
+   as :session-mismatch or :session-unknown otherwise. Where the listing
+   gives no session ids and none was recorded, as on macOS, the start
+   time check stands alone."
   [leader grace-ms]
   (let [interrupted (volatile! (Thread/interrupted))]
     (try
@@ -295,10 +357,14 @@
             handles (when-not refusal
                       (member-handles (group-members groups pid own-pid)))
             again   (when-not refusal (process-groups nil listing-timeout-ms))
-            members (filterv #(= pid (get again (.pid ^ProcessHandle %))) handles)]
+            members (filterv #(= pid (get again (.pid ^ProcessHandle %))) handles)
+            session (when (and (seq members) (get again own-pid))
+                      (session-refusal leader (process-sessions nil listing-timeout-ms)
+                                       (map #(.pid ^ProcessHandle %) members)))]
         (cond
           refusal                     {:stopped? false :refused refusal}
           (nil? (get again own-pid))  {:stopped? false :refused :unlisted}
+          session                     {:stopped? false :refused session}
           (and (seq members)
                (not (ownership-shown? members (:exited leader) config/ownership-margin-ms)))
           {:stopped? false :refused :ownership-unknown}
