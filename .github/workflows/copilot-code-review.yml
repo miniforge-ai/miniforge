@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/copilot-code-review.yml
       - .github/tool-versions.json
+      - .github/actions/deps-restore/**
 
 jobs:
   copilot-setup-steps:
@@ -37,6 +38,29 @@ jobs:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
           clj-kondo: ${{ steps.tools.outputs.clj-kondo }}
+
+      # The caches of the ci.yml jobs that run the same three commands on
+      # main: Structure (poly:check), Build (build:cli) and Babashka minimum
+      # version (check:bb-classpaths). This job restores them and never
+      # saves.
+      - name: Restore Polylith dependencies
+        uses: ./.github/actions/deps-restore
+        with:
+          job: structure
+          prefetch: |
+            bb prepare
+            clojure -P -M:poly
+
+      - name: Restore CLI build dependencies
+        uses: ./.github/actions/deps-restore
+        with:
+          job: build
+          prefetch: clojure -P -T:build
+
+      - name: Restore bb task dependencies
+        uses: ./.github/actions/deps-restore
+        with:
+          job: babashka-minimum
 
       - name: Validate Polylith composition
         run: bb poly:check

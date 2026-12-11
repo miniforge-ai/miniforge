@@ -11,6 +11,12 @@ name: CI
 # A failed push run on main additionally opens (or updates) a `ci-main-red`
 # tracking issue -- see the `main-status` job at the bottom of this file, and
 # docs/development/ci-debugging.md.
+#
+# Dependencies: each job restores its own cache of ~/.m2 and ~/.gitlibs
+# (.github/actions/deps-restore) and, on a push to main, saves it again when
+# the run fetched anything new (.github/actions/deps-save). Pull requests
+# only restore. One cache per job, so each holds every dependency its own
+# job fetches, including the classpaths poly test and build.clj resolve.
 
 on:
   push:
@@ -50,15 +56,14 @@ jobs:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
 
-      - name: Cache Clojure dependencies
-        uses: actions/cache@v4
+      - name: Restore and prefetch dependencies
+        id: deps
+        uses: ./.github/actions/deps-restore
         with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+          job: structure
+          prefetch: |
+            bb prepare
+            clojure -P -M:poly
 
       - name: Run Polylith workspace check
         run: |
@@ -74,6 +79,13 @@ jobs:
           name: structure-logs-${{ github.sha }}
           path: poly-check.log
           retention-days: 7
+
+      - name: Save dependencies
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/deps-save
+        with:
+          key: ${{ steps.deps.outputs.key }}
+          files: ${{ steps.deps.outputs.files }}
 
   lint:
     name: Lint
@@ -107,15 +119,14 @@ jobs:
         run: |
           npm install -g "markdownlint-cli@${MARKDOWNLINT_CLI_VERSION}"
 
-      - name: Cache Clojure dependencies
-        uses: actions/cache@v4
+      - name: Restore and prefetch dependencies
+        id: deps
+        uses: ./.github/actions/deps-restore
         with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+          job: lint
+          prefetch: |
+            bb prepare
+            clojure -P -X:dev
 
       - name: Lint Clojure
         run: |
@@ -174,6 +185,13 @@ jobs:
             markdownlint.log
           retention-days: 7
 
+      - name: Save dependencies
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/deps-save
+        with:
+          key: ${{ steps.deps.outputs.key }}
+          files: ${{ steps.deps.outputs.files }}
+
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -207,15 +225,24 @@ jobs:
           # .miniforge/config.edn declares for this repo.
           clj-kondo: ${{ steps.tools.outputs.clj-kondo }}
 
-      - name: Cache Clojure dependencies
-        uses: actions/cache@v4
+      # The classpaths the steps below build with the clojure CLI. poly
+      # test builds each project's classpath itself; the cache this job
+      # saves on main holds those.
+      - name: Restore and prefetch dependencies
+        id: deps
+        uses: ./.github/actions/deps-restore
         with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+          job: test
+          prefetch: |
+            bb prepare
+            clojure -P -M:poly
+            clojure -P -A:dev
+            clojure -P -M:test:dev
+            clojure -P -M:dev:test:build
+            cd projects/miniforge && clojure -P -M:test
+            cd projects/miniforge && clojure -P -M:test:integration
+            cd projects/miniforge-core && clojure -P -M
+            cd projects/agent-environments && clojure -P -M:integration
 
       # mcp-context-server's context_grep falls back to ripgrep for files
       # outside its cache, and its tests search through it. The runner
@@ -306,6 +333,13 @@ jobs:
             graalvm-output.log
           retention-days: 7
 
+      - name: Save dependencies
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/deps-save
+        with:
+          key: ${{ steps.deps.outputs.key }}
+          files: ${{ steps.deps.outputs.files }}
+
   # The CLI runs on whatever Babashka the operator has. bb.edn declares the
   # oldest one it supports (:min-bb-version), and every other job runs the
   # newest pinned one, so nothing proved the declared minimum: it said 1.3.0
@@ -345,6 +379,13 @@ jobs:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.minimum.outputs.babashka }}
 
+      - name: Restore and prefetch dependencies
+        id: deps
+        uses: ./.github/actions/deps-restore
+        with:
+          job: babashka-minimum
+          prefetch: bb prepare
+
       - name: Load every bb task's namespaces
         run: |
           set -o pipefail
@@ -366,6 +407,13 @@ jobs:
             bb-minimum-classpaths.log
             bb-minimum-cli.log
           retention-days: 7
+
+      - name: Save dependencies
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/deps-save
+        with:
+          key: ${{ steps.deps.outputs.key }}
+          files: ${{ steps.deps.outputs.files }}
 
   # Windows fidelity job. Validates the bb-platform / bb-proc unit tests
   # on real Windows, which is what the Windows fidelity pass introduces.
@@ -410,15 +458,14 @@ jobs:
         with:
           bb: ${{ steps.tools.outputs.babashka }}
 
-      - name: Cache Clojure dependencies
-        uses: actions/cache@v4
+      # Restore only, no prefetch: this job builds one small classpath
+      # (projects/bb-utils :test), and `clojure` is not on PATH until the
+      # shim step below.
+      - name: Restore dependencies
+        id: deps
+        uses: ./.github/actions/deps-restore
         with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+          job: test-windows
 
       # setup-clojure on Windows installs clojure as a PowerShell module,
       # not a clojure.exe binary. babashka's p/process invokes via Java
@@ -463,6 +510,13 @@ jobs:
             --dir ../../components/bb-platform/test `
             --dir ../../components/bb-proc/test
 
+      - name: Save dependencies
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/deps-save
+        with:
+          key: ${{ steps.deps.outputs.key }}
+          files: ${{ steps.deps.outputs.files }}
+
   build:
     name: Build
     runs-on: ubuntu-latest
@@ -488,15 +542,18 @@ jobs:
           cli: ${{ steps.tools.outputs.clojure-cli }}
           bb: ${{ steps.tools.outputs.babashka }}
 
-      - name: Cache Clojure dependencies
-        uses: actions/cache@v4
+      # build.clj resolves the :poly alias and the CLI project's deps
+      # inside the -T:build JVM; the cache this job saves on main holds
+      # those.
+      - name: Restore and prefetch dependencies
+        id: deps
+        uses: ./.github/actions/deps-restore
         with:
-          path: |
-            ~/.m2/repository
-            ~/.gitlibs
-          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
-          restore-keys: |
-            clojure-${{ runner.os }}-
+          job: build
+          prefetch: |
+            bb prepare
+            clojure -P -T:build
+            clojure -P -M:poly
 
       - name: Compile all code
         run: |
@@ -537,6 +594,13 @@ jobs:
           name: miniforge-cli-${{ github.sha }}
           path: dist/miniforge.jar
           retention-days: 7
+
+      - name: Save dependencies
+        if: ${{ !cancelled() }}
+        uses: ./.github/actions/deps-save
+        with:
+          key: ${{ steps.deps.outputs.key }}
+          files: ${{ steps.deps.outputs.files }}
 
   # Alerting for a red `main`. Until this existed, a failing push run
   # produced no signal at all: the Test job was red across six consecutive
