@@ -211,7 +211,8 @@ The proxy MUST refuse a connection whose dialed address is not public, under eve
    `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`,
    `203.0.113.0/24`, and `224.0.0.0/3`.
 3. Blocked IPv6 ranges: `::`, `::1`, `100::/64`, `2001::/32` (Teredo), `2001:db8::/32`, `2002::/16` (6to4),
-   `64:ff9b:1::/48`, `fc00::/7`, `fe80::/10`, `ff00::/8`.
+   `64:ff9b:1::/48`, `fc00::/7`, `fe80::/10`, `fec0::/10` (site-local, deprecated by RFC 3879 but still routable on
+   legacy networks), `ff00::/8`.
 4. An IPv6 address that embeds an IPv4 address (`::ffff:0:0/96` in dotted or hex form, `::/96`, and
    `64:ff9b::/96`) MUST be checked as its embedded IPv4 address. Without this, `::ffff:a9fe:a9fe` reaches
    `169.254.169.254`.

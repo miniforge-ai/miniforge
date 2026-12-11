@@ -126,6 +126,8 @@ the task pod for ingress, allowing none. NetworkPolicy cannot refuse traffic fro
 node-isolation control refuses connections from the node into both pods too, and neither pod declares a network
 probe. Item 9 also refuses another policy that allows ingress to either pod. `N11D2.EG.23`, `N11D2.EG.24` and Test
 Obligations 20 and 21 cover this. The Kubernetes claims were checked against the NetworkPolicy documentation.
+The same round added `fec0::/10` to the blocked IPv6 ranges: site-local addresses are deprecated but still route on
+legacy networks, and no other listed range or embedded-IPv4 check covered them.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
