@@ -44,10 +44,10 @@ an `InterruptedException` that the real callee never throws.
    changes.
 2. `interrupt_test.clj`: the two stubbed tests are replaced. The new tests
    interrupt the thread for real and run the real callees:
-   1. a publish started with a pending interrupt returns the failure,
-      publishes nothing, and leaves the flag set; the same publish then
-      succeeds on a thread that is not interrupted;
-   2. a read with a pending interrupt returns the record and leaves the
+   1. A publish started with a pending interrupt returns the failure,
+      publishes nothing, and leaves the flag set. The same publish then
+      succeeds on a thread that is not interrupted.
+   2. A read with a pending interrupt returns the record and leaves the
       flag set.
 3. The PR doc for #2570 gets a note that points here.
 
