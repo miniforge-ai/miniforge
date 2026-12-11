@@ -65,8 +65,8 @@ never looked at the envelope, so the record did not show that the runtime ever d
   and returns the bytes only when they read back equal. This covers each value whose printed form reads back as
   another value (the symbols `nil`, `true` and `1`, a Float, a lone surrogate, a symbol or keyword holding a space).
   Before, such a proposal was recorded; commit then refused it as `envelope-unsigned`. A non-`inst?` instant field in a
-  new record is now `:invalid-input` instead of a write `:fault`. Lifecycle changes (`replace!`) are written without the
-  check; see the note for review.
+  new record is now `:invalid-input` instead of a write `:fault`. Item 17 applies the same check to lifecycle changes
+  (`replace!`).
 11. Merge with main after #2753: the store's text now comes from `wire-text`, which prints every instant as `#inst`,
   reads it back as an Instant and fixes the printer bindings. `stored_bytes` prints and reads through it, and
   `persist!` normalizes a record's instants before encoding and returns the normalized record, as main does. An
@@ -83,8 +83,8 @@ never looked at the envelope, so the record did not show that the runtime ever d
 13. Merge with main after #2772: `persist!` first refuses a record nested past `wire-text/max-depth` or holding more
   than `wire-text/max-parts` parts, before anything walks it, then normalizes and encodes it as item 11 says. The
   round-trip check in `stored-bytes/lossless` reads the bytes back through an EDN reader with no depth bound, so it
-  runs after that check. Main's `write-record!`, which printed the record itself, is gone: `encode` writes the bytes.
-  `bind` now uses the same check, `wire-text/past-bound`, and the same refusal, `wire-text/bound-refusal`
+  runs after that check. Main's `write-record!`, which printed the record itself, is gone: `stored_bytes` makes the
+  bytes. `bind` now uses the same check, `wire-text/past-bound`, and the same refusal, `wire-text/bound-refusal`
   (`too-deep` or `too-large`), so a proposal past a bound is refused by `bind` exactly as the store would refuse it.
   The depth check item 12 first added to runtime-signing, `within-depth?`, walked an infinite sequence nested under
   the bound forever, and is removed: runtime-signing is unchanged from main.
@@ -111,6 +111,15 @@ never looked at the envelope, so the record did not show that the runtime ever d
   escaped `read-record`, `list-records` and every transition that reads the current record. This is the component's
   one StackOverflowError catch, at the parser boundary for bytes from disk. `lossless` reads back only bytes the store
   just printed from checked data, so it has no such catch.
+17. Review fix: lifecycle writes get the round-trip check too. `replace!` refuses, as `create!` does, a record whose
+  bytes would read back as another record. The refusal is the `:invalid-input` `unstorable` anomaly, and nothing is
+  written. Before, a Float such as 0.1 was stored as a Double of another value, and a lone surrogate as `?`. A fired
+  effect whose outcome is refused stays `:committing`, which `reconcile!` can settle. `persist!` now always uses
+  `lossless`, so `stored-bytes/encode` is removed.
+18. Review fix: `past-bound` also returns `:surrogate` for a string, character, symbol or keyword holding an unpaired
+  UTF-16 surrogate. UTF-8 cannot encode one. The refusal has subtype `:anomalies.effect-transaction/unpaired-surrogate`
+  and catalog message `:store/unpaired-surrogate`. It comes before anything prints the record, on create, lifecycle
+  write and `bind`.
 
 ## Testing Plan
 
@@ -174,6 +183,16 @@ never looked at the envelope, so the record did not show that the runtime ever d
   123 tests, 543 assertions, 0 failures. The six component suites in item 7: the same 1462 tests, 0 failures. The 36
   miniforge project integration namespaces that use effect-transaction, directly or through a fixture: 236 tests, 0
   failures.
+9. `lifecycle_round_trip_test`: a lifecycle write holding `(float 0.1)` returns `:invalid-input` with subtype
+  `unstorable`. One holding a string with `\uD800` returns subtype `unpaired-surrogate`. In both, the stored record is
+  unchanged. A commit whose effect reports the Float leaves the record `:committing` with no observation, and
+  `reconcile!` then settles it. `past-bound` returns `:surrogate` for six texts with an unpaired half, each as a map
+  value and as a key. A surrogate pair passes, and a lifecycle write of a pair, a Float of 1.5 or a Double 0.1 reads
+  back equal. A proposal holding the lone surrogate is refused with the new subtype. With lifecycle writes printed
+  unchecked again: 8 failures, all in this namespace. With the `:surrogate` clause removed: 14 failures, all in this
+  namespace; the lifecycle write is then refused as `unstorable`. Ran locally after the fix: effect-transaction 128
+  tests, 579 assertions, 0 failures. The six component suites in item 7: the same 1462 tests, 0 failures. The 36
+  miniforge project integration namespaces in item 8: 236 tests, 0 failures.
 
 Note for review: four integration checks edit a stored record's grant id and proposal after propose (the `rebind!`
 fixture with a changed payload): `check-rebound-cascade` (load cleanup), `check-rebound-payload` (load start and load
@@ -182,14 +201,37 @@ the provider's canonical-intent check runs in them, and each asserts its refusal
 `reconstruct!` or the restoration provider's `same-proposal?` fails them. The `check-independent-pin` cases still stop
 at the issued-grant pin, as before.
 
-Note for review: the round-trip check runs on new records only. Before #2753, running it on lifecycle changes too
-failed `phase-opsv/pr_boundary_test/authority-store-failure-preserves-diagnostics-and-refuses-post-test`: its effect
-reports an anomaly, whose `:anomaly/at` is an Instant, as `:effect/observed`, which printed as `#object[...]`. That
-Instant now reads back. Refusing a lifecycle write for any other such value would still leave a fired effect's
-outcome unrecorded, so that change is left for a separate decision. Since items 14 and 15, lifecycle writes refuse
-two kinds of such value. One is a symbol or keyword whose printed text does not read back as itself, `nil`, `true` and
-`1` included. The other is a value that is not plain EDN data. A plain value that reads back changed, such as a Float
-or a lone surrogate, is still written; that is the decision left open.
+Note for review: the owner decided the store never silently changes stored data, so lifecycle writes are round-trip
+checked (item 17). Every caller of `commit!`, `commit-current!` and `reconcile!` already handles an anomaly from the
+outcome write, since a disk failure returns one there. None throws, and the claim written before the effect runs stays
+`:committing`, a state `reconcile!` can leave.
+
+1. release-executor returns `:unresolved` and reconciles the record on its next pass.
+2. phase-deployment fails the `:apply` stage and revokes the grant. A later run takes the next free attempt id.
+3. pr-lifecycle returns `:merge-commit-refused` and revokes the grant. A later run takes the next free attempt id.
+4. phase-opsv's PR path revokes the grant, attaches the stored record to its anomaly and audits it. A rerun returns
+   `:conflict` for the existing effect, so the record waits for reconciliation.
+5. phase-opsv's Kubernetes path attaches the stored record, fences further mutations and revokes the grant.
+
+## Copilot Overview Items
+
+Copilot's overview on 642d78237 listed four items for owner risk acceptance. Each is answered here.
+
+1. Reader overflow from opaque values: closed by 2f98565fb (item 15). `past-bound` refuses any value that is not plain
+   EDN data before anything prints it.
+2. Unsigned proposals: also closed by 2f98565fb. `persist!` runs `past-bound` before any write, whether or not `bind`
+   ran. `plain_data_test/a-proposal-holding-a-carrier-is-refused-test` proposes each carrier with and without an
+   envelope. Both return `not-plain-data` and record nothing.
+3. Lifecycle writes skipping the round-trip check: closed by 9202445fc (item 17).
+4. Rollback or state-reset replay: a known limit, stated below.
+
+## Known Limits
+
+1. The store does not detect rollback or state-reset replay. Anyone who can write the store directory can put back an
+   older record file, and the store reads it as current.
+2. Detecting that needs a monotonic counter or a signed log head kept outside the directory. That is a follow-up, not
+   this PR.
+3. The threat model assumes only the store's owner can write the store directory.
 
 ## Deployment Plan
 
