@@ -66,6 +66,15 @@
   []
   (loop [] (when-not (try @(promise) (catch InterruptedException _ false)) (recur))))
 
+(defn- ^{:stratum 0} sleep-check-as
+  "`world/checking!`, with the suite's `sleep` check run as `(run state target check)` instead."
+  [run]
+  (let [checking world/checking!]
+    (fn [state target observed-fn exec-fn check timeout-ms]
+      (if (= :conformance-sleep (:check/name check))
+        (run state target check)
+        (checking state target observed-fn exec-fn check timeout-ms)))))
+
 (defn- ^{:stratum 0} serving-the-absent-service
   "A fake whose environments have the Service the suite's failing check names."
   []
@@ -260,3 +269,29 @@
                 [(:check/outcome (:check/readiness-observe-bounded results))]
                 (detail-of results :check/readiness-check-bounded :answer)
                 (detail-of results :check/cleanup-confirmed :none)]))))))
+
+(deftest ^{:stratum 1} test-an-interrupt-that-proves-nothing-in-flight-fails-the-interrupt-check
+  (let [recorded (fn [state target check]
+                   (swap! state update-in [(:target/namespace target) :checks] (fnil conj []) check))
+        interrupted #(world/interrupted :anomalies.agent-environment/check-interrupted {:call/may-still-run? true})
+        blocked (fn [] (try @(promise) (catch InterruptedException _ (interrupted))))
+        caller (atom nil)
+        joined (fn [p namespace] (let [seen (fake/checks p namespace)] (some-> ^Thread @caller (.join 1000)) seen))]
+    (doseq [[label run make-provider checks-run before-interrupt]
+            [["given the expected answer without the probe run → it fails"
+              (fn [_ _ _] (blocked)) env/fake-provider fake/checks {:acquired? true :running? false :unanswered? true}]
+             ["given an answer complete before the interrupt → it fails"
+              (fn [state target check]
+                (reset! caller (Thread/currentThread))
+                (recorded state target check)
+                (interrupted))
+              env/fake-provider joined {:acquired? true :running? true :unanswered? false}]
+             ["given a check run with nothing acquired → it fails"
+              (fn [state target check] (recorded state target check) (blocked))
+              #(env/fake-provider {:fake/fail-step :step/workload}) fake/checks
+              {:acquired? false :running? true :unanswered? true}]]]
+      (with-redefs [world/checking! (sleep-check-as run)]
+        (is (= [:check/failed before-interrupt]
+               (detail-of (by-id (env/run-readiness-conformance {:make-provider make-provider :checks-run checks-run}))
+                          :check/readiness-interrupt-unseen :before-interrupt))
+            label)))))

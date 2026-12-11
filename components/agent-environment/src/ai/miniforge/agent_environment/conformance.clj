@@ -264,9 +264,11 @@
   "A check interrupted while it runs returns within the slack, as the port
    promises: a `check-interrupted` anomaly marked as an end that was not
    seen, with the thread's interrupt flag set. A report that it stopped, a
-   throw, a cleared flag or no answer fails; so does a failed acquire,
-   whose target no check runs in. The interrupt comes once `checks-run`
-   shows the check started, or after `interrupt-after-ms` at most."
+   throw, a cleared flag or no answer fails. The interrupt comes once
+   `checks-run` shows the check started, or after `interrupt-after-ms` at
+   most; it proves something only when the environment was acquired with
+   its UID, the count went up and no answer had come before it, so the
+   check fails without any of those."
   [w checks-run]
   (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
         own (target-of env)
@@ -282,13 +284,16 @@
       (when (and (pos? polls) (= before (runs-in checks-run p env)) (not (realized? answer)))
         (deref answer fx/start-poll-ms nil)
         (recur (dec polls))))
-    (.interrupt running)
-    (let [[result flag] (deref answer fx/interrupt-answer-ms [:no-answer false])]
+    (let [in-flight {:acquired? (some? (:environment/uid env)) :running? (< before (runs-in checks-run p env))
+                     :unanswered? (not (realized? answer))}
+          _ (.interrupt running)
+          [result flag] (deref answer fx/interrupt-answer-ms [:no-answer false])]
       (fx/result :check/readiness-interrupt-unseen
-                 (and (= :anomalies.agent-environment/check-interrupted (anomaly/subtype result))
+                 (and (every? true? (vals in-flight))
+                      (= :anomalies.agent-environment/check-interrupted (anomaly/subtype result))
                       (true? (get-in result [:anomaly/data :call/may-still-run?]))
                       (true? flag))
-                 {:result result :interrupted? flag}))))
+                 {:result result :interrupted? flag :before-interrupt in-flight}))))
 
 (defn ^{:stratum 1} run
   [{:keys [make-provider make-partial-provider] :as opts}]
