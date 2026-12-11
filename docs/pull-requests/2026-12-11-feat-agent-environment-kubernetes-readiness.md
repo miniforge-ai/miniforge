@@ -80,7 +80,7 @@ judge's snapshot with an anomaly and fail the suite.
       `deprecated.daemonset.template.generation` annotation. An unknown revision matches no pod. Ready
       counts the current pods whose Ready condition is true. Until `status.observedGeneration`
       reaches `metadata.generation`, ready is 0 and at least one pod is wanted, for every kind, so a
-      DaemonSet whose controller has not yet written a status is not satisfied. Once seen, a workload
+      new DaemonSet whose status counts are all still 0 is not satisfied. Once seen, a workload
       scaled to 0 is satisfied at 0 of 0;
    2. only the current pods carry evidence: an old revision's pod or one being deleted adds no
       reasons and no architecture errors. Waiting and terminated reasons come from every container's
@@ -230,7 +230,7 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
       whose spec generation is past its template generation with a ready old pod and an unready new
       one on one node, a Deployment whose Ready pod is being deleted beside an unready replacement, a
       Deployment whose new pod is ready while its old pod crash-loops on `exec format error`, a
-      DaemonSet with an empty first status, a one-node DaemonSet whose new pod admission refused while
+      DaemonSet whose first status is all zeros, a one-node DaemonSet whose new pod admission refused while
       its old pod stays ready, an init container that exited 0 after the error, pods no controller
       owns (one being deleted, one whose container exited 1 after the error, one with a non-controller
       reference to a StatefulSet), a ready sidecar whose last state holds `exec format error`, six

@@ -256,9 +256,9 @@
    pod at an old revision, short of a pod admission refused; a DaemonSet at
    template generation 2 though its spec is at 3, one node holding a ready
    old pod and an unready new one, another a ready new pod, and short of a
-   pod for a third node; a DaemonSet its controller has not seen, with an
-   empty status; a DaemonSet on one node whose new pod admission refused
-   while the old one stays ready; pods no controller owns, the provider's
+   pod for a third node; a DaemonSet its controller has not seen, its
+   first status all zeros; a DaemonSet on one node whose new pod admission
+   refused while the old one stays ready, no updated count in its status; pods no controller owns, the provider's
    own among them, one being deleted, one whose container exited non-zero
    after an exec format error, and one tied to a StatefulSet by a
    reference that does not name it controller; six Jobs, a failed one, a
@@ -338,10 +338,10 @@
     :status {}}
    {:kind "Pod" :metadata {:name "agent-b" :labels {:pod-template-generation "2"} :ownerReferences (controlled-by "DaemonSet" "a1")}
     :status {:conditions ready-conditions}}
-   {:kind "DaemonSet" :metadata {:name "fresh" :uid "a3" :generation 1} :status {}}
+   {:kind "DaemonSet" :metadata {:name "fresh" :uid "a3" :generation 1}
+    :status {:currentNumberScheduled 0 :desiredNumberScheduled 0 :numberMisscheduled 0 :numberReady 0}}
    {:kind "DaemonSet" :metadata {:name "edge" :uid "a2" :generation 2 :annotations {:deprecated.daemonset.template.generation "2"}}
-    :status {:observedGeneration 2 :desiredNumberScheduled 1 :currentNumberScheduled 1 :numberReady 1
-             :updatedNumberScheduled 0}}
+    :status {:observedGeneration 2 :desiredNumberScheduled 1 :currentNumberScheduled 1 :numberReady 1}}
    {:kind "Pod" :metadata {:name "edge-old" :labels {:pod-template-generation "1"} :ownerReferences (controlled-by "DaemonSet" "a2")}
     :status {:conditions ready-conditions}}
    {:kind "Job" :metadata {:name "migrate" :uid "j1"} :status {:conditions [{:type "Failed" :status "True"}]}}
