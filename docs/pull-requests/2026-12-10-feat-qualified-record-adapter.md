@@ -33,6 +33,7 @@ Refuse released handles and check the handle remains live after the exchange.
 
 Run native storage and protocol fixtures in both JVM products and both Babashka modes.
 Exercise reserve and read, root replacement, timeouts, and owned-worker cleanup.
+Verify that a named-pipe lock returns the worker's refusal without creating a record.
 Use disposable local directories and child processes.
 
 ## Deployment Plan
