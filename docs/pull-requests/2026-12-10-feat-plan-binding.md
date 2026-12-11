@@ -196,7 +196,7 @@ into a vector and it passed. No pack in this repo uses a set.
 ## Related Issues/PRs
 
 Part of #2435 (tracker #2421). Layer: application, below the worker that
-will call it. Stacked on the A3 admission PR #2744 (open), whose plan it
+will call it. Builds on the A3 admission PR #2744 (merged), whose plan it
 binds; #2751 runs the bound stages.
 
 ## Checklist
