@@ -1,0 +1,13 @@
+;; Title: Miniforge.ai
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;; Licensed under the Apache License, Version 2.0.
+{:bb-tasks/messages
+ {:severity/error "Error:"
+  :severity/warning "Warning:"
+  :list/separator ", "
+  :stratum/restage-failed "Failed to re-stage {file} after autofix:"
+  :stratum/partially-staged-check-only "Skipping autofix for partially-staged file(s) — checking only:"
+  :stratum/check-only-failed "Stratified-design lint failed — stage the file fully to allow autofix, or fix headings by hand. Exit code: {exit}"
+  :stratum/findings-remain "Stratified-design findings remain after autofix (often a namespace split needed for an over-budget file):"
+  :stratum/post-fix-check-failed "Post-fix lint pass could not run — exit code: {exit}"
+  :stratum/autofix-failed "Stratified-design lint could not auto-fix — exit code: {exit}"}}
