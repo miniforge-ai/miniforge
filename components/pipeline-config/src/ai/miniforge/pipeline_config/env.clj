@@ -77,3 +77,7 @@
     (if (schema/failed? result)
       result
       (schema/success :env-config (resolve-env-vars (:env-config result))))))
+
+(comment
+  (read-env-config "env.edn")
+  (load-env-config "env.edn"))

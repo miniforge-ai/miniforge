@@ -116,3 +116,9 @@
   []
   (atom {:resolvers    (update-vals constructors guarded-constructor)
          :custom-rules {}}))
+
+(comment
+  (let [resolve-range (:range (resolve-rules (create-rule-registry)))]
+    (resolve-range {:rule/field :age
+                    :rule/min   0
+                    :rule/max   120})))

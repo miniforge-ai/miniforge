@@ -94,3 +94,6 @@
                                            {:field (name field)
                                             :expected expected-type
                                             :actual (type v)})})))}))
+
+(comment
+  ((:rule/check-fn (type-check-rule :age :double)) {:age 1.5}))

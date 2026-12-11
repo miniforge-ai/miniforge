@@ -157,3 +157,7 @@
   "Extract stage config overrides from env config."
   [env-config]
   (env/extract-stage-configs env-config))
+
+(comment
+  (read-env-config "env.edn")
+  (bind-plan {:plan/hashes {}} {} (create-resolution-context {:rule-registry (resolve-rules (create-rule-registry))})))

@@ -89,3 +89,6 @@
    A record with a rule error counts as failed, never as passed."
   [pack-id evaluation]
   (core/generate-report pack-id evaluation))
+
+(comment
+  (evaluate-records [(type-check-rule :age :int)] [{:age 4} {:age "4"}]))
