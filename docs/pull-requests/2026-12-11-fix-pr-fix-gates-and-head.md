@@ -8,7 +8,7 @@
 
 ## Overview
 
-PR 3 of 14 that replace PR #2263. Based on PR 2 (`fix/pr-fix-agent-role-files`). The fix loop now runs the gate
+PR 3 of 17 that replace PR #2263. Based on PR 2b (`fix/pr-fix-session-check-once`). The fix loop now runs the gate
 component's `:syntax` and `:no-secrets` gates on each fix before it is written, in the fix worktree and with an
 explicit git environment. It pins the base to the PR branch's tip on origin when it starts, and refuses a fix
 whose session moved HEAD or the PR branch. This tightens the fix loop main already runs through the workflow
@@ -89,6 +89,10 @@ These are PR #2263's review threads 4882479095 and 4882479173.
 7. `gates-measure-from-the-recorded-head-test`: with the session check stubbed to see no change, commits that
    add and remove the credential are still read by the gates, and nothing is pushed.
 8. `unreadable-head-starts-no-session-test`: outside a git repository no session runs.
+   `malformed-clojure-in-the-artifact-is-refused-test` and `malformed-clojure-on-disk-is-refused-test` run the real
+   `check-fix` on malformed Clojure, in an artifact entry the session never wrote and in a file the session wrote
+   that the artifact does not list: the fix is refused with the syntax gate named, and neither the commit nor the
+   push runs.
 9. `git-change-test/every-call-refuses-hooks-and-ext-test`: every gate git call carries
    `core.hooksPath=/dev/null`, `core.fsmonitor=false` and `protocol.ext.allow=never`.
    `no-secrets-test/a-hook-the-checkout-names-does-not-run-test`: the scan's `git add` runs no `post-index-change`
@@ -96,15 +100,15 @@ These are PR #2263's review threads 4882479095 and 4882479173.
 10. `fix-loop-stage-test`, `fix-loop-test`, `ci-fix-prompt-test` and `fix-session-worktree-test` stub origin's tip
     and HEAD where the worktree has no origin or is no git repository.
 11. The test namespaces of pr-lifecycle, gate and release-executor, and the other components' tests that use them:
-    1488 tests, 6546 assertions, 0 failures.
-12. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 14
-    mutants, 11 killed here: the gates inheriting the process environment (M1); no HEAD comparison (M2); artifact
-    base refs reaching the gates (M3); the PR branch ref (M4) or the ref HEAD names (M7) not recorded; a session
-    started when HEAD (M5) or origin's branch (XT23) cannot be read; the gates measuring from HEAD instead of the
-    recorded commit (M6); the fix gates skipped (XG15); gate git calls that run checkout hooks (N6) or allow the
-    `ext::` transport (H13b). Run in PR 4, whose test makes a commit step fail after it commits: a base taken from
-    the attempt's own HEAD (P1), and no check before an attempt (P2). Run in PR 8, whose test approves an
-    fsmonitor: gate git calls that run one (R9b).
+    1490 tests, 6552 assertions, 0 failures.
+12. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 16 mutants, 13
+    killed here: `:syntax` removed from the fix gates, by each malformed-Clojure test (S1, S1b); the gates inheriting
+    the process environment (M1); no HEAD comparison (M2); artifact base refs reaching the gates (M3); the PR branch ref
+    (M4) or the ref HEAD names (M7) not recorded; a session started when HEAD (M5) or origin's branch (XT23) cannot be
+    read; the gates measuring from HEAD instead of the recorded commit (M6); the fix gates skipped (XG15); gate git
+    calls that run checkout hooks (N6) or allow the `ext::` transport (H13b). Run in PR 4, whose test makes a commit
+    step fail after it commits: a base taken from the attempt's own HEAD (P1), and no check before an attempt (P2). Run
+    in PR 8, whose test approves an fsmonitor: gate git calls that run one (R9b).
 
 ## Deployment Plan
 
@@ -132,23 +136,36 @@ base pinning is tested in PR 4, where a commit step can fail after it commits wi
 
 ## Related Issues/PRs
 
-Part of a stack of 14 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR
-budget. Each PR is based on the one before it; the code comes from PR #2263's head, 5cded3c14. This is PR 3.
+Part of a stack of 17 PRs that replaces PR #2263 (`fix/pr-monitor-cli-wiring`), which was over the 600-line PR
+budget. Each PR is based on the one before it; the code comes from PR #2263's head, 5cded3c14, with review fixes
+added. This is PR 3.
 
-0. `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone.
-1. `fix/pr-fix-agent-config-files`: agent CLI config files restored byte for byte, never through a link.
-2. `fix/pr-fix-agent-role-files`: role files put back after a session; the caller's check after each session.
-3. `fix/pr-fix-gates-and-head`: fix gates read the PR worktree; a session that moves HEAD is refused (this PR).
-4. `fix/pr-fix-push-by-id`: the checked fix commit is pushed by its id; host-side git refuses ext.
-5. `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
-6. `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read (library).
-7. `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the commit and push.
-8. `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its config.
-9. `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are digested.
-10. `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix lock.
-11. `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
-12. `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
-13. `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and --approve-config.
+1. PR 0, `refactor/pr-fix-recovery-strata`: the hook's stratum autofix of submission_recovery.clj, alone.
+2. PR 1, `fix/pr-fix-agent-config-files`: agent CLI config files restored byte for byte, never through a link.
+3. PR 1b, `fix/pr-fix-cursor-launch-dir`: Cursor runs only where a session installed its allowlist; calls outside a
+   session refuse it.
+4. PR 1c, `fix/pr-fix-tester-workdir`: the tester's agent CLI starts in the task worktree.
+5. PR 2, `fix/pr-fix-agent-role-files`: role files put back after a session; the caller's check after each session.
+6. PR 2b, `fix/pr-fix-session-check-once`: the session check runs once per session and any result stops the turn; no
+   curator for it.
+7. PR 3, `fix/pr-fix-gates-and-head`: fix gates read the PR worktree; a session that moves HEAD is refused (this
+   PR).
+8. PR 4, `fix/pr-fix-push-by-id`: the checked fix commit is pushed by its id; host-side git refuses ext.
+9. PR 5, `fix/pr-fix-helper-rules`: fix-helpers: rules for the helper commands a config names (library).
+10. PR 6, `fix/pr-fix-helper-files`: fix-helpers: implicit programs, remote helpers and the files they read
+    (library).
+11. PR 7, `fix/pr-fix-config-guard`: a git config snapshot, compared after each session and before the commit and
+    push.
+12. PR 8, `fix/pr-fix-config-approval`: approved config, quarantine and admission; a new monitor approves its
+    config.
+13. PR 9, `fix/pr-fix-helper-wiring`: helpers that run checkout files are refused; the files helpers run are
+    digested.
+14. PR 10, `fix/pr-fix-monitor-guard`: the monitor's fix guard: the PR's branch at its head, a clean tree, a fix
+    lock.
+15. PR 11, `fix/pr-fix-reply-commit`: a fix's reply names the pushed commit.
+16. PR 12, `fix/pr-fix-monitor-agent`: the CLI's monitor generate-fn (pr-monitor-agent), called by nothing yet.
+17. PR 13, `fix/pr-fix-cli-wiring`: `mf pr monitor` uses that generate-fn, with trusted authors and
+    --approve-config.
 
 ## Checklist
 
