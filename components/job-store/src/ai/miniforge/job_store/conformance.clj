@@ -81,10 +81,12 @@
   (mapv #(mapv :run/id (store/list-runs s %)) scopes))
 
 (defn- ^{:stratum 0} listed-in-order
-  "Three runs created newest first, alternating between two callers of one
-   tenant, as the tenant's and each caller's listing return them."
+  "Five runs as the tenant's and each caller's listing return them. Three
+   are created newest first, alternating between two callers of one tenant;
+   the last two share an admission time and are created in descending run-id
+   order, so only the run id orders them."
   [s]
-  (doseq [[caller n seconds] [["gina" 14 2] ["hal" 15 1] ["gina" 16 0]]]
+  (doseq [[caller n seconds] [["gina" 14 2] ["hal" 15 1] ["gina" 16 0] ["hal" 18 3] ["gina" 17 3]]]
     (store/create-run! s (assoc-in (sc/submission ["tenant-f" caller] (str "key-" n) :a n)
                                    [:submission/admission :run/created-at] (.plusSeconds ^Instant sc/t0 seconds))))
   (mapv #(mapv :run/id (store/list-runs s %)) [["tenant-f"] ["tenant-f" "gina"] ["tenant-f" "hal"]]))
@@ -157,5 +159,5 @@
                [events (replayed-hash admission events)])
      (sc/check :history/refusals-leave-nothing-uncommitted [] (store/uncommitted-events s (sc/id 1)))
      (sc/check :list/scoped [[(sc/id 1) (sc/id 6)] [(sc/id 1)] [(sc/id 10)] [(sc/id 4)] []] listed)
-     (sc/check :list/oldest-first-in-every-scope [[(sc/id 16) (sc/id 15) (sc/id 14)] [(sc/id 16) (sc/id 14)] [(sc/id 15)]]
-               ordered)]))
+     (sc/check :list/oldest-first-in-every-scope
+               (mapv #(mapv sc/id %) [[16 15 14 17 18] [16 14 17] [15 18]]) ordered)]))
