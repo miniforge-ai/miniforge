@@ -37,9 +37,7 @@
   "The last line `bounded-script` writes to stderr once it stopped a check, which a check exiting 124 itself lacks."
   "miniforge-check-timed-out")
 
-(def ^{:stratum 0} headless-ip
-  "The cluster IP a headless Service reports: it has none, so a TCP check has no address to connect to."
-  "None")
+(def ^{:stratum 0} headless-ip "A headless Service's cluster IP: it has no address to connect to." "None")
 
 (defn ^{:stratum 0} seconds
   "`ms` as decimal seconds for `sleep`, in ASCII digits whatever the locale."

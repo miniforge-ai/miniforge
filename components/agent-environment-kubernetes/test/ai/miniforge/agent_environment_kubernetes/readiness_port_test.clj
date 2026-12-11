@@ -46,9 +46,7 @@
    [["get" "nodes"] (fx/result 0 "node-a\tarm64\n")]
    [["exec"] (fx/result 0 "")]])
 
-(def ^{:stratum 0} ample-ms
-  "A budget no scripted call comes near, so the scripted answers alone decide each outcome."
-  60000)
+(def ^{:stratum 0} ample-ms "A budget no scripted call comes near: the scripted answers alone decide." 60000)
 
 (def ^{:stratum 0} command-check
   {:check/name :ok :check/kind :check/command :check/timeout-seconds 1 :check/argv ["true"] :check/expect-exit-code 0})

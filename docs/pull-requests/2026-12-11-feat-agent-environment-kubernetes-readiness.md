@@ -1,0 +1,228 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(agent-environment-kubernetes): observe a namespace and run command and TCP checks
+
+## Overview
+
+For issue #2511, PR 3a of the readiness work: the Kubernetes provider implements the readiness port
+from #2775. `observe-state` reads the environment's namespace in one kubectl list and returns the
+observed state that #2752 classifies. `run-check!` runs command and TCP checks in the workload
+container, and the pod itself stops each check at its timeout. HTTP checks (3b) and image checks (3c)
+return `check-unsupported` until those PRs land. The readiness model gains one optional field so that
+the observer can report a wrong-architecture image from what the cluster shows.
+
+API surface class 1: in-process EDN. Cluster access: list and get reads in each environment
+namespace.
+
+## Layer
+
+Adapter: `agent-environment-kubernetes`, with small interface additions in `agent-environment`
+(`port-anomaly`) and `agent-environment-readiness` (`ClusterDomain`, and the optional
+`:pod/architecture-errors`). All are opt-in, in the `agent-environments` project. Base branch: `main`.
+
+## Motivation
+
+PR #2775 added the port and its conformance suite, and only the fake passed it. The judge cannot run
+against a real cluster until a provider reads the namespace's workloads, Services, Jobs and refusals and
+runs the declared checks. The split agreed on #2511 puts the observer and the command and TCP checks
+here. HTTP and image checks come in the next two PRs.
+
+TCP checks are in 3a, not 3b as first planned. The suite's `judged` check pairs a command check with a
+TCP check on an absent Service and expects `check-failed`. A provider that refused TCP would end the
+judge's snapshot with an anomaly and fail the suite.
+
+## Changes in Detail
+
+1. `agent-environment-readiness`:
+   1. `Pod` gains an optional `:pod/architecture-errors`. A provider that cannot learn which
+      architectures an image was built for reports each container that showed `exec format error`.
+      An entry is a closed map: the container's name and where the error was found, `:source/message`
+      or `:source/log-tail`. The text is never kept;
+   2. the classifier counts such entries as `image-architecture-mismatch`, beside the existing path
+      through digests and architectures. Each cause reads `pod/container source`;
+   3. the interface exports `ClusterDomain`.
+2. `agent-environment` interface: `port-anomaly`. A provider uses it to return `observe-timeout`,
+   `observe-interrupted` and `check-interrupted` with the same type and wording as the controller's own.
+3. `agent-environment-kubernetes` settings, both required, defaults in `provider.edn`:
+   1. `:kubernetes/cluster-domain`, default `cluster.local`. The API does not report it;
+   2. `:kubernetes/check-grace-ms`, default 10000. A check's call may run this long past the check's
+      own timeout, to cover the identity read, the start of the exec and reading its answer.
+4. `provider-rbac.yaml`: the pod access ClusterRole that the provider binds in each namespace it creates
+   gains list on Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs, Services, EndpointSlices
+   and events, and get on Services. All are reads. Node list was already granted.
+5. `manifests`: the workload and service containers set
+   `terminationMessagePolicy: FallbackToLogsOnError`. With runc, an exec format error goes to the
+   container's log and not to its status. Under this policy the kubelet copies the log's tail into the
+   terminated state's message, which the observer reads.
+6. `observation` (new, pure): one List of the namespace's objects and the nodes' architectures become
+   an `ObservedState`:
+   1. Deployments, StatefulSets and DaemonSets. Ready counts only pods at the current revision. It is
+      the ready pods less the pods of older revisions, any of which may be among the ready ones, and at
+      most the updated pods. It is 0 until `status.observedGeneration` reaches `metadata.generation`;
+   2. their pods, with a Deployment's pods found through its ReplicaSets by owner UID. Waiting and
+      terminated reasons come from every container's current and last state, init containers
+      included. A container whose status message holds `exec format error` is named as an
+      architecture error. `:pod/images` stays empty;
+   3. Services with their ports, and the addresses of ready endpoints from EndpointSlices. An endpoint
+      with no ready condition counts as ready, as kube-proxy treats it. ExternalName Services and
+      Services with no ports are left out;
+   4. Jobs, from their `Complete` and `Failed` conditions;
+   5. refusals: the messages of `FailedCreate` events, once each. An event counts only while the
+      ReplicaSet, StatefulSet, DaemonSet or Job it names is in the same read and still short of pods.
+      An event lasts an hour, and a controller that has since been fixed or deleted has no current
+      refusal.
+7. `checks` (new): a check runs through kubectl exec in the workload container under `bounded-script`.
+   The script starts the check with `setsid`, so the check leads one process group with every process
+   it starts. A watchdog kills that group at the check's timeout. Only when the watchdog has killed the
+   group does the script end stderr with a marker and exit 124, so `:result/timed-out?` means the check
+   was stopped. The shell's notices go to /dev/null and the watchdog holds no output stream, so kubectl
+   exec returns as soon as the check ends.
+   1. A command check returns its exit code.
+   2. A TCP check reads its Service's type and cluster IP from the API and runs `nc -z -n` against
+      the IP. A missing Service has not connected, and nothing runs. A headless or ExternalName
+      Service is `check-unsupported`: both would need a name resolved in the container.
+8. `provider`: the record implements `ReadinessProvider`:
+   1. `observe-state` checks the target's cluster and namespace UID, then makes the list and the node
+      read, all on one deadline of `timeout-ms`. An anomaly after that deadline has passed is
+      `observe-timeout`. An interrupt is `observe-interrupted`, and the flag stays set;
+   2. `run-check!` checks the UID and the current profile, as `exec!` does, then runs the check. An
+      interrupt is `check-interrupted`, marked as an unseen end, and the flag stays set. A boundary
+      failure after the exec started is marked by `cluster/marked-if-unseen`, as for `exec!`;
+   3. `guarded`, shared by every call on an existing environment, now takes its runner from the
+      caller. It refuses a target whose namespace is not a string before any kubectl call.
+9. The kind cluster test runs `run-readiness-conformance` against the provider. `:checks-run` counts
+   the provider's kubectl execs by namespace through a runner the test wraps; the provider itself
+   keeps no log of its execs.
+
+## Design Notes
+
+The verdict is advisory to the agent and is not evidence for any gate. Command and TCP checks run in the
+workload container, where the agent's own processes run, so an agent that interferes with a check
+misleads only itself. Nothing that gates, merges or receipts work reads the judge's verdict: no
+component outside `agent-environment` calls `judge!` or reads `:environment/judge` receipts.
+`agent-worker` reads acquire readiness (`readiness`), which this PR does not change.
+
+The container's root filesystem is read-only and the agent has no NET_ADMIN, so it cannot replace the
+busybox tools or reroute traffic sent to a cluster IP. It can write `/etc/hosts`. That is why a TCP
+check connects to the IP the API gives and never resolves a name in the container.
+
+Architecture. The Kubernetes API does not say which architectures an image was built for, and the
+model from #2752 needed a digest and a non-empty set of architectures. The model now also accepts a container
+that showed the error, so the observer can report a wrong-architecture image from the cluster alone.
+The digest path stays for when registry metadata is available. Tested on a kind cluster (runc 1.4.3):
+an entrypoint that fails with exec format error leaves the terminated state with reason `Error`,
+exit code 255 and no message. The text goes only to the container's log. Under
+`FallbackToLogsOnError` the message carries it. Limits:
+
+1. The workload can fake or hide the marker. This is acceptable because the verdict is advisory.
+2. A node with qemu binfmt emulation runs a wrong-architecture image emulated, so no error appears and
+   no mismatch is reported. The kind node used for these tests registers qemu for x86_64.
+3. Only the status message is read. Containers the provider did not build show the error only if
+   their manifests set `FallbackToLogsOnError`. A bounded log-tail reader for those containers, behind
+   `get` on `pods/log`, is the approved next change. A cluster without that grant will then still
+   fall back to the message path only.
+
+Evidence never carries message or log text. Under `FallbackToLogsOnError` a termination message is
+the tail of the container's log, which is workload output and can hold secrets. The observer records
+only the container's name and the source. The text goes into no verdict, event, span or anomaly.
+
+`FallbackToLogsOnError` also copies up to 2048 bytes or 80 lines of a failed container's log into the
+pod's status, which anyone who can get pods in the namespace can read. The workload container's log
+holds only the output of its keep-alive entrypoint; agent commands run through exec, whose output
+never reaches that log. A service container's log is the service's own output.
+
+Readiness during a rollout. `min(ready, updated)` overcounts: with 3 pods in all, 2 updated and 2
+ready, it counted 2 of 2 desired while only one new pod may be ready. Subtracting the pods of older
+revisions gives a lower bound on new ready pods. `kubectl rollout status` likewise waits until no pod
+of an older revision remains.
+A StatefulSet held at a partition never brings every pod to the update revision, so it never reads
+ready.
+
+Timeouts. A read of the namespace ends within its budget because `runner-for` puts every call on one
+operation deadline. A check's budget is its own, and the call around it may take
+`:kubernetes/check-grace-ms` longer. A client deadline cut short would leave the check running in the
+pod with its end unseen. If the call still outlives its deadline, its anomaly is marked as an unseen
+end, and the script still stops the check in the pod at its timeout.
+
+Workload images. The checks need `sh`, `setsid`, `sleep`, `kill` and an `nc` with `-z` in the workload
+image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `kill`.
+
+## Testing Plan
+
+1. Unit tests (`clojure -M:dev:test`) for both components: 119 tests, 672 assertions, no failures.
+   1. `observation_test`: a namespace list with a Deployment mid-rollout and an old pod still ready, a
+      pod that cannot start, one killed for memory, a StatefulSet behind its spec and left to the
+      default replicas, a DaemonSet with a refused pod, three Jobs, Services of every shape, and
+      current and stale refusals. The result validates as an `ObservedState`. The architecture error
+      names the container and source; the secret printed in the fixture's message appears nowhere in
+      the state or the verdict; and the error alone decides `image-architecture-mismatch`;
+   2. `checks_test`: the exact exec argv; exit codes; a timeout only with the marker; TCP to the
+      cluster IP with the `nc` wait rounded up; a missing, headless or ExternalName Service; HTTP; an
+      unseen end marked; and a Service read failure left unmarked;
+   3. `readiness_port_test`: the read and the node architectures through the provider; the timeout
+      only after the budget; interrupts on both calls; malformed targets refused before any read; and
+      a check refused under a changed profile while a read is not;
+   4. `settings_test`: both settings are required and checked. `manifests_test`: every container
+      the provider builds sets `FallbackToLogsOnError`;
+   5. `classifier_test`: an architecture error alone is a mismatch, an empty set is not, and an entry
+      with text under any key, a free-text container or an unknown source is invalid evidence.
+2. Cluster, on a kind cluster on Podman (arm64, Kubernetes 1.37): `bb test:kind` ran 23 tests with 151
+   assertions and no failures, including `run-readiness-conformance` against the provider, on 7854b988e
+   (the commit after it only folds two constant definitions onto one line each). By hand on the same cluster, with
+   scratch namespaces deleted afterwards:
+   1. the exec format error status shape above, with and without `FallbackToLogsOnError`;
+   2. the Service read gives `ClusterIP/<ip>`, `ClusterIP/None` for a headless Service,
+      `ExternalName/` for an ExternalName Service, and nothing for an absent one;
+   3. `bounded-script` running `nc -z -n` in a busybox pod: an open ClusterIP port exits 0 in 0.1 s,
+      a port the Service lacks exits 1, and an address that drops packets, under a 1.5 s bound, exits
+      124 with the marker in 1.6 s;
+   4. as the provider's account, in a scratch namespace bound to its pod role, the namespace list, the
+      Service read and the node read succeed, and the list calls the core `events` API. A Service read
+      in a namespace without the binding is forbidden.
+3. Mutants: 93 runs over six rounds, each reverted byte-identical (the driver compares the tree before
+   and after). On the final code every mutant is killed:
+   1. `observation`: the ready count (the old-pod subtraction, the DaemonSet and Deployment totals, the
+      generation check, the default of 1 replica); pods found through ReplicaSets; endpoints with no
+      ready condition; ExternalName and portless Services; the FailedCreate filter and its dedup; last
+      and init container states; the marker match and its source; Job outcomes; DaemonSet and Job
+      shortfall;
+   2. `checks`: the timeout marker; connected from the exit code; a missing, headless or ExternalName
+      Service; the type split; decimal seconds; the rounded `nc` wait; marking an unseen exec and not
+      marking a failed Service read; the bound on command checks; HTTP refused;
+   3. `provider`: interrupts on both calls; `observe-timeout` only after the deadline;
+      `check-interrupted` marked; the string namespace check; the profile check on checks; a failed
+      list; the node read;
+   4. readiness model: architecture errors ignored; the closed map; the container as a DNS label; the
+      source enum; the cause naming the container and source;
+   5. `manifests`: the termination message policy on workload and service containers, and its value.
+
+   Survivors found on the way, and fixed: the observation test computed its state when loaded, so the
+   first round could not reach observation mutants until the driver reloaded it; the StatefulSet
+   fixture set its replicas, leaving the default untested; a node-label guard was dead and was removed;
+   a message without the marker, a free-text container name and an unknown source were untested.
+4. clj-kondo and stratum-lint are clean.
+
+## Deployment Plan
+
+Nothing deploys. On a cluster where the provider's access is already installed, `install-access!` has
+to run again to grant the new reads. Until it does, a read is refused and `observe-state` returns that
+anomaly.
+
+## Related Issues/PRs
+
+Issue #2511; parent tracker issue #2439. Builds on #2752 and #2775. Next: the log-tail reader for
+architecture errors, HTTP checks (3b), image checks (3c), the policy-gated namespace identity (PR 4),
+and the sample repository and cluster tests (PR 5).
+
+## Checklist
+
+- [x] `observe-state`, and `run-check!` for command and TCP checks
+- [x] Architecture errors in the readiness model, with no workload text
+- [x] Read-only access in each environment namespace
+- [x] `run-readiness-conformance` passes on a kind cluster
+- [x] Gate 1 and gate 2 reviews before the first push
+- [ ] CI green, Copilot threads resolved, squash-merged
