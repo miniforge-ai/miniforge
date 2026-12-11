@@ -108,15 +108,16 @@
    pipeline hash, and the plan built from it is equal. A plan altered
    outside admission (an extra or self-dependent stage, a changed stage
    config, a value that is not plain data, an id that does not derive) is
-   not."
+   not. The pipeline is hashed only once the checks pass, since hashing
+   throws on some values the checks refuse."
   [plan]
   (let [key      (:plan/request-key plan)
         pipeline (source/plan-pipeline plan)
         request  {:request/key      key
-                  :request/pipeline pipeline}
-        hashes   (assoc (:plan/hashes plan) :pipeline (source/pipeline-hash pipeline))]
+                  :request/pipeline pipeline}]
     (and (nil? (checks/request-problem request))
-         (= plan (build-plan request hashes)))))
+         (let [hashes (assoc (:plan/hashes plan) :pipeline (source/pipeline-hash pipeline))]
+           (= plan (build-plan request hashes))))))
 
 (comment
   (admit {:request/key      "nightly/2026-12-10"

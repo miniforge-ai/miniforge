@@ -34,7 +34,9 @@ reuse, and survives JSON.
       value that is not plain data (a function, record, atom or Java
       collection) or whose EDN does not read back equal (a keyword with a
       space, a float, NaN); a map with a collection as a key, which content
-      hashing would print as given, so equal requests could hash apart; two
+      hashing would print as given, so equal requests could hash apart; a
+      number that equals another number written differently (`1N`, a
+      BigInteger, `1.0M`, `1E+2M`, `-0.0`), for the same reason; two
       stages with one name; a dependency on no stage; and a dependency
       cycle.
    2. With no prior plan, builds one: stages keep their declared data, gain
@@ -51,7 +53,9 @@ reuse, and survives JSON.
       hashes. This rebuilds the request a plan carries, runs every
       admission check on it, recomputes its pipeline hash, and requires the
       plan built from it to be equal. A plan with a changed stage config
-      therefore fails here, not only at decode.
+      therefore fails here, not only at decode. The hash is computed only
+      after the checks pass, since hashing throws on some values they
+      refuse (an Instant and a Date for one moment in one set).
 3. `wire`: JSON. Run and stage ids, names, families, dependencies and
    hashes are plain JSON fields an orchestrator outside the JVM can
    schedule by. The pipeline and each full stage are canonical EDN
@@ -93,10 +97,13 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       environment or inputs under the same key is `:admit/conflict`.
    5. A stage with no dependencies key and the same stage with none listed
       hash alike, so the first plan is reused.
-   6. Seventeen invalid requests or priors each give their own reason,
-      including collection map keys in inputs and in a stage config, and
-      including a prior altered after admission (another stage config,
-      another run id).
+   6. Numbers in their one spelling (`1`, a large `N` integer, `1.5M`,
+      `100M`, `0.0`) are admitted, and the same request reuses the plan.
+   7. Twenty-one invalid requests or priors each give their own reason,
+      including collection map keys in inputs and in a stage config,
+      numbers spelled apart in inputs (also with a prior under the same
+      key), the environment and a stage config, and a prior altered after
+      admission (another stage config, another run id).
 2. `wire-test`: a plan round-trips through JSON unchanged; ids, names,
    families and dependencies are plain JSON; thirteen bad texts (not JSON,
    an EDN `#=` eval form, an unknown tag, a later version, a malformed
@@ -105,9 +112,12 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
    pipeline hash: a self-dependent stage, a duplicate stage, stages inside
    the pipeline info) each give their reason; encoding refuses a non-plan,
    a plan holding an atom, a plan with a foreign run id, and a plan whose
-   stage config changed after admission.
+   stage config changed after admission, and a plan whose stage config
+   holds an Instant and a Date for one moment (`:wire/not-admitted`, not
+   an exception).
 3. Mutation checks: disabling the rebuild check, the field agreement
-   check, the plain-data, read-back or collection-key check, copying the
+   check, the plain-data, read-back, collection-key or number-spelling
+   check, hashing before the checks in `rebuilds?`, copying the
    pipeline hash into the rebuilt plan, the prior checks (including
    the comparison with the rebuilt plan), the
    duplicate, dependency or cycle check, the pipeline hash check, or using

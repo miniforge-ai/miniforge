@@ -74,6 +74,17 @@
 
 (def ^{:stratum 1} ^:private admitted (plan/admit request nil))
 
+(deftest ^{:stratum 1} test-numbers-in-their-one-spelling-are-admitted
+  (testing "given numbers written the one way their value is written → admitted, and the same request reuses the plan"
+    (let [numbered (assoc request :request/inputs {:n     1
+                                                   :big   99999999999999999999N
+                                                   :price 1.5M
+                                                   :whole 100M
+                                                   :zero  0.0})
+          plan     (plan/admit numbered nil)]
+      (is (nil? (refusal plan)))
+      (is (identical? plan (plan/admit numbered plan))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-admission-gives-stable-ids
@@ -128,6 +139,10 @@
              [:admit/not-plain-data (assoc-in request [:request/inputs :x] ##NaN) nil]
              [:admit/collection-key (assoc-in request [:request/inputs :by-pair] {[1 2] :v}) nil]
              [:admit/collection-key (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config] {#{:a} :v}) nil]
+             [:admit/number-spelling (assoc-in request [:request/inputs :n] 1N) admitted]
+             [:admit/number-spelling (assoc-in request [:request/inputs :n] 1.0M) admitted]
+             [:admit/number-spelling (assoc-in request [:request/environment :rate] 1E+2M) nil]
+             [:admit/number-spelling (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config :floor] -0.0) nil]
              [:admit/key-mismatch request (assoc admitted :plan/request-key "other")]
              [:admit/invalid-prior request {:plan/version 1}]
              [:admit/invalid-prior request (assoc-in admitted [:plan/stages 0 :stage/config] {:changed true})]

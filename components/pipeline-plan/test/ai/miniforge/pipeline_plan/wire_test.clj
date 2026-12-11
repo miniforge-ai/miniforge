@@ -63,6 +63,11 @@
     (with-redefs [admit/rebuilds? (constantly true)]
       (plan/encode rehashed))))
 
+(def ^{:stratum 0} ^:private same-moment
+  "One moment as an Instant and as a Date: hashing refuses the set, since
+   both normalize to one #inst."
+  #{(java.time.Instant/ofEpochMilli 0) (java.util.Date. 0)})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private encoded (plan/encode admitted))
@@ -79,7 +84,8 @@
             [[:wire/invalid (dissoc admitted :plan/run-id)]
              [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :state] (atom 0))]
              [:wire/not-admitted (assoc admitted :plan/run-id (random-uuid))]
-             [:wire/not-admitted (update-in admitted [:plan/stages 0 :stage/config :limit] inc)]]]
+             [:wire/not-admitted (update-in admitted [:plan/stages 0 :stage/config :limit] inc)]
+             [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :at] same-moment)]]]
       (is (= reason (refusal-reason (plan/encode value))) (pr-str reason)))))
 
 ;------------------------------------------------------------------------------ Layer 2

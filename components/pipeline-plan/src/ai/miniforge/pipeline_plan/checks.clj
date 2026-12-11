@@ -32,6 +32,22 @@
 (defn- ^{:stratum 0} collection-key-map? [x]
   (and (map? x) (some coll? (keys x))))
 
+(defn- ^{:stratum 0} spelled-apart?
+  "True for a number that equals another number written differently, so
+   equal requests would hash apart: an N integer that fits a long, a
+   BigInteger, a decimal with a trailing zero or a negative scale (1.0M,
+   1E+2M), and negative zero."
+  [x]
+  (cond
+    (instance? clojure.lang.BigInt x)  (<= Long/MIN_VALUE x Long/MAX_VALUE)
+    (instance? java.math.BigInteger x) true
+    (decimal? x)                       (let [scale    (.scale ^BigDecimal x)
+                                             unscaled (.unscaledValue ^BigDecimal x)]
+                                         (or (neg? scale)
+                                             (and (pos? scale) (zero? (rem unscaled 10)))))
+    (double? x)                        (and (zero? x) (neg? (Math/copySign 1.0 (double x))))
+    :else                              false))
+
 (defn- ^{:stratum 0} plain-node?
   "True for a Clojure collection that is not a record, and for nil, strings,
    characters, keywords, symbols, booleans, numbers and UUIDs. Functions,
@@ -80,6 +96,9 @@
 (defn- ^{:stratum 1} plain-data? [x]
   (every? plain-node? (tree-seq coll? seq x)))
 
+(defn- ^{:stratum 1} numbers-spelled-apart? [x]
+  (some spelled-apart? (tree-seq coll? seq x)))
+
 (defn- ^{:stratum 1} collection-keyed?
   "True when a map anywhere in `x` has a collection as a key. Content hashing
    leaves such keys as they print, so equal maps keyed by `(1 2)` and
@@ -96,6 +115,7 @@
   (let [valid?  (schema/valid-request? request)
         plain?  (and valid? (plain-data? request) (reads-back? request))
         keyed?  (and plain? (collection-keyed? request))
+        apart?  (and plain? (numbers-spelled-apart? request))
         stages  (when valid? (get-in request [:request/pipeline :pipeline/stages]))
         dup     (duplicate-name stages)
         unknown (unknown-dependency stages)
@@ -104,6 +124,7 @@
       (not valid?) [:admit/invalid-request {}]
       (not plain?) [:admit/not-plain-data {}]
       keyed?       [:admit/collection-key {}]
+      apart?       [:admit/number-spelling {}]
       dup          [:admit/duplicate-stage {:name dup}]
       unknown      [:admit/unknown-dependency unknown]
       cycle        [:admit/dependency-cycle {:names cycle}])))
