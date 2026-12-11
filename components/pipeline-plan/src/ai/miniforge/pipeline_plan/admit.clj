@@ -73,16 +73,24 @@
 (defn- ^{:stratum 1} prior-problem
   "Why `prior` cannot stand for `plan`, the plan the request builds, or nil
    when it can. A prior with the request's key and hashes that still
-   differs from `plan` was altered after admission."
+   differs from `plan` was altered after admission. Equality alone is not
+   enough: `10N` and an `AtomicLong` of 10 equal `10`, so the request the
+   prior carries must also pass the admission checks, or encode would
+   refuse the plan admission returned."
   [plan prior]
-  (let [key       (:plan/request-key plan)
-        prior-key (:plan/request-key prior)
-        mismatch  {:key   key
-                   :prior prior-key}]
+  (let [key            (:plan/request-key plan)
+        prior-key      (:plan/request-key prior)
+        valid?         (schema/valid-plan? prior)
+        prior-pipeline (when valid? (source/plan-pipeline prior))
+        prior-request  {:request/key      prior-key
+                        :request/pipeline prior-pipeline}
+        mismatch       {:key   key
+                        :prior prior-key}]
     (cond
-      (not (schema/valid-plan? prior))                (refusal :invalid-input :admit/invalid-prior {})
+      (not valid?)                                    (refusal :invalid-input :admit/invalid-prior {})
       (not= key prior-key)                            (refusal :invalid-input :admit/key-mismatch mismatch)
       (not= (:plan/hashes plan) (:plan/hashes prior)) (refusal :conflict :admit/conflict {:key key})
+      (checks/request-problem prior-request)          (refusal :invalid-input :admit/invalid-prior {})
       (not= plan prior)                               (refusal :invalid-input :admit/invalid-prior {}))))
 
 ;------------------------------------------------------------------------------ Layer 2

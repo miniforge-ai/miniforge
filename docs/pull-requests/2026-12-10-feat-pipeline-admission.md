@@ -51,7 +51,10 @@ reuse, and survives JSON.
       request builds is returned unchanged; other hashes are a `:conflict`
       anomaly. A prior under another key, not a plan, or altered after
       admission (the same hashes with another stage config or run id) is
-      `:invalid-input`.
+      `:invalid-input`. So is a prior equal to the plan whose request fails
+      an admission check, such as a stage config of `10N` or an
+      `AtomicLong` of 10 where the plan has `10`: such a prior is refused
+      by encode, so admission does not return it.
    5. `rebuilds?`: a plan is determined by its request key, pipeline and
       hashes. This rebuilds the request a plan carries, runs every
       admission check on it, recomputes its pipeline hash, and requires the
@@ -104,14 +107,15 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       `100M`, `0.0`) are admitted, and the same request reuses the plan.
       A request key with a surrogate pair is admitted, with a run id apart
       from `"k?"`.
-   7. Twenty-six invalid requests or priors each give their own reason,
+   7. Twenty-eight invalid requests or priors each give their own reason,
       including collection map keys in inputs and in a stage config,
       numbers spelled apart in inputs (also with a prior under the same
       key), the environment and a stage config (Float negative zero among
       them), a lone surrogate in the request key and in a stage name, an
       `AtomicLong` in a stage config, and
       a prior altered after
-      admission (another stage config, another run id).
+      admission (another stage config, another run id, an equal `10N` or
+      `AtomicLong` in place of `10`).
 2. `wire-test`: a plan round-trips through JSON unchanged; ids, names,
    families and dependencies are plain JSON; thirteen bad texts (not JSON,
    an EDN `#=` eval form, an unknown tag, a later version, a malformed
@@ -127,7 +131,8 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
 3. Mutation checks: disabling the rebuild check, the field agreement
    check, the plain-data, read-back, UTF-8, collection-key or
    number-spelling
-   check, hashing before the checks in `rebuilds?`, copying the
+   check, hashing before the checks in `rebuilds?`, skipping the
+   admission checks on a prior's request, copying the
    pipeline hash into the rebuilt plan, the prior checks (including
    the comparison with the rebuilt plan), the
    duplicate, dependency or cycle check, the pipeline hash check, or using
