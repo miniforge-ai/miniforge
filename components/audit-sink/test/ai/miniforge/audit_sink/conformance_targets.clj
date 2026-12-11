@@ -5,11 +5,11 @@
   "Conformance targets for the fixture's own tests: the in-memory sink,
    one that caches its writes, and sinks broken in one way each."
   (:require
-   [ai.miniforge.agent-environment.interface :as agent-environment]
    [ai.miniforge.audit-sink.conformance.checks :as checks]
    [ai.miniforge.audit-sink.entry :as entry]
    [ai.miniforge.audit-sink.interface :as sut]
-   [ai.miniforge.audit-sink.interface.protocol :as audit]))
+   [ai.miniforge.audit-sink.interface.protocol :as audit]
+   [ai.miniforge.ledger-store.interface :as ledger-store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -182,7 +182,7 @@
    well-formed entry, linked to the one before, as the sink would."
   []
   (let [entries (sut/memory-entries)
-        ledger (agent-environment/memory-ledger)
+        ledger (ledger-store/memory-ledger)
         texts (:texts entries)]
     {:open (partial sut/chained-sink entries ledger sink-id)
      :rewrite! (partial swap! texts with-linked-entry)

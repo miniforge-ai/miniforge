@@ -18,6 +18,7 @@
 (ns ai.miniforge.agent-environment-kubernetes.fixtures
   "Settings, targets, requests and a scripted kubectl for provider tests."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.enforcement :as enforcement]
    [ai.miniforge.agent-environment-kubernetes.handle :as handle]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -58,6 +59,11 @@
 
 (def ^{:stratum 0} delete-timeout-seconds 5)
 
+(def ^{:stratum 0} applied-digest
+  "The parameter digest the enforcing runner's pod policy reads before a
+   parameter is applied through it."
+  "digest-applied")
+
 (def ^{:stratum 0} request
   {:environment/tenant-id #uuid "00000000-0000-0000-0000-00000000000a"
    :environment/run-id #uuid "00000000-0000-0000-0000-00000000000b"
@@ -69,6 +75,15 @@
   "What the boundary returns for a call it refused before starting kubectl,
    its operation's deadline having passed: nothing reached the API server."
   (anomaly/sub-anomaly :timeout :anomalies.agent-environment-kubernetes/operation-deadline-passed "deadline passed" {}))
+
+(def ^{:stratum 0} kubectl-interrupted
+  "What the boundary returns for a call the thread's interrupt stopped, the interrupt set again."
+  (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-interrupted "interrupted" {}))
+
+(defn ^{:stratum 0} with-interrupt
+  "`(f)`'s value and whether it left the thread's interrupt set, which is then cleared."
+  [f]
+  (try [(f) (Thread/interrupted)] (finally (Thread/interrupted))))
 
 (defn ^{:stratum 0} result [exit out] {:kubectl/exit exit :kubectl/out out :kubectl/err ""})
 
@@ -144,6 +159,17 @@
     (or (some (fn [[prefix answer]] (when (= prefix (take (count prefix) args)) answer)) answers)
         (result 0 ""))))
 
+(defn ^{:stratum 1} interrupting
+  "The runner `run` as the boundary answers on an interrupted thread: a call
+   made with the interrupt set, or one `interrupts?` names by its arguments,
+   answers `kubectl-interrupted` with the interrupt set and never reaches `run`."
+  [run interrupts?]
+  (fn [settings args stdin]
+    (cond
+      (.isInterrupted (Thread/currentThread)) kubectl-interrupted
+      (interrupts? args) (do (.interrupt (Thread/currentThread)) kubectl-interrupted)
+      :else (run settings args stdin))))
+
 (def ^{:stratum 1} services
   "Two declared services: one probed by a command, with a command and
    environment variables given out of name order, and one probed by TCP."
@@ -163,6 +189,11 @@
 
 (defn ^{:stratum 1} refusal [reason] (failed-with (str "Error from server (" reason "): refused")))
 
+(def ^{:stratum 1} policy-refusal
+  "What kubectl prints when an admission policy refuses a create, as seen on kind."
+  (failed-with (str "The rolebindings \"x\" is invalid: : ValidatingAdmissionPolicy 'p' with binding 'p' "
+                    "denied request: the provider may bind only its pod access role")))
+
 (defn ^{:stratum 1} settings
   "Defaults plus a test context, with `:isolation/dedicated-kernel` mapped
    to the `kata` RuntimeClass on `kata-nodes`."
@@ -171,6 +202,15 @@
       (assoc :kubernetes/context "kind-test")
       (assoc-in [:kubernetes/runtimes :isolation/dedicated-kernel]
                 {:runtime/class kata :runtime/node-selector kata-nodes})))
+
+(defn ^{:stratum 1} probe-refusal
+  "The pod policy's refusal of the parameter probe on a parameter whose
+   digest is `digest`, or, with none, its plain message."
+  [digest]
+  (failed-with (str "The pods \"probe-x1\" is invalid: : ValidatingAdmissionPolicy 'miniforge-agent-environment-provider-pods'"
+                    " with binding 'miniforge-agent-environment-provider-pods' denied request: "
+                    "the provider may create no pod labelled as a parameter probe"
+                    (when digest (str "; this policy reads the placement parameter with digest " digest)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -208,3 +248,26 @@
   [calls answers]
   (let [run (scripted calls answers)]
     (fn [_settings args stdin] (run args stdin))))
+
+(defn ^{:stratum 2} enforcing-runner
+  "`provider-runner`, with each server-side dry run that `answers` leave
+   open refused by the policy the enforcement check expects to refuse it,
+   as kubectl prints such a refusal on kind. Its pod policy reads the last
+   parameter applied through it, `applied-digest` before one, or, given
+   `frozen`, that digest whatever is applied, as a stale API server does."
+  ([calls answers] (enforcing-runner calls answers nil))
+  ([calls answers frozen]
+   (let [run (scripted calls (conj (vec answers) [["create" "-f" "-" "--dry-run=server"] ::refused]))
+         read-digest (atom (or frozen applied-digest))
+         by-kind (into {} (map (juxt (comp :kind :probe/manifest) identity)) (enforcement/requests "ns" {}))]
+     (fn [_settings args stdin]
+       (let [answer (run args stdin)
+             sent #(json/parse-string stdin true)]
+         (when (and (= ["apply" "-f" "-"] args) (not frozen))
+           (reset! read-digest (get-in (sent) [:data :digest])))
+         (cond
+           (not= ::refused answer) answer
+           (get-in (sent) [:metadata :labels (keyword enforcement/parameter-label)]) (probe-refusal @read-digest)
+           :else (let [{:probe/keys [policy message]} (by-kind (:kind (sent)))]
+                   (failed-with (str "The x \"y\" is invalid: : ValidatingAdmissionPolicy '" policy "' with binding '" policy
+                                     "' denied request: " message)))))))))

@@ -20,6 +20,15 @@
   :anomalies.agent-environment/isolation-unavailable "The provider does not offer the requested isolation"
   :anomalies.agent-environment/limits-exceeded "The requested limits exceed the provider's ceiling"
   :anomalies.agent-environment/preflight-failed "The provider cannot supply this environment"
+  :anomalies.agent-environment/readiness-unsupported "The provider cannot judge readiness"
+  :anomalies.agent-environment/observe-timeout
+  "The provider's read of the environment did not finish within its timeout"
+  :anomalies.agent-environment/observe-interrupted "The provider's read of the environment was interrupted"
+  :anomalies.agent-environment/check-interrupted "A readiness check was interrupted before it ended"
+  :anomalies.agent-environment/provider-threw "The provider threw instead of answering; the call may still run"
+  :anomalies.agent-environment/spans-refused "The judge's telemetry sink threw instead of taking a call's spans"
+  :anomalies.agent-environment/provider-interrupted
+  "The provider call was interrupted and threw; the call may still run"
   :anomalies.agent-environment/conflicting-request "Another request already holds this run and task"
   :anomalies.agent-environment/acquire-in-flight "This run and task are already being provisioned"
   :anomalies.agent-environment/environment-cancelled "The environment is cancelled and admits no new work"
@@ -30,6 +39,7 @@
   :anomalies.agent-environment/operation-not-admitted "No environment state admits this operation"
   :anomalies.agent-environment/stale-lease "The lease is not the environment's current lease"
   :anomalies.agent-environment/uid-mismatch "The namespace now has a different UID than the lease"
+  :anomalies.agent-environment/namespace-mismatch "The provider's read names a namespace other than the lease's"
   :anomalies.agent-environment/provisioning-failed "Provisioning stopped before the environment was complete"
   :anomalies.agent-environment/ledger-unavailable "The lease ledger store did not answer; the ledger does not record this call"
   :anomalies.agent-environment/ledger-conflict "The ledger entry changed under every write attempt; retry the call"
@@ -37,4 +47,5 @@
   :anomalies.agent-environment/ledger-export-invalid "The ledger export cannot be restored: it is unreadable, malformed, changed after export, or stores an entry under another key"
   :anomalies.agent-environment/ledger-restore-conflict "The store already holds a different entry for a key in the export; nothing was restored"
   :fake/target-missing "The fake provider holds no environment with this namespace and UID"
-  :fake/file-missing "The fake environment holds no file at this path"}}
+  :fake/file-missing "The fake environment holds no file at this path"
+  :fake/sleep-invalid "sleep: invalid time interval"}}

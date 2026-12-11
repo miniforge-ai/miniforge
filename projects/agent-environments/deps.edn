@@ -21,6 +21,7 @@
         ai.miniforge/kubernetes-target {:local/root "../../components/kubernetes-target"}
         ;; latency is general, not opt-in; CI tests it here until a default project uses it.
         ai.miniforge/latency {:local/root "../../components/latency"}
+        ai.miniforge/ledger-store {:local/root "../../components/ledger-store"}
         ai.miniforge/messages {:local/root "../../components/messages"}
         ai.miniforge/subprocess {:local/root "../../components/subprocess"}
         ai.miniforge/tenancy {:local/root "../../components/tenancy"}}

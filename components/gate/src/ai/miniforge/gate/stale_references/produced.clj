@@ -20,32 +20,12 @@
    as data (in a map literal, as an `assoc` or `update` argument, in a
    `def`'s value, or as a branch's value in one of those) or takes as its
    API (the keys its fns destructure, a `defmethod` dispatch value), as
-   against those it only reads or passes to a function. A top-level
-   `(comment ...)` form produces nothing: nothing evaluates it."
+   against those it only reads or passes to a function."
   (:require [ai.miniforge.gate.stale-references.platform :as platform]
             [ai.miniforge.gate.stale-references.positions :as positions]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
-
-(defn ^{:stratum 0} row-offsets
-  "The offset in CONTENT at which each row the reader counts starts, row 1
-   first. A row ends at `\\n`, or at `\\r` with a `\\n` or `\\f` after
-   it, which the reader reads as one line break. One pass over the line
-   breaks, so a long last line without one costs no rescans."
-  [content]
-  (let [breaks (re-matcher #"\r[\n\f]?|\n" content)]
-    (loop [offsets [0]]
-      (if (.find breaks)
-        (recur (conj offsets (.end breaks)))
-        offsets))))
-
-(defn ^{:stratum 0} comment-form?
-  "Whether FORM is a `(comment ...)` form, which the reader reads but
-   nothing evaluates: its body is example code, not what the file
-   produces."
-  [form]
-  (and (seq? form) (= 'comment (positions/core-name (first form)))))
 
 (defn ^{:stratum 0} form-keywords
   "The keywords FORM produces, DATA? true when FORM is written as data:
@@ -66,26 +46,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} code-outside-comments
-  "CONTENT with each top-level `(comment ...)` form (`comment-form?`)
-   blanked, every UTF-16 char but a line break a space (`str/escape`), by
-   the span the reader records for it, which counts UTF-16 chars as
-   `subs` does. One space per char keeps the length, so each later span
-   still marks its form. So text such as a def a comment form holds,
-   discarded (`#_`) or not, is gone, and the rest keeps its place.
-   CONTENT itself when edamame cannot read it."
-  [content]
-  (let [rows   (row-offsets content)
-        offset (fn [row col] (+ (nth rows (dec row)) (dec col)))
-        spans  (for [form  (platform/read-forms content)
-                     :when (comment-form? form)
-                     :let  [{:keys [row col end-row end-col]} (meta form)]]
-                 [(offset row col) (offset end-row end-col)])]
-    (reduce (fn [text [start end]]
-              (str (subs text 0 start) (str/escape (subs text start end) #(when-not (#{\return \newline} %) \space)) (subs text end)))
-            content
-            spans)))
-
 (defn ^{:stratum 1} names
   "The keywords CONTENT names (`named-keywords`), as written and as each
    platform reads it (`platform/platform-forms`), so a `:keys` vector a
@@ -97,17 +57,15 @@
 
 (defn ^{:stratum 1} tokens
   "The tokens CONTENT produces: the def'd names among CANDIDATES (the
-   keywords and def'd names found in its code outside its rich comments,
-   `code-outside-comments`), and each keyword
+   keywords and def'd names found in it), and each keyword
    `form-keywords` finds in CONTENT as some platform reads it
    (`platform/platform-forms`), named in its text or not
    (`{:keys [status]}`), an auto-resolved one (`::k`), whose namespace
-   the read leaves as `::` and its alias, aside. A top-level
-   `(comment ...)` form (`comment-form?`) adds none of its keywords. All
-   of CANDIDATES when edamame cannot read CONTENT."
+   the read leaves as `::` and its alias, aside. All of CANDIDATES when
+   edamame cannot read CONTENT."
   [content candidates]
   (if-let [forms (platform/read-forms content)]
-    (let [keywords (map str (mapcat #(form-keywords false %) (platform/platform-forms (remove comment-form? forms))))
+    (let [keywords (map str (mapcat #(form-keywords false %) (platform/platform-forms forms)))
           produced (remove #(str/starts-with? % "::") keywords)]
       (into (set produced) (remove #(str/starts-with? % ":")) candidates))
     candidates))
@@ -133,13 +91,5 @@
   ;; Unreadable content keeps every candidate
   (tokens "(defn f [m] {:status (:k m)" #{":status" ":k"})
   ;; => #{":k" ":status"}
-
-  ;; A rich comment's keywords are examples, not produced
-  (tokens "(def limits {:a 1})\n(comment {:b 2})" #{":a" ":b" "limits"})
-  ;; => #{":a" "limits"}
-
-  ;; Its defs, discarded or not, leave the code a def'd name is found in
-  (code-outside-comments "(def limits 1)\n(comment #_(def sample 2))")
-  ;; => "(def limits 1)\n                          "
 
   :leave-this-here)

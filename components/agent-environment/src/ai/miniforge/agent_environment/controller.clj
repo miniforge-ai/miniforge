@@ -22,6 +22,7 @@
    emitted. A ledger change returns `{:ledger/before :ledger/after}` or the
    ledger's anomaly, so no caller acts on a change the store did not take."
   (:require
+   [ai.miniforge.agent-environment.judge-settings :as judge-settings]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.receipt :as receipt]
@@ -30,16 +31,34 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(defn ^{:stratum 0} pause
+  "The default `:sleep!`: wait `ms` milliseconds; false when interrupted,
+   with the thread's interrupt flag set again for its caller."
+  [ms]
+  ;; Plain try: this component has no slingshot dependency (rule 211).
+  (try
+    (Thread/sleep (long ms))
+    true
+    (catch InterruptedException _
+      (.interrupt (Thread/currentThread))
+      false)))
+
 (defn ^{:stratum 0} create
-  [{:keys [provider clock emit! persist! ledger current-grant claim-ttl-ms] :or {claim-ttl-ms lease/default-claim-ttl-ms}}]
-  {:controller/id (random-uuid)
-   :controller/provider provider
-   :controller/clock clock
-   :controller/emit! emit!
-   :controller/persist! persist!
-   :controller/ledger ledger
-   :controller/current-grant current-grant
-   :controller/claim-ttl-ms claim-ttl-ms})
+  [{:keys [provider clock sleep! emit! spans! persist! ledger current-grant claim-ttl-ms judge]
+    :or {sleep! pause claim-ttl-ms lease/default-claim-ttl-ms}}]
+  (let [judge-bounds (judge-settings/resolved judge)]
+    {:controller/id (random-uuid)
+     :controller/provider provider
+     :controller/clock clock
+     :controller/sleep! sleep!
+     :controller/spans! spans!
+     :controller/emit! emit!
+     :controller/persist! persist!
+     :controller/ledger ledger
+     :controller/current-grant current-grant
+     :controller/claim-ttl-ms claim-ttl-ms
+     :controller/judge judge-bounds
+     :controller/telemetry-failures (atom {:telemetry/failures 0 :telemetry/last nil})}))
 
 (defn ^{:stratum 0} change-entry!
   "Apply `f` to key `k`'s entry by compare-and-set: the ledger's change or anomaly."

@@ -34,6 +34,11 @@
 
 (def ^{:stratum 0} concurrency-timeout-ms 5000)
 
+(def ^{:stratum 0} far-past-the-bound
+  "Nesting deep enough to overflow an unbounded walk or EDN reader on any
+   default stack."
+  100000)
+
 (def ^{:stratum 0} merge-proposal
   {:pr/repo "miniforge-ai/miniforge"
    :pr/number 42})
@@ -57,6 +62,11 @@
   "A fresh directory for one effect-transaction test."
   []
   (str (.toFile (Files/createTempDirectory "fx-test" (into-array FileAttribute [])))))
+
+(defn ^{:stratum 0} nested-brackets
+  "Text that reads as vectors nested `n` levels deep."
+  [n]
+  (str (apply str (repeat n "[")) (apply str (repeat n "]"))))
 
 (defn ^{:stratum 0} succeed!
   []
@@ -107,15 +117,41 @@
   "Persist the effect that `merge-grant` authorizes."
   ([dir g] (propose-merge! dir g merge-proposal))
   ([dir g proposal]
-   (fx/propose! dir
-                {:effect-id (get-in g [:grant/scope :effect/id])
-                 :effect-class :effect/merge
-                 :grant-id (:grant/id g)
-                 :envelope-id (random-uuid)
-                 :proposal proposal}
-                now)))
+   (let [envelope (fx/sign-envelope {:envelope/id (random-uuid)
+                                      :envelope/decision :allow})]
+     (fx/propose! dir
+                  {:effect-id (get-in g [:grant/scope :effect/id])
+                   :effect-class :effect/merge
+                   :grant-id (:grant/id g)
+                   :envelope-id (:envelope/id envelope)
+                   :envelope envelope
+                   :proposal proposal}
+                  now))))
+
+(defn ^{:stratum 1} proposal-holding
+  "The merge proposal with `v` as one of its values."
+  [v]
+  (assoc merge-proposal :test/value v))
+
+(defn ^{:stratum 1} propose-without-envelope!
+  "Propose `proposal` in an empty store with no envelope, so only the store
+   checks it: the result, and the records the store holds after."
+  [proposal]
+  (let [dir (tmp-dir)
+        options {:effect-class :effect/merge :grant-id (random-uuid) :proposal proposal}]
+    {:result (fx/propose! dir options now)
+     :records (fx/list-records dir)}))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} propose-in-new-store!
+  "Propose `proposal` in an empty store: the result, and the records the
+   store holds after."
+  [proposal]
+  (let [dir (tmp-dir)
+        result (propose-merge! dir (merge-grant) proposal)]
+    {:result result
+     :records (fx/list-records dir)}))
 
 (defn ^{:stratum 2} merge-case!
   "Create one grant and its exactly bound durable proposal."

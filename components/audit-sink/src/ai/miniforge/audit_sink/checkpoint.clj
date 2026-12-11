@@ -7,12 +7,12 @@
    is named pending before it is stored, and whoever finds one pending
    stores it, so an entry stored any other way breaks the chain."
   (:require
-   [ai.miniforge.agent-environment.interface.ledger :as ledger]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.audit-sink.anomalies :as anomalies]
    [ai.miniforge.audit-sink.chain :as chain]
    [ai.miniforge.audit-sink.entry :as entry]
-   [ai.miniforge.audit-sink.store :as store]))
+   [ai.miniforge.audit-sink.store :as store]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]))
 
 ;------------------------------------------------------------------------------ Layer 0
 

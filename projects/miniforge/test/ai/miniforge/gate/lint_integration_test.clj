@@ -20,8 +20,10 @@
    with the project's integration tests; the gate component's
    lint.check-test covers the rest with a stand-in. One linter outlives its
    deadline. The other is the clj-kondo this repository declares, run in a
-   worktree of this repository as in a task's, given run 27's defect."
+   worktree of this repository as in a task's, given run 27's defect, for
+   implement's artifact and for verify's."
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture]
+            [ai.miniforge.gate.interface :as gate]
             [ai.miniforge.gate.lint.check-test :as check-test]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
@@ -149,6 +151,9 @@
             (is (= :clj-kondo (:linter error)))
             (is (= [run-27-path] (:files error)))
             (is (str/includes? (:message error) "clojure.core/defonce is called with 3 args but expects 2"))))
+        (testing "given verify's artifact, which names no base, and the environment's base SHA → denied the same way"
+          (let [ctx {:execution/worktree-path dir :execution/environment-metadata {:base-sha base}}]
+            (is (= [[run-27-path]] (mapv :files (:errors (gate/check-gate :lint check-test/verify-artifact ctx)))))))
         (testing "given only a warning → passes: the declaration fails on errors only"
           (check-test/write! dir {run-27-path warning-only-source})
           (is (= [true nil] ((juxt :passed? :errors) (check-test/check dir base)))))))))

@@ -3,7 +3,6 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.audit-sink.directory-test
   (:require
-   [ai.miniforge.agent-environment.interface :as agent-environment]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.audit-sink.directory.files :as files]
    [ai.miniforge.audit-sink.entry :as entry]
@@ -11,6 +10,7 @@
    [ai.miniforge.audit-sink.interface.protocol :as protocol]
    [ai.miniforge.audit-sink.store :as store]
    [ai.miniforge.file-durability.interface :as durability]
+   [ai.miniforge.ledger-store.interface :as ledger-store]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.io File]
@@ -75,7 +75,7 @@
   "Sink `id` over the entries in `dir` and a file ledger in `ledger-dir`,
    opened as a fresh process would."
   [id dir ledger-dir]
-  (sut/chained-sink (sut/directory-entries dir) (agent-environment/file-ledger ledger-dir) id))
+  (sut/chained-sink (sut/directory-entries dir) (ledger-store/file-ledger ledger-dir) id))
 
 (defn ^{:stratum 0} append-retrying!
   "Append `record` to `sink`, again after each lost race for the claim."

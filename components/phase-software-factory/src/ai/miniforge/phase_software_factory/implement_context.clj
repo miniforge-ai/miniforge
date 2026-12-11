@@ -21,9 +21,9 @@
    The worktree path, the files in scope and their contents (from the
    cache, the context pack, a task capsule or disk), the context pack, the
    task base refs the artifact collector diffs against, review feedback and
-   handoffs, prior gate and verify failures, and the streaming callback,
-   peer advice and backend keyword `enter-implement` wires into the agent
-   call. Split out of `implement` (rule 210 layer budget)."
+   handoffs, prior gate warnings, gate and verify failures, and the streaming
+   callback, peer advice and backend keyword `enter-implement` wires into the
+   agent call. Split out of `implement` (rule 210 layer budget)."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.phase.interface :as phase]
@@ -157,6 +157,15 @@
   (seq (mapcat (fn [phase-name]
                  (get-in ctx [:execution/phase-results phase-name :phase/gate-failures]))
                [:implement :verify])))
+
+(defn ^{:stratum 0} prior-gate-warnings
+  "The warnings implement's own gates raised on its prior attempt, whether
+   they passed or denied it: a warning never denies, so a later attempt is
+   the implementer's one chance to see it. Verify's are left out; its
+   policy gates warn on findings outside the forms a change edits, which
+   the task does not ask it to fix. nil when there are none."
+  [ctx]
+  (seq (get-in ctx [:execution/phase-results :implement :phase/gate-warnings])))
 
 (defn ^{:stratum 0} with-prior-retry-state
   "ctx with `[:phase :iterations]` and `[:phase :last-error]` restored from

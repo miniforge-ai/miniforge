@@ -60,4 +60,34 @@
    are counted, not listed."
   5)
 
+(def ^{:stratum 0} compile-error-pattern
+  "Clojure's compile error, `Syntax error compiling at (f.clj:3:1).`, as
+   group 1, and as group 2 the rest of its line up to a color code, where a
+   runner such as `poly test` prints the cause. The text before the
+   location (200 characters) and the location (1,000) are bounded, so a
+   long line that repeats `Syntax error` with no location costs linear
+   work."
+  #"(?m)(Syntax error [^\n]{0,200}? at \([^()\n]{1,1000}:\d+(?::\d+)?\)\.)(?:;? ?([^\n\u001b]+))?")
+
+(def ^{:stratum 0} form-trailer-pattern
+  "The ` {:form (do ...)}` map `poly test` ends its error line with: the
+   statement it ran, not part of the cause. Only a trailing map with no
+   other such map inside it matches, so a `:form` map within a cause stays."
+  #"(?:^| )\{:form \(do (?:(?! \{:form ).)*\}$")
+
+(def ^{:stratum 0} poly-form-error-marker
+  "The message of the exception `poly test` throws for a test statement it
+   could not run, `Error while evaluating form (do ...)`. That exception's
+   data is the trailing `{:form (do ...)}` map, so only a line holding this
+   message has poly's trailer to strip. Poly prints the exception twice:
+   after its `Couldn't run test statement` prefix, and again as the head
+   of its stack trace, a line that starts with the exception."
+  "Error while evaluating form")
+
+(def ^{:stratum 0} max-compile-errors
+  "Distinct compile errors named when a run fails outside any test. A
+   broken shared namespace fails every test namespace that requires it;
+   five shows the pattern without flooding the implementer prompt."
+  5)
+
 (comment ::test-output-contract)

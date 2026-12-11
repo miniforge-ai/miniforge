@@ -62,7 +62,7 @@
 ;; workflow would halt on it at runtime. Fix by registering the gate or, for a
 ;; deliberate skip, referencing :noop in the workflow.
 (def ^{:stratum 0} shipped-gate-references
-  #{:syntax :format :lint :no-secrets :pre-verify-lint :tests-pass :coverage
+  #{:syntax :format :lint :no-secrets :tests-pass :coverage
     :policy-verify :review-approved :quality-check :policy-review :plan-complete
     :release-ready :policy-pack :noop})
 
