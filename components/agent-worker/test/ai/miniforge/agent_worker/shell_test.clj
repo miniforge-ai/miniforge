@@ -104,8 +104,10 @@
   (let [status (shell/status-script "/w/d" "42")]
     (is (str/starts-with? status "[ -d /proc/self/task ] || exit 1;"))
     (is (str/includes? status "read -r _ _ _ _ a < /proc/loadavg || exit 1; for f in /proc/[0-9]*/task/[0-9]*/stat; do"))
-    (is (str/includes? status "if ! read -r t 2>/dev/null < \"$f\"; then [ -e \"${f%/stat}\" ] && exit 1; continue; fi;")
-        "a stat it cannot read while its task remains fails the line")
+    (is (str/includes? status "t=; { while IFS= read -r l; do t=\"$t$l \"; done < \"$f\"; } 2>/dev/null;")
+        "a stat is read whole, since a task's name can hold a newline")
+    (is (str/includes? status "case \"$t\" in *\") \"*) ;; *) [ -e \"${f%/stat}\" ] && exit 1; continue;; esac;")
+        "a stat it cannot read whole while its task remains fails the line")
     (is (str/includes? status "if [ \"$3\" = '42' ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done;"))
     (is (str/includes? status "read -r _ _ _ _ b < /proc/loadavg || exit 1; [ \"$a\" = \"$b\" ] && break;")
         "no member counts only when nothing was created during the scan")
@@ -127,6 +129,25 @@
         (spit (str dir "/exit") "143\n")
         (testing "given the leading thread ended, a zombie in its own stat, while another thread runs → running"
           (is (= "Z" (str/trim (:out (sh/sh "sh" "-c" (str "t=$(cat /proc/" pid "/stat); set -- ${t##*) }; echo \"$1\""))))))
+          (is (= "running" (status))))
+        (.waitFor (.destroyForcibly decoy))
+        (testing "given the process gone → the recorded exit"
+          (is (= "143" (status))))
+        (finally (.destroyForcibly decoy))))))
+
+(deftest ^{:stratum 0} test-status-reads-a-member-whose-name-holds-a-newline
+  (when (.exists (io/file "/proc/self/stat"))
+    (let [dir (str (Files/createTempDirectory "names" (make-array FileAttribute 0)))
+          decoy (.start (ProcessBuilder. ["python3" "-c" (str "import ctypes, os, time; os.setsid(); "
+                                                             "ctypes.CDLL(None).prctl(15, b'worker\\nhidden', 0, 0, 0); "
+                                                             "time.sleep(30)")]))
+          pid (str (.pid decoy))
+          status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir pid))))]
+      (try
+        (Thread/sleep 500)
+        (spit (str dir "/exit") "143\n")
+        (testing "given the group's only member named with a newline → running"
+          (is (= "worker\nhidden\n" (:out (sh/sh "cat" (str "/proc/" pid "/comm")))))
           (is (= "running" (status))))
         (.waitFor (.destroyForcibly decoy))
         (testing "given the process gone → the recorded exit"

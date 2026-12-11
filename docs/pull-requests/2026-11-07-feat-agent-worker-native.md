@@ -71,15 +71,16 @@ expose real capability differences.
    shows as a zombie in its own stat while its other threads run. The scan reads with shell
    builtins, so it starts no process, and finds no member only when the pid namespace's last
    allocated pid (`/proc/loadavg`) did not change during it; otherwise a tool forked mid-scan, after
-   the listed members exited, goes unseen. A stat that cannot be read while its task remains, a
-   missing `/proc`, or five scans that never settle exit nonzero, which is returned as
-   `status-failed` with its stderr, not read as an unsettled turn. A launch whose inputs fail to
-   move started nothing, so it removes its claim and staged inputs and exits 1, and a retry can
-   launch. A read the provider reports as `:not-found` counts as absent only once a probe in the
-   environment finds nothing there and finds the nearest existing ancestor a directory it can search
-   (a path under an unsearchable directory also tests as missing), since a provider can report other
-   read failures that way; any other answer returns the read failure. A process that leaves the
-   group itself (its own `setsid`) is not tracked; releasing the environment is what stops it.
+   the listed members exited, goes unseen. A stat is read whole, since a task's name can hold a
+   newline; one that cannot be read whole while its task remains, a missing `/proc`, or five scans
+   that never settle exit nonzero, which is returned as `status-failed` with its stderr, not read as
+   an unsettled turn. A launch whose inputs fail to move started nothing, so it removes its claim
+   and staged inputs and exits 1, and a retry can launch. A read the provider reports as
+   `:not-found` counts as absent only once a probe in the environment finds nothing there and finds
+   the nearest existing ancestor a directory it can search (a path under an unsearchable directory
+   also tests as missing), since a provider can report other read failures that way; any other
+   answer returns the read failure. A process that leaves the group itself (its own `setsid`) is not
+   tracked; releasing the environment is what stops it.
    A failed status line or stream read is returned as it is: inspect, usage and steering do not
    turn it into an unknown state, an empty stream or `native-session-unknown`. Only a stream not
    written yet (`:not-found`) reads as empty.

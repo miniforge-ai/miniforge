@@ -104,9 +104,11 @@
    one early. A PID 1 that never reaps leaves zombies, so the state is read
    from each thread's `/proc/<pid>/task/<tid>/stat` after its command name,
    not from `kill -0`; a process whose leading thread ended shows as a
-   zombie in its own stat while its other threads still run. A stat that
-   cannot be read while its task remains fails the line, so an unreadable
-   member never counts as gone. The scan reads with shell builtins, so it
+   zombie in its own stat while its other threads still run. A stat is read
+   whole, line by line, since a task's name can hold a newline; one that
+   cannot be read, or reads without the `) ` that ends the name, fails the
+   line while its task remains, so an unreadable member never counts as
+   gone. The scan reads with shell builtins, so it
    starts no process, and counts as finding no member only when the pid
    namespace's last allocated pid (`/proc/loadavg`) is the same before and
    after it: a tool forked during the scan, after the members listed at its
@@ -116,7 +118,8 @@
   (let [exit-file (quote-arg (turn-file dir "exit"))]
     (str "[ -d /proc/self/task ] || exit 1; n=0; while :; do read -r _ _ _ _ a < /proc/loadavg || exit 1; "
          "for f in /proc/[0-9]*/task/[0-9]*/stat; do "
-         "if ! read -r t 2>/dev/null < \"$f\"; then [ -e \"${f%/stat}\" ] && exit 1; continue; fi; set -- ${t##*) }; "
+         "t=; { while IFS= read -r l; do t=\"$t$l \"; done < \"$f\"; } 2>/dev/null; "
+         "case \"$t\" in *\") \"*) ;; *) [ -e \"${f%/stat}\" ] && exit 1; continue;; esac; set -- ${t##*) }; "
          "if [ \"$3\" = " (quote-arg pid) " ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done; "
          "read -r _ _ _ _ b < /proc/loadavg || exit 1; [ \"$a\" = \"$b\" ] && break; n=$((n+1)); "
          "[ \"$n\" -lt " status-scans " ] || { echo 'the process table kept changing' >&2; exit 1; }; done; "
