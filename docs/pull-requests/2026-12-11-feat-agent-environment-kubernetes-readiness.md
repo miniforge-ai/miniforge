@@ -18,16 +18,16 @@ the observer can report a wrong-architecture image from what the cluster shows.
 API surface class 1: in-process EDN. Cluster access: list and get reads in each environment
 namespace.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for six rounds of review
-findings (six, six, four, one, one and two) and a follow-up that limits evidence to current pods. They
-change the same observation and check code this PR adds and cannot land apart from it.
+MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for seven rounds of review
+findings (six, six, four, one, one, two and three) and a follow-up that limits evidence to current pods.
+They change the same observation and check code this PR adds and cannot land apart from it.
 
 ## Layer
 
 Adapter: `agent-environment-kubernetes`, with small interface additions in `agent-environment`
 (`port-anomaly`) and `agent-environment-readiness` (`ClusterDomain`, the optional
-`:pod/architecture-errors`, and an escaped check result). All are opt-in, in the `agent-environments`
-project. Base branch: `main`.
+`:pod/architecture-errors` and `:workload/causes`, and an escaped check result). All are opt-in, in the
+`agent-environments` project. Base branch: `main`.
 
 ## Motivation
 
@@ -57,7 +57,10 @@ judge's snapshot with an anomaly and fail the suite.
       verdict now;
    5. the interface exports `ClusterDomain`;
    6. `CheckResult` gains `{:result/timed-out? false :result/escaped? true}`, for a process a check
-      started that outlived it. The classifier reads it as a failed check, never as a timeout.
+      started that outlived it. The classifier reads it as a failed check, never as a timeout;
+   7. `Workload` gains an optional `:workload/causes`: what the provider saw on the workload itself
+      that keeps its pods from counting. The classifier lists them first among an unready workload's
+      causes.
 2. `agent-environment` interface: `port-anomaly`. A provider uses it to return `observe-timeout`,
    `observe-interrupted` and `check-interrupted` with the same type and wording as the controller's own.
    The `run-check!` docstring names the escaped result.
@@ -81,7 +84,8 @@ judge's snapshot with an anomaly and fail the suite.
       current pods are those of the ReplicaSet whose `deployment.kubernetes.io/revision` annotation
       matches the Deployment's. For a StatefulSet, the pod's `controller-revision-hash` label matches
       `status.updateRevision`. For a DaemonSet, the pod's `pod-template-generation` label matches the
-      `deprecated.daemonset.template.generation` annotation. An unknown revision matches no pod. Ready
+      `deprecated.daemonset.template.generation` annotation. An unknown revision matches no pod, and a
+      DaemonSet without the annotation gives the cause `daemonset/revision-unknown`. Ready
       counts the current pods whose Ready condition is true. Until `status.observedGeneration`
       reaches `metadata.generation`, ready is 0 and at least one pod is wanted, for every kind, so a
       new DaemonSet whose status counts are all still 0 is not satisfied. Once seen, a workload
@@ -118,10 +122,13 @@ judge's snapshot with an anomaly and fail the suite.
    The script starts the check with `setsid`, so the check leads one process group with every process
    it starts. A watchdog kills that group at the check's timeout. When the check exits first, the
    script kills the group before cancelling the watchdog, so no process the check left behind holds
-   the output streams open. The watchdog counts the bound down in `sleep 1` steps, then sleeps the
-   fraction, with no trap set: a cancel kills it at once and leaves at most its current sleep, which
-   ends within a second, so no timer outlives a check by more than a second however the cancel is
-   timed. Once the countdown ends it ignores cancelling before it kills the group, so a cancel that
+   the output streams open. Before it runs anything, the script checks for `setsid`, `tr`, `grep`,
+   `cat`, `sleep` and a readable /proc; without one it writes `miniforge-check-unsupported` and exits
+   126, which `result` maps to `check-unsupported`. The watchdog counts the bound down in `sleep 1`
+   steps, then sleeps the fraction, each sleep started in the background and waited for. A cancel
+   interrupts the wait, and the watchdog's TERM trap kills and reaps its current sleep before it exits,
+   so a cancel stops it at once and leaves no sleep behind for the keep-alive, which does not reap.
+   Once the countdown ends it ignores cancelling before it kills the group, so a cancel that
    arrives as it kills the group cannot hide the timeout. Only when the watchdog has
    killed the group does the script write a marker to stderr, on a line of its own, and exit 124, so
    `:result/timed-out?` means the check was stopped. The shell's notices go to /dev/null and the
@@ -153,7 +160,8 @@ judge's snapshot with an anomaly and fail the suite.
    exits and leaves `sleep 10` running, and a check that writes stderr with no closing newline and
    then outlives its bound. It then runs 50 checks that exit at once under a 29.517 s bound, back to
    back, so cancels land at every point of the watchdog's start, and 2 s after the last reads `ps` in
-   the container: no `sleep` and no process holding that bound is left.
+   the container: no `sleep` and no process holding that bound is left, and the container holds as many
+   zombies as before the 50. A check whose PATH lacks `tr` exits 126 with the unsupported marker.
 
 ## Design Notes
 
@@ -202,6 +210,16 @@ is read. A StatefulSet held at a partition never brings every pod to the update 
 reads ready. A pod controlled by a kind the read does not list as a workload, such as a ReplicaSet with
 no Deployment or a custom resource, counts nowhere.
 
+The DaemonSet annotation is the API server's, not a client's, and the source is the same at v1.30.14 and
+at current master. The registry strategy (`pkg/registry/apps/daemonset/strategy.go`) sets the internal
+`spec.templateGeneration` to 1 on create and raises it when the template changes; the apps/v1
+conversion (`pkg/apis/apps/v1/conversion.go`) writes it into the annotation on every read. The
+DaemonSet controller reads the annotation (`GetTemplateGeneration`) and labels each pod it makes with
+`pod-template-generation` (`CreatePodTemplate`), and `IsPodUpdated` compares the two, in
+`pkg/controller/daemon/util/daemonset_util.go`. On the kind cluster (1.37) a JSON patch that removed
+the annotation left it in place on the next read. If it were ever absent, no pod could be shown
+current and the DaemonSet would never be ready; its cause `daemonset/revision-unknown` says why.
+
 A refusal during a rollout. A DaemonSet counts a node running only an old pod as scheduled, so with
 `maxSurge: 1` on one node an old ready pod keeps `currentNumberScheduled` equal to the desired count
 while admission refuses every new pod. The shortfall therefore uses `updatedNumberScheduled`. A
@@ -230,17 +248,26 @@ operation deadline. A check's budget is its own, and the call around it may take
 pod with its end unseen. If the call still outlives its deadline, its anomaly is marked as an unseen
 end, and the script still stops the check in the pod at its timeout.
 
-The watchdog's cancel. The script cancels the watchdog only after the check's leader has died. An
-earlier design slept in one background child and killed it from a TERM trap, which left a window
-between starting the sleep and setting the trap and the child's pid; a cancel there leaked the
-sleep. The countdown has no such window to synchronise: with no trap, a cancel kills the watchdog
-wherever it is, and its one current `sleep` ends within a second. A cancel that lands after the
-countdown but before `trap '' TERM` comes only after the check exited by itself, so reporting the
-check's own status is right. After a timeout the leader dies from the watchdog's own group kill, so
-a cancel can reach the watchdog between its group kill and its exit; ignoring TERM from the end of
-the countdown keeps that cancel from turning a timeout into exit 137. No test forces this window,
-and the cluster mutant that drops the `trap '' TERM` survives. Counting down adds the loop's own
-time to the bound; the call's grace covers it.
+The watchdog's cancel. The script cancels the watchdog only after the check's leader has died. The
+watchdog must stop at once and leave nothing: the keep-alive does not reap, so a process whose parent
+has gone stays a zombie and holds a pid until the pod ends, and readiness runs checks for the
+environment's whole life. The first design slept in one background child and killed it from a TERM
+trap set after starting it, so a cancel between the two leaked the whole sleep. The fourth round's
+countdown had no trap and slept in the foreground. Busybox runs that `sleep` inside the shell, but
+where `sleep` is a program, as on Debian, each cancel orphaned the current sleep: 20 fast checks left
+20 zombies. Now the trap is set once, before any sleep. Each step runs `sleep 1 & z=$!; wait "$z";
+z=`, and the trap runs `[ -n "$z" ] && kill "$z" && wait "$z"; exit 143`. A trapped TERM interrupts
+`wait` at once, so a cancel is still immediate, and the watchdog reaps its sleep before it exits. Two
+windows remain. A cancel between starting a sleep and noting its pid leaves that sleep, which ends
+within a second and becomes one zombie. A cancel after `wait` reaped the sleep but before `z` is
+cleared signals the freed pid; the kernel hands out pids in order, so that pid is reused only after
+every other one in the namespace. A cancel that lands after the countdown but before `trap '' TERM`
+comes only after the check exited by itself, so reporting the check's own status is right. After a
+timeout the leader dies from the watchdog's own group kill, so a cancel can reach the watchdog between
+its group kill and its exit; ignoring TERM from the end of the countdown keeps that cancel from turning
+a timeout into exit 143. No test forces this window; in the fourth round the cluster mutant that drops
+`trap '' TERM` survived. Counting down adds the loop's own time to the bound; the call's grace covers
+it.
 
 Processes that leave the session. A descendant that calls `setsid` leaves the check's process group,
 so the group kill misses it. If it closed its streams the check read as timed out while it ran on; if
@@ -250,13 +277,40 @@ docstrings: a process that both leaves the session and clears its environment is
 kind test asserts that; and a pid can be reused between reading it and killing it, as in cancel. The
 token starts with the shell's pid, so no two running checks share one even if the UUID read fails.
 
-Workload images. The checks need `sh`, `setsid`, `sleep`, `kill`, `cat`, `tr`, `grep` and an `nc` with
-`-z` in the workload image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `kill`.
+Workload images. A check needs a POSIX `sh`, `setsid`, `tr`, `grep`, `cat`, `sleep` and a readable /proc
+in the workload image, and an `nc` with `-z` for a TCP check; `kill` is a shell builtin. The pinned
+busybox has all of them, and so does Debian 13 except `nc`. Cancel already needs `sh`, `sleep` and
+`kill`. Without them:
+
+1. no `sh`: the exec cannot start. kubectl exits 1 with no `command terminated` line, so `run-check!`
+   returns `exec-status-unknown`, marked as an unseen end, and the judge's call ends with that anomaly;
+2. no `setsid`, `tr`, `grep`, `cat` or `sleep`, or no readable /proc: the script runs nothing, writes
+   `miniforge-check-unsupported` and exits 126, and `run-check!` returns `check-unsupported`, which
+   also ends the call. Before this check, a missing `setsid` gave exit 127, a failed check unless the
+   check expected 127; a missing `tr` or `grep` turned the sweep off, so a check whose child left the
+   session was reported timed out while the child ran on for 30 s; a missing `cat` turned off the
+   escape check;
+3. no `nc`: a TCP check exits 127 and has not connected.
+
+## Known Limits
+
+1. The keep-alive, `tail -f /dev/null` as PID 1, does not reap. Any process orphaned in the workload
+   container stays a zombie until the pod ends and holds a pid against the pod's limit. That includes
+   a check's descendants killed by the group kill or the sweep after their parent has gone, and an
+   agent command's orphans. The watchdog reaps its own sleeps, so a check that leaves nothing behind
+   adds no zombie, on busybox or on Debian.
+2. A process that both leaves the check's session and clears its environment is not found.
+3. A pid can be reused between reading it and killing it: in the sweep, in cancel, and in the
+   watchdog's trap when a cancel lands after `wait` reaped a sleep and before its pid is cleared.
+4. A cancel between starting a watchdog sleep and noting its pid leaves that sleep, which ends within a
+   second and becomes one zombie.
+5. Without `sh` in the workload image a check ends the judge's call as `exec-status-unknown`, not as a
+   verdict.
 
 ## Testing Plan
 
-1. Unit tests (`clojure -M:dev:test`) for both components: 126 tests, 701 assertions, no failures; with
-   `agent-environment`'s judge, fake readiness and readiness conformance tests, 168 tests and 896.
+1. Unit tests (`clojure -M:dev:test`) for both components: 128 tests, 710 assertions, no failures; with
+   `agent-environment`'s judge, fake readiness and readiness conformance tests, 170 tests and 905.
    1. `observation_test`: a namespace list with a Deployment mid-rollout whose old ReplicaSet's pod is
       still ready, a pod that cannot start, one killed for memory, a StatefulSet behind its spec and
       left to the default replicas, a StatefulSet with a ready pod at an old revision, a DaemonSet whose
@@ -280,9 +334,12 @@ Workload images. The checks need `sh`, `setsid`, `sleep`, `kill`, `cat`, `tr`, `
       live pods. The unseen DaemonSet with a passing command check is `dependency-unready`; the surging
       DaemonSet's refusal is kept and gives `policy-refused`; a work-queue Job with one of two pods
       active and none succeeded keeps its refusal and gives `policy-refused`, and the same Job after a
-      success, in `succeeded` or only in `uncountedTerminatedPods`, gives `dependency-unready`;
+      success, in `succeeded` or only in `uncountedTerminatedPods`, gives `dependency-unready`. A
+      DaemonSet without its template generation annotation is never ready and gives the cause
+      `daemonset/revision-unknown`; no workload whose revision can be read has a cause;
    2. `checks_test`: the exact exec argv; exit codes; a timeout only with the marker; an escaped
-      result only with its marker, for command and TCP checks; TCP to the cluster IP with the `nc`
+      result only with its marker, for command and TCP checks; `check-unsupported` only with its marker,
+      for command and TCP checks, never marked as still running; TCP to the cluster IP with the `nc`
       wait rounded up; a missing, headless or ExternalName Service; HTTP; an unseen end marked; and a
       Service read failure left unmarked;
    3. `readiness_port_test`: the read and the node architectures through the provider; the timeout
@@ -296,10 +353,12 @@ Workload images. The checks need `sh`, `setsid`, `sleep`, `kill`, `cat`, `tr`, `
       pod's error is a mismatch named `architecture/job.<name>`, and a Job pod's entry with text is
       invalid as well. A container named `1db` with the error is a mismatch, not invalid evidence. An
       escaped result is a failed check; `evidence_test` accepts it only with `:result/timed-out? false`.
-2. Cluster, on a kind cluster on Podman (arm64, Kubernetes 1.37): `bb test:kind` ran 25 tests with 175
-   assertions and no failures in 966 s at 103cf8cad, including `run-readiness-conformance` against the
-   provider and both check tests; the two check tests pass again at the head. By hand on the same cluster, with
-   scratch namespaces and the admission policy deleted afterwards:
+      A workload's own causes come first among its step's causes; `evidence_test` accepts them as
+      non-blank strings.
+2. Cluster, on a kind cluster on Podman (arm64, Kubernetes 1.37): `bb test:kind` ran 25 tests with 180
+   assertions and no failures in 964 s at e252e500d, including `run-readiness-conformance` against the
+   provider and both check tests. By hand on the same cluster, with scratch namespaces and the admission
+   policy deleted afterwards:
    1. the exec format error status shape above, with and without `FallbackToLogsOnError`;
    2. the Service read gives `ClusterIP/<ip>`, `ClusterIP/None` for a headless Service,
       `ExternalName/` for an ExternalName Service, and nothing for an absent one;
@@ -314,7 +373,8 @@ Workload images. The checks need `sh`, `setsid`, `sleep`, `kill`, `cat`, `tr`, `
       ReplicaSet carries the next `deployment.kubernetes.io/revision`, as the Deployment does; a
       DaemonSet's generation rose to 2 on a `minReadySeconds` change while its template generation
       annotation and its pod's `pod-template-generation` stayed 1, and both moved to 2 when the
-      template changed. Version 1.30 was not checked;
+      template changed, and a JSON patch that removed the annotation left it in place on the next read.
+      Version 1.30 was checked in the Kubernetes source, not on a cluster (see design notes);
    6. the watchdog in a busybox pod whose keep-alive is `tail -f /dev/null`, as the provider's is.
       Busybox runs a foreground `sleep` inside the shell that calls it, so a single long sleep in the
       watchdog never outlived a cancel there; a backgrounded `sleep` runs in a forked shell whose
@@ -332,8 +392,18 @@ Workload images. The checks need `sh`, `setsid`, `sleep`, `kill`, `cat`, `tr`, `
       in 1 of 5 runs, as the group kill sometimes lands before the grandchild leaves. A child that
       also clears the tag ran on. 50 fast checks left nothing. With `kill` replaced by a recorder the
       script exited 125 with the escaped marker in 2.1 s. Busybox `env -u`, `tr` on NUL and a
-      function named `kill` behave as the script and the tests assume.
-3. Mutants: 93 runs over six rounds, each reverted byte-identical (the driver compares the tree before
+      function named `kill` behave as the script and the tests assume;
+   9. the seventh round's script in a Debian 13 pod (`rust:1-slim`, dash, already local in Podman and
+      loaded into the kind node; nothing was pulled) and a busybox pod, both with the provider's
+      security context. Item 8's cases, run with the current script, behave on Debian as on busybox.
+      With the fourth-round countdown, 20 fast checks left 20 zombie `sleep`s on Debian; with the trap,
+      50 fast checks under a 5 s bound and 20 under 0.5 s left no new zombie on either image. On Debian
+      fast checks took 129 to 157 ms each inside the pod with either script. With each of `setsid`, `tr`,
+      `grep`, `cat` and `sleep` left off PATH, the script exits 126 with the unsupported marker on both
+      images, except `sleep` on busybox, a shell builtin there that is never missing. Before the
+      preflight, a missing `tr` or `grep` let a session-leaving check report a timeout after 30 s with its
+      child still running. With no `sh`, kubectl exits 1 with no `command terminated` line.
+3. Mutants: 99 runs over seven rounds, each reverted byte-identical (the driver compares the tree before
    and after). On the final code every mutant is killed:
    1. `observation`: the ready count (the old-pod subtraction, the DaemonSet and Deployment totals, the
       generation check, the default of 1 replica); pods found through ReplicaSets; endpoints with no
@@ -394,6 +464,13 @@ Workload images. The checks need `sh`, `setsid`, `sleep`, `kill`, `cat`, `tr`, `
    processes (exit 124, not 125). Unit mutants: the escaped mapping dropped, read as a timeout, or
    taken without its marker; the escaped schema dropped, or allowing a timeout beside it.
 
+   The seventh round added 4 unit mutants and 2 cluster mutants, all killed: the DaemonSet cause never
+   given; a workload's causes dropped from its step; the unsupported mapping dropped, or taken without
+   its marker. On the cluster, without the watchdog's trap the zombie count went from 2 to 52 across the
+   50 fast checks, and with `tr` dropped from the preflight the PATH without `tr` exited 127, not 126.
+   By hand, without the trap 50 fast checks left 50 zombies on Debian and 50 on busybox, where the
+   backgrounded `sleep` is now a child of its own.
+
    Survivors found on the way, and fixed: the observation test computed its state when loaded, so the
    first round could not reach observation mutants until the driver reloaded it; the StatefulSet
    fixture set its replicas, leaving the default untested; a node-label guard was dead and was removed;
@@ -411,6 +488,10 @@ anomaly.
 Issue #2511; parent tracker issue #2439. Builds on #2752 and #2775. Next: the log-tail reader for
 architecture errors, HTTP checks (3b), image checks (3c), the policy-gated namespace identity (PR 4),
 and the sample repository and cluster tests (PR 5).
+
+Follow-up: a keep-alive that reaps, either a minimal init as the default `:kubernetes/keep-alive` or a
+documented requirement on the image's keep-alive. `shareProcessNamespace` is not an option: it would
+expose the proxy sidecar's processes to the workload.
 
 ## Checklist
 
