@@ -178,3 +178,71 @@
           (is (= :fix-head-moved (:reason result)))
           (is (false? @pushed))))
       (finally (fs/delete-tree dir) (fs/delete-tree harmless)))))
+
+(deftest ^{:stratum 2} session-moving-the-pr-branch-is-refused-test
+  (testing "a session that points the PR branch at a commit holding the credential and puts HEAD back: refused, and nothing is pushed"
+    (let [dir (repo! {"README" "base\n"})
+          head (git! dir "rev-parse" "HEAD")
+          pushed (atom false)
+          moved (atom nil)]
+      (try
+        (let [result (run-fix! dir #(do (git! dir "checkout" "-q" "fix/x")
+                                        (reset! moved (commit! dir {"settings.txt" fake-credential}))
+                                        (git! dir "checkout" "-q" "-")
+                                        (fix-files! dir {"fix.txt" "fixed\n"}))
+                               pushed)]
+          (is (= :fix-head-moved (:reason result)))
+          (is (= [@moved] (:commits result)))
+          (is (= head (git! dir "rev-parse" "HEAD")))
+          (is (false? @pushed)))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} session-switching-head-is-refused-test
+  (testing "a session that checks out another branch at the same commit: refused, so no fix lands on a ref the push does not send"
+    (let [dir (repo! {"README" "base\n"})
+          head (git! dir "rev-parse" "HEAD")
+          pushed (atom false)]
+      (try
+        (let [result (run-fix! dir #(do (git! dir "checkout" "-q" "-b" "other")
+                                        (fix-files! dir {"fix.txt" "fixed\n"}))
+                               pushed)]
+          (is (= :fix-head-moved (:reason result)))
+          (is (= [] (:commits result)))
+          (is (= head (git! dir "rev-parse" "HEAD")))
+          (is (false? @pushed)))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} artifact-base-refs-do-not-move-the-gate-base-test
+  (testing "an artifact naming a base commit that already holds the credential: the gates measure from the recorded head, and nothing is committed or pushed"
+    (let [dir (repo! {"README" "base\n"})
+          head (git! dir "rev-parse" "HEAD")
+          pushed (atom false)]
+      (try
+        (let [result (run-fix! dir #(do (git! dir "checkout" "-q" "-b" "side")
+                                        (let [side (commit! dir {"settings.txt" fake-credential})]
+                                          (git! dir "checkout" "-q" "-")
+                                          (assoc (fix-files! dir {"settings.txt" fake-credential})
+                                                 :code/base-refs [side])))
+                               pushed)]
+          (is (false? (:success? result)))
+          (is (= head (git! dir "rev-parse" "HEAD")))
+          (is (false? @pushed)))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} gates-measure-from-the-recorded-head-test
+  (testing "commits that land after the session check are still read: a credential committed and removed is not committed on or pushed"
+    (let [dir (repo! {"README" "base\n"})
+          recorded (let [head (git! dir "rev-parse" "HEAD")] {:head head :branch head})
+          pushed (atom false)
+          removal (atom nil)]
+      (try
+        ;; The check sees no change, as with a process the session left running.
+        (with-redefs [fix-head/state (constantly recorded)]
+          (let [result (run-fix! dir #(do (commit! dir {"settings.txt" fake-credential})
+                                          (reset! removal (commit! dir {"settings.txt" nil}))
+                                          (fix-files! dir {"fix.txt" "fixed\n"}))
+                                 pushed)]
+            (is (false? (:success? result)))
+            (is (= @removal (git! dir "rev-parse" "HEAD")))
+            (is (false? @pushed))))
+        (finally (fs/delete-tree dir))))))
