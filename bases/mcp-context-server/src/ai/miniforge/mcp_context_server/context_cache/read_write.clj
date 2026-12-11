@@ -96,8 +96,8 @@
    `cache-stale?` can later detect on-disk changes (write-invalidation)."
   [path content]
   (swap! state/cache-state #(-> %
-                          (assoc-in [:files path] content)
-                          (assoc-in [:mtimes path] (file-mtime path)))))
+                                (assoc-in [:files path] content)
+                                (assoc-in [:mtimes path] (file-mtime path)))))
 
 (defn- ^{:stratum 1} cache-stale?
   "True only when the cached entry can be PROVEN out of date: we recorded an

@@ -170,8 +170,8 @@
           ;; read-through serves this write — cache-stale? trusts a freshly
           ;; stamped entry over an older/absent source-root copy.
           (swap! state/cache-state #(-> %
-                                  (assoc-in [:files path] content)
-                                  (assoc-in [:mtimes path] (.lastModified target))))
+                                        (assoc-in [:files path] content)
+                                        (assoc-in [:mtimes path] (.lastModified target))))
           (text-response (msg/t :context/write-ok
                                 {:path path
                                  :bytes (alength (.getBytes ^String content "UTF-8"))})))

@@ -68,8 +68,8 @@ with offset 1 and wrote it back deleted line 1. That fix edits
    `apply-offset-limit`, `cache-state`, `estimate-tokens`,
    `filter-cached-files`, `flush-answers!`, `flush-misses!`,
    `flush-reads!`, `format-grep-results`, `glob-matches?`, `grep-file`,
-   `load-cache!`, `reset-state!`, `save-cache!` and `set-workdir!`. `cache-state` is still one `defonce`
-   atom, now in `state`. The alias holds that same atom, so a test that
+   `load-cache!`, `reset-state!`, `save-cache!` and `set-workdir!`.
+   `cache-state` is still one `defonce` atom, now in `state`. The alias holds that same atom, so a test that
    resets or swaps it changes the state the handlers read. `shell-grep` and
    `shell-glob` were public but have no caller outside the file, so they
    get no alias.
@@ -78,9 +78,8 @@ with offset 1 and wrote it back deleted line 1. That fix edits
    handlers. The `context-cache` namespace docstring lists the new
    namespaces in place of its old Layer 0 and Layer 1 summary.
 5. Two `swap!` calls, in `cache-put!` and `handle-context-write`, gained the
-   `state/` prefix. Their continuation lines keep their old indentation,
-   six columns left of the new alignment, so each form differs from `main`
-   only by the prefix.
+   `state/` prefix. Their continuation lines moved six columns right to
+   stay aligned.
 
 The split is one commit. A rule 210 split cannot be sliced into smaller
 commits. The gate fails any staged `context_cache.clj` above three layers,
@@ -95,8 +94,7 @@ runs in its default blocking mode and passes.
 1. Behavior-neutral check. A script parsed every top-level form of
    `main`'s `context_cache.clj` and of the five new files. `main` has 49
    (the ns form and 48 defs); the new files have 67 (5 ns forms, 14 aliases
-   and 48 defs). Stratum
-   metadata and `^:private` were stripped, `defn-` was read as `defn`, and
+   and 48 defs). Stratum metadata and `^:private` were stripped, `defn-` was read as `defn`, and
    the four new alias prefixes were removed. Each of the 48 original defs
    then appears exactly once, and no other form was added. 17 of the 48 are
    byte-identical to `main`.
