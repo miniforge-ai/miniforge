@@ -39,6 +39,7 @@
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.cli.workflow-runner.control :as control]
    [ai.miniforge.event-stream.interface :as es]
+   [ai.miniforge.fsm.interface :as fsm]
    [ai.miniforge.response.interface :as response]
    [ai.miniforge.supervisory-state.interface :as supervisory]
    [ai.miniforge.tenancy.interface :as tenancy]
@@ -72,16 +73,31 @@
    fast-fail blocker filed as work/workflow-resume-status-handling.spec.edn."
   #{:completed :completed-with-warnings :failed :aborted :cancelled})
 
-(defn- ^{:stratum 0} resume-print-phase
-  "Pick the phase name to render in `Resuming from phase: X`. Prefer
-   the FSM machine snapshot's recorded `:execution/current-phase` so
-   the print reflects where the run actually parked — falling back to
-   the first remaining-pipeline entry only when no snapshot exists
-   (cold pipeline-trim resume)."
+(defn- ^{:stratum 0} resume-phase
+  "The phase a resume starts at, printed in `Resuming from phase: X` and
+   named in its :workflow/resumed event: the FSM machine snapshot's
+   recorded `:execution/current-phase`, where the run parked, else the
+   first remaining-pipeline phase (a snapshot-less or failed-checkpoint
+   resume). nil when neither names one."
   [machine-snapshot remaining-pipeline]
-  (or (when machine-snapshot
-        (some-> (:execution/current-phase machine-snapshot) name))
-      (some-> (:phase (first remaining-pipeline)) name)))
+  (or (when machine-snapshot (:execution/current-phase machine-snapshot))
+      (:phase (first remaining-pipeline))))
+
+(defn- ^{:stratum 0} skipped-phases
+  "The phases of `pipeline` before `phase`, in pipeline order; [] when
+   `phase` is not one of them."
+  [pipeline phase]
+  (let [phases (mapv :phase pipeline)
+        index  (.indexOf ^java.util.List phases phase)]
+    (if (neg? index) [] (subvec phases 0 index))))
+
+(defn- ^{:stratum 0} resumed-from-state
+  "The FSM state a resume continues from: the machine snapshot's state
+   keyword, else :checkpointed (no snapshot, as after a rewind: the run
+   continues from checkpointed phase results)."
+  [machine-snapshot]
+  (or (some-> machine-snapshot :execution/fsm-state fsm/current-state)
+      :checkpointed))
 
 (defn- ^{:stratum 0} recorded-phase?
   "True when the run recorded `phase`: completed it, has a result for it,
@@ -473,7 +489,6 @@
             ;; From the run as recorded: a rewind drops the snapshot, which
             ;; names the workflow when no spec was recorded.
             identity (resolve-resume-workflow recorded)
-            _ (resume-anomaly/throw-resume-anomaly! identity)
             {:keys [workflow-type workflow-version]} identity
             {:keys [workflow]} (load-workflow workflow-type workflow-version {})
 
@@ -504,6 +519,7 @@
                               (wr/trim-pipeline workflow completed-phases))
             _ (resume-anomaly/throw-resume-anomaly! resume-workflow)
             remaining-pipeline (:workflow/pipeline resume-workflow)
+            resumed-at (resume-phase machine-snapshot remaining-pipeline)
             _ (when-not quiet
                 (if (= (str resume-run-id) (str (:execution/id restored-snapshot)))
                   (display/print-info
@@ -515,30 +531,44 @@
                 (if (seq remaining-pipeline)
                   (display/print-info
                     (messages/t :resume/resuming-from-phase
-                                {:phase (or (resume-print-phase machine-snapshot
-                                                                remaining-pipeline)
-                                            "?")
+                                {:phase (or (some-> resumed-at name)
+                                            (messages/t :cp/unknown-fallback))
                                  :count (count remaining-pipeline)}))
                   (display/print-info (messages/t :resume/all-phases-completed))))
 
             ;; Runtime wiring (CLI concern — stays here)
             event-stream (es/create-event-stream)
             _supervisor (supervisory/attach! event-stream)
-            ;; N15-6: route routing-causality through the witness surface.
-            ;; Mirrors the meta-loop and workflow-runner attach sites; the
-            ;; correlator emits `:supervisory/automation-edge-upserted`
+            ;; The correlator emits `:supervisory/automation-edge-upserted`
             ;; alongside the supervisory snapshots.
             _correlator (correlator/attach! event-stream)
             control-state (es/create-control-state)
             llm-client (context/create-llm-client workflow nil quiet)
-            ;; A new attempt keeps the run's workspace checkpoints under its
-            ;; own id, so a retry or rewind of the attempt can restore them.
-            _ (when new-attempt?
+            ;; Called by run-pipeline once it holds the run's owner lock
+            ;; (`:on-run-owned`): a resume the lock refuses publishes
+            ;; nothing, and the saved sequence is read under the lock.
+            publish-as-owner!
+            (fn [run-id]
+              ;; Resumed under its own id, the run continues its sequence
+              ;; (N3 §3.21); a new attempt's id has no saved events yet.
+              (es/continue-sequence! event-stream run-id (read-event-file run-id))
+              ;; A new attempt keeps the run's workspace checkpoints under its
+              ;; own id, so a retry or rewind of the attempt can restore them.
+              (when new-attempt?
                 (doseq [checkpoint (inherited-workspaces
                                     (wr/extract-workspace-checkpoints (read-event-file workflow-id))
                                     from-phase
                                     (:completed-phases reconstructed))]
-                  (es/publish! event-stream (es/workspace-persisted event-stream resume-run-id checkpoint))))]
+                  (es/publish! event-stream (es/workspace-persisted event-stream run-id checkpoint))))
+              ;; Skipped phases come from the full workflow pipeline: the
+              ;; trimmed remaining-pipeline no longer holds them. With no
+              ;; phase left to name, the event would not validate.
+              (when resumed-at
+                (es/publish! event-stream
+                             (es/workflow-resumed event-stream run-id
+                                                  (resumed-from-state machine-snapshot)
+                                                  resumed-at
+                                                  (skipped-phases (:workflow/pipeline workflow) resumed-at)))))]
 
         (try
           ;; Governed control path: the resumed run gets the same
@@ -554,10 +584,10 @@
                                       ;; `--pin` also pins the checkpoints this
                                       ;; attempt writes, under a new run id too.
                                       :checkpoint/pin? (boolean (:pin opts))
-                                      ;; The id announced and registered
-                                      ;; above; without it a snapshot-less
-                                      ;; resume minted a second id.
+                                      ;; The id registered above: ensures events land under
+                                      ;; the same id the control plane tracks this run as.
                                       :workflow-id resume-run-id
+                                      :on-run-owned publish-as-owner!
                                       :origin-id origin-id
                                       :workflow-run/correlation-id correlation-id
                                       :event-stream event-stream
@@ -588,10 +618,8 @@
                             {:status final-status})))
             (when-not (terminal-status? final-status)
               ;; Non-terminal status means run-pipeline returned without
-              ;; advancing the FSM to a terminal state. The CLI used to
-              ;; print this and exit 0 — silently losing the prior
-              ;; session's plan/explore/verify token spend. Throw so
-              ;; main exits non-zero and dogfood drivers see the failure.
+              ;; advancing the FSM to a terminal state; throw so callers
+              ;; get a non-zero exit and can detect the resume failure.
               (response/throw-anomaly!
                 :anomalies.workflow/resume-non-terminal
                 (messages/t :resume/non-terminal-status
