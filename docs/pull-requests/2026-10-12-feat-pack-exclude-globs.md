@@ -503,22 +503,22 @@ effect for every file under it.
     and `-main` over them writes the pack without exiting.
 22. After this round: the suites of item 18 with `compile_standards_test`: 532 tests, 5327 assertions, all passing.
 23. `judge_test` selects a repo's tracked `build.clj`, judges it once, then replaces it with a link to the ignored
-    `.env`. A second test selects `sub/build.clj` and replaces `sub` with a link to a directory outside the repo
-    before the read; the judge is not called. The second call returns one `:symlink` judge failure for `build.clj` and
-    does not call the judge, so no
-    request carries the secret; a missing file gives an `:unreadable` judge failure. Two mutants, loaded the same way
-    and run against
-    `judge_test`, `parsing_test` and `core_test`, were killed: reading the file with `slurp` again, and taking
-    any I/O error for a link. The judge's source SHA-256 matched before and after. The semantic-analyzer suites
-    with the cli `scan-test`: 48 tests, 279 assertions, all passing. With the real-path recheck and its anomaly returns,
-    the compliance-scanner, workflow-compliance-scanner, semantic-analyzer and cli `scan-test` suites ran 199 tests, 785
-    assertions, all passing. Six mutants are killed: dropping the recheck from `read-in-repo`, dropping it from
-    `write-in-repo!`, taking any I/O error for a link, rethrowing a non-link I/O error, the judge reading the file
-    directly, and the judge calling every read anomaly a link.
+    `.env`. The second call returns one `:symlink` judge failure for `build.clj` and does not call the judge, so no
+    request carries the secret; a missing file gives an `:unreadable` judge failure. A second test selects
+    `sub/build.clj` and replaces `sub` with a link to a directory outside the repo before the read; the judge is not
+    called. Two mutants, loaded the same way and run against `judge_test`, `parsing_test` and `core_test`, were
+    killed: reading the file with `slurp` again, and taking any I/O error for a link. The judge's source SHA-256
+    matched before and after. The semantic-analyzer suites with the cli `scan-test`: 48 tests, 279 assertions, all
+    passing. With the real-path recheck and its anomaly returns, the compliance-scanner,
+    workflow-compliance-scanner, semantic-analyzer and cli `scan-test` suites ran 199 tests, 785 assertions, all
+    passing. Six mutants are killed: dropping the recheck from `read-in-repo`, dropping it from `write-in-repo!`,
+    taking any I/O error for a link, rethrowing a non-link I/O error, the judge reading the file directly, and the
+    judge calling every read anomaly a link.
 24. `scan-test` builds a Git repo that is also its standards directory, with one content rule that flags
-    `notes.txt`. Scanned from the directory, the rule flags the file; with an explicit pack that lacks the rule,
-    the scan has no violations and no rules scanned. A mutant that compiles the standards when the pack yields no
-    config, loaded the same way, was killed. After this change the same suites ran 200 tests, 787 assertions, all passing.
+    `notes.txt`. Scanned from the directory, the rule flags the file; with an explicit pack that lacks the rule, the
+    scan has no violations and no rules scanned. A mutant that compiles the standards when the pack yields no
+    config, loaded the same way, was killed. After this change the same suites ran 200 tests, 787 assertions, all
+    passing.
 
 ## Deployment Plan
 
