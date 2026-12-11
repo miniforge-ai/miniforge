@@ -9,6 +9,7 @@
             [ai.miniforge.phase-opsv.artifact-boundary :as boundary]
             [ai.miniforge.phase-opsv.evidence-runtime :as runtime]
             [ai.miniforge.phase-opsv.interface :as phase]
+            [ai.miniforge.phase-opsv.retained-artifact-assertions :as retained]
             [ai.miniforge.phase-opsv.test-support :as support]
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is]]))
@@ -19,11 +20,12 @@
   (let [completed (reduce step ctx support/handlers)
         output (support/phase-output completed :opsv/actuate)
         refs (:opsv/artifact-refs output)
-        records (mapv (partial artifact/read-published directory) refs)
+        records (retained/reopen directory refs)
         ids (:opsv/phase-artifact-ids output)
         measurements (artifact/read-published directory (:verification-measurements ids))
         assembly (get-in completed [:execution/input :opsv/evidence-assembly])]
-    (is (= 8 (count refs)))
+    (retained/assert-simulated-retention records)
+    (is (contains? (set refs) (:verification-lineage ids)))
     (is (every? map? records))
     (is (not-any? anomaly/anomaly? records))
     (is (= (set refs) (:opsv/artifact-refs assembly)))
