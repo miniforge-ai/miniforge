@@ -94,8 +94,13 @@
       (git! worktree "checkout" "-q" "-b" "fix/x")
       (git! worktree "push" "-q" "origin" "fix/x")
       (let [init (git! worktree "rev-parse" "HEAD")
-            fix  (commit! "fixed\n")]
-        (commit! "later\n")
+            fix  (commit! "fixed\n")
+            later (commit! "later\n")]
+        (testing "a branch named exactly the commit's id, pointing at a later commit, does not change what is pushed"
+          (git! worktree "branch" fix later)
+          (is (:success? (git/push-commit! worktree fix "fix/x" nil nil)))
+          (is (= fix (git! remote "rev-parse" "fix/x")))
+          (git! worktree "branch" "-D" fix))
         (testing "the remote gets the named commit, not the one the local branch names"
           (is (:success? (git/push-commit! worktree fix "fix/x" nil nil)))
           (is (= fix (git! remote "rev-parse" "fix/x"))))

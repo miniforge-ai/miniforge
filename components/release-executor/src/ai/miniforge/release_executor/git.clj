@@ -109,9 +109,11 @@
 (defn- ^{:stratum 0} commit-refspec
   "Refspec pushing commit `sha` to the remote branch `branch`: the remote
    gets that commit and its history, whatever a local ref names when the
-   push runs."
+   push runs. Git matches a push source against local ref names before it
+   reads it as an object id, so a branch named exactly `sha` would be
+   pushed instead; `^{commit}` matches no ref name."
   [sha branch]
-  (str sha ":refs/heads/" branch))
+  (str sha "^{commit}:refs/heads/" branch))
 
 (defn- ^{:stratum 0} validate-commit-sha
   "Nil when `sha` is a full commit id (40 or 64 lowercase hex digits), else
@@ -674,7 +676,7 @@
 (defn ^{:stratum 2} push-commit!
   "Push commit `sha` to origin's branch `branch-name`
    (`git <git-args> push --no-follow-tags --recurse-submodules=no origin
-   <sha>:refs/heads/<branch>`): the remote gets that commit and its
+   <sha>^{commit}:refs/heads/<branch>`): the remote gets that commit and its
    history, whatever a local ref names by then, and no tag, even with
    push.followTags set: a tag the gates did not read, its annotation
    included, is not sent. Submodule recursion is off, so
