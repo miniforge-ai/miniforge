@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.pr-monitor-agent-test
   "The PR monitor's generate-fn answers both ways the monitor calls it,
-   and --trusted-authors parses to a set of logins."
+   its fixes pass the fix loop's gates before a commit, and
+   --trusted-authors parses to a set of logins."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.implementer.session :as impl-session]
@@ -26,10 +27,12 @@
    [ai.miniforge.cli.workflow-runner.context :as context]
    [ai.miniforge.config.interface :as config]
    [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-fix-guard :as fix-guard]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
+   [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
@@ -85,6 +88,11 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} head-sha
+  "The commit `dir` has checked out."
+  [dir]
+  (str/trim (:out (git! dir "rev-parse" "HEAD"))))
+
 (defn- ^{:stratum 1} repo!
   "A temp git repository with `files` (path to content) committed. The
    host's global excludes file is not read."
@@ -92,6 +100,10 @@
   (let [dir (str (fs/create-temp-dir {:prefix "pr-monitor-fix-"}))]
     (git! dir "init" "-q")
     (git! dir "config" "core.excludesFile" "/dev/null")
+    ;; The fix loop's own commits read the repository's config.
+    (git! dir "config" "user.email" "test@test")
+    (git! dir "config" "user.name" "test")
+    (git! dir "config" "commit.gpgsign" "false")
     (doseq [[path content] files]
       (io/make-parents (io/file dir path))
       (spit (io/file dir path) content))
@@ -109,6 +121,17 @@
           {:task/id "t" :task/type :fix :description "Rename foo"}
           {:worktree-path worktree :execution/worktree-path worktree})
          :artifact :code/files (mapv :path))))
+
+(defn- ^{:stratum 1} loop-fix!
+  "One review fix through the fix loop in `worktree`, with the monitor's
+   generate-fn, an implementer session that writes `files`, and a push
+   that only sets `pushed`. Returns the fix loop's result."
+  [worktree files pushed]
+  (with-redefs [impl-session/invoke-implementer-session (session-writing worktree files)
+                release/push-branch! (fn [& _] (reset! pushed true) {:success? true})]
+    (pr-lifecycle/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
+                               {:type :review-changes} (generate-fn (llm/mock-client {})) {}
+                               :worktree-path worktree :max-attempts 1)))
 
 (deftest ^{:stratum 1} prompt-arity-returns-model-text-test
   (testing "one argument, completion-only backend: the monitor gets the model's text"
@@ -185,3 +208,15 @@
                            "GIT_WORK_TREE" other
                            "GIT_INDEX_FILE" (str other "/.git/index"))]
       (is (= ["fix.txt"] (shell/with-sh-env inherited (fix! worktree {"fix.txt" "fixed"})))))))
+
+(deftest ^{:stratum 2} fix-holding-a-credential-is-not-committed-test
+  (testing "a fix file with an AWS access key id fails the secret gate: nothing is committed or pushed"
+    (let [worktree (repo! {"README" "base"})
+          head (head-sha worktree)
+          pushed (atom false)
+          ;; Split, so that this source does not itself hold the key.
+          key-id (str "AKIA" "IOSFODNN7EXAMPLE")
+          result (loop-fix! worktree {"settings.py" (str "AWS_ACCESS_KEY_ID = \"" key-id "\"\n")} pushed)]
+      (is (false? (:success? result)))
+      (is (= head (head-sha worktree)))
+      (is (false? @pushed)))))

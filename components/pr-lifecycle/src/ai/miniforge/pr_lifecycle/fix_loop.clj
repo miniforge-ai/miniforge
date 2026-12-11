@@ -22,6 +22,7 @@
    Takes failure context (CI logs, review comments) and generates fixes."
   (:require
    [ai.miniforge.dag-executor.interface :as dag]
+   [ai.miniforge.gate.interface :as gate]
    [ai.miniforge.pr-lifecycle.events :as events]
    [ai.miniforge.pr-lifecycle.fix-prompt :as fix-prompt]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
@@ -127,6 +128,32 @@
 
     ;; Use inner loop for generate → validate → repair cycle
     (loop/run-simple task generate-fn loop-context)))
+
+;; Fix validation
+(defn ^{:stratum 0} check-fix
+  "Run the gate component's :syntax and :no-secrets gates over
+   FIX-ARTIFACT's files and over the changes in WORKTREE-PATH, where the
+   agent wrote them, before the fix is written, committed or pushed.
+   Both gates read the content of each `:code/files` entry; the inner
+   loop's built-in gates read only `:artifact/content`, which an
+   implementer's fix does not carry, so they pass it unread. The changes
+   are measured from HEAD, so what the PR branch already holds is not
+   counted. Returns dag/ok, or dag/err :fix-rejected with each failed
+   gate's errors; the secret gate names a file and line, never the match."
+  [worktree-path fix-artifact logger]
+  (let [fix-gates [:syntax :no-secrets]
+        {:keys [passed? failed-gates]}
+        (gate/check-gates fix-gates fix-artifact {:execution/worktree-path worktree-path})]
+    (if passed?
+      (dag/ok {:gates fix-gates})
+      (let [gates   (mapv :gate failed-gates)
+            message (messages/system-t :fix/gates-failed
+                                       {:gates  (str/join ", " (map name gates))
+                                        :errors (str/join "; " (keep :message (mapcat :errors failed-gates)))})]
+        (when logger
+          (log/warn logger :pr-lifecycle :fix/gates-failed
+                    {:message message :data {:gates gates}}))
+        (dag/err :fix-rejected message {:gates gates})))))
 
 ;; Fix application
 (defn ^{:stratum 0} apply-fix-to-worktree
@@ -324,6 +351,8 @@
    - :run-gates-locally - Whether to run gates before push (default true)
    - :auto-resolve-comments - Whether to auto-resolve conversation threads (default true)
 
+   Each generated fix passes `check-fix` before it is written.
+
    Returns {:success? bool :commit-sha string :reply-posted? bool
             :attempts int :metrics {...}}. :reply-posted? is true when
    the follow-up replied to the review comment."
@@ -388,8 +417,14 @@
             ;; Fix generated successfully
             (let [artifact (:artifact fix-result)
 
+                  ;; A fix that fails a fix gate is not written,
+                  ;; committed or pushed.
+                  checked (check-fix worktree-path artifact logger)
+
                   ;; Apply fix to worktree
-                  apply-result (apply-fix-to-worktree worktree-path artifact logger)]
+                  apply-result (if (dag/ok? checked)
+                                 (apply-fix-to-worktree worktree-path artifact logger)
+                                 checked)]
 
               (if (dag/ok? apply-result)
                 ;; Commit and push
@@ -438,7 +473,7 @@
                                                  :error (:error commit-result)})
                            new-metrics)))
 
-                ;; Apply failed - retry
+                ;; Gate check or apply failed - retry
                 (recur (inc attempt)
                        (conj previous-fixes {:attempt attempt
                                              :error (:error apply-result)})

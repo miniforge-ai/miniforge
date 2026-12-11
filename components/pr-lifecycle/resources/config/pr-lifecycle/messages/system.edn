@@ -109,4 +109,8 @@
   :fix/reply-skipped
   "Not replying to the review comment: no comment id or PR number"
   :fix/follow-up-failed
-  "Conversation follow-up failed (non-fatal)"}}
+  "Conversation follow-up failed (non-fatal)"
+
+  ;; fix-loop — a fix refused before it is written: a fix gate failed
+  :fix/gates-failed
+  "Fix not committed: it failed the {gates} gate: {errors}"}}

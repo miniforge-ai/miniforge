@@ -213,6 +213,7 @@
                    :parent-pr-number 123}]
       (with-redefs [fix/generate-fix
                     (fn [& _] {:success true :artifact {} :metrics {}})
+                    fix/check-fix (fn [& _] (dag/ok {}))
                     fix/apply-fix-to-worktree (fn [& _] (dag/ok {}))
                     fix/commit-fix (fn [& _] (dag/ok {:commit-sha "abc123"}))
                     fix/resolve-comment-thread
