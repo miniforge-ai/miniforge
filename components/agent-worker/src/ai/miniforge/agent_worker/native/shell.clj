@@ -178,7 +178,8 @@
    started, so that call removes the claim and its staged inputs and exits
    1, and a retry can launch; once the start is attempted the claim stays.
    A call that finds the turn claimed removes its own staged inputs and
-   prints the recorded pid, or exits `claimed-exit` when none is recorded
+   prints the recorded pid followed by `claimed`, so its caller checks that
+   the turn runs its prompt, or exits `claimed-exit` when none is recorded
    yet."
   [workdir dir staging argv]
   (let [pid-file (turn-file dir launch-pid)
@@ -191,5 +192,5 @@
     (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then if mv "
          (quote-arg staging) "/* " (quote-arg dir) " && rmdir " (quote-arg staging) "; then { "
          (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " > /dev/null 2>&1 & p=$!; echo \"$p\"; }; else "
-         discard "rmdir " (quote-arg (turn-file dir "launch")) "; exit 1; fi; else " discard "cat " (quote-arg pid-file)
-         " 2>/dev/null || exit " claimed-exit "; fi")))
+         discard "rmdir " (quote-arg (turn-file dir "launch")) "; exit 1; fi; else " discard "p=$(cat " (quote-arg pid-file)
+         " 2>/dev/null) || exit " claimed-exit "; echo \"$p claimed\"; fi")))

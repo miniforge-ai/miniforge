@@ -78,9 +78,13 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} launched-pid
-  "The pid a launch printed or recorded, or the anomaly saying it did not."
+  "`{:launch/pid p :launch/claimed? b}` from a launch's output, claimed when
+   another launch held the turn and this one started nothing, or the
+   anomaly saying it printed no pid."
   [result]
-  (or (when (succeeded? result) (re-matches #"\d+" (str/trim (str (:exec/stdout result)))))
+  (or (when-let [[_ pid claimed] (when (succeeded? result)
+                                   (re-matches #"(\d+)( claimed)?" (str/trim (str (:exec/stdout result)))))]
+        {:launch/pid pid :launch/claimed? (some? claimed)})
       (launch-failed result)))
 
 (defn ^{:stratum 1} recorded-launch
@@ -145,26 +149,30 @@
    lost, or come back as a failure after the harness started), this returns
    that pid and writes and starts nothing, but only when that launch's prompt
    is `text`; another prompt means the turn runs other text, and the call is
-   refused as `turn-uncertain`. Inputs go to a
+   refused as `turn-uncertain`. The same check applies when another launch
+   claims the turn after that read but before this call's launch line runs.
+   Inputs go to a
    staging directory of this call's own, so a call that loses the claim to
    a launch still in flight never rewrites the turn's inputs."
   [native handle config attempt turn text native-id]
   (let [dir (shell/run-dir (:config/workdir config) attempt turn)
         staging (shell/turn-file dir (str "inputs-" (random-uuid)))
         recorded (recorded-launch handle config attempt turn)
-        launched-text (when (and recorded (not (anomaly/anomaly? recorded)))
-                        (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "prompt.txt")))
-        pid (when-not recorded
-              (anomaly/let-ok [_ (write-inputs! native handle staging text)]
-                (dispatched (launched-pid (run-script! handle (shell/launch-script (:config/workdir config) dir staging
-                                                                                   (command/argv native config dir native-id)))))))]
+        launched (when-not recorded
+                   (anomaly/let-ok [_ (write-inputs! native handle staging text)]
+                     (dispatched (launched-pid (run-script! handle (shell/launch-script (:config/workdir config) dir staging
+                                                                                        (command/argv native config dir native-id)))))))
+        found (or recorded (when (:launch/claimed? launched)
+                             {:native/process-ref (shell/process-ref dir (:launch/pid launched))}))
+        launched-text (when (and found (not (anomaly/anomaly? found)))
+                        (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "prompt.txt")))]
     (cond
-      (anomaly/anomaly? recorded) recorded
+      (anomaly/anomaly? found) found
+      (anomaly/anomaly? launched) launched
       (anomaly/anomaly? launched-text) launched-text
-      (and recorded (not= text launched-text)) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
-      recorded (assoc recorded :native/id native-id)
-      (anomaly/anomaly? pid) pid
-      :else {:native/id native-id :native/process-ref (shell/process-ref dir pid)})))
+      (and found (not= text launched-text)) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
+      found (assoc found :native/id native-id)
+      :else {:native/id native-id :native/process-ref (shell/process-ref dir (:launch/pid launched))})))
 
 (defn ^{:stratum 2} recovered-launch
   "What a start or steer that may have launched `turn` launched: the

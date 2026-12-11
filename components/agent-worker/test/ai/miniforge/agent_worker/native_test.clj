@@ -173,6 +173,15 @@
         (is (= :unavailable (:anomaly/type (worker/usage (:wc w) (:acting w) session))))
         (is (= :unavailable (:anomaly/type (worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on."))))))))
 
+(deftest ^{:stratum 1} test-a-launch-that-lost-the-claim-returns-the-turn-only-for-its-own-text
+  (let [w (nf/native-world :worker/claude :claimed)
+        launch #(turn/launch! (settings/for-kind :worker/claude) (nf/handle w) (fx/config :worker/claude) 1 1 % nil)]
+    (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/prompt.txt") prompt)
+    (testing "given another launch claimed the turn with other text → refused, not that launch's session"
+      (is (= :anomalies.agent-worker/turn-uncertain (reason (launch "Other text.")))))
+    (testing "given it claimed the turn with the same text → that launch's process"
+      (is (= (str nf/turn-dir "#" nf/harness-pid) (:native/process-ref (launch prompt)))))))
+
 (deftest ^{:stratum 1} test-a-turn-whose-launch-failed-after-starting-is-recovered-only-by-its-own-text
   (let [w (nf/native-world :worker/claude :launch-uncleared)
         session (fx/start! w (fx/config :worker/claude) 1 prompt)

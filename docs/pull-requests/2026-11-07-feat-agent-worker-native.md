@@ -92,9 +92,11 @@ expose real capability differences.
    starts the harness, so a retry never rewrites what a running harness reads. The wrapper records
    its own pid in `launch/` before it runs the harness, and exits without running it when it cannot,
    so a launch shell that dies right after starting it leaves no harness running unrecorded. That
-   call prints the pid it started, not the file. A retry after a lost
-   reply returns the recorded pid and starts nothing; one that finds the turn claimed with no pid
-   yet removes its staged inputs and fails with `launch-in-flight`, marked `:call/may-still-run?`.
+   call prints the pid it started, not the file. A call that loses the claim to another prints that
+   pid marked `claimed`, and its caller returns it only when the turn's prompt is its own text. A
+   retry after a lost reply returns the recorded pid and starts nothing; one that finds the turn
+   claimed with no pid yet removes its staged inputs and fails with `launch-in-flight`, marked
+   `:call/may-still-run?`.
    A new `recover` worker call reads what a start or steer that failed with `:call/may-still-run?`
    launched, under the current environment lease alone, since nothing new starts; for a later turn
    it also carries the native session id the turn before reported, which that steer resumed, so a
@@ -140,7 +142,8 @@ input and Codex's not added twice, Claude usage and resume from
 its stream, per-message tokens from a
 cut Claude turn and its resume from the init frame, a stream line that does not parse and one
 still being written, a resumed turn's remaining budget and its refusals, Codex tokens without cost and no steering, a
-missing CLI, credential or cancel tool, a launch with no pid, and a relative workdir. Shell quoting,
+missing CLI, credential or cancel tool, a launch with no pid, a launch that lost the claim, and a
+relative workdir. Shell quoting,
 status mapping, credential-name filtering, the turn directory of a workdir with a trailing slash,
 and the launch and cancel lines for the harness process group are unit-tested. The group cancel was
 run in the pinned busybox image: a harness that started a child process, cancelled through the
