@@ -32,7 +32,8 @@
     :create/retry-after-a-taken-run-id :create/at-once-admits-each-key-once
     :read/run-and-scope :read/unknown-run :update/applies :update/stale-revision :update/model-refusal-changes-nothing
     :update/one-of-two-racing-writers :history/replays-to-the-hash
-    :history/refusals-leave-nothing-uncommitted :list/scoped :list/oldest-first-in-every-scope})
+    :history/refusals-leave-nothing-uncommitted :list/scoped :list/oldest-first-in-every-scope
+    :list/every-prefix-of-a-deep-scope})
 
 (defn ^{:stratum 0} failed [checks]
   (set (map :check/id (remove :check/passed? checks))))
@@ -61,5 +62,5 @@
 (deftest ^{:stratum 1} checks-catch-a-broken-adapter-test
   (testing "a store that loses history and widens scopes fails those checks"
     (is (= #{:history/replays-to-the-hash :update/one-of-two-racing-writers :read/unknown-run :list/scoped
-             :list/oldest-first-in-every-scope}
+             :list/oldest-first-in-every-scope :list/every-prefix-of-a-deep-scope}
            (failed (job-store/check-adapter {:build forgetful}))))))

@@ -107,7 +107,17 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} check-adapter
+(defn- ^{:stratum 1} listed-deep
+  "A run under a three-part scope and one under a sibling of it, as the
+   tenant's, the caller's and the first run's whole scope list them."
+  [s]
+  (doseq [[project n] [["proj-1" 19] ["proj-2" 20]]]
+    (store/create-run! s (sc/submission ["tenant-g" "ivan" project] "key-1" :a n)))
+  (listed-ids s [["tenant-g"] ["tenant-g" "ivan"] ["tenant-g" "ivan" "proj-1"]]))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} check-adapter
   "See `interface/check-adapter`."
   [{:keys [build]}]
   (let [s (build)
@@ -126,6 +136,7 @@
         scopes [["tenant-a"] ["tenant-a" "alice"] ["tenant-a/alice"] ["tenant-b"] ["tenant-c"]]
         listed (listed-ids s scopes)
         ordered (listed-in-order s)
+        deep (listed-deep s)
         race (raced s (sc/id 4) 0 [(first sc/path) sc/cancel])
         {admitted-at-once :at-once/created runs-at-once :at-once/runs}
         (created-at-once s ["tenant-d"] [["key-1" :a 7] ["key-1" :a 8] ["key-2" :a 9]])
@@ -160,4 +171,5 @@
      (sc/check :history/refusals-leave-nothing-uncommitted [] (store/uncommitted-events s (sc/id 1)))
      (sc/check :list/scoped [[(sc/id 1) (sc/id 6)] [(sc/id 1)] [(sc/id 10)] [(sc/id 4)] []] listed)
      (sc/check :list/oldest-first-in-every-scope
-               (mapv #(mapv sc/id %) [[16 15 14 17 18] [16 14 17] [15 18]]) ordered)]))
+               (mapv #(mapv sc/id %) [[16 15 14 17 18] [16 14 17] [15 18]]) ordered)
+     (sc/check :list/every-prefix-of-a-deep-scope (mapv #(mapv sc/id %) [[19 20] [19 20] [19]]) deep)]))
