@@ -281,7 +281,7 @@ Open questions:
    `provider-threw` or `provider-interrupted`, typed and marked as an unseen end. Its admission stays
    marked unseen, its receipt is failed with that reason, and the flag is set only for the interrupt.
    The next exec and the release then succeed.
-7. The component's whole suite, run in one JVM: 241 tests, 1029 assertions, no failures.
+7. The component's whole suite, run in one JVM: 243 tests, 1039 assertions, no failures.
    The existing tests pass unchanged.
 8. Mutations, one at a time in one JVM, each reverted byte-identical: 88 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
