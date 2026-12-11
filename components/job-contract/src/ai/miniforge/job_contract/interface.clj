@@ -32,6 +32,7 @@
    [ai.miniforge.job-contract.history :as history]
    [ai.miniforge.job-contract.record :as record]
    [ai.miniforge.job-contract.schema :as schema]
+   [ai.miniforge.job-contract.schemas :as schemas]
    [ai.miniforge.job-contract.wire :as wire]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -129,6 +130,20 @@
    parameter a client sent back; else an :invalid-input anomaly."
   [text]
   (history/read-cursor text))
+
+;; Schema documents
+(def ^{:stratum 0} service-descriptor
+  "The `ServiceDescriptor` `GET /v1` answers: the body revisions this
+   service accepts, and the SHA-256 of each schema document's text."
+  schemas/descriptor)
+
+(defn ^{:stratum 0} schema-document
+  "The JSON Schema document of the /v1 body named `name`, as the JSON text
+   `GET /v1/schemas/{name}` answers; else a :not-found anomaly. A document
+   leaves open what its schema checks with a function, such as which
+   payload fields a control kind takes; the service checks those."
+  [name]
+  (schemas/schema-document name))
 
 ;; Request hashes
 (defn ^{:stratum 0} request-hash
