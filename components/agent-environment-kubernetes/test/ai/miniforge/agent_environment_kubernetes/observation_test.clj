@@ -1,0 +1,67 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.observation-test
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+   [ai.miniforge.agent-environment-kubernetes.observation :as observation]
+   [ai.miniforge.agent-environment-readiness.interface :as readiness]
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} state
+  (observation/observed-state "cluster-1/ns-1" "mf-env-a" "cluster.local"
+                              (observation/node-architectures "node-a\tarm64\nnode-b\t\n") {:items fx/namespace-items}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-a-namespace-list-reads-as-its-observed-state
+  (is (m/validate readiness/ObservedState state))
+  (is (= ["cluster-1/ns-1" "mf-env-a" "cluster.local"]
+         ((juxt :observed/environment-uid :observed/namespace :observed/cluster-domain) state))))
+
+(deftest ^{:stratum 1} test-workloads-count-only-pods-at-the-current-revision
+  (is (= [["deployment" "api" 2 1] ["statefulset" "db" 1 0] ["daemonset" "agent" 2 1]]
+         (mapv (juxt :workload/kind :workload/name :workload/desired :workload/ready) (:observed/workloads state))))
+  (testing "a Deployment's pods through its ReplicaSet, with reasons from every container and an exec format error"
+    (is (= [{:pod/name "api-1-a" :pod/node-architecture "arm64" :pod/images []
+             :pod/waiting-reasons #{"CrashLoopBackOff"} :pod/terminated-reasons #{"StartError"}
+             :pod/architecture-errors #{fx/exec-format-error}}
+            {:pod/name "api-1-b" :pod/node-architecture nil :pod/images []
+             :pod/waiting-reasons #{} :pod/terminated-reasons #{"Completed"}}]
+           (:workload/pods (first (:observed/workloads state)))))))
+
+(deftest ^{:stratum 1} test-services-jobs-and-current-refusals
+  (testing "a routed Service with its ready endpoints, an endpoint without a ready condition counted ready"
+    (is (= [{:service/name "api" :service/ports #{80 9090} :service/ready-endpoints #{"192.0.2.1" "192.0.2.3"}}]
+           (:observed/services state))))
+  (is (= [["migrate" :job/failed] ["seed" :job/running] ["load" :job/succeeded]]
+         (mapv (juxt :job/name :job/status) (:observed/jobs state))))
+  (testing "each refusal once, only for a controller still listed and still short of pods"
+    (is (= [fx/admission-refusal fx/quota-refusal] (:observed/refusals state)))))
+
+(deftest ^{:stratum 1} test-an-architecture-error-decides-the-verdict-alone
+  (let [declaration {:declaration/contract readiness/contract-version :declaration/timeout-seconds 60
+                     :declaration/checks [{:check/name :api :check/kind :check/tcp :check/timeout-seconds 5
+                                           :check/service "api" :check/port 80}]}
+        only-api (assoc state :observed/refusals [] :observed/jobs [] :observed/workloads [(first (:observed/workloads state))])]
+    (is (= :reason/image-architecture-mismatch
+           (:readiness/reason (readiness/classify declaration {:evidence/observed only-api
+                                                               :evidence/results [{:result/check :api :result/connected? true}]
+                                                               :evidence/command-exit-code nil}))))))

@@ -130,6 +130,17 @@
                                    :conditions [{:type "Ready" :status ready}]
                                    :containerStatuses (mapv (fn [[n r]] {:name n :ready r :state {:running {}}}) containers)}})))
 
+(def ^{:stratum 0} exec-format-error
+  "What the kubelet reports for a container whose image was built for another architecture."
+  "failed to create containerd task: exec: \"/app\": exec format error: unknown")
+
+(def ^{:stratum 0} admission-refusal "pods \"agent-x\" is forbidden: violates PodSecurity \"restricted:latest\"")
+
+(def ^{:stratum 0} quota-refusal "pods \"seed-x\" is forbidden: exceeded quota: room")
+
+(defn- ^{:stratum 0} failed-create [uid message]
+  {:kind "Event" :reason "FailedCreate" :involvedObject {:uid uid} :message message})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} namespace-metadata
@@ -211,6 +222,45 @@
                     " with binding 'miniforge-agent-environment-provider-pods' denied request: "
                     "the provider may create no pod labelled as a parameter probe"
                     (when digest (str "; this policy reads the placement parameter with digest " digest)))))
+
+(def ^{:stratum 1} namespace-items
+  "A namespace as kubectl lists it: a Deployment mid-rollout with one pod
+   that cannot start and one ready, a StatefulSet whose controller has not
+   seen its latest spec, a DaemonSet admission refused a pod for, three
+   Jobs, Services of every shape, and refusals both current and stale."
+  [{:kind "Deployment" :metadata {:name "api" :uid "d1" :generation 2}
+    :spec {:replicas 2} :status {:observedGeneration 2 :readyReplicas 2 :updatedReplicas 1}}
+   {:kind "ReplicaSet" :metadata {:name "api-1" :uid "r1" :ownerReferences [{:uid "d1"}]} :spec {:replicas 2} :status {:replicas 2}}
+   {:kind "Pod" :metadata {:name "api-1-a" :ownerReferences [{:uid "r1"}]} :spec {:nodeName "node-a"}
+    :status {:containerStatuses [{:state {:waiting {:reason "CrashLoopBackOff" :message "back-off 10s"}}
+                                  :lastState {:terminated {:reason "StartError" :message exec-format-error}}}]}}
+   {:kind "Pod" :metadata {:name "api-1-b" :ownerReferences [{:uid "r1"}]} :spec {:nodeName "node-b"}
+    :status {:initContainerStatuses [{:state {:terminated {:reason "Completed"}}}]
+             :containerStatuses [{:state {:running {}}}]}}
+   {:kind "Pod" :metadata {:name "unowned"} :status {:containerStatuses [{:state {:waiting {:reason "ErrImagePull"}}}]}}
+   {:kind "StatefulSet" :metadata {:name "db" :uid "s1" :generation 3}
+    :spec {:replicas 1} :status {:observedGeneration 2 :replicas 1 :readyReplicas 1 :updatedReplicas 1}}
+   {:kind "DaemonSet" :metadata {:name "agent" :uid "a1" :generation 1}
+    :status {:observedGeneration 1 :desiredNumberScheduled 2 :currentNumberScheduled 1 :numberReady 1
+             :updatedNumberScheduled 2}}
+   {:kind "Job" :metadata {:name "migrate" :uid "j1"} :status {:conditions [{:type "Failed" :status "True"}]}}
+   {:kind "Job" :metadata {:name "seed" :uid "j2"} :status {}}
+   {:kind "Job" :metadata {:name "load" :uid "j3"} :status {:conditions [{:type "Complete" :status "True"}]}}
+   {:kind "Service" :metadata {:name "api"} :spec {:ports [{:port 80} {:port 9090}]}}
+   {:kind "Service" :metadata {:name "outside"} :spec {:type "ExternalName" :ports [{:port 80}]}}
+   {:kind "Service" :metadata {:name "bare"} :spec {:clusterIP "None"}}
+   {:kind "EndpointSlice" :metadata {:labels {:kubernetes.io/service-name "api"}}
+    :endpoints [{:addresses ["192.0.2.1"] :conditions {:ready true}}
+                {:addresses ["192.0.2.2"] :conditions {:ready false}}
+                {:addresses ["192.0.2.3"]}]}
+   {:kind "EndpointSlice" :metadata {:labels {:kubernetes.io/service-name "other"}} :endpoints [{:addresses ["192.0.2.9"]}]}
+   (failed-create "a1" admission-refusal)
+   (failed-create "a1" admission-refusal)
+   (failed-create "j2" quota-refusal)
+   (failed-create "r1" "stale: the ReplicaSet has every pod it wants")
+   (failed-create "j1" "stale: the Job has finished")
+   (failed-create "gone" "stale: the controller was deleted")
+   {:kind "Event" :reason "BackOff" :involvedObject {:uid "a1"} :message "not a refusal"}])
 
 ;------------------------------------------------------------------------------ Layer 2
 
