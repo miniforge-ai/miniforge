@@ -30,6 +30,11 @@
   [scope]
   (map #(subvec scope 0 %) (range 1 (inc (count scope)))))
 
+(defn ^{:stratum 0} within?
+  "True when `scope` is `prefix` or begins with it."
+  [prefix scope]
+  (= prefix (take (count prefix) scope)))
+
 (defn ^{:stratum 0} oldest-first
   "`runs` in the order every listing returns: oldest first by
    `:run/created-at`, ties by run id. The order comes from the runs alone,
@@ -77,6 +82,11 @@
   [run revision]
   (when (not= revision (:run/revision run))
     (stale (:run/id run) revision)))
+
+(defn ^{:stratum 1} admitted-hash
+  "The history hash `run` started from: its admission's, before any event."
+  [run]
+  (:run/history-hash (job-run/admit (admission-of run))))
 
 (defn ^{:stratum 1} verified
   "`{:job-store/admission a :job-store/events [e]}` when `events` replay from
