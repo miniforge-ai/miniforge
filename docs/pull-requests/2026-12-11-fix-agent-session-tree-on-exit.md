@@ -111,7 +111,14 @@ it (`enroll!`) before the agent is registered. The exit callback runs the stop o
 refusal returns at once, so a stop with no group to clean is delivered at once. A launch that throws, such
 as one the closed registry refuses, delivers its promise before rethrowing. The exit hook, after stopping
 the registered agents, calls `await!`. It derefs each undelivered promise, taking in ones enrolled while it
-waits, for up to two grace periods and `slack-ms` (1 s) in all.
+waits, for up to two grace periods and `slack-ms` (1 s) in all. The slack is
+`[:agent-process :exit-stop-slack-ms]` in `llm/client-defaults.edn`, checked by the `SlackMs` schema when
+`group-stops` loads, with 1000 ms as the fallback when the key is left out.
+
+Each ps listing, of process groups or of sessions, may take up to `:subprocess/listing-timeout-ms`, 10 s in
+`config/subprocess/termination.edn`, checked by `TerminationConfig` with 10000 ms as the fallback. A listing
+that takes longer is treated as missing, so the stop is refused. Recording a leader at agent startup can list
+up to 5 times.
 
 The promise is enrolled at launch, not at exit, because the registry's own exit callback can remove an agent
 that exits normally before the group-stop callback runs. Enrolled at exit, a miniforge exit in that gap would
@@ -247,7 +254,11 @@ project's `:integration` alias puts on its classpath.
    `termination-group-integration-test/an-exited-leaders-group-is-stopped-test` also checks that where ps
    gives session ids, the real leader's `:session` is its own pid.
 10. `subprocess.config-test/load-termination-config-test`: the margin loads as 1000 ms and as the default
-    when the key is left out; 999, 0 and a string throw at load.
+    when the key is left out; 999, 0 and a string throw at load. The listing timeout loads as given and as
+    the default when left out; 0, -1 and a string throw at load. The shipped file gives 2000 and 10000.
+11. `llm.agent-process-exit-test/test-the-exit-stop-slack-comes-from-the-client-defaults`: the shipped
+    client defaults give a slack of 1000 ms; `SlackMs` refuses -1, 1.5, a string and nil, and accepts 0, 1000
+    and 60000.
 
 ### Counts
 
