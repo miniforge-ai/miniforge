@@ -170,8 +170,9 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        (`fix-head/unpushable-commits`: `git rev-list --parents <base>..<commit>`), naming the commits found;
     2. runs the fix gates again on the commit's own files (`fix-head/commit-files`, the blobs as committed, so after
        any clean filter) and refuses as `:fix-commit-rejected` when one fails;
-    3. pushes that commit by its id (`release/push-commit!`, `git push origin <commit>:refs/heads/<branch>`), a plain
-       fast-forward that a remote branch which moved rejects. Whatever a local ref names by then is not sent.
+    3. pushes that commit by its id (`release/push-commit!`, `git push origin <commit>^{commit}:refs/heads/<branch>`,
+       change 51), a plain fast-forward that a remote branch which moved rejects. Whatever a local ref names by then
+       is not sent.
 
     Both refusals end the loop: a later attempt would build on the unpushed commit and push it. The commit stays for
     the operator. The gates read the commit, not the staged index, because a commit cannot change between the gates
@@ -435,6 +436,18 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     fingerprint. The snapshot now also holds `:config-order`, the digest of the keys in the order
     `git config --list` gives them (`fix-config/key-order`). `changed` names `config-order` when only that order
     differs.
+50. An ssh command can select its configuration file with `-F`, as in `core.sshCommand=ssh -F <file>`. That file was
+    digested, as a file the command names, but its `Include` lines were not followed, so a session could change an
+    included file and the monitor's push would run a new `ProxyCommand` from it. `fix-helpers/config-files` now
+    also starts the Include walk from each file an ssh command selects with `-F`, in the config keys of
+    `:fix-helpers/ssh-command-keys` or in the environment variables that stand for them (`GIT_SSH_COMMAND`), with
+    a relative Include taken from `~/.ssh` as ssh takes it. `ssh-config-options` reads the options as ssh's getopt
+    does (`:fix-helpers/ssh-arg-options`), so `-F x`, `-Fx`, `-vF x` and `-vFx` all select x, and `-o -F` does not.
+51. `release/push-commit!` pushed `<sha>:refs/heads/<branch>`. Git matches a push source against local ref names
+    before it reads it as an object id, so a process the session left running could create a branch named exactly
+    the commit's id, pointing at a commit the gates did not read, and the push would send that. The refspec is now
+    `<sha>^{commit}:refs/heads/<branch>`, which matches no ref name. Checked against git 2.54: with such a branch,
+    the plain refspec pushed the branch's commit and the peeled one pushed the named commit.
 
 ## Testing Plan
 
@@ -765,6 +778,20 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
 24. `fix-loop-trust-test/a-helper-outside-the-checkout-is-accepted-test` now runs git with an empty global config
     and no system config. CI runners set `filter.lfs.process` in their global config, so approval listed the value
     twice and the test failed in CI.
+25. Changes 50 and 51:
+    1. `fix-helpers-test/ssh-config-options-test`: `-F x`, `-Fx`, `-vF x`, `-vFx` and `-v -F x` select x; `-o -F x`,
+       `-iF`, `-- -F x` and a trailing `-F` select nothing. `config-files-test`: a file `core.sshcommand` selects
+       with `-F`, what it includes relative to `~/.ssh`, and a file `GIT_SSH_COMMAND` selects with `-F<file>` are
+       listed; none of them without those commands.
+    2. `fix-loop-config-test/a-file-an-ssh-F-config-includes-changed-in-a-session-is-refused-test`:
+       `core.sshCommand` is `ssh -F` with a file outside `~/.ssh` that includes another; a session that adds a
+       `ProxyCommand` to the included file is refused before any gate, naming only `helper-files`.
+    3. `release-executor.git-env-test/push-commit-sends-the-named-commit-test`: with a branch named exactly the
+       fix commit's id, pointing at a later commit, the remote gets the fix commit.
+
+    5 new mutants, all killed: `config-files` skips the files `-F` selects; an option's argument is always the next
+    word; `GIT_SSH_COMMAND` is skipped; an argument-taking option before `F` is not seen; and the push refspec
+    without `^{commit}`. With the earlier ones, 169, all killed.
 
 ## Deployment Plan
 
