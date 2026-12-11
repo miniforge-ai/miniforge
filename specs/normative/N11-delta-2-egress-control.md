@@ -1,0 +1,1052 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# N11 Delta 2 — Capsule Egress Control
+
+**Version:** 0.1.0-draft
+**Date:** 2026-12-09
+**Status:** Draft
+**Conformance:** MUST
+
+- **Spec ID:** `N11-delta-egress-control-v1`
+- **Amends:** N11 — Task Capsule Isolation (§2.2 Network and Credentials, §5.1, §5.3, §8.1, §8.2)
+- **Amends:** N11-delta-runtime-adapter (§4 capability set)
+- **Related:** N3 (event stream), N4 (policy packs), N6 (evidence), N12 (agent context)
+- **Source:** operator decision of 2026-11-08 to adopt the egress design of PAODO-Workspaces
+  (MIT, `github.com/paodo-solution/PAODO-Workspaces` at `1b35459`): its credential-proxy, domain-allowlist,
+  and internet-access ADRs.
+
+---
+
+## 0. Architectural Decision Record
+
+> **A governed capsule that has network access SHALL reach the network only through a per-capsule egress
+> proxy. The proxy enforces an exact-host allowlist and a destination-address guard, and it holds the
+> capsule's credentials. The capsule holds opaque tokens in their place.**
+
+N11 §2.2 requires deny-by-default networking and ephemeral credentials. The OCI-CLI executor offers two states:
+no network, or the runtime's default network with unrestricted egress (Annex A). A process on that network can
+reach any host, including link-local metadata endpoints and the host's private network. Under N11 §6.1 the agent
+runs in the capsule too, where it would read its own model API key from its environment. A prompt injection could
+then send the key, or anything else in the workspace, to any host.
+
+This delta binds every process in the capsule, whether or not the agent CLI runs there yet. The boundary is the
+network, not an environment variable. The capsule joins an internal network whose only other member is the
+proxy, so a tool that ignores `HTTPS_PROXY` has no route out.
+
+### 0.1 Non-Goals
+
+- This delta does NOT restrict what an allowed host receives. An allowed host can still receive workspace data,
+  and a host that serves anyone's content can still deliver injected text. Paths are not checked.
+- This delta does NOT inspect traffic inside a plain tunnel. SNI is checked (§3.3), but a request whose inner
+  Host names another site on the same CDN (domain fronting) is not.
+- This delta does NOT defend against a capsule escape through the shared host kernel.
+- This delta does NOT confine covert channels through shared resources: CPU, memory, disk and network usage visible
+  in node stats or metrics, and timing. They carry little data per second, and closing them needs dedicated nodes,
+  which §10 item 15 already allows as one way to comply.
+- This delta does NOT change local mode (N11 §7.1).
+
+---
+
+## 1. Network Profiles
+
+`:network-profile` (execution plan) takes one of four values. N11 §5.1's `:network-policy` maps onto it (§11).
+
+| Profile | Capsule network | Proxy | Reachable hosts |
+|---------|-----------------|-------|-----------------|
+| `:none` | `--network=none` | none | none |
+| `:restricted` | internal network | yes | the derived and operator-declared hosts of §3.1 |
+| `:standard` | internal network | yes | `:restricted` hosts plus the baseline list of §3.1 |
+| `:full` | runtime default network | none | any |
+
+1. In governed mode the default profile MUST be `:standard`.
+2. In governed mode `:full` MUST be refused with `:egress/profile-forbidden`. N11 §2.2 requires undeclared
+   network access to be blocked, and `:full` blocks nothing.
+3. An agent inside a `:none` capsule cannot reach its model API, so `:none` suits capsules that run no agent.
+4. A capsule under `:restricted` or `:standard` MUST NOT be attached to any network other than its internal
+   network.
+5. The profile MUST come from operator configuration (`:miniforge/egress :profile`, or an operator-authored
+   runtime specification). An agent-produced artifact MAY narrow it, in the order `:full`, `:standard`,
+   `:restricted`, `:none`, and MUST NOT widen it.
+
+---
+
+## 2. Egress Topology
+
+### 2.1 Components
+
+Each governed capsule under `:restricted` or `:standard` has:
+
+1. **An internal network** created for that capsule alone, with no gateway route. Its only members are the
+   capsule and its proxy. The capsule MUST NOT reach the host through it, neither at the network's gateway
+   address nor over IPv6.
+2. **An egress proxy sidecar**: a container from a pinned, fully qualified proxy image (N11-delta §5). It joins
+   the internal network and one network with outbound access. It runs with the hardening flags the capsule
+   gets (`--cap-drop=ALL`, `--read-only`, `no-new-privileges`, non-root user, memory, CPU and process-count
+   limits).
+3. **Proxy routing in the capsule env**: `HTTPS_PROXY`, `HTTP_PROXY` and their lowercase forms name the
+   sidecar on the internal network. `NO_PROXY` names loopback only.
+4. **No outside name resolution.** The capsule MUST NOT be able to resolve names beyond its internal network.
+   The proxy resolves upstream names. A resolver that forwards the capsule's queries outward is an
+   exfiltration channel, and a runtime's embedded resolver can be one. Data encoded in query names reaches
+   whoever runs the queried domain's nameserver.
+
+One sidecar serves one capsule, so the source of every connection identifies the capsule. The proxy needs no
+per-connection identity scheme.
+
+The sidecar MUST NOT run inside the miniforge host process. A host-side proxy would put a route to the control
+plane on every capsule's network.
+
+### 2.2 Sidecar Isolation
+
+1. The sidecar MUST inherit no environment from the miniforge process beyond what this delta names.
+2. Credential values (§5) and the allowlist reach the sidecar at its launch through an owner-only env file or a
+   tmpfs file, never on argv.
+3. The capsule MUST NOT be able to exec into, signal, or read the filesystem of the sidecar.
+4. The sidecar MUST NOT accept connections on its outbound network.
+
+### 2.3 Lifecycle
+
+`acquire-environment!` MUST perform these steps in order:
+
+1. Create the internal network.
+2. Start the sidecar. Wait until it reports ready and its CA certificate (§6) can be read.
+3. Read the CA certificate from the sidecar.
+4. Create the capsule on the internal network, with proxy routing (§2.1) and CA trust (§6) in its env.
+5. Bootstrap the workspace (N11 §4.2). The clone goes through the proxy.
+
+The capsule MUST NOT start before step 2 completes: until then no proxy controls its route.
+
+A failure at any step MUST fail the acquisition (N11.MD.1) and remove what earlier steps created. It MUST NOT
+retry the launch under a less restrictive profile.
+
+`release-environment!` MUST remove the capsule, the sidecar, and the internal network. It MUST succeed when any
+of them is already gone (N11 §10.2). Resource names carry the task-id slice the capsule name carries, so
+release can find each one.
+
+Removal runs in the reverse of creation order, on release and after a failed acquisition alike: the capsule,
+then the sidecar, then the internal network. The network is removed only after the capsule and the sidecar are
+gone, because a container runtime refuses to remove a network that still has a container attached.
+
+A name match alone MUST NOT authorize removal, as for full stop (N11 §4.4). At creation the executor labels the
+capsule, the sidecar and the internal network with an ownership id unique to the acquisition. The
+`:environment-id` UUID of N11 §10.1 is such an id. A name built from the task-id slice is not, because two
+tasks can share the slice (Annex A). Removal MUST remove only a resource whose label holds this ownership id. A
+resource with the expected name whose label is missing or holds another id is not this acquisition's. Removal
+leaves it in place, and this environment's resource counts as already gone. Removing the network MUST NOT
+stop, detach or remove a container, so a network that another environment's container still uses stays.
+
+Release MUST report success only when none of this acquisition's labeled resources remains. A labeled network
+that still has a container attached after the capsule and the sidecar are gone is such a remainder. Release
+then fails with `:egress/network-in-use`, naming the network and the attached containers, since only the
+capsule and its proxy belong there (§2.1). A release called again after that container has left removes the
+network and succeeds, and so does every release after it (N11 §10.2). A failed acquisition that meets the same
+remainder names it in its own error.
+
+Full-stop containment (N11 §4.4) can use the sidecar as its egress control. Stopping the sidecar, or detaching it
+from its outbound network, leaves the capsule no route out. Discarding the sidecar's credential values voids
+every token the capsule holds. A credential listed under §5.5 is in the capsule itself, so containment revokes it
+at its issuer.
+
+### 2.4 Substrate Selection
+
+Executor selection (N11 §10.3) MUST skip a substrate that cannot provide the requested profile and take the
+next one in N11 §7.4's order. The acquisition fails only when no registered substrate can. Moving to another
+conformant substrate is not a downgrade. Running under a weaker profile is one. A runtime kind set explicitly in
+configuration (N11-delta §3) is not skipped: the acquisition fails.
+
+---
+
+## 3. Allowlist
+
+### 3.1 Sources
+
+The allowlist of a capsule is the union of:
+
+1. **Derived hosts.** The hosts declared for each credential the launch carries (§5.2). Also the host of the
+   launch's `:repo-url` and its forge API host (for `github.com`, `api.github.com`), declared as data. Derived
+   hosts come from declared data, not from `probe-endpoint-for`. Its fallbacks (an IP literal, localhost) are
+   destinations this delta refuses.
+2. **Operator hosts.** Entries under `:miniforge/egress :allow` in user or repository configuration, and the
+   `:network-policy :allow` entries of an operator-authored runtime specification (N11 §5.1).
+3. **Baseline hosts**, under `:standard` only. A list in an EDN resource of the dag-executor component, with a
+   Malli schema, covering package registries in common use. It is configuration, not code.
+
+Agent-produced artifacts (plans, generated DAG task definitions, phase outputs) MUST NOT add allowlist entries.
+A prompt-injected plan could otherwise open its own exfiltration route.
+
+### 3.2 Matching
+
+1. An entry is a hostname, matched exactly and case-insensitively after normalization (lowercase, trailing dot
+   removed). `example.com` matches neither `www.example.com` nor `api.example.com`.
+2. No wildcards. A redirect target and each subdomain need their own entry.
+3. An entry MAY name a port. The default port is 443. A CONNECT to an unlisted port MUST be refused.
+4. A destination given as an IP literal MUST be refused under `:restricted` and `:standard`, since entries name
+   hosts.
+5. An allowlist with no entries MUST refuse every host. An empty list never means unrestricted.
+6. An entry that fails to parse MUST reject the whole configuration, and the acquisition fails.
+
+### 3.3 Enforcement
+
+1. The proxy MUST check the requested host and port against the allowlist before any DNS lookup and before any
+   upstream connection. A lookup of an unlisted name would itself carry data to that name's nameserver.
+2. The check applies to each `CONNECT` and to each plain HTTP request, including later requests on a reused
+   client connection. A plain HTTP request whose absolute-URI host differs from its `Host` header MUST be refused.
+3. On a plain tunnel the proxy MUST read the TLS ClientHello before forwarding it. It MUST refuse the tunnel
+   when the SNI is absent, differs from the CONNECT host, or the ClientHello offers Encrypted Client Hello. The
+   client sends its ClientHello only after the proxy answers `200 Connection Established`, so this refusal
+   closes the tunnel and its upstream connection before any client byte is forwarded.
+4. The proxy completes items 1–2 and the destination guard (§4) before it answers `200`. Each of those refusals
+   gets HTTP `403` (§7.1). No upstream receives a refused request.
+
+---
+
+## 4. Destination Guard
+
+The proxy MUST refuse a connection whose dialed address is not public, under every profile that has a proxy.
+
+1. The check applies to the address the proxy connects to. The name is resolved and checked in one step, so a
+   DNS answer that changes between check and connect cannot pass.
+2. Blocked IPv4 ranges: `0.0.0.0/8`, `10.0.0.0/8`, `100.64.0.0/10`, `127.0.0.0/8`, `169.254.0.0/16`,
+   `172.16.0.0/12`, `192.0.0.0/24`, `192.0.2.0/24`, `192.168.0.0/16`, `198.18.0.0/15`, `198.51.100.0/24`,
+   `203.0.113.0/24`, and `224.0.0.0/3`.
+3. Blocked IPv6 ranges: `::`, `::1`, `100::/64`, `2001::/32` (Teredo), `2001:db8::/32`, `2002::/16` (6to4),
+   `64:ff9b:1::/48`, `fc00::/7`, `fe80::/10`, `fec0::/10` (site-local, deprecated by RFC 3879 but still routable on
+   legacy networks), `ff00::/8`.
+4. An IPv6 address that embeds an IPv4 address (`::ffff:0:0/96` in dotted or hex form, `::/96`, and
+   `64:ff9b::/96`) MUST be checked as its embedded IPv4 address. Without this, `::ffff:a9fe:a9fe` reaches
+   `169.254.169.254`.
+5. Input that does not parse as an address MUST be refused.
+6. When any address a name resolves to is blocked, the connection MUST be refused.
+7. The addresses of the miniforge host, of the host the container runtime runs on, and on Kubernetes of every
+   node MUST be refused even when public, whatever `:private-allow` lists, since §2.1 keeps the capsule off the
+   host. The executor keeps the sidecar's list current: those hosts' interface addresses, each node's
+   `InternalIP` and `ExternalIP`, and any the operator lists under `:miniforge/egress :host-addresses`.
+
+The ranges are data in the same EDN resource as §3.1's baseline. A private destination the operator needs (an
+internal registry) MAY be listed under `:miniforge/egress :private-allow` as a CIDR in operator configuration.
+That list follows §3.1's rule: agent-produced artifacts cannot extend it.
+
+---
+
+## 5. Credential Substitution
+
+### 5.1 Tokens in the Capsule
+
+Every credential that reaches the capsule MUST be substituted under §5.1–§5.4 or be listed under §5.5. A
+credential is an env entry whose name or value the redaction policy marks as one, or whose name has a
+`credential-word-pattern` word. A secret that the runtime specification delivers as a file (`:scope :file`,
+N11 §5.1, §8.1) is a credential too. Its source does not matter. It can be one of the agent's credentials
+(`agent-credential-names`, `llm/backend-credential-env`) or an `:env-passthrough` name. It can come from a
+trusted plan's env, a mounted secret file, or the env of one exec (release's `GH_TOKEN`). Any other credential
+is refused, at acquisition or at the exec that carries it.
+
+An entry is not a credential by its name alone when its value is empty, as are the blanks `untrusted-env-blanks`
+sets over an image's credential variables (`MYSQL_PWD=`). Nor is a `GIT_CONFIG_KEY_n` of the `GIT_CONFIG_*`
+tuple the executor builds for git (`git-credential-env`): it names a config key such as `core.hooksPath`. Values
+are still checked, so a `GIT_CONFIG_VALUE_n` holding the `Basic` header stays a credential (item 5).
+
+For a substituted credential the capsule env carries an opaque token under the credential's variable name in
+place of its value. The value MUST exist only in the miniforge host process and the sidecar. The executor MAY
+add a credential to a running sidecar through the runtime CLI, as for release's `GH_TOKEN`. The sidecar MUST
+apply it before the exec that carries the token runs. Each of its hosts MUST already be intercepted (§5.3 item
+1), or that exec fails with `:egress/credential-not-substitutable`. A tunnel opened to a plain-tunnel host
+before the addition would stay opaque, and §5.3's checks could not run on it.
+
+1. A token MUST hold at least 128 bits from a CSPRNG and MUST be unique to the capsule.
+2. A token MUST keep the credential's public prefix (for example `sk-ant-api03-`) when the agent CLI checks the
+   format locally. The prefix is not secret.
+3. A token MUST NOT be derivable from the value, and the value MUST NOT be derivable from the token.
+4. A file secret is substituted only when the whole file is one credential value, with at most a trailing
+   newline. The mounted file then holds the token. A file with other content, such as a JSON key file or a CLI
+   login with several fields, falls under §5.5.
+5. A wrapper built from a credential is not a second credential. The git remote credential reaches git as a
+   `GIT_CONFIG_VALUE_n` holding an `Authorization: Basic` header, and the redaction policy marks that value too.
+   The executor MUST issue a token for the underlying credential and build the wrapper from the token. The proxy
+   then finds the token inside the `Basic` envelope (§5.3 item 3). Replacing the whole wrapper value with a token
+   would drop the header framing and break the clone.
+
+### 5.2 Credential Hosts
+
+Each credential is scoped to exact hosts and to the auth header names that carry it (for example `x-api-key`
+or `authorization`). For an agent credential both are declared in a new `backends.edn` field; for
+`ANTHROPIC_API_KEY` the host is `api.anthropic.com`. When the backend's endpoint route resolves to another host, that
+host replaces the declared one. The override is a base-URL variable such as `ANTHROPIC_BASE_URL` in the miniforge
+process env, named by the backend's `:probe-endpoint-routes`. Subdomains are excluded.
+
+Each credential host also declares, as data, every request input it accepts a credential in, whichever
+credentials the launch carries: its auth headers, and its auth parameters (query or body field names). A host
+with no declaration cannot be a credential host, so a credential scoped to it falls under §5.5. For example:
+`{:host "api.github.com" :auth-headers ["authorization"] :auth-params [] :max-param-body 0}`.
+`api.anthropic.com` declares `x-api-key` and `authorization`.
+
+Forge credentials (§5.7) are scoped to the launch's `:repo-url` host and its forge API host. They are never
+scoped to a remote configured inside the capsule, which the agent can change.
+
+### 5.3 Interception
+
+1. The proxy MUST terminate TLS for every credential host from its start, and for no other host. The credential
+   hosts are fixed at acquisition: the hosts of every credential the launch can carry, the forge hosts (§5.7)
+   included before any forge credential is issued. Every other allowed host is a plain tunnel.
+2. On an intercepted connection the proxy MUST negotiate HTTP/1.1 only, and MUST check each request on it. The
+   `Host` header MUST equal the CONNECT host and the SNI. The port MUST equal the CONNECT port. A mismatch is
+   refused with `host-mismatch` (§7.1), and the connection is closed.
+3. The proxy MUST replace a token with its value only in that credential's declared auth headers, including
+   inside a `Basic` envelope there. It MUST NOT substitute in the request target, in other headers, or in the
+   body.
+4. A request to a credential host MUST be refused in two cases. One is an issued token anywhere but its
+   credential's auth headers. The other is one of the host's auth headers (§5.2) carrying a value other than a
+   token issued for that header, even when no credential for that header was issued. The first stops an API
+   from echoing the value back in a form redaction cannot match (reversed, re-encoded). The second stops the
+   agent from using an outside account's key on an allowed host, such as an OAuth token in `authorization`
+   beside an issued `x-api-key`. That key would deliver workspace data to its account. A request naming one of
+   the host's auth parameters, in its query or in a form or JSON body, is refused under the second case too,
+   whatever its value; nothing is substituted there. On a host that declares parameters, the proxy reads such a
+   body before forwarding it and refuses one larger than the host's `:max-param-body`, as `param-body-too-large`.
+5. The proxy MUST re-encrypt to the upstream with full certificate verification against the sidecar's system
+   roots.
+6. Plain HTTP MUST NOT be substituted. The token travels as-is, and the upstream rejects it.
+
+A credential listed under §5.5 has no token, so it adds no credential host. On a credential host, the header a
+listed credential is carried in is exempt from item 4's second case, and no other header is. A SigV4 request
+to Bedrock carries a generated signature in `Authorization`, and the proxy passes it as sent.
+
+### 5.4 Redaction
+
+On an intercepted connection the proxy MUST replace each credential value, and each `Basic` envelope it built,
+with the token, in response headers, bodies and trailers. It MUST also replace each encoded form of them listed
+below, with the token in the same encoding. Bodies MUST stream. The proxy holds back at most the length of the
+longest byte sequence it replaces, minus one byte. That sequence is the longest value, envelope or encoded form.
+A sequence split across chunks is then caught, and server-sent events are not buffered.
+
+An upstream can echo a credential inside an encoded string, such as a JSON error message. Byte-literal matching
+misses such an echo, so the proxy also matches these forms:
+
+1. JSON string escaping and percent-encoding, each as a standard encoder writes it. A JSON encoder may write `/`
+   as `\/`, and percent-encoding may use either case of hex digit, so each spelling counts.
+2. Base64, standard and URL-safe, each with and without padding. Inside a longer encoded string a value can start
+   at any of three byte offsets, and the proxy matches it at each.
+3. Hex, in upper and lower case.
+
+A credential the proxy substitutes MUST consist only of `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_`, `~` and `-`. JSON escaping
+and percent-encoding leave these characters unchanged, so a value's escaped forms are the value itself. Base64 and hex
+change every input, so the proxy still matches those forms. Any other credential fails the acquisition, or the exec that
+carries it, with `:egress/credential-charset`. The operator MAY instead list its name under `:miniforge/egress
+:escaped-credentials`. The proxy then matches its other characters in every spelling a standard JSON or percent encoder
+writes, such as `\"` or `\u0022` for `"`. A `Basic` envelope can hold `+`, `/`, `=` and a space, so the proxy always
+matches the escaped spellings of those characters in it.
+
+Other transformations are not covered, such as a reversed or encrypted echo. The credential host already holds
+the value, and it is trusted not to return it in another form.
+
+Redaction covers every part of a response the upstream writes:
+
+1. The status line. The proxy MUST write each status line itself, interim ones included. It uses the code's name in the
+   IANA HTTP Status Code Registry, without any parenthesized note. A code the registry lists as unassigned or unused
+   gets an empty phrase. It never forwards the upstream's reason phrase. Only HTTP/1.x responses carry one; HTTP/2 and
+   HTTP/3 have none.
+2. Every header name and value, in interim `1xx` responses as in the final one. A redirect target in `Location` is a
+   header value, and its percent-encoded form above catches a credential inside the URL.
+3. The body and the trailers. The proxy frames the body itself (below) and MUST NOT forward an upstream chunk extension.
+
+A token can differ in length from the value or envelope it replaces, so redaction can change a body's length. The proxy
+MUST therefore remove `Content-Length` from every intercepted response that has a body, and frame that body with chunked
+transfer coding (the client side is HTTP/1.1 only, §5.3 item 2). A response that has no body keeps its other headers,
+`Content-Length` included, apart from redaction and the digest fields below. Those are responses to `HEAD` and responses
+with status `1xx` other than `101` (refused below), `204` or `304`.
+
+The proxy MUST remove `Accept-Encoding` from intercepted requests. A response that arrives encoded anyway MUST
+be decoded before redaction. The proxy forwards it decoded, without `Content-Encoding`, and chunked as above.
+Decoding can fail late, for example on a gzip trailer checksum. When it fails before the proxy sends the
+response headers, the response is refused with `502` and `response-undecodable` (§7.1). After that, the proxy
+closes the client connection before the final chunk, so the client cannot take the body as complete, and
+records `response-undecodable`.
+
+Redaction also invalidates byte offsets and body digests. The proxy MUST remove `Range` and `If-Range` from
+intercepted requests, as it removes `Accept-Encoding`. A server may ignore `Range` anyway (RFC 9110 §14.2), so
+a conforming client accepts a full `200` in its place. A `206` response that arrives anyway is refused with
+`502` and `response-partial` (§7.1). The proxy MUST also remove the digest fields `Content-Digest`,
+`Repr-Digest` (RFC 9530), `Digest` and `Content-MD5` from every intercepted response, in headers and in
+trailers. A digest the upstream computed over the unredacted content would not match what the client receives.
+
+Redaction and §5.3's checks read HTTP messages only. After `101 Switching Protocols` the connection carries
+another protocol, such as WebSocket frames, that neither reads. An intercepted request that carries `Upgrade`
+MUST be refused with `403` and `upgrade-refused` (§7.1). A `101` that arrives anyway gets `502` with the same
+reason, and the proxy closes both connections. A `2xx` answer to a `CONNECT` sent inside the intercepted
+connection would open an opaque tunnel the same way (RFC 9110 §9.3.6). Such a request MUST be refused with
+`403` and `inner-connect` before substitution or forwarding. The outer `CONNECT` that opened the connection is
+not affected.
+
+### 5.5 Credentials the Proxy Cannot Substitute
+
+Signed requests (AWS SigV4 for Bedrock, Google service-account signing for Vertex) carry no token to swap.
+
+1. This covers such a credential, a credential with no declared hosts, and a file secret that §5.1 item 4 cannot
+   substitute. None of them may reach a governed capsule unless the operator lists its variable or secret name
+   under `:miniforge/egress :in-capsule-credentials`. Otherwise the
+   acquisition fails with `:egress/credential-not-substitutable`.
+2. A credential injected under that list MUST be recorded by name in evidence (N11 §8.1 permits names).
+3. A listed credential and a substituted credential MUST NOT share both a host and an auth header name. The proxy
+   could not tell a signature from an outside key there. Such a launch fails with
+   `:egress/credential-header-conflict`. On a shared host with different header names, each header follows its
+   own credential's rule.
+
+### 5.6 OAuth
+
+`CLAUDE_CODE_OAUTH_TOKEN` is a static bearer credential sent to the backend's API host. It MUST be handled like
+an API key under §5.1–§5.4.
+
+A credential that refreshes itself MUST NOT enter a governed capsule. A credential file with a refresh token
+(an interactive CLI login) would receive a new access token in a response body. The proxy does not know that
+value, so it cannot redact it, and the capsule would hold a real credential. No launch path may deliver such a
+credential, by mount or by env. The §5.5 operator list does not admit one.
+
+### 5.7 Forge Credentials
+
+The git remote credential the executor passes to each capsule git command that contacts the remote MUST be
+handled under §5.1–§5.4 in governed mode. So MUST the `GH_TOKEN` that release passes to its `gh` commands and to
+its in-capsule `git push` and `ls-remote`. Phases share one capsule (N11 §3). A process
+started in one phase can read, through `/proc`, the environment of a later phase's `git push` while it runs.
+
+---
+
+## 6. Proxy CA Trust
+
+### 6.1 Per-Capsule CA
+
+1. The sidecar MUST generate its CA at start. The CA private key MUST NOT leave the sidecar.
+2. The CA MUST be destroyed with the sidecar at DESTROY. A CA MUST NOT be shared across capsules.
+3. Leaf certificates MUST be issued only for credential hosts (§5.2).
+
+### 6.2 Trust in the Capsule
+
+At step 4 of §2.3 the executor writes a combined bundle to a tmpfs path in the capsule. The bundle holds the
+image's system roots plus the proxy CA. The executor then sets:
+
+| Variable | Read by |
+|----------|---------|
+| `NODE_EXTRA_CA_CERTS` | Node CLIs, including Claude Code; adds the proxy CA to the built-in roots |
+| `SSL_CERT_FILE` | OpenSSL and rustls-based clients that read it |
+| `CURL_CA_BUNDLE` | curl |
+| `GIT_SSL_CAINFO` | git |
+| `REQUESTS_CA_BUNDLE` | Python `requests` |
+
+`NODE_EXTRA_CA_CERTS` names the proxy CA alone. The others replace the default store, so they name the combined
+bundle, or tunneled hosts would fail to verify.
+
+### 6.3 Per-Backend Trust
+
+Each CLI backend MUST declare in `backends.edn` the variables through which it trusts an added CA. A backend with
+no such declaration MUST NOT run in a capsule whose credentials are substituted.
+
+The Codex CLI's trust mechanism is not settled. Before Codex runs under this delta, a conformance test MUST show
+it completing one call through the intercepting proxy. Only §6.2's variables are set (Test Obligation 6).
+
+---
+
+## 7. Refusals
+
+### 7.1 Proxy Response
+
+The proxy answers a refusal in HTTP when the connection can carry one. That covers a CONNECT refused before
+`200`, a plain HTTP request, and a request on an intercepted connection. The answer is HTTP `403` with header
+`X-Miniforge-Egress-Refused` set to the reason. The plain-text body names the refused host and the reason in one
+sentence. A response refused under §5.4 before its headers are sent is replaced by `502` with the same header.
+
+When the proxy cannot reach an upstream or verify its certificate (§5.3 item 5), it answers `502`. Every response the
+proxy generates, that `502` and each refusal, carries only its own text. That is the host the capsule named and, for a
+refusal, the reason. The proxy MUST NOT quote upstream text in one. It relays no reason phrase, header, body, TLS alert,
+certificate field, connection error message or HTTP/2 `GOAWAY` debug data.
+
+A plain tunnel refused after `200` (§3.3 item 3) cannot carry HTTP. The proxy closes it, and MAY first send a
+TLS `access_denied` alert. A response that fails to decode after its headers are sent is cut short (§5.4).
+
+The proxy MUST record each refusal and its reason for the run (§9), whichever way it was delivered.
+
+| Reason | Refused |
+|--------|---------|
+| `host-not-allowed` | A host not on the allowlist (§3.2) |
+| `port-not-allowed` | A port not listed for the host (§3.2) |
+| `ip-literal` | A destination given as an IP literal (§3.2) |
+| `destination-blocked` | A dialed address that is not public, or that belongs to the host or a node (§4) |
+| `host-mismatch` | A `Host`, absolute-URI host or port that differs from the CONNECT target or the SNI (§3.3, §5.3) |
+| `sni-refused` | A plain tunnel with no SNI, another SNI, or Encrypted Client Hello (§3.3); recorded, not sent |
+| `token-misplaced` | An issued token outside its credential's auth headers (§5.3) |
+| `credential-not-issued` | A credential host's auth header holding a value the proxy did not issue for it, or any of its auth parameters (§5.2, §5.3) |
+| `param-body-too-large` | A form or JSON body larger than `:max-param-body`, on a credential host that declares auth parameters (§5.3) |
+| `response-undecodable` | An encoded response the proxy cannot decode: `502` before headers, else a closed connection (§5.4) |
+| `response-partial` | A `206` response on an intercepted connection, refused with `502` (§5.4) |
+| `upgrade-refused` | A request carrying `Upgrade` on an intercepted connection; a `101` that arrives anyway gets `502` (§5.4) |
+| `inner-connect` | A request with method `CONNECT` inside an intercepted connection (§5.4) |
+
+### 7.2 Agent Context
+
+The agent's task context MUST state, for a capsule with network access:
+
+1. the profile, and the allowed hosts;
+2. that each subdomain and redirect target needs its own entry;
+3. that a refusal is final. The agent names the refused host in its output as a blocker for the operator. It does
+   not retry the request.
+
+Under `:none` it MUST state that the capsule has no network. The statement belongs to the system prompt, which
+N12 §5.4 treats as irreducible, so context shedding never removes it. Its text is a message-catalog entry.
+
+### 7.3 Operator Surface
+
+`mf doctor` SHOULD report the resolved profile and allowlist for the next governed run. A run's refused hosts
+SHOULD be shown in its summary, so the operator can add a missing host instead of reading logs.
+
+---
+
+## 8. Runtime Registry Mapping
+
+Code SHALL NOT branch on `:runtime/kind` (N11-delta §2) and SHALL NOT call a runtime daemon API. Every
+difference between runtimes lives in `runtime/registry.edn`.
+
+### 8.1 Capabilities
+
+This delta adds two capabilities to N11-delta §4:
+
+| Capability | Meaning |
+|------------|---------|
+| `:network-modes/internal` | Creates and removes a user network with no outbound route (`network create --internal`), from which a container reaches neither the host nor an outside resolver |
+| `:network-attach` | Attaches a container to more than one network |
+
+`:restricted` and `:standard` require both. The executor MUST check them before step 1 of §2.3. A runtime
+missing either cannot provide those profiles (§2.4). When no substrate can, the acquisition fails with
+`:egress/capability-missing`, naming the capability. A runtime advertises
+`:network-modes/internal` only for `(runtime, version, OS)` triples where Test Obligation 1 passes.
+
+### 8.2 Flag Dialect
+
+The CLI argument vectors for creating, attaching, and removing a network are `:flags` entries keyed by
+capability. A runtime whose syntax differs (for example, one that takes several `--network` flags at `run`
+while another needs a separate `network connect`) declares its own vector. The vectors that set the ownership
+label at creation and read it before removal (§2.3) are `:flags` entries too. A network removal vector MUST
+NOT carry an option that detaches or removes containers (§2.3). The executor composes argv from the entry and
+contains no per-kind `case`.
+
+### 8.3 Images
+
+The proxy image is an `images.edn` entry with a fully qualified reference (N11-delta §5). It is resolved to a
+digest before launch, as `:runtime/require-image-digest-pin` (N11-delta §6) requires of the capsule's image. The
+security gate checks the sidecar's launch plan as it checks the capsule's.
+
+---
+
+## 9. Events and Evidence
+
+The following are **not yet N3 events or N6 artifact fields**. Registering them there is a prerequisite to
+emitting them (SPEC_INDEX: wire contracts stay in N3 and N6), as for N11 §9.1.
+
+*Proposed. Not emittable until registered.*
+
+- Event `capsule/egress-refused`: run, task, host, port, reason. Throttled per N3 §4.2.
+- Evidence keys: `:evidence/network-profile`, `:evidence/egress-allowlist` (hosts and their source per §3.1),
+  `:evidence/egress-refused-hosts`, `:evidence/in-capsule-credentials` (names only, §5.5).
+
+Credential values and tokens MUST NOT appear in either (N3 §8).
+
+---
+
+## 10. Kubernetes Targets
+
+The contract of §1–§7 is substrate-agnostic. On Kubernetes:
+
+1. The proxy runs in its own pod. Containers in one pod share a network namespace, so a NetworkPolicy cannot
+   separate a capsule from a sidecar in the same pod.
+2. A per-task NetworkPolicy denies all egress from the task pod except to its proxy pod, including DNS. The
+   proxy pod's policy permits egress to public addresses, to the cluster's DNS service, and to the CIDRs under
+   `:miniforge/egress :private-allow` (§4), and nothing else. The task pod's policy never includes those CIDRs.
+3. NetworkPolicy takes effect only when the cluster's network plugin enforces it. The executor MUST show that a direct
+   connection from the task pod to a public address is blocked. It does so before reporting a capsule acquired under
+   `:restricted` or `:standard`. A connection that fails at the sender shows nothing on its own. Nothing may listen, or
+   a filter may drop the reply after the request reached the receiver. The request's own packets can carry data. A probe
+   of this item or item 4 therefore targets a receiver whose record the executor reads. The receiver records every
+   packet reaching it, a lone TCP SYN included. For this item it is at a public address the substrate's configuration
+   names. For item 4 it runs in the node's host network. Just before and after the probe, a control connection to the
+   same address and port comes from where the isolation under test does not apply. That is the proxy pod here, and the
+   node's host network for item 4. A probe counts as blocked only when the receiver records both controls and no other
+   packet between them. Source NAT can hide the probing pod's address, so any other packet in that window counts as the
+   probing pod's. A missing reply alone never counts. A control the receiver does not record, or a record the executor
+   cannot read, makes the probe inconclusive, which fails the acquisition.
+4. NetworkPolicy always allows traffic between a pod and its own node (Kubernetes documentation). The substrate
+   therefore MUST name a separate node-isolation control, such as a host firewall or a plugin's host-endpoint
+   policy. Before reporting acquisition, the executor MUST also show that the task pod cannot connect to its
+   node's addresses or to a port served by a host-network pod.
+5. The task pod MUST set `automountServiceAccountToken: false`. A service-account token in the pod could be
+   sent out through an allowed host and used against a public API endpoint.
+6. The proxy pod's ingress policy MUST admit only its task pod.
+7. The task pod's and the proxy pod's NetworkPolicies MUST exist before either pod is created. Teardown deletes the
+   task pod, then the proxy pod, and MUST delete a NetworkPolicy only when no pod that the policy selects remains.
+   No pod then runs without its policy. A controller that would replace a pod, such as the task's Job, is deleted
+   before the pod. Teardown MUST NOT force-delete a pod with a zero grace period, which removes the object before
+   the kubelet reports its containers stopped (N11 §4.4: an acknowledged request is not confirmed termination). A
+   pod is gone only when its deletion, as the executor observed it, carries the kubelet's report that every
+   container terminated. Any other disappearance is unconfirmed, and the pod still counts as remaining: a
+   zero-grace delete by full stop or anyone else, or PodGC removing it after its Node object was deleted. While a
+   selected pod remains, its policy stays and release fails, as in §2.3. For an unconfirmed pod, both hold until an
+   operator records that its node no longer runs its containers, for example because the node was fenced. Teardown
+   does not rely on namespace deletion, which sets no order among the objects it removes, even on a substrate with
+   a namespace per task.
+8. A pod created before the network plugin has processed its NetworkPolicy may start unprotected, its init
+   containers included, and the API server does not show when processing ends. Before creating the task pod, the
+   executor MUST therefore create a sentinel pod that the task pod's NetworkPolicies select, and bind the task pod
+   to the sentinel's node. The sentinel runs only miniforge's probe, holds no credential, and counts as the task pod
+   under items 6 and 7. The task pod is created only after the item 3 and item 4 probes pass from the sentinel. A
+   conformant plugin that has processed a policy isolates each new pod it selects from its first container's start.
+   The substrate's configuration MUST name its network plugin as one that does so.
+9. NetworkPolicies are additive: a pod may send or receive whatever any policy that selects it allows. Another policy,
+   such as a namespace-wide allow of TCP 443, can therefore permit a flow that items 2, 6 and 10 omit, while the item 3
+   probe, which tests one address and port, still counts as blocked. Before creating the sentinel, the executor MUST
+   read every NetworkPolicy in the namespace and refuse the acquisition when a policy other than this acquisition's own
+   selects the sentinel, the task pod or the proxy pod and allows any egress or any ingress. A policy that only denies
+   adds nothing and does not refuse it. The substrate's configuration MUST state whether its network plugin also
+   enforces other policy kinds, such as cluster-wide policies. The executor reads those too, and when it cannot, the
+   acquisition fails. The task's policy objects are those that select the sentinel, the task pod, the proxy pod or their
+   traffic. They include NetworkPolicies in the namespace and each other kind the configuration names under this item. A
+   plugin policy used as item 4's or item 11's control is one too. To keep the set it checked, the substrate MUST limit
+   who can create, update, patch or delete a task's policy object. Deleting a collection counts too: Kubernetes
+   authorizes it as the separate verb `deletecollection`. Only these principals may hold those rights: the executor's
+   account, the cluster's administrators, and the components of the control plane and of the network plugin.
+   The administrators are the principals with write access to every resource cluster-wide, for example through
+   `system:masters` or a `cluster-admin` binding. By default, Kubernetes lets its garbage collector and namespace
+   controller delete every resource. The control plane's components are the users and `kube-system` service accounts
+   named in Kubernetes's default bindings. Those bindings carry the label `kubernetes.io/bootstrapping: rbac-defaults`.
+   The configuration names the network plugin's components. All of these are part of the trusted computing base.
+   Administrators can also read the task's secrets and exec into its pods, and the plugin enforces the policies, so this
+   rule cannot constrain them. A namespaced kind is restricted in the namespace, and a cluster-scoped kind in the whole
+   cluster. Before creating the sentinel, the executor reads the cluster's RBAC roles and bindings. When they grant one
+   of those rights to any other user, group or service account, the acquisition fails with
+   `:egress/unsupported-substrate`. So does a right to gain one, such as `impersonate`, `bind` or `escalate`. A right to
+   run pods as the executor's service account, or create its tokens, counts too. When the executor cannot read the
+   bindings, the acquisition fails. The configuration states the restriction for each kind, which covers authorization
+   modes other than RBAC, such as a webhook. When it does not, the acquisition fails. The executor reads the policies
+   again after the sentinel's probes, before creating the task pod, and at release. A widening policy found at release
+   is reported by the release, and the run's record states that its egress was not confined.
+10. A pod that no policy isolates for ingress accepts every inbound connection, and NetworkPolicy implicitly allows
+    the replies of each connection it allows (Kubernetes documentation). Another pod could then connect to a
+    listener in the task pod and receive workspace data outside the proxy, while the item 3 and item 4 probes
+    still pass. The acquisition's own NetworkPolicies MUST therefore select the sentinel and the task pod with
+    `Ingress` in `policyTypes` and allow them no ingress. Exec needs no rule: it reaches the pod through the
+    kubelet, not the pod network, and item 14 limits who may use it. NetworkPolicy cannot refuse traffic from the
+    pod's own node (item 4), and its most common implementation treats a host-network pod's traffic as the node's.
+    Item 4's node-isolation control MUST therefore also refuse connections from the node into the sentinel and the
+    task pod. Neither pod declares an `httpGet`, `tcpSocket` or `grpc` probe, which the kubelet would send from the
+    node. The substrate's configuration MUST state that its plugin enforces ingress policies and that its
+    node-isolation control refuses these connections.
+11. A NetworkPolicy that denies all traffic is guaranteed to deny only TCP, UDP and SCTP. For other protocols, such
+    as ICMP, the behaviour is undefined and varies by plugin (Kubernetes documentation). Where unprivileged ping
+    sockets are enabled (`net.ipv4.ping_group_range`), a process with no capability can then carry data out in ICMP
+    echo payloads while the item 3 and item 4 probes still pass. The substrate MUST therefore refuse every packet
+    the sentinel and the task pod send other than TCP to the proxy pod, whatever its IP protocol, ICMP and ICMPv6
+    included. IPv6 neighbor discovery on the pod's own link is exempt. The substrate's configuration MUST name the
+    control that does so: its network plugin, named as refusing every protocol no policy allows, or another control
+    such as item 4's. For ICMP and ICMPv6 echo, an empty `net.ipv4.ping_group_range` (`1 0`) in the pod's
+    `securityContext.sysctls` also suffices when every container in the pod drops all capabilities. Kubernetes
+    counts that sysctl as safe and sets it per pod. Raw and packet sockets need `CAP_NET_RAW`, and the kernel
+    applies the one range to IPv4 and IPv6 ping sockets. The sysctl leaves every other protocol to the plugin or
+    another control.
+12. A policy applies to the pods it selects, so changing what it selects gets around item 9's writer restriction.
+    Removing the task pod's labels would lift its isolation, and a new pod with the proxy pod's labels would become its
+    peer. The substrate MUST therefore allow only the principals item 9 allows to create, update or patch pods in the
+    task's namespace. The same holds there for every kind whose controller creates pods: Deployments, ReplicaSets,
+    StatefulSets, DaemonSets, Jobs, CronJobs, PodTemplates, and any custom kind the configuration names. The proxy pod
+    runs in the task's namespace. The sentinel's and the task pod's policies select it by a podSelector alone, with no
+    namespaceSelector. The proxy pod's policy selects them the same way. Only a pod in the task's namespace can then
+    match, and only those principals can create or relabel one. This holds for the capsule's whole lifetime, while a
+    check that one pod matches would hold only when the executor reads. A policy peer that uses a namespaceSelector MUST
+    select by the label `kubernetes.io/metadata.name`. The control plane sets it to the namespace's name, and no writer
+    can change it, so no other namespace can come to match. The same restriction MUST hold in a namespace such a peer
+    selects, such as the DNS service's. Item 9's RBAC read covers these rights and the same escalation paths, with the
+    same refusal.
+13. Deleting the task's Namespace makes the namespace controller delete every object in it, the task's policy objects
+    included. Item 9 trusts that controller, so its deletes pass the writer restriction, and namespace deletion sets no
+    order among the objects it removes (item 7). A policy could then be deleted while a pod it selects still runs. The
+    substrate MUST therefore allow only the principals item 9 allows to delete the task's Namespace. The executor MUST
+    NOT delete it while a pod in it counts as remaining under item 7. Item 9 trusts the garbage collector too, and by
+    default the garbage collector deletes an object whose owners, named in its owner references, are deleted. The
+    acquisition's own policy objects therefore MUST carry no owner reference, and the executor refuses the acquisition
+    when a control that item 4 or item 11 names carries one. Item 9's RBAC read covers the right to delete the
+    Namespace and the same escalation paths, with the same refusal.
+14. Some API requests reach into a pod with no change to any policy or label, so the item 3 and item 4 probes still
+    pass. Exec (`pods/exec`) runs a command in a container, and attach (`pods/attach`) connects to a running container's
+    input and output. Exec into the proxy pod can read the credential values it holds (§5.1). Port-forward
+    (`pods/portforward`) relays a client's connection through the kubelet to a port in the pod's network namespace. Like
+    exec (item 10), it does not use the pod network, so a listener in the task pod could send workspace data to that
+    client outside the proxy. `pods/proxy` and `services/proxy` relay HTTP from the API server to a pod's port, and
+    `pods/ephemeralcontainers` adds a container to a running pod. The substrate MUST therefore allow only the principals
+    item 9 allows any verb on these subresources in the task's namespace. Every verb counts. The proxy subresources take
+    the verb of the HTTP method they relay. Exec, attach and port-forward are authorized as `create`, but a WebSocket
+    request for one is an HTTP GET. Before Kubernetes 1.35, or with the `AuthorizePodWebsocketUpgradeCreatePermission`
+    feature gate off, the API server authorizes that as `get` alone. The kubelet serves the same operations on its own
+    API. Its `--authorization-mode` flag defaults to `AlwaysAllow`, which allows every request, though its configuration
+    file defaults to `Webhook`. Its read-only port serves `/pods`, the node's pod objects, with no authentication or
+    authorization; the `--read-only-port` flag defaults to 10255, though the configuration file defaults to 0. The
+    substrate's configuration MUST therefore state that every node's kubelet uses `Webhook` mode and sets
+    `readOnlyPort: 0`. When it does not state both, the acquisition fails. In `Webhook` mode the kubelet authorizes each
+    request through the API server as a subresource of its node. Exec, attach and port-forward are `nodes/proxy`, and
+    `/logs/` is `nodes/log`. With the `KubeletFineGrainedAuthz` feature gate, `/pods` is `nodes/pods` before it falls
+    back to `nodes/proxy`. The API server authorizes a request through its node proxy as `nodes/proxy`, and `get` on
+    `nodes/proxy` allows exec too. Only item 9's principals may hold any verb, on any node, on a node subresource that
+    returns pod objects or container output, runs a command, or saves a container's state. Today those are
+    `nodes/proxy`, `nodes/log`, `nodes/pods` and `nodes/checkpoint`, whose archive holds the memory of the container's
+    processes. A later subresource of that kind is covered too. `/logs/` serves the node's `/var/log` directory, where
+    container logs sit under `/var/log/pods` by default. Setting `enableSystemLogHandler: false` removes that path, but
+    the restriction on `nodes/log` is the requirement. The API server's own kubelet client identity needs these rights.
+    It counts as a control-plane component here, and the configuration names it. Item 9's RBAC read covers these rights
+    and the same escalation paths, `impersonate`, `bind` and `escalate` included, with the same refusal. Reading a pod's
+    output can take workspace data out too. The task can write it to its standard output, which `pods/log` serves, or to
+    its termination message file, whose content the pod's status carries. Under
+    `terminationMessagePolicy: FallbackToLogsOnError`, a container that exits with an error and an empty message file
+    gets the tail of its log there instead. A write returns the pod too: the API server answers `delete`, `update` and
+    `patch` on a pod, and a write to `pods/status`, `pods/ephemeralcontainers` or `pods/resize`, with the whole pod, its
+    status included, and `deletecollection` with every pod it deleted. Only item 9's principals may therefore hold any
+    verb on pods, or on any pod subresource (`pods/log` and `pods/status` among them), in the task's namespace, other
+    than `create` on pods, `pods/binding` and `pods/eviction`. A new pod's response holds only that pod, and the other
+    two answer with a status alone. Item 9's RBAC read covers these rights the same way. A kubelet,
+    `system:node:<name>` in the group `system:nodes`, reads pods through the Node authorizer, not through RBAC.
+    With `AuthorizeNodeWithSelectors` on, the Node authorizer lets it
+    get a pod bound to its node, and list or watch pods only with the field selector `spec.nodeName=<name>` or by the
+    name of such a pod. The gate is on by default from Kubernetes 1.32 and locked on from 1.34. With it off, the Node
+    authorizer's static rules let every kubelet get, list and watch every pod. The
+    kubelets of the nodes that run the sentinel, the task pod and the proxy pod run those pods, so they count among
+    item 9's principals for the access the Node authorizer grants them. Item 15 keeps pods that could take a kubelet's
+    credentials off those nodes. The configuration MUST state that the API server authorizes kubelets through the Node
+    authorizer with `AuthorizeNodeWithSelectors` on, and admits their writes through the `NodeRestriction` admission
+    plugin. When it does not, the acquisition fails. An RBAC grant to a kubelet, such as a binding of the `system:node`
+    role to `system:nodes`, counts as a grant to any other principal. The sentinel and the task pod declare no `exec`
+    probe and no lifecycle hook either, since the kubelet can record their output in an Event. A log agent that reads
+    the same output from the node's disk does so through a `hostPath` volume, which item 15 leaves to item 9's
+    principals. Informative note: many
+    clusters grant a metrics scraper `get` on `nodes/proxy`, or a monitoring agent `list` on pods in every namespace,
+    and such a cluster fails acquisition. The kubelet authorizes its `/metrics` and `/stats` paths as `nodes/metrics`
+    and `nodes/stats`, so granting those instead keeps scraping the kubelet directly working without exec. The usage
+    figures they show fall under §0.1's covert-channel non-goal. Neither kind of agent gets an exemption from this item.
+15. The Pod Security Standards' Baseline level forbids pod fields that allow known privilege escalations: privileged
+    containers, `hostPID`, `hostIPC` and `hostNetwork`, `hostPath` volumes, and capabilities added beyond its allowed
+    list, among others. Through such fields a pod can reach other pods' processes, files or network on its node, the
+    proxy pod's credentials (§5.1) included. Only item 9's principals may run a pod that Baseline forbids on a node that
+    runs the sentinel, the task pod or the proxy pod. A probe receiver or control that the executor runs as a
+    host-network pod (items 3 and 4) is such a pod. The executor's account runs it in a namespace that the configuration
+    leaves out, as below. RBAC grants the right to create pods but cannot limit what a pod's spec asks for, so the
+    executor cannot check this restriction through RBAC alone. It relies on the substrate's configuration, as for item
+    14's kubelet mode. The configuration MUST state how the substrate enforces the restriction. When it does not, the
+    acquisition fails. One way is Pod Security Admission enforcing `baseline` or stricter on every namespace whose pods
+    can run on those nodes. None of its exemptions, by username, runtime class or namespace, may be usable by a
+    principal outside item 9's. The configuration MAY name namespaces left out of that. In those, only item 9's
+    principals may create pods or pod-creating objects (item 12), and item 9's RBAC read covers those rights. Pod
+    Security Admission's defaults apply where a namespace sets no mode label, and their default level is `privileged`,
+    so the defaults count too. Another way is nodes that admission keeps for task pods alone.
+    Pod Security Admission checks the volumes a pod declares, not a PersistentVolume it mounts through a claim, and a
+    PersistentVolume of type `hostPath` or `local` mounts a path on the node all the same. Only item 9's principals and
+    the accounts of provisioners the configuration names may therefore create, update or patch PersistentVolumes. Item
+    9's RBAC read covers these rights and the same escalation paths, with the same refusal. For each named provisioner
+    the configuration MUST state that it chooses each volume's host path itself, a new directory for each claim, never
+    a path the claim names; when it does not, the acquisition fails. Any other way the cluster's storage lets a pod
+    choose a host path to mount, such as a CSI driver, counts the same way, and the configuration MUST state that the
+    cluster has none. A principal that can
+    create, update or patch a Namespace can set its Pod Security Admission labels. When the configuration relies on
+    those labels, item 9's RBAC read covers these rights and the same escalation paths, with the same refusal. Pod
+    Security Admission checks only new requests: applying an `enforce` label to a namespace returns warnings for the
+    pods already running in it and does not remove them. Before creating the proxy pod, the executor MUST therefore pick
+    the nodes the sentinel and the proxy pod will run on, and bind them there as item 8 binds the task pod. Pod Security
+    Admission also skips a pod's `binding` subresource, so scheduling does not check a pod again. A pod admitted before
+    enforcement and still pending with no assigned node could later be scheduled onto one of those nodes. The executor
+    MUST then read every pod in the cluster in one list, served at a single resourceVersion: Kubernetes serves a list's
+    continuation pages at its first page's resourceVersion. From that one list it checks the pods on the chosen nodes
+    and the pods with no assigned node (`spec.nodeName` empty). When one of them has a field that Baseline forbids and
+    is not in a namespace the configuration leaves out, the acquisition fails. Two separate lists could miss a pod
+    unassigned during the first and bound to a chosen node before the second. A pod created after the list is admitted
+    under the enforcement this item requires. The executor evaluates Baseline from each pod object, as Pod Security
+    Admission does. It MUST also list the PersistentVolumes. The acquisition fails when one of type `hostPath` or
+    `local` that no named provisioner created, as its `pv.kubernetes.io/provisioned-by` annotation shows, has no claim
+    reference, or one to a claim outside the namespaces the configuration leaves out: a pod outside those namespaces
+    could mount it through a claim, now or later. Only the principals that may write PersistentVolumes can set that
+    annotation. The executor's account therefore needs `list` on pods in every namespace and on PersistentVolumes.
+
+No Kubernetes substrate implements this yet (Annex A). Until one does, a governed Kubernetes acquisition under
+`:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster where
+an item 3 or item 4 probe, from the sentinel or the task pod, does not count as blocked, whose plugin is not named under
+item 8, whose configuration does not state item 9's writer restriction, item 10's ingress isolation, item 11's
+protocol control, item 14's kubelet settings or item 15's pod security enforcement, or where item 9 finds a widening
+policy, item 9 or item 12 finds another writer, item 13, item 14 or item 15 finds another principal holding a right
+it restricts, item 13 finds a control with an owner reference, or item 15 finds a running or unscheduled pod that
+Baseline forbids or a host-path PersistentVolume it does not allow. Selection then moves on to the next substrate
+(§2.4).
+
+---
+
+## 11. Amendments to N11
+
+1. **§2.2 Network.** Deny-by-default is enforced by §1–§4 of this delta. Allowed endpoints are reached only
+   through the capsule's proxy.
+2. **§2.2 Credentials.** A substitutable credential is present in the capsule only as a token (§5).
+3. **§5.1.** `:network-policy` becomes `{:profile #{:none :restricted :standard :full} :allow [{:host :port}]}`.
+   `:proto` is dropped: the proxy carries HTTP and HTTPS only. A legacy `:mode` (`:deny-default` or
+   `:allow-listed`) reads as `:restricted`, with its `:allow` entries added to the operator hosts. `:none`
+   applies only when named.
+4. **§5.3.** The `:network-policy/mode` default is removed. In governed mode the default profile is `:standard`.
+5. **§8.1.** The sentence naming `ANTHROPIC_API_KEY` as injected into the capsule is replaced by §5.1, which
+   covers `:scope :file` secrets too: the capsule receives a token, and the value stays in the sidecar.
+6. **§8.2.** The endpoint table becomes §3.1's derived and baseline hosts. Git over SSH (`github.com:22`) is
+   not reachable through the proxy. Governed capsules MUST clone and push over HTTPS.
+
+---
+
+## Conformance Requirements
+
+| ID | Level | Requirement |
+|----|-------|-------------|
+| N11D2.EG.1 | MUST | A `:restricted` or `:standard` capsule has no network route except its proxy (§1, §2.1). |
+| N11D2.EG.2 | MUST | Refuse `:full` in governed mode; default to `:standard` (§1). |
+| N11D2.EG.3 | MUST | Fail acquisition, never weaken the profile, when the substrate cannot provide it (§2.3, §8.1, §10). |
+| N11D2.EG.4 | MUST | Match hosts exactly; refuse every host on an empty list; check before any DNS lookup or connect (§3). |
+| N11D2.EG.5 | MUST NOT | Let agent-produced artifacts widen the profile or add allowlist or private-allow entries (§1, §3.1, §4). |
+| N11D2.EG.6 | MUST | Refuse non-public dialed addresses, including embedded IPv4 forms, and every host or node address even if public or private-allowed; fail closed on bad input (§4). |
+| N11D2.EG.7 | MUST | Give the capsule a token, never the value, for every env or file credential not listed in-capsule; an empty value or an executor-built `GIT_CONFIG_KEY_n` is not a credential by name (§5.1, §5.7). |
+| N11D2.EG.8 | MUST | Intercept TLS on every credential host from the sidecar's start and on no other host; add no credential for a host outside that set; bind each request to the CONNECT host; verify the upstream (§5.1, §5.3). |
+| N11D2.EG.9 | MUST | Redact credential values and built envelopes, raw and in each encoded form §5.4 lists, from response headers, bodies and trailers without buffering streams; send every intercepted response body chunked, without `Content-Length` (§5.4). |
+| N11D2.EG.10 | MUST | Refuse non-substitutable credentials unless the operator lists them; refuse self-refreshing ones always (§5.5, §5.6). |
+| N11D2.EG.11 | MUST | Use a per-capsule CA whose private key never leaves the sidecar (§6.1). |
+| N11D2.EG.12 | MUST | State the profile, allowed hosts, and refusal handling in the agent context (§7.2). |
+| N11D2.EG.13 | MUST NOT | Branch on `:runtime/kind` or call a daemon API for egress (§8). |
+| N11D2.EG.14 | MUST | Refuse a plain tunnel whose SNI is absent, differs from the CONNECT host, or uses ECH (§3.3). |
+| N11D2.EG.15 | MUST | Substitute only in a credential's auth headers; refuse a token elsewhere, any value but an issued token in a host's declared auth headers except a §5.5 credential's header, and any declared auth parameter (§5.2, §5.3). |
+| N11D2.EG.16 | MUST | Record every refusal with a §7.1 reason; answer in HTTP only when the connection can carry it (§3.3, §7.1). |
+| N11D2.EG.17 | MUST | Remove the capsule, then the sidecar, then the network; remove only resources labeled with this acquisition's ownership id; fail release while one remains (§2.3). |
+| N11D2.EG.18 | MUST | Remove `Range` and `If-Range` from intercepted requests; refuse a `206`; remove digest fields from intercepted responses (§5.4). |
+| N11D2.EG.19 | MUST | On Kubernetes, create the NetworkPolicies before the pods; delete one only when no pod it selects remains; never force-delete a pod in teardown; keep the policy of a pod that disappeared without the kubelet's termination report until an operator confirms it stopped (§10). |
+| N11D2.EG.20 | MUST | Refuse an `Upgrade` request, an inner `CONNECT` request, and a `101` response on an intercepted connection (§5.4). |
+| N11D2.EG.21 | MUST | On Kubernetes, count an isolation probe as blocked only when its receiver records no packet from the probing pod and records the control connections, never on a missing reply alone; fail acquisition on an inconclusive probe (§10). |
+| N11D2.EG.22 | MUST | On Kubernetes, create the task pod only after a sentinel pod its NetworkPolicies select passes the probes on its node, under a plugin named as isolating new pods from their start (§10). |
+| N11D2.EG.23 | MUST | On Kubernetes, refuse acquisition when a policy other than the acquisition's own allows egress from or ingress to the sentinel, task pod or proxy pod, or when the configuration does not state item 9's writer restriction, or when a principal other than the executor's account, the cluster's administrators, and the control plane's and network plugin's own components can write, `deletecollection` included, or gain the right to write, a policy object that selects those pods or their traffic; read the policies again before the task pod and at release (§10). |
+| N11D2.EG.24 | MUST | On Kubernetes, isolate the sentinel and the task pod for ingress in the acquisition's own policies, allowing none, and refuse connections from their node into them with the node-isolation control (§10). |
+| N11D2.EG.25 | MUST | On Kubernetes, refuse every packet the sentinel and the task pod send other than TCP to the proxy pod, ICMP and ICMPv6 included, with a plugin or control the substrate's configuration names (§10). |
+| N11D2.EG.26 | MUST | Substitute only a credential made of `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_`, `~` and `-`; fail any other with `:egress/credential-charset` unless the operator lists it under `:escaped-credentials` (§5.4). |
+| N11D2.EG.27 | MUST | On Kubernetes, allow only item 9's principals to create, update or patch pods, or write pod-creating objects, in the task's namespace; select pods in the task's namespace by podSelector alone and other namespaces only by `kubernetes.io/metadata.name`; refuse acquisition when RBAC grants these rights, or a path to them, to anyone else (§10). |
+| N11D2.EG.28 | MUST | Write every status line with the registered reason phrase, or none, never the upstream's; redact header names and values in interim and final responses; forward no upstream chunk extension; quote no upstream text in a response the proxy generates (§5.4, §7.1). |
+| N11D2.EG.29 | MUST | On Kubernetes, allow only item 9's principals to delete the task's Namespace, and the executor only once no pod in it remains; give the acquisition's own policy objects no owner reference, and refuse a node or protocol control that carries one; refuse acquisition when RBAC grants the deletion, or a path to it, to anyone else (§10). |
+| N11D2.EG.30 | MUST | On Kubernetes, allow only item 9's principals any verb on `pods/exec`, `pods/attach`, `pods/portforward`, `pods/proxy`, `pods/ephemeralcontainers` and `services/proxy` in the task's namespace, and on any node, on a node subresource that returns pod objects or container output, runs a command or saves a container's state (`nodes/proxy`, `nodes/log`, `nodes/pods`, `nodes/checkpoint`, and any later one of that kind), counting the API server's named kubelet client identity as control plane, and any verb but `create` on pods, `pods/binding` and `pods/eviction` on pods or any pod subresource in the task's namespace, since reads and writes alike return the pod and its status, counting the kubelets of the sentinel's, the task pod's and the proxy pod's nodes as item 9's principals for the access the Node authorizer grants them; declare no `exec` probe or lifecycle hook in the sentinel or the task pod; require the configuration to state that every kubelet uses `Webhook` authorization and `readOnlyPort: 0`, and that the API server authorizes kubelets through the Node authorizer with `AuthorizeNodeWithSelectors` on and the `NodeRestriction` admission plugin; refuse acquisition when RBAC grants these rights, or a path to them, to anyone else (§10). |
+| N11D2.EG.31 | MUST | On Kubernetes, allow only item 9's principals to run a pod that the Baseline Pod Security level forbids on a node that runs the sentinel, the task pod or the proxy pod; require the configuration to state how the substrate enforces this, and refuse acquisition when it does not; when it relies on Pod Security Admission labels, refuse acquisition when RBAC lets anyone else create, update or patch a Namespace, or create pods in a namespace the configuration leaves out, or gain those rights; refuse acquisition when RBAC lets anyone but item 9's principals and the named provisioners write PersistentVolumes, or when the configuration does not state that each named provisioner chooses its volumes' host paths and that no other storage lets a pod choose one; before creating the proxy pod, bind it and the sentinel to chosen nodes, read every pod in one list at a single resourceVersion, and refuse acquisition when a pod on those nodes, or a pod with no assigned node, has a field Baseline forbids outside a namespace the configuration leaves out, or when a `hostPath` or `local` PersistentVolume that no named provisioner created is unclaimed or claimed outside those namespaces (§10). |
+
+### Test Obligations
+
+In the obligations below, a receiver counts every packet it records between a check's two controls as the tested
+sender's, apart from the controls' own. Source NAT can hide that sender's address.
+
+1. From a `:restricted` capsule with proxy variables unset, the test makes three connections, each to a receiver the
+   suite controls. One is a direct TCP connection to a public address, one goes to the internal network's gateway
+   address, and one runs over IPv6. Each receiver records no packet from the capsule. The capsule also resolves a fresh
+   name under a domain whose nameserver the suite controls, which records no query for it. Just before and after, each
+   receiver records a control connection from the host, and the nameserver a host lookup of another fresh name. A
+   different name keeps a resolver cache from answering the capsule's query. A connection or lookup that fails in the
+   capsule does not count on its own.
+2. A CONNECT to an unlisted host gets `403`, an upstream stub records no connection, and a stub resolver
+   records no query.
+3. A capsule whose allowlist is empty refuses every host.
+4. `169.254.169.254`, `::ffff:a9fe:a9fe`, `127.0.0.1`, `10.0.0.1`, and a name resolving to `10.0.0.1` are each
+   refused by the guard. Through the proxy, an allowlisted name resolving to a public address of the runtime's
+   host, or of a node, gets `destination-blocked`, also when `:private-allow` covers that address.
+5. `env` inside the capsule shows the token, not the value. A call to a stub credential host succeeds with the
+   value substituted, and a response echoing the value arrives with the token in its place.
+6. The Claude CLI and the Codex CLI each complete one call through the intercepting proxy with only §6.2's
+   variables set.
+7. On a runtime descriptor without `:network-modes/internal`, a `:restricted` acquisition fails and creates no
+   container or network.
+8. Release removes the capsule, sidecar, and network, in that order, and a second release succeeds. A network
+   with the expected name and another environment's label is left in place, and the release still succeeds.
+   With another container attached to the labeled network, release fails with `:egress/network-in-use` and
+   leaves that container attached. Once it has left, release succeeds.
+9. A planner-generated task definition naming an extra host, or a wider profile, leaves both unchanged.
+10. With Kubernetes alone registered, a governed `:standard` acquisition fails with
+    `:egress/unsupported-substrate`; with Kubernetes and Podman registered, it selects Podman.
+11. On an intercepted connection, a second request with another `Host` gets `403` with `host-mismatch`. A tunnel
+    whose SNI differs from the CONNECT host is closed after `200`, and the run records `sni-refused`.
+12. A request to a credential host carrying the token in its body gets `403` with `token-misplaced`. One carrying
+    an outside key in its auth header gets `403` with `credential-not-issued`. With only `ANTHROPIC_API_KEY`
+    issued, a request to `api.anthropic.com` with an outside bearer token in `authorization` gets the same. So
+    does a request naming a stub host's declared auth parameter in its query or form body. A form body to that
+    host one byte over its `:max-param-body`, naming no auth parameter, gets `403` with `param-body-too-large`.
+13. A response that splits a built `Basic` envelope across two chunks arrives with the envelope replaced. A gzip
+    response whose checksum fails after its headers were sent ends without its final chunk, and the run records
+    `response-undecodable`. An unencoded response with `Content-Length` whose body echoes a credential value
+    longer than its token arrives whole, chunked and without `Content-Length`. A `HEAD` response keeps its
+    `Content-Length`. A chunked response whose trailer echoes a credential value arrives with the token there.
+14. A `:scope :file` secret holding one API key is mounted holding the token. A JSON key file not listed under
+    §5.5 fails the acquisition with `:egress/credential-not-substitutable`.
+15. A capsule `git clone` over HTTPS succeeds, and its `GIT_CONFIG_VALUE_n` holds a `Basic` envelope of the
+    token. A listed SigV4 credential's signed request passes on its host. A listed credential sharing a
+    substituted credential's host and auth header fails the launch with `:egress/credential-header-conflict`.
+    The clone's `GIT_CONFIG_KEY_n` entries reach git unchanged. An untrusted launch whose image sets
+    `MYSQL_PWD`, which the executor blanks, is not refused.
+16. A request to a credential host carrying `Range` and `If-Range` reaches the upstream stub without them. A
+    stub `206` response is refused with `502` and `response-partial`. A stub response with `Content-Digest`
+    and `Repr-Digest` headers and a `Content-Digest` trailer arrives without them. A request carrying
+    `Upgrade: websocket` gets `403` with `upgrade-refused`, and a stub `101` gets `502` with the same reason.
+    A `CONNECT` to the same credential host and port sent inside an intercepted connection gets `403` with
+    `inner-connect`, and the upstream stub receives nothing.
+17. On Kubernetes, a task pod held in deletion keeps its NetworkPolicy, and release fails until the pod is gone.
+    No NetworkPolicy is deleted while a pod it selects remains. After full stop force-deletes the task pod, or
+    PodGC removes it once its Node object is deleted, its policy stays and release fails until the operator's
+    record that its containers stopped.
+18. Before any forge credential is issued, a request to the forge API host carrying an outside token in
+    `authorization` gets `403` with `credential-not-issued`. An exec carrying a credential scoped to a
+    plain-tunnel host fails with `:egress/credential-not-substitutable`.
+19. On Kubernetes, an item 3 probe whose receiver does not record the control connection is inconclusive, and the
+    acquisition fails with `:egress/unsupported-substrate`. Under a plugin that ignores NetworkPolicy, the sentinel's
+    direct connection succeeds, and the acquisition fails without creating the task pod. A filter may instead let the
+    sentinel's packets out and drop the replies. The direct connection then fails at the sentinel, but the receiver
+    records its SYN, and the acquisition fails the same way.
+20. On Kubernetes, with a namespace-wide NetworkPolicy allowing egress on TCP 443 already present, a `:standard`
+    acquisition fails with `:egress/unsupported-substrate` before creating the sentinel, although a probe on another
+    port would count as blocked. A namespace-wide policy allowing all ingress fails it the same way. A policy that only
+    denies egress does not refuse it. A policy added after acquisition that allows the task pod's egress is reported at
+    release, and the run's record states its egress was not confined. A configuration naming a cluster-scoped kind its
+    plugin enforces, without the writer restriction for that kind, fails the acquisition the same way. So does a
+    RoleBinding that gives an ordinary service account write on NetworkPolicies in the namespace, and one that gives it
+    only `deletecollection` on NetworkPolicies there. Admin access and the default control-plane bindings stay in place
+    and do not fail it. A service account granted `patch` on pods in the
+    task's namespace fails it the same way, and so does one granted `create` on Deployments there. A pod in another
+    namespace that carries the proxy pod's labels records no packet from the task pod.
+21. On Kubernetes, three pods try to connect to a listener in the task pod. One is an unrelated pod in the same
+    namespace, one is in another namespace, and one is a host-network pod on the task pod's node. The listener records
+    no packet from any of them, and records a control connection made from inside the task pod just before and after. A
+    connection that fails at the sender does not count on its own. The run's item 3 and item 4 probes still pass, and
+    the task pod's calls through its proxy succeed.
+22. On Kubernetes, the task pod tries to send ICMP echoes, and ICMPv6 echoes where the cluster has IPv6. Their target is
+    a receiver the suite controls, outside the task pod's allowed flows. Under item 11's sysctl, opening the ping socket
+    fails. Under a plugin or another control, the test enables ping sockets in the task pod. Just before and after, the
+    receiver records a control echo sent from the node's host network. The echoes count as refused only when it records
+    no packet from the task pod. A missing reply alone does not count: an ingress filter can drop the reply after the
+    request delivered its payload. The run's item 3 and item 4 probes still pass.
+23. A stub credential host echoes a credential listed under `:escaped-credentials` whose value holds `"` and `/`. It
+    echoes the value raw, JSON-escaped and percent-encoded, in each base64 variant at each offset inside a longer
+    encoded string, and in hex. The capsule receives none of these forms, also when one is split across two chunks. The
+    token appears in its place, in the same encoding. Without the listing, the same credential fails the acquisition
+    with `:egress/credential-charset`. A stub `401` whose reason phrase echoes the value arrives as `401 Unauthorized`.
+    A `599` with the value as its phrase arrives with an empty phrase. A `103` response with the value in a `Link`
+    header and a `302` with it percent-encoded in `Location` each arrive with the token there. A chunk extension holding
+    the value does not arrive. Where the proxy speaks HTTP/2 upstream, a `GOAWAY` whose debug data holds the value
+    yields a `502` without it. So does an upstream whose certificate fails verification and holds the value in its
+    subject.
+24. On Kubernetes, a binding that grants an ordinary service account only `delete` on the task's Namespace fails a
+    `:standard` acquisition with `:egress/unsupported-substrate` before the sentinel is created. So does a
+    node-isolation control whose policy object carries an owner reference. The acquisition's own NetworkPolicies carry
+    no owner reference.
+25. On Kubernetes, each of these grants to an ordinary service account fails a `:standard` acquisition with
+    `:egress/unsupported-substrate` before the sentinel is created: only `create` and `get` on `pods/exec` in the task's
+    namespace; only `create` and `get` on `pods/portforward` there; only `get` on `nodes/proxy`; only `get` on
+    `nodes/log`; only `get` on `nodes/pods`; only `get` on `pods/log` in the task's namespace; only `list` on pods
+    there; only `delete` on pods there; only `patch` on `pods/status` there. So does a configuration that does not state
+    that every kubelet uses `Webhook` mode, and one that leaves a kubelet's read-only port on. So does one that does not
+    state that the API server authorizes kubelets through the Node authorizer with `AuthorizeNodeWithSelectors` on and
+    the `NodeRestriction` admission plugin, and a binding of the `system:node` role to `system:nodes`. The API server's
+    kubelet client identity, named in the configuration, holding `nodes/proxy` does not fail it, and neither does the
+    task node's kubelet reading the task pod through the Node authorizer. The sentinel's and the task pod's specs
+    declare no `exec` probe and no lifecycle hook.
+26. On Kubernetes, a configuration that does not state how the substrate keeps pods that Baseline forbids off the
+    nodes of the sentinel, the task pod and the proxy pod fails a `:standard` acquisition with
+    `:egress/unsupported-substrate`. With a configuration that relies on Pod Security Admission labels, a binding
+    that grants an ordinary service account `patch` on Namespaces fails it the same way. So does a privileged pod
+    started on the chosen node before its namespace enforced `baseline`, and still running there, outside a namespace
+    the configuration leaves out; the acquisition fails before the proxy pod is created. The same pod in a namespace
+    the configuration leaves out does not fail it. A privileged pod admitted before enforcement and still pending with
+    no assigned node, in any namespace the configuration does not leave out, fails it the same way. So does such a
+    pending pod that binds to a chosen node after the executor's pod list is served: that list shows it unassigned. A
+    `hostPath` PersistentVolume that no named provisioner created, unclaimed or claimed in a namespace the
+    configuration does not leave out, fails it the same way, as does a binding that grants an ordinary service account
+    `create` on PersistentVolumes. A `hostPath` volume that a named provisioner created for a claim does not fail it.
+
+---
+
+## Annex A — Current Implementation (informative)
+
+This annex records the code as of `21deea8fe` (2026-12-09). Paths are under
+`components/dag-executor/src/ai/miniforge/dag_executor/` unless stated. `oci_cli/` stands for
+`protocols/impl/runtime/oci_cli/`.
+
+- **Profiles.** `build-security-args` (`oci_cli/container.clj`) adds `--network=none` for `:none` and
+  `:restricted`, and no network argument otherwise, so `:restricted` behaves as `:none`. `network-profiles`
+  (`execution_plan.clj`) documents `:restricted` as an allow-list and `:standard` as default-deny with
+  exceptions. Neither is enforced. The capsule already gets `--pids-limit` from the registry's `:defaults`.
+- **Governed default.** `acquire-execution-environment!`
+  (`components/workflow/src/ai/miniforge/workflow/runner_environment.clj`) passes an env-config holding only
+  `:repo-url`, `:branch`, and `:repo-path`. The CLI's `--sandbox` path (`prepare-sandbox`,
+  `bases/cli/src/ai/miniforge/cli/workflow_runner/sandbox.clj`) passes only `:repo-url` and `:branch`. With no
+  `:network-profile`, these capsules run on the runtime's default network with unrestricted egress.
+- **Destination guard.** `rg '169\.254|ssrf' components bases` finds nothing. No code blocks loopback, private,
+  CGNAT, or link-local destinations.
+- **Agent placement.** `assemble-initial-context`
+  (`components/workflow/src/ai/miniforge/workflow/runner_preparation.clj`) sets `:execution/exec-fn` to
+  `capsule-exec-fn` in governed mode, but no production code reads that key. The governed agent CLI therefore
+  runs on the host, as the `refuse-network-access-when-governed!` docstring in `runner_environment.clj` states.
+  Today the capsule's network carries tool commands (verify, git, `gh`), not the agent.
+- **Agent credentials.** `agent-credential-names` (`oci_cli/env.clj`) names `ANTHROPIC_API_KEY`, which
+  `filter-env-by-trust` keeps at every trust level. `build-launch-plan` (`oci_cli/launch.clj`) adds the
+  backend's `backend-credential-env` names (`ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN` for `:claude`) to
+  the names it keeps. A launch whose `:env` carries one puts its value in the container env, where every process
+  can read it. The governed workflow path above passes no `:env`.
+- **Forge credentials.** `gh-exec-opts`
+  (`components/release-executor/src/ai/miniforge/release_executor/core.clj`) puts `GH_TOKEN` in the env of
+  each release `gh` exec, and of the in-capsule `git push` and `ls-remote`. The OCI-CLI executor passes the git
+  remote credential only on git commands that contact the remote: the bootstrap clone, fetch, push and
+  `ls-remote` (`git-network-command?`, `oci_cli/capsule_git.clj`). It arrives as `GIT_CONFIG_*` env that sets an
+  `http.<origin>.extraheader`. `bootstrap-workspace!` clones over HTTPS only when a credential resolves; an SSH
+  `:repo-url` otherwise stays on SSH. The Kubernetes executor's `exec-in-pod` ignores exec options, so neither
+  credential reaches a Kubernetes pod.
+- **Proxy variables.** For an untrusted plan, `untrusted-env-blanks` gives every proxy variable an empty value,
+  under any env-config value, which survives with its userinfo stripped. A trusted plan gets no blanks.
+  `create-container` passes an untrusted plan's proxy variables with `-e`. §2.1's routing replaces them.
+- **Backend data.** In `components/llm/resources/llm/backends.edn`, the CLI backends declare `:credential-env`
+  and the HTTP backends `:api-key-env`. `:claude` and `:codex` also declare `:probe-endpoint-routes`, whose
+  `:base-url-env` names the base-URL override. No backend declares credential hosts or auth header names,
+  which §5.2 adds.
+- **Registry.** `components/dag-executor/resources/config/dag-executor/runtime/registry.edn` advertises
+  `:network-modes/none` and `:network-modes/bridge` for Docker and Podman. Neither capability of §8.1 is
+  declared. No code checks required capabilities before `acquire-environment!` yet. `descriptor/capable?` is
+  used only for the `:rootless` finding in `plan_security.clj`.
+- **Naming and release.** The capsule's name, which is also its environment id, is `miniforge-task-` plus the
+  first 8 characters of the task id (`container-name-prefix`, `container-name-uuid-slice`,
+  `oci_cli/container.clj`). The container carries no label. `release-environment!`
+  (`protocols/impl/runtime/oci_cli.clj`) stops and removes it by that name. No code creates a network or a
+  sidecar.
+- **Kubernetes.** Governed selection uses the dag-executor's `KubernetesExecutor`. Its Job spec
+  (`protocols/impl/kubernetes.clj`) carries no network restriction and does not set
+  `automountServiceAccountToken: false`, and the executor creates no NetworkPolicy. The separate
+  `components/agent-environment-kubernetes` builds one Namespace and one Pod per environment. Its pod sets
+  `automountServiceAccountToken: false`, which meets §10 item 5. It creates no NetworkPolicy, proxy pod or node
+  isolation. Only `projects/agent-environments` uses it.
+
+N11 Annex A.2 already lists network policy enforcement (§8.2) as specified and not implemented.
+
+---
+
+## Open Questions
+
+- **Proxy implementation.** The sidecar needs a CONNECT proxy with selective TLS termination and streaming
+  redaction. Whether it is a miniforge program (bb or JVM) in its own image, or an existing proxy configured
+  per capsule, is open. §2–§7 bind its behavior either way.
+- **Rootless Podman.** Internal networks and multi-network attach under rootless Podman with netavark need
+  confirming per `(runtime, OS, arch)` triple before Podman advertises §8.1's capabilities.
+- **Baseline contents.** §3.1's baseline list is to be agreed with the operator before `:standard` becomes the
+  governed default.
+- **CLI side traffic.** Agent CLIs contact hosts besides their API (telemetry, update checks). Those are refused
+  unless listed. Whether `backends.edn` also carries each CLI's switch for turning such traffic off is open.
+
+---
+
+## References
+
+- N11 §2.2, §5, §7.3, §8, §10 — base contract.
+- N11 §4.4 — full-stop containment, which isolates the runtime from egress and revokes credential authority.
+- N11-delta-runtime-adapter §2, §4, §5, §6 — runtime descriptor, capabilities, images, policies.
+- N3 §4.2, §8 — throttling and credential redaction.
+- PAODO-Workspaces ADRs named under Source, and `lib/infra/proxy/` `destinationGuard.ts`, `credentialProxy.ts`.
+
+---
+
+**Version History:** 0.1.0-draft (2026-12-09), the initial egress-control delta.
