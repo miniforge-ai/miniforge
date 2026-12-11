@@ -35,12 +35,29 @@
    #'*print-readably* true
    #'*print-dup* false})
 
+(defn ^{:stratum 0} plain-content-hash
+  "The content hash of `x` in the form this ledger has stored since #2540:
+   `content-hash-flat-maps`, where a map whose keys all share one
+   namespace prints `{:environment/run-id ...}`. A reservation keeps
+   `lease/request-digest` of its request, a map of `:environment/*` keys,
+   and compares every replayed request against it. Under `content-hash`
+   each stored digest would differ, so a replay would be refused as a
+   conflicting request and `reconcile-stale!` would skip the entry.
+   content-hash pins every printer var itself, so `plain-printing` is not
+   bound here. Ledger file names and namespace names hash vectors of
+   scalars and strings, which print alike in either form."
+  [x]
+  (content-hash/content-hash-flat-maps x))
+
+(defn ^{:stratum 0} stored-content-hashes
+  "Every digest of `x` a reservation may hold: `plain-content-hash`, and
+   `content-hash`, which main wrote from #2757 until the ledger went back
+   to the flat form."
+  [x]
+  #{(content-hash/content-hash-flat-maps x) (content-hash/content-hash x)})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} plain-pr-str
   [x]
   (with-bindings plain-printing (pr-str x)))
-
-(defn ^{:stratum 1} plain-content-hash
-  [x]
-  (with-bindings plain-printing (content-hash/content-hash x)))
