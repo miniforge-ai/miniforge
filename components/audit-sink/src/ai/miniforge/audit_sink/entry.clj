@@ -10,6 +10,7 @@
    [ai.miniforge.content-hash.interface :as content-hash]
    [clojure.edn :as edn])
   (:import
+   [java.nio.charset StandardCharsets]
    [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -38,6 +39,12 @@
   (binding [*print-namespace-maps* false]
     (content-hash/content-hash m)))
 
+(defn ^{:stratum 0} utf8-lossless?
+  "True when `text` writes to UTF-8 unchanged. A lone surrogate writes as
+   `?`, so two texts would share one digest."
+  [text]
+  (.canEncode (.newEncoder StandardCharsets/UTF_8) ^CharSequence text))
+
 (defn ^{:stratum 0} canonical?
   "True when `text` is exactly how `encode` writes `m`."
   [m text]
@@ -53,17 +60,20 @@
 (defn ^{:stratum 1} first-text
   "The text of a first entry holding `record`, or nil when `record` cannot
    be written. A caller's record becomes text here. Writing throws on an
-   instant of a type EDN cannot carry, or on two keys that write as one
-   instant (`content-hash/canonical-edn`)."
+   instant of a type EDN cannot carry, on two keys that write as one
+   instant (`content-hash/canonical-edn`), and overflows the stack on a
+   deep enough nesting."
   [record]
   (try
     (encode first-sequence nil record)
-    (catch Exception _ nil)))
+    (catch Exception _ nil)
+    (catch StackOverflowError _ nil)))
 
 (defn ^{:stratum 1} decode
   "The entry `text` holds, or nil unless it is one: a map of `entry-keys`
-   whose record is a map, written exactly as `encode` writes it. `#inst`
-   reads back as an Instant. Stored text becomes data here: whatever
+   whose record is a map, written exactly as `encode` writes it, in text
+   UTF-8 carries unchanged. `#inst` reads back as an Instant. Stored text
+   becomes data here: whatever
    reading it throws, a deep nesting's stack overflow included, means it
    is not an entry."
   [text]
@@ -72,7 +82,8 @@
       (when (and (map? m)
                  (= entry-keys (set (keys m)))
                  (map? (:audit/record m))
-                 (canonical? m text))
+                 (canonical? m text)
+                 (utf8-lossless? text))
         m))
     (catch Exception _ nil)
     (catch StackOverflowError _ nil)))

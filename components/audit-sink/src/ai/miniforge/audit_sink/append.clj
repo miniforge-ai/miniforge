@@ -2,10 +2,11 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.audit-sink.append
-  "Appending a record: store any entry the checkpoint holds pending, then
-   claim the next sequence number in the checkpoint and store the record's
-   entry there. A lost race to store a pending entry starts the append
-   again; a lost race for the claim returns the ledger's conflict."
+  "Appending a record: store any entry the checkpoint holds pending, then,
+   unless an entry is already stored there, claim the next sequence number
+   in the checkpoint and store the record's entry there. A lost race to
+   store a pending entry starts the append again; a lost race for the claim
+   returns the ledger's conflict."
   (:require
    [ai.miniforge.agent-environment.interface.ledger :as ledger]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -38,7 +39,8 @@
       (anomaly/anomaly? found) found
       (not (checkpoint/readable? current)) (anomalies/checkpoint-unreadable current)
       (:audit/pending current) (checkpoint/retry-unless-failed (checkpoint/settle! entries ledger k found))
-      :else (claim! entries ledger k found record))))
+      :else (or (checkpoint/claim-blocker entries ledger k found)
+                (claim! entries ledger k found record)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

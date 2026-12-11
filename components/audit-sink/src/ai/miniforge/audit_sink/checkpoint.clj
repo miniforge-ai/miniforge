@@ -26,13 +26,15 @@
   (inc (get checkpoint :audit/sequence 0)))
 
 (defn ^{:stratum 0} receipt-readable?
-  [{:audit/keys [sequence digest]}]
-  (or (and (nil? sequence) (nil? digest))
+  "True when `checkpoint` holds a whole receipt, or none: its keys absent,
+   not present with nil."
+  [{:audit/keys [sequence digest] :as checkpoint}]
+  (or (empty? (select-keys checkpoint [:audit/sequence :audit/digest]))
       (and (pos-int? sequence) (string? digest))))
 
 (defn ^{:stratum 0} pending-readable?
-  [{:audit/keys [pending]}]
-  (or (nil? pending) (string? pending)))
+  [{:audit/keys [pending] :as checkpoint}]
+  (or (not (contains? checkpoint :audit/pending)) (string? pending)))
 
 (defn ^{:stratum 0} conflict?
   "True when `answer` is a ledger write that lost a race."
@@ -56,7 +58,8 @@
 
 (defn ^{:stratum 1} readable?
   "True when `checkpoint` is one a sink writes: nil, or a map holding a
-   receipt or none, and a pending text or none."
+   receipt or none, and a pending text or none. A key present with nil is
+   not none."
   [checkpoint]
   (or (nil? checkpoint)
       (and (map? checkpoint)
@@ -75,6 +78,21 @@
             stored (store/store-once! entries sequence text)
             written (write-once-stored! ledger k revision receipt stored)]
         (if (anomaly/anomaly? written) written receipt)))))
+
+(defn ^{:stratum 1} claim-blocker
+  "Why no claim may follow the checkpoint read as `found`; nil when one
+   may. An entry already stored at the next sequence means `retry` when
+   the checkpoint has moved since, as another append's claim moves it;
+   otherwise the chain is broken by an entry stored without a claim. A
+   store that cannot answer gives its anomaly."
+  [entries ledger k found]
+  (let [sequence (next-sequence (:ledger/entry found))
+        stored (store/entry-text entries sequence)]
+    (cond
+      (nil? stored) nil
+      (anomaly/anomaly? stored) stored
+      (not= (:ledger/revision found) (:ledger/revision (ledger/read-entry ledger k))) retry
+      :else (anomalies/chain-broken sequence :chain/unclaimed))))
 
 (defn ^{:stratum 1} retry-unless-failed
   "`retry` once settling a pending entry gave `settled`: a receipt, or a

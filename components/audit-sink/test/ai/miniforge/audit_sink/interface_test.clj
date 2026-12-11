@@ -11,6 +11,7 @@
    [ai.miniforge.audit-sink.interface :as sut]
    [ai.miniforge.audit-sink.interface.protocol :as audit]
    [ai.miniforge.audit-sink.sink :as sink]
+   [ai.miniforge.audit-sink.store :as entry-store]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -29,6 +30,10 @@
 (def ^{:stratum 0 :private true} overflowing-depth
   "How deeply a stored text nests vectors to overflow the EDN reader's stack."
   200000)
+
+(def ^{:stratum 0 :private true} lone-surrogate
+  "A string UTF-8 cannot carry: it writes as `?`."
+  (str (char 0xD800)))
 
 (def ^{:stratum 0 :private true} racing-appends
   "How many appends race on one sink."
@@ -67,6 +72,10 @@
   "A stored text nested `overflowing-depth` deep."
   (str (str/join (repeat overflowing-depth "[")) (str/join (repeat overflowing-depth "]"))))
 
+(def ^{:stratum 1 :private true} overflowing-record
+  "A record nested `overflowing-depth` deep."
+  {:event/nest (nth (iterate vector []) overflowing-depth)})
+
 (defn- ^{:stratum 1} race-appends!
   "The answers of `racing-appends` appends to `sink` started at once."
   [sink]
@@ -85,16 +94,6 @@
       (is (= [] (audit/read-range sink 2 2)))
       (is (= [] (audit/read-range (sut/memory-sink) 1 nil))))))
 
-(deftest ^{:stratum 1} records-must-read-back-equal-test
-  (testing "given an Instant, a Date, a non-map or keys that write as one instant → only the Instant is kept"
-    (let [sink (sut/memory-sink)
-          at (Instant/parse "2026-12-10T01:02:03.123456789Z")]
-      (is (= 1 (:audit/sequence (audit/append! sink {:at at}))))
-      (is (= [{:at at}] (mapv :audit/record (audit/read-range sink 1 nil))))
-      (doseq [record [{:at (Date.)} [1 2] nil {:f (Object.)}
-                      {(Date. 0) :date (Instant/ofEpochMilli 0) :instant}]]
-        (is (= :anomalies.audit-sink/invalid-record (fault (audit/append! sink record))))))))
-
 (deftest ^{:stratum 1} invalid-ranges-are-refused-test
   (testing "given a start below 1, an end before it or not an integer → the range is refused"
     (doseq [[start end] [[0 nil] [nil nil] [3 2] [1 "2"]]]
@@ -107,7 +106,51 @@
       (swap! (texts sink) assoc 4 (entry/encode 4 nil {:forged true}))
       (is (= [4 :chain/unclaimed] (fault (audit/append! sink {:event/n 4}))))
       (is (= [4 :chain/unclaimed] (fault (audit/append! sink {:event/n 5}))))
-      (is (= three (mapv :audit/record (audit/read-range sink 1 nil)))))))
+      (is (= three (mapv :audit/record (audit/read-range sink 1 nil))))))
+  (testing "given an entry stored past the checkpoint holding the record appended next → the append still fails"
+    (let [sink (sink-of three)
+          previous (:audit/digest (last (audit/read-range sink 1 nil)))]
+      (swap! (texts sink) assoc 4 (entry/encode 4 previous {:event/n 4}))
+      (is (= [4 :chain/unclaimed] (fault (audit/append! sink {:event/n 4})))))))
+
+(deftest ^{:stratum 1} an-append-that-finds-the-next-entry-stored-starts-again-test
+  (testing "given another append storing the next entry after this one read the checkpoint → this one is stored after it"
+    (let [entries (sut/memory-entries)
+          store (agent-environment/memory-ledger)
+          other (sut/chained-sink entries store sink-id)
+          raced? (atom false)
+          racing (reify entry-store/EntryStore
+                   (entry-text [_ sequence]
+                     (when (compare-and-set! raced? false true)
+                       (audit/append! other {:event/n 1}))
+                     (entry-store/entry-text entries sequence))
+                   (store-new! [_ sequence text]
+                     (entry-store/store-new! entries sequence text)))
+          sink (sut/chained-sink racing store sink-id)]
+      (is (= 2 (:audit/sequence (audit/append! sink {:event/n 2}))))
+      (is (= [1 2] (mapv (comp :event/n :audit/record) (audit/read-range sink 1 nil)))))))
+
+(deftest ^{:stratum 1} an-entry-stored-after-the-claim-stops-the-append-test
+  (testing "given an entry stored without a claim between this append's claim and its store → the append fails and it stays"
+    (let [entries (sut/memory-entries)
+          forged (entry/encode 1 nil {:forged true})
+          forging (reify entry-store/EntryStore
+                    (entry-text [_ sequence] (entry-store/entry-text entries sequence))
+                    (store-new! [_ sequence text]
+                      (entry-store/store-new! entries sequence forged)
+                      (entry-store/store-new! entries sequence text)))
+          sink (sut/chained-sink forging (agent-environment/memory-ledger) sink-id)]
+      (is (= [1 :chain/unclaimed] (fault (audit/append! sink {:event/n 1}))))
+      (is (= forged (entry-store/entry-text entries 1))))))
+
+(deftest ^{:stratum 1} an-entry-store-that-cannot-answer-stops-the-append-test
+  (testing "given an entry store whose reads fail → the append returns its anomaly"
+    (let [down (anomaly/anomaly :unavailable "entry store down" {})
+          failing (reify entry-store/EntryStore
+                    (entry-text [_ _] down)
+                    (store-new! [_ _ _] true))
+          sink (sut/chained-sink failing (agent-environment/memory-ledger) sink-id)]
+      (is (= down (audit/append! sink {:event/n 1}))))))
 
 (deftest ^{:stratum 1} a-pending-entry-is-stored-by-the-next-append-test
   (testing "given an append that stopped after naming its entry → the next append stores it"
@@ -125,7 +168,8 @@
 
 (deftest ^{:stratum 1} a-checkpoint-no-sink-writes-is-refused-test
   (testing "given a checkpoint of the wrong shape → reads and appends refuse it"
-    (doseq [checkpoint ["x" '(1) {:audit/sequence "3" :audit/digest "d"} {:audit/pending 7}]]
+    (doseq [checkpoint ["x" '(1) {:audit/sequence "3" :audit/digest "d"} {:audit/pending 7}
+                        {:audit/sequence nil :audit/digest nil} {:audit/pending nil}]]
       (let [store (agent-environment/memory-ledger)
             sink (sut/chained-sink (sut/memory-entries) store sink-id)]
         (ledger/write-entry! store (sink/ledger-key sink-id) nil checkpoint)
@@ -135,6 +179,17 @@
             (pr-str checkpoint))))))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} records-must-read-back-equal-test
+  (testing "given an Instant, a Date, a non-map, keys that write as one instant, text UTF-8 cannot carry or a deep nesting → only the Instant is kept"
+    (let [sink (sut/memory-sink)
+          at (Instant/parse "2026-12-10T01:02:03.123456789Z")]
+      (is (= 1 (:audit/sequence (audit/append! sink {:at at}))))
+      (is (= [{:at at}] (mapv :audit/record (audit/read-range sink 1 nil))))
+      (doseq [record [{:at (Date.)} [1 2] nil {:f (Object.)}
+                      {(Date. 0) :date (Instant/ofEpochMilli 0) :instant}
+                      {:event/note lone-surrogate} overflowing-record]]
+        (is (= :anomalies.audit-sink/invalid-record (fault (audit/append! sink record))))))))
 
 (deftest ^{:stratum 2} tampering-shows-on-read-test
   (let [forged-2 (entry/encode 2 (:audit/digest (first (audit/read-range (sink-of three) 1 2)))
@@ -151,6 +206,10 @@
         (let [sink (sink-of three)]
           (swap! (texts sink) tamper)
           (is (= want (fault (audit/read-range sink 1 nil))))))))
+  (testing "given a stored ? swapped for a lone surrogate, which hashes the same → the read refuses the entry"
+    (let [sink (sink-of [{:event/n 1} {:event/note "?"} {:event/n 3}])]
+      (swap! (texts sink) update 2 str/replace "?" lone-surrogate)
+      (is (= [2 :chain/unreadable] (fault (audit/read-range sink 1 nil))))))
   (testing "given a rewritten last entry that still links → the read fails against the checkpoint"
     (let [sink (sink-of three)
           previous (:audit/digest (second (audit/read-range sink 1 nil)))]

@@ -41,8 +41,13 @@ No adapter touches disk or network here.
       reads back the same in a REPL thread.
    2. `decode` returns nil for any text that is not an entry, including one
       that overflows the reader's stack.
-   3. A record is accepted only if it reads back equal. A `Date` reads back
-      as an `Instant`, so it is refused; an `Instant` is kept.
+   3. `decode` also refuses text that UTF-8 cannot carry unchanged. A lone
+      surrogate writes as `?`, so swapping one for a stored `?` would keep
+      the digest.
+   4. A record is accepted only if it reads back equal. A `Date` reads back
+      as an `Instant`, so it is refused; an `Instant` is kept. A record
+      nested deep enough to overflow the stack while being written is
+      refused.
 3. `chain.clj`: `walk` checks each link and then the last entry's digest
    against the checkpoint. A rewritten, missing or moved middle entry breaks
    a link. Deleted newest entries or a rewritten last entry show against the
@@ -56,8 +61,13 @@ No adapter touches disk or network here.
       loses nothing. Racing appends each store once, or one gets the
       ledger's conflict anomaly, to retry.
    3. An entry stored past the checkpoint without being named pending stops
-      appends with `:chain/unclaimed`.
-   4. A checkpoint of a shape no sink writes is refused, on read and append.
+      appends with `:chain/unclaimed`, even one holding the record being
+      appended.
+   4. Before it claims, an append looks for an entry at the next sequence.
+      If the checkpoint has moved since it was read, another append stored
+      that entry, and this append starts again.
+   5. A checkpoint of a shape no sink writes is refused, on read and append.
+      A receipt or pending key present with nil counts as the wrong shape.
 5. `store.clj` and `memory.clj`: the `EntryStore` protocol (`entry-text`,
    `store-new!`, create-only) and an in-memory store over an atom.
 6. `interface.clj`: `chained-sink`, `memory-entries` and `memory-sink`.
@@ -70,28 +80,42 @@ No adapter touches disk or network here.
 
 1. `interface_test.clj` runs against the in-memory sink.
    1. Appends number from 1, and ranges read back in order.
-   2. An `Instant` reads back equal. A `Date`, a non-map, an object, and
-      keys that write as one instant are refused.
+   2. An `Instant` reads back equal. A `Date`, a non-map, an object, keys
+      that write as one instant, a lone surrogate and a deep nesting are
+      refused.
    3. Invalid ranges are refused.
    4. Each tampering is found on read, with its entry and fault: rewritten
       middle, unreadable middle, reformatted middle, rewritten last, deleted
-      newest, deleted middle, moved, and deeply nested.
+      newest, deleted middle, moved, and deeply nested. A stored `?`
+      swapped for a lone surrogate is refused.
    5. A rewritten last entry that still links fails against the checkpoint.
-   6. An entry stored without the checkpoint stops appends.
-   7. A pending entry is stored by the next append.
-   8. Forty racing appends keep one chain.
-   9. A record appended with namespace maps on reads back with them off.
-   10. A checkpoint of the wrong shape is refused.
+   6. An entry stored without the checkpoint stops appends, including one
+      holding the record being appended.
+   7. An append that finds the next entry stored by another append, after
+      reading the checkpoint, is stored after it.
+   8. An entry stored without a claim between an append's claim and its
+      store fails the append, and the stored entry stays.
+   9. An entry store whose reads fail stops the append with its anomaly.
+   10. A pending entry is stored by the next append.
+   11. Forty racing appends keep one chain.
+   12. A record appended with namespace maps on reads back with them off.
+   13. A checkpoint of the wrong shape is refused, including nil keys.
 2. Mutations, each applied in memory and run once against the tests:
-   1. Caught, twelve: no checkpoint check; no link check; no sequence
-      check; no canonical-text check; no stack-overflow catch; no catch
-      when writing a record; the caller's printer binding reaching the
-      check; no settling of a pending entry; no checkpoint shape check; a
-      settle failure reported as the claimed receipt; a store that
-      overwrites; `store-once!` ignoring a taken sequence.
+   1. Caught, nineteen: no checkpoint check; no link check; no sequence
+      check; no canonical-text check; no UTF-8 check; no stack-overflow
+      catch on read, or on write; no catch when writing a record; the
+      caller's printer binding reaching the check; no settling of a pending
+      entry; no checkpoint shape check; no look for an entry before the
+      claim; that look ignoring a moved checkpoint, or a store's anomaly;
+      a receipt or pending key present with nil accepted; a settle failure
+      reported as the claimed receipt; a store that overwrites;
+      `store-once!` ignoring a taken sequence.
    2. The canonical-text mutation survived the first run, so the
       reformatted-middle test was added. It now catches it.
-3. The suite passes: 9 tests, 44 assertions.
+   3. Once appends looked for an entry before claiming, the overwriting
+      store and the settle failure survived. The test that stores an entry
+      between the claim and the store now catches both.
+3. The suite passes: 12 tests, 57 assertions.
 
 ## Deployment Plan
 
