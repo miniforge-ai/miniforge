@@ -11,6 +11,7 @@
             [ai.miniforge.phase-opsv.finalization-boundary :as finalization]
             [ai.miniforge.phase-opsv.interface :as opsv]
             [ai.miniforge.phase-opsv.lifecycle :as lifecycle]
+            [ai.miniforge.phase-opsv.retained-artifact-assertions :as retained]
             [ai.miniforge.phase-opsv.test-support :as support]
             [clojure.test :refer [deftest is]]
             [malli.core :as m]
@@ -48,7 +49,8 @@
     (is (= bundle (:artifact/content (artifact/read-published directory (:evidence-bundle/id bundle)))))
     (is (= (hash/content-hash (dissoc bundle :evidence/content-hash)) (:evidence/content-hash bundle)))
     (is (= (:opsv/event-refs assembly) (set (get-in bundle [:evidence/opsv :opsv/event-refs]))))
-    (is (= 8 (count (get-in bundle [:evidence/opsv :opsv/artifact-refs]))))))
+    (retained/assert-simulated-retention
+     (retained/reopen directory (get-in bundle [:evidence/opsv :opsv/artifact-refs])))))
 
 (defn- ^{:stratum 0} assert-invalid-host-evidence [ctx _]
   (doseq [base [nil :invalid {} (assoc (get-in (f/configured ctx) [:execution/opts :opsv/evidence-base])

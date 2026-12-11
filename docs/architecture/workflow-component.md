@@ -130,6 +130,11 @@ contract for anyone embedding the runtime:
 - `:policy-packs` is the vector of packs the pack gates evaluate. Without it,
   `:policy-verify` and `:policy-review` evaluate the shipped standards pack,
   and `:policy-pack` blocks.
+- `:resume-from` marks a resume: `{:from-state :from-phase :skipping}`, where
+  `:skipping` is a vector. The run's start event is then `:workflow/resumed`
+  with these facts and the run fields, never `:workflow/started` (N3 §3.21).
+  A refused publication fails the run before any phase, as a refused
+  `:workflow/started` does.
 - `:checkpoint/root` is where checkpoints are written. The default is the
   configured root, which defaults under `MINIFORGE_HOME` (otherwise `~/.miniforge`).
   Tests and embedders that must not touch it pass an explicit root.

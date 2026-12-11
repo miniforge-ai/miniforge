@@ -32,7 +32,7 @@
 ;;     readers/read-worktree-artifact reads it and
 ;;     result-boundary/normalize-llm-result prefers it over the parsed
 ;;     final message, which remains the fallback.
-;;   - planner/planner-disallowed-tools refuses Read, Bash, Grep, Glob,
+;;   - planner.session/planner-disallowed-tools refuses Read, Bash, Grep, Glob,
 ;;     Agent and LS (planner_test), and the default-deny tool-policy.edn
 ;;     refuses them too. WebSearch and WebFetch stay allowed until the
 ;;     cached web tools below exist.
@@ -41,7 +41,7 @@
 ;;     :final-message-preview, :num-turns and :tool-call-count;
 ;;     workflow.runner-phase-event puts the stop reason on a failed
 ;;     phase-completed event's :phase/meta.
-;;   - planner/parsed-plan-or-anomaly fails a plan miss with a typed
+;;   - planner.session/parsed-plan-or-anomaly fails a plan miss with a typed
 ;;     anomaly carrying stop reason, turn count and content preview.
 ;;   - A one-shot submission recovery turn (recover-submitted-plan)
 ;;     re-prompts a planner that wrote no plan. Whether it stays is outside
@@ -113,7 +113,7 @@
     that plan; one whose session only emits text yields the
     final-message plan.
   - A plan from plan.edn and the same plan from the final message pass
-    and fail planner/validate-plan and plan/validate-dag-readiness
+    and fail planner.plan/validate-plan and plan/validate-dag-readiness
     identically.
 
   GROUP 3B — Web cache promotion + invalidation (follow-up)
@@ -178,7 +178,7 @@
   "web_search MCP tool returns cached results on an identical query within a session"
   ":phase :result :meta carries :stop-reason, :final-message-preview, :turn-count, :tool-call-count after every planner invocation (success or failure)"
   "workflow/phase-completed on failure carries the stop reason in its N3 §3.1 optional field; `mf events show <wf-id>` displays it"
-  "Unit test: a plan read from plan.edn and the same plan parsed from the final message pass and fail planner/validate-plan and plan/validate-dag-readiness identically"
+  "Unit test: a plan read from plan.edn and the same plan parsed from the final message pass and fail planner.plan/validate-plan and plan/validate-dag-readiness identically"
   "Integration test: a stubbed planner session that writes plan.edn yields that plan; one that only emits text yields the final-message path"]
 
  :spec/priority
