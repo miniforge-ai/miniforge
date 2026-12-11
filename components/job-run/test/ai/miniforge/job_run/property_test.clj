@@ -18,13 +18,15 @@
 (ns ai.miniforge.job-run.property-test
   "Seeded random walks over every event, allowed or not, from an admitted, a
    validated and an accepted run reach no run that breaks an invariant, as
-   restated here by hand. They reach every state, so the check is not vacuous."
+   restated here by hand, and each projects onto a `Job`. They reach every
+   state, so the check is not vacuous."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-run.fixtures :as f]
    [ai.miniforge.job-run.interface :as job-run]
-   [clojure.test :refer [deftest is testing]])
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m])
   (:import
    [java.util Random]))
 
@@ -37,6 +39,8 @@
 (def ^{:stratum 0} seed 2508)
 
 (def ^{:stratum 0} took-effect #{:applied :verified})
+
+(def ^{:stratum 0} job? (m/validator contract/Job))
 
 (def ^{:stratum 0} events
   "An event entering each state of each dimension and of each fixture control."
@@ -100,8 +104,9 @@
 
 (deftest ^{:stratum 2} test-no-walk-breaks-an-invariant
   (let [runs (into [] (mapcat walk) (range seed (+ seed walks)))]
-    (testing "given every run the walks reach → no invariant broken"
-      (is (= [] (into [] (comp (map broken) (remove empty?) (take 1)) runs))))
+    (testing "given every run the walks reach → no invariant broken, each a Job"
+      (is (= [] (into [] (comp (map broken) (remove empty?) (take 1)) runs)))
+      (is (every? (comp job? job-run/job) runs)))
     (testing "given the walks → every state of every dimension and of a control reached"
       (doseq [dimension [:execution :environment :domain :delivery]]
         (is (= (set (contract/run-states dimension)) (set (map #(state % dimension) runs))) (str dimension)))

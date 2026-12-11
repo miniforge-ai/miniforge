@@ -1,0 +1,90 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-run.projection-test
+  "A run projects onto job-contract's `Job` record, which the contract
+   writes as JSON. Cancellation follows the cancel control that took or
+   last tried effect; cleanup follows the environment's release."
+  (:require
+   [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-run.fixtures :as f]
+   [ai.miniforge.job-run.interface :as job-run]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} job-after
+  [events]
+  (job-run/job (f/run-through events)))
+
+(defn ^{:stratum 0} cancel-at
+  [state seconds]
+  (f/control :cancel state :event/at (f/at seconds)))
+
+(defn ^{:stratum 0} environment-at
+  "The environment entering `state` `index` + 1 seconds after t0."
+  [index state]
+  (f/event :environment state :event/at (f/at (inc index))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-projections-are-job-records
+  (testing "given an admitted, a published and a cancelled run → each is written as a Job"
+    (doseq [events [[] (:published f/paths) [(f/queue :cancel) (f/event :execution :cancelled)]]]
+      (is (string? (contract/write-value contract/Job (job-after events))) (pr-str events)))))
+
+(deftest ^{:stratum 1} test-admitted-and-published-jobs
+  (testing "given an admitted run → initial states, no timelines, no controls"
+    (is (= {:execution {:state :admitted :attempt 0} :domain {:state :none} :cancellation {} :cleanup {}
+            :controls [] :pending-approvals [] :revision 0}
+           (select-keys (job-after []) [:execution :domain :cancellation :cleanup :controls
+                                        :pending-approvals :revision]))))
+  (testing "given a published run → its candidate hash, delivery and the approval's control"
+    (let [job (job-after (:published f/paths))]
+      (is (= [{:state :published :candidate-hash f/digest} {:state :delivered} {:state :completed :attempt 1}]
+             [(:domain job) (:delivery job) (:execution job)]))
+      (is (= [[:acceptance-decision :queued]] (map (juxt :kind :state) (:controls job)))))))
+
+(deftest ^{:stratum 1} test-cancellation-timeline
+  (let [queued (f/queue :cancel :event/at (f/at 1))]
+    (testing "given a cancel queued, the run cancelled, the cancel applied and verified → each time kept"
+      (let [job (job-after [queued (f/event :execution :cancelled :event/at (f/at 2))
+                            (cancel-at :applied 3) (cancel-at :verified 4)])]
+        (is (= {:requested-at (f/at 1) :applied-at (f/at 3) :verified-at (f/at 4) :outcome :applied}
+               (:cancellation job)))
+        (is (= [{:control-id (get-in f/controls [:cancel :event/control-id]) :kind :cancel :state :verified
+                 :requested-at (f/at 1) :applied-at (f/at 3) :verified-at (f/at 4)}]
+               (:controls job)))))
+    (testing "given the only cancel refused → its request, failed"
+      (is (= {:requested-at (f/at 1) :outcome :failed}
+             (:cancellation (job-after [queued (cancel-at :refused 2)])))))
+    (testing "given a cancel still queued and a later one applied → the applied one's times"
+      (let [later #uuid "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+            events [queued (f/queue :cancel :event/control-id later :event/at (f/at 2))
+                    (f/event :execution :cancelled :event/at (f/at 3))
+                    (f/event :control :applied :event/control-id later :event/at (f/at 4))]]
+        (is (= {:requested-at (f/at 2) :applied-at (f/at 4) :outcome :applied}
+               (:cancellation (job-after events))))))))
+
+(deftest ^{:stratum 1} test-cleanup-timeline
+  (testing "given a release that went uncertain, then released on retry → first request, released time, applied"
+    (let [states [:acquiring :ready :releasing :uncertain :releasing :released]]
+      (is (= {:requested-at (f/at 3) :applied-at (f/at 6) :verified-at (f/at 6) :outcome :applied}
+             (:cleanup (job-after (map-indexed environment-at states)))))))
+  (testing "given an acquisition that failed with nothing made → no cleanup; with an unknown outcome → uncertain"
+    (is (= {} (:cleanup (job-after (map-indexed environment-at [:acquiring :released])))))
+    (is (= {:outcome :uncertain} (:cleanup (job-after (map-indexed environment-at [:acquiring :uncertain])))))))
