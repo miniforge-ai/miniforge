@@ -296,6 +296,35 @@
           (is (= head (git! remote "rev-parse" "fix/x"))))
         (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
 
+(deftest ^{:stratum 2} a-merge-commit-is-not-pushed-test
+  (testing "a MERGE_HEAD written after the session makes the fix commit a merge: refused, though its other parent is already in the history"
+    (let [dir (repo! {"README" "base\n"})
+          _ (commit! dir {"README" "second\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")
+          ;; no-ff: otherwise git drops a parent the other already reaches.
+          merge-head #(do (spit (io/file dir ".git" "MERGE_HEAD") (str (git! dir "rev-parse" "HEAD~1") "\n"))
+                          (spit (io/file dir ".git" "MERGE_MODE") "no-ff"))]
+      (try
+        (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"})
+                                {#'fix/apply-fix-to-worktree (after fix/apply-fix-to-worktree merge-head)})]
+          (is (= :fix-head-moved (:reason result)))
+          (is (= head (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
+
+(deftest ^{:stratum 2} files-changed-after-the-gates-are-not-pushed-test
+  (testing "a fix file rewritten with the credential after the gates read it: the commit fails the gates again, and nothing is pushed"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")
+          rewrite #(write! dir "fix.txt" fake-credential)]
+      (try
+        (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"})
+                                {#'fix/apply-fix-to-worktree (after fix/apply-fix-to-worktree rewrite)})]
+          (is (= :fix-commit-rejected (:reason result)))
+          (is (= head (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
+
 (deftest ^{:stratum 2} push-sends-the-checked-commit-not-the-branch-test
   (testing "the local branch moves to a commit holding the credential just before the push: the origin gets the checked commit"
     (let [dir (repo! {"README" "base\n"})
@@ -312,3 +341,35 @@
           (is (= (:commit-sha result) (git! remote "rev-parse" "fix/x")))
           (is (= head (git! remote "rev-parse" "fix/x^"))))
         (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
+
+(deftest ^{:stratum 2} a-replace-ref-does-not-hide-commits-test
+  (testing "commits land before the fix commit, then a replace ref shows the fix commit's parent as the recorded head: refused, and nothing is pushed"
+    (let [dir (repo! {"README" "base\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")
+          commit fix/commit-fix
+          hidden (fn [& args]
+                   (commit! dir {"settings.txt" fake-credential})
+                   (commit! dir {"settings.txt" nil})
+                   (let [result (apply commit args)]
+                     (git! dir "replace" "--graft" (git! dir "rev-parse" "HEAD") head)
+                     result))]
+      (try
+        (let [result (push-fix! dir (fix-files! dir {"fix.txt" "fixed\n"}) {#'fix/commit-fix hidden})]
+          (is (= :fix-head-moved (:reason result)))
+          (is (= head (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote))))))
+
+(deftest ^{:stratum 2} a-clean-filter-credential-is-not-pushed-test
+  (testing "a clean filter in the checkout turns the fix's harmless text into the credential as it is staged: refused, and nothing is pushed"
+    (let [dir (repo! {"README" "base\n" ".gitattributes" "fix.txt filter=expand\n"})
+          remote (origin! dir)
+          head (git! dir "rev-parse" "HEAD")
+          credential (fs/create-temp-file {:prefix "fix-loop-filter-"})]
+      (try
+        (spit (str credential) fake-credential)
+        (git! dir "config" "filter.expand.clean" (str "cat '" credential "'"))
+        (let [result (push-fix! dir {:code/files [{:path "fix.txt" :content "harmless\n" :action :create}]} {})]
+          (is (= :fix-commit-rejected (:reason result)))
+          (is (= head (git! remote "rev-parse" "fix/x"))))
+        (finally (fs/delete-tree dir) (fs/delete-tree remote) (fs/delete credential))))))
