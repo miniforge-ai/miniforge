@@ -18,9 +18,14 @@ PR #2570 said an interrupt during authority I/O came back as a store
 failure with the thread's interrupt flag cleared. That is not what the code
 does:
 
-1. `publish-with-exception-handling!` writes through `file-durability`. An
-   interrupted publish reports the failure, publishes nothing, and leaves
-   the interrupt flag set. No `InterruptedException` reaches the store.
+1. `publish-with-exception-handling!` writes through `file-durability`.
+   No `InterruptedException` reaches the store, and the interrupt flag
+   stays set. A publish that starts with a pending interrupt fails at the
+   first write and publishes nothing. An interrupt that arrives later is
+   different. `link-record!` creates the target before `sync-ancestry!`
+   runs, so a failed sync returns the failure with the record in place. A
+   failure result is therefore no proof that nothing was published. This
+   was already so before PR #2570 and is unchanged here.
 2. `read-record` reads through `Files/newInputStream`. That stream is not
    interruptible, so a pending interrupt does not stop the read. The record
    comes back and the flag stays set.
@@ -39,9 +44,9 @@ an `InterruptedException` that the real callee never throws.
    changes.
 2. `interrupt_test.clj`: the two stubbed tests are replaced. The new tests
    interrupt the thread for real and run the real callees:
-   1. an interrupted publish returns the failure, publishes nothing, and
-      leaves the flag set; the same publish then succeeds on a thread that
-      is not interrupted;
+   1. a publish started with a pending interrupt returns the failure,
+      publishes nothing, and leaves the flag set; the same publish then
+      succeeds on a thread that is not interrupted;
    2. a read with a pending interrupt returns the record and leaves the
       flag set.
 3. The PR doc for #2570 gets a note that points here.
