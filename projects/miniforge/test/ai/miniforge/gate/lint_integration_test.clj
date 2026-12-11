@@ -15,8 +15,8 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.gate.repo-lint-integration-test
-  "The :repo-lint gate with a declared linter that outlives its deadline.
+(ns ai.miniforge.gate.lint-integration-test
+  "The :lint gate with a declared linter that outlives its deadline.
    The call waits that deadline out, so this runs with the project's
    integration tests; the gate component's lint.check-test covers the rest."
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture]

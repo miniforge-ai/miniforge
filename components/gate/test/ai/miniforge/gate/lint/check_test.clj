@@ -20,7 +20,7 @@
    linter is a stand-in script that prints, for each over-budget file it is
    given, the exact SL003 line stratum-lint emits, and exits 1 as
    stratum-lint does on a finding. A linter past its deadline is in the
-   miniforge project's repo-lint-integration-test: it takes real time."
+   miniforge project's lint-integration-test: it takes real time."
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture]
             [ai.miniforge.gate.interface :as gate]
             [clojure.java.shell :as shell]
