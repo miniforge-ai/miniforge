@@ -25,6 +25,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.content-hash.interface :as hash]
    [ai.miniforge.pipeline-plan.admit :as admit]
+   [ai.miniforge.pipeline-plan.checks :as checks]
    [ai.miniforge.pipeline-plan.messages :as msg]
    [ai.miniforge.pipeline-plan.schema :as schema]
    [ai.miniforge.pipeline-plan.source :as source]
@@ -93,9 +94,11 @@
   "The JSON text of `plan`, or an `:invalid-input` anomaly when `plan` is not
    an admitted plan or is not what admission builds from its own request
    key, pipeline and hashes, as when a stage holds a value that is not
-   plain data."
+   plain data. Plain data is checked first, before the schema reads the
+   plan: a sorted map's comparator runs on every lookup and can throw."
   [plan]
   (cond
+    (not (checks/plain-plan? plan)) (refusal :wire/not-admitted {})
     (not (schema/valid-plan? plan)) (refusal :wire/invalid {})
     (not (admit/rebuilds? plan))    (refusal :wire/not-admitted {})
     :else

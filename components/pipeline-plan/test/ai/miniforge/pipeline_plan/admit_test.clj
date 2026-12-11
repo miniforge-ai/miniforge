@@ -63,6 +63,14 @@
 
 (defrecord ^{:stratum 0} Hashes [pipeline environment inputs])
 
+(defn- ^{:stratum 0} throws-on-stages
+  "A key comparator that throws when it meets :pipeline/stages, as a sorted
+   map's own comparator can."
+  [a b]
+  (if (some #{:pipeline/stages} [a b])
+    (throw (ex-info "comparator refused" {}))
+    (compare a b)))
+
 (defn- ^{:stratum 0} refusal [x]
   (when (anomaly/anomaly? x) [(:anomaly/type x) (get-in x [:anomaly/data :refusal/reason])]))
 
@@ -187,6 +195,7 @@
                [:admit/invalid-prior request (assoc-in admitted [:plan/stages 0 :stage/config] {:changed true})]
                [:admit/invalid-prior request (assoc admitted :plan/run-id (random-uuid))]
                [:admit/invalid-prior request (update admitted :plan/hashes map->Hashes)]
+               [:admit/invalid-prior request (update admitted :plan/pipeline (partial into (sorted-map-by throws-on-stages)))]
                [:admit/invalid-prior request (assoc admitted :plan/version (java.util.concurrent.atomic.AtomicLong. 1))]
                [:admit/invalid-prior request (assoc admitted :plan/version 1N)]
                [:admit/invalid-prior limited (assoc-in limited-plan limit-path 10N)]

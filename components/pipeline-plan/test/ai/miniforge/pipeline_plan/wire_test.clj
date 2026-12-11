@@ -32,6 +32,14 @@
 
 (defrecord ^{:stratum 0} Hashes [pipeline environment inputs])
 
+(defn- ^{:stratum 0} throws-on-stages
+  "A key comparator that throws when it meets :pipeline/stages, as a sorted
+   map's own comparator can."
+  [a b]
+  (if (some #{:pipeline/stages} [a b])
+    (throw (ex-info "comparator refused" {}))
+    (compare a b)))
+
 (def ^{:stratum 0} ^:private admitted
   (plan/admit {:request/key      "nightly/2026-12-10"
                :request/pipeline {:pipeline/name   "Wire"
@@ -90,6 +98,7 @@
              [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :at] same-moment)]
              [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :limit] (java.util.concurrent.atomic.AtomicLong. 10))]
              [:wire/not-admitted (update admitted :plan/hashes map->Hashes)]
+             [:wire/not-admitted (update admitted :plan/pipeline (partial into (sorted-map-by throws-on-stages)))]
              [:wire/not-admitted (update-in admitted [:plan/stages 0 :stage/config] (partial into (sorted-map)))]
              [:wire/not-admitted (assoc admitted :plan/version (java.util.concurrent.atomic.AtomicLong. 1))]]]
       (is (= reason (refusal-reason (plan/encode value))) (pr-str reason)))))

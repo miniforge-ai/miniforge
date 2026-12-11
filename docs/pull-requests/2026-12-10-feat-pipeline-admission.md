@@ -72,7 +72,11 @@ reuse, and survives JSON.
       plan must also pass the request's value checks (`plain-plan?`):
       equality with the rebuilt plan misses a record of hashes, which
       equals itself but decodes as a map, and an `AtomicLong` version,
-      which equals `1`. Admission runs the same check on a prior.
+      which equals `1`. Admission runs the same check on a prior. Both
+      run it before reading the plan at all, as encode does before the
+      schema: a sorted map's comparator runs on every lookup and assoc,
+      and one that throws would otherwise make encode or admit throw
+      instead of refusing.
       Metadata is not checked: `=` and the hashes ignore it, encode drops
       it, and nothing reads it from a plan.
 3. `wire`: JSON. Run and stage ids, names, families, dependencies and
@@ -123,7 +127,7 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       order reuse the plan; so are values mixing a ratio and a decimal.
       A request key with a surrogate pair is admitted, with a run id apart
       from `"k?"`.
-   7. Thirty-five invalid requests or priors each give their own reason,
+   7. Thirty-six invalid requests or priors each give their own reason,
       including collection map keys in inputs and in a stage config,
       numbers spelled apart in inputs (also with a prior under the same
       key), the environment and a stage config (Float negative zero among
@@ -134,7 +138,8 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       a prior altered after
       admission (another stage config, another run id, an equal `10N` or
       `AtomicLong` in place of `10`, hashes as a record, a version of
-      `1N` or an `AtomicLong`).
+      `1N` or an `AtomicLong`, pipeline info sorted by a comparator that
+      throws on `:pipeline/stages`).
 2. `wire-test`: a plan round-trips through JSON unchanged; ids, names,
    families and dependencies are plain JSON; thirteen bad texts (not JSON,
    an EDN `#=` eval form, an unknown tag, a later version, a malformed
@@ -144,7 +149,8 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
    the pipeline info) each give their reason; encoding refuses a non-plan,
    a plan holding an atom or an `AtomicLong`, a plan whose hashes are a
    record or whose version is an `AtomicLong`, a plan whose stage config
-   is a sorted map, a plan with a foreign run
+   is a sorted map, a plan whose pipeline info is sorted by a comparator
+   that throws, a plan with a foreign run
    id, and a plan whose
    stage config changed after admission, and a plan whose stage config
    holds an Instant and a Date for one moment (`:wire/not-admitted`, not
@@ -154,7 +160,7 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
    UTF-8, collection-key, number-spelling or mixed-number
    check, hashing before the checks in `rebuilds?`, skipping the
    admission checks on a prior's request, the whole-plan value check or
-   its number-spelling part, copying the
+   its number-spelling part, running that check after the plan is read, copying the
    pipeline hash into the rebuilt plan, the prior checks (including
    the comparison with the rebuilt plan), the
    duplicate, dependency or cycle check, the pipeline hash check, or using
