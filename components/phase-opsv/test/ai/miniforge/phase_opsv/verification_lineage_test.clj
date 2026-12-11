@@ -6,6 +6,7 @@
             [ai.miniforge.phase-opsv.artifact-boundary :as boundary]
             [ai.miniforge.phase-opsv.artifact-test-support :as storage]
             [ai.miniforge.phase-opsv.interface :as phase]
+            [ai.miniforge.phase-opsv.retained-artifact-assertions :as retained]
             [ai.miniforge.phase-opsv.test-support :as support]
             [clojure.test :refer [deftest is]]))
 
@@ -43,9 +44,7 @@
     (is (= (:experiment-pack/hash run) (:experiment-pack/hash content)))
     (is (= (:opsv/policy-hash output) (:opsv/policy-hash content)))
     (is (not= candidate-hash (:opsv/policy-hash content)))
-    (doseq [[kind field] [[:policy :verification/published-policy]
-                          [:verification :verification/verdict]
-                          [:verification-measurements :verification/measurements]]]
+    (doseq [[field kind] retained/report-links]
       (assert-reference directory (artifact-id output kind) (get content field)))))
 
 (defn- ^{:stratum 1} verify-rejected-attempt [ctx _directory]
