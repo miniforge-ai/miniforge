@@ -227,7 +227,9 @@ that passed. A refused or uncompiled rule now makes the scan incomplete, and eac
    as a `:fault` with the exception's message. An `--out` format the review cannot emit is refused before the scan
    in every flow; before, it printed an error after the summary and still posted the review. A URL that does not
    parse, a failed checkout or base-ref lookup, and a call with neither a URL nor both `--repo` and `--base`, which
-   prints the usage, also exit 1; each exited 0 before.
+   prints the usage, also exit 1; each exited 0 before. With `--post`, a post that fails, or that has no PR number
+   or commit-id, prints its error and exits 1; it exited 0 before. An empty review, which skips the post, still
+   exits 0.
 6. The `:compliance-scan` workflow phase fails. `enter-compliance-scan` records an `:error` result carrying the
    scan result and `{:message … :data {:rules-refused [...]}}`. `leave-compliance-scan` then marks the phase
    `:failed` with that error, the same state `error-compliance-scan` sets for an exception, and does not count the
@@ -595,6 +597,10 @@ effect for every file under it.
     error and exit 1 without a review; a URL whose checkout and base ref resolve runs the review and exits 0. Four
     mutants, each dropping one of those exits, were killed. The same cli suites: 90 tests, 483 assertions, all
     passing.
+30. `pr-review-test` runs `pr review --post` by path with one comment to post: a post that fails prints `pr-review
+    post failed: [:gh-failed] …` and exits 1, a post with no PR number or a blank commit-id exits 1, and a post that
+    succeeds exits 0. Three mutants were killed: the post failures returning nil, the review ignoring the post's
+    outcome, and the scan's anomaly not returned. The same cli suites: 91 tests, 488 assertions, all passing.
 
 ## Deployment Plan
 
@@ -653,5 +659,6 @@ on those rules upstream.
 - [x] `pr review` exits 1 when its scan refused a rule, and posts nothing
 - [x] Every failure of `pr review` by path, including a review that throws, returns an anomaly and exits 1
 - [x] `pr review` exits 1 when it cannot start a review: bad URL, failed checkout or base ref, or usage
+- [x] `pr review --post` exits 1 when the review cannot be posted
 - [x] A pack or repo config that cannot be read, such as a directory, is refused as data, not thrown
 - [x] Suites of touched components and callers green on the merged tree
