@@ -46,7 +46,10 @@ expose real capability differences.
    frame reports the tokens its messages billed, once per message, with cost nil. Its next turn
    resumes the session the CLI announced in its `system` init frame: the llm Claude parser now
    carries that id as `:announced-session-id`, a new key the llm client and stream callbacks do not
-   read, so the default product's resume and tool-call events are unchanged.
+   read, so the default product's resume and tool-call events are unchanged. A complete line the
+   parser cannot read makes the usage a `stream-unparseable` anomaly naming the line, so a
+   malformed result frame is not read as a partial count; the session id still comes from the
+   lines that parse, and a last line with no newline yet is skipped as still being written.
 4. Capabilities differ: Claude steers between turns (`--resume`) and observes a budget; Codex does
    neither, so a spend grant with a cost ceiling refuses it.
    `--max-budget-usd` bounds one run, so a resumed Claude turn gets the configured budget less
@@ -86,8 +89,10 @@ expose real capability differences.
    written yet (`:not-found`) reads as empty.
    A turn launches once. Each call stages the turn's inputs in a directory of its own; the launch
    line claims the turn by making `launch/`, and only the call that made it moves its inputs in and
-   starts the harness, so a retry never rewrites what a running harness reads. That call records the
-   wrapper's pid in `launch/` and prints the pid it started, not the file. A retry after a lost
+   starts the harness, so a retry never rewrites what a running harness reads. The wrapper records
+   its own pid in `launch/` before it runs the harness, and exits without running it when it cannot,
+   so a launch shell that dies right after starting it leaves no harness running unrecorded. That
+   call prints the pid it started, not the file. A retry after a lost
    reply returns the recorded pid and starts nothing; one that finds the turn claimed with no pid
    yet removes its staged inputs and fails with `launch-in-flight`, marked `:call/may-still-run?`.
    A new `recover` worker call reads what a start or steer that failed with `:call/may-still-run?`
@@ -133,8 +138,8 @@ A scripted fake environment answers the worker's shell lines: Claude and Codex c
 prompt, settings and MCP files, the `--tools` list (a tool left out, and an empty list), Claude cache tokens counted as
 input and Codex's not added twice, Claude usage and resume from
 its stream, per-message tokens from a
-cut Claude turn and its resume from the init frame, a resumed turn's remaining budget and both
-refusals, Codex tokens without cost and no steering, a
+cut Claude turn and its resume from the init frame, a stream line that does not parse and one
+still being written, a resumed turn's remaining budget and its refusals, Codex tokens without cost and no steering, a
 missing CLI, credential or cancel tool, a launch with no pid, and a relative workdir. Shell quoting,
 status mapping, credential-name filtering, the turn directory of a workdir with a trailing slash,
 and the launch and cancel lines for the harness process group are unit-tested. The group cancel was

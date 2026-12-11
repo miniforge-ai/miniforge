@@ -100,7 +100,8 @@
   (or (v/check v/Acting acting schema/Session session) (lifecycle/persist-artifacts! wc acting session)))
 
 (defn ^{:stratum 0} usage
-  "The session's `Usage`; a quantity the worker did not report is nil."
+  "The session's `Usage`; a quantity the worker did not report is nil. An
+   anomaly when the worker's report cannot be read."
   [wc acting session]
   (or (v/check v/Acting acting schema/Session session) (lifecycle/usage wc acting session)))
 

@@ -50,4 +50,5 @@
     "Paths inside the environment the session wrote.")
   (usage [worker env session]
     "What the harness reported: `:usage/input-tokens`, `:usage/output-tokens`,
-     `:usage/cost-usd`, each absent when not reported."))
+     `:usage/cost-usd`, each absent when not reported; an anomaly when the
+     report cannot be read."))

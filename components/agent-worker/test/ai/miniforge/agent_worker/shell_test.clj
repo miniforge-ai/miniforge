@@ -39,8 +39,9 @@
 (deftest ^{:stratum 0} test-a-cancel-signals-the-harness-process-group-the-launch-recorded
   (let [dir "/w/.miniforge/worker/1-1"
         launch (shell/launch-script "/w" dir (str dir "/inputs-1") ["claude" "-p"])]
-    (is (str/includes? launch "'setsid' 'sh' '-c' 'trap : TERM; \"$@\" <"))
-    (is (str/includes? launch (str "' 'harness' 'claude' '-p' > /dev/null 2>&1 & p=$!; echo \"$p\" > '" dir "/launch/pid'; echo \"$p\"; }")))
+    (is (str/includes? launch (str "'setsid' 'sh' '-c' 'trap : TERM; echo $$ > '\\''" dir "/launch/pid.new'\\'' && mv '\\''"
+                                   dir "/launch/pid.new'\\'' '\\''" dir "/launch/pid'\\'' || exit 1; \"$@\" <")))
+    (is (str/includes? launch "' 'harness' 'claude' '-p' > /dev/null 2>&1 & p=$!; echo \"$p\"; }"))
     (is (not (str/includes? launch "pgid")))
     (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then if mv '" dir "/inputs-1'/* '" dir "' && rmdir '" dir "/inputs-1'; then {")))
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*; rmdir '" dir "/inputs-1' 2>/dev/null; rmdir '" dir "/launch'; exit 1; fi;")))

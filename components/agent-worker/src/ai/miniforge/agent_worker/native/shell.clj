@@ -163,8 +163,14 @@
    it moves its inputs from `staging` into the turn directory, so a retry
    never rewrites what a running harness reads. That call runs `argv` in
    `workdir` in the background with the prompt on stdin and its stream and
-   errors in files, records the wrapper's pid and prints the pid it started,
-   not the file the harness can write. The wrapper runs under `group-tool`,
+   errors in files, and prints the pid it started, not the file the harness
+   can write. Before it runs the harness, the wrapper records its own pid,
+   written aside and renamed so no reader sees it half written, and exits
+   without running the harness when it cannot. So a launch shell that dies
+   right after starting the wrapper leaves no harness running unrecorded. A
+   claim whose wrapper never ran stays without a pid, so its turn stays in
+   flight.
+   The wrapper runs under `group-tool`,
    which does not fork for a background job, so it leads a group whose id
    is that pid and the harness runs in it. The wrapper handles TERM (a
    handler, not an ignore, so the harness keeps the default) and writes the
@@ -175,13 +181,15 @@
    prints the recorded pid, or exits `claimed-exit` when none is recorded
    yet."
   [workdir dir staging argv]
-  (let [wrapper (str "trap : TERM; \"$@\" < " (quote-arg (turn-file dir "prompt.txt"))
+  (let [pid-file (turn-file dir launch-pid)
+        wrapper (str "trap : TERM; echo $$ > " (quote-arg (str pid-file ".new")) " && mv " (quote-arg (str pid-file ".new"))
+                     " " (quote-arg pid-file) " || exit 1; \"$@\" < " (quote-arg (turn-file dir "prompt.txt"))
                      " > " (quote-arg (turn-file dir "out.jsonl"))
                      " 2> " (quote-arg (turn-file dir "err.log"))
                      "; echo $? > " (quote-arg (turn-file dir "exit")))
         discard (str "rm -f " (quote-arg staging) "/*; rmdir " (quote-arg staging) " 2>/dev/null; ")]
     (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then if mv "
          (quote-arg staging) "/* " (quote-arg dir) " && rmdir " (quote-arg staging) "; then { "
-         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " > /dev/null 2>&1 & p=$!; echo \"$p\" > "
-         (quote-arg (turn-file dir launch-pid)) "; echo \"$p\"; }; else " discard "rmdir " (quote-arg (turn-file dir "launch"))
-         "; exit 1; fi; else " discard "cat " (quote-arg (turn-file dir launch-pid)) " 2>/dev/null || exit " claimed-exit "; fi")))
+         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " > /dev/null 2>&1 & p=$!; echo \"$p\"; }; else "
+         discard "rmdir " (quote-arg (turn-file dir "launch")) "; exit 1; fi; else " discard "cat " (quote-arg pid-file)
+         " 2>/dev/null || exit " claimed-exit "; fi")))

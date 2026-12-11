@@ -35,4 +35,5 @@
   :anomalies.agent-worker/launch-in-flight "The turn's launch is claimed but has recorded no pid yet, so it may still start"
   :anomalies.agent-worker/native-session-unknown "No native session id has been reported to resume"
   :anomalies.agent-worker/spend-unknown "An earlier turn reported no cost, so the attempt's remaining budget is unknown"
+  :anomalies.agent-worker/stream-unparseable "A complete line of the turn's stream could not be parsed, so its usage is unknown"
   :anomalies.agent-worker/budget-exhausted "The attempt's earlier turns spent its whole budget"}}

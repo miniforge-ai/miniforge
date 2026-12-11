@@ -19,15 +19,26 @@
   "Read a native harness's stream file with that backend's own llm parser:
    the native session id, and usage only as reported."
   (:require
+   [ai.miniforge.agent-worker.refusal :as refusal]
    [ai.miniforge.agent-worker.schema :as schema]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]
    [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} parsed-chunks
+  "`{:chunks [...] :failed [line anomaly]}`: the lines that parsed, and the
+   1-based number and parser anomaly of the first complete line that did
+   not. A last line with no newline yet is not counted: the harness may
+   still be writing it."
   [parse-line text]
-  (keep parse-line (str/split-lines (str text))))
+  (let [text (str text)
+        lines (str/split-lines text)
+        open (when-not (str/ends-with? text "\n") (dec (count lines)))
+        parsed (mapv parse-line lines)]
+    {:chunks (remove #(or (nil? %) (anomaly/anomaly? %)) parsed)
+     :failed (first (keep-indexed #(when (and (anomaly/anomaly? %2) (not= %1 open)) [(inc %1) %2]) parsed))}))
 
 (defn- ^{:stratum 0} native-id
   "The session a turn ran in: the reported one, else (a first turn cut
@@ -77,8 +88,16 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} read-stream
-  "`{:stream/native-id s-or-nil :stream/usage {...}}` from a stream file's text."
+  "`{:stream/native-id s-or-nil :stream/usage {...}}` from a stream file's
+   text. A complete line the parser cannot read makes the usage a
+   `stream-unparseable` anomaly naming it, since a malformed final frame
+   would otherwise read as usage nobody reported; the session id, the same
+   on every frame, still comes from the lines that parse."
   [parse-line text]
-  (let [chunks (parsed-chunks parse-line text)]
+  (let [{:keys [chunks failed]} (parsed-chunks parse-line text)
+        [line bad] failed]
     {:stream/native-id (native-id chunks)
-     :stream/usage (reported-usage chunks)}))
+     :stream/usage (if failed
+                     (refusal/reason-anomaly :anomalies.agent-worker/stream-unparseable
+                                             {:stream/line line :stream/parse (:anomaly/data bad)})
+                     (reported-usage chunks))}))

@@ -244,7 +244,11 @@
       (doseq [stream [(str claude-init "\n") (str/replace claude-result "0.25" "-5")]]
         (let [[steered scripts] (steer stream)]
           (is (= :anomalies.agent-worker/spend-unknown (reason steered)))
-          (is (= 1 (count scripts))))))))
+          (is (= 1 (count scripts))))))
+    (testing "given a first turn whose result frame cannot be parsed → refused, naming the line"
+      (let [[steered scripts] (steer (str claude-init "\n" (subs claude-result 0 40) "\n"))]
+        (is (= :anomalies.agent-worker/stream-unparseable (reason steered)))
+        (is (= 1 (count scripts)))))))
 
 (deftest ^{:stratum 1} test-a-start-whose-launch-reply-was-lost-is-recovered-by-retrying
   (let [w (nf/native-world :worker/claude :start-reply)
@@ -319,3 +323,18 @@
     (testing "given no result frame → the next turn resumes the session the init frame named"
       (is (= "native-9" (:session/native-id (worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on."))))
       (is (str/includes? (last (nf/launched-scripts w)) "'--resume' 'native-9'")))))
+
+(deftest ^{:stratum 2} test-a-stream-line-the-parser-cannot-read-is-reported-unless-still-being-written
+  (let [w (nf/native-world :worker/claude nil)
+        session (fx/start! w (fx/config :worker/claude) 1 prompt)
+        cut-result (subs claude-result 0 40)]
+    (nf/write-stream! w (str/join "\n" [claude-init cut-result claude-message-a ""]))
+    (testing "given a complete line that does not parse → the usage names it, not a partial count"
+      (let [usage (worker/usage (:wc w) (:acting w) session)]
+        (is (= :anomalies.agent-worker/stream-unparseable (reason usage)))
+        (is (= 2 (get-in usage [:anomaly/data :stream/line])))))
+    (testing "given that line → the session id still comes from the lines that parse"
+      (is (= "native-9" (:session/native-id (worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on."))))))
+  (testing "given a last line with no newline yet → still being written, so the lines before it count"
+    (is (= {:usage/status :usage/partial :usage/input-tokens 3 :usage/output-tokens 2 :usage/cost-usd nil}
+           (usage-after :worker/claude (str/join "\n" [claude-init claude-message-a (subs claude-result 0 40)]))))))
