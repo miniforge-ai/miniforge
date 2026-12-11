@@ -26,9 +26,10 @@
    A worktree's configuration is approved the first time a PR monitor is
    created on it (`adopt!`) or a fix loop runs in it, and only when none
    is recorded, so a restart compares instead of approving again. A fix
-   starts only when the worktree is not quarantined and its configuration
-   is the approved one (`admission-refusal!`), checked before any git
-   command that can run a program the configuration names. A refusal the
+   starts only when the worktree is not quarantined, which is read before
+   any git command (`quarantine-refusal`), and its configuration is the
+   approved one (`admission-refusal!`), checked before any git command
+   that can run a program the configuration names. A refusal the
    operator must look at quarantines the worktree (`quarantine!`) until
    the operator approves its configuration again (`approve!`)."
   (:require
@@ -89,6 +90,19 @@
   {:reason reason :message-key message-key :params params :data data})
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} held-refusal
+  "The `refusal` for `worktree-path` while `held`, its quarantine record
+   or the anomaly reading it, says it is quarantined; nil for no record."
+  [worktree-path held]
+  (cond
+    (anomaly/anomaly? held)
+    (refusal :fix-quarantined :fix/quarantine-unreadable
+             {:path worktree-path :error (:anomaly/message held)} {})
+
+    held
+    (refusal :fix-quarantined :fix/quarantined
+             {:path worktree-path :reason (name (:reason held))} {:quarantine held})))
 
 (defn ^{:stratum 1} record-if-absent!
   "The approved record of `worktree-path`: the one on disk, or one
@@ -157,24 +171,27 @@
           {:keys (vec (sort (keys (:config snapshot))))
            :cleared (when-not (anomaly/anomaly? cleared) cleared)}))))
 
+(defn ^{:stratum 2} quarantine-refusal
+  "Why no fix may start in `worktree-path` while it is quarantined, as a
+   `refusal`; nil when it is not. Reads no git: checked before any."
+  [worktree-path]
+  (held-refusal worktree-path (quarantine worktree-path)))
+
 (defn ^{:stratum 2} admission-refusal!
-  "Why no fix may start in `worktree-path`, whose configuration is
-   `snapshot` now, as a `refusal`; nil when one may. Refused when the
-   worktree is quarantined or its quarantine record unreadable, when git
-   cannot read the configuration, when the approved one cannot be read or
-   recorded, and when the configuration is not the approved one, which
-   also quarantines the worktree. Reads no git."
+  "Why no fix may start in `worktree-path` as a `refusal`; nil when one
+   may. `snapshot` is a delay of its configuration now, forced only when
+   the worktree is not quarantined (`held-refusal`), so no git runs in a
+   quarantined worktree. Refused too when git cannot read the
+   configuration, when the approved one cannot be read or recorded, and
+   when the configuration is not the approved one, which also
+   quarantines the worktree."
   [worktree-path snapshot]
   (let [held (quarantine worktree-path)
-        path {:path worktree-path}]
+        path {:path worktree-path}
+        snapshot (when-not held @snapshot)]
     (cond
-      (anomaly/anomaly? held)
-      (refusal :fix-quarantined :fix/quarantine-unreadable
-               (assoc path :error (:anomaly/message held)) {})
-
       held
-      (refusal :fix-quarantined :fix/quarantined (assoc path :reason (name (:reason held)))
-               {:quarantine held})
+      (held-refusal worktree-path held)
 
       (not (readable? snapshot))
       (refusal :fix-config-unreadable :fix/config-unreadable path {})
@@ -198,6 +215,7 @@
 (comment
   (state-file (canonical-path ".") approved-file-name)
   (adopt! ".")
-  (admission-refusal! "." (fix-config/snapshot "." (release/local-git-env)))
+  (quarantine-refusal ".")
+  (admission-refusal! "." (delay (fix-config/snapshot "." (release/local-git-env))))
   (approve! ".")
   :leave-this-here)

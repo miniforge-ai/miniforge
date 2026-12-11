@@ -27,7 +27,7 @@
    home is a temp dir."
   (:require
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
-   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [checkout! git! run-fix! with-temp-home]]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [checkout! git! git-commands run-fix! with-temp-home]]
    [ai.miniforge.pr-lifecycle.fix-stage :as fix-stage]
    [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.monitor-state :as monitor-state]
@@ -121,8 +121,10 @@
       (try
         (is (= :fix-git-config-changed (:reason (run-fix! dir poison {}))))
         (is (not (fs/exists? marker)))
-        (testing "the next loop is refused as quarantined"
-          (is (= :fix-quarantined (:reason (run-fix! dir (fn []) {}))))
+        (testing "the next loop is refused as quarantined, before any git command"
+          (let [[result commands] (git-commands #(run-fix! dir (fn []) {}))]
+            (is (= :fix-quarantined (:reason result)))
+            (is (= [] commands)))
           (is (not (fs/exists? marker))))
         (testing "the quarantine record deleted by hand: refused, the config is not the approved one"
           (fs/delete (fix-trust/state-file (fix-trust/canonical-path dir) fix-trust/quarantine-file-name))

@@ -24,7 +24,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
-   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [with-temp-home]]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git-commands with-temp-home]]
    [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.monitor-fix-guard :as sut]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
@@ -178,18 +178,17 @@
         (is (nil? (guard (git! dir "rev-parse" "HEAD")))))
       (finally (fs/delete-tree dir)))))
 
-(deftest ^{:stratum 2} quarantined-checkout-is-refused-before-git-status-test
-  (testing "a quarantined checkout is refused before git status, which can run a filter the configuration names"
+(deftest ^{:stratum 2} quarantined-checkout-is-refused-before-any-git-test
+  (testing "a quarantined checkout is refused before any git command: git status can run a filter the configuration names"
     (let [dir (temp-repo)
           calls (atom 0)
-          statuses (atom 0)
           pr-info (assoc pr-x :pr/sha (git! dir "rev-parse" "HEAD"))]
       (try
         (fix-trust/quarantine! dir :fix-head-moved {})
-        (with-redefs [sut/dirty? (fn [_] (swap! statuses inc) false)]
-          (is (= :fix-quarantined (:reason (sut/fix-refusal (assoc (config calls) :worktree-path dir)
-                                                            pr-info nil)))))
-        (is (zero? @statuses))
+        (let [[refusal commands] (git-commands #(sut/fix-refusal (assoc (config calls) :worktree-path dir)
+                                                                 pr-info nil))]
+          (is (= :fix-quarantined (:reason refusal)))
+          (is (= [] commands)))
         (is (zero? @calls))
         (finally (fs/delete-tree dir))))))
 

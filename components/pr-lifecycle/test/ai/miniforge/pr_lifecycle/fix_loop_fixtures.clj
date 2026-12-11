@@ -16,8 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.fix-loop-fixtures
-  "Git, a checkout with a bare origin, one fix-loop run, and a temp
-   miniforge home, for the fix-loop tests that set up real repositories."
+  "Git, a checkout with a bare origin, one fix-loop run, a temp miniforge
+   home, and the git commands a step starts, for the fix-loop tests that
+   set up real repositories."
   (:require
    [ai.miniforge.config.interface :as mf-config]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
@@ -25,6 +26,7 @@
    [babashka.fs :as fs]
    [babashka.process :as process]
    [clojure.java.io :as io]
+   [clojure.java.shell :as shell]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -36,6 +38,18 @@
   (str/trim (str (:out (apply process/sh {:dir (str dir) :env (release/local-git-env)}
                               "git" "-c" "core.hooksPath=/dev/null" "-c" "commit.gpgsign=false"
                               "-c" "user.email=t@example.com" "-c" "user.name=t" args)))))
+
+(defn ^{:stratum 0} git-commands
+  "[(f) the git commands started while it ran], counting those started
+   through babashka.process and through clojure.java.shell."
+  [f]
+  (let [seen (atom [])
+        record #(when (= "git" (first %)) (swap! seen conj (vec %)))
+        process* process/process*
+        sh shell/sh]
+    (with-redefs [process/process* (fn [args] (record (:cmd args)) (process* args))
+                  shell/sh (fn [& args] (record args) (apply sh args))]
+      [(f) @seen])))
 
 (defn ^{:stratum 0} with-temp-home
   "clojure.test fixture: the miniforge home is a fresh temp dir during

@@ -17,14 +17,17 @@
 ;; limitations under the License.
 (ns ai.miniforge.pr-lifecycle.monitor-fix-reply-test
   "A change request the monitor fixes gets one reply, naming the commit
-   the fix pushed. The monitor runs as in production: fix lock and guard,
-   budget files, fix loop and its review-thread follow-up, with git
-   committing and pushing to a local origin. A canned generate-fn stands
-   in for the LLM, and gh is faked where it would call GitHub."
+   the fix pushed; one whose fix session changed the git configuration
+   quarantines the checkout, and the next request runs no git command.
+   The monitor runs as in production: fix lock and guard, budget files,
+   fix loop and its review-thread follow-up, with git committing and
+   pushing to a local origin. A canned generate-fn stands in for the LLM,
+   and gh is faked where it would call GitHub."
   (:require
    [ai.miniforge.config.interface :as mf-config]
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [git-commands]]
    [ai.miniforge.pr-lifecycle.github :as github]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
@@ -107,6 +110,18 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} poisoning-fix
+  "The monitor's generate-fn for a fix session that points origin at an
+   ssh URL and sets core.sshCommand to a command creating `marker`: the
+   next ls-remote would run it."
+  [dir marker]
+  (fn
+    ([_prompt] nil)
+    ([task ctx]
+     (git! dir "remote" "set-url" "origin" "ssh://git@example.invalid/acme/app.git")
+     (git! dir "config" "core.sshCommand" (str "sh -c \"touch '" marker "'\" --"))
+     (generate-fix task ctx))))
+
 (defn- ^{:stratum 1} with-pr-checkout
   "Call `f` with a checkout of PR 7's branch feat/x, pushed to a local
    origin, and the poller's map of the PR at that head, under a miniforge
@@ -183,3 +198,23 @@
               sha (git! dir "rev-parse" "HEAD")]
           (is (:success? result))
           (is (= [[:pr-comment "7" (pr-reply sha)]] writes)))))))
+
+(deftest ^{:stratum 2} a-quarantined-checkout-runs-no-git-for-the-next-request-test
+  (testing "a fix session sets core.sshCommand: refused; the next request is refused as quarantined with no git command"
+    (with-pr-checkout
+      (fn [dir pr-info]
+        (let [marker  (str (fs/path (fs/parent dir) "ssh-ran"))
+              monitor (state/create-monitor {:repo-slug "acme/app" :self-author "miniforge[bot]"
+                                             :worktree-path dir :generate-fn (poisoning-fix dir marker)
+                                             :event-bus (events/create-event-bus)})
+              gh      (fake-gh (atom []) true)
+              route   (fn [id]
+                        (with-redefs [github/run-gh-command gh
+                                      poller/run-gh gh]
+                          (handlers/route-comment monitor pr-info
+                                                  (assoc-in change-request [:comment :comment/id] id))))]
+          (is (= :fix-git-config-changed (:reason (route 31))))
+          (let [[result commands] (git-commands #(route 32))]
+            (is (= :fix-quarantined (:reason result)))
+            (is (= [] commands)))
+          (is (not (fs/exists? marker))))))))

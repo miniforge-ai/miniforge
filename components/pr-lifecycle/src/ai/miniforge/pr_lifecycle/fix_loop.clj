@@ -417,11 +417,11 @@
    - :run-gates-locally - Whether to run gates before push (default true)
    - :auto-resolve-comments - Whether to auto-resolve conversation threads (default true)
 
-   First, before any git command that can run a program the git
-   configuration names, the worktree must not be quarantined and its
-   configuration must be the approved one (`fix-trust/admission-refusal!`),
-   else :fix-quarantined or :fix-git-config-changed and no session
-   (:fix-config-unreadable or :fix-config-unverified when the
+   First, before any git command, the worktree must not be quarantined
+   (else :fix-quarantined), and before any that can run a program the git
+   configuration names, its configuration must be the approved one
+   (`fix-trust/admission-refusal!`), else :fix-git-config-changed and no
+   session (:fix-config-unreadable or :fix-config-unverified when the
    configuration or the approved one cannot be read).
    The base is pinned when the loop starts: the PR branch's tip on
    origin (`fix-head/remote-tip`). Before each attempt HEAD and the PR
@@ -460,11 +460,12 @@
         pr-id (:pr/id pr-info)
         branch (:pr/branch pr-info)
         git-env (release/local-git-env)
-        ;; Read and checked against the approved one before any git
-        ;; command that can run a program it names: ls-remote can run
-        ;; core.sshCommand.
-        config (fix-config/snapshot worktree-path git-env)
-        admission (fix-trust/admission-refusal! worktree-path config)
+        ;; Read, only when the worktree is not quarantined, and checked
+        ;; against the approved one before any git command that can run
+        ;; a program it names: ls-remote can run core.sshCommand.
+        snapshot (delay (fix-config/snapshot worktree-path git-env))
+        admission (fix-trust/admission-refusal! worktree-path snapshot)
+        config (when-not admission @snapshot)
         ;; Pinned once: every attempt measures from and commits onto the
         ;; PR branch's tip on origin, never the HEAD of the moment.
         tip (when-not admission (fix-head/remote-tip worktree-path branch))
