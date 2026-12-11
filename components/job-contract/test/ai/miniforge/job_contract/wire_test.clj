@@ -34,6 +34,12 @@
   [revision]
   (assoc-in (f/control-body "approval_decision") ["expected" "policy_revision"] revision))
 
+(def ^{:stratum 0} ^:private noncharacters
+  "Noncharacters as a JSON escape and as the string that escape reads as:
+   both ends of U+FDD0 to U+FDEF, the BMP's last two, U+1FFFE and U+10FFFF."
+  [["\\ufdd0" "\ufdd0"] ["\\ufdef" "\ufdef"] ["\\ufffe" "\ufffe"] ["\\uffff" "\uffff"]
+   ["\\ud83f\\udffe" "\ud83f\udffe"] ["\\udbff\\udfff" "\udbff\udfff"]])
+
 (defn- ^{:stratum 0} escaped
   "JSON of a submit carrying `inputs`, with each `@@` in it replaced by the
    JSON escape `escape`, so the text holds exactly what a client sent."
@@ -115,22 +121,36 @@
                                                            (assoc-in control [:expected :policy-revision] revision))))
             revision)))))
 
-(deftest ^{:stratum 1} test-unpaired-surrogates-are-refused
+(deftest ^{:stratum 1} test-forbidden-code-points-are-refused
   (testing "given an unpaired surrogate in a value, a key, deep inside, trailing a string or in a reason → invalid"
     (doseq [text [(escaped {"prompt" "@@"} "\\ud800")
                   (escaped {"@@" 1} "\\ud800")
                   (escaped {"a" {"b" [{"c" ["@@"]}]}} "\\ud800")
                   (escaped {"prompt" "Add a health check@@"} "\\ud800")
                   (escaped {"prompt" "@@ first"} "\\udc00")]]
-      (is (= :anomalies.job-contract/unpaired-surrogate (:anomaly/subtype (contract/read-submit text))) text))
+      (is (= :anomalies.job-contract/forbidden-code-point (:anomaly/subtype (contract/read-submit text))) text))
     (let [text (str/replace (f/->json (f/control-body "cancel" "payload" {"reason" "@@"})) "@@" "\\ud800")]
-      (is (= :anomalies.job-contract/unpaired-surrogate (:anomaly/subtype (contract/read-control text))))))
+      (is (= :anomalies.job-contract/forbidden-code-point (:anomaly/subtype (contract/read-control text))))))
   (testing "given a value whose string or key holds an unpaired surrogate → a fault on writing"
     (let [submit (contract/read-submit (f/->json (f/submit-body)))]
       (doseq [value [(assoc-in submit [:inputs "prompt"] "\ud800") (assoc-in submit [:inputs "\ud800"] 1)]]
-        (is (= [:fault :anomalies.job-contract/unpaired-surrogate]
+        (is (= [:fault :anomalies.job-contract/forbidden-code-point]
                ((juxt :anomaly/type :anomaly/subtype) (contract/write-value contract/SubmitRequest value)))
             (pr-str value)))))
+  (testing "given a noncharacter as a value or a key → invalid on reading, a fault on writing"
+    (let [submit (contract/read-submit (f/->json (f/submit-body)))]
+      (doseq [[escape character] noncharacters]
+        (doseq [text [(escaped {"prompt" "@@"} escape) (escaped {"@@" 1} escape)]]
+          (is (= :anomalies.job-contract/forbidden-code-point (:anomaly/subtype (contract/read-submit text))) text))
+        (doseq [value [(assoc-in submit [:inputs "prompt"] character) (assoc-in submit [:inputs character] 1)]]
+          (is (= [:fault :anomalies.job-contract/forbidden-code-point]
+                 ((juxt :anomaly/type :anomaly/subtype) (contract/write-value contract/SubmitRequest value)))
+              escape)))))
+  (testing "given the code point beside each end of a noncharacter range → read and written back as sent"
+    (doseq [character ["\ufdcf" "\ufdf0" "\ufffd" "\udbff\udffd"]
+            :let [submit (contract/read-submit (f/->json (f/submit-body "inputs" {"prompt" character})))]]
+      (is (= character (get-in submit [:inputs "prompt"])) (pr-str character))
+      (is (= submit (contract/read-submit (contract/write-value contract/SubmitRequest submit))) (pr-str character))))
   (testing "given an emoji, raw or as an escaped surrogate pair → read and written back as sent"
     (doseq [text [(f/->json (f/submit-body "inputs" {"prompt" "Ship it \ud83d\ude80"}))
                   (escaped {"prompt" "Ship it @@"} "\\ud83d\\ude80")]
