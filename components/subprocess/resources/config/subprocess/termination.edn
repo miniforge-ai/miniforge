@@ -4,6 +4,7 @@
 ;; boot time, in whole seconds, plus the start tick, so it can be off by up
 ;; to about 1 s either way: without a margin, a process that took the
 ;; group's id up to a second after the exit could read as started before
-;; it. 2 s covers that with room. A larger margin only refuses more stops,
-;; leaving members that started within it running; it never signals more.
+;; it. 2 s covers that with room; less than 1000 ms is refused when the
+;; config loads. A larger margin only refuses more stops, leaving members
+;; that started within it running; it never signals more.
 {:subprocess/ownership-margin-ms 2000}

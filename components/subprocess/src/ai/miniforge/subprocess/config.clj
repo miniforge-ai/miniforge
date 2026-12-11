@@ -48,8 +48,11 @@
   "config/subprocess/termination.edn")
 
 (def ^{:stratum 0} TerminationConfig
-  "The margin is a whole number of milliseconds, 0 or more."
-  [:map [:subprocess/ownership-margin-ms [:int {:min 0}]]])
+  "The margin is a whole number of milliseconds, at least 1000: a start
+   time the JDK reads on Linux can be off by up to about a second, so a
+   smaller margin would let a process started after the exit read as
+   started before it."
+  [:map [:subprocess/ownership-margin-ms [:int {:min 1000}]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 

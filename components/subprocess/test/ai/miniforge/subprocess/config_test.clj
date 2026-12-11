@@ -33,6 +33,18 @@
   (with-redefs [config/load-config-resource (constantly edn)]
     (#'sut/load-capture-config)))
 
+(deftest ^{:stratum 0} load-termination-config-test
+  (let [load-with #(with-redefs [config/load-config-resource (constantly %)]
+                     (#'sut/load-termination-config))]
+    (testing "given a file without the key → the default margin"
+      (is (= sut/default-ownership-margin-ms (:subprocess/ownership-margin-ms (load-with {})))))
+    (testing "given a margin of 1000 ms, the least that covers Linux's start-time error → that margin"
+      (is (= 1000 (:subprocess/ownership-margin-ms (load-with {:subprocess/ownership-margin-ms 1000})))))
+    (testing "given a margin below 1000 ms, or one that is not an integer → throws at load"
+      (doseq [bad [999 0 "2s"]]
+        (is (thrown? clojure.lang.ExceptionInfo (load-with {:subprocess/ownership-margin-ms bad}))
+            (pr-str bad))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} load-capture-config-test
