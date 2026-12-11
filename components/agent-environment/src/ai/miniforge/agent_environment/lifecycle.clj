@@ -162,8 +162,9 @@
    interrupt, even one this thread already consumed, and the call's end
    would then go unrecorded. An interrupt the call returned with, from a
    provider's answer or a pause cut short, or one that lands meanwhile, is
-   set again after."
-  [c operation acting lease call]
+   set again after. `settled` runs after the receipt, on the same thread,
+   its value ignored: telemetry that never delays or fails the receipt."
+  [c operation acting lease call & [settled]]
   (let [subject (receipt/lease-subject acting lease)
         forged (admission/tenant-refusal acting (:lease/tenant-id lease))
         {:keys [entry refusal admission]} (when-not forged (admission-check c operation acting lease))]
@@ -173,7 +174,9 @@
       refusal (controller/refuse! c subject operation refusal [])
       :else (let [result (support/answered call (controller/target entry))]
               (support/uninterruptible
-               #(controller/finish! c subject operation (support/cleared! c lease admission result)))))))
+               #(let [finished (controller/finish! c subject operation (support/cleared! c lease admission result))]
+                  (when settled (settled))
+                  finished))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -223,7 +226,9 @@
   "A provider without the readiness port is refused before any ledger change."
   [c acting lease declaration exit-code]
   (if (satisfies? protocol/ReadinessProvider (support/provider c))
-    (leased c :environment/judge acting lease #(judge/judged c acting lease % declaration exit-code))
+    (let [telemetry (volatile! nil)]
+      (leased c :environment/judge acting lease #(judge/judged c acting lease % declaration exit-code telemetry)
+              #(judge/spans-sent! c @telemetry)))
     (controller/refuse! c (receipt/lease-subject acting lease) :environment/judge
                         :anomalies.agent-environment/readiness-unsupported [])))
 

@@ -25,9 +25,11 @@
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.latency.interface :as latency]
    [ai.miniforge.execution-grant.interface :as grant]
    [clojure.test :refer [deftest is testing]]
-   [malli.core :as m])
+   [malli.core :as m]
+   [malli.error :as me])
   (:import
    [java.nio.file Files]
    [java.nio.file.attribute FileAttribute]
@@ -67,6 +69,11 @@
           unready #(do (some-> reads (swap! inc))
                        (cond-> % (.isBefore ^Instant @time ready-at) (assoc :observed/workloads [api])))]
       (env/fake-provider {:fake/observed-fn unready}))))
+
+(defn- ^{:stratum 0} kept
+  "A `:spans!` port that keeps each batch in `batches`."
+  [batches]
+  (fn [batch] (swap! batches conj batch) nil))
 
 (defn- ^{:stratum 0} leased-world
   "An environment on `(make-provider time)`, judged on the clock `time` with `options`; pauses go to `:slept`.
@@ -337,3 +344,34 @@
       (is (= :outcome/uncertain (stopped))))
     (testing "given the check ended → nothing left counted in flight"
       (is (= 0 (get-in @(:state (:controller/provider (:c w))) [(namespace-of w) :in-flight]))))))
+
+(deftest ^{:stratum 2} test-without-a-spans-port-the-judge-times-nothing
+  (let [timings (atom 0)
+        timed latency/timed
+        counting (fn [& args] (swap! timings inc) (apply timed args))]
+    (with-redefs [latency/timed counting]
+      (testing "given no :spans! → no timing, the same verdict, nothing counted as failed"
+        (let [w (leased-world (faked {}) {})]
+          (is (= [true nil 0] (outcome (judge w one-check))))
+          (is (= [0 {:telemetry/failures 0 :telemetry/last nil}] [@timings (env/telemetry-failures (:c w))]))))
+      (testing "given a :spans! → the call is timed"
+        (judge (leased-world (faked {}) {:spans! (kept (atom []))}) one-check)
+        (is (pos? @timings)))))
+  (testing "given a :spans! that is not a function → invalid input, naming it"
+    (let [w (fx/world (env/fake-provider) :isolation/shared-kernel)
+          refused (faults/controller-over w (get-in w [:c :controller/ledger]) {:spans! :not-a-function})]
+      (is (= :invalid-input (:anomaly/type refused)))
+      (is (contains? (me/humanize (get-in refused [:anomaly/data :explain])) :spans!)))))
+
+(deftest ^{:stratum 2} test-a-failing-spans-port-is-counted-and-changes-nothing
+  (doseq [[label spans! kind reason] [["throws" (fn [_] (throw (RuntimeException. "sink down")))
+                                       :fault :anomalies.agent-environment/spans-refused]
+                                      ["returns an anomaly" (fn [_] (anomaly/anomaly :unavailable "sink down" {}))
+                                       :unavailable nil]]]
+    (testing (str "given a :spans! that " label " → the verdict and receipt as without it, the failure counted")
+      (let [w (leased-world (faked {}) {:spans! spans!})
+            verdicts [(outcome (judge w one-check)) (outcome (judge w one-check))]
+            {:telemetry/keys [failures last]} (env/telemetry-failures (:c w))]
+        (is (= [[true nil 0] [true nil 0]] verdicts))
+        (is (= [:outcome/applied :outcome/applied] (fx/outcomes w :environment/judge)))
+        (is (= [2 kind reason] [failures (:anomaly/type last) (anomaly/subtype last)]))))))
