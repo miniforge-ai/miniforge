@@ -39,7 +39,8 @@
    is now within budget at 3 real layers.
 
    Layer 0: Parsing/config primitives — group-dotted-keys,
-     slug->rule-id/title, normalize-globs, format-pack-version,
+     slug->rule-id/title, normalize-globs, first-invalid-glob,
+     format-pack-version,
      validate-no-duplicate-slugs, parse-mdc, export-canonical-taxonomy,
      build-categories
    Layer 1: mdc->rule
@@ -51,6 +52,7 @@
      .standards/                                 — source .mdc files (input)"
   (:require
    [ai.miniforge.messages.interface :as messages]
+   [ai.miniforge.policy-pack.glob :as glob]
    [ai.miniforge.policy-pack.mdc-compiler.agent-behavior :as agent-behavior]
    [ai.miniforge.policy-pack.mdc-compiler.dewey :as dewey]
    [ai.miniforge.policy-pack.mdc-compiler.frontmatter :as frontmatter]
@@ -80,9 +82,9 @@
          (translate message-key {:filename filename :key k :value value}))))
 
 (defn- ^{:stratum 0} rule-failure
-  "The `mdc->rule` failure result for `filename` and the exception it hit."
-  [filename ^Exception e]
-  (merge (schema-validation/failure :rule (.getMessage e))
+  "The `mdc->rule` failure result for `filename` with error `message`."
+  [filename message]
+  (merge (schema-validation/failure :rule message)
          {:filename filename}))
 
 ;; Detection and remediation config builders
@@ -138,6 +140,16 @@
     (string? globs-raw)     [globs-raw]
     (sequential? globs-raw) (vec globs-raw)
     :else                   nil))
+
+(defn- ^{:stratum 0} first-invalid-glob
+  "The first pattern `glob/valid?` refuses, as `{:key k :pattern p}`, from
+   `globs-by-key`, pairs of a frontmatter key and its normalized globs; nil
+   when every pattern compiles."
+  [globs-by-key]
+  (first (for [[k patterns] globs-by-key
+               pattern      patterns
+               :when        (not (glob/valid? pattern))]
+           {:key k :pattern pattern})))
 
 (defn- ^{:stratum 0} format-pack-version
   "Generate a DateVer version string (YYYY.MM) from the current date."
@@ -270,6 +282,9 @@
           phases       (dewey/dewey->phases dewey)
           globs        (normalize-globs (get fm "globs"))
           exclude-globs (normalize-globs (get fm "excludeGlobs"))
+          ;; A glob that does not compile matches no path; as an exclusion
+          ;; it would scan the files it names, so the file is refused.
+          invalid-glob (first-invalid-glob [["globs" globs] ["excludeGlobs" exclude-globs]])
           applies-to   (cond-> {:phases phases}
                          (seq globs) (assoc :file-globs globs)
                          (seq exclude-globs) (assoc :exclude-globs exclude-globs))
@@ -335,19 +350,25 @@
                                         nested-params nested-blocks)
           warnings        (into nested-warnings list-warnings)]
 
-      (schema-validation/success :rule rule
-                                 (when (seq warnings)
-                                   {:warnings warnings})))
+      (if invalid-glob
+        (let [failed-warnings (into (key-warnings t :mdc/nested-block-compile-failed
+                                                  {:filename filename} nested-blocks)
+                                    list-warnings)]
+          (cond-> (rule-failure filename (t :mdc/invalid-glob invalid-glob))
+            (seq failed-warnings) (assoc :warnings failed-warnings)))
+        (schema-validation/success :rule rule
+                                   (when (seq warnings)
+                                     {:warnings warnings}))))
 
     (catch Exception e
       (let [nested-params   {:filename filename}
             nested-warnings (key-warnings t :mdc/nested-block-compile-failed
                                           nested-params nested-blocks)
             warnings        (into nested-warnings list-warnings)]
-        (cond-> (rule-failure filename e)
+        (cond-> (rule-failure filename (.getMessage e))
           (seq warnings) (assoc :warnings warnings))))))
   (catch Exception e
-    (rule-failure filename e))))
+    (rule-failure filename (.getMessage e)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

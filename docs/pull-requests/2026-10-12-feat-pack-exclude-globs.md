@@ -35,7 +35,8 @@ own examples, and a pattern using one matched nothing.
    class every character is literal: `\`, `&`, `^`, `[` and `]` are escaped. Outside a class, `\` makes the next
    character literal, as in `PathMatcher`, so `src/file\?.clj` matches only `src/file?.clj`. A literal outside the
    BMP, such as an emoji, is quoted as one code point rather than two surrogate halves, so it matches itself. An
-   uncompilable pattern, including one ending in `\`, matches nothing instead of throwing. A `}` outside a brace
+   uncompilable pattern, including one ending in `\`, matches nothing instead of throwing, and loading refuses a
+   rule that carries one (Malformed Globs below). A `}` outside a brace
    group is a literal, as in `PathMatcher`, so `a}b` matches `a}b`. The regex is compiled with DOTALL, so `**`
    crosses a newline in a path, which git allows: `vendor/**` excludes `vendor/x<newline>y.js`. The `.mdc`
    frontmatter parser splits an inline array only at commas outside quotes, brace groups and character classes, so
@@ -72,6 +73,8 @@ Measured over this repo's 6,439 tracked paths and the 63 rules of the shipped pa
 4. Patterns with `?`, braces or classes now match. No rule in the shipped pack uses them.
 5. A whole-repo scan (`miniforge scan --semantic`) no longer reads untracked or ignored files, files under `.git/`,
    or files inside a submodule. The counts above are over tracked paths, so they do not change.
+6. A `.mdc` file whose `globs` or `excludeGlobs` holds a pattern that does not compile no longer compiles, and an
+   EDN pack with one fails schema validation. The shipped packs and the pinned standards have none.
 
 ## Glob Classes in Inline Arrays
 
@@ -121,6 +124,30 @@ each selected file into the LLM prompt. Main's `**/*` already reached ignored fi
 
 The changed-files judge, which the workflow gate uses, takes its files from the caller and is unchanged.
 
+## Malformed Globs
+
+A glob that does not compile matches no path. In `excludeGlobs` that scans every file the rule meant to skip, and
+nothing reported it. The matcher treats each shape the same in `globs` and `excludeGlobs`:
+
+1. An unclosed group (`vendor/{a,b`), a nested group (`{a,{b,c}}`), a trailing `\`, a class holding `/`
+   (`a[b/c]d`) and a reversed range (`[z-a]`) do not compile. `PathMatcher` refuses each of them too.
+2. An empty alternative compiles and matches the empty string, as under `PathMatcher`: `a{}b` matches `ab`, and
+   `config{,.local}.edn` matches `config.edn` and `config.local.edn`. It stays valid. `{,x}` is a real idiom, and
+   refusing `{}` alone would be arbitrary.
+3. A `}` outside a group is a literal, as before.
+
+`glob/valid?` tells whether a pattern compiles. Loading refuses a rule whose pattern does not:
+
+1. The rule schema checks every `:file-globs` and `:exclude-globs` pattern. The error sits at the pattern's index
+   and names it: `'vendor/{a,b' is not a valid glob …`. The policy-pack loader validates EDN packs against it.
+2. `mdc->rule` fails the file: `frontmatter excludeGlobs has 'vendor/{a,b', which is not a valid glob …`. The pack
+   compiles without that rule and lists the failure in its warnings, which `bb standards:pack` prints.
+3. Two paths still skip both checks, so a bad pattern from them still matches nothing. The CLI reads an EDN pack
+   named by `--pack` or `:repo/packs` without schema validation. The scanners that compile a standards directory
+   at run time drop the pack's warnings, so a refused rule is missing without notice there.
+
+All 225 globs in the bundled packs, and every glob in the 63 pinned `.mdc` files, compile.
+
 ## Testing Plan
 
 1. On the merged tree, run the suites of every touched component and of every caller of a changed function. The
@@ -160,6 +187,12 @@ The changed-files judge, which the workflow gate uses, takes its files from the 
       `GIT_INDEX_FILE` pointing at another repository in the environment `sh` inherits, a scan of the `pkg/`
       subdirectory still selects only its own tracked file. Each variable alone changes what git lists there:
       another index's paths, an untracked file of the scan root, or the whole index without the `pkg/` prefix.
+   10. `glob_test` (`malformed-pattern-test`): each malformed shape is not `valid?`, matches nothing, and
+       `PathMatcher` refuses it; the empty alternatives are valid and match as under `PathMatcher`. `schema_test`:
+       a bad pattern under either key fails `RuleApplicability`, the error at its index names it, and the valid
+       pattern beside it has none. `mdc_compiler_test`: an unclosed and a nested group in `excludeGlobs`, and an
+       unclosed group in `globs`, fail the file and name the key and pattern. In a pack the bad file counts as
+       failed, its warning names the pattern, and the good file compiles.
 4. The behavior-change counts above come from a Babashka script that runs both selections over `git ls-files`.
 5. Mutants of the tracked-file restriction, each loaded over `selection` in one JVM and run against
    `selection_test`; the source file was never edited, and its SHA-256 matched before and after:
@@ -187,6 +220,15 @@ The changed-files judge, which the workflow gate uses, takes its files from the 
    1. No strip, the inherited environment passed whole: killed (all three variables).
    2. `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` dropped from the list, each as its own mutant: each killed.
    3. `shell/*sh-env*` ignored, the process environment used: killed by the `safe.directory` test.
+8. Mutants of the glob refusal, loaded the same way and run against `glob_test`, `schema_test`, `mdc_compiler_test`
+   and `selection_test`; all four source files' SHA-256 matched before and after:
+   1. The schema back to `[:vector string?]` for both keys: killed.
+   2. `mdc->rule` checking no glob: killed.
+   3. `mdc->rule` checking only `globs`, or only `excludeGlobs`, each as its own mutant: each killed.
+   4. `valid?` accepting every string: killed.
+9. The policy-pack, compliance-scanner and semantic-analyzer suites with the cli `scan-test`: 488 tests, 5133
+   assertions, all passing. The gate, governance-provenance, `phase.agent-behavior-test`, cli
+   `command-exit-code-test` and mcp-context-server context-cache suites: 405 tests, 1640 assertions, all passing.
 
 ## Deployment Plan
 
@@ -208,4 +250,5 @@ on those rules upstream.
 - [x] Selection changes measured rule by rule over this repo
 - [x] Whole-repo scans read only files Git tracks
 - [x] A tracked-file listing that fails inside a work tree is reported, not taken for an empty scan
+- [x] A rule glob that does not compile is refused at load, and the error names the pattern
 - [x] Suites of touched components and callers green on the merged tree

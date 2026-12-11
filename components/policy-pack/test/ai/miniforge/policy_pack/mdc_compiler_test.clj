@@ -555,6 +555,34 @@
           rule (:rule (sut/mdc->rule "test.mdc" content))]
       (is (not (contains? (:rule/applies-to rule) :exclude-globs))))))
 
+(deftest ^{:stratum 0} mdc->rule-invalid-glob-refused-test
+  (testing "a glob that does not compile fails the file, naming the key and the pattern, rather than compiling a
+            rule whose pattern matches no path: as an exclusion it would scan the files it names"
+    (doseq [[k pattern] [["excludeGlobs" "vendor/{a,b"]
+                         ["excludeGlobs" "{a,{b,c}}/**"]
+                         ["globs" "src/**/*.{clj"]]]
+      (let [content (str "---\ndewey: \"001\"\n" k ":\n  - \"" pattern "\"\n---\nBody")
+            result  (sut/mdc->rule "x.mdc" content)]
+        (is (false? (:success? result)) pattern)
+        (is (nil? (:rule result)) pattern)
+        (is (str/includes? (str (:error result)) (str k " has '" pattern "'")) pattern))))
+
+  (testing "in a pack, the refused file counts as failed and its warning names the pattern; the rest compile"
+    (let [tmp-dir (doto (java.io.File/createTempFile "mdc-test" "") .delete .mkdirs)
+          good    (java.io.File. tmp-dir "good.mdc")
+          bad     (java.io.File. tmp-dir "bad.mdc")]
+      (try
+        (spit good "---\ndewey: \"001\"\n---\nBody")
+        (spit bad "---\ndewey: \"001\"\nexcludeGlobs:\n  - \"vendor/{a,b\"\n---\nBody")
+        (let [result (sut/compile-standards-pack (str tmp-dir))]
+          (is (= [:std/good] (mapv :rule/id (get-in result [:pack :pack/rules]))))
+          (is (= 1 (:failed-count result)))
+          (is (some #(str/includes? % "bad.mdc: frontmatter excludeGlobs has 'vendor/{a,b'") (:warnings result))))
+        (finally
+          (.delete good)
+          (.delete bad)
+          (.delete tmp-dir))))))
+
 (deftest ^{:stratum 0} mdc->rule-error-handling-test
   (testing "returns failure result on exception"
     ;; Force an error by passing something that will cause parse issues

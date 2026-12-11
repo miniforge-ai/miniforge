@@ -41,8 +41,13 @@
    Inside a class, every character is a literal: `&` does not form Java's
    intersection operator, so a class cannot silently match nothing. A
    class containing the separator is rejected rather than rewritten, so
-   the pattern matches nothing instead of quietly becoming a different
-   pattern.
+   it cannot quietly become a different pattern.
+
+   A pattern that does not compile, such as an unclosed or nested `{`
+   group, a trailing `\\` or a class containing `/`, matches no path. In
+   `excludeGlobs` that silently scans the files it names, so a rule
+   carrying one is refused when it loads: the rule schema and the `.mdc`
+   compiler both test each pattern with `valid?`.
 
    One deliberate difference from `java.nio.file.PathMatcher`: `**/x`
    matches a root-level `x` here, because `**/` stands for *zero* or more
@@ -53,7 +58,7 @@
 
    Layer 0: glob->regex (the translator)
    Layer 1: pattern->matcher (memoized compile)
-   Layer 2: matches?"
+   Layer 2: matches?, valid?"
   (:require
    [ai.miniforge.policy-pack.glob.char-class :as char-class]
    [clojure.string :as str]))
@@ -185,7 +190,9 @@
   "Whether `path` matches the glob `pattern`.
 
    A pattern that cannot be compiled matches nothing rather than
-   throwing — a bad glob must not take down a scan.
+   throwing. Loading refuses a rule that carries one: the rule schema and
+   the `.mdc` compiler both apply `valid?`. A rule that skipped both, such
+   as one from an EDN pack read without schema validation, still gets here.
 
    Arguments:
    - pattern - Glob pattern
@@ -196,6 +203,15 @@
   [pattern path]
   (boolean (when-let [re (pattern->matcher pattern)]
              (re-matches re (str path)))))
+
+(defn ^{:stratum 2} valid?
+  "Whether `pattern` is a string glob that compiles, so `matches?` can apply
+   it. Nested or unclosed `{` groups, a trailing `\\`, a class containing
+   `/` and a reversed class range do not compile. An empty alternative
+   does, as under PathMatcher: `a{}b` matches `ab`, and `x{,.bak}` matches
+   `x` and `x.bak`."
+  [pattern]
+  (and (string? pattern) (some? (pattern->matcher pattern))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

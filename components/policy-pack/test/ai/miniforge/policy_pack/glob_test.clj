@@ -217,6 +217,27 @@
       (is (true? (sut/matches? "src/**/*.ts" "src/a/b.ts")))
       (is (true? (nio-matches? "src/**/*.ts" "src/a/b.ts"))))))
 
+(deftest ^{:stratum 1} malformed-pattern-test
+  (testing "a pattern that does not compile is not `valid?` and matches nothing, and PathMatcher refuses it too: an
+            unclosed or nested brace group, a trailing escape, a class holding `/`, a reversed class range. Rule
+            loading refuses these, since as an exclusion they would exclude nothing"
+    (doseq [pattern ["vendor/{a,b" "{a,{b,c}}/**" "{{a}}" "docs\\" "a[b/c]d" "[z-a]"]]
+      (is (false? (sut/valid? pattern)) pattern)
+      (is (false? (sut/matches? pattern "vendor/a")) pattern)
+      (is (thrown? Exception (nio-matches? pattern "x")) pattern)))
+
+  (testing "an empty alternative compiles and matches the empty string, as under PathMatcher"
+    (doseq [[pattern path expected] [["a{}b" "ab" true]
+                                     ["a{}b" "a{}b" false]
+                                     ["config{,.local}.edn" "config.edn" true]
+                                     ["config{,.local}.edn" "config.local.edn" true]]]
+      (is (true? (sut/valid? pattern)) pattern)
+      (is (= expected (sut/matches? pattern path) (nio-matches? pattern path)) (str pattern " vs " path))))
+
+  (testing "a pattern that is not a string is not valid"
+    (is (false? (sut/valid? nil)))
+    (is (false? (sut/valid? 42)))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (clojure.test/run-tests 'ai.miniforge.policy-pack.glob-test)

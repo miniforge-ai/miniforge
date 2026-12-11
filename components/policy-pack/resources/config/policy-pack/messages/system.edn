@@ -51,5 +51,13 @@
   :mdc/compile-failed
   "Failed to compile {filename}: {error}"
 
+  ;; A rule glob that does not compile would match no path; in excludeGlobs
+  ;; that scans the files the rule meant to skip, so loading refuses it.
+  :mdc/invalid-glob
+  "frontmatter {key} has '{pattern}', which is not a valid glob (for example an unclosed or nested brace group, a trailing backslash, or a '/' in a character class). It would match no path, so the rule is not compiled."
+
+  :schema/invalid-glob
+  "'{pattern}' is not a valid glob (for example an unclosed or nested brace group, a trailing backslash, or a '/' in a character class); it would match no path"
+
   :mdc/always-inject-no-phases
   "Some always-inject rules have no applicable phases (Dewey 900 meta range)"}}
