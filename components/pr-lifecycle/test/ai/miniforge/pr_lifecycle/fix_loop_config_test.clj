@@ -288,7 +288,46 @@
           (is (= ["worktree-helpers" "helper-files"] (:changed result))))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 1} ssh-or-gpg-config-changed-in-a-session-is-refused-test
+  (doseq [[how change!] {:ssh-config  #(spit (io/file % ".ssh" "config") "Host *\n  ProxyCommand false\n" :append true)
+                         :nested-file #(spit (io/file % ".ssh" "nested") "Host *\n  ProxyCommand false\n")
+                         :gpg-conf    #(do (io/make-parents (io/file % ".gnupg" "gpg.conf"))
+                                           (spit (io/file % ".gnupg" "gpg.conf") "no-greeting\n"))}]
+    (testing (str (name how) ": with HOME a temp dir, the session changes ~/.ssh/config, a file it includes through another, or adds ~/.gnupg/gpg.conf: refused before any gate")
+      (let [{:keys [base dir] :as co} (checkout!)
+            home (str (fs/path base "home"))
+            env (-> (release/local-git-env) (assoc "HOME" home) (dissoc "GNUPGHOME"))]
+        (try
+          (io/make-parents (io/file home ".ssh" "conf.d" "a"))
+          (spit (io/file home ".ssh" "config") "Include conf.d/*\n")
+          (spit (io/file home ".ssh" "conf.d" "a") "Include nested\n")
+          (spit (io/file home ".ssh" "nested") "Host x\n")
+          (is (contains? (with-redefs [release/local-git-env (constantly env)] (fix-trust/approve! dir)) :keys))
+          (let [result (run-session! dir #(change! home) {#'release/local-git-env (constantly env)})]
+            (is (refused-before-commit? co result))
+            (is (= ["helper-files"] (:changed result))))
+          (finally (fs/delete-tree base)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} a-helper-file-rewritten-after-the-commit-stops-the-push-test
+  (testing "a process the session left running rewrites ssh, found on PATH, after the commit: the commit is left unpushed"
+    (let [{:keys [base dir remote head]} (checkout!)]
+      (try
+        (let [{:keys [target env]} (helper-outside! :path-ssh base dir)
+              commit fix/commit-fix
+              commit-then-rewrite (fn [& args]
+                                    (let [result (apply commit args)]
+                                      (spit target "#!/bin/sh\nexit 1\n")
+                                      result))]
+          (with-redefs [release/local-git-env (constantly env)] (fix-trust/approve! dir))
+          (let [result (run-fix! dir (fn []) {#'release/local-git-env (constantly env)
+                                              #'fix/commit-fix commit-then-rewrite})]
+            (is (= :fix-git-config-changed (:reason result)))
+            (is (= ["helper-files"] (:changed result)))
+            (is (= (git! dir "rev-parse" "HEAD") (:unpushed-commit result)))
+            (is (= head (git! remote "rev-parse" "fix/x")))))
+        (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 2} a-helper-file-rewritten-in-a-session-is-refused-test
   (doseq [how [:script-operand :program :env-command :path-ssh]]
