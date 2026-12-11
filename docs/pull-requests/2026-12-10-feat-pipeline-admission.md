@@ -32,7 +32,10 @@ reuse, and survives JSON.
    1. Refuses, as `:invalid-input` anomalies, through `checks`: a request
       off the schema; a
       value that is not plain data (a function, record, atom, Java
-      collection or mutable number such as an `AtomicLong`) or whose EDN does not read back equal (a keyword with a
+      collection, mutable number such as an `AtomicLong`, or a collection
+      of a type EDN does not read, such as a sorted map: its comparator is
+      a function, and a custom one can make the `assoc` of `:stage/id`
+      replace another key) or whose EDN does not read back equal (a keyword with a
       space, a float, NaN) or does not encode to UTF-8 without loss (a lone
       UTF-16 surrogate, which UTF-8 writes as `?`, so `"k?"` and the
       surrogate would share run ids, stage ids and hashes); a map with a collection as a key, which content
@@ -113,12 +116,13 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       `100M`, `0.0`) are admitted, and the same request reuses the plan.
       A request key with a surrogate pair is admitted, with a run id apart
       from `"k?"`.
-   7. Thirty-one invalid requests or priors each give their own reason,
+   7. Thirty-three invalid requests or priors each give their own reason,
       including collection map keys in inputs and in a stage config,
       numbers spelled apart in inputs (also with a prior under the same
       key), the environment and a stage config (Float negative zero among
       them), a lone surrogate in the request key and in a stage name, an
-      `AtomicLong` in a stage config, and
+      `AtomicLong` in a stage config, a stage written as a sorted map, a
+      stage config sorted by a custom comparator, and
       a prior altered after
       admission (another stage config, another run id, an equal `10N` or
       `AtomicLong` in place of `10`, hashes as a record, a version of
@@ -131,14 +135,15 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
    pipeline hash: a self-dependent stage, a duplicate stage, stages inside
    the pipeline info) each give their reason; encoding refuses a non-plan,
    a plan holding an atom or an `AtomicLong`, a plan whose hashes are a
-   record or whose version is an `AtomicLong`, a plan with a foreign run
+   record or whose version is an `AtomicLong`, a plan whose stage config
+   is a sorted map, a plan with a foreign run
    id, and a plan whose
    stage config changed after admission, and a plan whose stage config
    holds an Instant and a Date for one moment (`:wire/not-admitted`, not
    an exception).
 3. Mutation checks: disabling the rebuild check, the field agreement
-   check, the plain-data, read-back, UTF-8, collection-key or
-   number-spelling
+   check, the plain-data (or its collection-class part), read-back,
+   UTF-8, collection-key or number-spelling
    check, hashing before the checks in `rebuilds?`, skipping the
    admission checks on a prior's request, the whole-plan value check or
    its number-spelling part, copying the

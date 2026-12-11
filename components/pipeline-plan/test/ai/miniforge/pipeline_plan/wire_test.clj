@@ -90,6 +90,7 @@
              [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :at] same-moment)]
              [:wire/not-admitted (assoc-in admitted [:plan/stages 0 :stage/config :limit] (java.util.concurrent.atomic.AtomicLong. 10))]
              [:wire/not-admitted (update admitted :plan/hashes map->Hashes)]
+             [:wire/not-admitted (update-in admitted [:plan/stages 0 :stage/config] (partial into (sorted-map)))]
              [:wire/not-admitted (assoc admitted :plan/version (java.util.concurrent.atomic.AtomicLong. 1))]]]
       (is (= reason (refusal-reason (plan/encode value))) (pr-str reason)))))
 

@@ -51,14 +51,20 @@
     :else                              false))
 
 (defn- ^{:stratum 0} plain-node?
-  "True for a Clojure collection that is not a record, and for nil, strings,
+  "True for the collections EDN reads (hash maps, vectors, hash sets, lists,
+   and the map entries a map's seq holds), and for nil, strings,
    characters, keywords, symbols, booleans, immutable numbers and UUIDs.
-   Functions, atoms, records, Java collections, mutable numbers (an
-   AtomicLong prints and compares as its integer, so read-back passes it)
-   and other objects are not plain data."
+   Functions, atoms, records, sorted collections (their comparator is a
+   function, and a custom one can make assoc replace a key instead of
+   adding one), other collection types, Java collections, mutable numbers
+   (an AtomicLong prints and compares as its integer, so read-back passes
+   it) and other objects are not plain data."
   [x]
   (if (coll? x)
-    (not (record? x))
+    (contains? #{clojure.lang.PersistentArrayMap clojure.lang.PersistentHashMap
+                 clojure.lang.PersistentVector clojure.lang.MapEntry clojure.lang.PersistentHashSet
+                 clojure.lang.PersistentList clojure.lang.PersistentList$EmptyList}
+               (class x))
     (or (nil? x) (string? x) (char? x) (keyword? x) (symbol? x) (boolean? x) (uuid? x)
         (contains? #{java.lang.Long java.lang.Integer java.lang.Short java.lang.Byte
                      java.lang.Double java.lang.Float java.math.BigInteger java.math.BigDecimal
