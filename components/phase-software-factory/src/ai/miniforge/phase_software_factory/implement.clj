@@ -438,6 +438,9 @@
         turn-cut? (implement-result/turn-cut-in-result? impl-result)
         ;; Nor a network drop or backend timeout: its files may be mid-write.
         infra-timeout? (implement-result/infra-timeout-in-result? impl-result)
+        ;; Nor a turn the session check stopped: its curator would run git
+        ;; on what the session left.
+        session-stopped? (implement-result/session-stopped-in-result? impl-result)
         ;; Curator post-processes the implementer's environment writes into a
         ;; structured :code artifact. The environment is the artifact, so we
         ;; invoke the curator regardless of the implementer's self-reported
@@ -446,7 +449,7 @@
         ;; the implementer truly wrote nothing, the curator fast-fails with a
         ;; clear "no files" error instead of silently retrying.
         curator-result
-        (if (or cancelled-turn? turn-cut? infra-timeout?)
+        (if (or cancelled-turn? turn-cut? infra-timeout? session-stopped?)
           impl-result
           (try
             (agent/curate-implement-output
