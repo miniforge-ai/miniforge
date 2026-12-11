@@ -73,13 +73,16 @@
 (deftest ^{:stratum 1} test-cursor-reads-back
   (testing "given a cursor the service spelled → its position and hash, the position a long"
     (is (= {:position 3 :history-hash f/digest} (contract/read-cursor (contract/cursor 3 f/digest))))
-    (is (= largest-position (:position (contract/read-cursor (contract/cursor largest-position f/digest))))))
+    (let [{:keys [position]} (contract/read-cursor (contract/cursor largest-position f/digest))]
+      (is (= largest-position position))
+      (is (instance? Long position))))
   (testing "given no cursor text, a malformed one or one too long for a long → invalid, nothing read"
     (doseq [bad [nil "" (str "01." f/digest) (contract/cursor (inc largest-position) f/digest)
                  (contract/cursor 1 "ab")]]
-      (is (= {:anomaly/type :invalid-input :anomaly/data {}}
-             (select-keys (contract/read-cursor bad) [:anomaly/type :anomaly/data]))
-          (pr-str bad)))))
+      (let [refusal (contract/read-cursor bad)]
+        (is (= {:anomaly/type :invalid-input :anomaly/data {}} (select-keys refusal [:anomaly/type :anomaly/data]))
+            (pr-str bad))
+        (is (not (and (seq bad) (str/includes? (:anomaly/message refusal) bad))) (pr-str bad))))))
 
 (deftest ^{:stratum 1} test-cursor-spelling
   (testing "given a position and a history hash → one canonical spelling, which fits a long"
@@ -133,8 +136,12 @@
                    (job :domain {:state :approved})
                    (job :execution {:state :completed :attempt 1 :accepted true})]]
       (is (= :fault (:anomaly/type (contract/write-value contract/Job value))) (pr-str value))))
-  (testing "given a workflow list without its workflows → a fault, no text"
-    (is (= :fault (:anomaly/type (contract/write-value contract/Workflows {}))))))
+  (testing "given a workflow list without its workflows, or a job ref, list or page with a field added → a fault"
+    (doseq [[schema value] [[contract/Workflows {}]
+                            [contract/Workflows {:workflows [] :tenant-id run-id}]
+                            [contract/JobRef {:run-id run-id :tenant-id run-id}]
+                            [contract/EventsPage {:events [] :cursor cursor :tenant-id run-id}]]]
+      (is (= :fault (:anomaly/type (contract/write-value schema value))) (pr-str value)))))
 
 (deftest ^{:stratum 2} test-policy-revision-is-opaque
   (testing "given a job or a pending approval whose revision has a space → a fault, no text"

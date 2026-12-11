@@ -73,7 +73,8 @@
 
 (defn ^{:stratum 0} event-record
   "`event` as job-contract's `Event` record. An :invalid-input anomaly for
-   an event of another shape."
+   an event job-run's `Event` schema refuses; whether the state belongs to
+   its dimension, the contract checks when it writes the record."
   [event]
   (or (refusal/invalid schema/Event event)
       (projection/event event)))

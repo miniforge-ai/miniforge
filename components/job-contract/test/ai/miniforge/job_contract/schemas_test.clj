@@ -56,8 +56,10 @@
 (deftest ^{:stratum 0} test-unknown-schema-is-not-found
   (testing "given a name no body has → not found, naming only the name asked for"
     (doseq [name ["jobs" "Job" "" nil]]
-      (is (= {:anomaly/type :not-found :anomaly/data {:schema/name name}}
-             (select-keys (contract/schema-document name) [:anomaly/type :anomaly/data]))))))
+      (let [refusal (contract/schema-document name)]
+        (is (= {:anomaly/type :not-found :anomaly/data {:schema/name name}}
+               (select-keys refusal [:anomaly/type :anomaly/data])))
+        (is (not (and (seq name) (str/includes? (:anomaly/message refusal) name))) name)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
