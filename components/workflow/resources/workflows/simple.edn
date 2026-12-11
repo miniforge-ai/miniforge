@@ -35,7 +35,7 @@
  ;; Each phase resolves behavior from the phase registry
  :workflow/pipeline
  [{:phase :plan}       ; Uses registry defaults: planner agent, 3 iterations
-  {:phase :implement}  ; Uses registry defaults: implementer agent, [:syntax :lint] gates
+  {:phase :implement}  ; Uses registry defaults: implementer agent and the implement gates in config/phase/defaults.edn
   {:phase :done}]      ; Terminal phase
 
  ;; Optional: global config overrides

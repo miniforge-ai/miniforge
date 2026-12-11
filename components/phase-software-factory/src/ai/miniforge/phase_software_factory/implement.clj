@@ -20,7 +20,7 @@
 
    Generates code artifacts from plans.
    Agent: :implementer
-  Default gates: [:syntax :lint]"
+  Default gates: :implement :gates in config/phase/defaults.edn"
   (:require
    [ai.miniforge.phase.interface :as phase]
    [ai.miniforge.phase.interface.gate :as phase-gate]
