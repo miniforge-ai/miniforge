@@ -25,7 +25,8 @@
    [clojure.edn :as edn]
    [clojure.java.io :as io]
    [malli.core :as m]
-   [malli.error :as me]))
+   [malli.error :as me]
+   [slingshot.slingshot :refer [throw+ try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -41,13 +42,13 @@
   "The ceilings `source` holds, or an `unreadable-ceilings` fault when it is
    missing or not EDN. `source` is anything `slurp` reads."
   [source]
-  ;; Plain try (rule 211, exemption 1): job-service has no slingshot
-  ;; dependency, and this is its only catch.
-  (try
-    (:job-service/ceilings (edn/read-string (slurp source)))
-    (catch Exception e
-      (let [data {:source (str source) :cause (ex-message e)}]
-        (refusal/refusal :fault :anomalies.job-service/unreadable-ceilings data)))))
+  ;; `Object` also matches ex-info under try+; an Error is left to propagate.
+  (try+
+   (:job-service/ceilings (edn/read-string (slurp source)))
+   (catch Error _ (throw+))
+   (catch Object _
+     (let [data {:source (str source) :cause (ex-message (:throwable &throw-context))}]
+       (refusal/refusal :fault :anomalies.job-service/unreadable-ceilings data)))))
 
 (defn ^{:stratum 0} above
   "Nil when no limit in `resources` is above its ceiling; else

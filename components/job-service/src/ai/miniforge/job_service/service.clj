@@ -71,12 +71,17 @@
        :submission/request-digest digest
        :submission/admission admission})))
 
-(defn ^{:stratum 0} replayed
-  "Nil for a run this submit created. A replay answers the stored run as it
-   is now, so the principal must also be let read it."
-  [svc acting admitted]
-  (when-not (:job-store/created? admitted)
-    (access/allowed svc acting :run/read (access/own-run acting))))
+(defn ^{:stratum 0} receipt
+  "The answer to a submit that created or replayed `run`. A replay answers
+   the run as it is now, so it needs the Authorizer's leave to read the
+   run; without it, the answer holds only the run id."
+  [svc acting {:job-store/keys [run created?]}]
+  (let [may-read (when-not created? (access/allowed svc acting :run/read (access/own-run acting)))
+        id-only {:job-service/run-id (:run/id run) :job-service/created? false}]
+    (cond
+      (= :anomalies.job-service/forbidden (anomaly/subtype may-read)) id-only
+      (anomaly/anomaly? may-read) may-read
+      :else (anomaly/let-ok [job (job-run/job run)] {:job-service/job job :job-service/created? created?}))))
 
 (defn ^{:stratum 0} created
   "The store's answer to a create, with the refusals a caller acts on as
@@ -132,10 +137,8 @@
                    _ (published (:workflows svc) (:workflow request))
                    _ (ceiling/above (:ceilings svc) (:resources request))
                    pending (submission svc acting decision idempotency-key request)
-                   admitted (created (job-store/create-run! (:store svc) pending))
-                   _ (replayed svc acting admitted)
-                   job (job-run/job (:job-store/run admitted))]
-    {:job-service/job job :job-service/created? (:job-store/created? admitted)}))
+                   admitted (created (job-store/create-run! (:store svc) pending))]
+    (receipt svc acting admitted)))
 
 (defn ^{:stratum 1} inspect
   [svc material run-id]

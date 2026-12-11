@@ -61,9 +61,11 @@
    the contract refuses a body naming either. The answer comes only once
    the store holds the run.
 
-   A retry with the same key and body returns the run as it is now,
-   `created?` false, once the Authorizer also lets the principal read it.
-   The same key with another body is `key-conflict` and admits nothing.
+   A retry with the same key and body replays: `created?` is false, and
+   the Job is the run as it is now when the Authorizer lets the principal
+   read the run. Otherwise the answer is `{:job-service/run-id id
+   :job-service/created? false}`, the run's id and nothing else. The same
+   key with another body is `key-conflict` and admits nothing.
    The key is required; one the store does not take is `invalid-request`.
    Else a refusal: `not-authenticated`, `forbidden`, `unsupported-version`,
    `invalid-request`, `unknown-workflow`, `above-ceiling`, or

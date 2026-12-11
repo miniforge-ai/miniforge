@@ -21,7 +21,8 @@
    `port-failed` fault instead, as the identity ports treat their adapters."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.job-service.refusal :as refusal])
+   [ai.miniforge.job-service.refusal :as refusal]
+   [slingshot.slingshot :refer [throw+ try+]])
   (:import
    [java.time Instant]))
 
@@ -31,10 +32,13 @@
 
 (defn ^{:stratum 0} answer
   [port f valid?]
-  ;; Plain try (rule 211, exemption 1): job-service has no slingshot
-  ;; dependency, and its catches are class-only.
-  (let [value (try (f) (catch Exception e (refusal/refusal :fault :anomalies.job-service/port-failed
-                                                           {:port port :cause (ex-message e)})))]
+  ;; `Object` also matches ex-info under try+; an Error is left to propagate.
+  (let [value (try+
+               (f)
+               (catch Error _ (throw+))
+               (catch Object _
+                 (let [cause (ex-message (:throwable &throw-context))]
+                   (refusal/refusal :fault :anomalies.job-service/port-failed {:port port :cause cause}))))]
     (if (or (anomaly/anomaly? value) (valid? value))
       value
       (refusal/refusal :fault :anomalies.job-service/port-failed {:port port}))))

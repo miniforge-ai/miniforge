@@ -47,6 +47,17 @@
   [overrides]
   (job-service/submit! (job-service/service (f/ports overrides)) (f/as "alice") "key-1" (f/body "a")))
 
+(defn ^{:stratum 0} failure [answer] ((juxt :anomaly/type :anomaly/subtype) answer))
+
+(defn ^{:stratum 0} operations-with
+  "What `workflows`, `inspect` and `submit!` answer alice on a service over
+   the test ports with `overrides`."
+  [overrides]
+  (let [svc (job-service/service (f/ports overrides))]
+    [(job-service/workflows svc (f/as "alice"))
+     (job-service/inspect svc (f/as "alice") (random-uuid))
+     (job-service/submit! svc (f/as "alice") "key-1" (f/body "a"))]))
+
 (defn ^{:stratum 0} tenant-runs [store] (job-store/list-runs store [(str (f/id "tenant-a"))]))
 
 (deftest ^{:stratum 0} store-outage-test
@@ -83,22 +94,30 @@
                 [{:store {}} {:workflows [{:id "x"}]} {:ceilings (assoc f/ceilings :cpu-millicores 0)}
                  {:workflows [(assoc (first f/catalog) :input-schema {"required" ["task"]})]}])))))
 
+(deftest ^{:stratum 0} replay-read-test
+  (let [store (job-store/memory-store)
+        no-read (job-service/service (f/ports {:store store :authorizer (f/denying :run/read)}))
+        may-read (job-service/service (f/ports {:store store}))
+        first-try (job-service/submit! no-read (f/as "alice") "key-1" (f/body "a"))
+        run-id (get-in first-try [:job-service/job :run-id])]
+    (testing "a fresh submit answers the admitted Job without asking to read it"
+      (is (:job-service/created? first-try)))
+    (testing "a replay the principal may not read answers the run id and nothing else"
+      (is (= {:job-service/run-id run-id :job-service/created? false}
+             (job-service/submit! no-read (f/as "alice") "key-1" (f/body "a")))))
+    (testing "a replay the principal may read answers the run as it is now"
+      (is (= {:job-service/job (:job-service/job first-try) :job-service/created? false}
+             (job-service/submit! may-read (f/as "alice") "key-1" (f/body "a")))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
-(deftest ^{:stratum 1} replay-read-test
-  (testing "a replay answers the run only to a principal the Authorizer also lets read it"
-    (let [store (job-store/memory-store)
-          svc (job-service/service (f/ports {:store store :authorizer (f/denying :run/read)}))
-          submit #(job-service/submit! svc (f/as "alice") "key-1" (f/body "a"))]
-      (is (:job-service/created? (submit)))
-      (is (= {:decision/reason :denied/not-granted :job-service/error :forbidden} (:anomaly/data (submit))))
-      (is (= 1 (count (tenant-runs store)))))))
-
 (deftest ^{:stratum 1} injected-fault-test
-  (testing "a clock or run id source that throws or answers the wrong type is a fault, not a throw"
-    (is (= (repeat 4 :anomalies.job-service/port-failed)
-           (map (comp anomaly/subtype submitted-with)
-                [{:now f/throwing} {:now inc} {:now (constantly "noon")} {:run-id (constantly "run-1")}])))))
+  (testing "a clock that throws, takes an argument or answers a string is a fault from each operation"
+    (is (= (repeat 3 (repeat 3 [:fault :anomalies.job-service/port-failed]))
+           (map (comp (partial map failure) operations-with)
+                [{:now f/throwing} {:now inc} {:now (constantly "noon")}]))))
+  (testing "a run id source that answers nil is a fault from submit!, the one operation that reads it"
+    (is (= [:fault :anomalies.job-service/port-failed] (failure (submitted-with {:run-id (constantly nil)}))))))
 
 (deftest ^{:stratum 1} submit-test
   (testing "a submit admits one run in the principal's own scope and answers its Job"
