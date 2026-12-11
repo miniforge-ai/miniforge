@@ -62,8 +62,11 @@
   (testing "given an admitted, a published and a cancelled run → each is written as a Job"
     (doseq [events [[] (:published f/paths) [(f/queue :cancel) (f/event :execution :cancelled)]]]
       (is (string? (contract/write-value contract/Job (job-after events))) (pr-str events))))
-  (testing "given a run missing its delivery dimension → invalid, not projected"
-    (is (= :invalid-input (:anomaly/type (job-run/job (update (f/run-through []) :run/dimensions dissoc :delivery)))))))
+  (testing "given a run missing its delivery dimension, or with a control not queued → invalid, not projected"
+    (doseq [bad [(update (f/run-through []) :run/dimensions dissoc :delivery)
+                 (assoc-in (f/run-through [(f/queue :cancel)])
+                           [:run/controls (get-in f/controls [:cancel :event/control-id]) :entered-at] {})]]
+      (is (= :invalid-input (:anomaly/type (job-run/job bad)))))))
 
 (deftest ^{:stratum 1} test-admitted-and-published-jobs
   (testing "given an admitted run → initial states, no timelines, no controls"

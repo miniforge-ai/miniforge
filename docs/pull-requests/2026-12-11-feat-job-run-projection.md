@@ -63,12 +63,13 @@ timelines and statuses. Split from the run state PR to keep each under the 600-l
    2. Of two cancels still queued, the first queued is followed; of two cancels both refused, the last queued.
    3. An applied cancel is followed over one queued earlier (the case above).
 3. `property_test`: every run the seeded walks reach validates as a `Job`.
-4. Mutant checks, 7 of 7 caught, each in its own JVM with the file restored byte-identical after: preferring a
+4. Mutant checks, 8 of 8 caught, each in its own JVM with the file restored byte-identical after: preferring a
    still-queued cancel over an applied one, reporting a release time without a release request, dropping the
    `failed` outcome of a refused cancel, ordering controls by id alone, ordering them without the id tie-break,
-   following the last queued cancel instead of the first, and projecting without checking the run (a run missing
-   its delivery dimension must be `:invalid-input`).
-5. `job-run`: 17 tests and 216 assertions pass. clj-kondo and stratum-lint are clean, and the stratum autofix
+   following the last queued cancel instead of the first, projecting without checking the run (a run missing its
+   delivery dimension must be `:invalid-input`), and dropping `Run`'s rule that a control has its queued time (a
+   control with no times must be `:invalid-input`, since its status needs `:requested-at`).
+5. `job-run`: 17 tests and 217 assertions pass. clj-kondo and stratum-lint are clean, and the stratum autofix
    leaves every file unchanged.
 
 ## Deployment Plan
