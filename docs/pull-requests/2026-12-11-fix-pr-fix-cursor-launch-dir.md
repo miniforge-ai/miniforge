@@ -42,7 +42,9 @@ a single-session review, the releaser, which never checked, and the curator's re
    2. `:linked`: the allowlist has a link on its path (PR 1's case).
    3. `:elsewhere`: Cursor would start (`launch-dir`: the call's `:workdir`, else the JVM's working directory) in
       another directory than the session's config root. Both are compared as canonical paths, so the same directory
-      reached through a link is not refused.
+      reached through a link is not refused. The message names both directories and says to run the role with
+      another backend, which holds for every role; it gives no worktree advice, since an explicit worktree helps
+      only the roles that pass it as `:workdir`.
 
    A capsule session is not checked, as before: Cursor configs are host-only.
 2. `write-cursor-permissions-for-session!` writes nothing for a session with no config root. Before, it fell back to
@@ -62,16 +64,17 @@ a single-session review, the releaser, which never checked, and the curator's re
 
 1. `artifact-session-link-test`:
    1. `cursor-is-refused-where-its-allowlist-is-not-test`: Cursor starting in another directory, or with no
-      `:workdir`, is refused as `:elsewhere`, naming the file Cursor would read. The worktree reached through a link,
-      as the launch directory or as the config root, is not refused. No session, or a session with no config root,
-      is refused as `:missing`, and nothing is written. Claude is not refused.
+      `:workdir`, is refused as `:elsewhere`, naming the file Cursor would read, and its message names the directory
+      Cursor would start in and the session's. The worktree reached through a link, as the launch directory or as the
+      config root, is not refused. No session, or a session with no config root, is refused as `:missing`, and
+      nothing is written. Claude is not refused.
    2. `a-session-without-a-worktree-never-runs-cursor-test`: a session with no explicit worktree, whose working
       directory's `.cursor/cli.json` is a link to a file outside (the case review thread 4892594130 describes): the
       reviewer session returns the `:elsewhere` refusal and never calls the LLM. The check compares directories and
       never reads that file, so the assertions that catch a regression are the reason and the call count.
-   3. `every-session-checks-the-options-it-calls-with-test`: the implementer, planner, tester and reviewer sessions
-      and the submission retry each check the same `:workdir` and `:disallowed-tools` they then call the LLM with,
-      and the disallowed tools are not empty.
+   3. `every-session-checks-the-options-it-calls-with-test`: the implementer, planner, tester, reviewer and
+      releaser sessions and the submission retry each check the same `:workdir` and `:disallowed-tools` they then
+      call the LLM with, and the disallowed tools are not empty for every role but the releaser, which has none.
    4. `calls-outside-a-session-never-run-cursor-test`: each enumeration retry and the curator's report, with a
       Cursor client, return no result and never call the LLM; the stubbed LLM returns a valid review, so a call
       that ran would show.
@@ -87,23 +90,26 @@ a single-session review, the releaser, which never checked, and the curator's re
       second is refused fails with the refusal. The LLM is called once (the first split), and no check runs outside
       a session, so no retry ran. The stub refuses every check after the first, which relies on split sessions
       running one after another, as `invoke-reviewer-sessions` does with `mapv`.
-3. Every agent and llm test namespace, and the three CLI test namespaces that call `llm/client-backend`: 1016
-   tests, 5172 assertions, 0 failures. After the releaser test was added and PR 1's merge of main came in,
-   `artifact-session-link-test` again: 15 tests, 82 assertions, 0 failures.
-4. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 15 mutants,
+3. Every agent and llm test namespace, and the three CLI test namespaces that call `llm/client-backend`: 1016 tests,
+   5172 assertions, 0 failures. After the review fixes and PR 1's merge of main, the same namespaces again: 1019
+   tests, 5190 assertions, 0 failures.
+4. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 16 mutants,
    all killed: `:elsewhere` never refused, by the no-worktree reviewer test and by the unit test (B1, B1b); the
    directories compared without resolving links, so the same directory through a link is refused (B2); `:missing`
    never returned (B3); the allowlist installed with no config root (B4); a refused split hidden by an unparseable
    one, by the combine test and by the split review (B5, B5b); the split and the single enumeration retries and the
    curator's report calling the LLM without the check (B6 to B8); the releaser unchecked, by the every-session test
-   and by the linked-allowlist test (B9, B9b); `llm/client-backend` throwing on a non-client (B10); and the reviewer
-   and the implementer checking other options than they call the LLM with (B11, B12).
+   and by the linked-allowlist test (B9, B9b); `llm/client-backend` throwing on a non-client (B10); and the reviewer,
+   the implementer and the releaser checking other options than they call the LLM with (B11 to B13).
 
 ## Deployment Plan
 
-No migration. Under Cursor, a run that was refused reports the reason and the `.cursor/cli.json` path in its error.
-A session with no explicit worktree no longer runs Cursor; give it one. The reviewer's enumeration retry no longer
-runs under Cursor, so a review that does not parse fails instead of being asked again.
+No migration. Under Cursor, a run that was refused reports why in its error. For `:elsewhere` the error names the
+directory Cursor would start in and the session's directory, and says to run the role with another backend
+(review thread 4893360502 on PR #2837). An explicit worktree moves Cursor's start directory only for the roles that pass
+their session's worktree as `:workdir`: the implementer, planner and reviewer and the submission retry. PR 1c
+makes the tester one of them; the releaser stays refused (Known Limits). The reviewer's enumeration retry no
+longer runs under Cursor, so a review that does not parse fails instead of being asked again.
 
 ## Security Considerations
 
@@ -114,11 +120,13 @@ own rights, so the allowlist narrows what Cursor does; it does not contain it.
 ## Known Limits
 
 1. The releaser stays refused under Cursor (`:elsewhere`) until a later change gives the release path a worktree
-   session. Its context, built by `release_publish/build-publish-context`, has no `:execution/worktree-path`, so its
-   session's config root is a temporary directory while Cursor would start in the JVM's working directory. Moving
-   it into the worktree has a risk to handle first: `prepare-release` stages `:all` right after the metadata step,
-   so a file the releaser writes there, such as `.miniforge/release.edn`, would be committed into the PR unless it
-   is gitignored. This stack does not change the releaser.
+   session and passes that worktree as the releaser's `:workdir`, as PR 1c does for the tester. Its context, built
+   by `release_publish/build-publish-context`, has no `:execution/worktree-path`, so its session's config root is a
+   temporary directory, and `invoke-releaser-session` passes no `:workdir`, so Cursor would start in the JVM's
+   working directory. Moving it into the worktree has a risk to handle first: `prepare-release` stages `:all` right
+   after the metadata step, so a file the releaser writes there, such as `.miniforge/release.edn`, would be
+   committed into the PR unless it is gitignored. This stack adds the releaser's check but does not move its
+   working directory.
 2. Until PR 1c lands, the tester is refused under Cursor unless the task worktree is the JVM's working directory.
 
 ## Follow-ups
@@ -134,10 +142,12 @@ work that puts the check in the llm component's Cursor path:
 5. operator `llm_improvement_generator.clj` and `llm_pattern_detector.clj`.
 6. `policy_calibration/runner.clj`.
 7. `tui_views/interface.clj`.
-8. Governed mode, not checked here: a capsule session is exempt from the check because Cursor's configs are
-   host-only. A review pass found no production code that reads the capsule exec-fn the workflow builds
-   (`:execution/exec-fn`), which would mean the LLM client still starts on the host in governed mode. If so, Cursor
-   there runs with no allowlist; this needs its own trace.
+8. Governed mode. A capsule session is exempt from the check because Cursor's configs are host-only, and the
+   capsule's MCP config writes no `.cursor/cli.json`. But nothing in production has read the capsule exec-fn the
+   workflow builds (`:execution/exec-fn`) since #439, and the CLI builds its LLM client with no exec-fn, so
+   governed mode starts Cursor on the host with `--force` and no installed allowlist. This is confirmed, is on main
+   too, and is being fixed on `fix/governed-cli-fail-closed`, which refuses to start any agent CLI on the host in
+   a governed run. This stack does not change capsule handling.
 
 ## Related Issues/PRs
 
