@@ -46,6 +46,41 @@
       (finally
         (doseq [file (reverse (file-seq dir))] (.delete file))))))
 
+(defn- ^{:stratum 0} with-refusal-fixtures
+  "Call `f` with a temp repo directory, a pack file whose one content-scan
+   rule has an exclusion that does not compile, and a standards directory
+   holding `good.mdc` and `bad.mdc`, whose `excludeGlobs` does not compile.
+   The repo is outside any git work tree, so no file is scanned or judged."
+  [f]
+  (let [repo (doto (File/createTempFile "scan-refused" nil) (.delete) (.mkdirs))
+        std  (doto (File/createTempFile "scan-standards" nil) (.delete) (.mkdirs))
+        pack (File/createTempFile "glob-pack" ".edn")]
+    (try
+      (spit pack (pr-str {:pack/rules
+                          [{:rule/id         :std/shebang
+                            :rule/category   "740"
+                            :rule/title      "Shebang"
+                            :rule/detection  {:type :content-scan :mode :positive :pattern "^#!"}
+                            :rule/applies-to {:file-globs ["**/*.sh"] :exclude-globs ["vendor/{a,b"]}}]}))
+      (spit (io/file std "good.mdc") "---\ndewey: \"001\"\n---\nBody")
+      (spit (io/file std "bad.mdc") "---\ndewey: \"001\"\nexcludeGlobs:\n  - \"vendor/{a,b\"\n---\nBody")
+      (f (str repo) (str pack) (str std))
+      (finally
+        (.delete pack)
+        (doseq [dir [repo std] file (reverse (file-seq dir))] (.delete file))))))
+
+(defn- ^{:stratum 0} run-scan-cmd
+  "Run `scan-cmd` on `opts` with exits recorded and no LLM client. Returns
+   `{:exits [<code> ...] :output <stdout and stderr>}`."
+  [opts]
+  (let [exits  (atom [])
+        output (with-out-str
+                 (binding [*err* *out*]
+                   (with-redefs [shared/exit!      (fn [code] (swap! exits conj code) nil)
+                                 llm/create-client (fn [& _] (throw (ex-info "no LLM in tests" {})))]
+                     (sut/scan-cmd opts))))]
+    {:exits @exits :output output}))
+
 ;; ============================================================================
 ;; scan-cmd pipeline regression
 ;; ============================================================================
@@ -116,6 +151,42 @@
           (doseq [f (reverse (file-seq tmp-dir))] (.delete f)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+;; ============================================================================
+;; Refused rules
+;; ============================================================================
+(deftest ^{:stratum 1} scan-cmd-reports-refused-pack-rule-test
+  (testing "--pack with a rule whose exclusion does not compile: the scan prints the
+            rule and the reason, says it is incomplete, and exits 1"
+    (with-refusal-fixtures
+      (fn [repo pack _]
+        (let [{:keys [exits output]} (run-scan-cmd {:repo repo :pack pack})]
+          (is (= [1] exits))
+          (is (re-find #"shebang: refused — rule :std/shebang has :exclude-globs pattern 'vendor/\{a,b'"
+                       output))
+          (is (re-find #"Scan incomplete: 1 rule\(s\) refused" output))
+          (is (not (re-find #"Failed to parse EDN" output))))))))
+
+(deftest ^{:stratum 1} scan-cmd-reports-uncompiled-standards-rule-test
+  (with-refusal-fixtures
+    (fn [repo _ std]
+      (testing "a standards file that does not compile at scan time is refused with the
+                compile error, and the scan exits 1"
+        (let [{:keys [exits output]} (run-scan-cmd {:repo repo :standards std})]
+          (is (= [1] exits))
+          (is (re-find #"bad: refused — Failed to compile bad\.mdc: frontmatter excludeGlobs has 'vendor/\{a,b'"
+                       output))
+          (is (re-find #"Scan incomplete: 1 rule\(s\) refused" output))))
+      (testing "with --semantic, which compiles the same standards, the rule is reported once"
+        (let [{:keys [exits output]} (run-scan-cmd {:repo repo :standards std :semantic true})]
+          (is (= [1] exits))
+          (is (= 1 (count (re-seq #"bad: refused" output))))
+          (is (re-find #"Scan incomplete: 1 rule\(s\) refused" output))))
+      (testing "with --pack only the semantic pass compiles the standards, and it reports the rule"
+        (let [{:keys [exits output]} (run-scan-cmd {:repo repo :standards std :semantic true
+                                                    :pack "kubernetes-1.0.0"})]
+          (is (= [1] exits))
+          (is (= 1 (count (re-seq #"bad: refused" output)))))))))
 
 ;; ============================================================================
 ;; Rule selector parsing
@@ -225,6 +296,6 @@
                                                                    :rule/knowledge-content "k"}]}})
                                      llm/create-client (fn [& _] :client)]
                          (reset! result (run-semantic-analysis repo "standards"))))]
-          (is (= [] @result))
+          (is (= {:violations [] :rules-refused []} @result))
           (is (re-find #"r: error — git could not list the tracked files" output))
           (is (not (re-find #"Skipped" output))))))))

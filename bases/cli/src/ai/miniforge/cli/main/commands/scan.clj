@@ -30,6 +30,7 @@
    [ai.miniforge.connector-linter.interface :as linter]
    [ai.miniforge.compliance-scanner.interface :as scanner]
    [ai.miniforge.cli.main.commands.scan.options :as options]
+   [ai.miniforge.cli.main.commands.scan.refusals :as refusals]
    [ai.miniforge.cli.main.commands.scan.semantic :as semantic-pass]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.cli.main.display :as display]
@@ -151,8 +152,10 @@
 
 (defn- ^{:stratum 1} run-scan
   "Execute the scan→linters→semantic→classify→plan→execute pipeline.
-   Returns a canonical `:invalid-input` anomaly when build-scan-opts fails;
-   nil on success."
+   Returns a canonical `:invalid-input` anomaly when build-scan-opts fails,
+   and the `:anomalies.scan/rules-refused` anomaly when the policy scan or
+   the semantic pass refused a rule, after printing each one; nil
+   otherwise."
   [repo-path opts]
   (let [standards   (get opts :standards default-standards-path)
         repo-config (options/load-repo-config repo-path)
@@ -178,9 +181,10 @@
                               (run-linters repo-path repo-config)))
 
           ;; Phase 1c: Semantic analysis (LLM-as-judge)
-          semantic-viols  (when semantic?
+          semantic-result (when semantic?
                             (display/print-info (messages/t :scan/semantic-banner))
                             (semantic-pass/run-semantic-analysis repo-path standards))
+          semantic-viols  (:violations semantic-result)
 
           ;; Merge violations
           all-violations  (vec (concat policy-viols
@@ -212,14 +216,19 @@
             (when (and repo-config (not no-lint?))
               (display/print-info (messages/t :scan/linter-fix-banner))
               (run-linter-fixes! repo-path repo-config))
-            (execute-if-requested plan-result repo-path true)))))))))
+            (execute-if-requested plan-result repo-path true))))
+
+      ;; A refused rule was not run: the scan is incomplete, however clean
+      (refusals/report-incomplete-scan!
+       (concat (:rules-refused scan-result) (:rules-refused semantic-result))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Command entry point
 (defn ^{:stratum 2} scan-cmd
   "CLI entry point for the scan command. Exits 1 when the repository does
-   not exist, when a config file does not parse, and when the scan throws."
+   not exist, when a config file does not parse, when the scan throws, and
+   when the scan refused a rule (`run-scan` has already printed each)."
   [opts]
   (let [repo-path (get opts :repo (str (fs/cwd)))]
     (cond
@@ -231,9 +240,10 @@
       (try
         (let [result (run-scan repo-path opts)]
           (when (anomaly/anomaly? result)
-            (display/print-error (messages/t :scan/edn-parse-error
-                                             {:source  (get-in result [:anomaly/data :source])
-                                              :message (:anomaly/message result)}))
+            (when-not (= :anomalies.scan/rules-refused (:anomaly/subtype result))
+              (display/print-error (messages/t :scan/edn-parse-error
+                                               {:source  (get-in result [:anomaly/data :source])
+                                                :message (:anomaly/message result)})))
             (shared/exit! 1)))
         (catch Exception e
           (display/print-error (messages/t :scan/scan-failed

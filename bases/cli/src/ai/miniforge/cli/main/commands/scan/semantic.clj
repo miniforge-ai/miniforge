@@ -59,7 +59,13 @@
 
 (defn ^{:stratum 1} run-semantic-analysis
   "Run LLM-based semantic analysis on behavioral rules in parallel.
-   Only runs rules that have matching files in the repo."
+   Only runs rules that have matching files in the repo.
+
+   Returns `{:violations [...] :rules-refused [...]}`, or nil when neither
+   the standards nor the bundled pack loads. `:rules-refused` holds the
+   compile refusal of each standards file that did not compile: the pass
+   has no rule for that file, so it cannot judge it. When the pass throws
+   it prints that semantic analysis is unavailable and judges no rule."
   [repo-path standards-path]
   (try
     (let [compile-result (let [r (policy-pack/compile-standards-pack standards-path)]
@@ -74,16 +80,19 @@
               skipped     (- (count all-rules) (count rules))]
           (when (pos? skipped)
             (display/print-info (messages/t :scan/semantic-skipped {:count skipped})))
-          (when (seq rules)
-            (let [client  (llm/create-client)
-                  _       (display/print-info
-                           (messages/t :scan/semantic-analyzing {:count (count rules)}))
-                  results (semantic/analyze-rules-parallel
-                           client llm/complete repo-path rules
-                           {:timeout-ms 120000 :max-parallel 4})]
-              (doseq [r results] (print-rule-result r))
-              (vec (mapcat :violations results)))))))
+          {:rules-refused (get compile-result :rules-refused [])
+           :violations
+           (if (seq rules)
+             (let [client  (llm/create-client)
+                   _       (display/print-info
+                            (messages/t :scan/semantic-analyzing {:count (count rules)}))
+                   results (semantic/analyze-rules-parallel
+                            client llm/complete repo-path rules
+                            {:timeout-ms 120000 :max-parallel 4})]
+               (doseq [r results] (print-rule-result r))
+               (vec (mapcat :violations results)))
+             [])})))
     (catch Exception e
       (display/print-info (messages/t :scan/semantic-unavailable
                                       {:message (.getMessage e)}))
-      [])))
+      {:violations [] :rules-refused []})))
