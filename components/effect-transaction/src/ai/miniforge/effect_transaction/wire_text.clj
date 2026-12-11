@@ -38,8 +38,8 @@
    The walk, the printer and the EDN reader each recurse once per level of
    nesting, so a value nested deep enough overflows the stack, and a
    StackOverflowError is an Error that callers catching Exception do not
-   catch. `within-depth?` checks a value against `max-depth` without
-   recursing; the store calls it before it normalizes or prints a record."
+   catch. `past-bound` checks a value against `max-depth` and `max-parts`
+   without recursing; the store calls it before it normalizes or prints a record."
   (:require
    [ai.miniforge.effect-transaction.messages :as msg]
    [clojure.edn :as edn]
@@ -52,7 +52,7 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} max-depth
-  "Deepest nesting the store writes, counted as `within-depth?` counts it:
+  "Deepest nesting the store writes, counted as `past-bound` counts it:
    a record is depth 0, its proposal map depth 1. Not configuration: it
    guards the stack, and a larger value brings the overflow back. It equals
    runtime-signing's `max-depth`, so every record the runtime can sign can
@@ -60,6 +60,13 @@
    stack at about 80 levels of nested maps before the JIT compiled it. At
    that cost, 64 levels take about a fifth of a 1 MiB stack."
   64)
+
+(def ^{:stratum 0} max-parts
+  "Most parts `past-bound` visits in one value, counted as it counts them.
+   Not configuration: it bounds the check's own running time, so an infinite
+   sequence nested less than `max-depth` deep is refused instead of walked
+   forever."
+  1000000)
 
 (defn- ^{:stratum 0} children
   "The values one level below `v`: a map's keys and values, and a set's or
@@ -129,25 +136,28 @@
   [^String text]
   (edn/read-string {:readers {'inst read-instant}} text))
 
-(defn ^{:stratum 1} within-depth?
-  "True when nothing in `value` sits deeper than `max-depth`, `value` itself
-   at depth 0 and its `children` one level below it. The walk keeps, on the
-   heap, one frame per level: a depth and the parts at that depth not yet
-   visited. It takes one part at a time and returns false at the first part
-   past the bound, without realizing the rest of that part's collection, so
-   an infinite sequence at the bound is refused. An infinite sequence
-   shallower than the bound holds only parts within it, so this walk does
-   not end on it, nor do `normalize-instants` and `print-wire`."
+(defn ^{:stratum 1} past-bound
+  "Nil when `value` is within both bounds; else the one it passes. `:depth`
+   when a part sits deeper than `max-depth`, `value` itself at depth 0 and its
+   `children` one level below it. `:parts` when it holds more than
+   `max-parts` parts, `value` counted as one. The walk keeps, on the heap, one
+   frame per level: a depth and the parts at that depth not yet visited. It
+   takes one part at a time, so it neither recurses nor realizes more of a
+   collection than it visits: an infinite sequence is refused at the bound,
+   or once its parts pass `max-parts` when it sits above the bound."
   [value]
-  (loop [frames [[0 [value]]]]
+  (loop [frames [[0 [value]]]
+         taken 0]
     (let [[depth parts] (peek frames)]
       (cond
-        (empty? frames) true
-        (empty? parts) (recur (pop frames))
-        (< max-depth depth) false
+        (empty? frames) nil
+        (empty? parts) (recur (pop frames) taken)
+        (< max-depth depth) :depth
+        (= max-parts taken) :parts
         :else (recur (conj (pop frames)
                            [depth (rest parts)]
-                           [(inc depth) (children (first parts))]))))))
+                           [(inc depth) (children (first parts))])
+                     (inc taken))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -155,14 +165,14 @@
   "`value` with every `inst?` in it as the Instant `read-wire` reads back for
    it, so the instants in a record the store returns equal those it reads.
    Throws when a map or set in it holds two keys of the same moment.
-   Recurses once per level: check `within-depth?` first."
+   Recurses once per level: check `past-bound` first."
   [value]
   (walk-keys-kept ->instant value))
 
 (defn ^{:stratum 2} print-wire
   "EDN text for `wire`, every `inst?` in it printed as `#inst`. Throws when
    a map or set in it holds two keys of the same moment. Recurses once per
-   level: check `within-depth?` first."
+   level: check `past-bound` first."
   ^String [wire]
   (binding [*print-length* nil
             *print-level* nil

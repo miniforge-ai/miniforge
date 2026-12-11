@@ -53,6 +53,8 @@
 
 (def ^{:stratum 0} too-deep-subtype :anomalies.effect-transaction/too-deep)
 
+(def ^{:stratum 0} too-large-subtype :anomalies.effect-transaction/too-large)
+
 (def ^{:stratum 0} check-timeout-ms
   "How long a test waits for the store to answer, so a walk that realizes an
    infinite sequence fails the test instead of hanging the suite."
@@ -90,6 +92,12 @@
     {:result result
      :records (fx/list-records dir)}))
 
+(deftest ^{:stratum 0} parts-past-the-bound-are-refused-test
+  (testing "a value of exactly max-parts parts, itself one of them, is within it"
+    (is (nil? (wire-text/past-bound (vec (repeat (dec wire-text/max-parts) 0))))))
+  (testing "one part more is past it"
+    (is (= :parts (wire-text/past-bound (vec (repeat wire-text/max-parts 0)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} each-kind
@@ -120,6 +128,15 @@
     (is (= :invalid-input (:anomaly/type result)))
     (is (= too-deep-subtype (anomaly/subtype result)))
     (is (= [] records) "nothing was recorded")))
+
+(deftest ^{:stratum 1} infinite-sequence-above-the-bound-is-refused-test
+  ;; Every item sits within max-depth, so only the part count ends the walk.
+  (let [pending (future (propose-in-new-store! (proposal-holding (repeat :leaf))))
+        {:keys [result records]} (deref pending check-timeout-ms timed-out)]
+    (future-cancel pending)
+    (is (not= ::timed-out result) "the store answered before the timeout")
+    (is (= too-large-subtype (anomaly/subtype result)))
+    (is (= [] records))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

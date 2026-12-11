@@ -66,13 +66,18 @@
                        (msg/t :proposal/id-conflict)
                        {:effect/id (:effect/id record)}))
 
-(defn- ^{:stratum 0} too-deep
-  [record]
-  (anomaly/sub-anomaly :invalid-input
-                       :anomalies.effect-transaction/too-deep
-                       (msg/t :store/too-deep {:max-depth wire-text/max-depth})
-                       {:effect/id (:effect/id record)
-                        :effect/max-depth wire-text/max-depth}))
+(defn- ^{:stratum 0} bound-refusal
+  "The `:invalid-input` refusal for `record`, which passes `bound`, one of
+   the bounds `wire-text/past-bound` names."
+  [record bound]
+  (let [[subtype message] (case bound
+                            :depth [:anomalies.effect-transaction/too-deep :store/too-deep]
+                            :parts [:anomalies.effect-transaction/too-large :store/too-large])
+        bounds {:max-depth wire-text/max-depth :max-parts wire-text/max-parts}]
+    (anomaly/sub-anomaly :invalid-input subtype (msg/t message bounds)
+                         {:effect/id (:effect/id record)
+                          :effect/max-depth wire-text/max-depth
+                          :effect/max-parts wire-text/max-parts})))
 
 (defn- ^{:stratum 0} lock-conflict
   [id]
@@ -121,15 +126,16 @@
   "Publish `record` through `publish!`. Returns it with every instant an
    Instant, as a later read gives it back, so it can be the next
    transition's expected value. A record nested past
-   `wire-text/max-depth` is refused as `:invalid-input` and nothing is
-   written: writing it could overflow the stack."
+   `wire-text/max-depth`, or holding more than `wire-text/max-parts` parts,
+   is refused as `:invalid-input` and nothing is written: writing it could
+   overflow the stack or never end."
   [^File target record publish!]
   (let [^File tmp (temp-file target)]
     ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
     (try
-      (if (wire-text/within-depth? record)
-        (write-record! tmp target record publish!)
-        (too-deep record))
+      (if-let [bound (wire-text/past-bound record)]
+        (bound-refusal record bound)
+        (write-record! tmp target record publish!))
       (catch FileAlreadyExistsException _
         (id-conflict record))
       (catch Exception ex

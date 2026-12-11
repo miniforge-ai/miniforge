@@ -29,20 +29,23 @@ effect's report or a reconciliation probe's answer carries a value nested that d
 
 1. `wire-text`:
    1. `max-depth`, 64: the deepest nesting the store writes.
-   2. `within-depth?`: true when nothing in a value sits deeper than `max-depth`. It counts as
+   2. `max-parts`, 1,000,000: the most parts the check visits in one value.
+   3. `past-bound`: nil when a value is within both bounds, else `:depth` or `:parts`. It counts depth as
       runtime-signing's canonical encoder does: the value is depth 0, and a map's keys and values, and a set's or
       sequence's items, sit one level below it. A Java map or collection counts the same way, since the printer
       writes it as an EDN one. It keeps one frame per level on the heap, not the stack: a depth and the parts at
-      that depth not yet visited. It takes one part at a time and returns false at the first part past the bound,
-      without realizing the rest of that part's collection. So the check cannot overflow, and an infinite
-      sequence at the bound, such as `(repeat :leaf)`, is refused (Copilot's review of the first version, which
-      queued every child of a part before checking any, found that it realized such a sequence until the heap
-      ran out).
-   3. The `normalize-instants` and `print-wire` docstrings say to check `within-depth?` first.
-2. `persistence/persist!` checks `within-depth?` before it normalizes the record. A record past the bound gets the
-   new `too-deep` anomaly (`:invalid-input`, subtype `:anomalies.effect-transaction/too-deep`, data `:effect/id`
-   and `:effect/max-depth`, catalog message `:store/too-deep`), and nothing is written. The write itself moved to
-   a new `write-record!`, unchanged.
+      that depth not yet visited. It takes one part at a time, stops at the first part past the depth bound, and
+      stops once it has taken `max-parts` parts, without realizing the rest of a collection. So the check cannot
+      overflow, and it always ends: an infinite sequence such as `(repeat :leaf)` is refused at the depth bound
+      when it sits there (Copilot's review of the first version, which queued every child of a part before
+      checking any, found that it realized such a sequence until the heap ran out), and by the part count when it
+      sits above it.
+   4. The `normalize-instants` and `print-wire` docstrings say to check `past-bound` first.
+2. `persistence/persist!` checks `past-bound` before it normalizes the record. A record past a bound gets an
+   `:invalid-input` anomaly, with data `:effect/id`, `:effect/max-depth` and `:effect/max-parts`, and nothing is
+   written. Past the depth bound its subtype is `:anomalies.effect-transaction/too-deep` (catalog message
+   `:store/too-deep`); past the part count, `:anomalies.effect-transaction/too-large` (`:store/too-large`). The
+   write itself moved to a new `write-record!`, unchanged.
 
 ### The bound
 
@@ -96,11 +99,11 @@ before this change that wrote a record its stack allowed; such a record still re
 stack, but its next lifecycle write is refused. Other values the printer recurses into, such as an atom's value
 or an exception's data, are not counted; the store cannot read those back in any case.
 
-Out of scope: an infinite sequence shallower than the bound. All its items sit within the bound, so
-`within-depth?` does not end on it, and `normalize-instants` and `print-wire` could not write it either. The
-failure changes form: before this change the walk realized the sequence until the heap ran out and threw
-OutOfMemoryError; now `within-depth?` runs first and loops without allocating, so the write never returns.
-Neither returns an anomaly. Refusing such a value would need a bound on the number of parts, not on depth.
+An infinite sequence shallower than the depth bound passes it, since all its items sit within it. Before this
+change the walk realized such a sequence until the heap ran out and threw OutOfMemoryError. A depth check alone
+would loop on it without allocating, so the write would never return. `max-parts` ends that walk and refuses the
+record as `too-large`. A million parts is a guard on the check's running time, not a size the store expects: the
+check visits that many in well under a second.
 
 ## Testing Plan
 
@@ -123,6 +126,11 @@ New test namespace `effect-transaction.depth-bound-test`:
 7. `infinite-sequence-at-the-bound-is-refused-test`: `(repeat :leaf)` at depth `max-depth` in a proposal is
    refused with `too-deep`, and nothing is stored. The proposal runs in a future dereferenced with a 10-second
    timeout, so a walk that realizes the sequence fails the test instead of hanging the suite.
+8. `parts-past-the-bound-are-refused-test`: `past-bound` admits a value of exactly `max-parts` parts, itself one
+   of them, and returns `:parts` for one part more.
+9. `infinite-sequence-above-the-bound-is-refused-test`: `(repeat :leaf)` as a proposal value, every item within
+   the depth bound, gets the `too-large` anomaly within the same 10-second timeout, and the store holds no
+   record.
 
 Results on the JVM with `clojure -M:dev:test`:
 
@@ -130,13 +138,13 @@ Results on the JVM with `clojure -M:dev:test`:
    0 failures, 0 errors.
 2. The consumers, 147 namespaces: every test namespace in phase-opsv, opsv-actuation, opsv-provider-github,
    phase-deployment, release-executor, decision-envelope and execution-grant, and pr-lifecycle's seven
-   `merge*` namespaces. 1079 tests, 5417 assertions, 0 failures, 0 errors. With `within-depth?` wrapped to
+   `merge*` namespaces. 1079 tests, 5417 assertions, 0 failures, 0 errors. With the depth check wrapped to
    record each record's depth, the store checked 382 records; the deepest sat 5 levels down. This run was on the
-   first commit, before `within-depth?` took one part at a time; the count it reports does not depend on that.
-3. Mutants, each loaded over the source in one JVM and run against `depth-bound-test` (7 tests); all killed:
+   first commit, before the check took one part at a time; the count it reports does not depend on that.
+3. Mutants, each loaded over the source in one JVM and run against `depth-bound-test`; all killed:
    1. `persist!` skips the check: 3 errors (StackOverflowError in the 100,000-deep propose, commit and
       reconcile tests) and failures in the past-the-bound, lifecycle and infinite-sequence tests.
-   2. `within-depth?` never refuses: the same 3 StackOverflowErrors and the same failures.
+   2. The depth check never refuses: the same 3 StackOverflowErrors and the same failures.
    3. Refuses at the bound (`<=`): `record-at-the-bound-stores-and-reads-back-test` fails.
    4. Admits one level past the bound: the past-the-bound, lifecycle and infinite-sequence tests fail.
    5. Java collections not counted: the `ArrayList` case of the past-the-bound test fails.
@@ -145,6 +153,8 @@ Results on the JVM with `clojure -M:dev:test`:
    7. `max-depth` 63: the at-the-bound test fails at runtime-signing's 64.
    8. The first version's eager `into` restored: `infinite-sequence-at-the-bound-is-refused-test` fails on its
       timeout instead of hanging.
+   9. The part count removed: `infinite-sequence-above-the-bound-is-refused-test` fails on its timeout, and
+      `parts-past-the-bound-are-refused-test` fails.
 
 ## Deployment Plan
 
@@ -160,11 +170,11 @@ No migration. A record already on disk deeper than 64 levels still reads; its ne
       anomaly when `encode` returns nil. Keep this PR's depth check first, and put #2275's normalize, encode and
       `unstorable` branch in `write-record!`. `stored-bytes/lossless` reads the bytes back through the same EDN
       reader, which has no depth bound either, so it needs the check before it.
-   2. The refusals stay distinct: `too-deep` for any write past 64 levels, `unstorable` for a create whose bytes
-      would read back changed.
-   3. The two `within-depth?` functions count maps, sets and sequences the same way and share the bound 64, so
-      every record `bind` accepts passes the store's check. This one also counts Java maps and collections,
-      which the signer refuses outright.
+   2. The refusals stay distinct: `too-deep` and `too-large` for any write past a bound, `unstorable` for a
+      create whose bytes would read back changed.
+   3. #2275's `within-depth?` and this PR's `past-bound` count maps, sets and sequences the same way and share
+      the bound 64, so every record `bind` accepts passes the store's check. This one also counts Java maps and
+      collections, which the signer refuses outright.
    4. The catalog entries sit on different lines: `:store/too-deep` after `:store/lock-conflict`, #2275's
       `:store/unstorable` after `:store/write-failed`.
 
