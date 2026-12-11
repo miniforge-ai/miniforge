@@ -18,7 +18,8 @@
 (ns ai.miniforge.caller-identity.reference.directory
   "The reference adapter's static directory: callers to the principals they may act for,
    principals to their one tenant, and principals to the run actions they may take on
-   their own runs and on any run in their tenant. Not the production identity model."
+   their own runs and on any run in their tenant, for runs of the workflows their grants
+   name. Not the production identity model."
   (:require
    [ai.miniforge.caller-identity.refusal :as refusal]
    [ai.miniforge.caller-identity.schema :as schema]
@@ -34,13 +35,15 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} Directory
-  "CLOSED. Tenants and members are keyed by id, callers by caller id."
+  "CLOSED. Tenants and members are keyed by id, callers by caller id. A member's grants
+   hold only on runs of the workflows `:member/workflows` names by id, every version."
   [:map {:closed true}
    [:directory/tenants [:map-of :uuid tenancy/Tenant]]
    [:directory/members [:map-of :uuid [:map {:closed true}
                                        [:member/principal tenancy/Principal]
                                        [:member/own-runs [:set schema/Action]]
-                                       [:member/tenant-runs [:set schema/Action]]]]]
+                                       [:member/tenant-runs [:set schema/Action]]
+                                       [:member/workflows [:set schema/NonBlank]]]]]
    [:directory/callers [:map-of schema/NonBlank [:set :uuid]]]])
 
 (defn- ^{:stratum 0} mismatched-ids [id-path entries]

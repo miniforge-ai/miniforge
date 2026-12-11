@@ -17,9 +17,9 @@
 ;; limitations under the License.
 (ns ai.miniforge.caller-identity.reference.revision
   "A tenant's policy revision under the reference adapter: the content hash of what
-   decides in that tenant, which is its id, its members' grants, and the callers that act
-   for its members. Display names and kinds are left out, and so is every other tenant,
-   so editing them leaves the revision unchanged."
+   decides in that tenant, which is its id, its members' grants and the workflows they
+   cover, and the callers that act for its members. Display names and kinds are left
+   out, and so is every other tenant, so editing them leaves the revision unchanged."
   (:require
    [ai.miniforge.caller-identity.reference.directory :as directory]
    [ai.miniforge.caller-identity.refusal :as refusal]
@@ -29,8 +29,9 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} revision-scheme
-  "Hashed with the slice, so that a change to the slice's shape changes every revision."
-  :caller-identity.reference/policy-revision-v1)
+  "Hashed with the slice, so that a change to the slice's shape changes every revision.
+   v2 added the workflows each member's grants cover."
+  :caller-identity.reference/policy-revision-v2)
 
 (defn- ^{:stratum 0} delegation [member-ids [caller-id principals]]
   (let [delegated (set/intersection member-ids principals)]
@@ -46,7 +47,7 @@
         member-ids (set (keys members))
         delegations (into {} (keep (partial delegation member-ids)) (:directory/callers directory))]
     {:tenant-id tenant-id
-     :grants (update-vals members #(select-keys % [:member/own-runs :member/tenant-runs]))
+     :grants (update-vals members #(select-keys % [:member/own-runs :member/tenant-runs :member/workflows]))
      :delegations delegations}))
 
 ;------------------------------------------------------------------------------ Layer 2

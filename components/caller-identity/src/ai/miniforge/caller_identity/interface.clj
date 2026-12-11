@@ -63,8 +63,8 @@
   (port/authorize authorizer acting action resource))
 
 (def ^{:stratum 0} conformance-scenario
-  "The world `check-adapter` runs in: tenants, members with their grants, and the
-   principals each caller acts for."
+  "The world `check-adapter` runs in: tenants, members with their grants and the workflows
+   those cover, and the principals each caller acts for."
   scenario/scenario)
 
 (defn ^{:stratum 0} check-adapter
