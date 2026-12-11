@@ -26,6 +26,7 @@
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
    [ai.miniforge.job-service.ceiling :as ceiling]
+   [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-service.service :as ops]
    [ai.miniforge.job-store.interface.protocol :as store]
@@ -84,6 +85,19 @@
   [svc material run-id]
   (ops/inspect svc material run-id))
 
+(defn ^{:stratum 0} events
+  "`{:job-service/events [e] :job-service/cursor c}`: run `run-id`'s
+   events after `cursor`, oldest first, at most the page size, as
+   `job-run` Events, and the cursor to pass next. A nil `cursor` reads
+   from the start; an empty page means none are newer. Access answers as
+   `inspect` does. A cursor past the end is `cursor-ahead`. One whose
+   history hash is not the run's at its position is `cursor-diverged`,
+   and the reader reads again from nil. A malformed cursor is
+   `invalid-request`. `cursor-expired` cannot occur until the store drops
+   old events."
+  [svc material run-id cursor]
+  (ops/events svc material run-id cursor))
+
 (defn ^{:stratum 0} readiness
   "`{:readiness/write? b}`: true when the store answers a probe read. The
    store port has no write probe, so a store that answers reads but refuses
@@ -98,15 +112,17 @@
   "What `service` takes. `:workflows` is the catalog of published
    workflows, each with an empty `:input-schema`: workflows cannot declare
    inputs yet, so `inputs` is checked only as a JSON object. `:ceilings`
-   caps each resource limit a submit asks for. `:now` returns the current
-   `Instant` and `:run-id` a new run id. Left out, they are the shipped
-   ceilings, the system clock and a random UUID."
+   caps each resource limit a submit asks for, and `:paging` sizes a page
+   of events. `:now` returns the current `Instant` and `:run-id` a new run
+   id. Left out, they are the shipped ceilings and paging, the system
+   clock and a random UUID."
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
    [:authorizer [:fn authorizer?]]
    [:store [:fn job-store?]]
    [:workflows [:vector [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
    [:ceilings {:optional true} ceiling/Ceilings]
+   [:paging {:optional true} paging/Paging]
    [:now {:optional true} fn?]
    [:run-id {:optional true} fn?]])
 

@@ -25,6 +25,7 @@
    [ai.miniforge.job-service.access :as access]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.injected :as injected]
+   [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.refusal :as refusal]
    [ai.miniforge.job-store.interface :as job-store])
   (:import
@@ -123,11 +124,12 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} configured
-  "`ports` with the system clock, random run ids and the shipped ceilings
-   for any it leaves out, or the shipped ceilings' load fault."
+  "`ports` with the system clock, random run ids, and the shipped ceilings
+   and paging for any it leaves out; else a shipped config's load fault."
   [ports]
-  (anomaly/let-ok [ceilings (get ports :ceilings ceiling/shipped)]
-    (merge {:now system-now :run-id random-uuid :ceilings ceilings} ports)))
+  (anomaly/let-ok [ceilings (get ports :ceilings ceiling/shipped)
+                   paging (get ports :paging paging/shipped)]
+    (merge {:now system-now :run-id random-uuid :ceilings ceilings :paging paging} ports)))
 
 (defn ^{:stratum 1} submit!
   [svc material idempotency-key body]
@@ -140,18 +142,36 @@
                    admitted (created (injected/called :store job-store/create-run! (:store svc) pending))]
     (receipt svc acting admitted)))
 
-(defn ^{:stratum 1} inspect
-  [svc material run-id]
-  (anomaly/let-ok [acting (access/acting svc material)
-                   stored (visible (injected/called :store job-store/read-run (:store svc) run-id) acting run-id)
+(defn ^{:stratum 1} readable
+  "The stored run `run-id` names, once the Authorizer lets `acting` read
+   it: `not-found` for an unknown run or one in another tenant, else
+   `forbidden` when the read is denied."
+  [svc acting run-id]
+  (anomaly/let-ok [stored (visible (injected/called :store job-store/read-run (:store svc) run-id) acting run-id)
                    _ (access/allowed svc acting :run/read (access/run-in (:job-store/scope stored)))]
-    (job-run/job (:job-store/run stored))))
+    stored))
 
 (defn ^{:stratum 1} readiness
   [{:keys [store]}]
   (let [probe (injected/called :store job-store/read-run store probe-run-id)]
     {:readiness/write? (or (not (anomaly/anomaly? probe))
                            (= :anomalies.job-store/run-not-found (anomaly/subtype probe)))}))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} inspect
+  [svc material run-id]
+  (anomaly/let-ok [acting (access/acting svc material)
+                   stored (readable svc acting run-id)]
+    (job-run/job (:job-store/run stored))))
+
+(defn ^{:stratum 2} events
+  [svc material run-id cursor]
+  (anomaly/let-ok [acting (access/acting svc material)
+                   _ (readable svc acting run-id)
+                   _ (paging/read-cursor cursor)
+                   history (injected/called :store job-store/run-history (:store svc) run-id)]
+    (paging/page (:paging svc) history cursor)))
 
 (comment
   (requested "{\"api_version\":\"2.0\"}")
