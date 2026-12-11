@@ -50,8 +50,13 @@ report 0 tokens. That fix edits `create-tester`, so it is a follow-up PR.
 5. The rich comment block's validation and coverage examples moved to
    `tester.artifact`, next to the functions they call.
    `tester.response` gained a one-line parse example.
+6. Comments in `tester.clj`. The autofix attached two section banners,
+   `;; Tester functions` and `;; Public API`, to the forms below them. The
+   second then sat on a private function, so both are removed. A note
+   that named a function removed long ago now states only its reason.
 
-One commit. A rule 210 split cannot be sliced into smaller commits. The gate
+The split is one commit; a second commit edits only those comments. A rule 210 split cannot be sliced into smaller
+commits. The gate
 fails any staged `tester.clj` still at four layers. The file drops to three
 only when all three layer-2 dependencies of `create-tester` leave together.
 The commit therefore uses `MINIFORGE_COMMIT_BUDGET_OVERRIDE` (654 reportable
@@ -67,8 +72,12 @@ stratum gate runs in its default blocking mode and passes.
    identical, none added or removed.
 2. stratum-lint passes on every changed file.
 3. clj-kondo: no warnings on the changed files.
-4. The agent component's tester, tool-policy and interface test namespaces
-   pass.
+4. Tests: no test changes beyond pointing `tester_test.clj` at the new
+   aliases, since this PR only moves code. Its 14 top-level forms match
+   `main`'s after the aliases are normalized; only their order changed.
+5. The agent component's suite passes (659 tests, 3178 assertions). Code
+   outside the component reaches the tester only through
+   `agent/create-tester`, whose name and signature are unchanged.
 
 ## Deployment Plan
 
@@ -95,4 +104,4 @@ that carries `:usage-unavailable?` into both roles' metrics.
 - [x] Three namespaces, each at most 3 strata
 - [x] Callers updated, no shims
 - [x] Behavior-neutral check
-- [ ] Tests pass
+- [x] Tests pass

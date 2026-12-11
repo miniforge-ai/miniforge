@@ -50,7 +50,6 @@
    cache and writes test files, so unscoped file/web exploration is off."
   ["Read" "Grep" "Glob" "WebSearch" "WebFetch" "LS"])
 
-;; Tester functions
 (defn ^{:stratum 0} code->text
   "Convert code artifact to text for the LLM."
   [code-artifact]
@@ -62,8 +61,8 @@
       (str/join "\n\n" file-texts))
     (str code-artifact)))
 
-;; make-fallback-tests removed — silent fallback masks real failures,
-;; prevents retry/repair from working, and short-circuits checkpoint resume.
+;; No fallback tests: a silent fallback masks real failures, defeats
+;; retry and repair, and short-circuits checkpoint resume.
 (defn ^{:stratum 0} repair-test-artifact
   "Attempt to repair a test artifact based on validation errors."
   [artifact errors _context]
@@ -130,7 +129,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-;; Public API
 (defn- ^{:stratum 1} invoke-tester-session
   "Session body for the tester: cache code files, build mcp-opts with
    disallowed built-in tools, call LLM."
