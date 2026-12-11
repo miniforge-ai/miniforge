@@ -71,8 +71,9 @@
     (:violation/rule-id, :violation/severity from the rule,
     :violation/message, :violation/auto-fixable?, :violation/remediation,
     :violation/location from the finding's file and line). A linter with
-    no mapping reports its output whole as one finding, as gate :lint does
-    now. The gate runtime completes each finding into a violation.
+    no mapping that fails reports its output whole as one finding, as gate
+    :lint does now. A linter that passes reports no finding, mapped or
+    not. The gate runtime completes each finding into a violation.
   - :format runs cljfmt check (or a production-injected
     :format-check-fn backed by it) over the content in `artifacts` and
     reports each unformatted file as a §3.3.1 finding.
@@ -116,7 +117,7 @@
  :spec/acceptance-criteria
  ["A unit test feeds a sample artifact with a DRY/duplication violation to one of the shipped pack's rules (not a literal-text content-scan fixture) and its check-fn returns :passed? false with a violation naming the rule-id"
   "In a repository that declares clj-kondo with `:output :clj-kondo`, a :capability :lint rule turns each clj-kondo error in the named file into its own N4 violation with the rule's :severity and the error's file and line"
-  "A :capability :lint rule over a declared linter with no output mapping yields one violation carrying the linter's whole output"
+  "A :capability :lint rule over a declared linter with no output mapping yields one violation carrying the linter's whole output when the linter fails, and no violation when it passes"
   "A :capability :format rule binds to cljfmt and an unformatted artifact yields a violation"
   "The compiled standards pack contains at least one enabled :capability :lint rule and one :capability :format rule"
   "Capability-backed check-fns are deterministic (N4 §3.1.1, §3.5.4): called twice on identical artifacts (and, for :lint, the same checkout and base commit) they return equal results"

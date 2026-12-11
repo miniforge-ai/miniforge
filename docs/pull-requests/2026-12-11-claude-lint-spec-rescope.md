@@ -36,7 +36,8 @@ tracked as its own work item.
      - A declared linter may name the connector-linter mapping its output
        follows (for example `:output :clj-kondo`). Each error-level finding
        of such a linter becomes its own N4 §3.3.1 finding.
-     - A linter with no mapping reports its whole output as one finding.
+     - A linter with no mapping that fails reports its whole output as one
+       finding. A linter that passes reports none, mapped or not.
    - Constraints:
      - The purity constraint becomes the scoped exception: `:lint` may run
        the declared linters, read-only, over the task's current checkout,
@@ -47,7 +48,8 @@ tracked as its own work item.
    - Acceptance criteria:
      - The clj-kondo binding criterion becomes a per-finding criterion for
        a repository that declares clj-kondo with a mapping.
-     - New: an unmapped declared linter yields one violation.
+     - New: an unmapped declared linter that fails yields one violation;
+       one that passes yields none.
      - The missing-tool and determinism criteria now name declared linters.
    - Scope adds `components/connector-linter/src` and `.miniforge/config.edn`.
    - The rationale no longer says no lint rule reaches a real tool. It now
