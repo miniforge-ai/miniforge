@@ -91,25 +91,27 @@
 (defn ^{:stratum 0} process-groups
   "Each process's group id by pid, from `ps -A -o pid= -o pgid=`; nil
    when ps fails or does not finish within `timeout-ms`. The output goes
-   to a temp file, so the wait is bounded whatever ps does. An interrupt
-   gives nil and is set again."
-  [timeout-ms]
-  (let [out (File/createTempFile "ps-groups" ".txt")]
-    (try
-      (let [p (.start (doto (ProcessBuilder. ^java.util.List ["ps" "-A" "-o" "pid=" "-o" "pgid="])
-                        (.redirectOutput out)
-                        (.redirectError ProcessBuilder$Redirect/DISCARD)))]
-        (if (and (.waitFor p timeout-ms TimeUnit/MILLISECONDS) (zero? (.exitValue p)))
-          (into {}
-                (keep #(let [[pid pgid] (str/split (str/trim %) #"\s+")]
-                         (when (and pid pgid) [(parse-long pid) (parse-long pgid)])))
-                (str/split-lines (slurp out)))
-          (do (.destroyForcibly p) nil)))
-      (catch InterruptedException _
-        (.interrupt (Thread/currentThread))
-        nil)
-      (catch java.io.IOException _ nil)
-      (finally (.delete out)))))
+   to a temp file in `dir` (nil: the JVM's temp directory), so the wait
+   is bounded whatever ps does; a temp file that cannot be made gives nil
+   too. An interrupt gives nil and is set again."
+  [^File dir timeout-ms]
+  (try
+    (let [out (File/createTempFile "ps-groups" ".txt" dir)]
+      (try
+        (let [p (.start (doto (ProcessBuilder. ^java.util.List ["ps" "-A" "-o" "pid=" "-o" "pgid="])
+                          (.redirectOutput out)
+                          (.redirectError ProcessBuilder$Redirect/DISCARD)))]
+          (if (and (.waitFor p timeout-ms TimeUnit/MILLISECONDS) (zero? (.exitValue p)))
+            (into {}
+                  (keep #(let [[pid pgid] (str/split (str/trim %) #"\s+")]
+                           (when (and pid pgid) [(parse-long pid) (parse-long pgid)])))
+                  (str/split-lines (slurp out)))
+            (do (.destroyForcibly p) nil)))
+        (finally (.delete out))))
+    (catch InterruptedException _
+      (.interrupt (Thread/currentThread))
+      nil)
+    (catch java.io.IOException _ nil)))
 
 (defn ^{:stratum 0} group-refusal
   "Why the group `leader` (`group-leader`) led may not be stopped, or nil
@@ -234,28 +236,33 @@
    id. Returns {:stopped? :members}, or {:stopped? false :refused reason}
    (`group-refusal`) with nothing signalled.
 
-   The members are listed with ps, and a handle is made for each at once
-   (`member-handles`); ps lists the group again and only the handles
-   whose pid it still lists there are kept. A handle made for a pid that
-   left the group and was reused between the first listing and the
-   handle is dropped; one whose process exits and whose pid is reused
-   after that is not signalled, since the JDK compares the handle's start
-   time. Pid 1 and this process are never members. Each member gets
-   SIGTERM, then SIGKILL after up to `grace-ms`, as in `stop-tree!`. A
-   process that started a session or group of its own is not a member."
+   The leader pid is looked up only when it is above 1. The members are
+   listed with ps, and a handle is made for each at once
+   (`member-handles`). ps lists the groups again: a second listing that
+   is missing or lacks this process is refused as the first one is, and
+   only the handles whose pid it still lists in the group are kept. A
+   handle made for a pid that left the group and was reused between the
+   first listing and the handle is dropped; one whose process exits and
+   whose pid is reused after that is not signalled, since the JDK
+   compares the handle's start time. Pid 1 and this process are never
+   members. Each member gets SIGTERM, then SIGKILL after up to
+   `grace-ms`, as in `stop-tree!`. A process that started a session or
+   group of its own is not a member."
   [leader grace-ms]
   (let [interrupted (volatile! (Thread/interrupted))]
     (try
       (let [own-pid (.pid (ProcessHandle/current))
-            groups  (process-groups listing-timeout-ms)
-            refusal (group-refusal leader groups own-pid (process-state (:pid leader)))
+            pid     (:pid leader)
+            groups  (process-groups nil listing-timeout-ms)
+            now     (when (and (integer? pid) (< 1 pid)) (process-state pid))
+            refusal (group-refusal leader groups own-pid now)
             handles (when-not refusal
-                      (member-handles (group-members groups (:pid leader) own-pid)))
-            again   (when-not refusal (process-groups listing-timeout-ms))
-            members (filterv #(= (:pid leader) (get again (.pid ^ProcessHandle %))) handles)]
+                      (member-handles (group-members groups pid own-pid)))
+            again   (when-not refusal (process-groups nil listing-timeout-ms))
+            members (filterv #(= pid (get again (.pid ^ProcessHandle %))) handles)]
         (cond
-          refusal     {:stopped? false :refused refusal}
-          (nil? again) {:stopped? false :refused :unlisted}
+          refusal                     {:stopped? false :refused refusal}
+          (nil? (get again own-pid))  {:stopped? false :refused :unlisted}
           :else
           (do (signal-handles! false members)
               (handles-awaited! members grace-ms interrupted)

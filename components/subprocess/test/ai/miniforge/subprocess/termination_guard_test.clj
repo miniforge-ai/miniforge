@@ -24,7 +24,10 @@
    [ai.miniforge.subprocess.termination :as sut]
    [clojure.test :refer [deftest is testing]])
   (:import
+   (java.io File)
    (java.lang ProcessHandle)
+   (java.nio.file Files)
+   (java.nio.file.attribute FileAttribute)
    (java.time Duration)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -54,7 +57,20 @@
 
 (deftest ^{:stratum 0} process-groups-test
   (testing "ps lists this process with a group id"
-    (is (pos? (get (sut/process-groups sut/listing-timeout-ms) (.pid (ProcessHandle/current)) 0)))))
+    (is (pos? (get (sut/process-groups nil sut/listing-timeout-ms) (.pid (ProcessHandle/current)) 0)))))
+
+(deftest ^{:stratum 0} an-unwritable-temp-dir-gives-no-listing-test
+  (testing "the listing's temp file cannot be made, in a read-only or a missing directory: nil, which group-refusal refuses as :unlisted"
+    (let [dir (.toFile (Files/createTempDirectory "ps-groups-ro" (make-array FileAttribute 0)))]
+      (try
+        (.setWritable dir false)
+        ;; root can still write there
+        (when-not (.canWrite dir)
+          (is (nil? (sut/process-groups dir sut/listing-timeout-ms))))
+        (is (nil? (sut/process-groups (File. dir "missing") sut/listing-timeout-ms)))
+        (finally
+          (.setWritable dir true)
+          (.delete dir))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -18,15 +18,18 @@
 (ns ai.miniforge.subprocess.termination-group-test
   "stop-group! on real children the test starts: a leader in a session of
    its own that starts a child and a detached grandchild, then exits. No
-   pid in these tests is written by hand; each comes from a child."
+   pid in these tests is written by hand; each comes from a child, except
+   0, which stop-group! must refuse before it looks anything up."
   (:require
    [ai.miniforge.subprocess.interface :as sut]
+   [ai.miniforge.subprocess.termination :as termination]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
    (java.io BufferedReader InputStreamReader)
    (java.lang ProcessHandle)
+   (java.time Instant)
    (java.util.concurrent TimeUnit TimeoutException)))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -75,6 +78,16 @@
   [handles]
   (run! #(.destroyForcibly ^ProcessHandle %) (filter #(.isAlive ^ProcessHandle %) handles)))
 
+(defn- ^{:stratum 0} second-listing
+  "A `termination/process-groups` whose first call lists the groups with
+   `listing-fn`, the real one, and whose later calls give `f` of that
+   listing."
+  [listing-fn f]
+  (let [calls (atom 0)]
+    (fn [dir timeout-ms]
+      (let [groups (listing-fn dir timeout-ms)]
+        (if (= 1 (swap! calls inc)) groups (f groups))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} session-launcher
@@ -94,6 +107,12 @@
     (.get (.onExit handle) exit-wait-ms TimeUnit/MILLISECONDS)
     true
     (catch TimeoutException _ false)))
+
+(deftest ^{:stratum 1} a-leader-without-a-group-pid-is-refused-test
+  (testing "no leader, or a leader pid that is no group's: refused before the pid is looked up, nothing signalled"
+    (is (= {:stopped? false :refused :no-leader} (sut/stop-group! nil grace-ms)))
+    (is (= {:stopped? false :refused :not-a-group}
+           (sut/stop-group! {:pid 0 :start (Instant/now)} grace-ms)))))
 
 (deftest ^{:stratum 1} a-child-in-this-group-is-left-alone-test
   (testing "a process started without a session of its own exits, leaving a child in this process's group: no member, the child runs on"
@@ -120,6 +139,22 @@
           (is (every? #(.isAlive ^ProcessHandle %) left))
           (is (= {:stopped? true :members 2} (sut/stop-group! leader grace-ms)))
           (is (every? exited? left))
+          (finally (clean-up! left)))))))
+
+(deftest ^{:stratum 2} a-second-listing-without-this-process-is-refused-test
+  (testing "the second listing is empty, or lacks this process: refused as :unlisted, the members run on"
+    (when-let [launcher (session-launcher)]
+      (let [leader-process (start! (into launcher ["sh" "-c" leaving-script]))
+            leader (sut/group-leader leader-process)
+            left (handles (printed-pids leader-process 2))
+            own (.pid (ProcessHandle/current))
+            real termination/process-groups]
+        (try
+          (is (zero? (exit! leader-process)))
+          (doseq [f [(constantly {}) #(dissoc % own)]]
+            (with-redefs [termination/process-groups (second-listing real f)]
+              (is (= {:stopped? false :refused :unlisted} (sut/stop-group! leader grace-ms))))
+            (is (every? #(.isAlive ^ProcessHandle %) left)))
           (finally (clean-up! left)))))))
 
 (deftest ^{:stratum 2} a-live-leader-is-refused-test
