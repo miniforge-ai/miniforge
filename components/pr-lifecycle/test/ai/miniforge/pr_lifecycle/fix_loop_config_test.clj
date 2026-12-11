@@ -22,6 +22,7 @@
    session is stubbed."
   (:require
    [ai.miniforge.pr-lifecycle.fix-config :as fix-config]
+   [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix]
    [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [checkout! git! run-fix! with-temp-home]]
    [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
@@ -115,6 +116,20 @@
         (fs/create-sym-link link (fs/path root "helper"))
         (is (fix-config/inside? [(.getCanonicalPath (io/file root))] link))
         (is (not (fix-config/inside? [(.getCanonicalPath (io/file root))] (str (fs/path base "bin" "other")))))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 0} an-ext-remote-never-runs-test
+  (testing "protocol.ext.allow=always and an ext:: origin: the fix loop's git does not run its command"
+    (let [{:keys [base dir]} (checkout!)
+          script (str (fs/path base "ext.sh"))
+          marker (str (fs/path base "ext-ran"))]
+      (try
+        (spit script (str "#!/bin/sh\ntouch '" marker "'\n"))
+        (fs/set-posix-file-permissions script "rwx------")
+        (git! dir "config" "protocol.ext.allow" "always")
+        (git! dir "remote" "set-url" "origin" (str "ext::" script))
+        (is (nil? (fix-head/git-out dir (release/local-git-env) "ls-remote" "origin")))
+        (is (not (fs/exists? marker)))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 0} a-session-that-leaves-the-config-alone-is-pushed-test

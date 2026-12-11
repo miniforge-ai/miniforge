@@ -57,9 +57,11 @@
 (def ^{:stratum 0} hooks-disabled-args
   "Global git options that stop every hook from running, for the git
    commands the fix loop issues after writing LLM-proposed files. No hook
-   can exist below /dev/null, and core.fsmonitor=false keeps git from
-   running the fsmonitor hook the config can name."
-  ["-c" "core.hooksPath=/dev/null" "-c" "core.fsmonitor=false"])
+   can exist below /dev/null, core.fsmonitor=false keeps git from
+   running the fsmonitor hook the config can name, and
+   protocol.ext.allow=never keeps a remote or insteadOf rule on the ext::
+   transport from running its command."
+  ["-c" "core.hooksPath=/dev/null" "-c" "core.fsmonitor=false" "-c" "protocol.ext.allow=never"])
 
 (defn ^{:stratum 0} git-env
   "This process's environment without the variables that bind git to one

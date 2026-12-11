@@ -91,8 +91,10 @@
   ;; core.hooksPath=/dev/null: the checkout's config can name hooks, and
   ;; `git add` runs post-index-change; no hook exists below /dev/null.
   ;; core.fsmonitor=false: the config can also name an fsmonitor hook.
+  ;; protocol.ext.allow=never: an ext:: remote runs a shell command.
   (concat ["git" "--no-replace-objects" "--literal-pathspecs" "-c" "core.quotePath=false"
-           "-c" "core.hooksPath=/dev/null" "-c" "core.fsmonitor=false" sub]
+           "-c" "core.hooksPath=/dev/null" "-c" "core.fsmonitor=false"
+           "-c" "protocol.ext.allow=never" sub]
           (when (= "diff" sub)
             ["--no-textconv" "--no-ext-diff" "--text" "--no-color" "--inter-hunk-context=0"])
           args))
