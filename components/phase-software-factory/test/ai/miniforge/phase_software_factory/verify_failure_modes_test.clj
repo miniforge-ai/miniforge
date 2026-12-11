@@ -114,6 +114,17 @@
        "Ran 7 tests containing 16 assertions.\n1 failures, 0 errors.\n\n"
        "\u001b[31mTest results: 15 passes, 1 failures, 0 errors.\u001b[0m\n"))
 
+(def ^{:stratum 0} ^:private untested-bricks-report
+  "What `bb test` prints before exiting 1 when no project runs a brick's
+   tests: `scripts/test-since-stable.bb` prints
+   `bb-test-runner/untested-bricks-report` with `println`; this is its text."
+  (str "No project under projects/ runs the tests of these bricks:\n"
+       "  components/trace-context\n"
+       "Add each to the :deps of a project that should test it, and remove it "
+       "from that project's :test :exclude in workspace.edn if it is listed "
+       "there. Its deps.edn must also list \"test\" under :aliases :test "
+       ":extra-paths, where Polylith finds its tests.\n"))
+
 (def ^{:stratum 0} ^:private clean-counts
   "Per-namespace counts with nothing failing: all a run prints when it is
    killed after its last finished namespace."
@@ -640,6 +651,22 @@
         (is (re-find #"429|rate-limit" (get-in entered [:error :message]))
             "the summary holds text the rate-limit pattern matches")
         (is (= :repair-requested (get-in left [:phase :verdict])))))))
+
+(deftest ^{:stratum 2} verify-leads-a-failed-run-with-no-summary-with-its-exit-test
+  (testing "given a non-zero exit and no test summary → the summary names the exit, then the output"
+    (let [result (entered-result (verify/parse-test-output untested-bricks-report 1))]
+      (is (= (str (messages/t :verify/exited-unsummarized {:exit-code 1}) "\n"
+                  (str/trim untested-bricks-report))
+             (:summary result)))
+      (is (true? (get-in result [:metrics :parse-error?]))
+          "the summary quotes the output, so it is never read as a rate limit or timeout")))
+  (testing "given exit 0 and no test summary → the output could not be parsed"
+    (is (str/starts-with? (:summary (entered-result (verify/parse-test-output untested-bricks-report 0)))
+                          (messages/t :verify/output-unparseable))))
+  (testing "given a non-zero exit and output that mentions 429 → the run redirects to implement"
+    (let [entered (entered-result (verify/parse-test-output (str untested-bricks-report "HTTP 429\n") 1))
+          left    (verify/leave-verify (make-leave-ctx entered :implement))]
+      (is (= :repair-requested (get-in left [:phase :verdict]))))))
 
 (use-fixtures :each
   (fn [f]
