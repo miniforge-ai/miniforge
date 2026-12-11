@@ -23,6 +23,8 @@
    takes its place. The host holds the supervisor's stdin through the real
    transport (`command/run-held!`), as the adapters do."
   (:require
+   [ai.miniforge.dag-executor.protocols.executor :as proto]
+   [ai.miniforge.dag-executor.protocols.impl.kubernetes :as kubernetes]
    [ai.miniforge.dag-executor.protocols.impl.kubernetes-exec :as kubernetes-exec]
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline :as deadline]
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-command :as command]
@@ -60,6 +62,20 @@
    `short-deadline-ms`, so a write `late-write-seconds` into the command
    lands past the caller's deadline and before the supervisor's own."
   "0.8")
+
+(def ^{:stratum 0 :private true} lookup-deadline-ms
+  "The deadline for a call whose pod lookup is slow: long enough that a
+   loaded host still finds the pod before it."
+  3000)
+
+(def ^{:stratum 0 :private true} slow-lookup-seconds
+  "How long the slow pod lookup takes: most of `lookup-deadline-ms`."
+  "2.0")
+
+(def ^{:stratum 0 :private true} after-lookup-write-seconds
+  "When the command after a slow lookup writes its file: past what the
+   lookup left of `lookup-deadline-ms`, well inside the whole of it."
+  "1.5")
 
 (def ^{:stratum 0 :private true} roomy-deadline-ms
   "A deadline no command here reaches: the call must end on its own."
@@ -136,6 +152,16 @@
                      (deadline/after-ms stdin-ms)
                      (vec argv)))
 
+(defn ^{:stratum 0} execute-on-uncached-pod
+  "Run `command` through a Kubernetes executor that has not cached its pod,
+   with `kubectl` as given and a `timeout-ms` deadline."
+  [kubectl timeout-ms command]
+  (let [executor (kubernetes/create-kubernetes-executor {:kubectl-path (str kubectl)
+                                                         :namespace "ns"})
+        start (System/currentTimeMillis)
+        reply (proto/execute! executor "job" command {:timeout-ms timeout-ms})]
+    (assoc reply :elapsed-ms (- (System/currentTimeMillis) start))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} start-decoy!
@@ -188,8 +214,10 @@
          reply (held-run stdin-ms (env-argv full-env (sut/supervised-argv timeout-ms argv)))]
      (assoc reply :elapsed-ms (- (System/currentTimeMillis) start)))))
 
-(defn ^{:stratum 1} late-write-command [written]
-  ["sh" "-c" (str "sleep " late-write-seconds "; : > '" written "'")])
+(defn ^{:stratum 1} late-write-command
+  ([written] (late-write-command written late-write-seconds))
+  ([written seconds]
+   ["sh" "-c" (str "sleep " seconds "; : > '" written "'")]))
 
 (defn ^{:stratum 1} runtime-running-on-host
   "A stand-in runtime CLI; with `launch-delay`, it waits that many seconds
@@ -215,6 +243,17 @@
                      "PATH='" (path-with-setsid dir) "'; export PATH\n"
                      "while [ \"$1\" != -- ]; do shift; done; shift\n"
                      "exec \"$@\"\n"))))
+
+(defn ^{:stratum 1} kubectl-with-lookup
+  "A stand-in `kubectl` whose `get pods` runs the sh `lookup`, and whose
+   `exec` runs as `kubectl-running-on-host`."
+  [dir lookup]
+  (executable! (io/file dir "kubectl")
+               (str "#!/bin/sh\n"
+                    "if [ \"$1\" = get ]; then " lookup "; fi\n"
+                    "PATH='" (path-with-setsid dir) "'; export PATH\n"
+                    "while [ \"$1\" != -- ]; do shift; done; shift\n"
+                    "exec \"$@\"\n")))
 
 (defn ^{:stratum 1} exec-in-container-via [cli command]
   (let [runtime (descriptor/make-descriptor {:runtime-kind :podman :executable (str cli)})]
@@ -333,6 +372,16 @@
           (is (.isAlive decoy) "no pid from the environment was signalled"))
         (finally (.destroyForcibly decoy))))))
 
+(deftest ^{:stratum 2} the-command-keeps-variables-named-like-the-supervisors-test
+  (testing "given the caller sets the names the supervisor uses → the command sees the caller's values"
+    (let [names ["d" "D" "s" "c" "t" "r" "e" "p" "k" "v"]
+          values (map #(str "caller-" %) names)
+          reply (run-supervised (temp-dir) roomy-deadline-ms
+                                ["sh" "-c" "echo $d $D $s $c $t $r $e $p $k $v"]
+                                (zipmap names values))]
+      (is (= 0 (:exit reply)))
+      (is (= (str (str/join " " values) "\n") (:out reply))))))
+
 (deftest ^{:stratum 2} the-deadline-holds-without-a-writable-tmpdir-test
   (let [dir (temp-dir)
         pid-file (io/file dir "child.pid")
@@ -378,6 +427,24 @@
               reply (exec-via cli (late-write-command written))]
           (is (= process/timeout-exit-code (:exit-code (:data reply))))
           (is (not (.exists written)) "the write due past the caller's deadline never happened"))))))
+
+(deftest ^{:stratum 2} a-pod-lookup-that-never-answers-ends-at-the-deadline-test
+  (testing "given an uncached pod and a kubectl that never lists it → execute! ends at the caller's deadline"
+    (let [lookup (str "exec /bin/sleep " outliving-seconds)
+          reply (execute-on-uncached-pod (kubectl-with-lookup (temp-dir) lookup)
+                                         short-deadline-ms "true")]
+      (is (= :pod-timeout (get-in reply [:error :code])) (pr-str reply))
+      (is (< (:elapsed-ms reply) sut/host-grace-ms)))))
+
+(deftest ^{:stratum 2} a-slow-pod-lookup-comes-out-of-the-command-budget-test
+  (testing "given an uncached pod found most of the way to the deadline → the command gets only what is left"
+    (let [dir (temp-dir)
+          written (io/file dir "written")
+          lookup (str "/bin/sleep " slow-lookup-seconds "; echo p; exit 0")
+          reply (execute-on-uncached-pod (kubectl-with-lookup dir lookup) lookup-deadline-ms
+                                         (late-write-command written after-lookup-write-seconds))]
+      (is (= process/timeout-exit-code (:exit-code (:data reply))) (pr-str reply))
+      (is (not (.exists written)) "the write due past the caller's deadline never happened"))))
 
 (deftest ^{:stratum 2} exec-in-pod-caps-output-test
   (testing "output past the capture limit stops kubectl and says why"

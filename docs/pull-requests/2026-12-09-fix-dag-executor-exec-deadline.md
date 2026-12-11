@@ -86,6 +86,11 @@ checkout after the caller had moved on.
        supervisor's own pids are never any of those. `kill -KILL -1` would
        reach every process the user owns. A mutation run of this PR without
        the item 10 reset sent that kill on a development host.
+   15. No variable is set on the side of the pipe that starts the command.
+       A name the caller exported stays exported when the shell assigns it.
+       The command would then see the supervisor's deadline in `d` and `D`,
+       and `setsid` in `s`. The timer sets its own in its subshell, and a
+       command substitution prints `setsid` when the image has it.
 2. OCI `exec-in-container` runs every bounded command under the supervisor.
    Its default deadline (five minutes) is unchanged, and `:timeout-ms nil`
    still means no deadline.
@@ -105,8 +110,17 @@ checkout after the caller had moved on.
    2. `run-held!` does not start `kubectl` once the deadline has passed.
    3. `run!` and `run-held!` share their admission and error handling
       (`launch!`). `deadline-exchange/run!` now takes the child last.
+   4. `execute!` counts `:timeout-ms` from its own start. When the pod is
+      not cached, `get-pod-for-job` runs through the same transport, bounded
+      by that deadline, and ends as `:pod-timeout` when it passes. The
+      command then gets what is left: `exec-in-pod` takes the call's start.
+      Without a deadline the lookup stays unbounded, as before.
+   5. An interrupted lookup ends as `:pod-interrupted`, as the readiness
+      wait does. A failed lookup with empty stderr now reports the
+      `:kubernetes/pod-not-found` message, not an empty string.
 4. A call the transport ends says why on stderr: four new
-   `:kubernetes/exec-*` messages.
+   `:kubernetes/exec-*` messages. A pod lookup it ends says so with
+   `:kubernetes/pod-lookup-deadline`.
 5. `kubernetes-client/executable` is public, for the new namespace.
 
 ## Testing Plan
@@ -153,6 +167,14 @@ checkout after the caller had moved on.
        change nothing: the deadline still stops the command. They name a
        decoy process the test owns, never pid 0 or 1, and the test checks
        the decoy is still alive.
+   16. Those names set by the caller reach the command unchanged: `d`, `D`,
+       `s`, and the reader's `c`, `t`, `r`, `e`, `p`, `k` and `v`.
+   17. Through the Kubernetes executor, with the pod not cached: a `kubectl`
+       that never lists the pod ends the call as `:pod-timeout` within the
+       host grace.
+   18. Same setup, with the pod found after 2 s of a 3 s deadline: the
+       command is stopped before its write at 1.5 s, which a fresh 3 s
+       budget would have let through.
 3. Mutations, each run once against the integration test. Mutations of
    the script ran before the pid check (item 1.14) was added, and were not
    rerun after it.
@@ -168,8 +190,9 @@ checkout after the caller had moved on.
    5. Not run: the script's variable reset removed. Run on a developer's
       Mac, that mutation sent `kill -KILL -1`, before the pid check
       existed. Mutations of the script now run only in a container.
-4. The full dag-executor suite passes (582 tests, 2503 assertions), and so
-   does the integration test (17 tests, 53 assertions).
+4. The full dag-executor suite passes (576 tests, 2434 assertions). The
+   integration test passes three runs in a row (20 tests, 59 assertions).
+   Against the previous head, items 2.16 to 2.18 fail.
 
 ## Deployment Plan
 

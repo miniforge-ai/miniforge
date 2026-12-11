@@ -86,11 +86,11 @@
    TERM, and KILL `stop-grace-seconds` later, to the command's process group
    and exits with the timeout code. Otherwise it exits with the command's
    status and kills what is left of the group. Without `setsid` only the
-   command itself is tracked. The command's stdin is empty, and the script
-   writes no files. Before any `kill` it checks each pid it read: one that
-   is empty, not a number, 0 or 1 makes it exit
-   `supervisor-failure-exit-code` without signalling, since `kill -KILL -1`
-   would reach every process the user owns.
+   command itself is tracked. The command's stdin is empty, its environment
+   is the caller's, and the script writes no files. Before any `kill` it
+   checks each pid it read: one that is empty, not a number, 0 or 1 makes it
+   exit `supervisor-failure-exit-code` without signalling, since
+   `kill -KILL -1` would reach every process the user owns.
 
    A timer and a reader of the host's stdin each run under a background
    subshell, and the command in the foreground, since a background job
@@ -100,19 +100,21 @@
    starts until that wait ends."
   (str/join
    "\n"
-   ["d=$1; D=$2; shift 2"
-    ;; fd 3 keeps the host's stdin (a background job's is /dev/null), 4 and 5 the command's
+   [;; fd 3 keeps the host's stdin (a background job's is /dev/null), 4 and 5 the command's
     ;; stdout and stderr. Shell messages, job notices among them, go nowhere.
     "exec 3<&0 4>&1 5>&2 >/dev/null 2>&1"
-    ;; A `sleep` that takes no fractions fails at once; the timer then sleeps whole seconds.
-    "sleep 0.001 || d=$D"
-    ;; Each line on the pipe is a start (`t`, `r` or `c`, then a pid) or an end.
+    ;; Each line on the pipe is a start (`t`, `r` or `c`, then a pid) or an end. No
+    ;; variable is set on this side of it: one the caller exported would stay exported,
+    ;; and the command would get the supervisor's value.
     "{"
-    "  ( exec 3<&- 4>&- 5>&-; sleep \"$d\" >/dev/null & echo \"t $!\"; wait \"$!\"; echo deadline ) &"
+    ;; A `sleep` that takes no fractions fails at once; the timer then sleeps whole seconds.
+    "  ( exec 3<&- 4>&- 5>&-; d=$1; sleep 0.001 || d=$2"
+    "    sleep \"$d\" >/dev/null & echo \"t $!\"; wait \"$!\"; echo deadline ) &"
+    "  shift 2"
     "  ( exec 4>&- 5>&-; cat <&3 >/dev/null 3<&- & exec 3<&-; echo \"r $!\"; wait \"$!\"; echo eof ) &"
     ;; setsid makes the command a group leader, which no job is without job control.
-    "  s=; command -v setsid >/dev/null && s=setsid"
-    "  $s sh -c 'echo \"c $$\"; exec \"$@\" </dev/null 3<&- >&4 2>&5 4>&- 5>&-' sh \"$@\""
+    ;; Unquoted, so a host without one leaves no word.
+    "  $(command -v setsid >/dev/null && echo setsid) sh -c 'echo \"c $$\"; exec \"$@\" </dev/null 3<&- >&4 2>&5 4>&- 5>&-' sh \"$@\""
     "  echo \"x $?\""
     "  exec 3<&- 4>&- 5>&-"
     ;; Reap the subshells here: PID 1 in a container may not.

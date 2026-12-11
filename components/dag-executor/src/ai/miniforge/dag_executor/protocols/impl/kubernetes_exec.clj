@@ -43,6 +43,13 @@
    :output-limit :kubernetes/exec-output-limit
    :interrupted :kubernetes/exec-interrupted})
 
+(defn ^{:stratum 0} call-deadline
+  "When `timeout-ms` sets a deadline, where it falls (System/nanoTime units)
+   for a call that began at `started`; nil otherwise."
+  [started timeout-ms]
+  (when (env-deadline/bounded? timeout-ms)
+    (+ started (* timeout-ms deadline/nanos-per-ms))))
+
 (defn ^{:stratum 0} exec-argv
   [kubectl namespace pod-name timeout-ms command]
   (-> [kubectl "exec" pod-name "-n" namespace]
@@ -76,17 +83,22 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} exec-in-pod
-  "Execute `command` in `pod-name`, bounded by `(:timeout-ms opts)`."
-  [kubectl-path namespace pod-name command opts]
-  (let [timeout-ms (:timeout-ms opts)
-        bound-ms (host-ms timeout-ms)
-        argv (exec-argv (client/executable kubectl-path) namespace pod-name timeout-ms command)
-        start (System/currentTimeMillis)
-        until (deadline/after-ms bound-ms)
-        reply (if (env-deadline/bounded? timeout-ms)
-                (command/run-held! until (deadline/after-ms timeout-ms) argv)
-                (command/run! until argv))]
-    (exec-result reply bound-ms (- (System/currentTimeMillis) start))))
+  "Execute `command` in `pod-name`, bounded by `(:timeout-ms opts)` from
+   `started` (System/nanoTime units; now by default), so time the caller
+   spent first, finding the pod, comes out of the command's budget."
+  ([kubectl-path namespace pod-name command opts]
+   (exec-in-pod kubectl-path namespace pod-name command opts (System/nanoTime)))
+  ([kubectl-path namespace pod-name command opts started]
+   (let [close-at (call-deadline started (:timeout-ms opts))
+         timeout-ms (some->> close-at deadline/remaining-ns deadline/ceil-ms (max 1))
+         bound-ms (host-ms timeout-ms)
+         argv (exec-argv (client/executable kubectl-path) namespace pod-name timeout-ms command)
+         start (System/currentTimeMillis)
+         until (deadline/after-ms bound-ms)
+         reply (if close-at
+                 (command/run-held! until close-at argv)
+                 (command/run! until argv))]
+     (exec-result reply bound-ms (- (System/currentTimeMillis) start)))))
 
 (comment
   (exec-argv "kubectl" "default" "task-pod" 30000 "make test")

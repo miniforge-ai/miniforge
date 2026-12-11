@@ -193,15 +193,18 @@
 
   (execute! [_this environment-id command opts]
     (try+
-      (if-let [pod-name (get @pod-cache environment-id)]
-        (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts)
-        ;; Pod name not in cache, try to look it up
-        (let [pod-result (client/get-pod-for-job kubectl-path namespace environment-id)]
-          (if (result/ok? pod-result)
-            (let [pod-name (:pod-name (:data pod-result))]
-              (swap! pod-cache assoc environment-id pod-name)
-              (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts))
-            pod-result)))
+      (let [started (System/nanoTime)]
+        (if-let [pod-name (get @pod-cache environment-id)]
+          (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts started)
+          ;; Not cached: the lookup runs within the call's deadline, and the
+          ;; command gets what is left of it.
+          (let [until (kubernetes-exec/call-deadline started (:timeout-ms opts))
+                pod-result (client/get-pod-for-job kubectl-path namespace environment-id until)]
+            (if (result/ok? pod-result)
+              (let [pod-name (:pod-name (:data pod-result))]
+                (swap! pod-cache assoc environment-id pod-name)
+                (kubernetes-exec/exec-in-pod kubectl-path namespace pod-name command opts started))
+              pod-result))))
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
 
