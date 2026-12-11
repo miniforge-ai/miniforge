@@ -91,6 +91,14 @@ checkout after the caller had moved on.
        The command would then see the supervisor's deadline in `d` and `D`,
        and `setsid` in `s`. The timer sets its own in its subshell, and a
        command substitution prints `setsid` when the image has it.
+   16. Shell options the caller exported change nothing. Where `sh` is
+       bash, it takes the options in an exported `SHELLOPTS`. Under
+       errexit, a `kill` whose target had already ended made the supervisor
+       exit 1, even after `true`. A failing command stopped the side that
+       reports its status, so the supervisor waited for the deadline. Each
+       status the script expects to be nonzero is now tested: the command's
+       in an `if`, the `wait`s and `kill`s with `|| :`. No option is turned
+       off, so the command keeps the options the caller set.
 2. OCI `exec-in-container` runs every bounded command under the supervisor.
    Its default deadline (five minutes) is unchanged, and `:timeout-ms nil`
    still means no deadline.
@@ -98,6 +106,14 @@ checkout after the caller had moved on.
       from when the call starts.
    2. `run-runtime-process-timed` takes `:close-stdin-at` for this. Past
       it, the CLI is not started, and the result is the timeout's.
+   3. `execute!` counts `:timeout-ms` from its own start. With
+      `:git-credentials?` and a recorded credential, it first reads the
+      container's `GIT_CONFIG_COUNT` with `inspect`. That read now ends at
+      the call's deadline, and the command gets what is left. Before, the
+      read had its own five-minute bound, and the command then got a fresh
+      budget.
+   4. `call-deadline` and `budget-ms` live in `environment_deadline.clj`,
+      shared by both adapters. `exec-deadline` applies OCI's default.
 3. `kubernetes_exec.clj` (new) replaces `exec-in-pod` in `kubernetes.clj`.
    It runs the supervisor in the Pod when the caller sets `:timeout-ms`, and
    runs `kubectl exec` through the deadline-command transport. That
@@ -175,6 +191,14 @@ checkout after the caller had moved on.
    18. Same setup, with the pod found after 2 s of a 3 s deadline: the
        command is stopped before its write at 1.5 s, which a fresh 3 s
        budget would have let through.
+   19. Through the OCI executor with a recorded credential: a runtime whose
+       `inspect` never answers ends the call at the deadline, within the
+       host grace.
+   20. Same setup, with `inspect` taking 2 s of a 3 s deadline: the command
+       is stopped before its write at 1.5 s.
+   21. With bash as `sh` and `SHELLOPTS=errexit:nounset:pipefail` exported:
+       `true` exits 0, `exit 3` exits 3, and a command past the deadline
+       exits 124.
 3. Mutations, each run once against the integration test. Mutations of
    the script ran before the pid check (item 1.14) was added, and were not
    rerun after it.
@@ -190,9 +214,14 @@ checkout after the caller had moved on.
    5. Not run: the script's variable reset removed. Run on a developer's
       Mac, that mutation sent `kill -KILL -1`, before the pid check
       existed. Mutations of the script now run only in a container.
-4. The full dag-executor suite passes (576 tests, 2434 assertions). The
-   integration test passes three runs in a row (20 tests, 59 assertions).
-   Against the previous head, items 2.16 to 2.18 fail.
+4. The full dag-executor suite passed on an earlier head (576 tests, 2434
+   assertions), and the integration test three runs in a row. On this
+   head, the 17 namespaces that cover exec pass (218 tests, 794
+   assertions); CI runs the full suite. Items 2.16 to 2.18 fail against
+   the head before them. Against the script before item 1.16, with bash as
+   `sh`, item 2.21 fails all three checks. Against the OCI adapter before
+   item 2.3, items 2.19 and 2.20 fail: the first exits 0 after 60 s, the
+   second makes its write.
 
 ## Deployment Plan
 

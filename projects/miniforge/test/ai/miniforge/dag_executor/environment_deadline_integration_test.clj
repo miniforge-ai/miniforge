@@ -30,6 +30,8 @@
    [ai.miniforge.dag-executor.protocols.impl.runtime.deadline-command :as command]
    [ai.miniforge.dag-executor.protocols.impl.runtime.descriptor :as descriptor]
    [ai.miniforge.dag-executor.protocols.impl.runtime.environment-deadline :as sut]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli :as oci-cli]
+   [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.capsule-git :as capsule-git]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.container :as oci-ctr]
    [ai.miniforge.dag-executor.protocols.impl.runtime.oci-cli.process :as oci-run]
    [ai.miniforge.dag-executor.protocols.impl.runtime.process :as process]
@@ -76,6 +78,11 @@
   "When the command after a slow lookup writes its file: past what the
    lookup left of `lookup-deadline-ms`, well inside the whole of it."
   "1.5")
+
+(def ^{:stratum 0 :private true} caller-shell-options
+  "Shell options a caller can export to a bash `sh` through SHELLOPTS that
+   change how a script runs."
+  "errexit:nounset:pipefail")
 
 (def ^{:stratum 0 :private true} roomy-deadline-ms
   "A deadline no command here reaches: the call must end on its own."
@@ -151,6 +158,21 @@
   (command/run-held! (deadline/after-ms (+ stdin-ms sut/host-grace-ms))
                      (deadline/after-ms stdin-ms)
                      (vec argv)))
+
+(defn ^{:stratum 0} execute-with-credentials
+  "Run `command` through an OCI executor whose environment `c` recorded a
+   remote with a credential, as acquire records one, asking for it, with
+   `runtime` as given and a `timeout-ms` deadline."
+  [runtime timeout-ms command]
+  (let [executor (oci-cli/create-oci-cli-executor {:runtime-kind :podman
+                                                   :executable (str runtime)})
+        remote (capsule-git/recorded-remote {:repo-url "https://u:t@example.test/o/r.git"}
+                                            "https://example.test/o/r.git")
+        _ (reset! (:git-remotes executor) {"c" remote})
+        start (System/currentTimeMillis)
+        reply (proto/execute! executor "c" command {:timeout-ms timeout-ms
+                                                    :git-credentials? true})]
+    (assoc reply :elapsed-ms (- (System/currentTimeMillis) start))))
 
 (defn ^{:stratum 0} execute-on-uncached-pod
   "Run `command` through a Kubernetes executor that has not cached its pod,
@@ -232,6 +254,29 @@
                      "while [ $# -gt 0 ]; do case \"$1\" in -w|--env-file) shift 2;; -*) shift;; *) break;; esac; done\n"
                      "shift\n"
                      "exec \"$@\"\n"))))
+
+(defn ^{:stratum 1} runtime-with-inspect
+  "A stand-in runtime CLI whose `inspect` runs the sh `inspect`, and whose
+   `exec` runs as `runtime-running-on-host`."
+  [dir inspect]
+  (executable! (io/file dir "runtime")
+               (str "#!/bin/sh\n"
+                    "if [ \"$1\" = inspect ]; then " inspect "; fi\n"
+                    "PATH='" (path-with-setsid dir) "'; export PATH\n"
+                    "shift\n"
+                    "while [ $# -gt 0 ]; do case \"$1\" in -w|--env-file) shift 2;; -*) shift;; *) break;; esac; done\n"
+                    "shift\n"
+                    "exec \"$@\"\n")))
+
+(defn ^{:stratum 1} path-with-bash-as-sh
+  "PATH with `dir` first, holding an `sh` that is bash run under that name,
+   as `/bin/sh` is on some hosts and images. Run so, bash takes the options
+   in an exported SHELLOPTS; `bash --posix` refuses them."
+  [dir]
+  (let [bash (str/trim (:out (shell/sh "sh" "-c" "command -v bash")))]
+    (java.nio.file.Files/createSymbolicLink (.toPath (io/file dir "sh")) (.toPath (io/file bash))
+                                            (make-array java.nio.file.attribute.FileAttribute 0))
+    (str dir ":" (path-with-setsid dir))))
 
 (defn ^{:stratum 1} kubectl-running-on-host
   "A stand-in `kubectl`; with `launch-delay`, as `runtime-running-on-host`."
@@ -436,6 +481,33 @@
                                          short-deadline-ms "true")]
       (is (= :pod-timeout (get-in reply [:error :code])) (pr-str reply))
       (is (< (:elapsed-ms reply) sut/host-grace-ms)))))
+
+(deftest ^{:stratum 2} a-credential-lookup-that-never-answers-ends-at-the-deadline-test
+  (testing "given a remote credential and a runtime whose inspect never answers → execute! ends at the caller's deadline"
+    (let [inspect (str "exec /bin/sleep " outliving-seconds)
+          reply (execute-with-credentials (runtime-with-inspect (temp-dir) inspect)
+                                          short-deadline-ms "true")]
+      (is (= process/timeout-exit-code (get-in reply [:data :exit-code])) (pr-str reply))
+      (is (< (:elapsed-ms reply) sut/host-grace-ms)))))
+
+(deftest ^{:stratum 2} a-slow-credential-lookup-comes-out-of-the-command-budget-test
+  (testing "given a credential lookup most of the way to the deadline → the command gets only what is left"
+    (let [dir (temp-dir)
+          written (io/file dir "written")
+          inspect (str "/bin/sleep " slow-lookup-seconds "; exit 0")
+          reply (execute-with-credentials (runtime-with-inspect dir inspect) lookup-deadline-ms
+                                          (late-write-command written after-lookup-write-seconds))]
+      (is (= process/timeout-exit-code (get-in reply [:data :exit-code])) (pr-str reply))
+      (is (not (.exists written)) "the write due past the caller's deadline never happened"))))
+
+(deftest ^{:stratum 2} exported-shell-options-change-nothing-test
+  (testing "given sh is bash and the caller exports SHELLOPTS → statuses and the deadline hold"
+    (let [dir (temp-dir)
+          env {"PATH" (path-with-bash-as-sh dir) "SHELLOPTS" caller-shell-options}]
+      (is (= 0 (:exit (run-supervised dir roomy-deadline-ms ["true"] env))))
+      (is (= 3 (:exit (run-supervised dir roomy-deadline-ms ["sh" "-c" "exit 3"] env))))
+      (is (= process/timeout-exit-code
+             (:exit (run-supervised dir short-deadline-ms ["sleep" (str outliving-seconds)] env)))))))
 
 (deftest ^{:stratum 2} a-slow-pod-lookup-comes-out-of-the-command-budget-test
   (testing "given an uncached pod found most of the way to the deadline → the command gets only what is left"
