@@ -23,18 +23,25 @@
    the file, never writing through it, so a hard link there is never
    written through either, and keeps the file's mode. .cursor/cli.json's
    pre-session bytes are kept in memory, never in a file in the worktree.
-   Cursor is not run when its role allowlist could not be installed, and
-   the session directory is deleted without following links."
+   Cursor is not run when its role allowlist could not be installed where
+   Cursor starts, or outside an artifact session, and the session
+   directory is deleted without following links."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
+   [ai.miniforge.agent.curator.evidence :as evidence]
    [ai.miniforge.agent.implementer.session :as impl-session]
    [ai.miniforge.agent.planner.session :as planner-session]
+   [ai.miniforge.agent.releaser :as releaser]
+   [ai.miniforge.agent.reviewer :as reviewer]
+   [ai.miniforge.agent.reviewer.llm-response :as llm-response]
+   [ai.miniforge.agent.reviewer.session :as reviewer-session]
    [ai.miniforge.agent.submission-recovery :as recovery]
    [ai.miniforge.agent.tester :as tester]
    [ai.miniforge.llm.interface :as llm]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
    (java.nio.file Files)))
@@ -61,9 +68,15 @@
   (fs/create-dirs (fs/parent from))
   (fs/create-sym-link from to))
 
+(defn- ^{:stratum 0} refusal-reason
+  "Why `cursor-allowlist-refusal` refused, or nil when it did not."
+  [refusal]
+  (when (session/allowlist-refused? refusal)
+    (get-in refusal [:anomaly :anomaly/data :reason])))
+
 (deftest ^{:stratum 0} every-session-returns-the-refusal-test
-  (testing "the implementer, planner, tester and submission retry return the refusal and never call the LLM"
-    (let [refusal {:success false :error {:type "cursor-allowlist-linked"}}
+  (testing "the implementer, planner, tester, releaser and submission retry return the refusal and never call the LLM"
+    (let [refusal {:success false :error {:type "cursor-allowlist-refused"}}
           calls (atom 0)
           call! (fn [& _] (swap! calls inc))
           s (session/create-session! {})]
@@ -73,8 +86,33 @@
         (is (= refusal (impl-session/invoke-implementer-session s nil "p" "s" {} {} nil nil nil)))
         (is (= refusal (planner-session/invoke-planner-session s nil "p" "s" {} {} nil nil)))
         (is (= refusal (#'tester/invoke-tester-session s nil "p" {} {} nil {})))
+        (is (= refusal (#'releaser/invoke-releaser-session s nil "p" "s" {} {} nil)))
         (is (= refusal (:llm-result (recovery/run-recovery-session {:context {} :mcp-opts-fn (constantly {})})))))
       (is (zero? @calls)))))
+
+(deftest ^{:stratum 0} every-session-checks-the-options-it-calls-with-test
+  (testing "each session checks the same :workdir and :disallowed-tools it then calls the LLM with; every role but the releaser has disallowed tools"
+    (let [seen (atom [])
+          s (session/create-session! {})
+          wd (str (fs/create-temp-dir {:prefix "launch-wd-"}))
+          pick #(select-keys % [:workdir :disallowed-tools])]
+      (with-redefs [session/cursor-allowlist-refusal (fn [_ _ opts] (swap! seen conj [:check (pick opts)]) nil)
+                    llm/chat (fn [_ _ opts] (swap! seen conj [:llm (pick opts)]) {:success true :content ""})
+                    llm/chat-stream (fn [_ _ _ opts] (swap! seen conj [:llm (pick opts)]) {:success true :content ""})]
+        (doseq [[role run] {:implementer #(impl-session/invoke-implementer-session s nil "p" "s" {} {} nil nil wd)
+                            :planner #(planner-session/invoke-planner-session s nil "p" "s" {} {} nil nil)
+                            :tester #(#'tester/invoke-tester-session s nil "p" {} {} nil {})
+                            :reviewer #(#'reviewer-session/invoke-reviewer-session s nil "p" nil {} nil 1)
+                            :releaser #(#'releaser/invoke-releaser-session s nil "p" "s" {} {} nil)
+                            :retry #(recovery/run-recovery-session
+                                     {:context {} :mcp-opts-fn (constantly {:disallowed-tools ["Write"] :workdir wd})})}]
+          (reset! seen [])
+          (run)
+          (let [[[check checked] [call called]] @seen]
+            (is (= [:check :llm] [check call]) (str role))
+            (is (= checked called) (str role))
+            (when-not (= :releaser role)
+              (is (seq (:disallowed-tools checked)) (str role " checks its disallowed tools")))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -180,20 +218,96 @@
         perms (str (cli-config/cursor-permissions-file wt))
         out (str (fs/path (temp-dir "link-out-") "cli.json"))
         s (session/create-session! {:workdir wt})
+        opts {:disallowed-tools [:Write] :workdir wt}
         cursor (llm/create-client {:backend :cursor})]
-    (testing "no link: the allowlist is installed and Cursor may run"
-      (is (nil? (session/cursor-allowlist-refusal s cursor [:Write])))
+    (testing "no link, Cursor starting in the worktree: the allowlist is installed and Cursor may run"
+      (is (nil? (session/cursor-allowlist-refusal s cursor opts)))
       (is (fs/regular-file? perms {:nofollow-links true})))
     (fs/delete perms)
     (spit out "{}\n")
     (link! perms out)
     (testing "cli.json linked outside: Cursor is refused, another backend is not, and the outside file is not written"
-      (let [refusal (session/cursor-allowlist-refusal s cursor [:Write])]
-        (is (session/allowlist-refused? refusal))
-        (is (false? (:success refusal))))
-      (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) [:Write])))
-      (is (nil? (session/cursor-allowlist-refusal (assoc s :capsule? true) cursor [:Write])) "a capsule writes none")
+      (let [refusal (session/cursor-allowlist-refusal s cursor opts)]
+        (is (= :linked (refusal-reason refusal)))
+        (is (= perms (get-in refusal [:anomaly :anomaly/data :path])) "names the linked file"))
+      (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) opts)))
+      (is (nil? (session/cursor-allowlist-refusal (assoc s :capsule? true) cursor opts)) "a capsule writes none")
       (is (= "{}\n" (slurp out))))))
+
+(deftest ^{:stratum 1} cursor-is-refused-where-its-allowlist-is-not-test
+  (let [wt (temp-dir "launch-wt-")
+        other (temp-dir "launch-other-")
+        via (str (fs/path (temp-dir "launch-via-") "wt"))
+        s (session/create-session! {:workdir wt})
+        cursor (llm/create-client {:backend :cursor})]
+    (link! via wt)
+    (testing "Cursor starting outside the config root is refused; the same directory through a link is not"
+      (let [refusal (session/cursor-allowlist-refusal s cursor {:workdir other})]
+        (is (= :elsewhere (refusal-reason refusal)))
+        (is (= (str (cli-config/cursor-permissions-file (str (fs/canonicalize other))))
+               (get-in refusal [:anomaly :anomaly/data :path]))
+            "names the file Cursor would read")
+        (is (str/includes? (get-in refusal [:error :message]) (str "start in " (fs/canonicalize other) ","))
+            "the message names where Cursor would start")
+        (is (str/includes? (get-in refusal [:error :message]) (str (fs/canonicalize wt)))
+            "and where the allowlist is"))
+      (is (= :elsewhere (refusal-reason (session/cursor-allowlist-refusal s cursor {}))) "no :workdir starts in the cwd")
+      (is (nil? (session/cursor-allowlist-refusal s cursor {:workdir via})))
+      (is (nil? (session/cursor-allowlist-refusal (assoc s :config-root via) cursor {:workdir wt}))))
+    (testing "no session or no config root: Cursor is refused, nothing is written, and Claude is not refused"
+      (is (= :missing (refusal-reason (session/cursor-allowlist-refusal nil cursor {:workdir wt}))))
+      (is (nil? (session/write-cursor-permissions-for-session! {:mcp-allowed-tools []} [:Write])))
+      (is (= :missing (refusal-reason (session/cursor-allowlist-refusal {:mcp-allowed-tools []} cursor {}))))
+      (is (nil? (session/cursor-allowlist-refusal nil (llm/create-client {:backend :claude}) {}))))))
+
+(deftest ^{:stratum 1} a-session-without-a-worktree-never-runs-cursor-test
+  (testing "no explicit worktree: the allowlist is in the session dir, Cursor would start in the cwd, whose cli.json is a link"
+    (let [cwd (temp-dir "launch-cwd-")
+          out (str (fs/path (temp-dir "launch-out-") "cli.json"))
+          calls (atom 0)
+          call! (fn [& _] (swap! calls inc))
+          ;; create-session! {} sets :workdir to the JVM's cwd; `cwd` stands for it.
+          s (-> (session/create-session! {}) session/write-mcp-config! (assoc :workdir cwd))]
+      (spit out "{}\n")
+      (link! (str (cli-config/cursor-permissions-file cwd)) out)
+      (with-redefs [llm/chat call! llm/chat-stream call!]
+        (is (= :elsewhere (refusal-reason (#'reviewer-session/invoke-reviewer-session
+                                           s (llm/create-client {:backend :cursor}) "p" nil {} nil 1)))))
+      (session/cleanup-session! s)
+      (is (zero? @calls))
+      (is (= "{}\n" (slurp out))))))
+
+(deftest ^{:stratum 1} the-releaser-never-runs-cursor-through-a-linked-allowlist-test
+  (testing "the releaser's session, whose cli.json links outside: the refusal for both of its LLM calls, none made, the outside file unchanged"
+    (let [wt (temp-dir "release-wt-")
+          out (str (fs/path (temp-dir "release-out-") "cli.json"))
+          calls (atom 0)
+          call! (fn [& _] (swap! calls inc))
+          s (session/create-session! {:workdir wt})
+          cursor (llm/create-client {:backend :cursor})]
+      (spit out "{}\n")
+      (link! (str (cli-config/cursor-permissions-file wt)) out)
+      (with-redefs [llm/chat call! llm/chat-stream call!]
+        (doseq [on-chunk [nil (fn [_])]]
+          (is (= :linked (refusal-reason (#'releaser/invoke-releaser-session s cursor "p" "s" {} {} on-chunk))))))
+      (session/cleanup-session! s)
+      (is (zero? @calls))
+      (is (= "{}\n" (slurp out))))))
+
+(deftest ^{:stratum 1} calls-outside-a-session-never-run-cursor-test
+  (testing "the enumeration retries and the curator's report return no Cursor result and never call the LLM"
+    (let [calls (atom 0)
+          ;; A well-formed answer, so that a call that did run would return a result.
+          call! (fn [& _] (swap! calls inc)
+                  {:success true :content "```clojure\n{:review/decision :approved :review/summary \"ok\" :review/issues []}\n```"})
+          cursor (llm/create-client {:backend :cursor})]
+      (with-redefs [llm/chat call! llm/chat-stream call!]
+        (is (= :missing (refusal-reason (#'reviewer/invoke-enumeration-retry-session cursor "p" nil "s" nil))))
+        (is (zero? @calls) "split retry")
+        (is (nil? (llm-response/recover-review-enumeration cursor {} nil "p" "prior")))
+        (is (zero? @calls) "single retry")
+        (is (nil? (#'evidence/try-llm-chat cursor "s" "p")))
+        (is (zero? @calls) "curator")))))
 
 (deftest ^{:stratum 1} default-session-teardown-keeps-a-linked-directory-test
   (testing "no workdir, .codex replaced with a link to an outside directory: the outside file survives teardown"

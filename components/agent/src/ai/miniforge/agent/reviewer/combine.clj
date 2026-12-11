@@ -19,6 +19,7 @@
   "Combine split reviewer sessions into one result: their parsed reviews
    into one review, and their normalized LLM results into one result."
   (:require
+   [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.reviewer.decision :as decision]
    [clojure.string :as str]))
 
@@ -72,7 +73,10 @@
         cost-usd (aggregate-cost-usd normalized-results)
         joined-content (str/join "\n\n--- split reviewer session ---\n\n"
                                  (map :content normalized-results))
-        failed (first (remove :parsed-content normalized-results))]
+        ;; A refused Cursor split wins, so no enumeration retry runs Cursor.
+        failed (or (first (filter (comp artifact-session/allowlist-refused? :response)
+                                  normalized-results))
+                   (first (remove :parsed-content normalized-results)))]
     (if failed
       (assoc failed
              :content joined-content

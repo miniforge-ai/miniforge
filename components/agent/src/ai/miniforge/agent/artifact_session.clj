@@ -300,7 +300,18 @@
 (defn ^{:stratum 0} allowlist-refused?
   "True when `response` is `cursor-allowlist-refusal`'s."
   [response]
-  (= "cursor-allowlist-linked" (get-in response [:error :type])))
+  (= "cursor-allowlist-refused" (get-in response [:error :type])))
+
+(defn ^{:stratum 0} launch-dir
+  "The directory an agent CLI started with LLM `opts` runs in: their
+   `:workdir`, else the JVM's working directory."
+  [opts]
+  (or (:workdir opts) (System/getProperty "user.dir")))
+
+(def ^{:stratum 0} ^:private cursor-refusal-messages
+  {:missing   :artifact-session/cursor-allowlist-missing
+   :linked    :artifact-session/cursor-allowlist-linked
+   :elsewhere :artifact-session/cursor-allowlist-elsewhere})
 
 (def ^{:stratum 0} cleanup-codex-mcp-config!
   "Alias of `cli-config/cleanup-codex-mcp-config!`."
@@ -445,10 +456,12 @@
   "Rewrite the session's .cursor/cli.json allowlist with a role's
    `disallowed-tools` applied (e.g. a reviewer that must not Write).
 
-   No-op for capsule sessions — Cursor configs are host-only. Returns the
-   path, or nil when skipped."
+   No-op for capsule sessions — Cursor configs are host-only — and for a
+   session with no config root, which would otherwise write into the JVM's
+   working directory. Returns the path, or nil when skipped."
   [session disallowed-tools]
   (when-not (or (:capsule? session)
+                (nil? (:config-root session))
                 (linked-config? (:config-root session)
                                 (cli-config/cursor-permissions-file (:config-root session))))
     (write-cursor-permissions! (:config-root session)
@@ -613,20 +626,33 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} cursor-allowlist-refusal
-  "Install the role's Cursor allowlist (`write-cursor-permissions-for-session!`)
-   and return nil; or, when `llm-client` runs Cursor in a host session and
-   `.cursor/cli.json` has a link on its path, a failed LLM response the
-   caller returns instead of running Cursor, which would read the linked
-   file with `--force`."
-  [session llm-client disallowed-tools]
-  (when (and (nil? (write-cursor-permissions-for-session! session disallowed-tools))
-             (not (:capsule? session))
-             (= :cursor (llm/client-backend llm-client)))
-    (let [path    (str (cli-config/cursor-permissions-file (:config-root session)))
-          message (msg/t :artifact-session/cursor-allowlist-linked {:path path})]
-      {:success false
-       :error   {:type "cursor-allowlist-linked" :message message}
-       :anomaly (anomaly/anomaly :conflict message {:path path})})))
+  "Install the role's Cursor allowlist in a host `session`
+   (`write-cursor-permissions-for-session!`, with the `:disallowed-tools` of
+   the LLM `opts`) and return nil; or, when `llm-client` runs Cursor, a
+   failed LLM response the caller returns instead of calling the LLM.
+   Cursor runs with `--force` and reads `.cursor/cli.json` where it starts
+   (`launch-dir`), so it is refused unless the session installed that file
+   there: with no session or config root (a call outside an artifact
+   session), when the file has a link on its path, or when `opts` start
+   Cursor outside the session's config root, as with a session that has
+   no explicit worktree. A capsule session is not checked: Cursor configs
+   are host-only."
+  [session llm-client opts]
+  (let [installed (write-cursor-permissions-for-session! session (:disallowed-tools opts))
+        dir       (str (fs/canonicalize (launch-dir opts)))
+        root      (some-> (:config-root session) fs/canonicalize str)
+        reason    (cond
+                    (or (:capsule? session) (not= :cursor (llm/client-backend llm-client))) nil
+                    (nil? root)      :missing
+                    (nil? installed) :linked
+                    (not= dir root)  :elsewhere)]
+    (when reason
+      (let [path    (str (cli-config/cursor-permissions-file
+                          (if (= :linked reason) (:config-root session) dir)))
+            message (msg/t (cursor-refusal-messages reason) {:path path :root root :cwd dir})]
+        {:success false
+         :error   {:type "cursor-allowlist-refused" :message message}
+         :anomaly (anomaly/anomaly :conflict message {:path path :reason reason})}))))
 
 (defmacro ^{:stratum 2} with-artifact-session
   "Execute body with an artifact session, returning the artifact if found.
