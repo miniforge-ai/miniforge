@@ -93,6 +93,11 @@
   [dir]
   (str/trim (:out (git! dir "rev-parse" "HEAD"))))
 
+(defn- ^{:stratum 1} head-paths
+  "The paths the commit `dir` has checked out changed."
+  [dir]
+  (str/split-lines (str/trim (:out (git! dir "show" "--name-only" "--format=" "HEAD")))))
+
 (defn- ^{:stratum 1} repo!
   "A temp git repository with `files` (path to content) committed. The
    host's global excludes file is not read."
@@ -189,12 +194,30 @@
       (is (= configs (into {} (for [path (keys configs)] [path (slurp (io/file worktree path))]))))
       (is (= "" (:out (git! worktree "status" "--porcelain")))))))
 
-(deftest ^{:stratum 2} earlier-fix-role-file-is-not-the-next-fix-test
-  (testing "the previous fix's .miniforge/implement.edn, ignored by git, is not read as the next fix's result"
-    (let [worktree (repo! {".gitignore" ".miniforge/\n"})]
-      (fix! worktree {".miniforge/implement.edn" (pr-str {:status :already-implemented
-                                                          :summary "Nothing to change"})})
-      (is (= ["fix.txt"] (fix! worktree {"fix.txt" "fixed"}))))))
+(deftest ^{:stratum 2} role-file-already-in-the-worktree-is-not-the-fix-test
+  (testing "a .miniforge/implement.edn already in the worktree, ignored by git, is not read as the fix's result and stays"
+    (let [worktree (repo! {".gitignore" ".miniforge/\n"})
+          role-file (io/file worktree ".miniforge" "implement.edn")
+          leftover (pr-str {:status :already-implemented :summary "Nothing to change"})]
+      (io/make-parents role-file)
+      (spit role-file leftover)
+      (is (= ["fix.txt"] (fix! worktree {"fix.txt" "fixed"})))
+      (is (= leftover (slurp role-file)))
+      (testing "; one the fix rewrites is read as its result, then put back"
+        (is (= ["b.txt"] (fix! worktree {".miniforge/implement.edn"
+                                         (pr-str {:code/files [{:path "b.txt" :content "b" :action :create}]})})))
+        (is (= leftover (slurp role-file)))))))
+
+(deftest ^{:stratum 2} role-file-submissions-leave-the-worktree-clean-test
+  (testing ".miniforge/ not ignored: two fixes submitted through .miniforge/implement.edn commit only their file and leave the worktree clean"
+    (let [worktree (repo! {"README" "base"})
+          pushed (atom false)]
+      (doseq [path ["a.txt" "b.txt"]]
+        (let [submission (pr-str {:code/files [{:path path :content "fixed\n" :action :create}]})
+              result (loop-fix! worktree {path "fixed\n" ".miniforge/implement.edn" submission} pushed)]
+          (is (:success? result) path)
+          (is (= [path] (head-paths worktree)) path)
+          (is (not (fix-guard/dirty? worktree)) path))))))
 
 (deftest ^{:stratum 2} fix-session-ignores-inherited-repository-env-test
   (testing "GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE of another repository: the fix is collected from its worktree"

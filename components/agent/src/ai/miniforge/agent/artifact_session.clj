@@ -94,9 +94,11 @@
                               (if (or (nil? snap) (anomaly/anomaly? snap))
                                 (file-artifacts/empty-snapshot)
                                 snap))
-      ;; The role files already in an explicit worktree, so `run-session`
-      ;; takes only the ones this session writes.
-      :pre-session-role-files (when workdir (readers/role-file-stamps workdir))})))
+      ;; The role files already in an explicit worktree: their stamps, so
+      ;; `run-session` takes only the ones this session writes, and their
+      ;; bytes, so `cleanup-session!` puts them back as they were.
+      :pre-session-role-files (when workdir (readers/role-file-stamps workdir))
+      :pre-session-role-bytes (when workdir (readers/role-file-bytes workdir))})))
 
 (defn ^{:stratum 0} write-context-cache!
   "Write context cache EDN to the session directory.
@@ -199,10 +201,11 @@
    Scans all 5 phase roles (:plan :implement :verify :review :release)
    regardless of the current phase, except role files that were there
    when the session started and that it did not rewrite
-   (`readers/stale-roles`): an earlier session's, such as the previous
-   fix in a PR worktree the monitor reuses. Artifacts other roles wrote
-   in this session appear in :worktree-artifacts but are ignored by
-   callers that key on a specific role.
+   (`readers/stale-roles`), such as one an interrupted run left behind.
+   On the host, `cleanup-session!` puts the role files back as they were
+   before the session, so its own role files never outlive it. Artifacts
+   other roles wrote in this session appear in :worktree-artifacts but
+   are ignored by callers that key on a specific role.
 
    The worktree scan and WARN are gated on `:explicit-workdir?` to prevent
    the JVM CWD fallback (which may contain stale .miniforge/ artifacts from
@@ -512,11 +515,15 @@
    only the [mcp_servers.artifact] block or the artifact entry
    (preserving the agent's change). Restores .cursor/cli.json to its
    exact pre-session contents from the backup snapshot (or deletes it if
-   miniforge created it).
+   miniforge created it). Puts the `.miniforge/<role>.edn` files of an
+   explicit worktree back as they were before the session
+   (`readers/restore-role-files!`); `run-session` has read them by then.
 
    Arguments:
    - session - Session map from create-session!"
   [session]
+  (some->> (:pre-session-role-bytes session)
+           (readers/restore-role-files! (:workdir session)))
   ;; Clean up injected MCP entries from project-scoped config files
   (doseq [path (:mcp-cleanup-files session)]
     (when-not (some->> (get (:mcp-config-restore session) path)

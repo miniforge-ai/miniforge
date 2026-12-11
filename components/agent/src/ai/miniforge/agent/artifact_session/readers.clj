@@ -22,9 +22,11 @@
   (:require
    [ai.miniforge.agent.artifact-session.parsing :as parsing]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
+   [babashka.fs :as fs]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -50,6 +52,38 @@
                   (when (.isFile f)
                     [role [(.lastModified f) (.length f)]]))))
         parsing/worktree-roles))
+
+(defn ^{:stratum 0} role-file-bytes
+  "The bytes of each `.miniforge/<role>.edn` under `workdir`, by role; a
+   role with no file is left out. Taken when a session starts, so
+   `restore-role-files!` can put the role files back as they were."
+  [workdir]
+  (into {}
+        (keep (fn [role]
+                (let [f (parsing/worktree-artifact-file workdir role)]
+                  (when (fs/regular-file? f)
+                    [role (fs/read-all-bytes f)]))))
+        parsing/worktree-roles))
+
+(defn ^{:stratum 0} restore-role-files!
+  "Put each `.miniforge/<role>.edn` under `workdir` back as `originals`
+   (`role-file-bytes` before the session) has it: delete a role file the
+   session created, write back the bytes of one it rewrote or deleted,
+   and leave one it did not touch. Run once the session's role files are
+   read: in a repo that does not ignore `.miniforge/`, a role file left
+   behind is a change that no fix commits."
+  [workdir originals]
+  (doseq [role parsing/worktree-roles
+          :let [f        (parsing/worktree-artifact-file workdir role)
+                original (get originals role)
+                current  (when (fs/regular-file? f) (fs/read-all-bytes f))]]
+    (try+
+     (cond
+       (nil? original) (when current (fs/delete f))
+       (not (java.util.Arrays/equals ^bytes original ^bytes current))
+       (do (fs/create-dirs (fs/parent f))
+           (fs/write-bytes f original)))
+     (catch Exception _ nil))))
 
 (defn ^{:stratum 0} read-capsule-artifact
   "Read artifact EDN from inside the capsule via executor.
