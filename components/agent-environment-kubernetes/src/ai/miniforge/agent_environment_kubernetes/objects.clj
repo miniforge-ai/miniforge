@@ -58,6 +58,12 @@
   [owners object]
   (boolean (some #(contains? owners (:uid %)) (get-in object [:metadata :ownerReferences]))))
 
+(defn ^{:stratum 0} controlled?
+  "True when an owner reference marks its owner as `object`'s controller. The provider's own pod names its Namespace
+   as owner, not as controller."
+  [object]
+  (boolean (some :controller (get-in object [:metadata :ownerReferences]))))
+
 (defn ^{:stratum 0} condition?
   "True when `object` has a condition of `type` with status True."
   [object type]
@@ -67,4 +73,5 @@
 (comment
   (of-kind "Pod" [{:kind "Pod"} {:kind "Service"}])
   (matches? nil nil)
+  (controlled? {:metadata {:ownerReferences [{:kind "ReplicaSet" :uid "r1" :controller true}]}})
   :rcf)

@@ -39,8 +39,10 @@
          ((juxt :observed/environment-uid :observed/namespace :observed/cluster-domain) state))))
 
 (deftest ^{:stratum 1} test-workloads-count-only-ready-pods-at-the-current-revision
-  (is (= [["deployment" "api" 2 1] ["statefulset" "db" 1 0] ["statefulset" "cache" 3 1] ["daemonset" "agent" 3 1]]
-         (mapv (juxt :workload/kind :workload/name :workload/desired :workload/ready) (:observed/workloads state))))
+  (testing "controllers first, then each pod no controller owns, a pod a Job owns in neither"
+    (is (= [["deployment" "api" 2 1] ["statefulset" "db" 1 0] ["statefulset" "cache" 3 1] ["daemonset" "agent" 3 1]
+            ["pod" "unowned" 1 0] ["pod" "once" 1 1] ["pod" "debug" 1 1] ["pod" "workload-ns-uid-1" 1 0]]
+           (mapv (juxt :workload/kind :workload/name :workload/desired :workload/ready) (:observed/workloads state)))))
   (is (not (objects/matches? nil nil)) "an unknown revision matches no pod")
   (testing "a Deployment's pods through its ReplicaSets, with reasons from every container and an exec format error"
     (is (= [{:pod/name "api-0-a" :pod/node-architecture nil :pod/images []
@@ -73,3 +75,16 @@
     (is (= :reason/image-architecture-mismatch (:readiness/reason verdict)))
     (is (some #(= #{"api-1-a/api message"} (:step/causes %)) (:readiness/steps verdict)))
     (is (not (str/includes? (pr-str verdict) "exec format error")) "the verdict names the container, not the text")))
+
+(deftest ^{:stratum 1} test-a-failed-service-container-keeps-the-environment-unready
+  (let [declaration {:declaration/contract readiness/contract-version :declaration/timeout-seconds 60
+                     :declaration/checks [{:check/name :up :check/kind :check/command :check/timeout-seconds 5
+                                           :check/argv ["true"] :check/expect-exit-code 0}]}
+        own-pod (filterv #(= "workload-ns-uid-1" (:workload/name %)) (:observed/workloads state))
+        observed (assoc state :observed/refusals [] :observed/jobs [] :observed/services [] :observed/workloads own-pod)
+        verdict (readiness/classify declaration {:evidence/observed observed
+                                                 :evidence/results [{:result/check :up :result/exit-code 0}]
+                                                 :evidence/command-exit-code nil})
+        failed (filter :step/reason (:readiness/steps verdict))]
+    (is (= :reason/dependency-unready (:readiness/reason verdict)) "the workload container's check passes")
+    (is (= [[:workload-ready/pod.workload-ns-uid-1 #{"Error"}]] (mapv (juxt :step/name :step/causes) failed)))))

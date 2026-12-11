@@ -238,9 +238,10 @@
    spec and whose replicas are left to the default of 1; a StatefulSet with
    a ready pod at an old revision; a DaemonSet at template generation 2
    though its spec is at 3, one node holding a ready old pod and an unready
-   new one, another a ready new pod, and short of a pod for a third node; a
-   pod no controller owns; three Jobs; Services of every shape; and
-   refusals both current and stale."
+   new one, another a ready new pod, and short of a pod for a third node;
+   pods no controller owns, the provider's own among them; three Jobs, one
+   with a pod; Services of every shape; and refusals both current and
+   stale."
   [{:kind "Deployment" :metadata {:name "api" :uid "d1" :generation 2 :annotations {:deployment.kubernetes.io/revision "2"}}
     :spec {:replicas 2} :status {:observedGeneration 2}}
    {:kind "ReplicaSet" :metadata {:name "api-0" :uid "r0" :ownerReferences (controlled-by "Deployment" "d1")
@@ -260,6 +261,11 @@
              :containerStatuses [{:name "api" :state {:running {}}
                                   :lastState {:terminated {:reason "OOMKilled" :exitCode 137 :message "out of memory"}}}]}}
    {:kind "Pod" :metadata {:name "unowned"} :status {:containerStatuses [{:state {:waiting {:reason "ErrImagePull"}}}]}}
+   {:kind "Pod" :metadata {:name "once"} :status {:phase "Succeeded"}}
+   {:kind "Pod" :metadata {:name "debug"} :status {:conditions ready-conditions}}
+   {:kind "Pod" :metadata {:name "workload-ns-uid-1" :ownerReferences [{:apiVersion "v1" :kind "Namespace" :name "mf-env-a" :uid uid}]}
+    :status {:containerStatuses [{:name "workload" :state {:running {}}}
+                                 {:name "cache" :state {:terminated {:reason "Error" :exitCode 1}}}]}}
    {:kind "StatefulSet" :metadata {:name "db" :uid "s1" :generation 3}
     :spec {} :status {:observedGeneration 2 :replicas 1 :updateRevision "db-2"}}
    {:kind "Pod" :metadata {:name "db-0" :labels {:controller-revision-hash "db-2"} :ownerReferences (controlled-by "StatefulSet" "s1")}
@@ -283,6 +289,7 @@
     :status {:conditions ready-conditions}}
    {:kind "Job" :metadata {:name "migrate" :uid "j1"} :status {:conditions [{:type "Failed" :status "True"}]}}
    {:kind "Job" :metadata {:name "seed" :uid "j2"} :status {}}
+   {:kind "Pod" :metadata {:name "seed-a" :ownerReferences (controlled-by "Job" "j2")} :status {}}
    {:kind "Job" :metadata {:name "load" :uid "j3"} :status {:conditions [{:type "Complete" :status "True"}]}}
    {:kind "Service" :metadata {:name "api"} :spec {:ports [{:port 80} {:port 9090}]}}
    {:kind "Service" :metadata {:name "outside"} :spec {:type "ExternalName" :ports [{:port 80}]}}

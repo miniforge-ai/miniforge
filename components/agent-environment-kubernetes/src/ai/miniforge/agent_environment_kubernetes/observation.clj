@@ -17,9 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment-kubernetes.observation
   "One read of an environment's namespace as the provider-neutral observed
-   state: Deployments, StatefulSets and DaemonSets with their pods, Services
-   with their ready endpoints, Jobs, and the pod creations admission
-   refused. Pure: the provider makes the read and passes its parsed List."
+   state: Deployments, StatefulSets, DaemonSets and pods no controller owns,
+   each with its pods; Services with their ready endpoints; Jobs; and the
+   pod creations admission refused. Pure: the provider makes the read and
+   passes its parsed List."
   (:require
    [ai.miniforge.agent-environment-kubernetes.objects :as objects]
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
@@ -139,6 +140,17 @@
      :workload/ready ready
      :workload/pods (mapv #(pod-of architectures %) pods)}))
 
+(defn- ^{:stratum 1} pod-workload
+  "A pod no controller owns, the provider's own among them, as a workload of one pod: ready once its Ready condition
+   is true or it has succeeded."
+  [architectures pod]
+  (let [ready? (or (objects/condition? pod "Ready") (= "Succeeded" (get-in pod [:status :phase])))]
+    {:workload/name (get-in pod [:metadata :name])
+     :workload/kind (str/lower-case (:kind pod))
+     :workload/desired 1
+     :workload/ready (if ready? 1 0)
+     :workload/pods [(pod-of architectures pod)]}))
+
 (defn- ^{:stratum 1} refusals
   "What admission said each time it refused a pod a controller made, for each controller still in the read and still
    short of pods: an event about a controller since fixed or deleted is no refusal now."
@@ -152,17 +164,19 @@
 
 (defn ^{:stratum 2} observed-state
   "The observed state of `namespace` from `listed`, the parsed List of `listed-kinds` there, with `architectures`
-   from `node-architectures`. A Service of type ExternalName or with no ports routes to no endpoint and is left out."
+   from `node-architectures`. A Service of type ExternalName or with no ports routes to no endpoint and is left out.
+   A pod a controller owns counts only under its workload."
   [environment-uid namespace cluster-domain architectures listed]
   (let [items (:items listed)
         routed? #(and (seq (get-in % [:spec :ports])) (not= "ExternalName" (get-in % [:spec :type])))
-        workloads (mapv #(workload-of architectures items %) (filter #(workload-kinds (:kind %)) items))
+        controlled (mapv #(workload-of architectures items %) (filter #(workload-kinds (:kind %)) items))
+        standalone (mapv #(pod-workload architectures %) (remove objects/controlled? (objects/of-kind "Pod" items)))
         services (mapv #(service-of (objects/of-kind "EndpointSlice" items) %) (filter routed? (objects/of-kind "Service" items)))]
     {:observed/environment-uid environment-uid
      :observed/namespace namespace
      :observed/cluster-domain cluster-domain
      :observed/refusals (refusals items)
-     :observed/workloads workloads
+     :observed/workloads (into controlled standalone)
      :observed/services services
      :observed/jobs (mapv job-of (objects/of-kind "Job" items))}))
 
