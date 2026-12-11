@@ -14,4 +14,4 @@
                             "pr-lifecycle updated to use git-provider abstraction"
                             "pr-lifecycle accepts :git-provider config"
                             "Integration tests verify full GitLab workflow"]
- :workflow/type :lean-sdlc}
+ :spec/workflow-type :canonical-sdlc}

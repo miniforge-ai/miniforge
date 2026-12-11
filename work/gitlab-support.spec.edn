@@ -16,4 +16,4 @@
                             "pr-lifecycle accepts provider parameter (:github or :gitlab)"
                             "pr-lifecycle auto-detects the provider from the repo URL when none is given"
                             "Integration test verifies full GitLab workflow end-to-end"]
- :workflow/type :lean-sdlc}
+ :spec/workflow-type :canonical-sdlc}
