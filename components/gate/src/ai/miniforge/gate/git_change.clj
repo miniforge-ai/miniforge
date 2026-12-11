@@ -90,8 +90,9 @@
   ;; must not read through a local refs/replace substitute.
   ;; core.hooksPath=/dev/null: the checkout's config can name hooks, and
   ;; `git add` runs post-index-change; no hook exists below /dev/null.
+  ;; core.fsmonitor=false: the config can also name an fsmonitor hook.
   (concat ["git" "--no-replace-objects" "--literal-pathspecs" "-c" "core.quotePath=false"
-           "-c" "core.hooksPath=/dev/null" sub]
+           "-c" "core.hooksPath=/dev/null" "-c" "core.fsmonitor=false" sub]
           (when (= "diff" sub)
             ["--no-textconv" "--no-ext-diff" "--text" "--no-color" "--inter-hunk-context=0"])
           args))

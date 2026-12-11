@@ -90,9 +90,19 @@
     (is (= "core.sshcommand" (fix-config/key-name "core.sshcommand"))))
   (testing "a key whose values changed, was added or was removed is named; a value never is"
     (is (= #{"core.sshcommand" "x.y" "credential.helper"}
-           (set (fix-config/changed {:config {"core.bare" ["false"] "x.y" ["1"] "credential.helper" ["a"]}}
-                                    {:config {"core.bare" ["false"] "core.sshcommand" ["fake"]
-                                              "credential.helper" ["a" "b"]}}))))))
+           (set (fix-config/changed
+                 {:config (fix-config/fingerprint {"core.bare" ["false"] "x.y" ["1"] "credential.helper" ["a"]})}
+                 {:config (fix-config/fingerprint {"core.bare" ["false"] "core.sshcommand" ["fake"]
+                                                   "credential.helper" ["a" "b"]})})))))
+  (testing "the -c options of the fix loop's own git commands are not configuration a file holds"
+    (is (= {"core.bare" ["false"] "x.y" [nil]}
+           (fix-config/entries (str "command\u0000core.fsmonitor\nfalse\u0000"
+                                    "local\u0000core.bare\nfalse\u0000worktree\u0000x.y\u0000")))))
+  (testing "a fingerprint holds the key names, subsections shown as *, and no value"
+    (let [fp (fix-config/fingerprint {"url.https://u:fake-pass@host/.insteadof" ["fake-value"]})]
+      (is (= ["url.*.insteadof"] (keys fp)))
+      (is (not (str/includes? (pr-str fp) "fake-pass")))
+      (is (not (str/includes? (pr-str fp) "fake-value"))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

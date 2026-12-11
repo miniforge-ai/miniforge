@@ -34,6 +34,7 @@
    Git runs in the worktree with the environment the fix loop gives it."
   (:require
    [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.release-executor.interface :as release]
    [babashka.process :as process]
    [clojure.string :as str]
@@ -45,10 +46,12 @@
   "Stdout of `git args` run in `worktree-path` with `git-env` as its whole
    environment, or nil when git fails or cannot start. Objects are read
    without replace refs (--no-replace-objects): a push sends the real
-   ones, and a replacement could show another commit's parents or files."
+   ones, and a replacement could show another commit's parents or files.
+   No hook, fsmonitor included, runs (`git-dir/hooks-disabled-args`)."
   [worktree-path git-env & args]
   (let [{:keys [exit out]} (try+ (apply process/sh {:dir (str worktree-path) :env git-env}
-                                        "git" "--no-replace-objects" args)
+                                        "git" "--no-replace-objects"
+                                        (concat git-dir/hooks-disabled-args args))
                                  (catch Exception _ nil))]
     (when (= 0 exit)
       out)))

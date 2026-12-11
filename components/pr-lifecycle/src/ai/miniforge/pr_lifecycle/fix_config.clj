@@ -26,15 +26,17 @@
    repository and worktree config and from the user's and the system's,
    with includes expanded: the session keeps HOME, so its `git config
    --global` reaches the file the push reads, and an include can name a
-   file in the worktree. It also holds the info/attributes file, which
-   can assign a filter, and where the git dir is."
+   file in the worktree. It also holds the attributes files outside the
+   worktree, which can assign a filter, and where the git dir is. A
+   snapshot holds digests, never values: a credential helper line or an
+   insteadOf URL can hold a secret, and `fix-trust` writes snapshots to
+   disk."
   (:require
+   [ai.miniforge.config.interface :as mf-config]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]])
-  (:import
-   [java.nio.file Files]))
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -44,23 +46,32 @@
    the worktree the gates read."
   "info/attributes")
 
-(defn ^{:stratum 0} entries
-  "`git config --list -z` output `out` as a map from each key to its
-   values in order (nil for a key with no `=`), or nil when `out` is."
-  [out]
-  (when out
-    (reduce (fn [m entry]
-              (let [[k v] (str/split entry #"\n" 2)]
-                (update m k (fnil conj []) v)))
-            {}
-            (remove empty? (str/split out #"\u0000")))))
+(def ^{:stratum 0} user-attributes-file
+  "The user's attributes file when core.attributesFile is unset, below
+   $XDG_CONFIG_HOME, else below $HOME/.config."
+  "git/attributes")
 
-(defn ^{:stratum 0} file-bytes
-  "The bytes of the file at `path` as a vector, or nil when there is no
-   readable file there."
+(def ^{:stratum 0} command-scope
+  "The scope `git config --show-scope` gives the -c options of the git
+   command itself. The fix loop's own git commands pass only
+   `git-dir/hooks-disabled-args` there, and `release/local-git-env`
+   removes GIT_CONFIG_PARAMETERS and GIT_CONFIG_COUNT, so it holds
+   nothing a file or a session can set."
+  "command")
+
+(defn ^{:stratum 0} file-digest
+  "The SHA-256 of the bytes of the file at `path` (read as ISO-8859-1,
+   one char per byte), or nil when there is no readable file there."
   [path]
-  (try+ (vec (Files/readAllBytes (.toPath (io/file path))))
+  (try+ (mf-config/sha256-hex (slurp (io/file path) :encoding "ISO-8859-1"))
         (catch Exception _ nil)))
+
+(defn ^{:stratum 0} worktree-file
+  "File `path` as git reads it in `worktree-path`: a relative path is
+   read against the worktree."
+  [worktree-path path]
+  (let [f (io/file path)]
+    (if (.isAbsolute f) f (io/file worktree-path path))))
 
 (defn ^{:stratum 0} key-name
   "Config key `k` with its subsection, if it has one, shown as `*`: a
@@ -74,45 +85,88 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} snapshot
+(defn ^{:stratum 1} entries
+  "`git config --show-scope --list -z` output `out` as a map from each
+   key to its values in order (nil for a key with no `=`), leaving out
+   `command-scope` entries; nil when `out` is."
+  [out]
+  (when out
+    (reduce (fn [m [scope entry]]
+              (if (= command-scope scope)
+                m
+                (let [[k v] (str/split entry #"\n" 2)]
+                  (update m k (fnil conj []) v))))
+            {}
+            (partition 2 (remove empty? (str/split out #"\u0000"))))))
+
+(defn ^{:stratum 1} user-attributes-path
+  "Where git reads the user's attributes when core.attributesFile is
+   unset, from `git-env`: $XDG_CONFIG_HOME/git/attributes, else
+   $HOME/.config/git/attributes; nil when neither variable is set."
+  [git-env]
+  (let [xdg  (get git-env "XDG_CONFIG_HOME")
+        home (get git-env "HOME")]
+    (cond
+      (not (str/blank? xdg))  (str (io/file xdg user-attributes-file))
+      (not (str/blank? home)) (str (io/file home ".config" user-attributes-file)))))
+
+(defn ^{:stratum 1} fingerprint
+  "Config `entries` as each key's `key-name` mapped to the sorted SHA-256
+   digests of every key with that name and its values: a change can be
+   named, and no value is kept. Nil when `entries` is."
+  [entries]
+  (when entries
+    (update-vals (reduce-kv (fn [m k values]
+                              (update m (key-name k) (fnil conj [])
+                                      (mf-config/sha256-hex (pr-str [k values]))))
+                            {} entries)
+                 (comp vec sort))))
+
+(defn ^{:stratum 1} changed
+  "What differs between snapshots `before` and `after`, as names: the
+   config key names whose entries differ, sorted, then
+   `attributes-path`, then attributes-file, git-dir and common-dir."
+  [before after]
+  (let [b (:config before)
+        a (:config after)]
+    (vec (concat (filter #(not= (get b %) (get a %)) (sort (distinct (concat (keys b) (keys a)))))
+                 (when (not= (:attributes before) (:attributes after)) [attributes-path])
+                 (for [k [:attributes-file :git-dir :common-dir]
+                       :when (not= (get before k) (get after k))]
+                   (name k))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} snapshot
   "The git configuration git commands in `worktree-path` run with, read
    with `git-env` as git's whole environment, as the fix loop's own git
-   commands are: {:git-dir :common-dir :config :attributes}. :config is
-   the entries of `git config --list` with includes expanded, from every
-   file git reads (the worktree config's too, when
-   extensions.worktreeConfig is set); :attributes is the
-   info/attributes file's bytes. A part git cannot read is nil."
+   commands are: {:git-dir :common-dir :config :attributes
+   :attributes-file}. :config is the `fingerprint` of the entries of `git
+   config --list` with includes expanded, from every file git reads (the
+   worktree config's too, when extensions.worktreeConfig is set).
+   :attributes is the digest of the info/attributes file, and
+   :attributes-file of the file core.attributesFile names, else the
+   user's (`user-attributes-path`). None of these git commands runs a
+   program the config names. A part git cannot read is nil."
   [worktree-path git-env]
   (let [[git-dir common-dir attributes]
         (some-> (fix-head/git-output worktree-path git-env "rev-parse" "--path-format=absolute"
                                      "--git-dir" "--git-common-dir" "--git-path" attributes-path)
-                str/split-lines)]
-    {:git-dir    git-dir
-     :common-dir common-dir
-     :config     (entries (fix-head/git-out worktree-path git-env
-                                            "config" "--includes" "--list" "-z"))
-     :attributes (some-> attributes file-bytes)}))
-
-(defn ^{:stratum 1} changed
-  "What differs between snapshots `before` and `after`, as names, never
-   values: a credential helper line can hold a secret. The config keys
-   whose values differ (`key-name`), then `attributes-path`, then
-   git-dir and common-dir when the git dir moved."
-  [before after]
-  (let [b (:config before)
-        a (:config after)]
-    (vec (distinct
-          (concat (map key-name (filter #(not= (get b %) (get a %))
-                                        (distinct (concat (keys b) (keys a)))))
-                  (when (not= (:attributes before) (:attributes after)) [attributes-path])
-                  (for [k [:git-dir :common-dir]
-                        :when (not= (get before k) (get after k))]
-                    (name k)))))))
+                str/split-lines)
+        named (fix-head/git-output worktree-path git-env "config" "--includes" "--type=path"
+                                   "--get" "core.attributesFile")]
+    {:git-dir         git-dir
+     :common-dir      common-dir
+     :config          (fingerprint (entries (fix-head/git-out worktree-path git-env
+                                                              "config" "--show-scope" "--includes" "--list" "-z")))
+     :attributes      (some-> attributes file-digest)
+     :attributes-file (some-> (if named (worktree-file worktree-path named) (user-attributes-path git-env))
+                              file-digest)}))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
   (snapshot "." (into {} (System/getenv)))
-  (changed {:config {"core.bare" ["false"]}}
-           {:config {"core.bare" ["false"] "url.https://u:p@host/.insteadof" ["x"]}})
+  (changed {:config (fingerprint {"core.bare" ["false"]})}
+           {:config (fingerprint {"core.bare" ["false"] "url.https://u:p@host/.insteadof" ["x"]})})
   ;; => ["url.*.insteadof"]
   :leave-this-here)
