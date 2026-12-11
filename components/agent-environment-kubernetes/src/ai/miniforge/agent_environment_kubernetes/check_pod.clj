@@ -22,7 +22,8 @@
    as its `activeDeadlineSeconds` too. The provider reads it every
    `:kubernetes/check-poll-ms` until its container ends, its deadline
    passes, or it waits on an image error, then deletes it and waits until
-   it is gone. Everything the check started ends with the pod."
+   it is gone. Everything the check started ends with the pod. A cancel
+   deletes every check pod in the namespace."
   (:require
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
@@ -69,6 +70,14 @@
     (catch InterruptedException _
       (.interrupt (Thread/currentThread))
       false)))
+
+(defn ^{:stratum 0} cleared!
+  "Delete every check pod in `namespace` through `run`, each found by its
+   label, and wait until each is gone, so no check still runs. kubectl's
+   result, or the runner's anomaly."
+  [run namespace]
+  (run ["delete" "pods" "-n" namespace "-l" (str manifests/check-label "=true") "--ignore-not-found=true"
+        "--grace-period=1" "--wait=true"] nil))
 
 (defn- ^{:stratum 0} removed!
   "Delete `pod` and wait until it is gone, so the check has stopped. A call

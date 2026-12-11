@@ -8,7 +8,8 @@
 # waited on and deleted; preflight reads /readyz, the RuntimeClass and the
 # eligible nodes, and the readiness judge the nodes' architectures. Pods are
 # created, read, waited on and exec'd into, a readiness check's own pod is
-# deleted once it ends, and the readiness judge lists
+# deleted once it ends, a cancel deletes every check pod, and the readiness
+# judge lists
 # the namespace's workloads, Services, endpoints, Jobs and events, only
 # through a second ClusterRole, which the provider binds to its own account
 # in each namespace it creates, before it makes a pod there, so its token
@@ -564,7 +565,8 @@ metadata:
     miniforge.ai/install-step: policy
   name: miniforge-agent-environment-provider-pods
 rules:
-  # Delete removes a readiness check's own pod once the check ends.
+  # Delete removes a readiness check's own pod once the check ends, and
+  # every check pod in the namespace when the environment's work is cancelled.
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "watch", "create", "delete"]

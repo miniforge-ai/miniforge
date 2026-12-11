@@ -608,7 +608,7 @@
         (testing "given all three started → each running before the cancel"
           (doseq [f pid-files] (is (= alive-marker (process-state provider leased (live-command f))) f)))
         (testing "given an orphan reparented to PID 1 and processes named `w) Z x`, one with a newline after it → all stopped, cancel applied"
-          (is (= [:outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! provider leased)))))
+          (is (= [:outcome/applied :outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! provider leased)))))
           (doseq [f pid-files] (is (= stopped-marker (process-state provider leased (live-command f))) f)))
         (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
 
@@ -742,7 +742,7 @@
           (is (false? (:observed/ready? (protocol/observe restyled leased))))
           (is (= 1 (ran?)) "the file the refused calls would make is absent"))
         (testing "given those settings → a cancel still stops the work"
-          (is (= [:outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! restyled leased))))))
+          (is (= [:outcome/applied :outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! restyled leased))))))
         (finally (is (= [:outcome/applied] (cleanup-outcomes restyled leased)) "the environment is removed under other settings"))))))
 
 (deftest ^{:stratum 2} test-an-acquire-waits-for-every-declared-service
@@ -764,7 +764,7 @@
             (is (true? (:observed/ready? (protocol/observe serving leased))))
             (is (= 1 (:exec/exit (protocol/exec! serving leased {:exec/argv ["test" "-e" up-marker] :exec/timeout-ms probe-timeout-ms})))
                 "the workload does not see the service's /tmp")
-            (is (= [:outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! serving leased)))))
+            (is (= [:outcome/applied :outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! serving leased)))))
             (is (true? (:observed/ready? (protocol/observe serving leased))) "a cancel leaves the service running")
             (finally (is (= [:outcome/applied] (cleanup-outcomes serving leased)) "the environment is removed")))))
       (testing "given a service whose probe never passes → its step failed at the bound while it runs, and the environment is never ready"

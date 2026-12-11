@@ -21,10 +21,13 @@
    service are ready, or fails at the bound. Every later call first checks
    the cluster and namespace UID the handle names, and the profile for exec,
    file and check calls; an unreadable namespace is an anomaly, never absent.
-   For the readiness judge it reads the namespace's objects in one list and
-   runs checks in the workload container."
+   For the readiness judge it reads the namespace's objects in one list,
+   runs command and TCP checks in the workload container and HTTP checks in
+   check pods of their own. A cancel stops the workload's processes and
+   deletes the check pods."
   (:require
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.check-pod :as check-pod]
    [ai.miniforge.agent-environment-kubernetes.checks :as checks]
    [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.files :as files]
@@ -193,11 +196,13 @@
     (env/port-anomaly :anomalies.agent-environment/check-interrupted {:call/may-still-run? true})
     result))
 
-(defn- ^{:stratum 0} dispatched
-  "A call's result once it was sent into the pod, told apart from a refusal
-   before dispatch."
-  [result]
-  {:dispatched result})
+(defn- ^{:stratum 0} check-pods-outcome
+  "Applied once every check pod was deleted and gone. Failed when the cancel
+   was refused before the delete, `cleared` then nil, or the API refused the
+   delete or it never started, so none was deleted. Uncertain otherwise, as
+   when the wait for the pods to go timed out, since one may still run."
+  [cleared]
+  (if (nil? cleared) :outcome/failed (cluster/created-outcome cleared)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -227,15 +232,25 @@
    something still runs after the signal, or when the call was sent but its
    answer lost (a timeout or interrupt) or its exit unreported, since the
    signal may have gone out. Failed when the call was refused before
-   dispatch or never started, or the script itself exited with another status."
-  [stopped]
-  (let [result (:dispatched stopped)]
-    (cond
-      (or (nil? result) (cluster/unsent? result)) :outcome/failed
-      (anomaly/anomaly? result) :outcome/uncertain
-      (cluster/ok? result) :outcome/applied
-      (= still-running-exit (:kubectl/exit result)) :outcome/uncertain
-      :else :outcome/failed)))
+   dispatch, `result` then nil, or never started, or the script itself
+   exited with another status."
+  [result]
+  (cond
+    (or (nil? result) (cluster/unsent? result)) :outcome/failed
+    (anomaly/anomaly? result) :outcome/uncertain
+    (cluster/ok? result) :outcome/applied
+    (= still-running-exit (:kubectl/exit result)) :outcome/uncertain
+    :else :outcome/failed))
+
+(defn- ^{:stratum 1} stopped
+  "Stop the work in `placed`'s namespace through `run`: run `argv`, which
+   signals the workload container's processes, then delete every check pod
+   and wait until each is gone. Each call's result."
+  [argv run placed]
+  (let [workload (workload-exec run placed argv nil)
+        check-pods (check-pod/cleared! run (:target/namespace placed))]
+    {:stop/workload workload
+     :stop/check-pods check-pods}))
 
 (defn- ^{:stratum 1} guarded
   "`(f run placed)` only while a read through `run` on the target's cluster
@@ -327,9 +342,10 @@
   (read-file [this target path]
     (or (files/scope-refusal path) (guarded this target (runner-for this nil) :checks/profile #(files/read-back %2 path %1))))
   (cancel! [this target]
-    (let [stopped (guarded this target (runner-for this nil) :checks/identity
-                           #(dispatched (workload-exec %1 %2 ["sh" "-c" cancel-script "sh" proc-root] nil)))]
-      {:cancel/steps [(step/named :step/workload-stopped (cancel-outcome stopped))]}))
+    (let [argv ["sh" "-c" cancel-script "sh" proc-root]
+          results (guarded this target (runner-for this nil) :checks/identity (partial stopped argv))]
+      {:cancel/steps [(step/named :step/workload-stopped (cancel-outcome (:stop/workload results)))
+                      (step/named :step/check-pods-stopped (check-pods-outcome (:stop/check-pods results)))]}))
   (deprovision! [this target] (deprovision this target))
 
   ;; A read of the namespace ends within its budget, all its calls on one
