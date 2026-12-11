@@ -54,7 +54,7 @@ true.
 ## Testing Plan
 
 1. `printer_bindings_test` gains
-   `namespace-maps-print-as-the-released-cli-printed-them`. Under
+   `test-namespace-maps-print-as-the-released-cli-printed-them`. Under
    `*print-namespace-maps*` true and false, `{:a/y 2 :a/x 1}` gives
    `#:a{:x 1, :y 2}` and the digest `25a105f1...2009`, which the released
    code gives under babashka. A map with two namespaces stays
