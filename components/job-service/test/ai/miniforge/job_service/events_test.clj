@@ -109,7 +109,7 @@
         cases [["bob" run-id] ["erin" run-id] ["erin" (UUID. 9 9)] ["frank" run-id] ["alice" "not-a-uuid"]]
         answers (fn [op] (map (fn [[who id]] (answer (op svc (f/as who) id))) cases))]
     (testing "events refuses each request inspect refuses, with the same anomaly and no event"
-      (is (= [:forbidden :not-found :not-found :not-authenticated :invalid-request]
+      (is (= [:not-found :not-found :not-found :not-authenticated :invalid-request]
              (map code (answers #(job-service/events %1 %2 %3 nil)))))
       (is (= (answers job-service/inspect) (answers #(job-service/events %1 %2 %3 nil)))))
     (testing "a store whose history read throws is a port-failed fault"

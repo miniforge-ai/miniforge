@@ -43,6 +43,11 @@
 
 (defn- ^{:stratum 0} no-inputs? [descriptor] (empty? (:input-schema descriptor)))
 
+(def ^{:stratum 0} max-workflows
+  "The most workflows a catalog holds. Discovery asks the Authorizer once
+   per workflow, so this bounds the calls one discovery request makes."
+  100)
+
 (defn ^{:stratum 0} workflows
   "The published workflows the principal `material` authenticates to may
    run: each catalog entry the Authorizer lets it submit a run of, in
@@ -78,10 +83,10 @@
 
 (defn ^{:stratum 0} inspect
   "The `Job` record of run `run-id`, a UUID, for the principal `material`
-   authenticates to. Any other id is `invalid-request`. An unknown id and a
-   run in another tenant both answer `not-found`; a run in the principal's
-   tenant that the Authorizer does not let it read answers `forbidden`.
-   Neither refusal carries a field of the run. Reads go to the store
+   authenticates to. Any other id is `invalid-request`. An unknown id, a
+   run in another tenant and a run the Authorizer does not let the
+   principal read, its workflow considered, all answer the same
+   `not-found`, carrying only the id asked for. Reads go to the store
    whether or not it takes writes."
   [svc material run-id]
   (ops/inspect svc material run-id))
@@ -111,17 +116,17 @@
 
 (def ^{:stratum 1} Ports
   "What `service` takes. `:workflows` is the catalog of published
-   workflows, each with an empty `:input-schema`: workflows cannot declare
-   inputs yet, so `inputs` is checked only as a JSON object. `:ceilings`
-   caps each resource limit a submit asks for, and `:paging` sizes a page
-   of events. `:now` returns the current `Instant` and `:run-id` a new run
-   id. Left out, they are the shipped ceilings and paging, the system
-   clock and a random UUID."
+   workflows, at most `max-workflows`, each with an empty `:input-schema`:
+   workflows cannot declare inputs yet, so `inputs` is checked only as a
+   JSON object. `:ceilings` caps each resource limit a submit asks for,
+   and `:paging` sizes a page of events. `:now` returns the current
+   `Instant` and `:run-id` a new run id. Left out, they are the shipped
+   ceilings and paging, the system clock and a random UUID."
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
    [:authorizer [:fn authorizer?]]
    [:store [:fn job-store?]]
-   [:workflows [:vector [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
+   [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
    [:ceilings {:optional true} ceiling/Ceilings]
    [:paging {:optional true} paging/Paging]
    [:now {:optional true} fn?]
