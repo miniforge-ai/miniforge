@@ -186,8 +186,7 @@
         at (support/now c)
         refused (or (admission/identity-refusal acting request)
                     (admission/expiry-refusal request at)
-                    (admission/grant-refusal admission/provision-effect grant acting request at)
-                    (support/key-authority-refusal c grant acting request at))
+                    (support/grant-record-refusal c grant acting request))
         failures (when-not refused (support/preflight-failures c request))
         grant-id (:grant/id grant)
         decision (when-not (or refused (seq failures)) (controller/claim! c request grant-id))]

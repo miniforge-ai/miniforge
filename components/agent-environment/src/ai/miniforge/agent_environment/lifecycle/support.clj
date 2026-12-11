@@ -260,17 +260,18 @@
       (anomaly/anomaly? grant) grant
       :else (admission/grant-refusal effect grant acting (:entry/request entry) (now c)))))
 
-(defn ^{:stratum 1} key-authority-refusal
-  "Nil unless `request` asks for a namespace key; then nil only when the
-   authority's own record of `grant` allows it at `at`, so a caller cannot
-   gain a key by presenting an altered copy. Else the refusal reason, or
-   the anomaly when the authority cannot be read."
-  [c grant acting request at]
-  (when (admission/key-asked? request)
-    (let [current (live-grant c (:grant/id grant))]
-      (if (anomaly/anomaly? current)
-        current
-        (admission/grant-refusal admission/provision-effect current acting request at)))))
+(defn ^{:stratum 1} grant-record-refusal
+  "Nil when the grant authority's own record of the grant whose id `grant`
+   names authorizes `acting` to provision `request` now, read after the
+   lookup; else the refusal reason, `grant-absent` when the authority holds
+   no record, or the anomaly when it cannot be read. The copy a caller
+   presents only names the grant, so a copy with a broader scope gains
+   nothing."
+  [c grant acting request]
+  (let [current (live-grant c (:grant/id grant))]
+    (if (anomaly/anomaly? current)
+      current
+      (admission/grant-refusal admission/provision-effect current acting request (now c)))))
 
 (defn ^{:stratum 1} accepted!
   "Record `references` on `lease`'s entry while it still admits a persist

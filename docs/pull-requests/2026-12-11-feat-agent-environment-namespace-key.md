@@ -43,20 +43,25 @@ and again at each exec, copy, export and judge. That grant is where the decision
       own liveness, scope and ceilings, so an inactive grant is still reported as inactive.
    3. `capability-failures` adds `namespace-key-unavailable` when the request asks for a key and the
       provider does not declare `:capabilities/namespace-key? true`.
-3. `lifecycle/acquire!` and `lifecycle/support`: for a request asking for a key, acquire also reads
-   the grant authority's own record of the presented grant's id (`:current-grant`) and runs the same
-   grant check on it. A caller that presents a copy with the binding added is refused with
-   `namespace-key-ungranted`, and an unreadable authority with `grant-unavailable`. `live-grant`
-   now takes a grant id rather than a ledger entry, so acquire can use it before an entry exists.
+3. `lifecycle/acquire!` and `lifecycle/support`: acquire now decides from the grant authority's own
+   record (`:current-grant`) of the grant whose id the caller presents, for every request, keyed or
+   not. The copy presented only names the grant. A copy with a broader scope, or with the key
+   binding added, gains nothing. The record is judged at the time read after the lookup, so a
+   grant that expires while the authority answers is refused. With no record the acquire is
+   refused with `grant-absent`; with the authority unreadable, with `grant-unavailable`. `live-grant` now takes a grant
+   id rather than
+   a ledger entry, so acquire can use it before an entry exists. Every production caller already
+   gives the controller an authority: `create-controller` requires `:current-grant`, and no code
+   outside tests calls `acquire!` yet.
 4. `refusal` and the system message catalog: `namespace-key-ungranted` is an `:unauthorized`
    refusal; `namespace-key-unavailable` is `:unsupported`, as the other capability failures are.
-5. `interface/acquire!`: the docstring states the two conditions.
+5. `interface/acquire!`: the docstring states that the record decides, and the key's two
+   conditions.
 
 ## Design Notes
 
-1. Who decides. The grant authority's record (`:current-grant`) decides. Acquire checks the grant
-   its caller presents, and for a keyed request also the authority's record of that grant. Every
-   exec, copy, export and judge rechecks the authority's record. The repository, the run's command
+1. Who decides. The grant authority's record (`:current-grant`) decides, at acquire and at every
+   exec, copy, export and judge. The repository, the run's command
    and the provider decide nothing. A grant whose scope binds the key is the per-run policy
    decision. No issuance policy in `execution-grant` binds it today, so no run gets a key until a
    policy is written to issue one.
@@ -67,18 +72,14 @@ and again at each exec, copy, export and judge. That grant is where the decision
 
 ## Known Limits
 
-1. For a request without a key, acquire still checks only the grant its caller presents; the
-   authority is read first at the next exec, copy, export or judge. This PR closes that gap for
-   keyed requests only. Closing it for every request changes existing behavior and is a separate
-   change.
-2. The grant is checked when acquire starts, not again just before the provider provisions. A
+1. The grant is checked when acquire starts, not again just before the provider provisions. A
    grant revoked in that window still yields an environment, keyed or not. The next call refuses.
-3. A revoked grant refuses new calls but does not release the environment. Once PR 4c issues keys,
-   a key already in a workload pod lasts until release or the environment's expiry. PR 4c records
-   how the key stops working.
-4. Delegated grants are refused today. `execution-grant` lets a child grant add scope keys, which it
-   treats as narrowing. A child that adds this binding would widen authority instead, so if
-   delegated provision grants are ever admitted, adding this binding must count as widening.
+2. A revoked grant refuses new calls but does not release the environment. PR 4c deletes a keyed
+   environment's key binding as soon as a call or recheck finds its grant revoked.
+3. Delegated grants are refused today, because acquire and the rechecks authorize with no ancestor
+   lookup. `execution-grant` lets a child grant add scope keys, which it treats as narrowing. A
+   child that adds this binding would widen authority instead. This becomes real if delegated
+   provision grants are ever admitted; adding this binding must then count as widening.
 
 ## Testing Plan
 
@@ -101,14 +102,22 @@ and again at each exec, copy, export and judge. That grant is where the decision
 3. `schema_test`: the request flag is valid absent, true or false, and invalid as a string or nil.
    The capability is valid absent or true, and invalid as a string.
 4. `namespace_key_test`, the authority's record:
-   1. A grant altered to bind the key, whose record in the authority does not, is refused with
-      `namespace-key-ungranted`, and nothing is provisioned. With the authority unreadable, the
-      acquire is refused with `grant-unavailable`.
-   2. After a keyed acquire, the authority's record loses the binding. The next exec is refused
+   1. An unkeyed request for another run, under a copy whose scope covers every run while the
+      record names one, is refused as a scope mismatch. A copy altered to bind the key, whose record
+      does not, is refused with `namespace-key-ungranted`. A live copy of a revoked record is
+      refused as inactive, and a copy naming the caller of a record issued to a colleague as the
+      wrong principal. With the authority unreadable the acquire is refused with
+      `grant-unavailable`, and with no record with `grant-absent`. Each refusal is receipted, and
+      nothing is provisioned.
+   2. A grant that expires while the authority answers, under a clock the lookup moves past its
+      expiry, is refused as inactive.
+   3. After a keyed acquire, the authority's record loses the binding. The next exec is refused
       with `namespace-key-ungranted`.
-5. Brick suite: `clojure -M:poly test brick:agent-environment`, 32 namespaces, all passing.
+5. Brick suites: `clojure -M:poly test brick:agent-environment:agent-worker`, 36 namespaces, all
+   passing. `claim_test` counts the clock reads an acquire makes before its dispatch check; it now
+   counts three, the grant record's read being the new one.
 6. Mutants. Each one changes one decision, reloads the namespace and anything that copies its
-   values, and runs the tests above. All thirteen fail at least one test, and the unchanged code
+   values, and runs the tests above. All eighteen fail at least one test, and the unchanged code
    passes them all:
    1. `key-ungranted?` always false;
    2. the `namespace-key-ungranted` branch removed from `grant-refusal`;
@@ -118,17 +127,24 @@ and again at each exec, copy, export and judge. That grant is where the decision
    6. a grant binding the key to any value counted as allowing it;
    7. the request schema accepting any value for the flag;
    8. the capability schema accepting any value;
-   9. acquire not reading the authority's record for a keyed request;
-   10. acquire's branch for an unreadable authority removed;
-   11. a provider declaring the capability false counted as offering keys;
-   12. a grant binding the key to any truthy value counted as allowing it;
-   13. the capability schema accepting only true.
+   9. acquire checking the copy presented instead of the authority's record;
+   10. acquire reading the record only for a keyed request, and checking the copy otherwise;
+   11. acquire's branch for an unreadable authority removed;
+   12. a provider declaring the capability false counted as offering keys;
+   13. a grant binding the key to any truthy value counted as allowing it;
+   14. the capability schema accepting only true;
+   15. a provider declaring the capability with any truthy value counted as offering keys;
+   16. the record judged at the time read before the lookup;
+   17. an unreadable authority at acquire returned without a receipt;
+   18. the record's principal and revocation taken from the copy presented.
 
    The first run reported mutants 6 and 7 as surviving. Mutant 7 survived because the harness
    reloaded `schema` but not `interface`, which copies `Request` at load. The harness now reloads
    it. Mutant 6 is masked in `grant-refusal`, where scope containment refuses a false binding
-   first, so the test now checks `key-ungranted?` itself. Mutant 8 was added then. Mutants 11 to 13
+   first, so the test now checks `key-ungranted?` itself. Mutant 8 was added then. Mutants 12 to 14
    came from an independent review, which found them surviving; the tests now cover them.
+   Mutant 10 is the keyed-only check this PR first had. Mutants 15 to 18 came from a second
+   independent review, which found them surviving; the tests now cover them.
 
 ## Deployment Plan
 

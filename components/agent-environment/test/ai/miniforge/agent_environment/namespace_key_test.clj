@@ -92,16 +92,48 @@
       (is (= :anomalies.agent-environment/preflight-failed (reason (env/acquire! (:c w) (:a w) (key-grant w) (keyed w)))))
       (is (empty? (live w))))))
 
-(deftest ^{:stratum 1} test-a-key-is-granted-by-the-authoritys-record-not-the-grant-presented
+(deftest ^{:stratum 1} test-acquire-is-decided-by-the-authoritys-record-not-the-copy-presented
   (let [w (world offering)
         plain (fx/provision-grant w (:a w))
-        altered (assoc-in plain [:grant/scope :environment/namespace-key?] true)]
-    (testing "given a grant altered to bind the key, the authority's record without it → namespace-key-ungranted, nothing provisioned"
-      (is (= :anomalies.agent-environment/namespace-key-ungranted (reason (env/acquire! (:c w) (:a w) altered (keyed w)))))
-      (is (empty? (live w))))
-    (testing "given the authority unreadable → grant-unavailable, nothing provisioned"
-      (swap! (:grants w) assoc (:grant/id plain) (anomaly/anomaly :unavailable "authority down" {}))
-      (is (= :anomalies.agent-environment/grant-unavailable (reason (env/acquire! (:c w) (:a w) altered (keyed w)))))
+        another-run (assoc (fx/request w (:a w)) :environment/run-id (random-uuid))
+        refused #(reason (env/acquire! (:c w) (:a w) %1 %2))]
+    (testing "given a copy covering every run, the record only its own → scope mismatch for an unkeyed request"
+      (is (= :anomalies.agent-environment/grant-scope-mismatch
+             (refused (update plain :grant/scope dissoc :environment/run-id) another-run))))
+    (testing "given a copy binding the key, the record without it → namespace-key-ungranted"
+      (is (= :anomalies.agent-environment/namespace-key-ungranted
+             (refused (assoc-in plain [:grant/scope :environment/namespace-key?] true) (keyed w)))))
+    (testing "given a live copy of a revoked record → grant-inactive"
+      (swap! (:grants w) update (:grant/id plain) grant/revoke :revocation/operator)
+      (is (= :anomalies.agent-environment/grant-inactive (refused plain (fx/request w (:a w))))))
+    (testing "given a copy naming the caller of a record issued to a colleague → grant-wrong-principal"
+      (let [colleague (assoc (:a w) :acting/principal-id (random-uuid))
+            theirs (fx/provision-grant w colleague)]
+        (is (= :anomalies.agent-environment/grant-wrong-principal
+               (refused (assoc theirs :grant/principal (str (:acting/principal-id (:a w)))) (fx/request w (:a w)))))))
+    (testing "given the authority unreadable → grant-unavailable; given no record → grant-absent; each receipted"
+      (let [fresh (fx/provision-grant w (:a w))]
+        (swap! (:grants w) assoc (:grant/id fresh) (anomaly/anomaly :unavailable "authority down" {}))
+        (is (= :anomalies.agent-environment/grant-unavailable (refused fresh (fx/request w (:a w)))))
+        (swap! (:grants w) dissoc (:grant/id fresh))
+        (is (= :anomalies.agent-environment/grant-absent (refused fresh (fx/request w (:a w)))))))
+    (is (= (repeat 6 :outcome/refused) (fx/outcomes w :environment/acquire)))
+    (is (empty? (live w)))))
+
+(deftest ^{:stratum 1} test-acquire-judges-the-record-after-reading-it
+  (let [w (world offering)
+        later (.plusSeconds ^java.time.Instant (:now w) 120)
+        clock (atom (:now w))
+        record (grant/issue {:principal (str (:acting/principal-id (:a w))) :effect-class :effect/provision
+                             :scope {:environment/tenant-id (:acting/tenant-id (:a w)) :environment/run-id (:run-id w)}
+                             :expires-at (.plusSeconds ^java.time.Instant (:now w) 60)}
+                            (:now w))
+        slow (assoc (:c w)
+                    :controller/clock #(deref clock)
+                    :controller/current-grant (fn [id] (reset! clock later) (get {(:grant/id record) record} id)))]
+    (testing "given a grant that expires while the authority answers → grant-inactive, nothing provisioned"
+      (is (= :anomalies.agent-environment/grant-inactive
+             (reason (env/acquire! slow (:a w) record (fx/request w (:a w))))))
       (is (empty? (live w))))))
 
 (deftest ^{:stratum 1} test-a-keyed-environment-is-refused-work-once-its-grant-no-longer-binds-the-key

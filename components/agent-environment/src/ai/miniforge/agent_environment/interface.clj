@@ -97,13 +97,14 @@
 (defn ^{:stratum 0} acquire!
   "The environment for `request`, or a refusal or failure anomaly. The same
    request again returns the same environment; a different request for the
-   same run and task is refused. `grant` must be a live root
-   `:effect/provision` grant issued to the acting principal whose scope
-   covers the request's tenant, run and task. A request with
-   `:environment/namespace-key? true` also needs that scope to bind it to
-   true, and a provider declaring `:capabilities/namespace-key?`; a grant
-   that binds it admits only such requests. A provision that stops part
-   way is cleaned up and receipted, and returns `provisioning-failed`."
+   same run and task is refused. `grant` names a grant that the grant
+   authority (`:current-grant`) records as a live root `:effect/provision`
+   grant issued to the acting principal whose scope covers the request's
+   tenant, run and task; the record decides, not the copy presented. A
+   request with `:environment/namespace-key? true` also needs that scope to
+   bind it to true, and a provider declaring `:capabilities/namespace-key?`;
+   a grant that binds it admits only such requests. A provision that stops
+   part way is cleaned up and receipted, and returns `provisioning-failed`."
   [c acting grant request]
   (or (v/check v/Acting acting v/MaybeGrant grant schema/Request request)
       (lifecycle/acquire! c acting grant request)))

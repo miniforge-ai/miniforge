@@ -105,9 +105,11 @@
         offering (assoc capabilities :capabilities/namespace-key? true)]
     (testing "given a keyed request and a provider that does not declare keys → namespace-key-unavailable"
       (is (= [:anomalies.agent-environment/namespace-key-unavailable] (admission/capability-failures capabilities (shared true)))))
-    (testing "given a provider that declares keys false → namespace-key-unavailable"
-      (is (= [:anomalies.agent-environment/namespace-key-unavailable]
-             (admission/capability-failures (assoc capabilities :capabilities/namespace-key? false) (shared true)))))
+    (testing "given a provider that declares keys false, or with a value other than true → namespace-key-unavailable"
+      (doseq [declared [false "true"]]
+        (is (= [:anomalies.agent-environment/namespace-key-unavailable]
+               (admission/capability-failures (assoc capabilities :capabilities/namespace-key? declared) (shared true)))
+            (pr-str declared))))
     (testing "given a provider that declares keys, or a request that does not ask → no failure"
       (is (= [] (admission/capability-failures offering (shared true))))
       (is (= [] (admission/capability-failures capabilities (shared false)))))))
