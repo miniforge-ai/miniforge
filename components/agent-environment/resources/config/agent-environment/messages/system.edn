@@ -26,6 +26,7 @@
   :anomalies.agent-environment/observe-interrupted "The provider's read of the environment was interrupted"
   :anomalies.agent-environment/check-interrupted "A readiness check was interrupted before it ended"
   :anomalies.agent-environment/provider-threw "The provider threw instead of answering; the call may still run"
+  :anomalies.agent-environment/spans-refused "The judge's telemetry sink threw instead of taking a call's spans"
   :anomalies.agent-environment/provider-interrupted
   "The provider call was interrupted and threw; the call may still run"
   :anomalies.agent-environment/conflicting-request "Another request already holds this run and task"

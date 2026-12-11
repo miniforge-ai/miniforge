@@ -74,6 +74,7 @@
    [:current-grant fn?]
    [:claim-ttl-ms {:optional true} pos-int?]
    [:sleep! {:optional true} fn?]
+   [:spans! {:optional true} fn?]
    [:judge {:optional true} :map]])
 
 (def ^{:stratum 1} Controller
@@ -88,6 +89,8 @@
    [:controller/current-grant fn?]
    [:controller/claim-ttl-ms pos-int?]
    [:controller/sleep! fn?]
+   [:controller/spans! [:maybe fn?]]
+   [:controller/telemetry-failures [:fn #(instance? clojure.lang.IAtom %)]]
    [:controller/judge judge-settings/Settings]])
 
 (defn- ^{:stratum 1} pair-failure
