@@ -73,12 +73,16 @@
 
 (defn- ^{:stratum 0} job-short?
   "True while an unfinished Job runs fewer pods than it wants now: its parallelism, or fewer when fewer completions
-   remain. Without completions it wants its parallelism; suspended, it wants none."
+   remain. Without completions it wants its parallelism until a pod succeeds, then none: a work-queue Job only waits
+   for its active pods once one has succeeded. Suspended, it wants none."
   [{:keys [kind spec status] :as job}]
   (let [finished? (or (objects/condition? job "Complete") (objects/condition? job "Failed"))
         suspended? (true? (:suspend spec))
         parallelism (get spec :parallelism 1)
-        remaining (if-some [completions (:completions spec)] (- completions (get status :succeeded 0)) parallelism)]
+        succeeded (get status :succeeded 0)
+        remaining (if-some [completions (:completions spec)]
+                    (- completions succeeded)
+                    (if (pos? succeeded) 0 parallelism))]
     (and (= "Job" kind) (not finished?) (not suspended?) (< (get status :active 0) (min parallelism remaining)))))
 
 (defn- ^{:stratum 0} controller-short?

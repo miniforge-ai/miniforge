@@ -101,13 +101,15 @@
     (is (= [{:service/name "api" :service/ports #{80 9090} :service/ready-endpoints #{"192.0.2.1" "192.0.2.3"}}]
            (:observed/services state))))
   (is (= [["migrate" :job/failed] ["seed" :job/running] ["load" :job/succeeded] ["steady" :job/running]
-          ["batch" :job/running] ["paused" :job/running]]
+          ["batch" :job/running] ["paused" :job/running] ["intake" :job/running] ["drain" :job/running]]
          (mapv (juxt :job/name :job/status) (:observed/jobs state))))
   (testing "each refusal once, only for a controller still listed and still short of pods: a Job short of its
-            parallelism or of the completions it has left, and not suspended"
-    (is (= [fx/admission-refusal fx/quota-refusal fx/replica-refusal fx/surge-refusal] (:observed/refusals state))))
+            parallelism or of the completions it has left, without completions only until a pod succeeds, and not
+            suspended"
+    (is (= [fx/admission-refusal fx/quota-refusal fx/replica-refusal fx/surge-refusal fx/intake-refusal]
+           (:observed/refusals state))))
   (testing "each Job with the pods it controls, a Job that succeeded with none"
-    (is (= [["migrate-a"] [] [] ["steady-a"] [] []] (mapv #(mapv :pod/name (:job/pods %)) (:observed/jobs state))))))
+    (is (= [["migrate-a"] [] [] ["steady-a"] [] [] [] []] (mapv #(mapv :pod/name (:job/pods %)) (:observed/jobs state))))))
 
 (deftest ^{:stratum 1} test-an-architecture-error-decides-the-verdict-alone
   (let [declaration {:declaration/contract readiness/contract-version :declaration/timeout-seconds 60
@@ -159,3 +161,15 @@
   (let [verdict (verdict-for {:observed/workloads [(named :workload/name "edge" (:observed/workloads state))]
                               :observed/refusals (filterv #{fx/surge-refusal} (:observed/refusals state))})]
     (is (= :reason/policy-refused (:readiness/reason verdict)))))
+
+(deftest ^{:stratum 2} test-a-work-queue-job-is-refused-only-until-a-pod-succeeds
+  (testing "a work-queue Job with one of two pods active and none succeeded → its refusal decides the verdict"
+    (let [intake (named :job/name "intake" (:observed/jobs state))
+          verdict (verdict-for {:observed/jobs [intake]
+                                :observed/refusals (filterv #{fx/intake-refusal} (:observed/refusals state))})]
+      (is (= :reason/policy-refused (:readiness/reason verdict)))))
+  (testing "the same Job after a pod succeeded makes no new pods, so its retained refusal is not policy-refused"
+    (let [drain (named :job/name "drain" (:observed/jobs state))
+          verdict (verdict-for {:observed/jobs [drain]
+                                :observed/refusals (filterv #{fx/drain-refusal} (:observed/refusals state))})]
+      (is (= :reason/dependency-unready (:readiness/reason verdict))))))
