@@ -15,7 +15,8 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.evidence-bundle.opsv-test-fixtures)
+(ns ai.miniforge.evidence-bundle.opsv-test-fixtures
+  (:require [ai.miniforge.evidence-bundle.opsv-finalization-publication :as seal]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,6 +54,10 @@
 (def ^{:stratum 0} canonical-bundle-id
   #uuid "00000000-0000-0000-0000-000000000112")
 
+(def ^{:stratum 0 :private true} sealed-at
+  "Use a fixed timestamp so sealing is deterministic across runtimes."
+  #inst "2026-12-09T00:00:00Z")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} artifact-ids
@@ -80,6 +85,12 @@
    :evidence/outcome {:outcome/success true :outcome/tier :standard}})
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} published-bundle [section]
+  (-> base-bundle
+      (assoc :evidence-bundle/id canonical-bundle-id
+             :evidence/opsv section)
+      (seal/sealed-bundle sealed-at)))
 
 (def ^{:stratum 2} opsv-evidence
   {:opsv/experiment-pack-hash "sha256:pack"
