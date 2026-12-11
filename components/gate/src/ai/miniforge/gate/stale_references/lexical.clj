@@ -25,7 +25,8 @@
 
 (def ^{:stratum 0} prose-pattern
   "The prose in Clojure source: a string literal (docstrings and regex
-   literals included) and a line comment, which ends at a newline or a
+   literals included) and a line comment, `;`, or `#!` where no symbol
+   char but a quote is right before it, which ends at a newline or a
    carriage return as the reader's does. An escape is a backslash and the
    character after it, a line terminator included (`(?s)`): a regex
    literal may escape a newline. A character literal is matched whole, as
@@ -34,7 +35,7 @@
    terminating macro (`\\space`, `\\u0041`). So a quote or semicolon
    character opens neither, and no part of its name is left as a token.
    Possessive, so a long string literal cannot overflow the stack."
-  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|;[^\r\n]*+|\\.[^\p{javaWhitespace},;\"@^`~()\[\]{}\\]*+")
+  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|(?:;|(?<![^\p{javaWhitespace},\";@^`~()\[\]{}\\'])#!)[^\r\n]*+|\\.[^\p{javaWhitespace},;\"@^`~()\[\]{}\\]*+")
 
 (def ^{:stratum 0} space-pattern
   "The whitespace and commas the reader skips between forms."
@@ -45,16 +46,17 @@
    `#_` (:discard); `^` or `#^` (:meta); a quote or syntax quote (:quote); an
    unquote or deref (:unquote); the `#` of a fn or set literal, or a
    reader conditional (:dispatch); a var quote, read-eval, the `#` of a
-   regex literal, or a tagged literal's tag, a `#` inside it included
-   (:tag); an opening delimiter (:collection); and a number, which ends
-   at a reader macro or `:` as the readers end it, a string literal, or a
-   token, which is whole, a quote or `#` inside it included (:token)."
+   regex literal, or a tagged literal's tag, after any whitespace, a `#`
+   inside it included (:tag); an opening delimiter (:collection); and a
+   number, which ends at a reader macro or `:` as the readers end it, a
+   string literal, or a token, which is whole, a quote or `#` inside it
+   included (:token)."
   [[#"#_" :discard]
    [#"#?\^" :meta]
    [#"'|`" :quote]
    [#"~@?|@" :unquote]
    [#"#\?@?|#(?=[({])" :dispatch]
-   [#"#'|#=|#(?=\")|#[^\p{javaWhitespace},\";@^`~()\[\]{}\\#][^\p{javaWhitespace},\";@^`~()\[\]{}\\]*+" :tag]
+   [#"#'|#=|#(?=\")|#[\p{javaWhitespace},]*[^\p{javaWhitespace},\";@^`~()\[\]{}\\#][^\p{javaWhitespace},\";@^`~()\[\]{}\\]*+" :tag]
    [#"[(\[{]" :collection]
    [#"[+-]?\d[^\p{javaWhitespace},\";@^`~()\[\]{}\\'#%:]*+|\"[^\"]*+\"?|[^\p{javaWhitespace},\";@^`~()\[\]{}\\]++" :token]])
 
@@ -72,7 +74,7 @@
    reader's `\\` does."
   [match]
   (let [n (count match)]
-    (if (= \; (first match))
+    (if (#{\; \#} (first match))
       (str/join (repeat n " "))
       (str "\"" (str/join (repeat (- n 2) "x")) "\""))))
 

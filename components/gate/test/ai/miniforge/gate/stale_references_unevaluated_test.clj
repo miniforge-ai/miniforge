@@ -63,7 +63,8 @@
    "a discarded quoted form"                        "#_'(:gone/key)"
    "a discarded string with an open paren"          "#_\"(\""
    "a discarded regex literal with an open paren"   "#_#\"(\""
-   "a discarded paren character literal"            "#_\\("})
+   "a discarded paren character literal"            "#_\\("
+   "a discarded tag apart from its #"               "#_# my/config {:gone/key 0}"})
 
 (def ^{:stratum 0} evaluated-forms
   "Text that names `comment` or `#_` but is code, a comment list nested
@@ -84,7 +85,8 @@
    "a call to a local named comment"   "(fn [comment] (comment :kept/key))"
    "a symbol that contains #_"         "(f x#_y)"
    "a string naming a rich comment"    "(f \"(comment :kept/key)\")"
-   "a line comment naming #_"          ";; #_ :kept/key"})
+   "a line comment naming #_"          ";; #_ :kept/key"
+   "a reader comment naming #_"        "#! #_\n:kept/key"})
 
 (defn ^{:stratum 0} blanked
   "TEXT as `evaluated-text` blanks an unevaluated form: a space for each

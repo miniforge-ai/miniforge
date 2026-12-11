@@ -43,10 +43,11 @@
   "tasks/runner.clj")
 
 (deftest ^{:stratum 0} removed-tokens-skip-unevaluated-forms
-  (testing "given a discarded def, or a top-level rich comment after `v'`,
-            headed past `#_` or metadata, or whose head a character literal
-            ends, deleted → no token is removed"
+  (testing "given a discarded def or tagged literal, or a top-level rich
+            comment after `v'`, headed past `#_` or metadata, or whose head
+            a character literal ends, deleted → no token is removed"
     (is (= [] (stale/removed-tokens ["(ns a)\n#_(def workflow {:workflow/id 1})"] ["(ns a)"])))
+    (is (= [] (stale/removed-tokens ["(ns a)\n#_# my/config {:ledger/skipped 0}"] ["(ns a)"])))
     (is (= [] (stale/removed-tokens ["(ns a)\nv'(comment (def workflow {:workflow/id 1}))"] ["(ns a)\nv'"])))
     (doseq [head ["#_ :ignored comment" "^:m comment" "#^:m comment" "comment\\a"]]
       (is (= [] (stale/removed-tokens [(str "(ns a)\n(" head " {:ledger/skipped 0})")] ["(ns a)"])))))
@@ -62,9 +63,11 @@
                     "(fn [x] (case x #?@(:clj (clojure.core/comment {:ledger/skipped 0})) {}))"]]
       (is (= [":ledger/skipped"] (stale/removed-tokens [(str "(ns a)\n(def defaults " nested ")")]
                                                        ["(ns a)\n(def defaults '[])"])))))
-  (testing "given a key a reader reads after a discarded number, or in the
-            form a tag holding `#_` takes → removing it is removed"
-    (doseq [live ["[#_0:ledger/skipped]" "[#_1':ledger/skipped]" "#my/config#_ {:ledger/skipped 0}"]]
+  (testing "given a key a reader reads after a discarded number, in the
+            form a tag holding `#_` takes, or after a `#!` comment naming
+            `#_` → removing it is removed"
+    (doseq [live ["[#_0:ledger/skipped]" "[#_1':ledger/skipped]" "#my/config#_ {:ledger/skipped 0}"
+                  "#! #_\n{:ledger/skipped 0}"]]
       (is (= [":ledger/skipped"] (stale/removed-tokens [(str "(ns a)\n(def defaults " live ")")]
                                                        ["(ns a)\n(def defaults '[])"]))))))
 
