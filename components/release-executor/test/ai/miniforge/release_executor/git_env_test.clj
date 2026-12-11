@@ -112,5 +112,10 @@
           (let [next-fix (commit! "next\n")]
             (is (:success? (git/push-commit! worktree next-fix "fix/x" nil nil)))
             (is (= next-fix (git! remote "rev-parse" "fix/x")))
-            (is (= "" (git! remote "tag" "--list"))))))
+            (is (= "" (git! remote "tag" "--list")))))
+        (testing "with push.recurseSubmodules=only set, the commit still reaches the remote"
+          (git! worktree "config" "push.recurseSubmodules" "only")
+          (let [after (commit! "after\n")]
+            (is (:success? (git/push-commit! worktree after "fix/x" nil nil)))
+            (is (= after (git! remote "rev-parse" "fix/x"))))))
       (finally (fs/delete-tree base)))))
