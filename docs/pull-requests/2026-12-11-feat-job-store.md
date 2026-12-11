@@ -22,9 +22,9 @@ store measured 697 reportable lines.
 
 ## Layer
 
-Domain port. One new opt-in component, `job-store`, added to the `job-service` project. Base branch:
-`refactor/ledger-store` (#2804), at its merge with main, to keep the store PRs in one line. This PR does not
-use `ledger-store`; its base moves to `main` when #2804 merges. Outside the new component, job-run's interface
+Domain port. One new opt-in component, `job-store`, added to the `job-service` project. Base branch: `main`. It was
+stacked on #2804, the `ledger-store` extraction, until that merged; this PR does not use `ledger-store`. Outside the
+new component, job-run's interface
 exports its `Admission` and `Event` schemas, and a job-contract test names its locale.
 
 ## Changes in Detail
@@ -203,8 +203,8 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
 
 ## Size
 
-`bb pr-budget` counts 685 reportable lines, over the 600 ceiling, measured from its merge base with
-`refactor/ledger-store` (#2804). It was 544 when the PR opened. Review found these faults in the port and its checks:
+`bb pr-budget` counts 685 reportable lines, over the 600 ceiling, measured from its merge base with `main`
+after #2804 merged. It was 544 when the PR opened. Review found these faults in the port and its checks:
 
 1. The scope pattern failed to load under a locale whose digits are not ASCII.
 2. The interface did not check the event against job-run's shape.
@@ -230,7 +230,7 @@ Nothing deploys. The component is reached only through the opt-in `job-service` 
 ## Related Issues/PRs
 
 1. Issue #2508: authenticated durable job API for consuming applications.
-2. Base: #2804, `refactor/ledger-store`.
+2. Base: `main`. #2804, the `ledger-store` extraction, merged first.
 3. Next: the ledger adapter, `feat/job-store-ledger`, stacked on this PR.
 
 ## Checklist
