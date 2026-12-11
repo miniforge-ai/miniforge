@@ -123,7 +123,10 @@ each selected file into the LLM prompt. Main's `**/*` already reached ignored fi
    compliance scanner's repo index (`git ls-tree`) does not enter submodules either.
 2. A tracked path is read only when it is a regular file reached through no symlink. Git tracks a link, not its
    target, so a tracked link to an ignored `.env`, or a tracked file under a directory later replaced by a link,
-   would otherwise carry an untracked file's content.
+   would otherwise carry an untracked file's content. `judge/analyze-file-in-repo` then opens the selected file
+   with `NOFOLLOW_LINKS`. A file replaced by a link after selection is not read or sent: it gets a `:symlink`
+   judge-failure violation, which blocks the rule like any file the judge did not judge. Any other I/O error is
+   rethrown.
 3. An unmerged path, which `git ls-files` lists once per stage, is selected once.
 4. Git runs without the variables that bind it to one repository (`git rev-parse --local-env-vars`), so a git
    hook's `GIT_DIR` or `GIT_INDEX_FILE` cannot point the listing at another index. The listing starts from the
@@ -482,6 +485,12 @@ effect for every file under it.
 21. The pinned standards compile to the same 63 rules with the old and new frontmatter parser, with no refusal,
     and `-main` over them writes the pack without exiting.
 22. After this round: the suites of item 18 with `compile_standards_test`: 532 tests, 5327 assertions, all passing.
+23. `judge_test` selects a repo's tracked `build.clj`, judges it once, then replaces it with a link to the ignored
+    `.env`. The second call returns one `:symlink` judge failure for `build.clj` and does not call the judge, so no
+    request carries the secret; a missing file still throws. Two mutants, loaded the same way and run against
+    `judge_test`, `parsing_test` and `core_test`, were killed: reading the file with `slurp` again, and taking
+    any I/O error for a link. The judge's source SHA-256 matched before and after. The semantic-analyzer suites
+    with the cli `scan-test`: 48 tests, 279 assertions, all passing.
 
 ## Deployment Plan
 
