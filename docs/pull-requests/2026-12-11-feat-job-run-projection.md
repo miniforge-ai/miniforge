@@ -39,7 +39,9 @@ timelines and statuses. Split from the run state PR to keep each under the 600-l
       environment reaches `released`; its outcome is `uncertain` while the environment is.
    5. Pending approvals are an empty list. Approval gates come with the controls and recovery PR.
 2. `interface`: exports `job`, which checks its run against `Run` first.
-3. Tests: `projection_test`, and the property walks also check that every run they reach projects onto a `Job`.
+3. `schema`: `Run` also requires that every dimension and control instance has the time it entered its current
+   state, with a catalog message. The run state PR already requires each control's queued time.
+4. Tests: `projection_test`, and the property walks also check that every run they reach projects onto a `Job`.
 
 ## Design Notes
 
@@ -50,6 +52,9 @@ timelines and statuses. Split from the run state PR to keep each under the 600-l
 4. Contract decision: `job` returns a `Job` or, for a run that is not a `Run`, an `:invalid-input` anomaly, as
    `transition` does. A public function returns an anomaly for bad input rather than throwing or projecting a
    malformed record (rule 005, exceptions as data). Nothing calls `job` yet, so no caller changes.
+5. The projection reads times from `:entered-at`, so `Run` must guarantee the ones the `Job` record needs. A
+   control's requested time comes from its queued time, which the run state PR requires. The current-state rule
+   here keeps every instance's record of entered states consistent with its state.
 
 ## Testing Plan
 
@@ -62,14 +67,18 @@ timelines and statuses. Split from the run state PR to keep each under the 600-l
    1. Controls queued at different times are listed by queue time; two queued at the same time are listed by id.
    2. Of two cancels still queued, the first queued is followed; of two cancels both refused, the last queued.
    3. An applied cancel is followed over one queued earlier (the case above).
-3. `property_test`: every run the seeded walks reach validates as a `Job`.
-4. Mutant checks, 8 of 8 caught, each in its own JVM with the file restored byte-identical after: preferring a
+3. `job` and `transition` refuse a run whose dimension lacks the time it entered its current state, and `job`
+   refuses a control with no times, each with `:invalid-input`; `transition` names the rule.
+4. `property_test`: every run the seeded walks reach validates as a `Job`, and as a `Run` under the new rule.
+5. Mutant checks, 9 of 9 caught, each in its own JVM with the file restored byte-identical after: preferring a
    still-queued cancel over an applied one, reporting a release time without a release request, dropping the
    `failed` outcome of a refused cancel, ordering controls by id alone, ordering them without the id tie-break,
    following the last queued cancel instead of the first, projecting without checking the run (a run missing its
    delivery dimension must be `:invalid-input`), and dropping `Run`'s rule that a control has its queued time (a
-   control with no times must be `:invalid-input`, since its status needs `:requested-at`).
-5. `job-run`: 17 tests and 217 assertions pass. clj-kondo and stratum-lint are clean, and the stratum autofix
+   control with no times must be `:invalid-input`, since its status needs `:requested-at`), and dropping the rule
+   that an instance has the time it entered its current state (fails `test-events-are-checked` and
+   `test-projections-are-job-records`).
+6. `job-run`: 17 tests and 221 assertions pass. clj-kondo and stratum-lint are clean, and the stratum autofix
    leaves every file unchanged.
 
 ## Deployment Plan

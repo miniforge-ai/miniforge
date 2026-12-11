@@ -79,6 +79,12 @@
                  (assoc-in (f/run-through [(f/queue :approve)])
                            [:run/controls (get-in f/controls [:approve :event/control-id]) :entered-at] {})]]
       (is (= :invalid-input (:anomaly/type (job-run/transition bad (f/queue :cancel)))))))
+  (testing "given a dimension without the time it entered its current state → invalid, naming it"
+    (let [refused (job-run/transition (update-in (f/run-through [(f/event :execution :running)])
+                                                 [:run/dimensions :execution :entered-at] dissoc :running)
+                                      (f/queue :cancel))]
+      (is (= :invalid-input (:anomaly/type refused)))
+      (is (str/includes? (pr-str (:anomaly/data refused)) (refusal/t :schema.job-run/state-entered)))))
   (testing "given an approval control without its decision, or a cancel with one → invalid, naming the mismatch"
     (let [{:keys [approve cancel]} (update-vals f/controls :event/control-id)
           approval (update-in (f/run-through [(f/queue :approve)]) [:run/controls approve] dissoc :decision)
