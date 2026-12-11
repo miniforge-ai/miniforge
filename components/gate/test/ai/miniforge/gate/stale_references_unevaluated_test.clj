@@ -66,7 +66,8 @@
    "a discarded paren character literal"            "#_\\("})
 
 (def ^{:stratum 0} evaluated-forms
-  "Text that names `comment` or `#_` but is code, or prose that
+  "Text that names `comment` or `#_` but is code, a comment list nested
+   in a form, which the forms around it may evaluate, or prose that
    `evaluated-text` leaves to `code-text`, by what each shows."
   {"a list headed by another symbol"   "(comment-out :kept/key)"
    "a quoted list headed by comment"   "'(comment :kept/key)"
@@ -76,6 +77,10 @@
    "a comment list after a spaced quote" "' (clojure.core/comment :kept/key)"
    "a comment list in a quote form"    "(quote (clojure.core/comment :kept/key))"
    "a comment list with metadata"      "^:m (clojure.core/comment :kept/key)"
+   "a comment list in a fn"            "(defn f [] (clojure.core/comment (def b 2)) :kept/key)"
+   "a comment list as a map value"     "(def opts {:example (clojure.core/comment :kept/key)})"
+   "a comment list in a conditional"   "#?(:clj (clojure.core/comment :kept/key) :cljs 1)"
+   "a call to a local named comment"   "(fn [comment] (comment :kept/key))"
    "a symbol that contains #_"         "(f x#_y)"
    "a string naming a rich comment"    "(f \"(comment :kept/key)\")"
    "a line comment naming #_"          ";; #_ :kept/key"})

@@ -42,7 +42,7 @@
   "A file outside the change that imports or reads the producer."
   "tasks/runner.clj")
 
-(deftest ^{:stratum 0} removed-tokens-skip-unevaluated-forms-anywhere
+(deftest ^{:stratum 0} removed-tokens-skip-unevaluated-forms
   (testing "given a discarded def, or a top-level rich comment after `v'`,
             headed past `#_` or metadata, or whose head a character literal
             ends, deleted → no token is removed"
@@ -50,23 +50,17 @@
     (is (= [] (stale/removed-tokens ["(ns a)\nv'(comment (def workflow {:workflow/id 1}))"] ["(ns a)\nv'"])))
     (doseq [head ["#_ :ignored comment" "^:m comment" "#^:m comment" "comment\\a"]]
       (is (= [] (stale/removed-tokens [(str "(ns a)\n(" head " {:ledger/skipped 0})")] ["(ns a)"])))))
-  (testing "given rich comments as a map value, set members or map keys,
-            some beside a number equal to their offset, beside a removed
-            read → the read is not removed"
-    (doseq [coll ["{:example (clojure.core/comment :unused)}" "#{(clojure.core/comment :a) (clojure.core/comment :b)}"
-                  "{(clojure.core/comment :a) 1 (clojure.core/comment :b) 2}" "#{22 (clojure.core/comment :a)}"
-                  "{23 1 (clojure.core/comment :a) 2}"]]
-      (is (= [] (stale/removed-tokens [(str "(ns a)\n(def opts " coll ")\n(defn f [m] (get m :read/only))")]
-                                      [(str "(ns a)\n(def opts " coll ")\n(defn f [m] m)")])))))
-  (testing "given a key right before a rich comment, deleted → it is removed"
-    (is (= [":ledger/skipped"] (stale/removed-tokens ["(ns a)\n(def d [:ledger/skipped(clojure.core/comment :x)])"]
-                                                     ["(ns a)\n(def d [(clojure.core/comment :x)])"]))))
-  (testing "given a comment list in quoted data, or a call to a local named
-            comment → its key is still produced, so removing it is removed"
-    (doseq [quoted ["'[(comment {:ledger/skipped 0})]" "' (comment {:ledger/skipped 0})"
+  (testing "given a comment list nested in a form: quoted data, a quote a
+            reader conditional supplies, a fn, a call to a local named
+            comment, or a case clause a splicing conditional supplies → its
+            key is still produced, so removing it is removed"
+    (doseq [nested ["'[(comment {:ledger/skipped 0})]" "' (comment {:ledger/skipped 0})"
                     "(quote [(comment {:ledger/skipped 0})])" "(^:m quote [(comment {:ledger/skipped 0})])"
-                    "(fn [comment] (comment {:ledger/skipped 0}))" "(#^:m quote [(clojure.core/comment {:ledger/skipped 0})])"]]
-      (is (= [":ledger/skipped"] (stale/removed-tokens [(str "(ns a)\n(def defaults " quoted ")")]
+                    "(#^:m quote [(clojure.core/comment {:ledger/skipped 0})])"
+                    "(#?(:clj quote :cljs quote) [(clojure.core/comment {:ledger/skipped 0})])"
+                    "(fn [] (clojure.core/comment {:ledger/skipped 0}))" "(fn [comment] (comment {:ledger/skipped 0}))"
+                    "(fn [x] (case x #?@(:clj (clojure.core/comment {:ledger/skipped 0})) {}))"]]
+      (is (= [":ledger/skipped"] (stale/removed-tokens [(str "(ns a)\n(def defaults " nested ")")]
                                                        ["(ns a)\n(def defaults '[])"]))))))
 
 ;------------------------------------------------------------------------------ Layer 1
