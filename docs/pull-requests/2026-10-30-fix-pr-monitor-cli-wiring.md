@@ -277,24 +277,53 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     to carry the original over to the next session.
 33. An approved helper can run a file a session can rewrite. The snapshot holds digests of config values, so
     `filter.x.clean=sh scripts/filter.sh` still matches after the session rewrites `scripts/filter.sh`, and the fix
-    loop's `git add` would run the new script with the monitor's environment. The snapshot now also names the program
-    keys (`fix-config/program-key?`: filter `clean`, `smudge` and `process`, `core.sshCommand`, `core.askPass`,
-    `core.fsmonitor`, `core.gitProxy`, `gpg.program` and `gpg.*.program`, `gpg.ssh.defaultKeyCommand`, credential
-    helpers, `diff.external`, diff `textconv` and `command`, merge drivers, and a remote's `receivepack` and
-    `uploadpack`, which a push to a local path runs here) whose value names a relative path, or a path under the
-    worktree or its git dirs, as the program or as an argument (`fix-config/worktree-helpers`). An absolute path is
-    checked as written and with its links resolved. The parse is plain: words split on whitespace, quotes and a
-    leading `!` removed, the part after `=` checked, and for `sh`, `bash` and `python` the first argument that is
-    not an option taken as the script unless `-c` or `-m` is given. A path from `~` or a variable is not followed.
-    The snapshot holds the key names only, so a quarantine also fires when the set changes after approval.
-    `fix-trust/approve!` refuses such a configuration and records nothing; `admission-refusal!` refuses the fix as
-    `:fix-helper-in-worktree`. Both messages name the key, with subsections as `*`, never the value.
-    `mf pr monitor --approve-config` now also prints each program key with its value, so the operator sees what they
-    approve; the values stay in memory and are not recorded.
+    loop's `git add` would run the new script with the monitor's environment. The snapshot now also names the entries
+    the fix loop may not run with (`fix-config/worktree-helpers`, rules in `fix-helpers`):
+    1. Program keys (`fix-helpers/program-key?`): filter `clean`, `smudge` and `process`; `core.sshCommand`,
+       `core.askPass`, `core.fsmonitor`, `core.gitProxy`, `core.editor`, `core.pager`, `sequence.editor`,
+       `pager.*` and `interactive.diffFilter`; `gpg.program`, `gpg.*.program` and `gpg.ssh.defaultKeyCommand`;
+       credential helpers, URL-scoped ones included; `diff.external`, diff `textconv` and `command`; merge drivers;
+       a remote's `receivepack` and `uploadpack`, and `uploadpack.packObjectsHook`, which a push or fetch over a
+       local path runs here. A git boolean in `core.fsmonitor` or `pager.*` is not a command.
+    2. A program-key value holding shell syntax is refused outright: `$`, a backtick, `;`, `|`, `&`, `(`, `)`, `<`,
+       `>`, a newline, quotes, a backslash, glob characters and braces. Git's leading `!` is removed first.
+    3. The first word must resolve to a file whose real path is outside the worktree and its git dirs: `~` expanded;
+       an absolute path resolved with `toRealPath`; a path with a `/` from the worktree, where git runs helpers; a
+       bare name from git's exec path, then PATH, with `git-credential-<name>` tried first for a credential helper
+       without `!`. A bare name is refused when it resolves nowhere. `~user` is not resolved, so it is refused.
+    4. Every other word, as written, without a `-x` or `--opt=` prefix, and after an `=`, with `~` expanded and a
+       relative path taken from the worktree, is refused when it names an existing file whose real path is in the
+       worktree or a git dir. That covers `node x.js` and `-i./key` without naming interpreters. A file the session
+       creates later changes the named set, which the after-session comparison refuses.
+    5. A remote URL or push URL on the `ext::` transport, or an insteadOf rule whose base is one, is refused.
+    6. While PATH has an empty or relative entry, which git and its helpers resolve in the worktree they run in, or
+       an entry in the worktree or a git dir, the snapshot names `PATH` and every configuration is refused: git's
+       default `ssh` and `gpg`, and a remote helper for a `<transport>::` URL, are found on PATH too.
+
+    Real paths are compared, so neither a link nor a change of case hides a worktree file. `fix-trust/approve!`
+    refuses such a configuration and records nothing; `admission-refusal!` refuses the fix as
+    `:fix-helper-in-worktree`. Both messages name the key, with subsections as `*`, never the value. `mf pr monitor
+    --approve-config` prints each program key with its value, so the operator sees what they approve; the values stay
+    in memory and are not recorded. The snapshot holds the key names only, so a quarantine also fires when the set
+    changes after approval.
 34. Every config file the session writes in the worktree (`.codex/config.toml`, `.cursor/mcp.json`,
     `.cursor/cli.json`), at the start and in the fallback cleanup, now goes to a temp file moved over it
     (`readers/replace-file!`). The link check of change 30 sees symbolic links only; a hard link to an outside file
     was written through by `spit`. The move replaces the entry, so the outside file keeps its bytes.
+35. Every host-side git call of the fix path, the gates and the task worktree's persist calls passes
+    `-c protocol.ext.allow=never` next to `core.hooksPath=/dev/null` and `core.fsmonitor=false`
+    (`git-dir/hooks-disabled-args`, `git-change/git-argv`, `worktree/hook-free-git-args`), so an `ext::` remote
+    never runs its command, whatever the configuration allows. The fix path's `ls-remote` and push reach the
+    remote; the gate and persist calls do not today, and carry the option so a later one cannot.
+36. The config fingerprint digests the key and its values joined by NUL (`=` before a value, `-` for none) instead
+    of their printed form. Under a caller's `*print-length*` of 1, `["core.sshcommand" ["a"]]` and
+    `["core.sshcommand" ["b"]]` printed the same, so a changed helper matched the approved fingerprint.
+37. The fix's push passes `--no-follow-tags` (`release/push-commit!`). With `push.followTags` set, it also sent
+    annotated tags reachable from the commit, which a session could create on the base commit with any annotation
+    and which no gate reads.
+38. A role file counts as an earlier session's leftover (`readers/stale-roles`) only when both its size and time and
+    its bytes are unchanged. A rewrite that kept the size and the time was taken as stale, so the session's result
+    was skipped and cleanup put the old bytes back.
 
 ## Testing Plan
 
@@ -482,23 +511,43 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     5. Changes 33 and 34: `fix-loop-trust-test`: with `filter.x.clean=sh scripts/filter.sh` assigned to the fix's
        file, `approve!` returns an anomaly naming `filter.*.clean` and not the script, and writes no record; with the
        config adopted, the fix is refused as `:fix-helper-in-worktree` and the script never runs.
-       `filter.lfs.process=/usr/bin/git-lfs filter-process` is approved, returned with its value, and the fix is
-       pushed. `fix-loop-config-test/worktree-helpers-test` covers the parse: relative scripts, `bash -e`,
-       `python3`, `./` arguments, a path under the worktree, a `!` helper, a credential helper for one URL, a remote's
-       `receivepack`, `core.gitProxy`, `gpg.ssh.defaultKeyCommand` under the git dir; and, accepted, absolute
-       programs outside, `-c` code, `~` and `$HOME` paths, an `x=/abs` option, a sibling directory with the same
-       prefix, and a key that runs no program. `a-link-into-the-checkout-is-inside-test`: a path outside that links
-       into the checkout is inside. `pr-monitor-test`: `--approve-config` prints the program key with its value.
+       `filter.lfs.process=git-lfs filter-process`, with `git-lfs` on PATH outside the checkout, is approved,
+       returned with its value, and the fix is pushed. `pr-monitor-test`: `--approve-config` prints the program key
+       with its value.
        `artifact-session-link-test`: each config file hard-linked to an outside file before the session, and again
        before cleanup, leaves the outside file as it was. `main-test`: the `pr monitor` dispatch spec includes
        `--approve-config`.
 
     The new guards, one mutant at a time: `record-if-absent!` back in `admission-refusal!`, the check before the fix
     lock reading only the quarantine, a restart that approves (`new-monitor?` always true), the `cli.json` cleanup
-    without the link check, the path check dropped, the helper check dropped at admission and at approval, the
-    interpreter script rule dropped, links not resolved in the path check, and a session write and a fallback cleanup
-    written through a hard link. 15 new mutants; with
-    the earlier ones, 75, all killed.
+    without the link check, the helper check dropped at admission and at approval, and a session write and a
+    fallback cleanup written through a hard link. 12 new mutants; with the earlier ones, 72, all killed.
+19. Changes 33 (revised) and 35 to 38:
+    1. `fix-helpers-test/each-bypass-is-refused-test`, on a temp layout standing in for PATH, the exec path and HOME:
+       `$PWD/scripts/x`, `git-lfs filter-process $PWD/x`, a backtick form, `sh ~/repo/scripts/x`, `node x.js`, a
+       case-changed path, a link from outside to a worktree script, `scripts/x`, a script in a git dir outside the
+       worktree, `~other/x`, `ssh -i./scripts/key`, `ssh -oIdentityFile=scripts/key`, an unresolved credential
+       helper, a `!` credential helper running a worktree script, the added keys, and both `ext::` forms.
+    2. `programs-outside-the-checkout-are-accepted-test`: `git-lfs filter-process`, `git-lfs clean -- %f`,
+       `osxkeychain` (as `git-credential-osxkeychain` on the exec path), `!<abs>/gh auth git-credential` (a temp
+       stand-in for `/usr/local/bin/gh`), an empty credential helper, `ssh -i ~/.ssh/id_ed25519`, a sibling
+       directory with the worktree's name as prefix, git booleans in `core.fsmonitor` and `pager.log`, and keys
+       that run nothing.
+    3. `an-unsafe-path-refuses-bare-names-test`: an empty, a relative and a worktree PATH entry each refuse a bare
+       name; an absolute program is still accepted. `fix-loop-config-test`: with an empty PATH entry the snapshot
+       names `PATH` (`a-path-entry-in-the-worktree-refuses-the-configuration-test`), and `credential.helper=store`,
+       found only on git's exec path, is accepted (`a-credential-helper-on-the-exec-path-is-accepted-test`).
+    4. `fix-loop-config-test/an-ext-remote-never-runs-test`: with `protocol.ext.allow=always` in the checkout and an
+       `ext::` origin, the fix loop's `ls-remote` fails and the command never runs. `git-change-test` and
+       `worktree-persist-commit-test` check that the gate's and the persist commit's git calls carry the option.
+    5. `fix-loop-trust-test/a-changed-helper-is-refused-under-truncated-printing-test`: with `*print-length*` 1 at
+       approval and at admission, a changed `core.sshCommand` is refused as `:fix-git-config-changed`.
+    6. `git-env-test/push-commit-sends-the-named-commit-test`: with `push.followTags` and an annotated tag on the
+       pushed history, the remote gets the commit and no tag.
+    7. `artifact-session-restore-test/a-role-file-rewritten-in-place-is-not-stale-test`: an untouched role file is
+       stale; one rewritten with the same size and time, or with the same bytes and a new time, is not.
+
+    One mutant per rule and per fix: 26 new; with the earlier ones, 98, all killed.
 
 ## Deployment Plan
 
@@ -555,16 +604,16 @@ Stopping such processes is a separate PR, `fix/agent-session-tree-on-exit`.
 
 ## Known Limits
 
-The helper check of change 33 reads words, not shell. A command that reaches a worktree file indirectly, such as
-`sh -c 'cd "$(git rev-parse --show-toplevel)" && ./x'`, a path built from a variable, or a program on a `PATH`
-that includes the worktree, is not seen. For those the operator's approval is the trust boundary: approval prints
-every program key with its value, and the operator should not approve one that runs a file in the checkout. A repo
-whose helpers run scripts from the checkout cannot use automated fixes; that is intended.
+The helper check of change 33 reads files, not programs. A helper binary outside the worktree that reads the worktree
+itself, such as a script under `$HOME` that changes into the checkout and runs a file there, is not seen. For those the
+operator's approval is the trust boundary: approval prints every program key with its value, and the operator should
+not approve one that runs a file in the checkout. A repo whose helpers run scripts from the checkout cannot use
+automated fixes; that is intended.
 
-The same parse has blind spots and false refusals. A script named without a `/` after a program other than `sh`,
-`bash` or `python`, such as `node filter.js` or `env bash filter.sh`, is not seen. A word is refused when it only
-looks relative: an option joined to a path, such as `-i/home/u/key`, or an absolute path with spaces, which the split
-cuts into pieces. Such a helper has to be written another way before the checkout can be approved.
+The check refuses rather than parse shell, so some working helpers are refused: any value with quotes, a backslash,
+a glob or a variable, an absolute path with spaces, and a bare name the monitor's PATH does not find. Every
+configuration is refused while PATH has an empty, relative or worktree entry. Such a helper or PATH has to be changed
+before the checkout can be approved.
 
 `--approve-config` reads the configuration twice, once for the recorded snapshot and once for the printed values.
 A process that rewrites the configuration between the two reads could show values other than the ones recorded; a
