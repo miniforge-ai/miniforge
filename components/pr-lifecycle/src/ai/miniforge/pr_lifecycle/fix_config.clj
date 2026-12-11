@@ -71,29 +71,30 @@
   "The SHA-256 of the bytes of the file at `path`, as hex; nil when
    nothing is there; :unreadable when, links followed, it is not a regular
    file (a FIFO, a device, a directory), cannot be read, or holds more
-   than :fix-helpers/max-digest-bytes, since reading one could block or
-   not end. The bytes are streamed into the digest, never decoded or held
-   whole: a helper program can be megabytes of machine code."
-  [path]
-  (let [p (.toPath (io/file path))
-        limit (:fix-helpers/max-digest-bytes @fix-helpers/helper-rules)]
-    (cond
-      (not (Files/exists p (make-array LinkOption 0)))          nil
-      (or (not (Files/isRegularFile p (make-array LinkOption 0)))
-          (> (Files/size p) limit))                             :unreadable
-      :else
-      (try+
-       (let [digest (MessageDigest/getInstance "SHA-256")
-             buffer (byte-array 65536)]
-         (with-open [^InputStream in (io/input-stream (io/file path))]
-           (loop [total 0]
-             (let [n (.read in buffer)]
-               (cond
-                 (> total limit) :unreadable
-                 (pos? n) (do (.update digest buffer 0 n) (recur (+ total n)))
-                 ;; Not java.util.HexFormat, which Babashka does not have.
-                 :else (apply str (map #(format "%02x" %) (.digest digest))))))))
-       (catch Exception _ :unreadable)))))
+   than `limit` bytes, by default :fix-helpers/max-digest-bytes, since
+   reading one could block or not end. The bytes are streamed into the
+   digest, never decoded or held whole: a helper program can be megabytes
+   of machine code."
+  ([path] (file-digest path (:fix-helpers/max-digest-bytes @fix-helpers/helper-rules)))
+  ([path limit]
+   (let [p (.toPath (io/file path))]
+     (cond
+       (not (Files/exists p (make-array LinkOption 0)))          nil
+       (or (not (Files/isRegularFile p (make-array LinkOption 0)))
+           (> (Files/size p) limit))                             :unreadable
+       :else
+       (try+
+        (let [digest (MessageDigest/getInstance "SHA-256")
+              buffer (byte-array 65536)]
+          (with-open [^InputStream in (io/input-stream (io/file path))]
+            (loop [total 0]
+              (let [n (.read in buffer)]
+                (cond
+                  (> total limit) :unreadable
+                  (pos? n) (do (.update digest buffer 0 n) (recur (+ total n)))
+                  ;; Not java.util.HexFormat, which Babashka does not have.
+                  :else (apply str (map #(format "%02x" %) (.digest digest))))))))
+        (catch Exception _ :unreadable))))))
 
 (defn ^{:stratum 0} worktree-file
   "File `path` as git reads it in `worktree-path`: a relative path is
@@ -123,8 +124,9 @@
    refuse; and each program git runs by name, when the config names none
    (`:implicit-programs`) or as a remote helper it selects
    (`fix-helpers/remote-helpers`), that resolves into the worktree or a
-   git dir (`fix-helpers/implicit-inside?`), sorted; nil when `entries`
-   is."
+   git dir (`fix-helpers/implicit-inside?`) or is a remote helper the fix
+   loop never runs (`fix-helpers/refused-remote-helper?`), sorted; nil
+   when `entries` is."
   [entries ctx]
   (when entries
     (->> entries
@@ -135,7 +137,7 @@
                  (for [[var value] (:env ctx)
                        :when (fix-helpers/refused? ctx (get-in ctx [:env-programs var]) value)]
                    var)
-                 (filter (partial fix-helpers/implicit-inside? ctx)
+                 (filter #(or (fix-helpers/refused-remote-helper? ctx %) (fix-helpers/implicit-inside? ctx %))
                          (concat (:implicit-programs ctx) (fix-helpers/remote-helpers ctx entries))))
          distinct
          sort
@@ -147,11 +149,14 @@
    commands (`:env-programs`), the programs git runs by name
    (`:implicit-programs`, `fix-helpers/remote-helpers`) and the
    configuration files those read
-   (`fix-helpers/config-files`), in context `ctx`: each file's real path
-   and the digest of its bytes, sorted, joined by NUL. A session that
-   rewrites one of them, through a hard link or by its path, adds or
-   removes one, or puts another file first on PATH, changes it. Nil when
-   `entries` is, or no helper names a file."
+   (`fix-helpers/config-files`, digested up to :max-config-bytes), in
+   context `ctx`: each file's real path and the digest of its bytes,
+   sorted, joined by NUL. A session that rewrites one of them, through a
+   hard link or by its path, adds or removes one, or puts another file
+   first on PATH, changes it. :unreadable when one is not a regular file
+   or is too large to digest (`file-digest`): its digest would not change
+   when a session rewrites it. Nil when `entries` is, or no helper names
+   a file."
   [entries ctx]
   (when entries
     (let [paths (into (sorted-set)
@@ -163,10 +168,15 @@
                                     path (fix-helpers/named-files ctx (get-in ctx [:env-programs var]) value)]
                                 path)
                               (keep #(fix-helpers/program-path ctx false %)
-                                    (concat (:implicit-programs ctx) (fix-helpers/remote-helpers ctx entries)))
-                              (fix-helpers/config-files ctx)))]
-      (when (seq paths)
-        (mf-config/sha256-hex (str/join "\u0000" (mapcat (fn [p] [p (str (file-digest p))]) paths)))))))
+                                    (concat (:implicit-programs ctx) (fix-helpers/remote-helpers ctx entries)))))
+          configs (fix-helpers/config-files ctx)
+          digests (into (sorted-map)
+                        (concat (map (fn [p] [p (file-digest p)]) paths)
+                                (map (fn [p] [p (file-digest p (:max-config-bytes ctx))]) configs)))]
+      (cond
+        (empty? digests)                    nil
+        (some #{:unreadable} (vals digests)) :unreadable
+        :else (mf-config/sha256-hex (str/join "\u0000" (mapcat (fn [[p d]] [p (str d)]) digests)))))))
 
 (defn ^{:stratum 1} entries
   "`git config --show-scope --list -z` output `out` as a map from each
@@ -209,16 +219,32 @@
                             {} entries)
                  (comp vec sort))))
 
+(defn ^{:stratum 1} key-order
+  "The SHA-256 of the keys of `git config --show-scope --list -z` output
+   `out` in the order git lists them, `command-scope` entries left out;
+   nil when `out` is. `fingerprint` keeps the order of each key's values,
+   not that of different keys, which git reads too: of two insteadOf
+   rules whose prefixes match a URL to the same length, the first listed
+   wins."
+  [out]
+  (when out
+    (mf-config/sha256-hex
+     (str/join "\u0000" (for [[scope entry] (partition 2 (remove empty? (str/split out #"\u0000")))
+                              :when (not= command-scope scope)]
+                          (first (str/split entry #"\n" 2)))))))
+
 (defn ^{:stratum 1} changed
   "What differs between snapshots `before` and `after`, as names: the
    config key names whose entries differ, sorted, then
-   `attributes-path`, then attributes-file, git-dir, common-dir and
-   worktree-helpers."
+   `attributes-path`, then config-order when only the order of the keys
+   differs, then attributes-file, git-dir, common-dir, worktree-helpers
+   and helper-files."
   [before after]
   (let [b (:config before)
         a (:config after)]
     (vec (concat (filter #(not= (get b %) (get a %)) (sort (distinct (concat (keys b) (keys a)))))
                  (when (not= (:attributes before) (:attributes after)) [attributes-path])
+                 (when (and (= b a) (not= (:config-order before) (:config-order after))) ["config-order"])
                  (for [k [:attributes-file :git-dir :common-dir :worktree-helpers :helper-files]
                        :when (not= (get before k) (get after k))]
                    (name k))))))
@@ -229,10 +255,11 @@
   "The git configuration git commands in `worktree-path` run with, read
    with `git-env` as git's whole environment, as the fix loop's own git
    commands are: {:git-dir :common-dir :config :attributes
-   :attributes-file :worktree-helpers :helper-files}. :config is the
-   `fingerprint` of the entries of `git config --list` with includes
-   expanded, from every file git reads (the worktree config's too, when
-   extensions.worktreeConfig is set).
+   :attributes-file :worktree-helpers :helper-files :config-order}.
+   :config is the `fingerprint` of the entries of `git config --list`
+   with includes expanded, from every file git reads (the worktree
+   config's too, when extensions.worktreeConfig is set), and
+   :config-order the digest of their keys in order (`key-order`).
    :attributes is the digest of the info/attributes file, and
    :attributes-file of the file core.attributesFile names, else the
    user's (`user-attributes-path`). :worktree-helpers names the entries
@@ -241,7 +268,8 @@
    both read with git's exec path and `git-env`'s HOME and PATH. None of
    these git commands runs a program the config names. A part git cannot
    read is nil; an attributes file that is not a regular file, or too
-   large to read, is :unreadable (`file-digest`)."
+   large to read, is :unreadable (`file-digest`), and so are the helper
+   files when one of them is (`helper-files`)."
   [worktree-path git-env]
   (let [[git-dir common-dir attributes]
         (some-> (fix-head/git-output worktree-path git-env "rev-parse" "--path-format=absolute"
@@ -249,13 +277,14 @@
                 str/split-lines)
         named (fix-head/git-output worktree-path git-env "config" "--includes" "--type=path"
                                    "--get" "core.attributesFile")
-        listed (entries (fix-head/git-out worktree-path git-env
-                                          "config" "--show-scope" "--includes" "--list" "-z"))
+        out (fix-head/git-out worktree-path git-env "config" "--show-scope" "--includes" "--list" "-z")
+        listed (entries out)
         ctx (fix-helpers/context worktree-path [git-dir common-dir] git-env
                                  (fix-head/git-output worktree-path git-env "--exec-path"))]
     {:git-dir          git-dir
      :common-dir       common-dir
      :config           (fingerprint listed)
+     :config-order     (key-order out)
      :worktree-helpers (worktree-helpers listed ctx)
      :helper-files     (helper-files listed ctx)
      :attributes       (some-> attributes file-digest)
