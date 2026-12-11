@@ -46,9 +46,8 @@
    of original insertion order.
 
    The caller's `*print-length*`, `*print-level*`, `*print-meta*`,
-   `*print-dup*` and `*print-readably*` do not reach the output. See
-   `core/pinned-pr-str`, which also says why `*print-namespace-maps*`
-   still does.
+   `*print-dup*`, `*print-readably*` and `*print-namespace-maps*` do not
+   reach the output. See `core/pinned-pr-str`.
 
    Throws `IllegalArgumentException` on an unsupported `inst?` type, and
    on a map or set whose entries would collapse onto one instant — see

@@ -20,8 +20,10 @@
    bound must not reach it. Under `*print-length*` 1, `[:tag {:a 1}]` and
    `[:tag {:a 2}]` both print `[:tag ...]`; unpinned, they shared a digest.
 
-   `*print-namespace-maps*` is not pinned (see `pinned-pr-str`), so every
-   map here has unqualified keys and that var cannot change the text."
+   `*print-namespace-maps*` is pinned to false (see `pinned-pr-str`). It
+   changes the text only of a map whose keys share one namespace, so it
+   has its own test and placements below; `sample` keeps unqualified
+   keys."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.content-hash.interface :as ch]))
@@ -44,6 +46,35 @@
    {#'*print-meta* true}
    {#'*print-dup* true}
    {#'*print-readably* nil}])
+
+(def ^{:stratum 0} ^:private namespaced-placements
+  "A map whose keys all share one namespace, which `pr-str` prints
+   `#:member{...}` under `*print-namespace-maps*` true, placed at top
+   level, nested, and as a map key, with the canonical text each must
+   print.
+
+   The map-key case pairs it with a key whose namespaces differ, which
+   never prints lifted. Map keys are ordered by their printed text, so
+   unpinned the lifted key sorts first (`#` before `{`) and pinned it
+   sorts second: the comparator's printing is covered, not only the
+   final text."
+  {"top level" [{:member/own-runs 3 :member/role :admin}
+                "{:member/own-runs 3, :member/role :admin}"]
+   "nested"    [{:team {:member/own-runs 3 :member/role :admin}}
+                "{:team {:member/own-runs 3, :member/role :admin}}"]
+   "map key"   [{{:member/own-runs 3 :member/role :admin}            :owner
+                 {:member/own-runs 3 :member/role :admin :team/id 7} :guest}
+                (str "{{:member/own-runs 3, :member/role :admin, :team/id 7} :guest, "
+                     "{:member/own-runs 3, :member/role :admin} :owner}")]})
+
+(defn- ^{:stratum 0} printed-under
+  "`value`'s plain `pr-str`, canonical text and digest with
+   `*print-namespace-maps*` bound to `flag`."
+  [flag value]
+  (binding [*print-namespace-maps* flag]
+    {:pr-str    (pr-str value)
+     :canonical (ch/canonical-edn value)
+     :digest    (ch/content-hash value)}))
 
 (deftest ^{:stratum 0} values-that-differ-past-the-first-element-stay-distinct
   (binding [*print-length* 1]
@@ -73,3 +104,14 @@
           (is (not= bare (pr-str sample)) "the binding does change plain pr-str")
           (is (= edn (ch/canonical-edn sample)))
           (is (= digest (ch/content-hash sample))))))))
+
+(deftest ^{:stratum 1} namespaced-maps-hash-alike-under-either-binding
+  (doseq [[placement [value text]] namespaced-placements]
+    (testing placement
+      (let [under-false (printed-under false value)
+            under-true  (printed-under true value)]
+        (is (not= (:pr-str under-false) (:pr-str under-true))
+            "the binding does change plain pr-str")
+        (is (= text (:canonical under-false) (:canonical under-true))
+            "printed in full under both, never #:member{...}")
+        (is (= (:digest under-false) (:digest under-true)))))))

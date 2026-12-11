@@ -90,21 +90,28 @@
    print `[:tag ...]` and share one digest. `*print-level*` truncates the
    same way. `*print-meta*` prints metadata into the text, and
    `*print-dup*` and `*print-readably*` change the rendering. A default
-   process already holds these values, so no digest it computes moves.
+   process already holds these five values, so no digest moves on their
+   account.
 
-   `*print-namespace-maps*` is not pinned, because digests are already
-   stored under both values. The calling thread sees true under
-   babashka, under clojure.main and in the test runners. A thread the
-   JVM starts without conveying bindings, and a gen-class main, see the
-   root value false, and some callers bind false themselves. Pinning
-   either value would move the digests stored under the other; which
-   form is canonical is an open decision."
+   `*print-namespace-maps*` is pinned to false. Babashka, clojure.main
+   and the test runners bind it true on the calling thread; a thread the
+   JVM starts without conveyed bindings sees false. Under true, a map
+   whose keys all share one namespace prints `#:member{:role :admin}`;
+   under false it prints `{:member/role :admin}`. One value had two
+   digests, chosen by the thread that computed it. False is the form a
+   server thread already prints, and the canonical form must not depend
+   on the caller's thread.
+
+   Consequence: a digest computed where the thread saw true, over a
+   value holding such a map at any depth, does not equal the digest of
+   the same value now. A value with no such map hashes as before."
   ^String [x]
-  (binding [*print-length*   nil
-            *print-level*    nil
-            *print-meta*     false
-            *print-dup*      false
-            *print-readably* true]
+  (binding [*print-length*         nil
+            *print-level*          nil
+            *print-meta*           false
+            *print-dup*            false
+            *print-readably*       true
+            *print-namespace-maps* false]
     (pr-str x)))
 
 ;; Comparator
