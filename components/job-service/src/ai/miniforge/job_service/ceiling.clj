@@ -72,3 +72,8 @@
 (def ^{:stratum 2} shipped
   "The shipped ceilings, or their load fault."
   (anomaly/let-ok [found (read-ceilings (io/resource resource))] (checked found)))
+
+(comment
+  shipped
+  (above shipped {:cpu-millicores 64000 :memory-mib 512})
+  (checked {:cpu-millicores 0 :memory-mib 512}))

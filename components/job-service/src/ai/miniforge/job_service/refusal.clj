@@ -39,3 +39,7 @@
 (defn ^{:stratum 2} error
   [type subtype code data]
   (refusal type subtype (assoc data :job-service/error code)))
+
+(comment
+  (refusal :invalid-input :anomalies.job-service/invalid-ports {})
+  (error :conflict :anomalies.job-service/key-conflict :key-conflict {}))

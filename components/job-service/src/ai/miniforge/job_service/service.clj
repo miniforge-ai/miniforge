@@ -138,3 +138,7 @@
   (let [probe (job-store/read-run store probe-run-id)]
     {:readiness/write? (or (not (anomaly/anomaly? probe))
                            (= :anomalies.job-store/run-not-found (anomaly/subtype probe)))}))
+
+(comment
+  (requested "{\"api_version\":\"2.0\"}")
+  (published [{:id "implement" :version "1.0.0" :input-schema {}}] {:id "deploy" :version "1.0.0"}))

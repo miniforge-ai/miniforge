@@ -70,3 +70,7 @@
       (refused (:anomaly/type identity))
       (refusal/error :unauthorized :anomalies.job-service/not-authenticated :not-authenticated {})
       :else identity)))
+
+(comment
+  (let [acting {:acting/tenant-id (random-uuid) :acting/principal-id (random-uuid)}]
+    [(scope acting) (own-run acting) (run-in (scope acting))]))

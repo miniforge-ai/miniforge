@@ -112,3 +112,9 @@
     (ops/configured ports)
     (let [explain (me/humanize (m/explain Ports ports))]
       (refusal/refusal :invalid-input :anomalies.job-service/invalid-ports {:explain explain}))))
+
+(comment
+  (require '[ai.miniforge.job-service.fixtures :as f])
+  (let [svc (service (f/ports {}))
+        job (:job-service/job (submit! svc (f/as "alice") "key-1" (f/body "a")))]
+    [(workflows svc (f/as "carol")) (inspect svc (f/as "erin") (:run-id job)) (readiness svc)]))
