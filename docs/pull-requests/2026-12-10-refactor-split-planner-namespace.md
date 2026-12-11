@@ -26,8 +26,7 @@ The change waiting on this is #2746. A planner call that ends before the
 provider reports usage gets `:usage-unavailable? true` from
 `result-boundary`. The planner builds its tokens with
 `(get llm-response :tokens 0)` and never reads the mark, so it reports 0
-tokens. That fix edits `create-planner` and `planner-log-data`, so it is a
-follow-up PR.
+tokens. That fix edits `create-planner`, so it is a follow-up PR.
 
 ## Changes in Detail
 
@@ -57,7 +56,8 @@ follow-up PR.
 4. Comments. Three section labels are dropped, because the sections they
    named no longer exist: ";; Planner-specific schemas", ";; Public API" and
    ";; Planner functions". The note above `repair-plan` moved with it. It
-   now points at `create-planner`'s invoke-fn instead of "below".
+   named a function removed long ago; it now states only why there is no
+   fallback plan, and points at `create-planner`'s invoke-fn.
 5. Callers point at the new namespaces, with no re-export shims:
    `interface/specialized.clj` (the schemas, summary, task order and
    validation), `planner_test.clj`, `parser_validation_test.clj`,
@@ -66,8 +66,13 @@ follow-up PR.
    no stratum metadata.
 6. The rich comment block's validation and task-order examples moved to
    `planner.plan`.
+7. Two `work/` specs named `planner/validate-plan`,
+   `planner/planner-disallowed-tools` and `planner/parsed-plan-or-anomaly`.
+   They now name the new namespaces, so an agent reading them finds the
+   right file.
 
-One commit. A rule 210 split cannot be sliced into smaller commits. The gate
+The split is one commit; a second commit rewrites the note and the spec
+references. A rule 210 split cannot be sliced into smaller commits. The gate
 fails any staged `planner.clj` above three layers. The file drops to two
 only when the prompt, budget, plan and session groups have all left. The
 commit therefore uses `MINIFORGE_COMMIT_BUDGET_OVERRIDE` (1077 reportable
@@ -85,7 +90,11 @@ its default blocking mode and passes.
    item 3.
 2. stratum-lint passes on every changed file.
 3. clj-kondo: no warnings on the changed files.
-4. The agent component test suite passes.
+4. Tests: no test changes beyond pointing four test files at the new
+   aliases, since this PR only moves code. Their 73 top-level forms match
+   `main`'s once the aliases are normalized.
+5. The agent component suite passes, run with `phase-software-factory`'s
+   plan-phase tests: 648 tests, 3142 assertions.
 
 ## Deployment Plan
 
@@ -113,4 +122,4 @@ carries `:usage-unavailable?` into both roles' metrics.
 - [x] Five namespaces, each at most 3 strata
 - [x] Callers updated, no shims
 - [x] Behavior-neutral check
-- [ ] Tests pass
+- [x] Tests pass

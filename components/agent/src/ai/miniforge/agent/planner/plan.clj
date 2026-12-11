@@ -63,9 +63,9 @@
       ;; Return nil if parsing fails
       nil)))
 
-;; make-fallback-plan removed — silent fallback masks real failures.
-;; Plan generation now throws with evidence on failure (see the
-;; invoke-fn in ai.miniforge.agent.planner/create-planner).
+;; No fallback plan: a silent fallback masks real failures. Plan
+;; generation fails with evidence instead (see the invoke-fn in
+;; ai.miniforge.agent.planner/create-planner).
 (defn ^{:stratum 0} repair-plan
   "Attempt to repair a plan based on validation errors."
   [plan errors _context]
