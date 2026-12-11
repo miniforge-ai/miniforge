@@ -55,27 +55,33 @@ expose real capability differences.
    the environment, so a cost that is negative, NaN or infinite counts as unreported; an agent can
    still understate an earlier turn's cost, which gives at most the configured budget again.
 5. Preflight checks the CLI, a credential and `setsid` (not POSIX) inside the environment; any one
-   missing fails the selected worker. The harness runs under `setsid` as its own process group,
-   whose id the wrapper writes to `pgid` before waiting outside the group; cancel sends TERM to the
-   whole group, so tools the harness started stop with it, and the wrapper still records the exit.
-   The signal is `kill -TERM -<id>`, the form busybox ash, dash and bash all read as a group; an
-   empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1` reach far more than the turn.
-   A turn is running while its wrapper lives and is not a zombie; the exit file counts only after
-   that, since the harness can write files and could write that one early. The state comes from
-   `/proc/<pid>/stat`, not `kill -0`, because an orphaned wrapper under a PID 1 that never reaps
-   (such as `tail -f /dev/null`) stays a zombie that `kill -0` still answers.
-   A turn also stays running while a live member of its process group does: a tool that ignores
-   TERM can outlive the harness and the exit the wrapper recorded, and must not be left writing to
-   the workspace while the next turn starts.
+   missing fails the selected worker. The wrapper runs under `setsid`, which does not fork for a
+   background job, so it leads its own process group whose id is the wrapper pid the controller
+   holds; no group id is read from a file the harness could rewrite. The harness runs in that
+   group. Cancel sends TERM to the whole group, so tools the harness started stop with it; the
+   wrapper only handles TERM (a handler, not an ignore, so the harness keeps the default) and then
+   records the exit. The signal is `kill -TERM -<id>`, the form busybox ash, dash and bash all read
+   as a group; an empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1` reach far
+   more than the turn. A turn is running while any live, non-zombie member of its group remains:
+   the wrapper until it records the exit, and any tool that ignored TERM and outlived it, which
+   must not be left writing to the workspace while the next turn starts. Only then does the exit
+   file count, since the harness could write it early. The state comes from `/proc/<pid>/stat`,
+   not `kill -0`, because a PID 1 that never reaps (such as `tail -f /dev/null`) leaves zombies
+   that `kill -0` still answers. A process that leaves the group itself (its own `setsid`) is not
+   tracked; releasing the environment is what stops it.
    A failed status line or stream read is returned as it is: inspect, usage and steering do not
    turn it into an unknown state, an empty stream or `native-session-unknown`. Only a stream not
    written yet (`:not-found`) reads as empty.
    A turn launches once. The launch line claims the turn by making `launch/` and records the
    wrapper's pid in it; a retry after a lost reply returns that pid and writes and starts nothing,
-   so it cannot overwrite a running turn's stream, exit or `pgid` files.
-   This covers the first turn too: when a start fails with `:call/may-still-run?`, the lifecycle
-   (this PR changes it) re-runs the launch checks on an identical start and calls the worker again,
-   which returns the recorded pid. A recorded session is never replaced by a later failure.
+   so it cannot overwrite a running turn's stream or exit files.
+   This covers the first turn too, through a new `recover` worker call: when a start failed with
+   `:call/may-still-run?`, an identical start (the lifecycle, which this PR changes) first asks
+   the worker what that start launched, under the current environment lease alone, since nothing
+   new starts; only when it launched nothing do the launch checks, spend included, run again
+   before a new launch. An uncertain start stays uncertain until a session replaces it, so a failed
+   retry (a read failure, or a launch line run before the first recorded its pid) leaves it
+   retryable, and a recorded session is never replaced by a later failure.
 6. `config/agent-worker/native.edn` is validated against `schema/NativeConfig` when first read:
    backend, settings-file flag, tool list, every capability and a positive command timeout. Codex
    may declare only `:budget/none` and `:steering/none`, since its llm command line takes neither a
@@ -106,9 +112,11 @@ Codex's settings stored under the Claude key. The status line checks the wrapper
 status line and a failed stream read reach the
 caller as those failures. A steer whose launch reply is lost is
 retried without a second launch: the retry returns the pid the first recorded. A start whose
-first launch reply is lost is recovered the same way through the public API. In the pinned busybox
-image, a decoy group ignoring TERM kept the status `running` after the wrapper's exit was recorded,
-and it read the recorded exit once the group was killed; a unit test repeats this where `/proc` exists. In the pinned
+first launch reply is lost stays uncertain across a retry that finds no pid, and is then recovered
+through the public API with no spend grant. In the pinned busybox
+image the generated lines ran end to end: the group id equalled the wrapper pid, a second launch
+printed the same pid, and after cancel the status stayed `running` while a child ignoring TERM
+lived, then read the recorded 143; a unit test checks the status line where `/proc` exists. In the pinned
 busybox image, an unreaped
 wrapper read `running` under `kill -0` and its recorded exit under the `/proc` state. The llm parser
 test checks the

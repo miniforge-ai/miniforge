@@ -49,9 +49,10 @@
   "launch/pid")
 
 (def ^{:stratum 0} group-tool
-  "What starts the harness as the leader of its own process group, so a
-   cancel signals every process the harness started. It is not POSIX, so
-   preflight requires it rather than let a cancel fail once a turn runs."
+  "What starts a turn's wrapper as the leader of its own process group, so
+   the group id is the wrapper pid the controller holds and a cancel
+   signals every process the harness started. It is not POSIX, so preflight
+   requires it rather than let a cancel fail once a turn runs."
   "setsid")
 
 (defn ^{:stratum 0} split-ref
@@ -86,29 +87,28 @@
 (defn ^{:stratum 1} command-line [argv] (str/join " " (map quote-arg argv)))
 
 (defn ^{:stratum 1} status-script
-  "Running while the wrapper lives and is no zombie (a PID 1 that never
-   reaps leaves one), since the harness may write the exit file early; and
-   while a live member of the turn's process group does, since a tool that
-   ignores TERM can outlive the harness and the exit the wrapper recorded.
-   Group membership is read from each `/proc/<pid>/stat` after its command name."
+  "Running while any live, non-zombie member of the turn's process group
+   (whose id is the wrapper `pid`) remains: the wrapper until it records the
+   exit, and any tool that ignored TERM and outlived it. Only then does the
+   exit file count, since the harness can write files and could write that
+   one early. A PID 1 that never reaps leaves zombies, so the state is read
+   from each `/proc/<pid>/stat` after its command name, not from `kill -0`."
   [dir pid]
-  (str "s=$(cut -d' ' -f3 /proc/" (quote-arg pid) "/stat 2>/dev/null); if [ -n \"$s\" ] && [ \"$s\" != Z ]; then echo running; exit 0; fi; "
-       "g=$(cat " (quote-arg (turn-file dir "pgid")) " 2>/dev/null); for f in /proc/[0-9]*/stat; do t=$(cat \"$f\" 2>/dev/null) || continue; "
-       "set -- ${t##*) }; if [ -n \"$g\" ] && [ \"$3\" = \"$g\" ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done; "
+  (str "for f in /proc/[0-9]*/stat; do t=$(cat \"$f\" 2>/dev/null) || continue; set -- ${t##*) }; "
+       "if [ \"$3\" = " (quote-arg pid) " ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done; "
        "if [ -f " (quote-arg (turn-file dir "exit")) " ]; then cat " (quote-arg (turn-file dir "exit")) "; else echo gone; fi"))
 
 (defn ^{:stratum 1} cancel-script
-  "Signal the harness's whole process group (the id `launch-script` wrote to
-   `pgid`), so tools it started stop with it; the wrapper sits outside the
-   group and records the exit. `kill -TERM -<id>` is the form busybox ash,
-   dash and bash all signal a group with: dash and bash 3.2 read the id in
+  "Signal the turn's whole process group, whose id is the wrapper `pid`, so
+   tools the harness started stop with it; the wrapper only handles TERM and
+   then records the exit. `kill -TERM -<id>` is the form busybox ash, dash
+   and bash all signal a group with: dash and bash 3.2 read the id in
    `-s TERM -<id>` as an option, and busybox reads `--` as a bad pid. An
    empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1`
    signal far more than the turn. Exits nonzero when nothing was signalled,
    so the request reports false."
-  [dir]
-  (str "p=$(cat " (quote-arg (turn-file dir "pgid")) " 2>/dev/null); case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; "
-       "kill -TERM -\"$p\" 2>/dev/null"))
+  [pid]
+  (str "p=" (quote-arg pid) "; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; kill -TERM -\"$p\" 2>/dev/null"))
 
 (defn ^{:stratum 1} present-script [cmd] (str "command -v " (quote-arg cmd) " > /dev/null"))
 
@@ -122,17 +122,18 @@
 
 (defn ^{:stratum 2} launch-script
   "Run `argv` in `workdir` in the background with the turn's prompt on stdin,
-   its stream and errors in files; print the wrapper's pid. The harness runs
-   under `group-tool` as its own process group, whose id goes to `pgid`; the
-   wrapper waits outside that group and writes the exit status when it ends.
-   Making `launch/` claims the turn, so a rerun starts nothing and prints the
-   pid the first run recorded."
+   its stream and errors in files; print the wrapper's pid. The wrapper runs
+   under `group-tool`, which does not fork for a background job, so it leads
+   a group whose id is that pid and the harness runs in it. The group id so
+   never comes from a file the harness could rewrite. The wrapper handles
+   TERM (a handler, not an ignore, so the harness keeps the default) and
+   writes the exit status once the harness ends. Making `launch/` claims the
+   turn, so a rerun starts nothing and prints the pid the first run recorded."
   [workdir dir argv]
-  (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then ( "
-       (quote-arg group-tool) " " (command-line argv)
-       " < " (quote-arg (turn-file dir "prompt.txt"))
-       " > " (quote-arg (turn-file dir "out.jsonl"))
-       " 2> " (quote-arg (turn-file dir "err.log"))
-       " & h=$!; echo \"$h\" > " (quote-arg (turn-file dir "pgid"))
-       "; wait \"$h\"; echo $? > " (quote-arg (turn-file dir "exit")) " ) > /dev/null 2>&1 & echo $! > "
-       (quote-arg (turn-file dir launch-pid)) "; fi; cat " (quote-arg (turn-file dir launch-pid))))
+  (let [wrapper (str "trap : TERM; \"$@\" < " (quote-arg (turn-file dir "prompt.txt"))
+                     " > " (quote-arg (turn-file dir "out.jsonl"))
+                     " 2> " (quote-arg (turn-file dir "err.log"))
+                     "; echo $? > " (quote-arg (turn-file dir "exit")))]
+    (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then "
+         (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " > /dev/null 2>&1 & echo $! > "
+         (quote-arg (turn-file dir launch-pid)) "; fi; cat " (quote-arg (turn-file dir launch-pid)))))

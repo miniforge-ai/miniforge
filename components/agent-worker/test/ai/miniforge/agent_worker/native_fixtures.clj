@@ -62,7 +62,7 @@
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
       (str/includes? script "& echo $!") (if (= :pid missing) ok (assoc ok :exec/stdout (str harness-pid "\n")))
-      (str/starts-with? script "s=$(cut") (if (= :status missing) (anomaly/anomaly :timeout "status exec timed out" {}) (assoc ok :exec/stdout completed-exit))
+      (str/starts-with? script "for f in /proc") (if (= :status missing) (anomaly/anomaly :timeout "status exec timed out" {}) (assoc ok :exec/stdout completed-exit))
       :else ok)))
 
 (defn ^{:stratum 1} launched-scripts

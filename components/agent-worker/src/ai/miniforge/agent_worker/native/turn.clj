@@ -101,8 +101,8 @@
     (if (anomaly/anomaly? result) result (shell/status-of (:exec/stdout result)))))
 
 (defn ^{:stratum 1} cancel! [handle session]
-  (let [[dir _] (shell/split-ref (:session/process-ref session))]
-    {:cancel/requested? (succeeded? (run-script! handle (shell/cancel-script dir)))}))
+  (let [[_ pid] (shell/split-ref (:session/process-ref session))]
+    {:cancel/requested? (succeeded? (run-script! handle (shell/cancel-script pid)))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 

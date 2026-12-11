@@ -34,17 +34,18 @@
   (is (= "'a b' '$HOME'" (shell/command-line ["a b" "$HOME"]))))
 
 (deftest ^{:stratum 0} test-a-cancel-that-signals-nothing-is-not-forced-to-succeed
-  (is (not (str/includes? (shell/cancel-script "/w/.miniforge/worker/1-1") "true"))))
+  (is (not (str/includes? (shell/cancel-script "42") "true"))))
 
 (deftest ^{:stratum 0} test-a-cancel-signals-the-harness-process-group-the-launch-recorded
   (let [dir "/w/.miniforge/worker/1-1"
         launch (shell/launch-script "/w" dir ["claude" "-p"])]
-    (is (str/includes? launch "( 'setsid' 'claude' '-p' <"))
-    (is (str/includes? launch (str "> '" dir "/pgid'")))
+    (is (str/includes? launch "'setsid' 'sh' '-c' 'trap : TERM; \"$@\" <"))
+    (is (str/includes? launch "' 'harness' 'claude' '-p' > /dev/null 2>&1 & echo $!"))
+    (is (not (str/includes? launch "pgid")))
     (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then")))
     (is (str/ends-with? launch (str "; fi; cat '" dir "/launch/pid'")))
-    (is (str/includes? (shell/cancel-script dir) (str "p=$(cat '" dir "/pgid' 2>/dev/null)")))
-    (is (str/includes? (shell/cancel-script dir) "case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; kill -TERM -\"$p\""))))
+    (is (= "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; kill -TERM -\"$p\" 2>/dev/null"
+           (shell/cancel-script "42")))))
 
 (defn- ^{:stratum 0} decoy-group
   "A `sleep` that leads its own process group, as a launched harness does, and the group id `ps` reports for it."
@@ -70,7 +71,7 @@
     (is (= :state/running (:status/state (shell/status-of "running"))))
     (is (= :state/unknown (:status/state (shell/status-of "gone"))))
     (is (= :state/unknown (:status/state (shell/status-of nil)))))
-  (is (str/starts-with? (shell/status-script "/w/d" "42") "s=$(cut -d' ' -f3 /proc/'42'/stat 2>/dev/null); if [ -n \"$s\" ] && [ \"$s\" != Z ]; then echo running;")))
+  (is (str/includes? (shell/status-script "/w/d" "42") "if [ \"$3\" = '42' ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done;")))
 
 (deftest ^{:stratum 0} test-credential-check-names-only-safe-variables
   (is (= "test -n \"${A_KEY:-}${B_TOKEN:-}\"" (shell/credential-script #{"B_TOKEN" "A_KEY" "x;rm -rf /"}))))
@@ -81,31 +82,27 @@
   (let [shells (filterv present? [["dash"] ["bash"] ["busybox" "sh"]])]
     (is (some #{["dash"]} shells))
     (doseq [argv shells]
-      (let [dir (str (Files/createTempDirectory "cancel" (make-array FileAttribute 0)))
-            [decoy group] (decoy-group)
+      (let [[decoy group] (decoy-group)
             own? (and (= (str (.pid decoy)) group) (< 1 (.pid decoy)))]
         (try
           (testing (str "given " (first argv) " → the decoy's group, checked to be its own above 1, is stopped by TERM")
             (is own?)
             (when own?
-              (spit (str dir "/pgid") group)
-              (is (zero? (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script dir))))))
+              (is (zero? (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script group))))))
               (is (.waitFor decoy 5 TimeUnit/SECONDS))
               (is (= 143 (.exitValue decoy)))))
-          (testing (str "given " (first argv) " and no group id → nothing is signalled and the line fails")
-            (is (= 1 (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script (str dir "/absent"))))))))
+          (testing (str "given " (first argv) " and no group id, or 1 → nothing is signalled and the line fails")
+            (is (= 1 (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script "")))) (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script "1")))))))
           (finally (.destroyForcibly decoy)))))))
 
 (deftest ^{:stratum 1} test-status-stays-running-while-a-group-member-lives
   (when (.exists (io/file "/proc/self/stat"))
     (let [dir (str (Files/createTempDirectory "status" (make-array FileAttribute 0)))
-          gone (str (.pid (doto (.start (ProcessBuilder. ["true"])) (.waitFor))))
           [decoy group] (decoy-group)
-          status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir gone))))]
+          status #(str/trim (:out (sh/sh "sh" "-c" (shell/status-script dir group))))]
       (try
-        (spit (str dir "/pgid") group)
         (spit (str dir "/exit") "143\n")
-        (testing "given the wrapper gone and its exit recorded, but a member of the turn's group alive → running"
+        (testing "given the exit recorded, but a member of the turn's group alive → running"
           (is (= "running" (status))))
         (.waitFor (.destroyForcibly decoy))
         (testing "given the group gone → the recorded exit"
