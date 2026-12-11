@@ -26,6 +26,7 @@
   :store/too-deep "EffectTransaction record nests deeper than the {max-depth} levels the store writes; nothing was written"
   :store/too-large "EffectTransaction record holds more than the {max-parts} parts the store writes; nothing was written"
   :store/unreadable-name "EffectTransaction record holds a symbol or keyword whose printed text does not read back as itself; nothing was written"
+  :store/not-plain-data "EffectTransaction record holds a value that is not plain EDN data, such as an atom, an exception, a tagged literal or a record; nothing was written"
   :commit/not-proposed "Only a :proposed record may be committed"
   :commit/invalid-input "Runtime commit requires a store directory, effect UUID and three runtime functions"
   :commit/runtime-unavailable "The runtime port did not return a valid value; no effect was attempted"

@@ -42,7 +42,8 @@
    without recursing; the store calls it before it normalizes or prints a record.
    A symbol or keyword prints unescaped, so its text can hold forms nested far
    deeper than the value; `past-bound` also refuses one whose text does not
-   read back as itself."
+   read back as itself, and any value that is not plain EDN data, whose
+   printed form the walk cannot see into."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.messages :as msg]
@@ -95,15 +96,29 @@
                (not= v (edn/read-string text))
                (catch Exception _ true))))))
 
+(defn- ^{:stratum 0} plain-scalar?
+  "True for a value EDN writes as one token or one tagged string: nil, a
+   boolean, string, character, symbol, keyword, UUID, `inst?` value, or a
+   number of a class the reader also makes. Any other Number prints its own
+   `toString`, which can be any text."
+  [v]
+  (or (nil? v) (boolean? v) (string? v) (char? v) (ident? v) (uuid? v)
+      (contains? #{Long Integer Short Byte Double Float java.math.BigInteger
+                   java.math.BigDecimal clojure.lang.BigInt clojure.lang.Ratio}
+                 (class v))
+      (inst? v)))
+
 (defn- ^{:stratum 0} children
   "The values one level below `v`: a map's keys and values, and a set's or
    sequence's items, as runtime-signing's canonical encoder counts them. A
    Java map or collection counts too, since the printer writes it as an EDN
-   one. Nil for any other value."
+   one. Empty, not nil, for an empty one. Nil for any other value, a record
+   included: it prints as `#name{...}`, which the store does not read."
   [v]
   (cond
+    (record? v) nil
     (or (map? v) (instance? Map v)) (mapcat (juxt key val) v)
-    (or (coll? v) (instance? Collection v)) (seq v)
+    (or (coll? v) (instance? Collection v)) (sequence v)
     :else nil))
 
 (defn- ^{:stratum 0} ->instant
@@ -170,7 +185,8 @@
   (let [[subtype message] (case bound
                             :depth [:anomalies.effect-transaction/too-deep :store/too-deep]
                             :parts [:anomalies.effect-transaction/too-large :store/too-large]
-                            :name [:anomalies.effect-transaction/unreadable-name :store/unreadable-name])]
+                            :name [:anomalies.effect-transaction/unreadable-name :store/unreadable-name]
+                            :plain [:anomalies.effect-transaction/not-plain-data :store/not-plain-data])]
     (anomaly/sub-anomaly :invalid-input subtype (msg/t message {:max-depth max-depth :max-parts max-parts})
                          {:effect/id (:effect/id record)
                           :effect/max-depth max-depth
@@ -182,7 +198,10 @@
    0 and its `children` one level below it. `:parts` when it holds more than
    `max-parts` parts, `value` counted as one. `:name` when a part is a symbol
    or keyword whose printed text does not read back as itself, since that
-   text can nest deeper than the part. The walk keeps, on the heap, one
+   text can nest deeper than the part. `:plain` when a part is neither a
+   `plain-scalar?` nor a collection `children` walks: an atom, an exception,
+   a tagged literal or a record prints as forms the walk does not see. The
+   walk keeps, on the heap, one
    frame per level: a depth and the parts at that depth not yet visited. It
    takes one part at a time, so it neither recurses nor realizes more of a
    collection than it visits: an infinite sequence is refused at the bound,
@@ -197,6 +216,7 @@
         (< max-depth depth) :depth
         (= max-parts taken) :parts
         (unreadable-name? (first parts)) :name
+        (not (or (children (first parts)) (plain-scalar? (first parts)))) :plain
         :else (recur (conj (pop frames)
                            [depth (rest parts)]
                            [(inc depth) (children (first parts))])

@@ -34,6 +34,11 @@
 
 (def ^{:stratum 0} concurrency-timeout-ms 5000)
 
+(def ^{:stratum 0} far-past-the-bound
+  "Nesting deep enough to overflow an unbounded walk or EDN reader on any
+   default stack."
+  100000)
+
 (def ^{:stratum 0} merge-proposal
   {:pr/repo "miniforge-ai/miniforge"
    :pr/number 42})
@@ -57,6 +62,11 @@
   "A fresh directory for one effect-transaction test."
   []
   (str (.toFile (Files/createTempDirectory "fx-test" (into-array FileAttribute [])))))
+
+(defn ^{:stratum 0} nested-brackets
+  "Text that reads as vectors nested `n` levels deep."
+  [n]
+  (str (apply str (repeat n "[")) (apply str (repeat n "]"))))
 
 (defn ^{:stratum 0} succeed!
   []

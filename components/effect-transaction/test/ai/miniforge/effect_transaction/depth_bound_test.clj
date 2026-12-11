@@ -32,10 +32,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} far-past-the-bound
-  "Nesting deep enough to overflow an unbounded walk on any default stack."
-  100000)
-
 (def ^{:stratum 0} past-the-bound (inc wire-text/max-depth))
 
 (def ^{:stratum 0} signing-max-depth
@@ -109,7 +105,7 @@
     (is (= [] records))))
 
 (deftest ^{:stratum 1} proposal-nested-far-past-the-bound-is-refused-test
-  (let [nested (wrapped (repeat far-past-the-bound vector) :leaf)
+  (let [nested (wrapped (repeat fixture/far-past-the-bound vector) :leaf)
         {:keys [result records]} (fixture/propose-in-new-store! (fixture/proposal-holding nested))]
     (is (= :invalid-input (:anomaly/type result)))
     (is (= too-deep-subtype (anomaly/subtype result)))
@@ -159,7 +155,7 @@
 (deftest ^{:stratum 2} commit-refuses-an-observation-nested-past-the-bound-test
   (let [dir (fixture/tmp-dir)
         {g :grant t :transaction} (fixture/merge-case! dir)
-        observed (nested-at observed-depth far-past-the-bound (cycle each-kind))
+        observed (nested-at observed-depth fixture/far-past-the-bound (cycle each-kind))
         report (succeed-observing observed)
         result (fx/commit! dir t g fixture/no-usage fixture/now (constantly report))
         stored (fx/read-record dir (:effect/id t))]
@@ -172,7 +168,7 @@
         {g :grant t :transaction} (fixture/merge-case! dir)
         unknown (fx/commit! dir t g fixture/no-usage fixture/now
                             (partial fixture/throw-exception! "connection reset"))
-        observed (nested-at observed-depth far-past-the-bound (cycle each-kind))
+        observed (nested-at observed-depth fixture/far-past-the-bound (cycle each-kind))
         answer (fixture/probe-answer observed true)
         result (fx/reconcile! dir unknown (constantly answer) fixture/later)]
     (is (= too-deep-subtype (anomaly/subtype result)))

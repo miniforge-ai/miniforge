@@ -33,11 +33,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} nesting
-  "Levels a crafted name's text nests: far past `wire-text/max-depth`, and
-   deep enough to overflow an unbounded EDN reader on any default stack."
-  100000)
-
 (def ^{:stratum 0} file-separator
   "A control character Java's `Character/isWhitespace` counts as whitespace,
    so the EDN reader skips it, though the regex class `\\s` does not match it."
@@ -45,15 +40,17 @@
 
 (def ^{:stratum 0} unreadable-subtype :anomalies.effect-transaction/unreadable-name)
 
-(defn ^{:stratum 0} nested-brackets
-  "Text that reads as vectors nested `n` levels deep."
-  [n]
-  (str (apply str (repeat n "[")) (apply str (repeat n "]"))))
-
 (defn ^{:stratum 0} chained-discards
   "Text that reads as `n` nested discards of the symbol `x`."
   [n]
   (str (apply str (repeat n "#_")) "x"))
+
+(def ^{:stratum 0} readable-values
+  "Values whose printed text reads back as themselves. A string prints
+   quoted, so its brackets stay inside one token."
+  {:namespaced-symbol 'ns/sym
+   :namespaced-keyword :ns/kw
+   :bracket-string (fixture/nested-brackets fixture/far-past-the-bound)})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -61,18 +58,18 @@
   "Names whose printed text reads back as another value. Each but the last
    overflowed the reader's stack before the check. The keyword's text needs
    one token character after its colon, or the reader refuses `:` alone."
-  {:bracket-symbol (symbol (nested-brackets nesting))
-   :bracket-keyword (keyword (str "k" (nested-brackets nesting)))
-   :discard-symbol (symbol (chained-discards nesting))
-   :whitespace-symbol (symbol (str file-separator (nested-brackets nesting)))
+  {:bracket-symbol (symbol (fixture/nested-brackets fixture/far-past-the-bound))
+   :bracket-keyword (keyword (str "k" (fixture/nested-brackets fixture/far-past-the-bound)))
+   :discard-symbol (symbol (chained-discards fixture/far-past-the-bound))
+   :whitespace-symbol (symbol (str file-separator (fixture/nested-brackets fixture/far-past-the-bound)))
    :nil-symbol (symbol "nil")})
 
-(def ^{:stratum 1} readable-values
-  "Values whose printed text reads back as themselves. A string prints
-   quoted, so its brackets stay inside one token."
-  {:namespaced-symbol 'ns/sym
-   :namespaced-keyword :ns/kw
-   :bracket-string (nested-brackets nesting)})
+(deftest ^{:stratum 1} a-proposal-holding-readable-values-is-recorded-test
+  (doseq [[label v] readable-values]
+    (testing (name label)
+      (let [{:keys [result records]} (fixture/propose-in-new-store! (fixture/proposal-holding v))]
+        (is (= v (get-in result [:effect/proposal :test/value])))
+        (is (= [result] records) "it reads back as stored")))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -103,10 +100,3 @@
             result (store/transition! dir t failed)]
         (is (= unreadable-subtype (anomaly/subtype result)))
         (is (= t (fx/read-record dir (:effect/id t))) "the stored record is unchanged")))))
-
-(deftest ^{:stratum 2} a-proposal-holding-readable-values-is-recorded-test
-  (doseq [[label v] readable-values]
-    (testing (name label)
-      (let [{:keys [result records]} (fixture/propose-in-new-store! (fixture/proposal-holding v))]
-        (is (= v (get-in result [:effect/proposal :test/value])))
-        (is (= [result] records) "it reads back as stored")))))
