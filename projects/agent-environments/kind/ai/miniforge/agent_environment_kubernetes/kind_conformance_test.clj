@@ -157,13 +157,19 @@
 
 (def ^{:stratum 0} leftover-check
   "A check that exits at once and leaves a child holding its output streams."
-  {:check/name :leftover :check/kind :check/command :check/timeout-seconds 1
-   :check/argv ["sh" "-c" "sleep 10 & exit 0"] :check/expect-exit-code 0})
+  {:check/name :leftover
+   :check/kind :check/command
+   :check/timeout-seconds 1
+   :check/argv ["sh" "-c" "sleep 10 & exit 0"]
+   :check/expect-exit-code 0})
 
 (def ^{:stratum 0} unterminated-check
   "A check that writes stderr with no closing newline, then outlives its bound."
-  {:check/name :unterminated :check/kind :check/command :check/timeout-seconds 1
-   :check/argv ["sh" "-c" "printf partial >&2; sleep 10"] :check/expect-exit-code 0})
+  {:check/name :unterminated
+   :check/kind :check/command
+   :check/timeout-seconds 1
+   :check/argv ["sh" "-c" "printf partial >&2; sleep 10"]
+   :check/expect-exit-code 0})
 
 (def ^{:stratum 0} long-bound-ms
   "A bound far longer than a check that exits at once. Its seconds, 29.517, mark the watchdog's sleeper in `ps`."
@@ -171,7 +177,11 @@
 
 (def ^{:stratum 0} fast-check
   "A check that exits at once."
-  {:check/name :fast :check/kind :check/command :check/timeout-seconds 30 :check/argv ["true"] :check/expect-exit-code 0})
+  {:check/name :fast
+   :check/kind :check/command
+   :check/timeout-seconds 30
+   :check/argv ["true"]
+   :check/expect-exit-code 0})
 
 (defn- ^{:stratum 0} timed
   "Call `f`: its answer and the milliseconds it took."

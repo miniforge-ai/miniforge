@@ -33,9 +33,13 @@
 
 (def ^{:stratum 0} command-declaration
   "A declaration of one command check, which the tests below pass."
-  {:declaration/contract readiness/contract-version :declaration/timeout-seconds 60
-   :declaration/checks [{:check/name :up :check/kind :check/command :check/timeout-seconds 5
-                         :check/argv ["true"] :check/expect-exit-code 0}]})
+  {:declaration/contract readiness/contract-version
+   :declaration/timeout-seconds 60
+   :declaration/checks [{:check/name :up
+                         :check/kind :check/command
+                         :check/timeout-seconds 5
+                         :check/argv ["true"]
+                         :check/expect-exit-code 0}]})
 
 ;------------------------------------------------------------------------------ Layer 1
 
