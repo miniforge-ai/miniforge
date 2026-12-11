@@ -16,7 +16,7 @@ HOW, per file:
 
 SPLIT FIRST: the pre-commit hook runs stratum-lint --fix on a staged file and then fails the commit on SL003. After --fix, commit_budget.clj, dogfood.clj and harvest.clj infer to 6 layers, work.clj to 5, and gh.clj and pr_budget.clj to 4. Each of these gets a behavior-neutral namespace split PR before its migration.
 
-NO WORK NEEDED: bench_git.clj, catalog_test_runner.clj, fmt_wrap.clj, jar_slim.clj, oss_experiment.clj, oss_operations.clj and storage_peer_runtime.clj print no authored prose. A task file added later is migrated in the PR that adds it.
+NO WORK NEEDED: bench_git.clj, catalog_test_runner.clj, fmt_wrap.clj, jar_slim.clj, oss_experiment.clj, oss_operations.clj and storage_peer_runtime.clj print no authored prose. stratum_lint_files_test.clj prints only clojure.test assertion text, which rule 050 lists as not emitted. A task file added later is migrated in the PR that adds it.
 
 OUT OF SCOPE: scripts/*.bb and the root build.clj."
 

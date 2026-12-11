@@ -25,8 +25,8 @@ has no exemption for bb tasks, but no bb task had a catalog, so no task could
 comply. Finding 97 of the Linux dogfood loop was an agent inventing an
 exemption. Two PR docs record the gap:
 `2026-12-04-fix-llm-probe-tls-trust.md` left a dogfood warning out, citing
-it and SL003 in `tasks/dogfood.clj`. #2831's doc (open) keeps the raw prose
-in `tasks/stratum.clj` for the same reason.
+it and SL003 in `tasks/dogfood.clj`. #2831 kept the raw prose in
+`tasks/stratum.clj` for the same reason.
 
 ## Changes in Detail
 
@@ -61,7 +61,9 @@ in `tasks/stratum.clj` for the same reason.
    `dogfood` and `harvest` reach 6 layers, `work` 5, and `gh` and `pr_budget`
    4, and the pre-commit hook fails SL003 on any edit to them. Nineteen are
    file migrations, and one covers the inline task bodies in `bb.edn`.
-   Seven task files print no authored prose and get no task.
+   Seven task files print no authored prose and get no task, and neither
+   does `stratum_lint_files_test.clj`, whose only text is test assertions
+   (rule 050: not emitted).
 
 Import graph, all edges downward:
 `stratum` → `task-messages` → `ai.miniforge.messages.interface`.
@@ -72,8 +74,8 @@ The stratum-lint step's lines lose their emoji. Rule 060 (`ui-restraint`,
 UI-012) forbids emoji as icons in CLI output, and the new catalog matches
 its `**/messages/*.edn` glob, so ❌ became `Error:` and ⚠️ became `Warning:`.
 The prefixes keep the severity the glyphs showed: every `Error:` line comes
-just before the step exits and fails the commit, and every `Warning:` line
-lets it continue. The words, runtime values and exit codes did not change:
+just before the task exits nonzero, and every `Warning:` line lets it
+continue. The words, runtime values and exit codes did not change:
 
 ```text
 before: ❌ Stratified-design lint could not auto-fix — exit code: 1
@@ -101,13 +103,15 @@ Alternatives rejected:
    `:stratum/autofix-failed` from the catalog fails the called-key test. An
    unused catalog entry fails the caller test. A raw `(println "…" exit)` in
    `stratum.clj` fails the print-literal test, and so does `(str/join ", " files)`.
-3. Every print path in `stratum.clj` was run under bb against scratch files.
-   Each printed the catalog text and kept its exit code:
-   `restage!` (128), `lint-only-and-fail!` on a 4-layer file (1),
+3. Every print path in `stratum.clj` was run under bb against scratch files,
+   again after merging #2831. Each printed the catalog text and kept its
+   exit code: `restage!` (128), `lint-only-and-fail!` on a 4-layer file (1),
    `post-fix-lint!` blocking (1), the same with
-   `MINIFORGE_STRATUM_BUDGET_MODE=warn` (returns, prints `Warning:`),
-   `post-fix-lint!` on a missing file (2), `autofix-and-restage!` on an
-   unparseable file (1).
+   `MINIFORGE_STRATUM_BUDGET_MODE=warn` (0, prints `Warning:`),
+   `post-fix-lint!` on a missing file (2), and `run-fix-step!` on an
+   unparseable file through both `autofix-and-restage!` and `lint-files!`
+   (1). `lint-files!` on a clean file and with no files prints nothing and
+   exits 0.
 4. `bb pre-commit` on each commit's staged set, and clj-kondo: 0 errors,
    0 warnings.
 
@@ -117,12 +121,12 @@ Developer tooling only. No release or migration.
 
 ## Related Issues/PRs
 
-- #2831 (open) also edits `tasks/stratum.clj`. It moves the "could not
-  auto-fix" line into a new `run-fix-step!`. Whichever PR merges second
-  resolves the conflict by having that line call
+- #2831 (merged first) moved the "could not auto-fix" line into a new
+  `run-fix-step!`. This branch merged main and resolved the conflict there:
+  that line calls
   `(msg/t :severity/error) (msg/t :stratum/autofix-failed {:exit exit})`.
-  #2831's new `tasks/stratum_lint_files_test.clj` and #2798's new
-  `tasks/ci_stable_tag.clj` follow the spec's rule for files added later.
+- #2798 (open) adds `tasks/ci_stable_tag.clj`, which falls under the
+  spec's rule for task files added later.
 - Rule 050: `standards/miniforge/foundations/localization.mdc`.
 - Rule 060: `standards/miniforge/foundations/ui-restraint.mdc`.
 
