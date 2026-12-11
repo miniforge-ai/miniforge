@@ -172,8 +172,17 @@
    :check/expect-exit-code 0})
 
 (def ^{:stratum 0} long-bound-ms
-  "A bound far longer than a check that exits at once. Its seconds, 29.517, mark the watchdog's sleeper in `ps`."
+  "A bound far longer than a check that exits at once. Its seconds, 29.517, mark the script's processes in `ps`."
   29517)
+
+(def ^{:stratum 0} fast-check-runs
+  "How many fast checks run back to back, so cancels land at every point of the watchdog's start."
+  50)
+
+(def ^{:stratum 0} settle-ms
+  "How long after the last fast check the probe waits: longer than the one second a cancelled watchdog's sleep
+   may still run."
+  2000)
 
 (def ^{:stratum 0} fast-check
   "A check that exits at once."
@@ -273,9 +282,11 @@
     (run settings args stdin)))
 
 (def ^{:stratum 1} sleeper-probe
-  "Print `alive` while a process holding the long bound's seconds runs in the container, `stopped` once none does.
-   The bracket keeps the probe's own command line from matching."
-  (str "if ps | grep -q '[2]9.517'; then echo " alive-marker "; else echo " stopped-marker "; fi"))
+  "Print `alive` while a `sleep` or a process holding the long bound's seconds runs in the container, `stopped`
+   once none does. Busybox runs `sleep` inside a forked shell whose command line is the script's, with the bound;
+   a `sleep` binary shows its own name. A zombie shows only its name in brackets, so neither pattern matches it,
+   and the brackets in the patterns keep the probe's own command line from matching."
+  (str "if ps | grep -q -e '[2]9.517' -e '[s]leep '; then echo " alive-marker "; else echo " stopped-marker "; fi"))
 
 (defn- ^{:stratum 1} await-ready
   "Poll a readiness thunk until ready or out of attempts."
@@ -494,8 +505,11 @@
         (testing "given stderr with no closing newline, then the bound → timed out"
           (is (= {:result/check :unterminated :result/timed-out? true}
                  (protocol/run-check! provider leased unterminated-check check-bound-ms))))
-        (testing "given a check that exits at once under a long bound → no watchdog sleeper is left"
-          (is (= {:result/check :fast :result/exit-code 0} (protocol/run-check! provider leased fast-check long-bound-ms)))
+        (testing "given fast checks under a long bound, back to back → no watchdog sleep is left"
+          (let [passed {:result/check :fast :result/exit-code 0}
+                results (doall (repeatedly fast-check-runs #(protocol/run-check! provider leased fast-check long-bound-ms)))]
+            (is (= (repeat fast-check-runs passed) results)))
+          (Thread/sleep (long settle-ms))
           (is (= stopped-marker (process-state provider leased sleeper-probe))))
         (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
 
