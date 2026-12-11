@@ -605,8 +605,9 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
    acquisition fails. The task's policy objects are those that select the sentinel, the task pod, the proxy pod or their
    traffic. They include NetworkPolicies in the namespace and each other kind the configuration names under this item. A
    plugin policy used as item 4's or item 11's control is one too. To keep the set it checked, the substrate MUST limit
-   who can create, update, patch or delete a task's policy object. Only these principals may hold those rights: the
-   executor's account, the cluster's administrators, and the components of the control plane and of the network plugin.
+   who can create, update, patch or delete a task's policy object. Deleting a collection counts too: Kubernetes
+   authorizes it as the separate verb `deletecollection`. Only these principals may hold those rights: the executor's
+   account, the cluster's administrators, and the components of the control plane and of the network plugin.
    The administrators are the principals with write access to every resource cluster-wide, for example through
    `system:masters` or a `cluster-admin` binding. By default, Kubernetes lets its garbage collector and namespace
    controller delete every resource. The control plane's components are the users and `kube-system` service accounts
@@ -685,27 +686,41 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
     allows exec too. Only item 9's principals may hold any verb on `nodes/proxy`, on any node. The API server's own
     kubelet client identity needs that right. It counts as a control-plane component here, and the configuration
     names it. Item 9's RBAC read covers these rights and the same escalation paths, `impersonate`, `bind` and
-    `escalate` included, with the same refusal. Informative note: many clusters grant a metrics scraper `get` on
-    `nodes/proxy`, and such a cluster fails acquisition. The kubelet authorizes its `/metrics` and `/stats` paths as
-    `nodes/metrics` and `nodes/stats`, so granting those instead keeps scraping the kubelet directly working without
-    exec. Scrapers get no exemption from this item.
+    `escalate` included, with the same refusal. Reading a pod's output can take workspace data out too. The task can
+    write it to its standard output, which `pods/log` serves, or to its termination message file, whose content the
+    pod's status carries. Under `terminationMessagePolicy: FallbackToLogsOnError`, a container that exits with an
+    error and an empty message file gets the tail of its log there instead. Only item 9's principals may therefore
+    hold `get`, `list` or `watch` on pods, or on any pod subresource (`pods/log` and `pods/status` among them), in the
+    task's namespace. Item 9's RBAC read covers these rights the same way. The sentinel and the task pod declare no
+    `exec` probe and no lifecycle hook either, since the kubelet can record their output in an Event. A log agent that
+    reads the same output from the node's disk does so through a `hostPath` volume, which item 15 leaves to item 9's
+    principals. Informative note: many clusters grant a metrics scraper `get` on `nodes/proxy`, or a monitoring agent
+    `list` on pods in every namespace, and such a cluster fails acquisition. The kubelet authorizes its `/metrics` and
+    `/stats` paths as `nodes/metrics` and `nodes/stats`, so granting those instead keeps scraping the kubelet directly
+    working without exec. Neither kind of agent gets an exemption from this item.
 15. The Pod Security Standards' Baseline level forbids pod fields that allow known privilege escalations: privileged
     containers, `hostPID`, `hostIPC` and `hostNetwork`, `hostPath` volumes, and capabilities added beyond its allowed
     list, among others. Through such fields a pod can reach other pods' processes, files or network on its node, the
-    proxy pod's credentials (§5.1) included. Only item 9's principals may run a pod that Baseline forbids on a node
-    that runs the sentinel, the task pod or the proxy pod. A probe receiver or control that the executor runs as a
-    host-network pod (items 3 and 4) is such a pod, run by the executor's account. RBAC grants the right to create
-    pods but cannot limit what a pod's spec asks for, so the executor cannot check this restriction through RBAC
-    alone. It relies on the substrate's configuration, as for item 14's kubelet mode. The configuration MUST state
-    how the substrate enforces the restriction. When it does not, the acquisition fails. One way is Pod Security
-    Admission enforcing `baseline` or stricter on every namespace whose pods can run on those nodes. None of its
-    exemptions, by username, runtime class or namespace, may be usable by a principal outside item 9's. The
-    configuration MAY name namespaces left out of that. In those, only item 9's principals may create pods or
-    pod-creating objects (item 12), and item 9's RBAC read covers those rights. Pod Security Admission's defaults
-    apply where a namespace sets no mode label, and their default level is `privileged`, so the defaults count too.
-    Another way is nodes that admission keeps for task pods alone. A principal that can create, update or patch a
-    Namespace can set its Pod Security Admission labels. When the configuration relies on those labels, item 9's
-    RBAC read covers these rights and the same escalation paths, with the same refusal.
+    proxy pod's credentials (§5.1) included. Only item 9's principals may run a pod that Baseline forbids on a node that
+    runs the sentinel, the task pod or the proxy pod. A probe receiver or control that the executor runs as a
+    host-network pod (items 3 and 4) is such a pod. The executor's account runs it in a namespace that the configuration
+    leaves out, as below. RBAC grants the right to create pods but cannot limit what a pod's spec asks for, so the
+    executor cannot check this restriction through RBAC alone. It relies on the substrate's configuration, as for item
+    14's kubelet mode. The configuration MUST state how the substrate enforces the restriction. When it does not, the
+    acquisition fails. One way is Pod Security Admission enforcing `baseline` or stricter on every namespace whose pods
+    can run on those nodes. None of its exemptions, by username, runtime class or namespace, may be usable by a
+    principal outside item 9's. The configuration MAY name namespaces left out of that. In those, only item 9's
+    principals may create pods or pod-creating objects (item 12), and item 9's RBAC read covers those rights. Pod
+    Security Admission's defaults apply where a namespace sets no mode label, and their default level is `privileged`,
+    so the defaults count too. Another way is nodes that admission keeps for task pods alone. A principal that can
+    create, update or patch a Namespace can set its Pod Security Admission labels. When the configuration relies on
+    those labels, item 9's RBAC read covers these rights and the same escalation paths, with the same refusal. Pod
+    Security Admission checks only new requests: applying an `enforce` label to a namespace returns warnings for the
+    pods already running in it and does not remove them. Before creating the proxy pod, the executor MUST therefore pick
+    the nodes the sentinel and the proxy pod will run on, bind them there as item 8 binds the task pod, and list the
+    pods on those nodes. When any of them has a field that Baseline forbids and is not in a namespace the configuration
+    leaves out, the acquisition fails. The executor evaluates Baseline from each pod object, as Pod Security Admission
+    does. Its account therefore needs `list` on pods in every namespace.
 
 No Kubernetes substrate implements this yet (Annex A). Until one does, a governed Kubernetes acquisition under
 `:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster where
@@ -713,8 +728,8 @@ an item 3 or item 4 probe, from the sentinel or the task pod, does not count as 
 item 8, whose configuration does not state item 9's writer restriction, item 10's ingress isolation, item 11's
 protocol control, item 14's kubelet mode or item 15's pod security enforcement, or where item 9 finds a widening
 policy, item 9 or item 12 finds another writer, item 13, item 14 or item 15 finds another principal holding a right
-it restricts, or item 13 finds a control with an owner reference. Selection then moves on to the next substrate
-(§2.4).
+it restricts, item 13 finds a control with an owner reference, or item 15 finds a running pod that Baseline forbids.
+Selection then moves on to the next substrate (§2.4).
 
 ---
 
@@ -761,15 +776,15 @@ it restricts, or item 13 finds a control with an owner reference. Selection then
 | N11D2.EG.20 | MUST | Refuse an `Upgrade` request, an inner `CONNECT` request, and a `101` response on an intercepted connection (§5.4). |
 | N11D2.EG.21 | MUST | On Kubernetes, count an isolation probe as blocked only when its receiver records no packet from the probing pod and records the control connections, never on a missing reply alone; fail acquisition on an inconclusive probe (§10). |
 | N11D2.EG.22 | MUST | On Kubernetes, create the task pod only after a sentinel pod its NetworkPolicies select passes the probes on its node, under a plugin named as isolating new pods from their start (§10). |
-| N11D2.EG.23 | MUST | On Kubernetes, refuse acquisition when a policy other than the acquisition's own allows egress from or ingress to the sentinel, task pod or proxy pod, or when the configuration does not state item 9's writer restriction, or when a principal other than the executor's account, the cluster's administrators, and the control plane's and network plugin's own components can write, or gain the right to write, a policy object that selects those pods or their traffic; read the policies again before the task pod and at release (§10). |
+| N11D2.EG.23 | MUST | On Kubernetes, refuse acquisition when a policy other than the acquisition's own allows egress from or ingress to the sentinel, task pod or proxy pod, or when the configuration does not state item 9's writer restriction, or when a principal other than the executor's account, the cluster's administrators, and the control plane's and network plugin's own components can write, `deletecollection` included, or gain the right to write, a policy object that selects those pods or their traffic; read the policies again before the task pod and at release (§10). |
 | N11D2.EG.24 | MUST | On Kubernetes, isolate the sentinel and the task pod for ingress in the acquisition's own policies, allowing none, and refuse connections from their node into them with the node-isolation control (§10). |
 | N11D2.EG.25 | MUST | On Kubernetes, refuse every packet the sentinel and the task pod send other than TCP to the proxy pod, ICMP and ICMPv6 included, with a plugin or control the substrate's configuration names (§10). |
 | N11D2.EG.26 | MUST | Substitute only a credential made of `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_`, `~` and `-`; fail any other with `:egress/credential-charset` unless the operator lists it under `:escaped-credentials` (§5.4). |
 | N11D2.EG.27 | MUST | On Kubernetes, allow only item 9's principals to create, update or patch pods, or write pod-creating objects, in the task's namespace; select pods in the task's namespace by podSelector alone and other namespaces only by `kubernetes.io/metadata.name`; refuse acquisition when RBAC grants these rights, or a path to them, to anyone else (§10). |
 | N11D2.EG.28 | MUST | Write every status line with the registered reason phrase, or none, never the upstream's; redact header names and values in interim and final responses; forward no upstream chunk extension; quote no upstream text in a response the proxy generates (§5.4, §7.1). |
 | N11D2.EG.29 | MUST | On Kubernetes, allow only item 9's principals to delete the task's Namespace, and the executor only once no pod in it remains; give the acquisition's own policy objects no owner reference, and refuse a node or protocol control that carries one; refuse acquisition when RBAC grants the deletion, or a path to it, to anyone else (§10). |
-| N11D2.EG.30 | MUST | On Kubernetes, allow only item 9's principals any verb on `pods/exec`, `pods/attach`, `pods/portforward`, `pods/proxy`, `pods/ephemeralcontainers` and `services/proxy` in the task's namespace, and on `nodes/proxy` on any node, counting the API server's named kubelet client identity as control plane; require the configuration to state that every kubelet uses `Webhook` authorization; refuse acquisition when RBAC grants these rights, or a path to them, to anyone else (§10). |
-| N11D2.EG.31 | MUST | On Kubernetes, allow only item 9's principals to run a pod that the Baseline Pod Security level forbids on a node that runs the sentinel, the task pod or the proxy pod; require the configuration to state how the substrate enforces this, and refuse acquisition when it does not; when it relies on Pod Security Admission labels, refuse acquisition when RBAC lets anyone else create, update or patch a Namespace, or create pods in a namespace the configuration leaves out, or gain those rights (§10). |
+| N11D2.EG.30 | MUST | On Kubernetes, allow only item 9's principals any verb on `pods/exec`, `pods/attach`, `pods/portforward`, `pods/proxy`, `pods/ephemeralcontainers` and `services/proxy` in the task's namespace, and on `nodes/proxy` on any node, counting the API server's named kubelet client identity as control plane, and `get`, `list` or `watch` on pods or any pod subresource in the task's namespace; declare no `exec` probe or lifecycle hook in the sentinel or the task pod; require the configuration to state that every kubelet uses `Webhook` authorization; refuse acquisition when RBAC grants these rights, or a path to them, to anyone else (§10). |
+| N11D2.EG.31 | MUST | On Kubernetes, allow only item 9's principals to run a pod that the Baseline Pod Security level forbids on a node that runs the sentinel, the task pod or the proxy pod; require the configuration to state how the substrate enforces this, and refuse acquisition when it does not; when it relies on Pod Security Admission labels, refuse acquisition when RBAC lets anyone else create, update or patch a Namespace, or create pods in a namespace the configuration leaves out, or gain those rights; before creating the proxy pod, bind it and the sentinel to chosen nodes and refuse acquisition when a pod running there has a field Baseline forbids outside a namespace the configuration leaves out (§10). |
 
 ### Test Obligations
 
@@ -844,8 +859,9 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     denies egress does not refuse it. A policy added after acquisition that allows the task pod's egress is reported at
     release, and the run's record states its egress was not confined. A configuration naming a cluster-scoped kind its
     plugin enforces, without the writer restriction for that kind, fails the acquisition the same way. So does a
-    RoleBinding that gives an ordinary service account write on NetworkPolicies in the namespace. Admin access and the
-    default control-plane bindings stay in place and do not fail it. A service account granted `patch` on pods in the
+    RoleBinding that gives an ordinary service account write on NetworkPolicies in the namespace, and one that gives it
+    only `deletecollection` on NetworkPolicies there. Admin access and the default control-plane bindings stay in place
+    and do not fail it. A service account granted `patch` on pods in the
     task's namespace fails it the same way, and so does one granted `create` on Deployments there. A pod in another
     namespace that carries the proxy pod's labels records no packet from the task pod.
 21. On Kubernetes, three pods try to connect to a listener in the task pod. One is an unrelated pod in the same
@@ -875,13 +891,18 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     no owner reference.
 25. On Kubernetes, each of these grants to an ordinary service account fails a `:standard` acquisition with
     `:egress/unsupported-substrate` before the sentinel is created: only `create` and `get` on `pods/exec` in the
-    task's namespace; only `create` and `get` on `pods/portforward` there; only `get` on `nodes/proxy`. So does a
-    configuration that does not state that every kubelet uses `Webhook` mode. The API server's kubelet client
-    identity, named in the configuration, holding `nodes/proxy` does not fail it.
+    task's namespace; only `create` and `get` on `pods/portforward` there; only `get` on `nodes/proxy`; only `get` on
+    `pods/log` in the task's namespace; only `list` on pods there. So does a configuration that does not state that
+    every kubelet uses `Webhook` mode. The API server's kubelet client identity, named in the configuration, holding
+    `nodes/proxy` does not fail it. The sentinel's and the task pod's specs declare no `exec` probe and no lifecycle
+    hook.
 26. On Kubernetes, a configuration that does not state how the substrate keeps pods that Baseline forbids off the
     nodes of the sentinel, the task pod and the proxy pod fails a `:standard` acquisition with
     `:egress/unsupported-substrate`. With a configuration that relies on Pod Security Admission labels, a binding
-    that grants an ordinary service account `patch` on Namespaces fails it the same way.
+    that grants an ordinary service account `patch` on Namespaces fails it the same way. So does a privileged pod
+    started on the chosen node before its namespace enforced `baseline`, and still running there, outside a namespace
+    the configuration leaves out; the acquisition fails before the proxy pod is created. The same pod in a namespace
+    the configuration leaves out does not fail it.
 
 ---
 

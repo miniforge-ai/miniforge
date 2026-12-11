@@ -94,16 +94,18 @@ PAODO's design where it goes further than miniforge's.
    select passes the probes on the task pod's node before the task pod is created. The substrate must name a plugin
    that isolates each new pod from its first container's start (`N11D2.EG.22`). Test Obligation 19 covers both.
    Only the executor's account, the cluster's administrators, and the control plane's and network plugin's own
-   components may write a task's policy object (`N11D2.EG.23`). That is any object of a kind the plugin enforces that
-   selects the task's pods or their traffic. The same principals alone may create, update or patch pods and
-   pod-creating objects in the task's namespace. Pods there are selected by podSelector alone, and other
-   namespaces only by `kubernetes.io/metadata.name`, so no outside pod can claim the proxy's labels
+   components may write a task's policy object, deleting a collection included (`N11D2.EG.23`). That is any object of
+   a kind the plugin enforces that selects the task's pods or their traffic. The same principals alone may create,
+   update or patch pods and pod-creating objects in the task's namespace. Pods there are selected by podSelector
+   alone, and other namespaces only by `kubernetes.io/metadata.name`, so no outside pod can claim the proxy's labels
    (`N11D2.EG.27`). They alone may delete the task's Namespace, which removes its policies in no set order, and the
    acquisition's policies carry no owner reference the garbage collector could act on (`N11D2.EG.29`). They alone
    hold any verb on exec, attach, port-forward, the proxy subresources and ephemeral containers in the task's
-   namespace, and on `nodes/proxy` on any node. Every kubelet must authorize through the API server (`N11D2.EG.30`).
-   Only they may run a pod that the Baseline Pod Security level forbids on the task's nodes, and the configuration
-   states how the substrate enforces that (`N11D2.EG.31`).
+   namespace, and on `nodes/proxy` on any node. Only they may read pods, their logs or their status there, which
+   carry a task's output. Every kubelet must authorize through the API server (`N11D2.EG.30`). Only they may run a
+   pod that the Baseline Pod Security level forbids on the task's nodes, and the configuration states how the
+   substrate enforces that. Pod Security Admission leaves running pods in place, so the executor binds the proxy pod
+   and the sentinel to nodes it chose and refuses one that runs such a pod (`N11D2.EG.31`).
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
@@ -219,6 +221,18 @@ Test Obligation 26). Item 14 also notes that a cluster whose metrics scraper hol
 acquisition. The kubelet authorizes `/metrics` and `/stats` as `nodes/metrics` and `nodes/stats`, which a scraper can
 hold instead, and scrapers get no exemption. These claims were checked against the Kubernetes Pod Security Standards,
 Pod Security Admission and kubelet authorization pages.
+
+The thirteenth round found three more gaps. Kubernetes authorizes deleting a collection as the separate verb
+`deletecollection`, which item 9's list of writer rights left out; it now counts (`N11D2.EG.23`, Test Obligation 20).
+A task can write workspace data to its standard output or its termination message, and a reader of `pods/log` or of
+the pod's status takes it out without the proxy. Item 14 now gives `get`, `list` and `watch` on pods and every pod
+subresource in the task's namespace to item 9's principals only. The sentinel and the task pod declare no `exec`
+probe or lifecycle hook, whose output the kubelet can put in an Event (`N11D2.EG.30`, Test Obligation 25). Pod
+Security Admission does not remove pods that were running when enforcement began. Before creating the proxy pod,
+the executor now binds it and the sentinel to nodes it chose and refuses the acquisition when a pod there has a field
+that Baseline forbids, outside a namespace the configuration leaves out (`N11D2.EG.31`, Test Obligation 26). These
+claims were checked against the Kubernetes authorization, Pod API reference, pod failure, and namespace-label
+enforcement pages.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
