@@ -182,11 +182,12 @@ Test Obligation 20). The label claim was checked against the Kubernetes NetworkP
 The eleventh round found that an HTTP/1.1 reason phrase, such as `401 invalid API key <value>`, could echo a credential
 past redaction, which covered headers, bodies and trailers only. The proxy now writes every status line itself with the
 IANA-registered phrase, or an empty one; HTTP/2 and HTTP/3 carry no phrase. The other places upstream text could reach
-the capsule were checked too. Interim `1xx` headers and header names are now named, and an upstream chunk extension is
-never forwarded. Trailers were already redacted, and `Location` is a header value whose percent-encoded form the tenth
-round covers. A response the proxy generates now quotes no upstream text, including TLS alerts, connection errors and
-HTTP/2 `GOAWAY` debug data (`N11D2.EG.28`, Test Obligation 23). The grammar and registry claims were checked against RFC
-9112, RFC 9113, RFC 9114 and the IANA HTTP Status Code Registry.
+the capsule were checked too. The spec now names interim `1xx` headers and header names, and forbids forwarding an
+upstream chunk extension. Trailers were already redacted, and `Location` is a header value whose percent-encoded form
+the tenth round covers. An upstream the proxy cannot reach or verify now gets a stated `502`. A response the proxy
+generates quotes no upstream text, including TLS alerts, connection errors and HTTP/2 `GOAWAY` debug data
+(`N11D2.EG.28`, Test Obligation 23). The grammar and registry claims were checked against RFC 9112, RFC 9113, RFC 9114
+and the IANA HTTP Status Code Registry.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
