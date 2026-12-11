@@ -36,8 +36,6 @@
 
 (defn ^{:stratum 0} memory-ledger [] (ledger-store/memory-ledger))
 
-(defn ^{:stratum 0} file-ledger [dir] (ledger-store/file-ledger dir))
-
 (defn ^{:stratum 0} journal-ledger [dir] (ledger-store/journal-ledger dir))
 
 (defn ^{:stratum 0} ledger-history [dir k] (ledger-store/ledger-history dir k))
