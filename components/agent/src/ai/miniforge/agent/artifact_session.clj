@@ -574,7 +574,8 @@
    which holds them when there is no workdir, is deleted without
    following links (`fs/delete-tree`).
    When the config root itself was moved or swapped for a link since the
-   session was created (`config-root-moved?`), no config file is touched:
+   session was created (`config-root-moved?`), no config or role file is
+   touched:
    the message is printed on stderr and returned as a `:conflict`
    anomaly. Returns nil otherwise.
 
@@ -582,9 +583,10 @@
    - session - Session map from create-session!"
   [session]
   (let [files  (:mcp-cleanup-files session)
-        moved? (and (seq files) (config-root-moved? session))]
-    (some->> (:pre-session-role-bytes session)
-             (readers/restore-role-files! (:workdir session)))
+        roles  (:pre-session-role-bytes session)
+        moved? (and (or (seq files) roles) (config-root-moved? session))]
+    (when-not moved?
+      (some->> roles (readers/restore-role-files! (:workdir session))))
     ;; Clean up injected MCP entries from project-scoped config files
     (doseq [path files
             :when (not (or moved? (linked-config? (:config-root session) path)))]
