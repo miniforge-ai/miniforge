@@ -54,7 +54,8 @@ The runner, not the CLI, publishes the resume event, for three reasons:
 3. `runner_session.clj`: `execute!` passes `(:resume-from opts)` to `admit!`.
 4. `messages/en-US.edn`: `:warn/publish-resumed`.
 5. `interface.clj` and `docs/architecture/workflow-component.md`: the option
-   is listed with the other embedder options.
+   is listed with the other embedder options. `runner_checkpoint.clj`: the
+   `report!` docstring names either start event.
 6. DAG sub-workflows build their options from a fixed key list
    (`dag_sub_workflow.clj`) and skip lifecycle events, so a child run is
    unaffected.
