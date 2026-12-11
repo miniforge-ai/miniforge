@@ -23,10 +23,12 @@
    listed; `stop-group!` stops the members of that group instead.
 
    Every signal goes through a ProcessHandle, never `kill` with a group
-   id. A handle keeps the start time the JDK read when it was made, and
-   where the OS reports one the JDK signals only a process with that
-   start time: a process that exited and whose pid was reused since is
-   not signalled.
+   id. A handle keeps the start time the JDK read when it was made. Just
+   before it signals, the JDK reads the pid's start time again and sends
+   the signal only when the two match or either is unknown: a process
+   that exited and whose pid was reused before that read is not
+   signalled. A pid reused between that read and the JDK's `kill` call,
+   adjacent native calls in its `destroy0`, is.
 
    The catches here are plain `try`: this component has no slingshot
    dependency (rule 211's first exemption)."
@@ -333,7 +335,8 @@
    handle made for a pid that left the group and was reused between the
    first listing and the handle is dropped; one whose process exits and
    whose pid is reused after that is not signalled, since the JDK
-   compares the handle's start time. Pid 1 and this process are never
+   compares the handle's start time, unless the reuse falls inside the
+   JDK's own check (see the namespace doc). Pid 1 and this process are never
    members. Each member gets SIGTERM, then SIGKILL after up to
    `grace-ms`, as in `stop-tree!`. A process that started a session or
    group of its own is not a member.

@@ -48,9 +48,10 @@ Base branch: `main`.
    negative pid anywhere in this change.
 4. Each handle is made when the group is listed, and the signal goes through that handle. The pid is not
    looked up again with `ProcessHandle/of` before signalling. The JDK records a handle's start time when it
-   makes the handle and, where the OS reports start times, signals only a process with that start time. A
-   member that exits and whose pid is reused between the listing and the signal is therefore not signalled.
-   The code says this in `member-handles` and the namespace doc.
+   makes the handle. When signalling, it reads the pid's start time again and signals only when the two
+   match, or when either is unknown. A member that exits and whose pid is reused between the listing and
+   that read is therefore not signalled. Known Limit 12 covers the rest of the window. The code says this
+   in `member-handles` and the namespace doc.
 5. Refusals. Each returns `{:stopped? false :refused reason}` with nothing signalled:
    1. no leader (`:no-leader`), or a listing that fails or lacks this process (`:unlisted`); the second
       listing is checked the same way before any signal;
@@ -179,6 +180,12 @@ own still holds the pipe until the stream's timeout, as before.
     a reaping pid 1, as on a host or a container run with an init (`docker run --init`, tini). Detecting
     zombies through `/proc` is left out: it is Linux-only, and the members are already dead, so only the
     report and the wait would change.
+12. The JDK's start-time check and its signal are two native calls. In OpenJDK 21's
+    `ProcessHandleImpl_destroy0`, `isAlive0` reads the start time and `kill` follows. A member that exits,
+    and whose pid the OS hands to a new process between those two calls, is signalled in the new process's
+    place. The window is the time between two adjacent native calls. The pid space would have to wrap onto
+    that pid inside it. Where neither start time can be read, the JDK signals with no check, as `kill`
+    would. Closing the window needs a pidfd (Linux 5.3 or later), which the JDK does not expose.
 
 ## Testing
 
