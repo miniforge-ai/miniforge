@@ -67,11 +67,15 @@
       (is (fn? (:rule/check-fn rule))))))
 
 (deftest ^{:stratum 1} test-malformed-environment-packs-reach-preflight-unchanged
-  (testing "given an environment-only pack that is not a map, or whose rules are a map, a set or a number → resolution returns it as given for preflight to refuse"
+  (testing "given an environment-only pack that is not a map, whose rules are a map, a set or a number, or whose rule entries are not maps → resolution returns it as given for preflight to refuse"
     (let [env-only (update-in (validate-pipeline-edn []) [:pipeline/stages 0] dissoc :stage/config)]
       (doseq [pack ["oops"
                     {:pack/id :p :pack/rules {:rule/type :required}}
                     {:pack/id :p :pack/rules #{{:rule/type :required :rule/field :id}}}
+                    {:pack/id :p :pack/rules [(list :rule/type :required :rule/field)
+                                              (list :rule/type :required :rule/field :id)
+                                              [:rule/type :required]
+                                              "required"]}
                     {:pack/id :p :pack/rules 5}]]
         (let [ctx      (pc/create-resolution-context
                         {:rule-registry (pc/resolve-rules (pc/create-rule-registry))

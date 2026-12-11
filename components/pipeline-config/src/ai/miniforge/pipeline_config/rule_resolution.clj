@@ -36,9 +36,14 @@
 
 (defn- ^{:stratum 1} resolve-rule
   "The registered rule for a descriptor, or the descriptor unchanged when the
-   registry cannot resolve it."
+   registry cannot resolve it or it is not a map. A list entry would
+   otherwise be destructured as a map: an odd-length one throws, and an
+   even-length one hydrates into a rule preflight then accepts. Left as
+   given, preflight refuses it as an unresolved rule."
   [rule-registry descriptor]
-  (or (lookup-rule rule-registry descriptor) descriptor))
+  (if (map? descriptor)
+    (or (lookup-rule rule-registry descriptor) descriptor)
+    descriptor))
 
 ;------------------------------------------------------------------------------ Layer 2
 

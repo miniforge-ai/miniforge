@@ -101,7 +101,11 @@ written that admission hashes.
    now sees the pack as written and refuses it as `:quality-pack/empty`
    or `:quality-pack/malformed`. Environment-only packs now reach
    hydration, so this also keeps a malformed one from throwing out of
-   `bind-plan` or `resolve-pipeline`.
+   `bind-plan` or `resolve-pipeline`. Within a pack, a rule entry that is
+   not a map is left as given: `lookup-rule` map-destructures its
+   argument, so an odd-length list threw and an even-length list hydrated
+   into a rule preflight accepted. Preflight refuses such an entry as
+   `:quality-rule/unresolved`.
 
 Not in this PR: a caller that binds a decoded plan and runs it. The ETL
 runner keeps its `resolve-pipeline` path.
@@ -140,9 +144,10 @@ runner keeps its `resolve-pipeline` path.
    `:fault` anomaly, a dropped severity, an unchecked severity, an
    unchecked type-check type and unchecked supplied values each fail a
    test.
-5. `resolver-test`: an environment-only pack that is not a map, or whose
-   `:pack/rules` is a map, a set or a number, comes back from resolution
-   as given, for preflight to refuse as `:quality-pack/empty` or
+5. `resolver-test`: an environment-only pack that is not a map, whose
+   `:pack/rules` is a map, a set or a number, or whose rule entries are
+   lists of odd and even length, a vector and a string, comes back from
+   resolution as given, for preflight to refuse as `:quality-pack/empty` or
    `:quality-pack/malformed`. Hydrating them fails the test.
 
 ## Deployment Plan
