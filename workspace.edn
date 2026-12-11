@@ -30,7 +30,7 @@
             "agent-environments" {:alias "ae"
                                   :necessary ["agent-environment" "agent-environment-kubernetes"
                                               "agent-environment-readiness" "agent-worker"
-                                              "anomaly" "content-hash"
+                                              "anomaly" "audit-sink" "content-hash"
                                               "execution-grant" "file-durability"
                                               "kubernetes-target" "messages" "subprocess" "tenancy"]}
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
