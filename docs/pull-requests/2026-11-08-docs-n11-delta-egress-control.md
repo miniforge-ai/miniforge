@@ -232,7 +232,8 @@ Security Admission does not remove pods that were running when enforcement began
 the executor now binds it and the sentinel to nodes it chose and refuses the acquisition when a pod there has a field
 that Baseline forbids, outside a namespace the configuration leaves out (`N11D2.EG.31`, Test Obligation 26). These
 claims were checked against the Kubernetes authorization, Pod API reference, pod failure, and namespace-label
-enforcement pages.
+enforcement pages. §0.1 now names covert channels through shared resources, such as usage in node stats or timing,
+as out of scope: they carry little data per second, and closing them needs dedicated nodes.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.

@@ -44,6 +44,9 @@ proxy, so a tool that ignores `HTTPS_PROXY` has no route out.
 - This delta does NOT inspect traffic inside a plain tunnel. SNI is checked (§3.3), but a request whose inner
   Host names another site on the same CDN (domain fronting) is not.
 - This delta does NOT defend against a capsule escape through the shared host kernel.
+- This delta does NOT confine covert channels through shared resources: CPU, memory, disk and network usage visible
+  in node stats or metrics, and timing. They carry little data per second, and closing them needs dedicated nodes,
+  which §10 item 15 already allows as one way to comply.
 - This delta does NOT change local mode (N11 §7.1).
 
 ---
