@@ -83,11 +83,11 @@
 (defn- ^{:stratum 0} written-keywords
   "The keywords `form` writes, `data?` true when `form` is written: those
    `produced/form-keywords` finds, less the keys a fn destructures, which
-   its callers write."
+   its callers write, and a `defmethod`'s dispatch value, which it reads."
   [data? form]
-  (if (keyword? form)
-    (when data? [form])
-    (mapcat #(apply written-keywords %) (positions/children data? form))))
+  (cond (keyword? form) (when data? [form])
+        (and (seq? form) (= 'defmethod (positions/core-name (first form)))) (written-keywords data? (cons 'fn (drop 3 form)))
+        :else (mapcat #(apply written-keywords %) (positions/children data? form))))
 
 (defn- ^{:stratum 0} loaded-forms
   "What Clojure loads of `forms` (`platform/read-forms`): each reader
@@ -105,15 +105,25 @@
 (defn ^{:stratum 0} carries-route?
   "Whether this change routed `token` through `carrier` ({:ns :before
    :after}, keyword sets), a namespace the producer now requires: the
-   carrier writes the token now and either named it nowhere before or
-   was not among `required-before`, the namespaces the producer required
-   before. A carrier that already had it on a require that already
-   existed is coincidence. A nil `before` or `required-before`, unknown,
-   gains or adds nothing."
+   carrier writes the token now and either named it nowhere before, by
+   its namespace or through any alias (`base-names`), or was not among
+   `required-before`, the namespaces the producer required before. A
+   carrier that already had it on a require that already existed is
+   coincidence. A nil `before` or `required-before`, unknown, gains or
+   adds nothing."
   [token required-before {:keys [ns before after]}]
   (and (contains? after token)
-       (or (and before (not (contains? before token)))
+       (or (and before (not-any? #(contains? before %) [token (str "::" (name (keyword (subs token 1))))]))
            (and required-before (not (contains? required-before ns))))))
+
+(defn- ^{:stratum 0} base-names
+  "Every keyword `content` names, as written and as each platform reads
+   it (as `produced/names` reads them), nil when it cannot be read; an
+   auto-resolved one as `::` and its name, whatever alias it is read in."
+  [content]
+  (when-let [forms (platform/read-forms (str content))]
+    (into #{} (map #(if (str/starts-with? (str %) ":::") (str "::" (name %)) (str %)))
+          (mapcat produced/named-keywords (concat forms (platform/platform-forms forms))))))
 
 (defn- ^{:stratum 0} ns-source-paths
   "The non-test paths of `sources` that can declare `ns-name`."
@@ -144,15 +154,14 @@
 
 (defn ^{:stratum 1} carried-keywords
   "The keywords `content` writes (`written-keywords`) in the code Clojure
-   loads (`loaded-forms`) -- or those `keywords-of` finds in all it reads
-   -- an auto-resolved one read through its ns form's name and aliases;
-   nil when `content` cannot be read. Public for tests."
-  ([content] (carried-keywords #(mapcat (partial written-keywords false) (loaded-forms %)) content))
-  ([keywords-of content]
-   (let [decl (ns-form (loaded-forms (platform/read-forms (str content))))
-         aliases (into {:current (second decl)} (mapcat libspec-aliases) (ns-libspecs decl))]
-     (when-let [forms (platform/read-forms (str content) aliases)]
-       (into #{} (comp (map str) (remove #(str/starts-with? % "::"))) (keywords-of forms))))))
+   loads (`loaded-forms`), an auto-resolved one read through its ns form's
+   name and aliases; nil when `content` cannot be read. Public for tests."
+  [content]
+  (let [decl (ns-form (loaded-forms (platform/read-forms (str content))))
+        aliases (into {:current (second decl)} (mapcat libspec-aliases) (ns-libspecs decl))]
+    (when-let [forms (platform/read-forms (str content) aliases)]
+      (into #{} (comp (map str) (remove #(str/starts-with? % "::")))
+            (mapcat (partial written-keywords false) (loaded-forms forms))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -161,8 +170,7 @@
    declare `ns-name`, when it does (`declared-ns`), else nil -- nil too
    when several can, since which one Clojure loads turns on the
    classpath. After is the keywords it writes; before, every one its
-   base names as written and as each platform reads it (as
-   `produced/names` reads them), so no write the reading misses seems a
+   base names (`base-names`), so no write the reading misses seems a
    gain. Before is nil, unknown, unless the base tree's one such source
    declares `ns-name`, read from wherever the base held it, so a carrier
    moved from .cljc to .clj gains nothing. A changed path's after is
@@ -178,5 +186,5 @@
                                  (ns-source-paths @sources ns-name)))]
     (when (declares? after)
       {:path path :ns ns-name
-       :before (when (declares? before) (carried-keywords #(mapcat produced/named-keywords (concat % (platform/platform-forms %))) before))
+       :before (when (declares? before) (base-names before))
        :after (carried-keywords after)})))

@@ -309,7 +309,8 @@
 
 (deftest ^{:stratum 0} carried-keywords-are-produced-in-loaded-code
   (testing "given a keyword written → carried; only read, or destructured from an argument → not"
-    (is (= #{":k"} (route/carried-keywords "(ns a.b)\n(defn f [{:keys [i]} r] (assoc r :k (:j r)))"))))
+    (is (= #{":k"} (route/carried-keywords "(ns a.b)\n(defn f [{:keys [i]} r] (assoc r :k (:j r)))")))
+    (is (= #{":k"} (route/carried-keywords "(ns a.b)\n(defmethod f :j [x] {:k 1})")) "a method writes its body, not its dispatch value"))
   (testing "given a keyword written only in a comment body, a #_ form, a :cljs branch or a docstring → not carried; in a quoted comment → carried"
     (is (= #{":k"} (route/carried-keywords
                     (str "(ns a.b)\n(defn f \"Writes :j.\" [] (do (comment {:j 1}) {:k 1}))\n"
@@ -541,7 +542,7 @@
         (is (false? (:passed? result)))
         (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result))))))
     (doseq [gained ["#_{:skipped 0}" "(comment {:skipped 0})" "#?(:cljs (def example {:skipped 0}))"
-                    "(defn f [r] (:skipped r))" "(defn f [{:keys [skipped]}] skipped)"]]
+                    "(defn f [r] (:skipped r))" "(defn f [{:keys [skipped]}] skipped)" "(defmethod f :skipped [x] {})"]]
       (testing (str "given the same rename while that sibling gains the old key only in " gained " → still denied")
         (let [result (check-after (assoc (ledger-trap-files header) report "(ns ai.m.c.report)")
                                   (assoc (renamed-ledger header) report (str "(ns ai.m.c.report)\n" gained)))]
@@ -565,6 +566,14 @@
         (let [result (check-after (assoc (ledger-trap-files header) report base)
                                   (assoc (renamed-ledger header) report after))]
           (is (= [[":skipped" ["bb.edn"]]] (mapv (juxt :token :files) (:errors result)))))))
+    (doseq [[head base] [["(ns ai.m.c.report (:require [shared]))\n" "(alias 's 'shared)\n(def m {::s/skipped 0})"]
+                         ["(ns ai.m.c.report (:require #?(:clj [a :as s] :cljs [shared :as s])))\n" "(def m #?(:cljs {::s/skipped 0}))"]]
+            :let [cljc "components/c/src/ai/m/c/report.cljc" reader "components/r/src/ai/m/r/use.clj"]]
+      (testing (str "given a rename of :shared/skipped while that sibling rewrites " base " as :shared/skipped → still denied")
+        (let [result (check-after {trap-ledger (str header "(defn read-ledger [] {:shared/skipped 0})") cljc (str head base)
+                                   reader "(ns ai.m.r.use)\n(defn n [l] (:shared/skipped l))"}
+                                  {trap-ledger (str header "(defn read-ledger [] {:shared/torn 0})") cljc (str head "(def m {:shared/skipped 0})")})]
+          (is (= [[":shared/skipped" [reader]]] (mapv (juxt :token :files) (:errors result)))))))
     (doseq [other ["components/a/src/ai/m/c/report.cljc" "components/a/doc/ai/m/c/report.clj"]
             gainers [[other] [report other]]]
       (testing (str "given the same rename while " gainers " of report.clj and " other " gain the old key → still denied")
