@@ -21,6 +21,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.events :as events]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-config :as config]
    [ai.miniforge.pr-lifecycle.pr-poller :as poller]))
@@ -116,9 +117,12 @@
   "Create a PR monitor loop state atom from config. State on disk is kept
    per `:repo-slug` (owner/name), resolved from `:worktree-path` with gh when
    not given. `:state-error` holds the anomaly when it cannot be resolved or
-   its watermarks cannot be read; see `load-budget-from-disk!`."
+   its watermarks cannot be read; see `load-budget-from-disk!`. The
+   worktree's git configuration is approved here when none is
+   (`fix-trust/adopt!`): a later fix starts only while it is unchanged."
   [config]
   (let [merged      (merge default-config config)
+        _           (some-> (:worktree-path merged) fix-trust/adopt!)
         repo-slug   (or (:repo-slug merged)
                         (some-> (:worktree-path merged) poller/resolve-repo-slug))
         watermarks  (poller/load-watermarks repo-slug)

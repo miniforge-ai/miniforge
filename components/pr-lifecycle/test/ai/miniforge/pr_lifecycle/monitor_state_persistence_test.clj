@@ -26,6 +26,7 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.events :as events]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.monitor-budget :as budget]
    [ai.miniforge.pr-lifecycle.monitor-fix-guard :as fix-guard]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
@@ -149,6 +150,7 @@
     (with-redefs [fix-loop/run-fix-loop (fn [& _] (swap! fixes inc) {:success? true :commit-sha "abc123"})
                   fix-guard/checked-out-branch (constantly {:branch "feat/x" :sha "c1"})
                   fix-guard/dirty? (constantly false)
+                  fix-trust/admission-refusal! (constantly nil)
                   poller/post-comment   (fn [& _] (dag/ok {:comment-posted true}))]
       (let [result (handlers/handle-change-request monitor {:pr/number 42 :pr/branch "feat/x" :pr/sha "c1"}
                                                    {:category :change-request
@@ -176,6 +178,7 @@
     (with-redefs [fix-loop/run-fix-loop (fn [& _] (swap! fixes inc) {:success? true :commit-sha "abc123"})
                   fix-guard/checked-out-branch (constantly {:branch "feat/x" :sha "c1"})
                   fix-guard/dirty? (constantly false)
+                  fix-trust/admission-refusal! (constantly nil)
                   poller/post-comment   (fn [& _] (dag/ok {:comment-posted true}))]
       (testing "a monitor whose cached budget is stale does not start a fix once another spent it"
         (is (= :budget-exhausted (:reason (handlers/handle-change-request monitor-a {:pr/number 42 :pr/branch "feat/x" :pr/sha "c1"} change))))
@@ -196,6 +199,7 @@
     (with-redefs [fix-loop/run-fix-loop (fn [& _] (swap! fixes inc) {:success? true :commit-sha "abc123"})
                   fix-guard/checked-out-branch (constantly {:branch "feat/x" :sha "c1"})
                   fix-guard/dirty? (constantly false)
+                  fix-trust/admission-refusal! (constantly nil)
                   poller/post-comment   (fn [& _] (dag/ok {:comment-posted true}))]
       (testing "a budget exhausted under another monitor's lower limit stays exhausted"
         (is (= :budget-exhausted

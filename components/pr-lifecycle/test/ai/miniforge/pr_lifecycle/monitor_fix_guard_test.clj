@@ -24,6 +24,8 @@
    [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.pr-lifecycle.fix-loop :as fix-loop]
+   [ai.miniforge.pr-lifecycle.fix-loop-fixtures :refer [with-temp-home]]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.monitor-fix-guard :as sut]
    [ai.miniforge.pr-lifecycle.monitor-handlers :as handlers]
    [ai.miniforge.pr-lifecycle.monitor-state :as state]
@@ -32,7 +34,10 @@
    [ai.miniforge.release-executor.interface :as release]
    [babashka.fs :as fs]
    [babashka.process :as process]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing use-fixtures]]))
+
+;; A guard on a real checkout records its approved git configuration.
+(use-fixtures :each with-temp-home)
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -74,7 +79,8 @@
 (deftest ^{:stratum 1} fix-refusal-test
   (let [calls (atom 0)
         refusal (fn [head pushed & [pr-info]]
-                  (with-redefs [sut/checked-out-branch (constantly head)
+                  (with-redefs [fix-trust/admission-refusal! (constantly nil)
+                                sut/checked-out-branch (constantly head)
                                 sut/dirty? (constantly false)]
                     (:reason (sut/fix-refusal (config calls) (or pr-info pr-x) pushed))))]
     (testing "no generate-fn"
@@ -111,7 +117,8 @@
           budget-changed (atom false)
           [logger entries] (log/collecting-logger)
           monitor (atom {:config (assoc (config calls) :logger logger)})]
-      (with-redefs [sut/checked-out-branch (constantly {:branch "main" :sha "c1"})
+      (with-redefs [fix-trust/admission-refusal! (constantly nil)
+                    sut/checked-out-branch (constantly {:branch "main" :sha "c1"})
                     state/get-or-create-budget (fn [_ pr-number] (budget/create-budget pr-number {}))
                     state/change-budget! (fn [& _] (reset! budget-changed true))]
         (is (= :worktree-not-on-pr-branch
@@ -127,7 +134,8 @@
           fixes (atom 0)
           monitor (atom {:config (config (atom 0))
                          :evidence {:comments-addressed 0 :fixes-pushed []}})]
-      (with-redefs [sut/checked-out-branch (fn [_] {:branch "feat/x" :sha @head})
+      (with-redefs [fix-trust/admission-refusal! (constantly nil)
+                    sut/checked-out-branch (fn [_] {:branch "feat/x" :sha @head})
                     sut/dirty? (constantly false)
                     state/get-or-create-budget (fn [_ pr-number] (budget/create-budget pr-number {}))
                     state/change-budget! (fn [_ _ pr-budget f & _] (f pr-budget))
@@ -169,6 +177,21 @@
       (testing "the same commit, pushed by this monitor as a fix"
         (is (nil? (guard (git! dir "rev-parse" "HEAD")))))
       (finally (fs/delete-tree dir)))))
+
+(deftest ^{:stratum 2} quarantined-checkout-is-refused-before-git-status-test
+  (testing "a quarantined checkout is refused before git status, which can run a filter the configuration names"
+    (let [dir (temp-repo)
+          calls (atom 0)
+          statuses (atom 0)
+          pr-info (assoc pr-x :pr/sha (git! dir "rev-parse" "HEAD"))]
+      (try
+        (fix-trust/quarantine! dir :fix-head-moved {})
+        (with-redefs [sut/dirty? (fn [_] (swap! statuses inc) false)]
+          (is (= :fix-quarantined (:reason (sut/fix-refusal (assoc (config calls) :worktree-path dir)
+                                                            pr-info nil)))))
+        (is (zero? @statuses))
+        (is (zero? @calls))
+        (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 2} session-checkpoint-is-not-dirt-test
   (let [dir (temp-repo)

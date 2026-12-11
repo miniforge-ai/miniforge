@@ -31,7 +31,10 @@
   (:require
    [ai.miniforge.agent.interface :as agent]
    [ai.miniforge.logging.interface :as log]
+   [ai.miniforge.pr-lifecycle.fix-config :as fix-config]
+   [ai.miniforge.pr-lifecycle.fix-trust :as fix-trust]
    [ai.miniforge.pr-lifecycle.messages :as messages]
+   [ai.miniforge.pr-lifecycle.policy-eval.git-dir :as git-dir]
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.schema.interface :as schema]
    [babashka.process :as process]
@@ -46,10 +49,11 @@
 (defn ^{:stratum 0} git-output
   "Trimmed stdout of `git args` run in `dir`, or nil when git fails. The
    environment is `release/local-git-env`: an inherited GIT_DIR or
-   GIT_WORK_TREE would otherwise point git at another repository."
+   GIT_WORK_TREE would otherwise point git at another repository. No
+   hook, fsmonitor included, runs (`git-dir/hooks-disabled-args`)."
   [dir & args]
   (let [{:keys [exit out]} (apply process/sh {:dir (str dir) :env (release/local-git-env)}
-                                  "git" args)]
+                                  "git" (concat git-dir/hooks-disabled-args args))]
     (when (zero? exit)
       (str/trim out))))
 
@@ -150,13 +154,22 @@
    handler result (a schema/failure carrying :reason) explaining why not,
    after logging it. `config` is the monitor config (:worktree-path
    :generate-fn :logger); `pushed` is the commit this monitor pushed on
-   top of the PR's polled head (`pushed-head`), or nil."
+   top of the PR's polled head (`pushed-head`), or nil. The worktree's
+   admission (`fix-trust/admission-refusal!`) is checked before `git
+   status`, which can run a filter the configuration names."
   [{:keys [worktree-path generate-fn logger]} pr-info pushed]
   (let [{branch :pr/branch sha :pr/sha number :pr/number} pr-info
-        head (when generate-fn (checked-out-branch worktree-path))]
+        admission (when generate-fn
+                    (fix-trust/admission-refusal!
+                     worktree-path (fix-config/snapshot worktree-path (release/local-git-env))))
+        head (when (and generate-fn (not admission)) (checked-out-branch worktree-path))]
     (cond
       (not generate-fn)
       (refuse logger :no-generate-fn :monitor/fix-without-generate-fn {} {})
+
+      admission
+      (refuse logger (:reason admission) (:message-key admission) (:params admission)
+              (assoc (:data admission) :pr-number number))
 
       ;; hash-set, not a #{} literal: a literal of two equal values (both
       ;; nil, or a push recorded at the polled head) throws Duplicate key.

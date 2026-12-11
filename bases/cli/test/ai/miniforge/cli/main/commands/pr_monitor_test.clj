@@ -27,6 +27,7 @@
      (f) nil-author path                   → shared/exit! 1
      (g) fresh --author path               → run-monitor!, no work-list load
      (h) relative --repo                   → the monitor gets the canonical path
+     (i) --approve-config                  → key names printed, no monitor
    Both paths that start a monitor hand it a generate-fn, the
    --trusted-authors set and the operator logger; the LLM client is a
    mock, never the host's config."
@@ -44,6 +45,7 @@
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.cli.workflow-runner.context :as context]
+   [ai.miniforge.config.interface :as mf-config]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.logging.interface :as logging]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]
@@ -202,6 +204,32 @@
         (run-cmd {:author "alice" :repo rel}))
       (is (not (fs/absolute? rel)))
       (is (= (str dir) (:worktree-path @seen))))))
+
+;; (i) --approve-config
+(deftest ^{:stratum 1} approve-config-prints-the-key-names-test
+  (testing "(i) --approve-config: the checkout's git config is approved, each key printed with subsections as *, and no monitor starts"
+    (let [home    (fs/create-temp-dir {:prefix "pr-monitor-home-"})
+          dir     (fs/create-temp-dir {:prefix "pr-monitor-repo-"})
+          git-env (into {} (remove #(str/starts-with? (key %) "GIT_")) (System/getenv))
+          {:keys [msgs] print-fn :fn} (capturing-msgs)
+          started (atom false)]
+      (try
+        (process/sh {:dir (str dir) :env git-env} "git" "init" "-q")
+        (process/sh {:dir (str dir) :env git-env} "git" "config" "url.https://u:fake-pass@host/.insteadOf" "fake")
+        (with-redefs [mf-config/miniforge-home       (constantly (str home))
+                      pr-lifecycle/create-pr-monitor (fn [_] (reset! started true) (fake-monitor))
+                      app-config/pr-monitor-config   (constantly cli-cfg)
+                      shared/exit!                   (fn [code] (throw (exit-ex code)))
+                      display/print-info             print-fn
+                      display/print-error            print-fn
+                      messages/t                     noop-t]
+          (is (nil? (run-cmd {:approve-config true :repo (str dir)}))))
+        (is (some #{"  url.*.insteadof"} @msgs))
+        (is (not-any? #(str/includes? % "fake-pass") @msgs))
+        (is (not @started))
+        (finally
+          (fs/delete-tree home)
+          (fs/delete-tree dir))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

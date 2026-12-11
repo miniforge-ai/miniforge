@@ -20,7 +20,8 @@
 
    Stratified design (3 layers; constants and shell primitives live in
    pr-monitor-primitives):
-     Layer 0  monitor session (run-monitor!) and its helpers
+     Layer 0  monitor session (run-monitor!), config approval
+              (approve-config!) and their helpers
      Layer 1  work-list resume (resume-from-worklist!)
      Layer 2  entry point (pr-monitor-cmd)"
   (:require
@@ -83,6 +84,24 @@
   (some->> (seq (keep :pr/poll-interval prs))
            (apply min)
            (* prim/ms-per-second)))
+
+(defn- ^{:stratum 0} approve-config!
+  "Approve the git configuration of the checkout at `repo-path` as the
+   one the monitor's fixes may run with, and clear its quarantine,
+   printing the key names approved so the operator sees what they
+   accept. Exits 1 when it cannot."
+  [repo-path]
+  (let [path   (.getCanonicalPath (io/file repo-path))
+        result (pr-lifecycle/approve-fix-config! path)]
+    (if (anomaly/anomaly? result)
+      (do (display/print-error (messages/t :pr/monitor-approve-failed {:error (:anomaly/message result)}))
+          (shared/exit! 1))
+      (do (display/print-info (messages/t :pr/monitor-config-approved
+                                          {:dir path :count (count (:keys result))}))
+          (run! #(display/print-info (str "  " %)) (:keys result))
+          (when-let [cleared (:cleared result)]
+            (display/print-info (messages/t :pr/monitor-quarantine-cleared
+                                            {:reason (name (:reason cleared))})))))))
 
 ;; Monitor session — compose the primitives with pr-lifecycle calls
 (defn- ^{:stratum 0} run-monitor!
@@ -185,15 +204,21 @@
    an OWNER, MEMBER or COLLABORATOR association.
    Without --author: resumes from a persisted work-list, using --repo (or
    cwd) as the repo path for work-list key derivation.
+   With --approve-config: approves the git configuration of --repo (or
+   cwd) for the monitor's fixes, clears its quarantine, and returns.
 
    Returns normally when the work-list is empty after pruning (exit 0).
    Calls shared/exit! 1 when no work-list exists and no --author is supplied."
   [opts]
-  (let [{:keys [author poll-interval repo]} opts
+  (let [{:keys [author poll-interval repo approve-config]} opts
         cli-cfg   (app-config/pr-monitor-config)
         cwd       (System/getProperty "user.dir")
         repo-path (or repo cwd)]
-    (if author
+    (cond
+      approve-config
+      (approve-config! repo-path)
+
+      author
       (let [login    (posting-login)
             resolved (resolve-author author login (:default-self-author cli-cfg))
             poll-ms  (parse-poll-interval poll-interval cli-cfg)
@@ -204,6 +229,8 @@
                               :self-author (or login resolved)}
                        poll-ms (assoc :poll-interval-ms poll-ms))]
         (run-monitor! mon-opts resolved opts))
+
+      :else
       (resume-from-worklist! repo-path cli-cfg opts))))
 
 ;------------------------------------------------------------------------------ Rich Comment

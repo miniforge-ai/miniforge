@@ -643,7 +643,8 @@
     :spec {:author          {:alias :a}
            :poll-interval   {:alias :p}
            :repo            {}
-           :trusted-authors {}}}
+           :trusted-authors {}
+           :approve-config  {:coerce :boolean}}}
 
    ;; N13 §2.2 Standards Reviewer auto-trigger (single-pass v0)
    {:cmds ["pr" "review-monitor"]
