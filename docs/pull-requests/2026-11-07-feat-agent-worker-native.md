@@ -72,16 +72,25 @@ expose real capability differences.
    A failed status line or stream read is returned as it is: inspect, usage and steering do not
    turn it into an unknown state, an empty stream or `native-session-unknown`. Only a stream not
    written yet (`:not-found`) reads as empty.
-   A turn launches once. The launch line claims the turn by making `launch/` and records the
-   wrapper's pid in it; a retry after a lost reply returns that pid and writes and starts nothing,
-   so it cannot overwrite a running turn's stream or exit files.
-   This covers the first turn too, through a new `recover` worker call: when a start failed with
-   `:call/may-still-run?`, an identical start (the lifecycle, which this PR changes) first asks
-   the worker what that start launched, under the current environment lease alone, since nothing
-   new starts; only when it launched nothing do the launch checks, spend included, run again
-   before a new launch. An uncertain start stays uncertain until a session replaces it, so a failed
-   retry (a read failure, or a launch line run before the first recorded its pid) leaves it
-   retryable, and a recorded session is never replaced by a later failure.
+   A turn launches once. Each call stages the turn's inputs in a directory of its own; the launch
+   line claims the turn by making `launch/`, and only the call that made it moves its inputs in and
+   starts the harness, so a retry never rewrites what a running harness reads. That call records the
+   wrapper's pid in `launch/` and prints the pid it started, not the file. A retry after a lost
+   reply returns the recorded pid and starts nothing; one that finds the turn claimed with no pid
+   yet removes its staged inputs and fails with `launch-in-flight`, marked `:call/may-still-run?`.
+   A new `recover` worker call reads what a start or steer that failed with `:call/may-still-run?`
+   launched, under the current environment lease alone, since nothing new starts. The lifecycle
+   (this PR changes it) calls it on an identical start, and on a steer with the same text after an
+   uncertain steer, which it now records; only when nothing launched do the launch or turn checks,
+   spend included, run again before a new launch. A steer with other text is refused with
+   `turn-uncertain`, since the turn may be running the first text. An uncertain start or steer stays
+   uncertain until a session replaces it, so a failed retry leaves it retryable, and a recorded
+   session is never replaced by a later failure.
+   The recorded pid that recovery reads is in the workspace, which the harness can write, so after a
+   lost reply a harness can point it at another process group. That gives it nothing it lacks: like
+   a tool that calls `setsid` itself, its processes then go untracked, and releasing the environment
+   is what stops them. Keeping that record out of the harness's reach needs the environment to run
+   the controller's commands under an identity the harness cannot write as.
 6. `config/agent-worker/native.edn` is validated against `schema/NativeConfig` when first read:
    backend, settings-file flag, tool list, every capability and a positive command timeout. Codex
    may declare only `:budget/none` and `:steering/none`, since its llm command line takes neither a
@@ -110,13 +119,14 @@ timeout and a missing capability are
 refused with the key named, and so are Codex settings that claim a budget or steering, and
 Codex's settings stored under the Claude key. The status line checks the wrapper before the exit file. A timed-out
 status line and a failed stream read reach the
-caller as those failures. A steer whose launch reply is lost is
-retried without a second launch: the retry returns the pid the first recorded. A start whose
-first launch reply is lost stays uncertain across a retry that finds no pid, and is then recovered
-through the public API with no spend grant. In the pinned busybox
-image the generated lines ran end to end: the group id equalled the wrapper pid, a second launch
-printed the same pid, and after cancel the status stayed `running` while a child ignoring TERM
-lived, then read the recorded 143; a unit test checks the status line where `/proc` exists. In the pinned
+caller as those failures. A start or steer whose first launch reply is lost stays uncertain across
+a retry that finds the turn claimed and no pid, and is then recovered through the public API with
+no spend grant and no second launch; a steer with other text is refused meanwhile. In the pinned
+busybox image the generated lines ran end to end: the group id equalled the wrapper pid, a second
+launch printed the same pid and left the first prompt in place, a launch line that found the turn
+claimed with no pid exited 75 and removed its staged inputs, and after cancel the status stayed
+`running` while a child ignoring TERM lived, then read the recorded 143. The launch lines behaved
+the same under dash and bash; a unit test checks the status line where `/proc` exists. In the pinned
 busybox image, an unreaped
 wrapper read `running` under `kill -0` and its recorded exit under the `/proc` state. The llm parser
 test checks the

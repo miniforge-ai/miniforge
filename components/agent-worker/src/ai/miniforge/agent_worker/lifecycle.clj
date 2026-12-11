@@ -28,7 +28,8 @@
    [ai.miniforge.agent-worker.refusal :as refusal]
    [ai.miniforge.agent-worker.schema :as schema]
    [ai.miniforge.agent-worker.session :as session]
-   [ai.miniforge.anomaly.interface :as anomaly]))
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.content-hash.interface :as content-hash]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -42,11 +43,19 @@
    :session/process-ref (:native/process-ref native)
    :session/turn turn})
 
-(defn- ^{:stratum 0} uncertain-start?
-  "Whether `record`'s start failed after it may have reached the
-   environment (`:call/may-still-run?`), so the worker may have launched."
-  [record]
-  (true? (get-in record [:record/result :anomaly/data :call/may-still-run?])))
+(defn- ^{:stratum 0} may-still-run?
+  "Whether `result` failed after it may have reached the environment
+   (`:call/may-still-run?`), so the worker may have launched."
+  [result]
+  (true? (get-in result [:anomaly/data :call/may-still-run?])))
+
+(defn- ^{:stratum 0} steered-session
+  "`session`'s next turn, from the native references that turn launched."
+  [session native]
+  (assoc session
+         :session/native-id (or (:native/id native) (:session/native-id session))
+         :session/process-ref (:native/process-ref native)
+         :session/turn (inc (:session/turn session))))
 
 (defn- ^{:stratum 0} unless-started
   "`record` with `result` as its start result when none is recorded, or
@@ -130,7 +139,7 @@
   [wc acting worker handle submission]
   (let [binding (:submission/binding submission)
         ready (when worker (env/readiness (:env/controller handle) acting (:env/lease handle)))
-        native (when (:readiness/ready? ready) (protocol/recover worker handle submission))]
+        native (when (:readiness/ready? ready) (protocol/recover worker handle submission 1))]
     (cond
       (nil? worker) (refusal/reason-anomaly :anomalies.agent-worker/worker-unavailable {})
       (anomaly/anomaly? ready) ready
@@ -151,6 +160,28 @@
                  (session-for binding (get-in submission [:submission/config :config/worker]) native 1))]
     (controller/settle! wc binding (partial unless-started result))
     (:record/result (controller/record wc binding))))
+
+(defn- ^{:stratum 1} recovered-turn
+  "For a steer after one that failed but may still have launched the next
+   turn: that turn, read under the current lease alone since nothing new
+   starts, recorded as the session and returned. nil when no steer is
+   uncertain or it launched nothing, so the steer goes through every turn
+   check and launches. A steer with other text is refused, since the turn
+   may be running the first text; a failed read leaves the steer uncertain."
+  [wc session worker handle text]
+  (let [binding (:session/binding session)
+        record (controller/record wc binding)
+        uncertain (:record/uncertain-turn record)
+        same? (= (content-hash/content-hash text) (:turn/text-digest uncertain))
+        native (when (and uncertain same?)
+                 (protocol/recover worker handle (:record/submission record) (:turn/number uncertain)))
+        steered (when (and native (not (anomaly/anomaly? native))) (steered-session session native))]
+    (when steered (controller/settle! wc binding #(controller/turn-settled % session steered nil)))
+    (cond
+      (nil? uncertain) nil
+      (not same?) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
+      steered (:record/result (controller/record wc binding))
+      :else native)))
 
 (defn- ^{:stratum 1} with-session
   "Run `(f worker handle)` for a recorded session. `check` is `:check/ready`
@@ -181,10 +212,10 @@
         reserved? (and (nil? refused) (controller/reserve-turn! wc session))
         submission (:record/submission (controller/record wc binding))
         native (when reserved? (protocol/send-input! worker handle submission session text))
-        steered (when (and native (not (anomaly/anomaly? native)))
-                  (assoc (session-for binding (:session/worker session) native (inc (:session/turn session)))
-                         :session/native-id (or (:native/id native) (:session/native-id session))))]
-    (when reserved? (controller/settle! wc binding #(controller/turn-settled % steered)))
+        steered (when (and native (not (anomaly/anomaly? native))) (steered-session session native))
+        uncertain (when (may-still-run? native)
+                    {:turn/number (inc (:session/turn session)) :turn/text-digest (content-hash/content-hash text)})]
+    (when reserved? (controller/settle! wc binding #(controller/turn-settled % session steered uncertain)))
     (cond
       refused refused
       (not reserved?) (refusal/reason-anomaly :anomalies.agent-worker/turn-in-progress {})
@@ -205,7 +236,7 @@
         refused (or (admission/binding-refusal acting lease binding)
                     (admission/config-refusal binding (:submission/config submission)))
         first-seen (when-not refused (session/submission-decision (controller/record wc binding) submission))
-        retry? (and (= :duplicate (:decision/kind first-seen)) (uncertain-start? (controller/record wc binding)))
+        retry? (and (= :duplicate (:decision/kind first-seen)) (may-still-run? (:record/result (controller/record wc binding))))
         handle (controller/env-handle wc acting binding)
         recovered (when retry? (recovered-start wc acting (worker-for wc (:submission/config submission)) handle submission))
         relaunch? (and retry? (nil? recovered))
@@ -228,7 +259,8 @@
 
 (defn ^{:stratum 2} send-input!
   [wc acting grant session text]
-  (with-session wc acting session :check/ready #(next-turn wc acting grant session %1 %2 text)))
+  (with-session wc acting session :check/ready
+    #(or (recovered-turn wc session %1 %2 text) (next-turn wc acting grant session %1 %2 text))))
 
 (defn ^{:stratum 2} request-cancel!
   [wc acting session]

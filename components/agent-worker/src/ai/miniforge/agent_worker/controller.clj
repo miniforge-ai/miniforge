@@ -59,13 +59,19 @@
     record))
 
 (defn ^{:stratum 0} turn-settled
-  "`record` with its turn reservation cleared and, when the turn started,
-   `steered` as its session and the session it replaced kept in
-   `:record/earlier`."
-  [record steered]
-  (cond-> (dissoc record :record/turn-starting?)
-    steered (update :record/earlier (fnil conj []) (:record/result record))
-    steered (assoc :record/result steered)))
+  "`record` with its turn reservation cleared, and changed only while it
+   still holds `session`. When the turn started, `steered` becomes its
+   session, the one it replaced is kept in `:record/earlier` and any
+   uncertain steer is cleared. When the steer failed but may still have
+   launched, `uncertain` is kept in `:record/uncertain-turn` until a retry
+   settles it; a plain failure leaves that as it was."
+  [record session steered uncertain]
+  (let [current? (= session (:record/result record))]
+    (cond-> (dissoc record :record/turn-starting?)
+      (and current? steered) (-> (update :record/earlier (fnil conj []) session)
+                                 (assoc :record/result steered)
+                                 (dissoc :record/uncertain-turn))
+      (and current? uncertain (not steered)) (assoc :record/uncertain-turn uncertain))))
 
 (defn ^{:stratum 0} turns
   "Every session of `record`'s attempt, oldest first: the turns steering

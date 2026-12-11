@@ -31,10 +31,11 @@
   (start! [worker env submission]
     "Launch the attempt without waiting for it to end. Returns
      `{:native/id s-or-nil :native/process-ref s}` or an anomaly.")
-  (recover [worker env submission]
-    "After a start failed with `:call/may-still-run?`: the native references
-     of what that start launched, nil when it launched nothing, or an
-     anomaly when that cannot be told. It starts nothing.")
+  (recover [worker env submission turn]
+    "After a start (`turn` 1) or a steer failed with `:call/may-still-run?`:
+     the native references of what it launched as `turn`, nil when it
+     launched nothing, or an anomaly when that cannot be told. It starts
+     nothing.")
   (inspect [worker env session]
     "The session's `Status`.")
   (send-input! [worker env submission session text]

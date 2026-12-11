@@ -155,15 +155,26 @@
         (is (= :unavailable (:anomaly/type (worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on."))))))))
 
 (deftest ^{:stratum 1} test-a-turn-whose-launch-reply-was-lost-launches-once
-  (testing "given a steer whose launch reply is lost after dispatch → the retry returns the recorded pid and starts nothing"
-    (let [w (nf/native-world :worker/claude :launch-reply)
-          session (fx/start! w (fx/config :worker/claude) 1 prompt)
-          steer (partial worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on.")]
-      (nf/write-stream! w claude-result)
-      (is (anomaly/anomaly? (steer)))
+  (let [w (nf/native-world :worker/claude :launch-reply)
+        session (fx/start! w (fx/config :worker/claude) 1 prompt)
+        steer (fn [grant text] (worker/send-input! (:wc w) (:acting w) grant session text))
+        uncertain? #(true? (get-in % [:anomaly/data :call/may-still-run?]))
+        second-launches #(count (filter (fn [s] (str/includes? s nf/second-turn-dir)) (nf/launched-scripts w)))]
+    (nf/write-stream! w claude-result)
+    (is (uncertain? (steer (:spend w) "Go on.")))
+    (testing "given a retry whose launch line finds the turn claimed and no pid yet → still uncertain"
+      (is (uncertain? (steer (:spend w) "Go on.")))
+      (is (= 2 (second-launches))))
+    (testing "given other text → refused, since the turn may be running the first"
+      (is (= :anomalies.agent-worker/turn-uncertain (reason (steer (:spend w) "Stop."))))
+      (is (= 2 (second-launches))))
+    (testing "given the pid recorded and no spend grant any more → the same steer recovers the turn, nothing launched"
       (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/second-turn-dir "/launch/pid") "4343\n")
-      (is (= (str nf/second-turn-dir "#4343") (:session/process-ref (steer))))
-      (is (= 1 (count (filter #(str/includes? % nf/second-turn-dir) (nf/launched-scripts w))))))))
+      (let [steered (steer nil "Go on.")]
+        (is (= (str nf/second-turn-dir "#4343") (:session/process-ref steered)))
+        (is (= 2 (:session/turn steered)))
+        (is (not (anomaly/anomaly? (worker/inspect (:wc w) (:acting w) steered))) "the recovered turn is the recorded session"))
+      (is (= 2 (second-launches))))))
 
 (deftest ^{:stratum 1} test-a-resumed-turn-gets-only-the-budget-earlier-turns-left
   (let [steer (fn [stream]
