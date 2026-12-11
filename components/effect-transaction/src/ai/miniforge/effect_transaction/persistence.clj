@@ -111,9 +111,10 @@
    Instant as a later read gives it back, through `publish!`. Returns that
    record, so it can be the next transition's expected value. Refuses as
    `:invalid-input`, writing nothing, a record nested past
-   `wire-text/max-depth` or holding more than `wire-text/max-parts` parts,
-   which could overflow the stack or never end, checked before anything
-   walks it; and one `encode` returns nil for."
+   `wire-text/max-depth`, holding more than `wire-text/max-parts` parts, or
+   holding a symbol or keyword whose printed text does not read back as
+   itself, which could overflow the stack or never end, checked before
+   anything walks it; and one `encode` returns nil for."
   [^File target record encode publish!]
   (let [^File tmp (temp-file target)]
     ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
@@ -174,7 +175,9 @@
 
 (defn ^{:stratum 2} replace!
   "Replace a record with a lifecycle change. Not checked like `create!`:
-   refusing a change would leave a fired effect's outcome unrecorded."
+   refusing a change would leave a fired effect's outcome unrecorded. It
+   still gets `persist!`'s refusals, which include a symbol or keyword that
+   does not read back as itself."
   [dir record]
   (persist! (record-file dir (:effect/id record)) record stored-bytes/encode move-target!))
 

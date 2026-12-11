@@ -78,20 +78,6 @@
   {:effect/outcome :succeeded
    :effect/observed observed})
 
-(defn ^{:stratum 0} proposal-holding
-  "The merge proposal with `nested` as one of its values."
-  [nested]
-  (assoc fixture/merge-proposal :test/nested nested))
-
-(defn ^{:stratum 0} propose-in-new-store!
-  "Propose `proposal` in an empty store: the result, and the records the
-   store holds after."
-  [proposal]
-  (let [dir (fixture/tmp-dir)
-        result (fixture/propose-merge! dir (fixture/merge-grant) proposal)]
-    {:result result
-     :records (fx/list-records dir)}))
-
 (deftest ^{:stratum 0} parts-past-the-bound-are-refused-test
   (testing "a value of exactly max-parts parts, itself one of them, is within it"
     (is (nil? (wire-text/past-bound (vec (repeat (dec wire-text/max-parts) 0))))))
@@ -115,7 +101,7 @@
   ;; The store must refuse it without realizing the rest.
   (let [levels (- wire-text/max-depth proposal-value-depth)
         nested (wrapped (repeat levels vector) (repeat :leaf))
-        pending (future (propose-in-new-store! (proposal-holding nested)))
+        pending (future (fixture/propose-in-new-store! (fixture/proposal-holding nested)))
         {:keys [result records]} (deref pending check-timeout-ms timed-out)]
     (future-cancel pending)
     (is (not= ::timed-out result) "the store answered before the timeout")
@@ -124,14 +110,14 @@
 
 (deftest ^{:stratum 1} proposal-nested-far-past-the-bound-is-refused-test
   (let [nested (wrapped (repeat far-past-the-bound vector) :leaf)
-        {:keys [result records]} (propose-in-new-store! (proposal-holding nested))]
+        {:keys [result records]} (fixture/propose-in-new-store! (fixture/proposal-holding nested))]
     (is (= :invalid-input (:anomaly/type result)))
     (is (= too-deep-subtype (anomaly/subtype result)))
     (is (= [] records) "nothing was recorded")))
 
 (deftest ^{:stratum 1} infinite-sequence-above-the-bound-is-refused-test
   ;; Every item sits within max-depth, so only the part count ends the walk.
-  (let [pending (future (propose-in-new-store! (proposal-holding (repeat :leaf))))
+  (let [pending (future (fixture/propose-in-new-store! (fixture/proposal-holding (repeat :leaf))))
         {:keys [result records]} (deref pending check-timeout-ms timed-out)]
     (future-cancel pending)
     (is (not= ::timed-out result) "the store answered before the timeout")
@@ -143,21 +129,21 @@
 (deftest ^{:stratum 2} record-at-the-bound-stores-and-reads-back-test
   (doseq [depth (distinct [signing-max-depth wire-text/max-depth])]
     (testing (str "nested to depth " depth)
-      (let [proposal (proposal-holding (nested-at proposal-value-depth depth (cycle each-kind)))
-            {:keys [result records]} (propose-in-new-store! proposal)]
+      (let [proposal (fixture/proposal-holding (nested-at proposal-value-depth depth (cycle each-kind)))
+            {:keys [result records]} (fixture/propose-in-new-store! proposal)]
         (is (= proposal (:effect/proposal result)))
         (is (= [result] records) "it reads back as stored")))))
 
 (deftest ^{:stratum 2} record-one-level-past-the-bound-is-refused-test
   (testing "every kind of collection counts one level"
     (let [nested (nested-at proposal-value-depth past-the-bound (cycle each-kind))
-          {:keys [result records]} (propose-in-new-store! (proposal-holding nested))]
+          {:keys [result records]} (fixture/propose-in-new-store! (fixture/proposal-holding nested))]
       (is (= :invalid-input (:anomaly/type result)))
       (is (= too-deep-subtype (anomaly/subtype result)))
       (is (= [] records))))
   (testing "a Java list counts: the printer writes it as an EDN vector"
     (let [nested (nested-at proposal-value-depth past-the-bound (repeat as-java-list))
-          {:keys [result records]} (propose-in-new-store! (proposal-holding nested))]
+          {:keys [result records]} (fixture/propose-in-new-store! (fixture/proposal-holding nested))]
       (is (= too-deep-subtype (anomaly/subtype result)))
       (is (= [] records)))))
 

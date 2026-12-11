@@ -39,7 +39,10 @@
    nesting, so a value nested deep enough overflows the stack, and a
    StackOverflowError is an Error that callers catching Exception do not
    catch. `past-bound` checks a value against `max-depth` and `max-parts`
-   without recursing; the store calls it before it normalizes or prints a record."
+   without recursing; the store calls it before it normalizes or prints a record.
+   A symbol or keyword prints unescaped, so its text can hold forms nested far
+   deeper than the value; `past-bound` also refuses one whose text does not
+   read back as itself."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.effect-transaction.messages :as msg]
@@ -69,6 +72,28 @@
    sequence nested less than `max-depth` deep is refused instead of walked
    forever."
   1000000)
+
+(defn- ^{:stratum 0} unreadable-name?
+  "True when `v` is a symbol or keyword whose printed text does not read back
+   as `v`. The printer writes a name's text unescaped, so one name can print
+   as many forms, nested past `max-depth`. Text that starts with whitespace,
+   a comma, a dispatch `#` or another EDN reader macro character is refused
+   unread: the reader would skip it or open a form there. The reader reads
+   any other text as one token, without recursing, and stops where the
+   token ends, so text holding more than the name reads back as another
+   value."
+  [v]
+  (and (ident? v)
+       (let [text (str v)
+             start (first text)]
+         (or (nil? start)
+             (Character/isWhitespace (char start))
+             (contains? #{\, \# \" \; \^ \( \) \[ \] \{ \} \\} start)
+             ;; Plain try: effect-transaction has no slingshot dependency
+             ;; (rule 211, case 1). The reader throws for an invalid token.
+             (try
+               (not= v (edn/read-string text))
+               (catch Exception _ true))))))
 
 (defn- ^{:stratum 0} children
   "The values one level below `v`: a map's keys and values, and a set's or
@@ -144,17 +169,20 @@
   [record bound]
   (let [[subtype message] (case bound
                             :depth [:anomalies.effect-transaction/too-deep :store/too-deep]
-                            :parts [:anomalies.effect-transaction/too-large :store/too-large])]
+                            :parts [:anomalies.effect-transaction/too-large :store/too-large]
+                            :name [:anomalies.effect-transaction/unreadable-name :store/unreadable-name])]
     (anomaly/sub-anomaly :invalid-input subtype (msg/t message {:max-depth max-depth :max-parts max-parts})
                          {:effect/id (:effect/id record)
                           :effect/max-depth max-depth
                           :effect/max-parts max-parts})))
 
 (defn ^{:stratum 1} past-bound
-  "Nil when `value` is within both bounds; else the one it passes. `:depth`
-   when a part sits deeper than `max-depth`, `value` itself at depth 0 and its
-   `children` one level below it. `:parts` when it holds more than
-   `max-parts` parts, `value` counted as one. The walk keeps, on the heap, one
+  "Nil when `value` is within the store's bounds; else the one it passes.
+   `:depth` when a part sits deeper than `max-depth`, `value` itself at depth
+   0 and its `children` one level below it. `:parts` when it holds more than
+   `max-parts` parts, `value` counted as one. `:name` when a part is a symbol
+   or keyword whose printed text does not read back as itself, since that
+   text can nest deeper than the part. The walk keeps, on the heap, one
    frame per level: a depth and the parts at that depth not yet visited. It
    takes one part at a time, so it neither recurses nor realizes more of a
    collection than it visits: an infinite sequence is refused at the bound,
@@ -168,6 +196,7 @@
         (empty? parts) (recur (pop frames) taken)
         (< max-depth depth) :depth
         (= max-parts taken) :parts
+        (unreadable-name? (first parts)) :name
         :else (recur (conj (pop frames)
                            [depth (rest parts)]
                            [(inc depth) (children (first parts))])

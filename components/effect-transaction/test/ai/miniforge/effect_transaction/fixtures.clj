@@ -118,7 +118,21 @@
                    :proposal proposal}
                   now))))
 
+(defn ^{:stratum 1} proposal-holding
+  "The merge proposal with `v` as one of its values."
+  [v]
+  (assoc merge-proposal :test/value v))
+
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} propose-in-new-store!
+  "Propose `proposal` in an empty store: the result, and the records the
+   store holds after."
+  [proposal]
+  (let [dir (tmp-dir)
+        result (propose-merge! dir (merge-grant) proposal)]
+    {:result result
+     :records (fx/list-records dir)}))
 
 (defn ^{:stratum 2} merge-case!
   "Create one grant and its exactly bound durable proposal."
