@@ -177,11 +177,18 @@ own still holds the pipe until the stream's timeout, as before.
 
 ### New tests
 
+Tests that take 100 ms or more, waiting out the ownership margin or a grace period, are in the miniforge
+project's integration tests, which `bb test:integration` runs in CI. The quick cases stay in the component
+tests. The two share helpers through `subprocess.group-fixtures` and `llm.agent-process-fixtures`, which the
+project's `:integration` alias puts on its classpath.
+
 1. `subprocess.termination-guard-test` calls the checks as pure functions and sends no signal. It covers
    every refusal, member filtering (pid 1, this process, other groups) and the `ps` listing. Every pid
    comes from this process, its oldest ancestor or a child the test starts.
-2. `subprocess.termination-group-test` uses only children the test starts, through the same launcher the
-   llm client uses. No pid is written by hand; each is read from a child's output.
+2. `subprocess.termination-group-test` (cases 3 to 5) and the project's
+   `subprocess.termination-group-integration-test` (cases 1, 2 and 6) use only children the test starts,
+   through the same launcher the llm client uses. No pid is written by hand; each is read from a child's
+   output.
    1. A leader in its own session starts a child that ignores SIGTERM and a detached grandchild, and
       exits 0: `stop-group!` stops both, the child by SIGKILL (`{:stopped? true :members 2}`). The leader
       exits only once both started more than the ownership margin ago, by their own start times, as
@@ -203,10 +210,11 @@ own still holds the pipe until the stream's timeout, as before.
    8. `termination-guard-test/interrupted-listing-test`: with this thread interrupted, the listing is nil and
       the interrupt is set again. That the ps is stopped is not asserted: `ps -A` exits within milliseconds
       on its own, so the check would pass either way.
-3. `llm.agent-process-exit-test/test-an-exited-agent-leaves-nothing-in-its-group` starts a stub agent
+3. Items 3 to 6 are in the project's `llm.agent-process-exit-integration-test`.
+   `test-an-exited-agent-leaves-nothing-in-its-group` starts a stub agent
    through `agent-processes/start!`. The stub starts a child and a detached grandchild that holds its
    stdout, then exits 0. Both are stopped, and its stdout reaches EOF.
-4. `llm.agent-process-exit-test/test-the-exit-stop-waits-for-a-group-stop-in-progress`: a stub agent exits,
+4. `test-the-exit-stop-waits-for-a-group-stop-in-progress`: a stub agent exits,
    leaving a child that ignores SIGTERM, so its group stop runs for the grace period. The exit hook's wait
    returns only after both processes are gone.
 5. `test-the-exit-stop-waits-for-a-group-stop-not-yet-begun`: a stub agent exits and leaves the registry
@@ -215,8 +223,8 @@ own still holds the pipe until the stream's timeout, as before.
 6. `test-the-exit-stop-waits-for-a-group-stop-whose-thread-has-not-started`: a stop is enrolled and its
    thread held from starting. The wait runs to its bound; once the thread runs, the stop is delivered and
    leaves the pending set. `stop-group!` is stubbed.
-7. `test-a-failed-launch-leaves-no-stop-pending`: a launch the closed registry refuses throws
-   `:anomalies/interrupted` and leaves no stop pending.
+7. `llm.agent-process-exit-test/test-a-failed-launch-leaves-no-stop-pending`: a launch the closed registry
+   refuses throws `:anomalies/interrupted` and leaves no stop pending.
 8. `subprocess.termination-guard-test/ownership-test` calls `stop-group!` with both listings, the leader's
    pid lookup and the member handles stubbed; the stub handles record signals and reach no process. The
    configured margin is at least 1 s. A member that started at least the margin before the exit, exactly at
@@ -236,14 +244,18 @@ own still holds the pipe until the stream's timeout, as before.
    refused as `:session-unknown`, even for a member in the session that was read; the pid read on the third
    listing is kept; with no session ids, one listing and no `:session`. `group-leader-start-before-listing-test`:
    a handle that has no start time once the stubbed listing has run keeps the one read before it.
-   `termination-group-test/an-exited-leaders-group-is-stopped-test` also checks that where ps gives session
-   ids, the real leader's `:session` is its own pid.
+   `termination-group-integration-test/an-exited-leaders-group-is-stopped-test` also checks that where ps
+   gives session ids, the real leader's `:session` is its own pid.
 10. `subprocess.config-test/load-termination-config-test`: the margin loads as 1000 ms and as the default
     when the key is left out; 999, 0 and a string throw at load.
 
 ### Counts
 
-Every test namespace of `llm` and `subprocess` (35 namespaces): 367 tests, 1995 assertions, 0 failures.
+1. `poly test brick:subprocess brick:llm`: 993 tests, 5547 assertions, 1 failure. The failure is in
+   `llm.network-probe-proxy-test`, which this PR does not touch: a probe through a local proxy read
+   `:unreachable` while two test JVMs ran at once. Run alone, it passed 3 times in 3.
+2. The project's two integration namespaces, run with the `:test` and `:integration` aliases: 7 tests,
+   32 assertions, 0 failures.
 
 ### Mutants
 
