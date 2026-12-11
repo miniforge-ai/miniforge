@@ -61,7 +61,9 @@
 (deftest ^{:stratum 1} test-projections-are-job-records
   (testing "given an admitted, a published and a cancelled run → each is written as a Job"
     (doseq [events [[] (:published f/paths) [(f/queue :cancel) (f/event :execution :cancelled)]]]
-      (is (string? (contract/write-value contract/Job (job-after events))) (pr-str events)))))
+      (is (string? (contract/write-value contract/Job (job-after events))) (pr-str events))))
+  (testing "given a run missing its delivery dimension → invalid, not projected"
+    (is (= :invalid-input (:anomaly/type (job-run/job (update (f/run-through []) :run/dimensions dissoc :delivery)))))))
 
 (deftest ^{:stratum 1} test-admitted-and-published-jobs
   (testing "given an admitted run → initial states, no timelines, no controls"

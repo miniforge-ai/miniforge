@@ -38,7 +38,7 @@ timelines and statuses. Split from the run state PR to keep each under the 600-l
    4. Cleanup starts when the environment first enters `releasing`. It is applied and verified when the
       environment reaches `released`; its outcome is `uncertain` while the environment is.
    5. Pending approvals are an empty list. Approval gates come with the controls and recovery PR.
-2. `interface`: exports `job`.
+2. `interface`: exports `job`, which checks its run against `Run` first.
 3. Tests: `projection_test`, and the property walks also check that every run they reach projects onto a `Job`.
 
 ## Design Notes
@@ -47,6 +47,9 @@ timelines and statuses. Split from the run state PR to keep each under the 600-l
    asked for a release, but the environment's state is not known.
 2. An acquisition that fails with nothing made goes straight to `released` and reports no cleanup.
 3. A released environment counts as cleanup verified, since `released` is the confirmed end of the release.
+4. Contract decision: `job` returns a `Job` or, for a run that is not a `Run`, an `:invalid-input` anomaly, as
+   `transition` does. A public function returns an anomaly for bad input rather than throwing or projecting a
+   malformed record (rule 005, exceptions as data). Nothing calls `job` yet, so no caller changes.
 
 ## Testing Plan
 
@@ -60,11 +63,12 @@ timelines and statuses. Split from the run state PR to keep each under the 600-l
    2. Of two cancels still queued, the first queued is followed; of two cancels both refused, the last queued.
    3. An applied cancel is followed over one queued earlier (the case above).
 3. `property_test`: every run the seeded walks reach validates as a `Job`.
-4. Mutant checks, 6 of 6 caught, each in its own JVM with the file restored byte-identical after: preferring a
+4. Mutant checks, 7 of 7 caught, each in its own JVM with the file restored byte-identical after: preferring a
    still-queued cancel over an applied one, reporting a release time without a release request, dropping the
    `failed` outcome of a refused cancel, ordering controls by id alone, ordering them without the id tie-break,
-   and following the last queued cancel instead of the first.
-5. `job-run`: 17 tests and 211 assertions pass. clj-kondo and stratum-lint are clean, and the stratum autofix
+   following the last queued cancel instead of the first, and projecting without checking the run (a run missing
+   its delivery dimension must be `:invalid-input`).
+5. `job-run`: 17 tests and 212 assertions pass. clj-kondo and stratum-lint are clean, and the stratum autofix
    leaves every file unchanged.
 
 ## Deployment Plan

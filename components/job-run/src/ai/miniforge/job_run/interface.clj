@@ -55,6 +55,8 @@
 
 (defn ^{:stratum 0} job
   "`run` as job-contract's `Job` record. Pending approvals are not part of
-   the run model yet, so that list is empty."
+   the run model yet, so that list is empty. An :invalid-input anomaly for
+   a run of another shape."
   [run]
-  (projection/job run))
+  (or (refusal/invalid schema/Run run)
+      (projection/job run)))
