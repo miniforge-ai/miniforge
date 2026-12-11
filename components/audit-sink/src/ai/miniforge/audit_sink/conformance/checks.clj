@@ -38,7 +38,9 @@
 
 (defn ^{:stratum 0} unrun
   [id]
-  {:check/id id :check/outcome :check/unrun :check/detail {}})
+  {:check/id id
+   :check/outcome :check/unrun
+   :check/detail {}})
 
 (defn ^{:stratum 0} summary
   "What a check's detail records of `x`: an anomaly's subtype or type, or

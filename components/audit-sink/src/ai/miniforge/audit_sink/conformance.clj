@@ -34,7 +34,9 @@
     [(and (c/numbered? receipts)
           (c/read-back? receipts (conj c/records c/later-record) whole)
           (c/read-back? [(get receipts middle-index)] [(get c/records middle-index)] middle))
-     {:receipts (mapv :audit/sequence receipts) :whole (c/summary whole) :middle (c/summary middle)}]))
+     {:receipts (mapv :audit/sequence receipts)
+      :whole (c/summary whole)
+      :middle (c/summary middle)}]))
 
 (defn ^{:stratum 0} tampered
   "Append `records`, tamper with them by calling `tamper!` on the target's
@@ -47,7 +49,8 @@
         read (protocol/read-range (open) c/first-sequence nil)
         fault (c/chain-fault read)]
     [(and (c/numbered? receipts) (some? fault))
-     {:fault fault :read (c/summary read)}]))
+     {:fault fault
+      :read (c/summary read)}]))
 
 (defn ^{:stratum 0} checked
   "Check `id`, run by `check`. A check that throws is that check failed,
@@ -71,14 +74,8 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} run
-  "Run every check, each on a fresh target from `make-target`. A target is
-   a map. `(:open target)` opens a sink over the target's storage; calling
-   it again opens another, as after a restart. Two optional hooks tamper
-   with what is stored. `:rewrite!` takes a sequence number and a record,
-   and stores in that entry's place one the adapter would write for the
-   record, linked to the entry before. `:delete!` takes a sequence number
-   and removes that entry. Returns one `{:check/id :check/outcome
-   :check/detail}` per check."
+  "Run every check, each on a fresh target from `make-target`, the
+   roundtrip first."
   [{:keys [make-target]}]
   (into [(checked :check/append-read-roundtrip #(roundtrip (make-target)))]
         (map #(detection (make-target) %))

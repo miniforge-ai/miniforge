@@ -32,11 +32,17 @@
   (sink/->ChainedSink entries ledger (sink/ledger-key sink-id)))
 
 (defn ^{:stratum 0} run-conformance
-  "Run the checks every audit sink adapter must pass against targets from
-   `:make-target` (`conformance/run` says what a target holds). Returns one
-   `{:check/id :check/outcome :check/detail}` per check; only
-   `:check/passed` counts, and a check the target gives no hook for is
-   `:check/unrun`."
+  "Run the checks every audit sink adapter must pass. `:make-target` makes
+   a fresh target for each check: a map whose `:open` opens a sink over
+   the target's storage. Calling `:open` again opens another sink over the
+   same storage, as after a restart. Two optional hooks tamper with what
+   is stored. `:rewrite!` takes a sequence number and a record, and stores
+   in that entry's place the entry the adapter would write for the record,
+   linked to the entry before. `:delete!` takes a sequence number and
+   removes that entry. Returns one `{:check/id :check/outcome
+   :check/detail}` per check. Only `:check/passed` counts. A check whose
+   hook the target lacks is `:check/unrun`; one that throws is
+   `:check/failed`."
   [opts]
   (conformance/run opts))
 

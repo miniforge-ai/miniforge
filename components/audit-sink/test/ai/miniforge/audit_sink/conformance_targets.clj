@@ -27,39 +27,80 @@
    check's detail."
   "sink down")
 
-(defn ^{:stratum 0} previous-digest
-  "The digest of the entry before `sequence` among `texts`; nil for the
-   first."
-  [texts sequence]
-  (some-> (get texts (dec sequence)) entry/text-receipt :audit/digest))
+(defn ^{:stratum 0} with-linked-entry
+  "`texts` with the entry the in-memory sink would write for `record` at
+   `sequence`, linked to the entry before it."
+  [texts sequence record]
+  (let [previous (some-> (get texts (dec sequence)) entry/text-receipt :audit/digest)]
+    (assoc texts sequence (entry/encode sequence previous record))))
 
-(defn ^{:stratum 0} map-sink
-  "A sink over the sorted map in `held` that reads back whatever the map
-   holds, checking nothing. `next-sequence` numbers each append, and
-   `digest-of` gives a sequence number's digest."
-  [held next-sequence digest-of]
-  (let [numbered (fn [[n record]] {:audit/sequence n :audit/digest (digest-of n) :audit/record record})
-        in-range? (fn [start end [n]] (and (<= start n) (or (nil? end) (< n end))))]
+(defn ^{:stratum 0} numbered-entry [digest-of [n record]]
+  {:audit/sequence n
+   :audit/digest (digest-of n)
+   :audit/record record})
+
+(defn ^{:stratum 0} in-range? [start end [n]]
+  (and (<= start n) (or (nil? end) (< n end))))
+
+(defn ^{:stratum 0} next-after
+  "The number after the last of the entries in `held`."
+  [held]
+  (inc (count @held)))
+
+(defn ^{:stratum 0} counter-from-1
+  "Numbering that starts at 1 on each call of this fn, whatever is held."
+  []
+  (let [counter (atom 0)]
+    (fn [_held] (swap! counter inc))))
+
+(defn ^{:stratum 0} storage-for-opening
+  "`kept` for the first opening; for each later one, a copy of it that no
+   other opening sees."
+  [kept openings]
+  (if (= 1 (swap! openings inc)) kept (atom @kept)))
+
+(defn ^{:stratum 0} caching-sink
+  "`sink`, serving reads from the entries appended through it, once there
+   are any."
+  [sink]
+  (let [cached (atom [])]
     (reify audit/AuditSink
       (append! [_ record]
-        (let [n (next-sequence)]
-          (swap! held assoc n record)
-          (dissoc (numbered [n record]) :audit/record)))
+        (let [receipt (audit/append! sink record)]
+          (swap! cached conj (assoc receipt :audit/record record))
+          receipt))
       (read-range [_ start end]
-        (into [] (comp (filter (partial in-range? start end)) (map numbered)) @held)))))
+        (if (seq @cached) @cached (audit/read-range sink start end))))))
 
-(defn ^{:stratum 0} next-after [held]
-  #(inc (count @held)))
+(defn ^{:stratum 0} endless-sink
+  "`sink`, reading through the newest entry whatever end a range names."
+  [sink]
+  (reify audit/AuditSink
+    (append! [_ record] (audit/append! sink record))
+    (read-range [_ start _] (audit/read-range sink start nil))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} own-digest [n] (str stand-in-digest n))
 
-(defn ^{:stratum 1} throwing-target []
-  (let [sink (reify audit/AuditSink
-               (append! [_ _] (throw (ex-info thrown-message {})))
-               (read-range [_ _ _] (throw (ex-info thrown-message {}))))]
-    {:open (constantly sink) :rewrite! (fn [_ _]) :delete! (fn [_])}))
+(defn ^{:stratum 1} map-sink
+  "A sink over the sorted map in `held` that reads back whatever the map
+   holds, checking nothing. `next-sequence` numbers each append from what
+   is held, and `digest-of` gives a sequence number's digest."
+  [held next-sequence digest-of]
+  (let [numbered (partial numbered-entry digest-of)]
+    (reify audit/AuditSink
+      (append! [_ record]
+        (let [n (next-sequence held)]
+          (swap! held assoc n record)
+          (dissoc (numbered [n record]) :audit/record)))
+      (read-range [_ start end]
+        (into [] (comp (filter (partial in-range? start end)) (map numbered)) @held)))))
+
+(def ^{:stratum 1} throwing-sink
+  (reify audit/AuditSink
+    (append! [_ _] (throw (ex-info thrown-message {})))
+    (read-range [_ _ _] (throw (ex-info thrown-message {})))))
 
 (defn ^{:stratum 1} memory-target
   "The in-memory sink as a conformance target. Its rewrite stores a
@@ -68,34 +109,32 @@
   (let [entries (sut/memory-entries)
         ledger (agent-environment/memory-ledger)
         texts (:texts entries)]
-    {:open #(sut/chained-sink entries ledger sink-id)
-     :rewrite! (fn [sequence record]
-                 (swap! texts #(assoc % sequence (entry/encode sequence (previous-digest % sequence) record))))
-     :delete! (fn [sequence] (swap! texts dissoc sequence))}))
-
-(defn ^{:stratum 1} one-digest-target
-  "A target whose entries last, each given the same digest."
-  []
-  (let [held (atom (sorted-map))]
-    {:open #(map-sink held (next-after held) (constantly stand-in-digest))}))
+    {:open (partial sut/chained-sink entries ledger sink-id)
+     :rewrite! (partial swap! texts with-linked-entry)
+     :delete! (partial swap! texts dissoc)}))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} throwing-target []
+  {:open (constantly throwing-sink)
+   :rewrite! (constantly nil)
+   :delete! (constantly nil)})
 
 (defn ^{:stratum 2} trusting-target
   "A target whose one sink reads back whatever it holds."
   []
   (let [held (atom (sorted-map))
-        sink (map-sink held (next-after held) own-digest)]
+        sink (map-sink held next-after own-digest)]
     {:open (constantly sink)
-     :rewrite! (fn [sequence record] (swap! held assoc sequence record))
-     :delete! (fn [sequence] (swap! held dissoc sequence))}))
+     :rewrite! (partial swap! held assoc)
+     :delete! (partial swap! held dissoc)}))
 
 (defn ^{:stratum 2} renumbering-target
   "A target whose entries last, but whose every opening numbers its
    appends from 1 again."
   []
   (let [held (atom (sorted-map))]
-    {:open #(map-sink held (let [counter (atom 0)] (fn [] (swap! counter inc))) own-digest)}))
+    {:open #(map-sink held (counter-from-1) own-digest)}))
 
 (defn ^{:stratum 2} split-storage-target
   "A target whose first opening appends to storage that lasts, while each
@@ -103,35 +142,27 @@
   []
   (let [kept (atom (sorted-map))
         openings (atom 0)]
-    {:open #(let [held (if (= 1 (swap! openings inc)) kept (atom @kept))]
-              (map-sink held (next-after held) own-digest))}))
+    {:open #(map-sink (storage-for-opening kept openings) next-after own-digest)}))
+
+(defn ^{:stratum 2} one-digest-target
+  "A target whose entries last, each given the same digest."
+  []
+  (let [held (atom (sorted-map))]
+    {:open (partial map-sink held next-after (constantly stand-in-digest))}))
 
 (defn ^{:stratum 2} caching-target
   "The in-memory target, each opening serving reads from what it appended
    itself, as a sink with a write cache might, until a restart."
   []
   (let [target (memory-target)]
-    (assoc target :open
-           #(let [sink ((:open target))
-                  cached (atom [])]
-              (reify audit/AuditSink
-                (append! [_ record]
-                  (let [receipt (audit/append! sink record)]
-                    (swap! cached conj (assoc receipt :audit/record record))
-                    receipt))
-                (read-range [_ start end]
-                  (if (seq @cached) @cached (audit/read-range sink start end))))))))
+    (assoc target :open (comp caching-sink (:open target)))))
 
 (defn ^{:stratum 2} endless-target
   "The in-memory target, its sinks reading through the newest entry
    whatever end a range names."
   []
   (let [target (memory-target)]
-    (assoc target :open
-           #(let [sink ((:open target))]
-              (reify audit/AuditSink
-                (append! [_ record] (audit/append! sink record))
-                (read-range [_ start _] (audit/read-range sink start nil)))))))
+    (assoc target :open (comp endless-sink (:open target)))))
 
 (comment
   (audit/append! ((:open (memory-target))) {:event :start}))
