@@ -104,11 +104,14 @@ PAODO's design where it goes further than miniforge's.
    namespace. Only they may read pods, their logs or their status there, which carry a task's output. On any node
    they alone hold a node subresource that returns pod objects or container output, runs a command or saves a
    container's state: `nodes/proxy`, `nodes/log`, `nodes/pods` and `nodes/checkpoint`. Every kubelet must authorize
-   through the API server and keep its read-only port off (`N11D2.EG.30`). Only they may run a pod that the Baseline
-   Pod Security level forbids on the task's nodes, and the configuration states how the substrate enforces that. Pod
-   Security Admission leaves running pods in place and skips scheduling, so the executor binds the proxy pod and the
-   sentinel to nodes it chose. It refuses the acquisition when such a pod runs there or waits anywhere unscheduled
-   (`N11D2.EG.31`).
+   through the API server and keep its read-only port off. The kubelets of the task's nodes read its pods through the
+   Node authorizer, which must limit each kubelet to its own node's pods (`N11D2.EG.30`). Only the principals above
+   may run a pod that the Baseline Pod Security level forbids on the task's nodes, and the configuration states how
+   the substrate enforces that. Pod Security Admission leaves running pods in place and skips scheduling, so the
+   executor binds the proxy pod and the sentinel to nodes it chose. It reads every pod in one list and refuses the
+   acquisition when such a pod runs there or waits anywhere unscheduled. Only the principals above and named
+   provisioners may write PersistentVolumes, and a `hostPath` or `local` volume no named provisioner made must be held
+   for a namespace the configuration leaves out (`N11D2.EG.31`).
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
@@ -251,6 +254,21 @@ configuration leaves out (`N11D2.EG.31`, Test Obligation 26). The same pass corr
 `AlwaysAllow` and port 10255 are the flag defaults, while the configuration file defaults to `Webhook` and 0. These
 claims were checked against the kubelet's `server.go`, `auth.go` and `kubelet.go`, Pod Security Admission's
 `admission.go`, the kubelet flag and configuration references, and the checkpoint API page.
+
+The fifteenth round found three more gaps in items 14 and 15. Kubelets read pods through the Node authorizer, not
+RBAC, so a cluster could not meet item 14's pod-read restriction as written. The kubelets of the task's nodes now
+count among item 9's principals for that access. The configuration must state the Node authorizer with
+`AuthorizeNodeWithSelectors` on and the `NodeRestriction` admission plugin, and an RBAC binding of `system:node` to
+`system:nodes` refuses the acquisition (`N11D2.EG.30`, Test Obligation 25). With the gate off, the default before
+1.32, the Node authorizer's static rules let every kubelet read every pod. Pod Security Admission checks only the
+volumes a pod declares, so a `hostPath` or `local` PersistentVolume mounted through a claim passed it. Only item 9's
+principals and provisioners the configuration names may now write PersistentVolumes. Each named provisioner must
+choose its own host paths, and the acquisition fails on a host-path volume no named provisioner made that is
+unclaimed or claimed outside the namespaces left out. Last, the two pod lists became one list at a single
+resourceVersion, so a pod cannot bind to a chosen node between them unseen (`N11D2.EG.31`, Test Obligation 26).
+These claims were checked against the Node authorizer's `node_authorizer.go` at the commit Copilot cited, its static
+node rules in `bootstrappolicy/policy.go`, the commit that added selector authorization, and the
+`AuthorizeNodeWithSelectors` gate's versions in `kube_features.go` before the gate was removed.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
