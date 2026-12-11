@@ -33,6 +33,7 @@
    [babashka.fs :as fs]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -54,16 +55,16 @@
   "One review fix for branch fix/x through the fix loop in `dir`, with
    fix/x and its tip on origin at HEAD and HEAD left where it is. The
    session runs `(session)`, which returns the fix artifact; the push only
-   sets `pushed`. `context` (default {}) is the fix loop's context.
-   Returns the fix loop's result."
-  [dir session pushed & [context]]
+   sets `pushed`. `context` (default {}) is the fix loop's context, and
+   `attempts` (default 1) its attempt limit. Returns its result."
+  [dir session pushed & [context attempts]]
   (git! dir "branch" "-f" "fix/x")
   (with-redefs [fix/generate-fix (fn [& _] {:success true :artifact (session) :metrics {}})
                 fix-head/remote-tip (fn [path _] {:sha (git! path "rev-parse" "HEAD")})
                 release/push-branch! (fn [& _] (reset! pushed true) {:success? true})]
     (fix/run-fix-loop {:task/id (random-uuid)} {:pr/id 1 :pr/branch "fix/x"}
                       {:type :review-changes} (fn [& _]) (or context {})
-                      :worktree-path dir :max-attempts 1)))
+                      :worktree-path dir :max-attempts (or attempts 1))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -100,18 +101,21 @@
 
 (defn- ^{:stratum 1} syntax-refusal!
   "Run one fix in the repository `dir` whose session does `(session)`,
-   then delete `dir`. Returns [gates committed? pushed?]: the gates the
-   fix loop's warning names, whether HEAD moved, and whether the push
-   ran."
+   then delete `dir`. Returns [gates committed? pushed? message status]:
+   the gates the fix loop's warning names, whether HEAD moved, whether
+   the push ran, the warning's text, and `git status` after the run."
   [dir session]
   (let [head (git! dir "rev-parse" "HEAD")
         pushed (atom false)
         [logger entries] (log/collecting-logger {:min-level :trace})]
     (try
       (run-fix! dir session pushed {:logger logger})
-      [(->> @entries (filter #(= :fix/gates-failed (:log/event %))) (mapcat #(get-in % [:data :gates])) set)
-       (not= head (git! dir "rev-parse" "HEAD"))
-       @pushed]
+      (let [warnings (filter #(= :fix/gates-failed (:log/event %)) @entries)]
+        [(set (mapcat #(get-in % [:data :gates]) warnings))
+         (not= head (git! dir "rev-parse" "HEAD"))
+         @pushed
+         (str/join "\n" (map :log/message warnings))
+         (git! dir "status" "--porcelain")])
       (finally (fs/delete-tree dir)))))
 
 (deftest ^{:stratum 1} unreadable-head-starts-no-session-test
@@ -267,21 +271,68 @@
         (finally (fs/delete-tree dir))))))
 
 (deftest ^{:stratum 2} malformed-clojure-in-the-artifact-is-refused-test
-  (testing "an artifact entry with malformed Clojure, never written: the syntax gate refuses it, nothing is committed or pushed"
-    (let [dir (repo! {"README" "base\n"})
-          [gates committed? pushed?]
+  (testing "an artifact entry with malformed Clojure: the syntax gate refuses it, it is taken back, nothing is committed or pushed"
+    (let [dir (repo! {"src/a.clj" "(ns a)\n"})
+          [gates committed? pushed? message status]
           (syntax-refusal! dir (fn [] {:code/files [{:path "src/bad.clj" :content "(defn broken [" :action :create}]}))]
       (is (contains? gates :syntax))
+      (is (str/includes? message "src/bad.clj:") "the reader's error names the file")
+      (is (= "" status) "the refused fix is not left written")
       (is (false? committed?))
       (is (false? pushed?)))))
 
 (deftest ^{:stratum 2} malformed-clojure-on-disk-is-refused-test
   (testing "a session that wrote malformed Clojure the artifact does not list: the syntax gate refuses it, nothing is committed or pushed"
     (let [dir (repo! {"README" "base\n"})
-          [gates committed? pushed?]
+          [gates committed? pushed? message]
           (syntax-refusal! dir (fn []
                                  (write! dir "src/bad.clj" "(defn broken [")
                                  (fix-files! dir {"fix.txt" "fixed\n"})))]
       (is (contains? gates :syntax))
+      (is (str/includes? message "src/bad.clj:") "the reader's error names the file on disk")
       (is (false? committed?))
       (is (false? pushed?)))))
+
+(deftest ^{:stratum 2} an-artifact-path-does-not-narrow-the-scan-test
+  (testing "an artifact naming :artifact/path notes.txt, and malformed Clojure on disk it does not list: refused, nothing committed or pushed"
+    (let [dir (repo! {"README" "base\n"})
+          [gates committed? pushed? message]
+          (syntax-refusal! dir (fn []
+                                 (write! dir "src/bad.clj" "(defn broken [")
+                                 (assoc (fix-files! dir {"fix.txt" "fixed\n"}) :artifact/path "notes.txt")))]
+      (is (contains? gates :syntax))
+      (is (str/includes? message "src/bad.clj:"))
+      (is (false? committed?))
+      (is (false? pushed?)))))
+
+(deftest ^{:stratum 2} a-refused-attempt-does-not-fail-the-repair-test
+  (testing "attempt 1 writes and submits malformed Clojure and is refused; attempt 2 submits the same file valid, unwritten: it is committed and pushed"
+    (let [dir (repo! {"README" "base\n"})
+          calls (atom 0)
+          pushed (atom false)
+          session #(if (= 1 (swap! calls inc))
+                     (fix-files! dir {"src/a.clj" "(defn broken ["})
+                     {:code/files [{:path "src/a.clj" :content "(ns a)\n" :action :create}]})]
+      (try
+        (let [result (run-fix! dir session pushed {} 2)]
+          (is (= 2 @calls))
+          (is (:success? result))
+          (is (true? @pushed))
+          (is (= "(ns a)" (str/trim (git! dir "show" "HEAD:src/a.clj")))))
+        (finally (fs/delete-tree dir))))))
+
+(deftest ^{:stratum 2} a-refused-fix-is-taken-back-test
+  (doseq [[refused last-file] [[:by-a-gate {:path "src/new.clj" :content "(defn broken [" :action :create}]
+                               [:by-a-failed-write {:path "no-dir/x.clj" :content "(ns x)\n" :action :create}]]]
+    (testing (str "a fix refused " (name refused) " after it rewrote, deleted and created files: each is put back, "
+                  "the deleted one with its mode, and nothing is committed or pushed")
+      (let [dir (doto (repo! {"src/a.clj" "(ns a)\n" "run.sh" "echo hi\n"})
+                  (-> (fs/path "run.sh") (fs/set-posix-file-permissions "rwxr-xr-x"))
+                  (git! "commit" "-qam" "mode"))
+            [_ committed? pushed? _ status]
+            (syntax-refusal! dir (fn [] {:code/files [{:path "src/a.clj" :content "(ns a)\n(def b 1)\n" :action :modify}
+                                                      {:path "run.sh" :action :delete}
+                                                      last-file]}))]
+        (is (= "" status))
+        (is (false? committed?))
+        (is (false? pushed?))))))

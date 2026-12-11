@@ -37,7 +37,10 @@
    [ai.miniforge.release-executor.interface :as release]
    [ai.miniforge.schema.interface :as schema]
    [clojure.java.io :as io]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   (java.nio.file Files LinkOption)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -134,7 +137,10 @@
 (defn ^{:stratum 0} check-fix
   "Run the gate component's :syntax and :no-secrets gates over
    FIX-ARTIFACT's files and over the changes in WORKTREE-PATH, where the
-   agent wrote them, before the fix is written, committed or pushed.
+   agent wrote them and the fix was just applied, before it is committed
+   or pushed. The gates see only the artifact's `:code/files`, the part
+   that is committed: `:artifact/path` would narrow the syntax gate to
+   one file and skip the checkout.
    Both gates read the content of each `:code/files` entry; the inner
    loop's built-in gates read only `:artifact/content`, which an
    implementer's fix does not carry, so they pass it unread. The changes
@@ -153,7 +159,7 @@
                    :execution/task-base-refs [base]
                    :execution/git-env        git-env}
         {:keys [passed? failed-gates]}
-        (gate/check-gates fix-gates (dissoc fix-artifact :code/base-refs) gate-ctx)]
+        (gate/check-gates fix-gates (select-keys fix-artifact [:code/files]) gate-ctx)]
     (if passed?
       (dag/ok {:gates fix-gates})
       (let [gates   (mapv :gate failed-gates)
@@ -176,6 +182,42 @@
     (schema/failure :commit-sha message (assoc data :reason reason))))
 
 ;; Fix application
+(defn ^{:stratum 0} fix-file-bytes
+  "What each `:code/files` path of FIX-ARTIFACT holds in WORKTREE-PATH
+   before the fix is applied: its bytes and permissions, or nil where no
+   regular file is, read without following a link. A path that does not
+   resolve inside the worktree, or has a link on it, is left out;
+   `apply-fix-to-worktree` refuses the whole fix before writing anything."
+  [worktree-path fix-artifact]
+  (into {}
+        (keep (fn [{:keys [path]}]
+                (when-let [full (policy-fs/safe-worktree-path worktree-path path)]
+                  (let [p (.toPath (io/file full))
+                        nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
+                    [path (when (Files/isRegularFile p nofollow)
+                            [(Files/readAllBytes p) (Files/getPosixFilePermissions p nofollow)])]))))
+        (:code/files fix-artifact)))
+
+(defn ^{:stratum 0} take-back-fix!
+  "Put each path of BEFORE (`fix-file-bytes`) back as it was before a
+   refused fix was applied: a file it rewrote or deleted gets its old
+   bytes and permissions, and a regular file it created is deleted. Each
+   path is resolved again just before, as `apply-fix-to-worktree` does. A
+   path that cannot be put back is left as the fix wrote it: it is not
+   committed, since the attempt fails."
+  [worktree-path before]
+  (doseq [[path [content perms]] before
+          :let [full (policy-fs/safe-worktree-path worktree-path path)]
+          :when full
+          :let [p (.toPath (io/file full))]]
+    (try+
+     (if content
+       (do (io/copy ^bytes content (io/file full))
+           (Files/setPosixFilePermissions p perms))
+       (when (Files/isRegularFile p (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+         (Files/delete p)))
+     (catch Exception _ nil))))
+
 (defn ^{:stratum 0} apply-fix-to-worktree
   "Apply a fix artifact to the git worktree.
 
@@ -484,13 +526,17 @@
             ;; Fix generated successfully
             (let [artifact (:artifact fix-result)
 
-                  ;; A fix that fails a fix gate is not written,
-                  ;; committed or pushed.
-                  checked (check-fix worktree-path base git-env artifact logger)
-
-                  ;; Apply fix to worktree
-                  apply-result (if (dag/ok? checked)
-                                 (apply-fix-to-worktree worktree-path artifact logger)
+                  ;; The gates read the tree the commit is made from: the
+                  ;; fix is applied first, and a fix a gate refuses, or
+                  ;; one whose writes fail part way, is taken back, so it
+                  ;; is neither left written nor committed or pushed.
+                  before (fix-file-bytes worktree-path artifact)
+                  applied (apply-fix-to-worktree worktree-path artifact logger)
+                  apply-result (let [checked (if (dag/ok? applied)
+                                               (check-fix worktree-path base git-env artifact logger)
+                                               applied)]
+                                 (when-not (dag/ok? checked)
+                                   (take-back-fix! worktree-path before))
                                  checked)]
 
               (if (dag/ok? apply-result)
