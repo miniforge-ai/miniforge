@@ -46,6 +46,10 @@
    [["get" "nodes"] (fx/result 0 "node-a\tarm64\n")]
    [["exec"] (fx/result 0 "")]])
 
+(def ^{:stratum 0} ample-ms
+  "A budget no scripted call comes near, so the scripted answers alone decide each outcome."
+  60000)
+
 (def ^{:stratum 0} command-check
   {:check/name :ok :check/kind :check/command :check/timeout-seconds 1 :check/argv ["true"] :check/expect-exit-code 0})
 
@@ -64,7 +68,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-observe-state-reads-the-namespace-and-its-nodes
-  (let [state (protocol/observe-state (provider (atom []) []) fx/target 60000)]
+  (let [state (protocol/observe-state (provider (atom []) []) fx/target ample-ms)]
     (is (m/validate readiness/ObservedState state))
     (is (= [(:target/uid fx/target) fx/namespace-name "cluster.local" [["daemonset" "agent" 1 1 ["arm64"]]]]
            [(:observed/environment-uid state) (:observed/namespace state) (:observed/cluster-domain state)
@@ -77,10 +81,10 @@
     (is (= :anomalies.agent-environment/observe-timeout
            (anomaly/subtype (protocol/observe-state (provider (atom []) [[["get" observation/listed-kinds] lost]]) fx/target 0))))
     (is (= :anomalies.agent-environment-kubernetes/kubectl-timeout
-           (anomaly/subtype (protocol/observe-state (provider (atom []) [[["get" observation/listed-kinds] lost]]) fx/target 60000)))))
+           (anomaly/subtype (protocol/observe-state (provider (atom []) [[["get" observation/listed-kinds] lost]]) fx/target ample-ms)))))
   (testing "an interrupt during the read → observe-interrupted, the flag left set"
     (let [runner (fx/interrupting (fx/provider-runner (atom []) answers) #(= observation/listed-kinds (second %)))
-          [answer flag] (fx/with-interrupt #(protocol/observe-state (kubernetes/create-provider (fx/settings) runner) fx/target 60000))]
+          [answer flag] (fx/with-interrupt #(protocol/observe-state (kubernetes/create-provider (fx/settings) runner) fx/target ample-ms))]
       (is (= [:anomalies.agent-environment/observe-interrupted true] [(anomaly/subtype answer) flag])))))
 
 (deftest ^{:stratum 2} test-a-malformed-target-is-refused-before-any-read
@@ -88,22 +92,22 @@
     (let [calls (atom [])
           p (provider calls [])]
       (is (= [:anomalies.agent-environment-kubernetes/target-missing :anomalies.agent-environment-kubernetes/target-missing]
-             (mapv anomaly/subtype [(protocol/observe-state p target 60000) (protocol/run-check! p target command-check 60000)])))
+             (mapv anomaly/subtype [(protocol/observe-state p target ample-ms) (protocol/run-check! p target command-check ample-ms)])))
       (is (not-any? #(= ["get" "namespace"] (take 2 (:args %))) @calls)))))
 
 (deftest ^{:stratum 2} test-a-check-runs-in-the-workload-container-and-ends-on-an-interrupt
-  (let [[result [exec]] (checked command-check 1000 [])]
+  (let [[result [exec]] (checked command-check ample-ms [])]
     (is (= {:result/check :ok :result/exit-code 0} result))
     (is (= ["exec" "-i" "-n" fx/namespace-name fx/pod] (take 5 (:args exec)))))
   (testing "an interrupt during the exec → check-interrupted, marked, the flag left set"
     (let [runner (fx/interrupting (fx/provider-runner (atom []) answers) #(= "exec" (first %)))
           [answer flag] (fx/with-interrupt #(protocol/run-check! (kubernetes/create-provider (fx/settings) runner)
-                                                                 fx/target command-check 1000))]
+                                                                 fx/target command-check ample-ms))]
       (is (= [:anomalies.agent-environment/check-interrupted true true]
              [(anomaly/subtype answer) (get-in answer [:anomaly/data :call/may-still-run?]) flag])))))
 
 (deftest ^{:stratum 2} test-a-check-needs-the-current-profile-and-a-read-does-not
   (let [p (provider (atom []) [[["get" "namespace"] (fx/profiled-read fx/uid fx/stale-profile)]])]
     (is (= :anomalies.agent-environment-kubernetes/profile-changed
-           (anomaly/subtype (protocol/run-check! p fx/target command-check 1000))))
-    (is (m/validate readiness/ObservedState (protocol/observe-state p fx/target 60000)))))
+           (anomaly/subtype (protocol/run-check! p fx/target command-check ample-ms))))
+    (is (m/validate readiness/ObservedState (protocol/observe-state p fx/target ample-ms)))))

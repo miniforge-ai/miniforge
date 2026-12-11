@@ -21,6 +21,7 @@
    with their ready endpoints, Jobs, and the pod creations admission
    refused. Pure: the provider makes the read and passes its parsed List."
   (:require
+   [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -76,7 +77,7 @@
   (let [statuses (concat (get-in pod [:status :initContainerStatuses]) (get-in pod [:status :containerStatuses]))
         states (keep identity (mapcat (juxt :state :lastState) statuses))
         reasons #(into #{} (comp (keep (fn [state] (get-in state [% :reason]))) (remove str/blank?)) states)
-        marked? (fn [status] (some #(str/includes? (str (:message %)) "exec format error")
+        marked? (fn [status] (some #(str/includes? (str (:message %)) readiness/architecture-error-marker)
                                    (mapcat vals (keep status [:state :lastState]))))
         errors (into #{} (comp (filter marked?) (map #(hash-map :error/container (:name %) :error/source :source/message)))
                      statuses)]

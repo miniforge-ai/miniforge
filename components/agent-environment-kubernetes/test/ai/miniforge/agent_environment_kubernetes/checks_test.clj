@@ -33,6 +33,10 @@
   [[["get" "service"] (fx/result 0 (str "ClusterIP/" fx/service-ip))]
    [["exec"] (fx/result 0 "")]])
 
+(def ^{:stratum 0} budget-ms
+  "A check's budget where its size does not matter: the scripted exec answers at once."
+  1000)
+
 (def ^{:stratum 0} command-check
   {:check/name :ok :check/kind :check/command :check/timeout-seconds 1 :check/argv ["true"] :check/expect-exit-code 0})
 
@@ -42,6 +46,9 @@
 (def ^{:stratum 0} http-check
   {:check/name :web :check/kind :check/http :check/timeout-seconds 5 :check/service "web" :check/port 80
    :check/path "/healthz" :check/expect-status 200})
+
+(deftest ^{:stratum 0} test-seconds-are-decimal-ascii
+  (is (= ["0.100" "1.000" "61.005"] (mapv checks/seconds [100 1000 61005]))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -60,29 +67,28 @@
     (is (= ["exec" "-i" "-n" fx/namespace-name fx/pod "-c" "workload" "--" "sh" "-c" checks/bounded-script "sh" "0.100" "true"]
            (:args exec))))
   (testing "the command's own exit, and a timeout only with the script's closing line"
-    (is (= {:result/check :ok :result/exit-code 3} (first (checked command-check 1000 [[["exec"] (fx/remote-exit 3 "")]]))))
+    (is (= {:result/check :ok :result/exit-code 3} (first (checked command-check budget-ms [[["exec"] (fx/remote-exit 3 "")]]))))
     (is (= {:result/check :ok :result/timed-out? true}
-           (first (checked command-check 1000 [[["exec"] (fx/remote-exit 124 (str checks/timed-out-marker "\n"))]]))))
-    (is (= {:result/check :ok :result/exit-code 124} (first (checked command-check 1000 [[["exec"] (fx/remote-exit 124 "")]]))))))
+           (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/timed-out-exit (str checks/timed-out-marker "\n"))]]))))
+    (is (= {:result/check :ok :result/exit-code checks/timed-out-exit} (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/timed-out-exit "")]]))))))
 
 (deftest ^{:stratum 2} test-a-tcp-check-connects-to-the-cluster-ip
   (let [[result [exec]] (checked tcp-check 4500 [])]
     (is (= {:result/check :db :result/connected? true} result))
-    (is (= ["nc" "-z" "-n" "-w" "5" fx/service-ip "5432"] (take-last 7 (:args exec)))))
-  (is (= {:result/check :db :result/connected? false} (first (checked tcp-check 5000 [[["exec"] (fx/remote-exit 1 "")]]))))
+    (is (= ["nc" "-z" "-n" "-w" "5" fx/service-ip (str (:check/port tcp-check))] (take-last 7 (:args exec)))))
+  (is (= {:result/check :db :result/connected? false} (first (checked tcp-check budget-ms [[["exec"] (fx/remote-exit 1 "")]]))))
   (testing "no such Service → not connected, and nothing runs"
-    (is (= [{:result/check :db :result/connected? false} []] (checked tcp-check 5000 [[["get" "service"] (fx/result 0 "")]]))))
+    (is (= [{:result/check :db :result/connected? false} []] (checked tcp-check budget-ms [[["get" "service"] (fx/result 0 "")]]))))
   (testing "an unreadable Service → the read's anomaly, unmarked, and nothing runs"
-    (let [[result runs] (checked tcp-check 5000 [[["get" "service"] lost]])]
+    (let [[result runs] (checked tcp-check budget-ms [[["get" "service"] lost]])]
       (is (= [:anomalies.agent-environment-kubernetes/kubectl-timeout nil []]
              [(anomaly/subtype result) (get-in result [:anomaly/data :call/may-still-run?]) runs])))))
 
 (deftest ^{:stratum 2} test-unsupported-checks-run-nothing
   (doseq [[check overrides] [[http-check []] [tcp-check [[["get" "service"] (fx/result 0 "ClusterIP/None")]]]
                              [tcp-check [[["get" "service"] (fx/result 0 "ExternalName/")]]]]]
-    (let [[result runs] (checked check 5000 overrides)]
+    (let [[result runs] (checked check budget-ms overrides)]
       (is (= [:anomalies.agent-environment-kubernetes/check-unsupported []] [(anomaly/subtype result) runs])))))
 
 (deftest ^{:stratum 2} test-an-exec-whose-end-was-unseen-is-marked
-  (is (true? (get-in (first (checked command-check 1000 [[["exec"] lost]])) [:anomaly/data :call/may-still-run?])))
-  (is (= ["0.100" "1.000" "61.005"] (mapv checks/seconds [100 1000 61005]))))
+  (is (true? (get-in (first (checked command-check budget-ms [[["exec"] lost]])) [:anomaly/data :call/may-still-run?]))))

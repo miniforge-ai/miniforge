@@ -25,6 +25,12 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
+(def ^{:stratum 0} architecture-error-marker
+  "The text Linux gives, through runc or crun, when it cannot execute a binary
+   built for another architecture. A status message or log holding it is the
+   only evidence kept of the error; the text around it is never kept."
+  "exec format error")
+
 (def ^{:stratum 0} Pod
   "A pod: its node's architecture (nil until scheduled), the architectures
    each of its images was built for, and its containers' reasons. A provider

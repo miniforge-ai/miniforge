@@ -37,6 +37,10 @@
 
 (def ^{:stratum 0} ObservedState "One provider-neutral read of an environment." observed/ObservedState)
 
+(def ^{:stratum 0} architecture-error-marker
+  "What a container's status message or log holds when its image was built for another architecture."
+  observed/architecture-error-marker)
+
 (def ^{:stratum 0} ClusterDomain "The DNS domain a cluster serves, such as `cluster.local`." schema/ClusterDomain)
 
 (def ^{:stratum 0} Evidence "An observed state, check results, and the command's exit code." verdict/Evidence)
