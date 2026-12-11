@@ -68,7 +68,7 @@ timelines and statuses. Split from the run state PR to keep each under the 600-l
    `failed` outcome of a refused cancel, ordering controls by id alone, ordering them without the id tie-break,
    following the last queued cancel instead of the first, and projecting without checking the run (a run missing
    its delivery dimension must be `:invalid-input`).
-5. `job-run`: 17 tests and 212 assertions pass. clj-kondo and stratum-lint are clean, and the stratum autofix
+5. `job-run`: 17 tests and 216 assertions pass. clj-kondo and stratum-lint are clean, and the stratum autofix
    leaves every file unchanged.
 
 ## Deployment Plan
