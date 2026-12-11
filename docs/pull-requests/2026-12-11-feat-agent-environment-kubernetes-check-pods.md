@@ -13,6 +13,9 @@ one readiness check apart from the workload, and reserves the label such a pod c
 reading leaves labelled pods out, and a new admission policy lets only the provider create a pod with
 that label or add the label to a pod.
 
+The provider's pods, the workload pod and a check pod, now also name their Namespace as controller, so
+no ReplicaSet or other controller whose selector matches their labels adopts them.
+
 Nothing in this PR creates a check pod. The second part, stacked on this one, runs HTTP checks in them.
 Until it lands, the observation drop changes nothing: no pod in an environment namespace carries the
 label, and admission refuses it to anyone but the provider.
@@ -54,14 +57,17 @@ namespace, so pods other than the provider's will exist there.
       admission needs, its isolation level and the check label, never the workload's labels or the
       provider's `app.kubernetes.io/managed-by`, so no Service that selects either matches it. Its
       readiness gate names `check-readiness-gate`, so it is never Ready and never a ready endpoint of a
-      Service that does match it. Its namespace owns it. It has `restartPolicy: Never`, no service
+      Service that does match it. Its namespace owns and controls it. It has `restartPolicy: Never`, no service
       account token, no service links, and an `activeDeadlineSeconds` the caller gives. It runs as 65534
       on a read-only root with every capability dropped and an emptyDir at /tmp, with the check limits
       as both requests and limits, on the RuntimeClass, node selector and tolerations of the namespace's
-      isolation level.
+      isolation level;
+   4. `namespace-owner`, the owner reference on the workload pod and on a check pod, now sets
+      `controller: true`. `blockOwnerDeletion` stays unset.
 3. `observation`: a pod with no controller owner that carries the check label with the value `true` is
    left out of the observed state. A pod a controller owns still counts under its controller, label or
-   not.
+   not. `objects/controlled?` no longer counts a Namespace as a controller, so the provider's workload
+   pod is still read as a standalone workload, and its check pod is still left out.
 4. `provider-rbac.yaml`:
    1. the new policy `miniforge-agent-environment-check-pods` and its binding, with `Deny` and
       `failurePolicy: Fail`. In namespaces labelled as the provider's, for a pod CREATE or UPDATE by
@@ -83,9 +89,11 @@ namespace, so pods other than the provider's will exist there.
    name no RuntimeClass.
 7. Tests:
    1. `manifests_test`: the check pod's labels, readiness gate, name, owner, deadline, placement,
-      security, volumes and limits;
+      security, volumes and limits; the workload pod and a check pod each name their Namespace as
+      controller;
    2. `observation_test`: a labelled pod with no controller is left out; a pod labelled `false` is
-      read; a labelled pod a StatefulSet controls still counts;
+      read; a labelled pod a StatefulSet controls still counts; with a Namespace as controller, a pod
+      is still read alone and a check pod still left out;
    3. `enforcement_test`: the check-pod probe is labelled, placed for the first isolation level and has
       no owner; with the dedicated kernel's class not installed it goes to the shared kernel on the
       node default; with no level that can be placed it takes the first; the check passes after three
@@ -122,6 +130,19 @@ of `false`, would do the same, but it runs a process in the pod every period and
 image. The 3c check images are the requester's, and may lack it. A gate needs nothing from the image and
 runs nothing. The readiness reading already drops check pods, so an unready check pod changes no verdict.
 
+A pod whose owner reference is not marked as controller can be adopted. A ReplicaSet, Job or other
+controller in the namespace whose selector matches the pod's labels takes it as its own, and a
+ReplicaSet with too many replicas deletes it. PR 4 gives the application's deploy tool a key to the
+namespace, and that tool can create such controllers, for example one selecting
+`miniforge.ai/isolation`. The controllers adopt only a pod with no controller reference. So the
+provider's pods now name their Namespace as controller. No controller acts for a Namespace, so this
+changes nothing else: garbage collection removes the pod with its namespace as before.
+
+`blockOwnerDeletion` stays unset. With the `OwnerReferencesPermissionEnforcement` admission plugin, a
+create that sets owner references needs `delete` on the object, which the provider has on pods, and
+`controller` needs nothing more. `blockOwnerDeletion: true` would also need `update` on
+`namespaces/finalizers`, which the provider does not have, and nothing here needs it.
+
 The verdict stays advisory to the agent, as in PR 3a. The label and the policy keep a pod from hiding
 from the judge; they are not a security boundary for anything that gates work.
 
@@ -132,23 +153,28 @@ from the judge; they are not a security boundary for anything that gates work.
    account that can create pods in an environment namespace could hide one from the judge. Today only
    the provider creates pods there. Re-run the install before PR 4 gives a deploy tool that access.
 2. The provider's own account is trusted: it may label any pod in its namespaces.
-3. A Service with `publishNotReadyAddresses: true` lists its pods as ready whatever their readiness, so
+3. A workload pod created before this PR has no controller reference until its environment is
+   provisioned again, so a matching controller can still adopt it.
+4. A Service with `publishNotReadyAddresses: true` lists its pods as ready whatever their readiness, so
    one whose selector matches only a check pod's labels (its isolation level and the check label) would
    route to it. The workload's Services select the workload's labels, which a check pod does not carry.
 
 ## Testing Plan
 
-1. Unit tests (`clojure -M:dev:test`) for the component: 108 tests, 555 assertions, no failures.
+1. Unit tests (`clojure -M:dev:test`) for the component: 108 tests, 557 assertions, no failures.
    `clj-kondo` and the stratum lint are clean.
-2. Unit mutants, each reverted byte-identical: 22 of 22 killed. Sixteen ran on the first push. They
+2. Unit mutants, each reverted byte-identical: 25 of 25 killed. Sixteen ran on the first push. They
    dropped the observation filter, read any label value as a check pod, dropped labelled pods from
-   controllers too, dropped the
-   check-pod probe or moved it after the parameter probe, kept the probe's owner, probed the last
+   controllers too, dropped the check-pod probe or moved it after the parameter probe, kept the
+   probe's owner, probed the last
    isolation level, dropped `enableServiceLinks: false`, the label value, the placement, the requests,
    the /tmp mount or the token setting, left the policy out of `policies`, and made the check image
    optional or the check limits any map. Six more ran on the review fixes. They placed the probe
    ignoring the class read, treated the node default as unplaceable, took the first level, dropped
-   the fallback, passed the install's check an empty class read, and dropped the readiness gate.
+   the fallback, passed the install's check an empty class read, and dropped the readiness gate. Three
+   ran on the controller reference: the flag dropped, a Namespace counted as a controller, and any
+   owner counted as one. The last survived until `observation_test` gained a pod whose owner is not
+   marked as controller.
 3. Cluster, on the kind cluster used for PR 3a (Podman, arm64, Kubernetes 1.37): `bb test:kind` ran
    26 tests with 187 assertions and no failures, in 965 s at the first push and in 970 s at the review
    fixes. `provider_confinement_test` installs the
@@ -161,7 +187,14 @@ from the judge; they are not a security boundary for anything that gates work.
       Deployment's pods are created as), is refused by the check-pod policy;
    3. an administrator creates the pod without the label, then `kubectl label` adding it is refused;
    4. the provider creates the labelled pod, then an administrator's `kubectl annotate` on it is
-      admitted.
+      admitted;
+   5. a further test, `test-no-other-controller-adopts-the-providers-pods`, creates a check pod as the
+      provider and an administrator's pod whose Namespace owns it but is not its controller. It then
+      creates a ReplicaSet of 0 replicas selecting `miniforge.ai/isolation=dedicated-kernel`. The
+      ReplicaSet adopted the administrator's pod, which is the control. The workload pod and the check
+      pod kept their owner references, each with the Namespace as controller. With the real code the
+      namespace ran 7 tests with 62 assertions and no failures. With `controller: true` removed from
+      `namespace-owner`, the ReplicaSet adopted both of the provider's pods and the test failed twice.
 
    Three mutants of the policy in `provider-rbac.yaml`, each run through that test namespace on the
    cluster and reverted byte-identical, each failed it: matching CREATE only (the label patch was
