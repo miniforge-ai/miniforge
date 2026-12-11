@@ -582,7 +582,8 @@
             (is (= [{:rule/id :std/bad :filename "bad.mdc"}] (mapv :anomaly/data (:rules-refused result))))
             (is (= [:invalid-input] (mapv :anomaly/type (:rules-refused result))))
             (is (str/includes? (:anomaly/message (first (:rules-refused result)))
-                               "bad.mdc: frontmatter excludeGlobs has 'vendor/{a,b'"))))
+                               "bad.mdc: frontmatter excludeGlobs has 'vendor/{a,b'"))
+            (is (= (:rules-refused result) (sut/standards-refusals result)))))
         (finally
           (.delete good)
           (.delete bad)
@@ -615,11 +616,11 @@
 ;; compile-standards-pack tests
 ;; ============================================================================
 (deftest ^{:stratum 0} compile-standards-pack-missing-directory-test
-  (testing "returns failure when directory does not exist"
+  (testing "a missing directory is a :not-found anomaly, which a scan does not refuse"
     (let [result (sut/compile-standards-pack "/nonexistent/path/to/standards")]
-      (is (false? (:success? result)))
-      (is (seq (:errors result)))
-      (is (str/includes? (first (:errors result)) "not found")))))
+      (is (= :not-found (:anomaly/type result)))
+      (is (str/includes? (:anomaly/message result) "not found: /nonexistent/path/to/standards"))
+      (is (= [] (sut/standards-refusals result))))))
 
 (deftest ^{:stratum 0} compile-standards-pack-empty-directory-test
   (testing "returns success with zero rules for empty directory"
@@ -648,6 +649,8 @@
           (is (= 1 (:compiled-count result)))
           (is (= 0 (:failed-count result)))
           (is (= [] (:rules-refused result)))
+          (is (= [] (sut/standards-refusals result)))
+          (is (= [] (sut/standards-refusals nil)))
           (let [pack (:pack result)]
             (is (= "miniforge/standards" (:pack/id pack)))
             (is (= "Miniforge Engineering Standards" (:pack/name pack)))
@@ -676,8 +679,15 @@
         (spit file-a "---\ndewey: \"001\"\n---\nA")
         (spit file-b "---\ndewey: \"002\"\n---\nB")
         (let [result (sut/compile-standards-pack (str tmp-dir))]
-          (is (false? (:success? result)))
-          (is (some #(str/includes? % "Duplicate") (:errors result))))
+          (is (= :invalid-input (:anomaly/type result)))
+          (is (= {:standards-dir (str tmp-dir) :duplicate-slugs ["duplicate"]}
+                 (:anomaly/data result)))
+          (is (= (str "Standards directory " tmp-dir " did not compile, so none of its rules"
+                      " ran: more than one file is named duplicate. Rule IDs come from file"
+                      " names, so each must be unique across all subdirectories.")
+                 (:anomaly/message result)))
+          (testing "a scan refuses the whole directory"
+            (is (= [result] (sut/standards-refusals result)))))
         (finally
           (.delete file-a)
           (.delete file-b)

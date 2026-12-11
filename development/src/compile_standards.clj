@@ -4,7 +4,6 @@
 ;;
 ;; Standalone script invoked by `clojure -M:dev -m compile-standards`.
 ;; Not loaded by bb — requires JVM for Malli dependency.
-
 (ns compile-standards
   (:require
    [clojure.pprint :as pprint]
@@ -12,22 +11,24 @@
    [clojure.walk :as walk]
    [ai.miniforge.policy-pack.mdc-compiler :as mdc-compiler]))
 
-(def ^:private output-path
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private output-path
   "components/phase/resources/packs/miniforge-standards.pack.edn")
 
-(def ^:private standards-dir
+(def ^{:stratum 0} ^:private standards-dir
   "Source directory of compiled .mdc rules — the miniforge-standards submodule,
    relocated from .standards/ to standards/miniforge/ (PR #975)."
   "standards/miniforge")
 
-(defn- instant->date
+(defn- ^{:stratum 0} instant->date
   "Convert java.time.Instant to java.util.Date for #inst EDN serialization."
   [v]
   (if (instance? java.time.Instant v)
     (java.util.Date/from v)
     v))
 
-(defn- sanitize-user-paths
+(defn- ^{:stratum 0} sanitize-user-paths
   "Replace absolute /Users/<name>/… paths with <repo>/ inside a STRING VALUE,
    so local developer paths don't leak into the committed pack.
 
@@ -47,7 +48,9 @@
     (str/replace v #"/Users/[^/\s]+/[^\s\"'`(){}\[\],;]*" "<repo>/")
     v))
 
-(defn -main [& _args]
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} -main [& _args]
   (let [result (mdc-compiler/compile-standards-pack standards-dir)]
     (if (:success? result)
       (let [pack (walk/postwalk (comp sanitize-user-paths instant->date)
@@ -61,6 +64,5 @@
         (println (str "  Wrote " output-path)))
       (do
         (println "Compilation failed:")
-        (doseq [e (:errors result)]
-          (println (str "  " e)))
+        (println (str "  " (:anomaly/message result)))
         (System/exit 1)))))

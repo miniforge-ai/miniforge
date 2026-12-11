@@ -41,9 +41,9 @@
    Layer 0: Parsing/config primitives — group-dotted-keys,
      slug->rule-id/title, normalize-globs, first-invalid-glob,
      format-pack-version,
-     validate-no-duplicate-slugs, parse-mdc, export-canonical-taxonomy,
-     build-categories
-   Layer 1: mdc->rule
+     duplicate-slugs, standards-refusals, parse-mdc,
+     export-canonical-taxonomy, build-categories
+   Layer 1: mdc->rule, the compile refusals
    Layer 2: compile-standards-pack
 
    Related:
@@ -159,17 +159,27 @@
     (format "%d.%02d" (.getYear date) (.getMonthValue date))))
 
 ;; ── Pack assembly ───────────────────────────────────────────────────────────
-(defn- ^{:stratum 0} validate-no-duplicate-slugs
-  "Check for duplicate filename slugs across directories.
-   Returns nil if no duplicates, or a vector of error strings."
+(defn- ^{:stratum 0} duplicate-slugs
+  "The filename slugs that more than one file in `mdc-files` has, across
+   subdirectories, sorted; nil when every slug is unique."
   [mdc-files]
-  (let [slugs (map #(str/replace (.getName %) #"\.mdc$" "") mdc-files)
-        slug-counts (frequencies slugs)
-        duplicates (filterv (fn [[_ cnt]] (> cnt 1)) slug-counts)]
-    (when (seq duplicates)
-      [(str "Duplicate filename slugs detected: "
-            (str/join ", " (map first duplicates))
-            ". Rule IDs must be unique across all subdirectories.")])))
+  (let [slugs (map #(str/replace (.getName %) #"\.mdc$" "") mdc-files)]
+    (->> (frequencies slugs)
+         (keep (fn [[slug cnt]] (when (> cnt 1) slug)))
+         sort
+         seq)))
+
+(defn ^{:stratum 0} standards-refusals
+  "The refusals a scan reports for a `compile-standards-pack` result. A
+   compiled pack gives its `:rules-refused`. A directory that did not compile
+   as a whole gives its anomaly, since none of its rules ran. A missing
+   directory defines no rule, so it gives none: a repo without standards
+   scans completely with none. Nil, for a scan given its pack, gives none."
+  [compile-result]
+  (cond
+    (not (anomaly/anomaly? compile-result))       (get compile-result :rules-refused [])
+    (= :not-found (:anomaly/type compile-result)) []
+    :else                                         [compile-result]))
 
 (defn ^{:stratum 0} parse-mdc
   "Parse an MDC file into its structured components.
@@ -249,6 +259,15 @@
                    {:rule/id (slug->rule-id filename) :filename filename}))
 
 ;; Rule compilation
+(defn- ^{:stratum 1} standards-dir-refusal
+  "The `:invalid-input` anomaly for standards directory `dir` that exists but
+   did not compile as a whole, so no rule in it was compiled. Its message
+   names the directory and `cause`; `data` holds the cause's details."
+  [dir cause data]
+  (anomaly/anomaly :invalid-input
+                   (t :mdc/standards-dir-failed {:dir dir :cause cause})
+                   (assoc data :standards-dir dir)))
+
 (defn ^{:stratum 1} mdc->rule
   "Compile a single MDC file into a policy-pack rule map.
 
@@ -388,11 +407,13 @@
    Discovers all .mdc files recursively, compiles each via mdc->rule,
    assembles into a complete PackManifest.
 
-   Fails with a clear error if duplicate filename slugs are detected.
-   A file that fails to compile is left out of the pack and the others are
-   compiled. Its rule is listed under `:rules-refused`, one anomaly per
-   file, so a caller that scans with the pack can report the rule as not
-   run instead of losing it among the warnings.
+   Two files with the same name fail the whole directory: an `:invalid-input`
+   anomaly naming the directory and the duplicated names, with no pack. A
+   missing directory is a `:not-found` anomaly. A file that fails to compile
+   is left out of the pack and the others are compiled. Its rule is listed
+   under `:rules-refused`, one anomaly per file, so a caller that scans with
+   the pack can report the rule as not run instead of losing it among the
+   warnings. `standards-refusals` reads the refusals from either result.
 
    Arguments:
    - standards-dir - Path to .standards/ directory (string or File)
@@ -401,22 +422,27 @@
    - {:success? true  :pack <PackManifest> :warnings [...]
       :rules-refused [<anomaly> ...]
       :compiled-count <int> :failed-count <int>}
-   - {:success? false :errors [...]}"
+   - an anomaly, as above"
   [standards-dir]
-  (let [dir (io/file standards-dir)]
+  (let [dir      (io/file standards-dir)
+        dir-name (str standards-dir)]
     (if-not (.isDirectory dir)
-      (schema-validation/failure-with-errors :pack [(str "Standards directory not found: " standards-dir)])
+      (anomaly/anomaly :not-found
+                       (t :mdc/standards-dir-not-found {:dir dir-name})
+                       {:standards-dir dir-name})
 
       (let [mdc-files (->> (file-seq dir)
                            (filter #(.isFile %))
                            (filter #(str/ends-with? (.getName %) ".mdc"))
                            (sort-by #(.getName %)))
 
-            ;; Check for duplicate slugs (hard error)
-            dup-errors (validate-no-duplicate-slugs mdc-files)]
+            ;; Two files with one slug would define one rule id twice
+            duplicates (duplicate-slugs mdc-files)]
 
-        (if dup-errors
-          (schema-validation/failure-with-errors :pack dup-errors)
+        (if duplicates
+          (standards-dir-refusal dir-name
+                                 (t :mdc/duplicate-slugs {:slugs (str/join ", " duplicates)})
+                                 {:duplicate-slugs (vec duplicates)})
 
           (let [results (mapv (fn [f]
                                (let [content (slurp f)

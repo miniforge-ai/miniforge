@@ -51,6 +51,17 @@
   :mdc/compile-failed
   "Failed to compile {filename}: {error}"
 
+  ;; A directory that does not compile as a whole defines none of its rules;
+  ;; a scan reports it as refused, like a file that does not compile.
+  :mdc/standards-dir-failed
+  "Standards directory {dir} did not compile, so none of its rules ran: {cause}"
+
+  :mdc/standards-dir-not-found
+  "Standards directory not found: {dir}"
+
+  :mdc/duplicate-slugs
+  "more than one file is named {slugs}. Rule IDs come from file names, so each must be unique across all subdirectories."
+
   ;; A rule glob that does not compile would match no path; in excludeGlobs
   ;; that scans the files the rule meant to skip, so loading refuses it.
   :mdc/invalid-glob

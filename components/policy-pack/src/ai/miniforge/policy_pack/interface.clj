@@ -548,8 +548,17 @@
   "Compile all MDC files under a standards directory into a PackManifest.
    A file that does not compile is left out; `:rules-refused` holds one
    `:invalid-input` anomaly per such file, naming its rule and the error.
+   A directory that does not compile as a whole returns an `:invalid-input`
+   anomaly, and a missing one a `:not-found` anomaly.
    Delegates to mdc-compiler/compile-standards-pack."
   mdc-compiler/compile-standards-pack)
+
+(def ^{:stratum 0} standards-refusals
+  "The refusals a scan reports for a `compile-standards-pack` result: the
+   pack's `:rules-refused`, or the anomaly of a directory that did not
+   compile as a whole. A missing directory, or nil, gives none.
+   Delegates to mdc-compiler/standards-refusals."
+  mdc-compiler/standards-refusals)
 
 (def ^{:stratum 0} export-canonical-taxonomy
   "Export the compiler's dewey-ranges as a first-class Taxonomy artifact.
