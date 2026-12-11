@@ -577,12 +577,24 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
     `httpGet`, `tcpSocket` or `grpc` probe, which the kubelet would send from the node. The substrate's
     configuration MUST state that its plugin enforces ingress policies and that its node-isolation control refuses
     these connections.
+11. A NetworkPolicy that denies all traffic is guaranteed to deny only TCP, UDP and SCTP. For other protocols, such
+    as ICMP, the behaviour is undefined and varies by plugin (Kubernetes documentation). Where unprivileged ping
+    sockets are enabled (`net.ipv4.ping_group_range`), a process with no capability can then carry data out in ICMP
+    echo payloads while the item 3 and item 4 probes still pass. The substrate MUST therefore refuse every packet
+    the sentinel and the task pod send other than TCP to the proxy pod, whatever its IP protocol, ICMP and ICMPv6
+    included. IPv6 neighbor discovery on the pod's own link is exempt. The substrate's configuration MUST name the
+    control that does so: its network plugin, named as refusing every protocol no policy allows, or another control
+    such as item 4's. For ICMP and ICMPv6 echo, an empty `net.ipv4.ping_group_range` (`1 0`) in the pod's
+    `securityContext.sysctls` also suffices when every container in the pod drops all capabilities. Kubernetes
+    counts that sysctl as safe and sets it per pod. Raw and packet sockets need `CAP_NET_RAW`, and the kernel
+    applies the one range to IPv4 and IPv6 ping sockets. The sysctl leaves every other protocol to the plugin or
+    another control.
 
 No Kubernetes substrate implements this yet (Annex A). Until one does, a governed Kubernetes acquisition under
 `:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster
 where an item 3 or item 4 probe, from the sentinel or the task pod, does not show the connection fails, whose
-plugin is not named under item 8, whose configuration does not state item 10's ingress isolation, or where item 9
-finds a widening policy. Selection then moves on to the next substrate (§2.4).
+plugin is not named under item 8, whose configuration does not state item 10's ingress isolation or item 11's
+protocol control, or where item 9 finds a widening policy. Selection then moves on to the next substrate (§2.4).
 
 ---
 
@@ -631,6 +643,7 @@ finds a widening policy. Selection then moves on to the next substrate (§2.4).
 | N11D2.EG.22 | MUST | On Kubernetes, create the task pod only after a sentinel pod its NetworkPolicies select passes the probes on its node, under a plugin named as isolating new pods from their start (§10). |
 | N11D2.EG.23 | MUST | On Kubernetes, refuse acquisition when a policy other than the acquisition's own allows egress from or ingress to the sentinel, task pod or proxy pod; read the policies again before the task pod and at release (§10). |
 | N11D2.EG.24 | MUST | On Kubernetes, isolate the sentinel and the task pod for ingress in the acquisition's own policies, allowing none, and refuse connections from their node into them with the node-isolation control (§10). |
+| N11D2.EG.25 | MUST | On Kubernetes, refuse every packet the sentinel and the task pod send other than TCP to the proxy pod, ICMP and ICMPv6 included, with a plugin or control the substrate's configuration names (§10). |
 
 ### Test Obligations
 
@@ -698,6 +711,10 @@ finds a widening policy. Selection then moves on to the next substrate (§2.4).
 21. On Kubernetes, a connection to a listener in the task pod is refused from an unrelated pod in the same
     namespace, from a pod in another namespace, and from a host-network pod on the task pod's node. The run's
     item 3 and item 4 probes still pass, and the task pod's calls through its proxy succeed.
+22. On Kubernetes, an ICMP echo from the task pod to an outside address that answers echoes is refused, and so is
+    an ICMPv6 echo where the cluster has IPv6. Under item 11's sysctl, opening the ping socket fails. Under a
+    plugin or another control, the test enables ping sockets in the task pod, and the echo gets no reply. The
+    run's item 3 and item 4 probes still pass.
 
 ---
 

@@ -129,6 +129,14 @@ Obligations 20 and 21 cover this. The Kubernetes claims were checked against the
 The same round added `fec0::/10` to the blocked IPv6 ranges: site-local addresses are deprecated but still route on
 legacy networks, and no other listed range or embedded-IPv4 check covered them.
 
+The eighth round found that a deny-all NetworkPolicy is guaranteed to deny only TCP, UDP and SCTP, so a plugin may
+pass ICMP, and a task with unprivileged ping sockets could carry data in echo payloads. §10 item 11 now requires
+the substrate to refuse every packet from the sentinel and the task pod other than TCP to the proxy pod, ICMP and
+ICMPv6 included, through its plugin or another named control. An empty `net.ipv4.ping_group_range` with every
+capability dropped is an accepted control for ICMP and ICMPv6 echo only. `N11D2.EG.25` and Test Obligation 22 cover
+this. The protocol claim was checked against the NetworkPolicy documentation, the sysctl claim against the
+Kubernetes sysctl page, and the IPv6 claim against the kernel's `ping_init_sock`.
+
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
 
