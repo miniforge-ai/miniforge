@@ -4,8 +4,8 @@
 (ns ai.miniforge.audit-sink.append
   "Appending a record: store any entry the checkpoint holds pending, then
    claim the next sequence number in the checkpoint and store the record's
-   entry there. Each step reads the checkpoint afresh, so a lost race
-   starts the append again."
+   entry there. A lost race to store a pending entry starts the append
+   again; a lost race for the claim returns the ledger's conflict."
   (:require
    [ai.miniforge.agent-environment.interface.ledger :as ledger]
    [ai.miniforge.anomaly.interface :as anomaly]

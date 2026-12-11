@@ -98,6 +98,14 @@ No adapter touches disk or network here.
 Nothing calls the sink yet. The conformance fixture and the directory
 adapter come next, then a caller.
 
+## Known gaps
+
+1. An append whose entry store fails after its claim returns that anomaly.
+   The entry stays pending in the checkpoint, and the next append stores
+   it. A caller that retries such an anomaly appends the record twice.
+   The in-memory store cannot fail, so this needs a store that can. The
+   directory adapter's PR decides how an append reports that case.
+
 ## Related Issues/PRs
 
 1. Part of #2734 (delivery item 2).
