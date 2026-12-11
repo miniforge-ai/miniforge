@@ -360,8 +360,8 @@
 ;; ============================================================================
 ;; Semantic analysis
 ;; ============================================================================
-(deftest ^{:stratum 1} semantic-analysis-reports-failed-listing-test
-  (testing "a repo git cannot list → each rule reports git's error; none is counted as skipped"
+(deftest ^{:stratum 1} semantic-analysis-refuses-rules-git-cannot-list-test
+  (testing "a repo git cannot list → each rule is refused with git's error, none judged or counted as skipped"
     (with-unreadable-repo
       (fn [repo]
         (let [result (atom nil)
@@ -370,11 +370,22 @@
                                      (fn [_] {:success? true
                                               :pack {:pack/rules [{:rule/id :std/r
                                                                    :rule/knowledge-content "k"}]}})
-                                     llm/create-client (fn [& _] :client)]
-                         (reset! result (run-semantic-analysis repo "standards"))))]
-          (is (= {:violations [] :rules-refused []} @result))
-          (is (re-find #"r: error — git could not list the tracked files" output))
-          (is (not (re-find #"Skipped" output))))))))
+                                     llm/create-client (fn [& _] (throw (ex-info "judged" {})))]
+                         (reset! result (run-semantic-analysis repo "standards"))))
+              [refusal & more] (:rules-refused @result)]
+          (is (= [] (:violations @result)))
+          (is (nil? more))
+          (is (= [:unavailable :std/r] [(:anomaly/type refusal) (get-in refusal [:anomaly/data :rule/id])]))
+          (is (re-find #"git could not list the tracked files" (:anomaly/message refusal)))
+          (is (not (re-find #"Skipped|judged|unavailable" output)))))))
+  (testing "scan --semantic on that repo prints the rule as refused, says the scan is incomplete, and exits 1"
+    (with-unreadable-repo
+      (fn [repo]
+        (with-redefs [semantic/behavioral-rules (fn [_] [{:rule/id :std/r}])]
+          (let [{:keys [exits output]} (run-scan-cmd {:repo repo :pack "kubernetes-1.0.0" :semantic true})]
+            (is (re-find #"r: refused — git could not list the tracked files" output))
+            (is (re-find #"Scan incomplete: 1 refusal\(s\) above" output))
+            (is (= [1] exits))))))))
 
 (deftest ^{:stratum 1} semantic-analysis-keeps-refusals-when-judging-throws-test
   (testing "when the LLM client cannot be created, the pass judges nothing and still

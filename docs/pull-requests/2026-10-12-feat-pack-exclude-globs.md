@@ -141,10 +141,10 @@ each selected file into the LLM prompt. Main's `**/*` already reached ignored fi
 6. Inside a work tree, a failed `git ls-files` is an `:unavailable` anomaly carrying git's exit code and stderr, as
    for a corrupt index or a `safe.directory` refusal. Returning no files there would make an unreadable repo look
    like an empty scan. `analyze-rule` turns the anomaly into `:status :error` with git's message, the shape a rule
-   that threw already gets. `miniforge scan --semantic` keeps every rule, because the anomaly is a non-empty value
-   to its `rule-has-matching-files?`, and prints `<rule>: error — git could not list the tracked files in …` for
-   each. One scan-level message would need an edit to `commands/scan.clj`, which already uses six layers; the
-   pre-commit stratum check blocks any edit to it until the namespace is split.
+   that threw already gets. `miniforge scan --semantic` judges no such rule: its `sort-rule` lists each as refused,
+   with git's message and the rule's id. The scan prints `<rule>: refused — git could not list the tracked files in
+   …` for each, says it is incomplete, and exits 1, as for any other refused rule. Review found that an earlier
+   version of this PR printed an error line per rule and exited 0.
 
 The changed-files judge, which the workflow gate uses, takes its files from the caller and is unchanged.
 

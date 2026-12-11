@@ -20,12 +20,13 @@
    split out of `commands.scan` (rule 210: that namespace measured 6
    layers, max 3).
 
-   Layer 0: per-rule result printing, the matching-files check, the
-            bundled pack
+   Layer 0: per-rule result printing, sorting rules by the files they
+            select, the bundled pack
    Layer 1: the pass over every behavioral rule"
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.llm.interface :as llm]
@@ -51,10 +52,20 @@
                     :files       (:files-analyzed result)
                     :duration-ms (:duration-ms result)})))))
 
-(defn- ^{:stratum 0} rule-has-matching-files?
-  "True when a rule's file globs match at least one file in the repo."
-  [repo-path rule]
-  (seq (semantic/select-files-for-rule repo-path rule)))
+(defn- ^{:stratum 0} sort-rule
+  "`sorted` with `rule` added by what `select-files-for-rule` finds for it
+   under `repo-path`. An anomaly, as when git cannot list the tracked files,
+   goes under `:refused` with the rule's id added to its data: the rule
+   cannot be judged, so the scan is incomplete. A rule that selects a file
+   goes under `:runnable`. One that selects none, as a rule for another
+   language, is left out."
+  [repo-path sorted rule]
+  (let [selection (semantic/select-files-for-rule repo-path rule)]
+    (cond
+      (anomaly/anomaly? selection)
+      (update sorted :refused conj (assoc-in selection [:anomaly/data :rule/id] (:rule/id rule)))
+      (seq selection) (update sorted :runnable conj rule)
+      :else sorted)))
 
 (defn- ^{:stratum 0} bundled-pack
   "The bundled standards pack, judged when the standards do not compile, or
@@ -72,7 +83,10 @@
    Returns `{:violations [...] :rules-refused [...]}`. `:rules-refused`
    holds the compile refusal of each standards file that did not compile,
    or of the standards directory when it did not compile as a whole: the
-   pass has no rule for those, so it cannot judge them. When the standards
+   pass has no rule for those, so it cannot judge them. It also holds the
+   refusal of each rule whose files could not be selected, as when git
+   cannot list the tracked files, so such a scan is incomplete rather than
+   clean. When the standards
    do not compile it judges the bundled pack's rules. Returns nil when
    neither loads and nothing was refused. When judging throws it prints
    that semantic analysis is unavailable, judges no rule, and still returns
@@ -83,12 +97,12 @@
     (try
       (if-let [pack (if (:success? compiled) (:pack compiled) (bundled-pack))]
         (let [all-rules   (semantic/behavioral-rules (:pack/rules pack))
-              ;; Only run rules that have matching files — skip wrong-language rules
-              rules       (filterv #(rule-has-matching-files? repo-path %) all-rules)
-              skipped     (- (count all-rules) (count rules))]
+              {rules :runnable unlisted :refused}
+              (reduce (partial sort-rule repo-path) {:runnable [] :refused []} all-rules)
+              skipped     (- (count all-rules) (count rules) (count unlisted))]
           (when (pos? skipped)
             (display/print-info (messages/t :scan/semantic-skipped {:count skipped})))
-          {:rules-refused refused
+          {:rules-refused (into (vec refused) unlisted)
            :violations
            (if (seq rules)
              (let [client  (llm/create-client)
