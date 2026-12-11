@@ -292,7 +292,12 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        an absolute path resolved with `toRealPath`; a path with a `/` from the worktree, where git runs helpers; a
        bare name from git's exec path, then PATH. A credential helper that is neither a `!` command nor an absolute
        path resolves only as `git-credential-<name>`, never as the bare name, since git runs `git credential-<name>`.
-       A name is refused when it resolves nowhere. `~user` is not resolved, so it is refused.
+       A name resolves to the first regular file this process may execute, which the shell runs, and only when that
+       is also the first file with its owner execute bit, which git's own lookup runs (`fix-helpers/owner-executable?`).
+       A file both skip, such as one without execute permission, therefore does not hide a later link into the
+       worktree, and a name the two lookups would resolve to different files is refused. They differ only for a file
+       another user owns or when the monitor runs as root. A name is refused when it resolves nowhere. `~user` is not
+       resolved, so it is refused.
     4. Every other word, as written, without a `-x` or `--opt=` prefix, and after an `=`, with `~` expanded and a
        relative path taken from the worktree, is refused when it names an existing file whose real path is in the
        worktree or a git dir. That covers `node x.js` and `-i./key` without naming interpreters. A file the session
@@ -302,8 +307,8 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     6. While PATH has an empty or relative entry, which git and its helpers resolve in the worktree they run in, or
        an entry in the worktree or a git dir, the snapshot names `PATH` and every configuration is refused: git's
        default `ssh` and `gpg`, and a remote helper for a `<transport>::` URL, are found on PATH too. An exec path in
-       the worktree or a git dir is named `GIT_EXEC_PATH` and refused the same way, since git runs its own programs
-       from it.
+       the worktree or a git dir, or a relative one, which git resolves in the worktree as well, is named
+       `GIT_EXEC_PATH` and refused the same way, since git runs its own programs from it.
     7. Git runs helpers in the worktree, so an interpreter can load worktree code without naming an existing path:
        `python -m mod`, `node x` finding `x.js`, `perl -Ilib`. Every word of the command is checked, by its name
        as written and as resolved, against the interpreters and launchers in `config/pr-lifecycle/fix-helpers.edn`
@@ -568,8 +573,8 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        `<abs>/stdbuf -o0`, `alias.co=checkout` and a `!` alias running a program outside.
        `fix-loop-trust-test/a-helper-running-a-checkout-file-is-refused-test`: `filter.run.clean` set to `sh %f`
        or to `sh -s /dev/null` is refused at approval and at admission, and the file never runs. `fix-loop-config-test/a-helper-in-the-environment-is-checked-test`:
-       `GIT_SSH_COMMAND` naming a worktree file and `GIT_EXEC_PATH` in the worktree are named; an ssh command
-       outside is not.
+       `GIT_SSH_COMMAND` naming a worktree file and `GIT_EXEC_PATH` in the worktree, as an absolute path and as the
+       relative `tools`, are named; an ssh command outside is not.
     4. `an-unsafe-path-refuses-bare-names-test`: an empty, a relative and a worktree PATH entry each refuse a bare
        name; an absolute program is still accepted. `fix-loop-config-test`: with an empty PATH entry the snapshot
        names `PATH` (`a-path-entry-in-the-worktree-refuses-the-configuration-test`), and `credential.helper=store`,
@@ -584,8 +589,14 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        gets the commit.
     8. `artifact-session-restore-test/a-role-file-rewritten-in-place-is-not-stale-test`: an untouched role file is
        stale; one rewritten with the same size and time, or with the same bytes and a new time, is not.
+    9. `fix-helpers-test/a-file-the-path-lookup-skips-hides-nothing-test`: with a file without execute permission
+       first on PATH and a link into the worktree after it, a filter naming it is refused; a name found only
+       without execute permission resolves to nothing; a later executable program outside resolves; and when git's
+       lookup would pick a different file from the shell's (its owner-bit check stubbed), the name resolves to
+       nothing. `git-checks-the-owner-execute-bit-test`: a file is owner-executable only with that bit. The temp
+       layout's files are now executable, as programs on PATH must be.
 
-    One mutant per rule and per fix: 24 new; with the earlier ones, 122, all killed.
+    One mutant per rule and per fix: 28 new; with the earlier ones, 126, all killed.
 
 ## Deployment Plan
 
