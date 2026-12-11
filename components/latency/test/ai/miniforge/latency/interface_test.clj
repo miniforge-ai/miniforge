@@ -18,9 +18,21 @@
 (ns ai.miniforge.latency.interface-test
   (:require
    [ai.miniforge.latency.interface :as latency]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]]
+   [malli.core :as m]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} clock-of
+  "A clock returning `readings` in turn, logging each read to `log`."
+  [log readings]
+  (let [left (atom readings)]
+    (fn [] (swap! log conj :clock) (let [[reading] @left] (swap! left rest) reading))))
+
+(defn- ^{:stratum 0} span
+  [span-name ms & [attributes]]
+  (cond-> {:span/name span-name :span/start-ms 0 :span/end-ms ms :span/ms ms :span/bucket (latency/bucket ms)}
+    attributes (assoc :span/attributes attributes)))
 
 (deftest ^{:stratum 0} test-each-duration-falls-in-the-bucket-whose-edge-it-is-below
   (doseq [[ms expected] [[0 :latency/instant] [99 :latency/instant] [100 :latency/flow] [999 :latency/flow]
@@ -28,3 +40,38 @@
                          [99999 :latency/waiting] [100000 :latency/away] [Long/MAX_VALUE :latency/away]]]
     (testing (str "given " ms " ms → " expected)
       (is (= expected (latency/bucket ms))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} test-timed-reads-the-clock-around-the-thunk
+  (let [log (atom [])
+        fields {:span/name :judge/observe :span/parent :judge/call :span/attributes {:attempt 2}}
+        {:latency/keys [value span]} (latency/timed (clock-of log [1000 1250]) fields
+                                                    #(do (swap! log conj :thunk) :state))]
+    (is (= :state value))
+    (is (= [:clock :thunk :clock] @log))
+    (is (= (assoc fields :span/start-ms 1000 :span/end-ms 1250 :span/ms 250 :span/bucket :latency/flow) span))
+    (is (m/validate latency/Span span)))
+  (testing "given a thunk that throws → the throw, and no span"
+    (is (thrown? ArithmeticException (latency/timed (clock-of (atom []) [0 1]) {:span/name :a} #(/ 1 0))))))
+
+(deftest ^{:stratum 1} test-summary-says-where-the-call-time-went
+  (let [call (span :judge/call 11500 {:snapshots 3})
+        parts (concat (repeat 3 (span :judge/observe 100)) (repeat 3 (span :judge/check 400))
+                      (repeat 2 (span :judge/pause 5000)))
+        result (latency/summary call parts)]
+    (is (= {:summary/name :judge/call :summary/ms 11500 :summary/bucket :latency/waiting
+            :summary/parts {:judge/observe {:part/ms 300 :part/share (double 300/11500)}
+                            :judge/check {:part/ms 1200 :part/share (double 1200/11500)}
+                            :judge/pause {:part/ms 10000 :part/share (double 10000/11500)}}
+            :summary/largest :judge/pause :summary/attributes {:snapshots 3}}
+           result))
+    (is (m/validate latency/Summary result)))
+  (testing "given parts of equal time → the first to appear is the largest"
+    (is (= :b (:summary/largest (latency/summary (span :call 10) [(span :b 5) (span :a 5)])))))
+  (testing "given no parts → no parts and no largest"
+    (is (= [{} nil] ((juxt :summary/parts :summary/largest) (latency/summary (span :call 10) [])))))
+  (testing "given a call of 0 ms → every share 0.0"
+    (is (= {:a {:part/ms 0 :part/share 0.0}} (:summary/parts (latency/summary (span :call 0) [(span :a 0)])))))
+  (testing "given a call without attributes → none in the summary"
+    (is (not (contains? (latency/summary (span :call 10) []) :summary/attributes)))))

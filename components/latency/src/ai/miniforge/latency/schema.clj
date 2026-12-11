@@ -16,7 +16,7 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.latency.schema
-  "The shape of the latency bucket config.")
+  "The shapes of latency buckets, spans and call summaries.")
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -28,6 +28,30 @@
 (def ^{:stratum 0} Bucket
   "A bucket's name, for what a person waiting feels, and the edge a duration must be below to fall in it."
   [:map {:closed true} [:latency/bucket :qualified-keyword] [:latency/below-ms pos-int?]])
+
+(def ^{:stratum 0} Span
+  "One timed part of the work. `:span/parent` names the span it ran inside;
+   `:span/attributes` tell spans of the same name apart."
+  [:map {:closed true}
+   [:span/name :keyword]
+   [:span/start-ms :int]
+   [:span/end-ms :int]
+   [:span/ms :int]
+   [:span/bucket :qualified-keyword]
+   [:span/parent {:optional true} :keyword]
+   [:span/attributes {:optional true} [:map-of :keyword :any]]])
+
+(def ^{:stratum 0} Summary
+  "Where one call's time went: the call's milliseconds and bucket, each part
+   name's milliseconds and share of the call, the part that took the most,
+   and the call span's attributes."
+  [:map {:closed true}
+   [:summary/name :keyword]
+   [:summary/ms :int]
+   [:summary/bucket :qualified-keyword]
+   [:summary/parts [:map-of :keyword [:map {:closed true} [:part/ms :int] [:part/share :double]]]]
+   [:summary/largest [:maybe :keyword]]
+   [:summary/attributes {:optional true} [:map-of :keyword :any]]])
 
 ;------------------------------------------------------------------------------ Layer 1
 

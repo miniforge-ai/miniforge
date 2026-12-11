@@ -16,7 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.latency.core
-  "Bucketing a duration.")
+  "Bucketing a duration, timing a thunk on a caller's clock, and summarising
+   where a call's time went."
+  (:require
+   [ai.miniforge.latency.config :as config]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -26,7 +29,42 @@
   (or (some #(when (< ms (:latency/below-ms %)) (:latency/bucket %)) (:latency/buckets config))
       (:latency/beyond config)))
 
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} timed
+  "Call `thunk` between two reads of `clock`, a no-argument function
+   returning milliseconds. Returns `{:latency/value v :latency/span s}`:
+   `fields` with the start, end, milliseconds and bucket added. A thunk that
+   throws leaves no span."
+  [clock fields thunk]
+  (let [start (clock)
+        value (thunk)
+        end (clock)
+        ms (- end start)]
+    {:latency/value value
+     :latency/span (assoc fields :span/start-ms start :span/end-ms end :span/ms ms
+                          :span/bucket (bucket-in @config/shipped ms))}))
+
+(defn ^{:stratum 1} summary
+  "Where `call`'s time went, from `parts`, the spans inside it: each part
+   name's milliseconds and share of the call, and the largest, the first to
+   appear among equals, or nil with no parts."
+  [call parts]
+  (let [total (:span/ms call)
+        names (distinct (map :span/name parts))
+        by-name (into {} (map (fn [part-name]
+                                [part-name (transduce (comp (filter #(= part-name (:span/name %))) (map :span/ms))
+                                                      + parts)]))
+                      names)
+        share #(if (pos? total) (double (/ % total)) 0.0)]
+    (cond-> {:summary/name (:span/name call)
+             :summary/ms total
+             :summary/bucket (bucket-in @config/shipped total)
+             :summary/parts (update-vals by-name (fn [ms] {:part/ms ms :part/share (share ms)}))
+             :summary/largest (reduce #(if (> (by-name %2) (by-name %1)) %2 %1) (first names) (rest names))}
+      (:span/attributes call) (assoc :summary/attributes (:span/attributes call)))))
+
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  (bucket-in {:latency/buckets [{:latency/bucket :latency/a :latency/below-ms 100}] :latency/beyond :latency/b} 250)
+  (timed #(System/currentTimeMillis) {:span/name :demo} #(Thread/sleep 5))
   :rcf)

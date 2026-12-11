@@ -19,17 +19,48 @@
   "Latency in powers of ten, named for what a person waiting feels:
    `:latency/instant` under 100 ms, `:latency/flow` under 1 s,
    `:latency/attention` under 10 s, `:latency/waiting` under 100 s, and
-   `:latency/away` beyond. The edges are config, `config/latency/buckets.edn`."
+   `:latency/away` beyond. The edges are config, `config/latency/buckets.edn`.
+
+   To adopt it, time each part of a call with `timed`, passing your own
+   clock (a no-argument function returning milliseconds, such as one read
+   from your controller or a fake in tests) and the span's name, its
+   parent's name, and any attributes that tell spans of one name apart.
+   Time the whole call the same way, then pass its span and the parts'
+   spans to `summary`. Nothing here keeps state, reads a global clock, or
+   emits: emit the spans and the summary through your own port, such as a
+   controller's event sink, so tests can read them.
+
+     (let [{:latency/keys [value span]} (latency/timed clock {:span/name :judge/observe
+                                                              :span/parent :judge/call}
+                                                       #(observe target))] ...)"
   (:require
    [ai.miniforge.latency.config :as config]
-   [ai.miniforge.latency.core :as core]))
+   [ai.miniforge.latency.core :as core]
+   [ai.miniforge.latency.schema :as schema]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} Span "One timed part of the work, with its bucket." schema/Span)
+
+(def ^{:stratum 0} Summary "Where one call's time went, part by part." schema/Summary)
 
 (defn ^{:stratum 0} bucket
   "The bucket `ms` falls in, such as `:latency/flow` for 250."
   [ms]
   (core/bucket-in @config/shipped ms))
+
+(defn ^{:stratum 0} timed
+  "Call `thunk` between two reads of `clock`; returns `{:latency/value v
+   :latency/span s}`, `s` being `fields` (`:span/name`, and optionally
+   `:span/parent` and `:span/attributes`) timed and bucketed."
+  [clock fields thunk]
+  (core/timed clock fields thunk))
+
+(defn ^{:stratum 0} summary
+  "From the `call` span and the `parts` spans inside it: the call's bucket,
+   each part name's milliseconds and share, and the largest part."
+  [call parts]
+  (core/summary call parts))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
