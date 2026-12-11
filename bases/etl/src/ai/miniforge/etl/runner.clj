@@ -100,6 +100,23 @@
   [supplied resolution-context plan]
   (pc/bind-plan plan supplied resolution-context))
 
+(defn- ^{:stratum 0} await-draining
+  "Wait for run `id` on `backend` to end, and return its result. When the
+   caller's thread is interrupted out of the wait, the backend says so with
+   an anomaly and the interrupt flag set; the run is then cancelled and
+   awaited again, so its result, :completed when the cancel came during
+   its last stages, still reaches cursor persistence. The flag is set
+   again before this returns."
+  [backend id]
+  (loop [interrupted? false]
+    (let [result (pr-run/await-result backend id Long/MAX_VALUE)]
+      (if (and (anomaly/anomaly? result) (Thread/interrupted))
+        (do (pr-run/cancel-execution backend id)
+            (recur true))
+        (do (when interrupted?
+              (.interrupt (Thread/currentThread)))
+            result)))))
+
 (defn- ^{:stratum 0} with-built-in-transforms
   "The runner context with pipeline-runner's built-in transforms registered
    under :transforms. Transforms the caller supplies take precedence."
@@ -139,8 +156,9 @@
 
 (defn- ^{:stratum 1} run-on-backend
   "Run admitted `plan` on the backend `context` names under
-   :execution/backend, :local when it names none, and wait for its result.
-   A kind this runner does not have fails the run before any stage runs."
+   :execution/backend, :local when it names none, and wait for its result,
+   as `await-draining` does. A kind this runner does not have fails the
+   run before any stage runs."
   [plan worker context]
   (let [backend (pr-run/select-backend {:local (pr-run/local-backend worker)}
                                        (get context :execution/backend :local))]
@@ -149,7 +167,7 @@
       (let [submitted (pr-run/submit backend plan)
             result    (if (anomaly/anomaly? submitted)
                         submitted
-                        (pr-run/await-result backend (:execution/id submitted) Long/MAX_VALUE))]
+                        (await-draining backend (:execution/id submitted)))]
         (if (anomaly/anomaly? result)
           (refused result)
           result)))))
@@ -198,7 +216,9 @@
    passed through to the
    backend's `execute-pipeline` (intended for event-stream, log sinks,
    etc.); its `:logger`, if any, also carries the cursor store's own
-   logging.
+   logging. A caller interrupted while it waits cancels the run, waits for
+   it to stop, and gets its result, with the thread's interrupt flag set
+   again.
 
    An `:incremental` pipeline resumes from the watermark its previous
    run persisted and writes a new one when this run succeeds — see

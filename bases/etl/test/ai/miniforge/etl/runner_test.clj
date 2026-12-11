@@ -17,8 +17,10 @@
 ;; limitations under the License.
 (ns ai.miniforge.etl.runner-test
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.etl.runner :as runner]
    [ai.miniforge.pipeline-config.interface :as pc]
+   [ai.miniforge.pipeline-runner.interface.backend :as backend]
    [ai.miniforge.schema.interface :as schema]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -86,6 +88,33 @@
 
 (defn- ^{:stratum 0} series-ids [records]
   (set (map :series_id records)))
+
+(deftest ^{:stratum 0} test-an-interrupted-wait-cancels-the-run-and-waits-for-its-result
+  (doseq [[label interrupts calls]
+          [["is interrupted once" 1 [:await :cancel :await]]
+           ["is not interrupted" 0 [:await]]]]
+    (testing (str "given a wait that " label " → the run's own result, a cancel per interrupt, and the interrupt flag set again only after one")
+      (let [log    (atom [])
+            done   (schema/success :pipeline-run {:pipeline-run/status :completed})
+            stub   (reify backend/ExecutionBackend
+                     (submit [_ _plan]
+                       {:execution/id :run})
+                     (status [_ _id]
+                       {:execution/id :run :execution/status :executing})
+                     (await-result [_ _id _timeout-ms]
+                       (swap! log conj :await)
+                       (if (< (count (filter #{:await} @log)) (inc interrupts))
+                         (do (.interrupt (Thread/currentThread))
+                             (anomaly/anomaly :unavailable "Waiting was interrupted" {:execution/id :run}))
+                         done))
+                     (cancel [_ _id]
+                       (swap! log conj :cancel)
+                       {:execution/id :run :execution/status :executing}))
+            result       (#'runner/await-draining stub :run)
+            interrupted? (Thread/interrupted)]
+        (is (= done result))
+        (is (= calls @log))
+        (is (= (pos? interrupts) interrupted?))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

@@ -53,16 +53,25 @@ called `execute-pipeline` directly.
       result is `execute-pipeline`'s, as before, with the backend's
       `:execution/id`. Each `run-pack` call builds its own local backend,
       so running a pack again under the same key runs it again.
+   5. When the caller's thread is interrupted while it waits, cancels the
+      run, waits for it to stop, and passes its result on to cursor
+      persistence, then sets the interrupt flag again. A run cancelled
+      during its last stages completes, so a run that published records
+      its watermark, and the next incremental run does not replay that
+      data.
 2. A refused admission or an unknown backend becomes a run failure whose
    `:anomaly` is the refusal and whose message is the refusal's.
-3. `validate-pack` admits and binds under the pipeline path, then
+3. When an incremental run completes but its watermark cannot be
+   written, the run failure keeps the backend's `:execution/id` beside
+   the run.
+4. `validate-pack` admits and binds under the pipeline path, then
    preflights the bound pipeline. `instantiate+resolve` is gone. The
    runner no longer calls `pc/resolve-pipeline`, which stays in
    pipeline-config: thesium-workflows' research lens calls it directly.
-4. `pipeline-config`'s interface gains `resolve-env-config`, a
+5. `pipeline-config`'s interface gains `resolve-env-config`, a
    pass-through to the resolver `load-env-config` already applies after
    its read.
-5. `runner.clj`, `runner_test.clj` and pipeline-config's
+6. `runner.clj`, `cursors.clj`, their tests and pipeline-config's
    `interface_test.clj` gain the `(comment …)` block rule
    210 asks of every namespace a PR edits.
 
@@ -77,19 +86,27 @@ called `execute-pipeline` directly.
    3. A pipeline with two stages of the same name fails validation and
       the run with admission's `:invalid-input`, and publishes nothing.
    4. A run, then a validation, each read the environment file once.
-2. `resolve-env-config-test` in pipeline-config: placeholders resolve,
+   5. A wait interrupted once is followed by a cancel and a second wait,
+      returns the run's own result, and leaves the interrupt flag set; a
+      wait not interrupted makes one call and leaves the flag clear. The
+      backend here is a stub that keeps the protocol's interrupt contract.
+2. A new `cursors-test` case: a watermark write blocked by a directory
+   fails the run and keeps its `:pipeline-run` and `:execution/id`.
+3. `resolve-env-config-test` in pipeline-config: placeholders resolve,
    and other values are kept.
-3. The existing ETL tests run every pack through admission and binding:
+4. The existing ETL tests run every pack through admission and binding:
    the shipped data-foundry packs validate with their stage counts, the
    preflight qualification fixtures refuse as before, incremental cursors
    carry across runs, and the ratio pack publishes.
-4. Each of these changes fails a runner test: ignoring `:request/key`,
-   running an unknown backend's plan locally, validating with the old
-   resolve path instead of admission, and reading the environment a
-   second time for the resolved form.
-5. On the JVM, with #2815's latest head merged in, the ETL base,
-   pipeline-runner and pipeline-plan tests pass: 16 namespaces, 131
-   tests, 719 assertions. The pipeline-config interface tests pass: 27
+5. Each of these changes fails a test: ignoring `:request/key`, running
+   an unknown backend's plan locally, validating with the old resolve
+   path instead of admission, reading the environment a second time for
+   the resolved form, not cancelling or not draining an interrupted
+   run, not setting the interrupt flag again, and dropping
+   `:execution/id` from a failed watermark write.
+6. On the JVM, with #2815's latest head merged in, the ETL base,
+   pipeline-runner and pipeline-plan tests pass: 16 namespaces, 133
+   tests, 733 assertions. The pipeline-config interface tests pass: 27
    tests, 65 assertions. The strata audit reports 0 violations.
 
 ## Deployment Plan
