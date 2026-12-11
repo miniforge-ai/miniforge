@@ -1,0 +1,17 @@
+;; Repo-local miniforge config (N9 §4.1). Tracked; everything else under
+;; .miniforge/ stays ignored.
+;;
+;; :lint/linters — the implement phase's :lint gate runs each linter here
+;; over the files a change touches whose extension it lists, and denies on
+;; a nonzero exit with the linter's output. The gate reads this file at the
+;; task's base commit only, so a task cannot change its own check.
+;;
+;; clj-kondo fails on :error findings only (`--fail-level error`): warnings
+;; do not deny, so they cannot drip-feed redirects. Without clj-kondo where
+;; the checkout is (on the host for local runs, in the capsule for governed
+;; ones) the linter cannot start, and the gate denies.
+{:lint/linters
+ [{:id         :clj-kondo
+   :extensions ["clj" "cljc" "cljs" "bb" "edn"]
+   :command    ["clj-kondo" "--fail-level" "error" "--lint"]
+   :timeout-ms 60000}]}

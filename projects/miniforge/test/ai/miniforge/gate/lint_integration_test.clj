@@ -16,11 +16,14 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.lint-integration-test
-  "The :lint gate with a declared linter that outlives its deadline.
-   The call waits that deadline out, so this runs with the project's
-   integration tests; the gate component's lint.check-test covers the rest."
+  "The :lint gate with real linters, which take real time, so these run
+   with the project's integration tests; the gate component's
+   lint.check-test covers the rest with a stand-in. One linter outlives its
+   deadline. The other is the clj-kondo this repository declares in its own
+   .miniforge/config.edn, given the defect Linux dogfood run 27 shipped."
   (:require [ai.miniforge.gate.git-fixtures :as git-fixture]
             [ai.miniforge.gate.lint.check-test :as check-test]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]))
 
@@ -35,6 +38,33 @@
    gate appends land in the shell's positional parameters, unused."
   ["sh" "-c" "sleep 600"])
 
+(defn ^{:stratum 0} repo-file
+  "PATH under this repository's root: the nearest directory, from the
+   working directory up, that holds workspace.edn."
+  [path]
+  (let [cwd  (.getAbsoluteFile (io/file (System/getProperty "user.dir")))
+        root (->> (iterate #(.getParentFile ^java.io.File %) cwd)
+                  (take-while some?)
+                  (some #(when (.exists (io/file % "workspace.edn")) %)))]
+    (io/file root path)))
+
+(def ^{:stratum 0} run-27-path
+  "Where run 27 wrote the namespace."
+  "components/tool/src/ai/miniforge/tool/operational.clj")
+
+(def ^{:stratum 0} run-27-source
+  "Run 27's defect: defonce given a docstring, which it does not take, so
+   loading the file throws ArityException. clj-kondo reports it as an
+   error."
+  (str "(ns ai.miniforge.tool.operational)\n\n"
+       "(defonce ^{:private true} circuit-breakers\n"
+       "  \"Circuit-breaker state per tool.\"\n"
+       "  (atom {}))\n"))
+
+(def ^{:stratum 0} warning-only-source
+  "A namespace whose only clj-kondo finding is a warning: an unused binding."
+  "(ns ai.miniforge.tool.operational)\n\n(defn breaker [tool] {})\n")
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-linter-past-its-deadline-denies
@@ -46,3 +76,18 @@
           result (check-test/check dir base)]
       (is (false? (:passed? result)))
       (is (str/includes? (-> result :errors first :message) (str short-timeout-ms " ms"))))))
+
+(deftest ^{:stratum 1} test-this-repo-s-clj-kondo-denies-run-27-s-defonce
+  (let [dir  (git-fixture/temp-git-repo
+              {".miniforge/config.edn" (slurp (repo-file ".miniforge/config.edn"))
+               run-27-path             "(ns ai.miniforge.tool.operational)\n"})
+        base (git-fixture/head-of dir)]
+    (testing "given run 27's defonce with a docstring → denied with clj-kondo's error"
+      (check-test/write! dir {run-27-path run-27-source})
+      (let [error (-> (check-test/check dir base) :errors first)]
+        (is (= :clj-kondo (:linter error)))
+        (is (= [run-27-path] (:files error)))
+        (is (str/includes? (:message error) "clojure.core/defonce is called with 3 args but expects 2"))))
+    (testing "given only a warning → passes: the declaration fails on errors only"
+      (check-test/write! dir {run-27-path warning-only-source})
+      (is (= [true nil] ((juxt :passed? :errors) (check-test/check dir base)))))))
