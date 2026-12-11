@@ -66,6 +66,19 @@
                        (msg/t :proposal/id-conflict)
                        {:effect/id (:effect/id record)}))
 
+(defn- ^{:stratum 0} bound-refusal
+  "The `:invalid-input` refusal for `record`, which passes `bound`, one of
+   the bounds `wire-text/past-bound` names."
+  [record bound]
+  (let [[subtype message] (case bound
+                            :depth [:anomalies.effect-transaction/too-deep :store/too-deep]
+                            :parts [:anomalies.effect-transaction/too-large :store/too-large])
+        bounds {:max-depth wire-text/max-depth :max-parts wire-text/max-parts}]
+    (anomaly/sub-anomaly :invalid-input subtype (msg/t message bounds)
+                         {:effect/id (:effect/id record)
+                          :effect/max-depth wire-text/max-depth
+                          :effect/max-parts wire-text/max-parts})))
+
 (defn- ^{:stratum 0} lock-conflict
   [id]
   (anomaly/sub-anomaly :conflict
@@ -89,6 +102,16 @@
                           [StandardCopyOption/ATOMIC_MOVE
                            StandardCopyOption/REPLACE_EXISTING])))
 
+(defn- ^{:stratum 0} write-record!
+  "Write `record`, every instant in it an Instant, to `tmp` and publish it as
+   `target` through `publish!`. Returns the record as written."
+  [^File tmp ^File target record publish!]
+  (let [stored (wire-text/normalize-instants record)]
+    (io/make-parents target)
+    (spit tmp (wire-text/print-wire (codec/->wire stored)) :encoding "UTF-8")
+    (publish! tmp target)
+    stored))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} read-file
@@ -102,16 +125,17 @@
 (defn- ^{:stratum 1} persist!
   "Publish `record` through `publish!`. Returns it with every instant an
    Instant, as a later read gives it back, so it can be the next
-   transition's expected value."
+   transition's expected value. A record nested past
+   `wire-text/max-depth`, or holding more than `wire-text/max-parts` parts,
+   is refused as `:invalid-input` and nothing is written: writing it could
+   overflow the stack or never end."
   [^File target record publish!]
   (let [^File tmp (temp-file target)]
     ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
     (try
-      (let [stored (wire-text/normalize-instants record)]
-        (io/make-parents target)
-        (spit tmp (wire-text/print-wire (codec/->wire stored)) :encoding "UTF-8")
-        (publish! tmp target)
-        stored)
+      (if-let [bound (wire-text/past-bound record)]
+        (bound-refusal record bound)
+        (write-record! tmp target record publish!))
       (catch FileAlreadyExistsException _
         (id-conflict record))
       (catch Exception ex
