@@ -69,7 +69,7 @@
   (testing "the command's own exit, and a timeout only with the script's closing line"
     (is (= {:result/check :ok :result/exit-code 3} (first (checked command-check budget-ms [[["exec"] (fx/remote-exit 3 "")]]))))
     (is (= {:result/check :ok :result/timed-out? true}
-           (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/timed-out-exit (str checks/timed-out-marker "\n"))]]))))
+           (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/timed-out-exit (str "partial\n" checks/timed-out-marker "\n"))]]))))
     (is (= {:result/check :ok :result/exit-code checks/timed-out-exit} (first (checked command-check budget-ms [[["exec"] (fx/remote-exit checks/timed-out-exit "")]]))))))
 
 (deftest ^{:stratum 2} test-a-tcp-check-connects-to-the-cluster-ip

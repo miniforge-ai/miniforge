@@ -148,6 +148,30 @@
 
 (defn- ^{:stratum 0} named-settings [ctx config-file] (cluster-target/on-context {} ctx config-file))
 
+(def ^{:stratum 0} check-bound-ms "The bound the checks below run under." 1000)
+
+(def ^{:stratum 0} short-check-grace-ms
+  "A grace shorter than the 10 s a check's leftover child sleeps, so a check whose child held kubectl open would
+   outlive kubectl's deadline rather than end within it."
+  5000)
+
+(def ^{:stratum 0} leftover-check
+  "A check that exits at once and leaves a child holding its output streams."
+  {:check/name :leftover :check/kind :check/command :check/timeout-seconds 1
+   :check/argv ["sh" "-c" "sleep 10 & exit 0"] :check/expect-exit-code 0})
+
+(def ^{:stratum 0} unterminated-check
+  "A check that writes stderr with no closing newline, then outlives its bound."
+  {:check/name :unterminated :check/kind :check/command :check/timeout-seconds 1
+   :check/argv ["sh" "-c" "printf partial >&2; sleep 10"] :check/expect-exit-code 0})
+
+(defn- ^{:stratum 0} timed
+  "Call `f`: its answer and the milliseconds it took."
+  [f]
+  (let [start (System/nanoTime)
+        answer (f)]
+    [answer (quot (- (System/nanoTime) start) 1000000)]))
+
 (defn- ^{:stratum 0} settings-passed
   "A kubectl stand-in that answers with the settings it was called with."
   [settings _args _stdin]
@@ -429,6 +453,24 @@
         (testing "given an orphan reparented to PID 1 and processes named `w) Z x`, one with a newline after it → all stopped, cancel applied"
           (is (= [:outcome/applied] (mapv :step/outcome (:cancel/steps (protocol/cancel! provider leased)))))
           (doseq [f pid-files] (is (= stopped-marker (process-state provider leased (live-command f))) f)))
+        (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
+
+(deftest ^{:stratum 2} test-a-check-ends-with-its-leader-and-reports-a-timeout-on-its-own-line
+  (when target-cluster
+    (let [provider (kubernetes/create-provider (assoc (settings) :kubernetes/check-grace-ms short-check-grace-ms)
+                                               pinned-kubectl)
+          target (forced-target)
+          uid (:provision/uid (protocol/provision! provider target (shared-request)))
+          leased (assoc target :target/uid uid)]
+      (try
+        (await-observed provider leased)
+        (testing "given a check that leaves a child running → its exit, within the bound and grace"
+          (let [[answer elapsed-ms] (timed #(protocol/run-check! provider leased leftover-check check-bound-ms))]
+            (is (= {:result/check :leftover :result/exit-code 0} answer))
+            (is (< elapsed-ms (+ check-bound-ms short-check-grace-ms)))))
+        (testing "given stderr with no closing newline, then the bound → timed out"
+          (is (= {:result/check :unterminated :result/timed-out? true}
+                 (protocol/run-check! provider leased unterminated-check check-bound-ms))))
         (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
 
 (deftest ^{:stratum 2} test-file-calls-stay-in-the-scratch-volumes
