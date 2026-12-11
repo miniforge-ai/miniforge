@@ -63,6 +63,7 @@ mistake.
    exec function. `fake/checks` lists the checks run in a namespace. A read takes `:fake/observe-ms`,
    spent through `:fake/wait!` (default: the thread sleeps), and stops at its budget when longer. A
    check counts itself in flight while it runs, as an exec does, so a cancel meanwhile is unconfirmed.
+   The default exec sleeps for `sleep N`, as the command would, so an interrupt can land mid-check.
 3. `judge_settings` and `resources/config/agent-environment/judge.edn`: the judge's bounds as config
    (rule 007): `:judge/max-timeout-seconds` 900, `:judge/max-attempts` 60,
    `:judge/retry-interval-seconds` 15. A controller's `:judge` option overrides any of them;
@@ -95,12 +96,24 @@ mistake.
    does. A provider without the port is refused, `readiness-unsupported`, before any ledger change.
    The receipt carries the verdict's reason.
 7. `conformance/run-readiness` and `interface/run-readiness-conformance`: the port's suite, with
-   `run-conformance`'s options and result shape:
+   `run-conformance`'s options and result shape, plus `:checks-run`, `(checks-run provider namespace)`:
+   the checks a provider has run in a namespace (`fake/checks` for the fake). A check whose setup fails
+   fails; none passes on zero evidence:
    1. `judge-reads-state-and-runs-checks`: a ready environment is judged ready by a command check,
       and not ready, `check-failed`, by a TCP check on a Service it does not have;
-   2. `readiness-port-refuses-another-uid`: both port operations refuse a target with another UID;
-   3. `readiness-observe-bounded`: a read given 100 ms returns within it and one second's slack;
-   4. receipts valid and unqualified, and cleanup confirmed, as in `run`.
+   2. `readiness-port-refuses-another-uid`: both port operations refuse a target with another UID, and
+      one missing its UID or namespace or holding keywords for them, and `checks-run` counts no check
+      run in the environment's namespace meanwhile. A refusal marked as one that may still run does not
+      count. Then the environment's own target reads as a valid `ObservedState` and its check is
+      counted, which proves the count sees runs; without `:checks-run`, or with one that sees none, the
+      check fails, as it does for a failed acquire or a port that refuses every target;
+   3. `readiness-observe-bounded`: a read of the acquired environment given 100 ms returns within it
+      and one second's slack; a failed acquire fails the check;
+   4. `readiness-interrupt-unseen`: a `sleep 20` command check interrupted after 200 ms returns within
+      5 s as the port promises: `check-interrupted`, marked as an end that was not seen, with the
+      interrupt flag set. A report that it stopped, another anomaly, a cleared flag, a throw or no
+      answer fails;
+   5. receipts valid and unqualified, and cleanup confirmed, as in `run`.
 
 ## Design Notes
 
@@ -214,13 +227,19 @@ Open questions:
 4. `readiness_conformance_test`: the fake passes `run-readiness`. A provider without the port fails
    both port checks while cleanup and receipts still pass; a fake that reaches the absent Service
    fails the judge check, as does one whose every check fails; a port that runs a check for another
-   UID fails the UID check. A provider whose read overruns a short budget fails the bounded-read
-   check.
+   UID fails the UID check. Each fake below passes the suite as it stood before the third review and
+   fails it now: one that runs a check against the namespace before refusing another UID; one that
+   takes a target without a UID as any UID, one without a namespace by its UID, or keywords by their
+   names; one whose answer for another UID may still run; and one that refuses every target. A suite
+   run without `:checks-run`, or with one that sees nothing, fails the UID check. A provider whose
+   acquire fails fails all four port checks. An interrupted check reported stopped, answered with
+   another anomaly, or returned with the flag clear fails the interrupt check. A provider whose read
+   overruns a short budget fails the bounded-read check.
 5. `lifecycle_test`: `uninterruptible` runs its work on another thread with the caller's bindings,
    returns its value, and passes on what it throws.
-6. The component's whole suite, run in one JVM: 226 tests, 981 assertions, no failures. The
-   existing tests pass unchanged.
-7. Mutations, one at a time in one JVM, each reverted byte-identical: 57 mutants, each caught. In
+6. The component's whole suite, run in one JVM: 233 tests, 994 assertions, no failures.
+   The existing tests pass unchanged.
+7. Mutations, one at a time in one JVM, each reverted byte-identical: 70 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
    exit code and the receipt reason; swap the check timeout's `min` for `max`; run a check past the
    deadline; swallow a provider anomaly; ignore the cap; allow one attempt too many or a pause with
@@ -239,6 +258,11 @@ Open questions:
    namespace comparison. For settlement they settle on the calling thread with the flag cleared, as
    d01e664bf did, run the work in place, drop setting the flag again after the wait, forget an
    interrupt that lands during the wait, return what the work threw, and drop the caller's bindings.
+   For the third review the suite skips the read of the environment's own target, counts an answer
+   that may still run as a refusal, passes the bounded read after a failed acquire, ignores a run
+   under a refusal, takes the run count on trust, drops the target without a UID, without a
+   namespace, or with keywords, passes an interrupted check reported stopped, with the flag clear,
+   or as any anomaly, or skips the interrupt check; and the fake ignores `sleep`.
 8. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
@@ -258,10 +282,10 @@ Issue #2511; parent tracker issue #2439. Builds on #2752.
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 839 reportable lines. Review fixes to the port, judge! and suite contract.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1009 reportable lines. Review fixes to the port, judge! and suite contract.
 
 The port, the operation, its bounds, the retry and the conformance suite form one reviewable contract. The lines
 over 600 are review fixes to that contract: the failed-command fix, the recheck after the grant lookup, the
-overflow-safe conversions, the read budget, the fake's interrupt handling and in-flight count for checks, and
-settling an interrupted call before its flag is set again, and the observed namespace check, with their
-tests.
+overflow-safe conversions, the read budget, the fake's interrupt handling and in-flight count for checks,
+settling a leased call where no interrupt reaches it, the observed namespace check, and port checks that
+fail when they prove nothing, with their tests.

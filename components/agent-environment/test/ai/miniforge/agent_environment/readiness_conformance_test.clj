@@ -18,16 +18,20 @@
 (ns ai.miniforge.agent-environment.readiness-conformance-test
   (:require
    [ai.miniforge.agent-environment.controller :as controller]
+   [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.fake.world :as world]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.test :refer [deftest is]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} outcomes
-  [make-provider]
-  (into {} (map (juxt :check/id :check/outcome)) (env/run-readiness-conformance {:make-provider make-provider})))
+  "Each check's outcome for `make-provider`, its runs counted by `checks-run`, `fake/checks` unless given."
+  [make-provider & [checks-run]]
+  (into {} (map (juxt :check/id :check/outcome))
+        (env/run-readiness-conformance {:make-provider make-provider :checks-run (or checks-run fake/checks)})))
 
 (defn- ^{:stratum 0} serving-the-absent-service
   "A fake whose environments have the Service the suite's failing check names."
@@ -37,14 +41,22 @@
                                                                        :service/ready-endpoints #{"absent-0"}}])}))
 
 (deftest ^{:stratum 0} test-fake-provider-passes-the-readiness-suite
-  (doseq [{:check/keys [id outcome detail]} (env/run-readiness-conformance {:make-provider env/fake-provider})]
+  (doseq [{:check/keys [id outcome detail]} (env/run-readiness-conformance {:make-provider env/fake-provider
+                                                                            :checks-run fake/checks})]
     (is (= :check/passed outcome) (str id " " detail))))
+
+(deftest ^{:stratum 0} test-a-suite-without-a-run-count-that-sees-fails-the-uid-check
+  (doseq [checks-run [nil (constantly [])]]
+    (is (= :check/failed (:check/readiness-port-refuses-another-uid
+                          (into {} (map (juxt :check/id :check/outcome))
+                                (env/run-readiness-conformance {:make-provider env/fake-provider
+                                                                :checks-run checks-run})))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} test-a-provider-without-the-port-or-reaching-an-absent-service-fails
   (is (= {:check/judge-reads-state-and-runs-checks :check/failed :check/readiness-port-refuses-another-uid :check/failed
-          :check/readiness-observe-bounded :check/failed
+          :check/readiness-observe-bounded :check/failed :check/readiness-interrupt-unseen :check/failed
           :check/receipts-valid-and-unqualified :check/passed :check/cleanup-confirmed :check/passed}
          (outcomes #(faults/counting (env/fake-provider) (atom {}) (atom {})))))
   (is (= :check/failed (:check/judge-reads-state-and-runs-checks (outcomes serving-the-absent-service)))))
@@ -52,6 +64,60 @@
 (deftest ^{:stratum 1} test-a-port-that-runs-a-check-for-another-uid-fails
   (with-redefs [world/checking! (fn [_ _ _ _ check _] {:result/check (:check/name check) :result/exit-code 0})]
     (is (= :check/failed (:check/readiness-port-refuses-another-uid (outcomes env/fake-provider))))))
+
+(deftest ^{:stratum 1} test-a-port-that-refuses-every-target-fails-the-uid-check
+  (is (= :check/failed (:check/readiness-port-refuses-another-uid
+                        (outcomes #(env/fake-provider {:fake/observed-fn (fn [_] (world/missing {}))}))))))
+
+(deftest ^{:stratum 1} test-a-port-that-runs-a-check-before-refusing-another-uid-fails
+  (let [checking! world/checking!]
+    (with-redefs [world/checking! (fn [state target observed-fn exec-fn check timeout-ms]
+                                    (let [uid (get-in @state [(:target/namespace target) :uid])
+                                          ran (checking! state (assoc target :target/uid uid) observed-fn exec-fn check
+                                                         timeout-ms)]
+                                      (if (= uid (:target/uid target)) ran (world/missing target))))]
+      (is (= :check/failed (:check/readiness-port-refuses-another-uid (outcomes env/fake-provider)))))))
+
+(deftest ^{:stratum 1} test-a-port-that-takes-a-malformed-target-for-its-environment-fails
+  (doseq [[label live] [["a target without a UID, as any UID"
+                         (fn [world target] (let [space (get world (:target/namespace target))]
+                                              (when (and space (contains? #{nil (:uid space)} (:target/uid target)))
+                                                space)))]
+                        ["a target without a namespace, found by its UID"
+                         (fn [world target] (if-let [space (get world (:target/namespace target))]
+                                              (when (= (:target/uid target) (:uid space)) space)
+                                              (some #(when (= (:target/uid target) (:uid %)) %) (vals world))))]
+                        ["a target holding keywords, read by name"
+                         (fn [world target] (let [space (get world (some-> (:target/namespace target) name))]
+                                              (when (and space (= (some-> (:target/uid target) name) (:uid space)))
+                                                space)))]]]
+    (with-redefs [world/live live]
+      (is (= :check/failed (:check/readiness-port-refuses-another-uid (outcomes env/fake-provider))) label))))
+
+(deftest ^{:stratum 1} test-a-port-whose-answer-for-another-uid-may-still-run-fails-the-uid-check
+  (let [checking! world/checking!]
+    (with-redefs [world/checking! (fn [state target & more]
+                                    (if (world/live @state target)
+                                      (apply checking! state target more)
+                                      (anomaly/anomaly :timeout "unseen" {:call/may-still-run? true})))]
+      (is (= :check/failed (:check/readiness-port-refuses-another-uid (outcomes env/fake-provider)))))))
+
+(deftest ^{:stratum 1} test-a-failed-acquire-fails-every-readiness-check
+  (is (= {:check/judge-reads-state-and-runs-checks :check/failed :check/readiness-port-refuses-another-uid :check/failed
+          :check/readiness-observe-bounded :check/failed :check/readiness-interrupt-unseen :check/failed}
+         (select-keys (outcomes #(env/fake-provider {:fake/fail-step :step/workload}))
+                      [:check/judge-reads-state-and-runs-checks :check/readiness-port-refuses-another-uid
+                       :check/readiness-observe-bounded :check/readiness-interrupt-unseen]))))
+
+(deftest ^{:stratum 1} test-a-check-whose-interrupt-breaks-the-port-promise-fails
+  (doseq [[label interrupted]
+          [["reported stopped" (fn [reason _] (.interrupt (Thread/currentThread))
+                                 (anomaly/sub-anomaly :unavailable reason "stopped" {}))]
+           ["the flag left clear" (fn [reason data] (anomaly/sub-anomaly :unavailable reason "interrupted" data))]
+           ["another anomaly" (fn [_ data] (.interrupt (Thread/currentThread))
+                                (anomaly/anomaly :unavailable "interrupted" data))]]]
+    (with-redefs [world/interrupted interrupted]
+      (is (= :check/failed (:check/readiness-interrupt-unseen (outcomes env/fake-provider))) label))))
 
 (deftest ^{:stratum 1} test-a-provider-whose-every-check-fails-fails-the-judge-check
   (with-redefs [controller/pause (constantly true)]

@@ -48,9 +48,13 @@
       space)))
 
 (defn ^{:stratum 0} echo
-  "The default exec: exit zero with the argv joined as stdout."
+  "The default exec: exit zero with the argv joined as stdout. `sleep N`
+   first sleeps N seconds, as the command would, past any timeout."
   [command]
-  {:exec/exit 0 :exec/stdout (str/join " " (:exec/argv command)) :exec/stderr ""})
+  (let [[program seconds] (:exec/argv command)]
+    (when-let [n (when (= "sleep" program) (some-> seconds parse-long))]
+      (Thread/sleep (long (* 1000 n))))
+    {:exec/exit 0 :exec/stdout (str/join " " (:exec/argv command)) :exec/stderr ""}))
 
 (defn ^{:stratum 0} missing
   [target]

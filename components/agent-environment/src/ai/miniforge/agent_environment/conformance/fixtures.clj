@@ -69,6 +69,14 @@
   {:check/name :conformance-true :check/kind :check/command :check/timeout-seconds 30 :check/argv ["true"]
    :check/expect-exit-code 0})
 
+(def ^{:stratum 0} sleeping-check "A command check that runs until it is interrupted."
+  {:check/name :conformance-sleep :check/kind :check/command :check/timeout-seconds 30 :check/argv ["sleep" "20"]
+   :check/expect-exit-code 0})
+
+(def ^{:stratum 0} interrupt-after-ms "How long a check runs before the suite interrupts it." 200)
+
+(def ^{:stratum 0} interrupt-answer-ms "How long an interrupted check may take to return." 5000)
+
 (def ^{:stratum 0} absent-check "A readiness check on a Service no environment has."
   {:check/name :conformance-absent :check/kind :check/tcp :check/timeout-seconds 5
    :check/service "mf-conformance-absent" :check/port 80})

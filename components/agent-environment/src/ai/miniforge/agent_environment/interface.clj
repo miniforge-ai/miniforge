@@ -328,6 +328,10 @@
   (conformance/run opts))
 
 (defn ^{:stratum 0} run-readiness-conformance
-  "Run the readiness port's suite: `run-conformance`'s options and result shape."
+  "Run the readiness port's suite: `run-conformance`'s options and result
+   shape, plus `:checks-run`, `(checks-run provider namespace)` returning
+   the checks the provider has run in `namespace` (`fake/checks` for the
+   fake). Without it the UID check fails: nothing else shows that a
+   refused target ran nothing."
   [opts]
   (conformance/run-readiness opts))
