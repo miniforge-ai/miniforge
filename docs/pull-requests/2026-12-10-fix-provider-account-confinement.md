@@ -86,7 +86,10 @@ tolerate the control-plane taint or set affinity.
    refused or lost binding create stops before the pod.
 4. `access.clj` (new): derives the parameter from the settings and each RuntimeClass's own
    scheduling, with a `digest` key holding the content hash (the `content-hash` component) of its
-   other entries. It runs the install, stopping at the first failure:
+   other entries. content-hash prints under pinned printer vars (#2760, merged from main), so a
+   caller's `*print-length*` or `*print-level*` cannot make two placements share a digest; a test
+   binds both to 0 and checks the digests are unchanged and still distinct, and fails with the pin
+   removed. It runs the install, stopping at the first failure:
    1. read `kubectl version -o json` and refuse a server older than 1.30 (`server-unsupported`);
    2. read the classes, apply the policy step, apply the parameter;
    3. look up all three policies, their bindings and the parameter;

@@ -111,7 +111,11 @@
       (is (re-matches #"[0-9a-f]{64}" (str (digest (pool-settings)))))
       (is (= (digest (pool-settings)) (digest (pool-settings)))))
     (testing "given another toleration → another digest"
-      (is (not= (digest (pool-settings)) (digest (fx/settings)))))))
+      (is (not= (digest (pool-settings)) (digest (fx/settings)))))
+    (testing "given a caller's printer bindings that truncate → the same digests, still distinct"
+      (let [plain [(digest (pool-settings)) (digest (fx/settings))]]
+        (binding [*print-length* 0 *print-level* 0]
+          (is (= plain [(digest (pool-settings)) (digest (fx/settings))])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
