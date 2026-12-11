@@ -75,10 +75,6 @@
   {:check/name :conformance-sleep :check/kind :check/command :check/timeout-seconds 30 :check/argv ["sleep" "20"]
    :check/expect-exit-code 0})
 
-(def ^{:stratum 0} interrupt-after-ms
-  "The longest the suite waits to see a check start before it interrupts it."
-  200)
-
 (def ^{:stratum 0} start-poll-ms "How often the suite looks for a started check." 5)
 
 (defn ^{:stratum 0} monotonic-ms "Milliseconds on the JVM's monotonic clock." [] (quot (System/nanoTime) 1000000))
