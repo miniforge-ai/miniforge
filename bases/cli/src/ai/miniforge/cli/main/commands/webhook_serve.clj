@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.cli.main.commands.webhook-serve
   "`mf webhook serve`: receive GitHub webhooks and start workflows from
-   trigger rules. Runs until SIGINT/SIGTERM.
+   trigger rules. Runs until SIGINT or SIGTERM, then stops (stop-all!)
+   and exits 130 or 143: 128 plus the signal's number.
 
    Listens on 127.0.0.1 (--host to change) for POST /webhooks/github,
    verifies each delivery against the webhook secret in the file
@@ -178,7 +179,9 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} webhook-serve-cmd
-  "Entry point for `mf webhook serve`."
+  "Entry point for `mf webhook serve`. Exits 1 when it refuses to start;
+   otherwise serves until SIGINT or SIGTERM, whose shutdown hook stops it
+   (announce-stop!), and the process exits 130 or 143."
   [{:keys [triggers secret-file] :as opts}]
   (let [config (some-> (read-file triggers) triggers/trigger-config)
         secret (some-> (read-file secret-file) str/trim)]

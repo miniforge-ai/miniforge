@@ -106,6 +106,8 @@ GitHub webhooks into `workflow/create-event-trigger`.
    `http://::1:8788/...`, which is not a URL. A zone ID's `%` is written `%25` (RFC 6874), so
    `fe80::1%en0` prints `[fe80::1%25en0]`. Hostnames and IPv4 addresses go in as given, and a host
    already in brackets is not bracketed again.
+10. On SIGINT or SIGTERM, `mf webhook serve` stops through its shutdown hook and the process exits
+    130 or 143 (128 plus the signal's number); the command's docstrings now say so.
 
 ## Known limits
 
@@ -182,6 +184,20 @@ gives 10 and 9; reading the defaults again at the stop gives 1, and reading them
 `java.net.URI` reads the port and host back; `fe80::1%en0` prints `[fe80::1%25en0]`; `[::1]` is not
 bracketed twice. Dropping the brackets fails 7 assertions, bracketing every host 3, bracketing an
 already bracketed host 1, and leaving the zone ID's `%` unescaped 1.
+
+`webhook-serve-smoke-test` (projects/miniforge/test, run by `bb test:integration`) runs
+`mf webhook serve` as a Babashka child process on the `miniforge` bb task's classpath, with a
+`MINIFORGE_HOME` of its own and `--port 0`. A signed delivery starts a triggered run of the shipped
+`minimal-test` workflow, through the real listener, trigger, workflow loader, `run-options` (LLM
+client, operator, event stream, transit artifact store) and `release-run!`. Only
+`runner/run-pipeline` is replaced: the fake run blocks until interrupted, then cleans up for 1.5 s
+and saves an artifact to its run's store. `artifact/close-store` is wrapped to record what it
+returns. With the run in flight the test sends SIGTERM and checks that the process exits within the
+shipped stop waits (5 s and 20 s) plus 10 s, with status 143. It also checks that the hook printed
+`:webhook/stopping`, that the run recorded its cancellation, that its artifact is on disk, that the
+store's close returned true, and that the port binds again. Every wait has a bound, and a child that
+outlives the test is killed. Removing the shutdown hook fails 4 assertions; a stop that does
+not wait for its runs fails 3.
 
 ## Deployment Plan
 
