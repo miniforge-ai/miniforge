@@ -18,8 +18,8 @@ the observer can report a wrong-architecture image from what the cluster shows.
 API surface class 1: in-process EDN. Cluster access: list and get reads in each environment
 namespace.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for three rounds of review findings
-(six, six and four) and a follow-up that limits evidence to current pods. They change the same observation
+MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for four rounds of review findings
+(six, six, four and one) and a follow-up that limits evidence to current pods. They change the same observation
 and check code this PR adds and cannot land apart from it.
 
 ## Layer
@@ -110,9 +110,11 @@ judge's snapshot with an anomaly and fail the suite.
    The script starts the check with `setsid`, so the check leads one process group with every process
    it starts. A watchdog kills that group at the check's timeout. When the check exits first, the
    script kills the group before cancelling the watchdog, so no process the check left behind holds
-   the output streams open. The watchdog sleeps in a child; cancelled first, it kills and reaps that
-   child and exits non-zero, so no timer outlives a check. Once the sleep ends it ignores cancelling,
-   so a cancel that arrives as it kills the group cannot hide the timeout. Only when the watchdog has
+   the output streams open. The watchdog counts the bound down in `sleep 1` steps, then sleeps the
+   fraction, with no trap set: a cancel kills it at once and leaves at most its current sleep, which
+   ends within a second, so no timer outlives a check by more than a second however the cancel is
+   timed. Once the countdown ends it ignores cancelling before it kills the group, so a cancel that
+   arrives as it kills the group cannot hide the timeout. Only when the watchdog has
    killed the group does the script write a marker to stderr, on a line of its own, and exit 124, so
    `:result/timed-out?` means the check was stopped. The shell's notices go to /dev/null and the
    watchdog holds no output stream, so kubectl exec returns as soon as the check ends.
@@ -134,8 +136,9 @@ judge's snapshot with an anomaly and fail the suite.
    the provider's kubectl execs by namespace through a runner the test wraps; the provider itself
    keeps no log of its execs. A second kind test runs, with a 1 s bound and a 5 s grace, a check that
    exits and leaves `sleep 10` running, and a check that writes stderr with no closing newline and
-   then outlives its bound. It then runs a check that exits at once under a 29.517 s bound and reads
-   `ps` in the container: no process holding that bound, the watchdog's sleep, is left.
+   then outlives its bound. It then runs 50 checks that exit at once under a 29.517 s bound, back to
+   back, so cancels land at every point of the watchdog's start, and 2 s after the last reads `ps` in
+   the container: no `sleep` and no process holding that bound is left.
 
 ## Design Notes
 
@@ -212,11 +215,17 @@ operation deadline. A check's budget is its own, and the call around it may take
 pod with its end unseen. If the call still outlives its deadline, its anomaly is marked as an unseen
 end, and the script still stops the check in the pod at its timeout.
 
-The watchdog's late cancel. The script cancels the watchdog only after the check's leader has died,
-and after a timeout the leader dies from the watchdog's own group kill. A cancel can then reach the
-watchdog between its sleep ending and its exit. The watchdog ignores TERM from the moment its sleep
-ends, so such a cancel cannot turn a timeout into exit 137. No test forces this window: it lasts from
-the group kill to the watchdog's exit, and the cluster mutant that drops the `trap '' TERM` survives.
+The watchdog's cancel. The script cancels the watchdog only after the check's leader has died. An
+earlier design slept in one background child and killed it from a TERM trap, which left a window
+between starting the sleep and setting the trap and the child's pid; a cancel there leaked the
+sleep. The countdown has no such window to synchronise: with no trap, a cancel kills the watchdog
+wherever it is, and its one current `sleep` ends within a second. A cancel that lands after the
+countdown but before `trap '' TERM` comes only after the check exited by itself, so reporting the
+check's own status is right. After a timeout the leader dies from the watchdog's own group kill, so
+a cancel can reach the watchdog between its group kill and its exit; ignoring TERM from the end of
+the countdown keeps that cancel from turning a timeout into exit 137. No test forces this window,
+and the cluster mutant that drops the `trap '' TERM` survives. Counting down adds the loop's own
+time to the bound; the call's grace covers it.
 
 Workload images. The checks need `sh`, `setsid`, `sleep`, `kill` and an `nc` with `-z` in the workload
 image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `kill`.
@@ -259,7 +268,7 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
       pod's error is a mismatch named `architecture/job.<name>`, and a Job pod's entry with text is
       invalid as well. A container named `1db` with the error is a mismatch, not invalid evidence.
 2. Cluster, on a kind cluster on Podman (arm64, Kubernetes 1.37): `bb test:kind` ran 24 tests with 157
-   assertions and no failures in 887 s, including `run-readiness-conformance` against the provider and
+   assertions and no failures in 910 s, including `run-readiness-conformance` against the provider and
    the check test above, on the head with every review fix in. By hand on the same cluster, with
    scratch namespaces and the admission policy deleted afterwards:
    1. the exec format error status shape above, with and without `FallbackToLogsOnError`;
@@ -277,12 +286,14 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
       DaemonSet's generation rose to 2 on a `minReadySeconds` change while its template generation
       annotation and its pod's `pod-template-generation` stayed 1, and both moved to 2 when the
       template changed. Version 1.30 was not checked;
-   6. the watchdog in a busybox pod. The old script left no sleep behind a fast check there, because
-      busybox ran `sleep` inside the watchdog's shell; the leak needs a shell that runs `sleep` as its
-      own process. The new script's backgrounded sleep is its own process, so the kind test checks
-      for it. With the new script a fast check exits 0, a check exiting 3 exits 3, a check past a 1 s
-      bound exits 124 with the marker after 1 s, and a check that leaves a child behind returns at
-      once; no sleeper remains in any case;
+   6. the watchdog in a busybox pod whose keep-alive is `tail -f /dev/null`, as the provider's is.
+      Busybox runs a foreground `sleep` inside the shell that calls it, so a single long sleep in the
+      watchdog never outlived a cancel there; a backgrounded `sleep` runs in a forked shell whose
+      command line is the script's, and outlives a cancel unless something kills it. With the
+      countdown, 50 fast checks left no process at all, even at once; a check past a 1 s, 2.5 s or
+      0.3 s bound exits 124 with the marker, a check exiting 3 exits 3, and a check that leaves a
+      child behind returns at once. The second-round script, run 50 times the same way, did not show
+      the race Copilot described; it was found by reading;
    7. the rollout refusals described under design notes, with a validating admission policy bound to
       a scratch namespace that refused the new template.
 3. Mutants: 93 runs over six rounds, each reverted byte-identical (the driver compares the tree before
@@ -316,7 +327,8 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
    Job pods key made required; and its pods made `:any`, which survived until the test above that a
    Job pod's entry with text is invalid. Two cluster mutants are killed: a cancel that leaves the
    sleep running, and a cancel that exits 0. The third, dropping `trap '' TERM`, survives, as the
-   design notes explain.
+   design notes explain. The fourth round replaced that watchdog with the countdown; its cluster
+   mutants are below.
 
    The follow-up on current-pod evidence added 7 unit mutants, all killed: a Deployment's old
    ReplicaSets' pods, a StatefulSet's or DaemonSet's old-revision pods, and terminating pods let back
@@ -327,6 +339,12 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
    the DaemonSet shortfall back on `currentNumberScheduled`; the last state read unless running, read
    without the waiting case, and read without the non-zero case (which survived until the fixture
    gained a pod whose container exited 1 after the error); and the container name back on `DnsLabel`.
+
+   The fourth round's countdown has 3 cluster mutants, run against the 50-check test on the kind
+   cluster. A backgrounded long sleep with no trap is killed: its sleep is still alive 2 s after the
+   last check. A single long foreground sleep survives, because busybox runs it inside the watchdog's
+   shell, so the cancel kills it too; with a `sleep` binary it would leak. Dropping `trap '' TERM`
+   survives, as before.
 
    Survivors found on the way, and fixed: the observation test computed its state when loaded, so the
    first round could not reach observation mutants until the driver reloaded it; the StatefulSet
