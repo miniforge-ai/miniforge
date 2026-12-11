@@ -221,7 +221,11 @@ that passed. A refused or uncompiled rule now makes the scan incomplete, and eac
    cover it (UI-030).
 5. `miniforge pr review` prints each refused rule and `pr-review failed: Scan incomplete: …`, emits and posts
    nothing, and exits 1, by URL and by path, as `miniforge scan` does. It exited 0 before. `pr.clj` exits 1 on any
-   anomaly the review returns, so the rule-source refusals below exit 1 the same way.
+   anomaly the review returns, so the rule-source refusals below exit 1 the same way. By path, a repo that does not
+   exist, a missing `--base` and a review that throws now return an anomaly too and exit 1; each printed an error
+   and exited 0 before. The throw is caught with `try+` on `Object`, so an ex-info is caught as well, and returned
+   as a `:fault` with the exception's message. An `--out` format the review cannot emit is refused before the scan
+   in every flow; before, it printed an error after the summary and still posted the review.
 6. The `:compliance-scan` workflow phase fails. `enter-compliance-scan` records an `:error` result carrying the
    scan result and `{:message … :data {:rules-refused [...]}}`. `leave-compliance-scan` then marks the phase
    `:failed` with that error, the same state `error-compliance-scan` sets for an exception, and does not count the
@@ -578,6 +582,12 @@ effect for every file under it.
     any review. Six mutants were killed: each flow exiting 1 only on a rule-source refusal, as before; the pack path
     and the repo config each read outside `read-source`; the review pre-check letting an unreadable pack through;
     and an IO failure reported as a parse error. The same cli suites: 88 tests, 449 assertions, all passing.
+28. `pr-review-test` makes the by-path review throw an ex-info and an `IllegalStateException`: each is printed as
+    `pr-review failed: <message>`, returned as a `:fault` with that message, and exits 1. A repo path that does not
+    exist, a blank `--base`, and `--out yaml` each print their error, return an anomaly, exit 1, and scan nothing.
+    Four mutants were killed: the catch returning nil, the catch selecting `Exception` (which misses an ex-info
+    under `try+`), a by-path refusal returning nil, and an unknown `--out` not refused. The same cli suites: 89
+    tests, 467 assertions, all passing.
 
 ## Deployment Plan
 
@@ -634,5 +644,6 @@ on those rules upstream.
 - [x] A pack with no rules is kept as the rule source, and `scan` says it has no rules
 - [x] `pr review` checks its pack and a named `--standards` path again after checking out the PR
 - [x] `pr review` exits 1 when its scan refused a rule, and posts nothing
+- [x] Every failure of `pr review` by path, including a review that throws, returns an anomaly and exits 1
 - [x] A pack or repo config that cannot be read, such as a directory, is refused as data, not thrown
 - [x] Suites of touched components and callers green on the merged tree
