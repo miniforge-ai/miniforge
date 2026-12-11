@@ -382,3 +382,12 @@
               {:stopped? (not-any? #(.isAlive ^ProcessHandle %) members)
                :members  (count members)})))
       (finally (when @interrupted (.interrupt (Thread/currentThread)))))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  ;; Read-only: these list processes and signal nothing.
+  (process-groups nil listing-timeout-ms)
+  (process-sessions nil listing-timeout-ms)
+  (group-members {101 100 102 100 1 1} 100 1)
+  (session-refusal {:pid 100 :session 100} {101 100 102 7} [101 102])
+  :leave-this-here)
