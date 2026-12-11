@@ -27,6 +27,7 @@
    [ai.miniforge.agent.reviewer.artifact :as reviewer-artifact]
    [ai.miniforge.agent.reviewer.issues :as reviewer-issues]
    [ai.miniforge.agent.tester :as tester]
+   [ai.miniforge.agent.tester.artifact :as tester-artifact]
    [ai.miniforge.agent.protocols.records.specialized :as specialized-records]
    [ai.miniforge.progress-detector.interface :as progress-detector]))
 
@@ -153,16 +154,16 @@
   "Malli schema (a [:map ...] vector) for the tester's output: :test/id
    :test/files (vector of TestFile) :test/type plus optional coverage,
    framework, assertions/cases counts, summary."
-  tester/TestArtifact)
+  tester-artifact/TestArtifact)
 
 (def ^{:stratum 0} TestFile
   "Malli schema (a [:map ...] vector) for one test file: :path :content."
-  tester/TestFile)
+  tester-artifact/TestFile)
 
 (def ^{:stratum 0} Coverage
   "Malli schema (a [:map ...] vector) for test coverage: optional :lines
    :branches :functions, each a double 0.0-100.0."
-  tester/Coverage)
+  tester-artifact/Coverage)
 
 (def ^{:stratum 0} ReviewArtifact
   "Malli schema (a [:map ...] vector) for the reviewer's output: :review/id
@@ -227,23 +228,23 @@
 (def ^{:stratum 0} test-summary
   "Summarize a test artifact for logging/display. Arg: artifact. Returns a
    map {:id :file-count :type :framework :assertions :cases :coverage}."
-  tester/test-summary)
+  tester-artifact/test-summary)
 
 (def ^{:stratum 0} coverage-meets-threshold?
   "Check whether an artifact's coverage meets thresholds. Args: artifact,
    optional :lines :branches :functions (defaults 80/70/80). Returns boolean."
-  tester/coverage-meets-threshold?)
+  tester-artifact/coverage-meets-threshold?)
 
 (def ^{:stratum 0} tests-by-path
   "Map a test artifact's file paths to their content. Arg: artifact. Returns
    a map of path string -> content string."
-  tester/tests-by-path)
+  tester-artifact/tests-by-path)
 
 (def ^{:stratum 0} validate-test-artifact
   "Validate a test artifact against the schema and check for issues (naming
    convention, missing assertions). Arg: artifact. Returns
    {:valid? bool :errors ...}."
-  tester/validate-test-artifact)
+  tester-artifact/validate-test-artifact)
 
 (def ^{:stratum 0} review-summary
   "Summarize a review artifact for logging/display. Arg: artifact. Returns a

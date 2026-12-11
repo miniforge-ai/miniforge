@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.tester
   "Tester agent implementation.
    Generates tests for code artifacts and validates coverage."
@@ -27,118 +26,32 @@
    [ai.miniforge.agent.result-boundary :as result-boundary]
    [ai.miniforge.agent.role-config :as role-config]
    [ai.miniforge.agent.specialized :as specialized]
+   [ai.miniforge.agent.tester.artifact :as tester-artifact]
+   [ai.miniforge.agent.tester.response :as tester-response]
    [ai.miniforge.response.interface :as response]
-   [ai.miniforge.schema.interface :as schema]
    [ai.miniforge.logging.interface :as log]
    [ai.miniforge.llm.interface :as llm]
-   [malli.core :as m]
-   [clojure.string :as str]
-   [clojure.edn :as edn]))
+   [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
-;; Tester-specific schemas
-
-(def TestFile
-  [:map
-   [:path [:string {:min 1}]]
-   [:content [:string {:min 1}]]])
-
-(def Coverage
-  [:map
-   [:lines {:optional true} [:double {:min 0.0 :max 100.0}]]
-   [:branches {:optional true} [:double {:min 0.0 :max 100.0}]]
-   [:functions {:optional true} [:double {:min 0.0 :max 100.0}]]])
-
-(def TestArtifact
-  [:map
-   [:test/id uuid?]
-   [:test/files [:vector TestFile]]
-   [:test/type [:enum :unit :integration :property :e2e :acceptance]]
-   [:test/coverage {:optional true} Coverage]
-   [:test/framework {:optional true} [:string {:min 1}]]
-   [:test/assertions-count {:optional true} [:int {:min 0}]]
-   [:test/cases-count {:optional true} [:int {:min 0}]]
-   [:test/summary {:optional true} [:string {:min 1}]]
-   [:test/created-at {:optional true} inst?]])
 
 ;; System Prompt - loaded from resources/prompts/tester.edn
-
-(def tester-system-prompt
+(def ^{:stratum 0} tester-system-prompt
   "System prompt for the tester agent.
    Loaded from EDN resource for configurability."
   (delay (prompts/load-prompt :tester)))
 
-(def ^:private tester-prompt-data
+(def ^{:stratum 0} ^:private tester-prompt-data
   "Full prompt data map for the tester agent."
   (delay (prompts/load-prompt-data :tester)))
 
-(def ^:private tester-disallowed-tools
+(def ^{:stratum 0} ^:private tester-disallowed-tools
   "Native tools the tester must not call: it works from the MCP context
    cache and writes test files, so unscoped file/web exploration is off."
   ["Read" "Grep" "Glob" "WebSearch" "WebFetch" "LS"])
 
-;------------------------------------------------------------------------------ Layer 1
 ;; Tester functions
-
-(defn validate-test-artifact
-  [artifact]
-  (let [schema-valid? (m/validate TestArtifact artifact)]
-    (if-not schema-valid?
-      {:valid? false
-       :errors (schema/explain TestArtifact artifact)}
-      ;; Additional validations
-      (let [files (:test/files artifact)
-            non-test-paths (filter #(not (re-find #"_test\.clj|_test\.cljc|\.test\.|test_|_spec\." (:path %)))
-                                   files)
-            missing-assertions? (and (:test/assertions-count artifact)
-                                     (<= (:test/assertions-count artifact) 0))]
-        (cond
-          (seq non-test-paths)
-          {:valid? false
-           :errors {:files (str "Files don't follow test naming convention: "
-                                (mapv :path non-test-paths))}}
-
-          missing-assertions?
-          {:valid? false
-           :errors {:assertions "Test artifact has no assertions"}}
-
-          :else
-          {:valid? true :errors nil})))))
-
-(defn extract-test-framework
-  "Extract the testing framework from file content or context."
-  [files context]
-  (let [content (str/join "\n" (map :content files))]
-    (or (:test-framework context)
-        (cond
-          (re-find #"\[clojure\.test" content) "clojure.test"
-          (re-find #"defspec" content) "test.check"
-          (re-find #"midje" content) "midje"
-          (re-find #"expectations" content) "expectations"
-          (re-find #"@pytest" content) "pytest"
-          (re-find #"jest" content) "jest"
-          (re-find #"describe\(" content) "mocha"
-          :else "clojure.test"))))
-
-(defn count-assertions
-  "Count assertions in test content."
-  [content]
-  (+ (count (re-seq #"\(is\s" content))
-     (count (re-seq #"\(are\s" content))
-     (count (re-seq #"\(testing\s" content))
-     (count (re-seq #"assert" content))
-     (count (re-seq #"expect\(" content))))
-
-(defn count-test-cases
-  "Count test cases in test content."
-  [content]
-  (+ (count (re-seq #"\(deftest\s" content))
-     (count (re-seq #"\(defspec\s" content))
-     (count (re-seq #"def test_" content))
-     (count (re-seq #"it\(" content))
-     (count (re-seq #"test\(" content))))
-
-(defn code->text
+(defn ^{:stratum 0} code->text
   "Convert code artifact to text for the LLM."
   [code-artifact]
   (if (map? code-artifact)
@@ -149,118 +62,9 @@
       (str/join "\n\n" file-texts))
     (str code-artifact)))
 
-(defn- try-parse-edn-block
-  "Try to extract a test artifact EDN map from a fenced code block."
-  [text]
-  (when-let [match (re-find #"```(?:clojure|edn)?\s*\n(\{[\s\S]*?\})\n```" text)]
-    (try
-      (let [parsed (edn/read-string (second match))]
-        (when (and (map? parsed) (or (:test/id parsed) (:test/files parsed)))
-          parsed))
-      (catch Exception _ nil))))
-
-(defn- try-parse-raw-edn
-  "Try to parse the entire text as an EDN test artifact."
-  [text]
-  (try
-    (let [parsed (edn/read-string text)]
-      (when (and (map? parsed) (or (:test/id parsed) (:test/files parsed)))
-        parsed))
-    (catch Exception _ nil)))
-
-(defn parse-test-response
-  "Parse the LLM response to extract test artifact.
-   Tries EDN code blocks first, then raw EDN."
-  [response-content]
-  (or (try-parse-edn-block response-content)
-      (try-parse-raw-edn response-content)))
-
-(defn- infer-test-path
-  "Infer a test file path from code content."
-  [content idx]
-  (let [ns-match (re-find #"\(ns\s+([^\s\)]+)" content)
-        ns-name (or (second ns-match) (str "generated-test-" idx))]
-    (str "test/" (str/replace ns-name "." "/")
-         (when-not (str/ends-with? ns-name "-test") "_test")
-         ".clj")))
-
-(defn extract-test-code-blocks
-  "Extract test code blocks from markdown response.
-   Matches any Clojure code block containing test-like content."
-  [response-content]
-  (let [blocks (re-seq #"```(?:clojure|clj)?\s*\n([\s\S]*?)```" response-content)]
-    (when (seq blocks)
-      (let [test-blocks (->> blocks
-                             (map second)
-                             (filter #(or (re-find #"deftest\s" %)
-                                          (re-find #"\(ns\s" %)
-                                          (re-find #"clojure\.test" %)
-                                          (re-find #"\(is\s" %))))]
-        (when (seq test-blocks)
-          (->> test-blocks
-               (map-indexed (fn [idx content]
-                              {:path (infer-test-path content idx)
-                               :content (str/trim content)}))
-               vec))))))
-
-(defn- code-block-test-artifact
-  "Derive a test artifact from markdown code blocks when structured EDN is absent."
-  [content]
-  (when-let [files (extract-test-code-blocks content)]
-    {:test/id (random-uuid)
-     :test/files files
-     :test/type :unit
-     :test/summary "Tests from code blocks"
-     :test/created-at (java.util.Date.)}))
-
-(defn- count-test-file-assertions
-  "Count assertions across all files in a test artifact."
-  [test-files]
-  (->> test-files
-       (map :content)
-       (map count-assertions)
-       (reduce + 0)))
-
-(defn- count-test-file-cases
-  "Count cases across all files in a test artifact."
-  [test-files]
-  (->> test-files
-       (map :content)
-       (map count-test-cases)
-       (reduce + 0)))
-
-(defn- enrich-test-artifact
-  "Attach normalized metadata to a parsed test artifact."
-  [tests context]
-  (let [test-files (:test/files tests)]
-    (-> tests
-        (update :test/id #(or % (random-uuid)))
-        (assoc :test/framework (extract-test-framework test-files context))
-        (assoc :test/assertions-count
-               (if (contains? tests :test/assertions-count)
-                 (:test/assertions-count tests)
-                 (count-test-file-assertions test-files)))
-        (assoc :test/cases-count
-               (if (contains? tests :test/cases-count)
-                 (:test/cases-count tests)
-                 (count-test-file-cases test-files)))
-        (assoc :test/created-at (or (:test/created-at tests)
-                                    (java.util.Date.))))))
-
-(defn- test-artifact-metrics
-  "Build the success metrics payload for a normalized test artifact."
-  [tests tokens cost-usd]
-  {:test-files (count (:test/files tests))
-   :test-type (:test/type tests)
-   :assertions (:test/assertions-count tests)
-   :cases (:test/cases-count tests)
-   :tokens tokens
-   :cost-usd cost-usd})
-
 ;; make-fallback-tests removed — silent fallback masks real failures,
 ;; prevents retry/repair from working, and short-circuits checkpoint resume.
-
-(defn repair-test-artifact
+(defn ^{:stratum 0} repair-test-artifact
   "Attempt to repair a test artifact based on validation errors."
   [artifact errors _context]
   (let [repaired (atom artifact)]
@@ -307,7 +111,7 @@
     (when-not (:test/assertions-count @repaired)
       (let [total-assertions (->> (:test/files @repaired)
                                   (map :content)
-                                  (map count-assertions)
+                                  (map tester-artifact/count-assertions)
                                   (reduce +))]
         (swap! repaired assoc :test/assertions-count (max 1 total-assertions))))
 
@@ -315,7 +119,7 @@
     (when-not (:test/cases-count @repaired)
       (let [total-cases (->> (:test/files @repaired)
                              (map :content)
-                             (map count-test-cases)
+                             (map tester-artifact/count-test-cases)
                              (reduce +))]
         (swap! repaired assoc :test/cases-count (max 1 total-cases))))
 
@@ -324,10 +128,10 @@
      :repairs-made (when (not= artifact @repaired)
                      {:original-errors errors})}))
 
-;------------------------------------------------------------------------------ Layer 2
-;; Public API
+;------------------------------------------------------------------------------ Layer 1
 
-(defn- invoke-tester-session
+;; Public API
+(defn- ^{:stratum 1} invoke-tester-session
   "Session body for the tester: cache code files, build mcp-opts with
    disallowed built-in tools, call LLM."
   [session llm-client user-prompt config context on-chunk code-artifact]
@@ -347,7 +151,9 @@
       (llm/chat llm-client user-prompt
                 (merge {:system @tester-system-prompt} mcp-opts)))))
 
-(defn create-tester
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} create-tester
   "Create a Tester agent with optional configuration overrides.
 
    Options:
@@ -402,8 +208,8 @@
                                :response response
                                :worktree-artifacts worktree-artifacts
                                :artifact artifact
-                               :parse-response parse-test-response
-                               :derive-artifact code-block-test-artifact})]
+                               :parse-response tester-response/parse-test-response
+                               :derive-artifact tester-response/code-block-test-artifact})]
               (when (seq context-misses)
                 (log/info logger :tester :tester/context-cache-misses
                           {:data {:miss-count (count context-misses)
@@ -414,10 +220,10 @@
                                 :streaming? (boolean on-chunk)}})
               (if (result-boundary/usable-content? normalized)
                 (if-let [tests (result-boundary/authoritative-payload normalized)]
-                  (let [tests-with-meta (enrich-test-artifact tests context)]
+                  (let [tests-with-meta (tester-artifact/enrich-test-artifact tests context)]
                     (response/success tests-with-meta
                                       {:tokens (:tokens normalized)
-                                       :metrics (test-artifact-metrics tests-with-meta
+                                       :metrics (tester-artifact/test-artifact-metrics tests-with-meta
                                                                        (:tokens normalized)
                                                                        (:cost-usd normalized))}))
                   (response/error "LLM response could not be parsed as test artifact"
@@ -426,31 +232,9 @@
             ;; No LLM client — fail explicitly
             (response/error "No LLM backend provided"))))
 
-      :validate-fn validate-test-artifact
+      :validate-fn tester-artifact/validate-test-artifact
 
       :repair-fn repair-test-artifact})))
-
-(defn test-summary
-  [artifact]
-  {:id (:test/id artifact)
-   :file-count (count (:test/files artifact))
-   :type (:test/type artifact)
-   :framework (:test/framework artifact)
-   :assertions (:test/assertions-count artifact)
-   :cases (:test/cases-count artifact)
-   :coverage (:test/coverage artifact)})
-
-(defn coverage-meets-threshold?
-  [artifact & {:keys [lines branches functions]
-               :or {lines 80.0 branches 70.0 functions 80.0}}]
-  (let [coverage (:test/coverage artifact {})]
-    (and (>= (get coverage :lines 0) lines)
-         (>= (get coverage :branches 0) branches)
-         (>= (get coverage :functions 0) functions))))
-
-(defn tests-by-path
-  [artifact]
-  (into {} (map (juxt :path :content) (:test/files artifact))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
@@ -467,19 +251,5 @@
                 :spec {:acceptance-criteria ["User can log in"
                                              "Invalid credentials show error"]}})
   ;; => {:status :success, :output {:test/id ..., :test/files [...], ...}}
-
-  ;; Validate a test artifact
-  (validate-test-artifact
-   {:test/id (random-uuid)
-    :test/files [{:path "test/example_test.clj"
-                  :content "(ns example-test (:require [clojure.test :refer :all]))"}]
-    :test/type :unit})
-  ;; => {:valid? true, :errors nil}
-
-  ;; Check coverage threshold
-  (coverage-meets-threshold?
-   {:test/coverage {:lines 85.0 :branches 75.0 :functions 90.0}}
-   :lines 80.0 :branches 70.0)
-  ;; => true
 
   :leave-this-here)
