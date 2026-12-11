@@ -84,10 +84,10 @@ other two files already did; the backup file used to carry the original over to 
 
 ## Security Considerations
 
-A process the session starts can outlive it. The agent CLI runs in a session of its own (`setsid`, through `agent-
-processes`), but when it exits normally nothing in miniforge stops what it started. Stopping such processes is a
-separate PR, `fix/agent-session-tree-on-exit`. Such a process can swap an agent config file for a link between the
-cleanup's link check and its move.
+A process the session starts can outlive it. The agent CLI runs in a session of its own (`setsid`, through
+`agent-processes`), but when it exits normally nothing in miniforge stops what it started. Stopping such processes
+is a separate PR, `fix/agent-session-tree-on-exit`. Such a process can swap an agent config file for a link
+between the cleanup's link check and its move.
 
 ## Known Limits
 
