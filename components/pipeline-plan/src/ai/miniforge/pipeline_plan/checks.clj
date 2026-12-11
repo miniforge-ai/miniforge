@@ -25,7 +25,9 @@
    [ai.miniforge.pipeline-plan.schema :as schema]
    [clojure.edn :as edn]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   (java.nio.charset StandardCharsets)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -58,12 +60,18 @@
     (or (nil? x) (string? x) (char? x) (keyword? x) (symbol? x) (boolean? x) (number? x) (uuid? x))))
 
 (defn- ^{:stratum 0} reads-back?
-  "True when `x`'s canonical EDN reads back as an equal value, so a plan
-   built from it survives the wire. A keyword with a space, a float or NaN
-   does not."
+  "True when `x`'s canonical EDN reads back as an equal value and encodes
+   to UTF-8 without loss, so a plan built from it survives the wire and the
+   ids and hashes built from its UTF-8 bytes stay distinct. A keyword with
+   a space, a float, NaN or a lone UTF-16 surrogate (which UTF-8 encodes
+   as `?`) does not."
   [x]
   (try+
-   (= x (edn/read-string (hash/canonical-edn x)))
+   (let [text  (hash/canonical-edn x)
+         bytes (.getBytes ^String text StandardCharsets/UTF_8)
+         utf8  (String. bytes StandardCharsets/UTF_8)]
+     (and (= text utf8)
+          (= x (edn/read-string text))))
    (catch Exception _ false)
    (catch map? _ false)))
 

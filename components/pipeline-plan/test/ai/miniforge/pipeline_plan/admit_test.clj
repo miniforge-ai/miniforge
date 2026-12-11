@@ -54,6 +54,11 @@
    :request/environment {:env/stages {"Ingest A" {:auth/credential-id "s3cret-token"}}}
    :request/inputs      {:as-of "2026-12-10"}})
 
+(def ^{:stratum 0} ^:private lone-surrogate
+  "Text with an unpaired UTF-16 surrogate. UTF-8 encodes it as `?`, so as a
+   request key or stage name it would share ids and hashes with \"k?\"."
+  (str "k" (char 0xD800)))
+
 (defrecord ^{:stratum 0} Connector [handle])
 
 (defn- ^{:stratum 0} refusal [x]
@@ -84,6 +89,14 @@
           plan     (plan/admit numbered nil)]
       (is (nil? (refusal plan)))
       (is (identical? plan (plan/admit numbered plan))))))
+
+(deftest ^{:stratum 1} test-surrogate-pairs-are-admitted
+  (testing "given a request key and stage name with a paired surrogate → admitted, with ids apart from the same text written with ?"
+    (let [paired   (str "k" (String. (Character/toChars 0x1F600)))
+          question "k?"
+          plan-of  (fn [k] (plan/admit (assoc request :request/key k) nil))]
+      (is (nil? (refusal (plan-of paired))))
+      (is (not= (:plan/run-id (plan-of paired)) (:plan/run-id (plan-of question)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -137,6 +150,8 @@
              [:admit/not-plain-data (assoc-in request [:request/inputs :xs] (java.util.ArrayList. [1])) nil]
              [:admit/not-plain-data (assoc-in request [:request/inputs :k] (keyword "a b")) nil]
              [:admit/not-plain-data (assoc-in request [:request/inputs :x] ##NaN) nil]
+             [:admit/not-plain-data (assoc request :request/key lone-surrogate) nil]
+             [:admit/not-plain-data (assoc-in request [:request/pipeline :pipeline/stages 1 :stage/name] lone-surrogate) nil]
              [:admit/collection-key (assoc-in request [:request/inputs :by-pair] {[1 2] :v}) nil]
              [:admit/collection-key (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config] {#{:a} :v}) nil]
              [:admit/number-spelling (assoc-in request [:request/inputs :n] 1N) admitted]

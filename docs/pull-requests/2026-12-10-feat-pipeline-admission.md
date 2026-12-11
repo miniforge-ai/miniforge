@@ -33,7 +33,9 @@ reuse, and survives JSON.
       off the schema; a
       value that is not plain data (a function, record, atom or Java
       collection) or whose EDN does not read back equal (a keyword with a
-      space, a float, NaN); a map with a collection as a key, which content
+      space, a float, NaN) or does not encode to UTF-8 without loss (a lone
+      UTF-16 surrogate, which UTF-8 writes as `?`, so `"k?"` and the
+      surrogate would share run ids, stage ids and hashes); a map with a collection as a key, which content
       hashing would print as given, so equal requests could hash apart; a
       number that equals another number written differently (`1N`, a
       BigInteger, `1.0M`, `1E+2M`, `-0.0` as a Double or a Float), for the
@@ -100,11 +102,14 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       hash alike, so the first plan is reused.
    6. Numbers in their one spelling (`1`, a large `N` integer, `1.5M`,
       `100M`, `0.0`) are admitted, and the same request reuses the plan.
-   7. Twenty-three invalid requests or priors each give their own reason,
+      A request key with a surrogate pair is admitted, with a run id apart
+      from `"k?"`.
+   7. Twenty-five invalid requests or priors each give their own reason,
       including collection map keys in inputs and in a stage config,
       numbers spelled apart in inputs (also with a prior under the same
       key), the environment and a stage config (Float negative zero among
-      them), and a prior altered after
+      them), a lone surrogate in the request key and in a stage name, and
+      a prior altered after
       admission (another stage config, another run id).
 2. `wire-test`: a plan round-trips through JSON unchanged; ids, names,
    families and dependencies are plain JSON; thirteen bad texts (not JSON,
@@ -118,7 +123,8 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
    holds an Instant and a Date for one moment (`:wire/not-admitted`, not
    an exception).
 3. Mutation checks: disabling the rebuild check, the field agreement
-   check, the plain-data, read-back, collection-key or number-spelling
+   check, the plain-data, read-back, UTF-8, collection-key or
+   number-spelling
    check, hashing before the checks in `rebuilds?`, copying the
    pipeline hash into the rebuilt plan, the prior checks (including
    the comparison with the rebuilt plan), the
