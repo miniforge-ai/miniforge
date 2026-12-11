@@ -24,7 +24,8 @@ store measured 697 reportable lines.
 
 Domain port. One new opt-in component, `job-store`, added to the `job-service` project. Base branch:
 `refactor/ledger-store` (#2804), at its merge with main, to keep the store PRs in one line. This PR does not
-use `ledger-store`; its base moves to `main` when #2804 merges.
+use `ledger-store`; its base moves to `main` when #2804 merges. Outside the new component, job-run's interface
+exports its `Event` schema, and a job-contract test names its locale.
 
 ## Changes in Detail
 
@@ -39,14 +40,16 @@ use `ledger-store`; its base moves to `main` when #2804 merges.
    4. A run is listed under its scope and each outer part of it. The store does no authorization.
 2. `limits` and `config/job-store/limits.edn`: the scope's maximum depth and element length and the
    idempotency key's maximum length, checked against a schema when the file loads. The `:scope` and
-   `:submission` schemas are built from them.
+   `:submission` schemas are built from them. The element pattern joins its bound with `str`, not `format`,
+   whose digits follow the default locale.
 3. `history`: the rules adapters share. The claim's digest check, the revision check, the prefixes a scope
    is listed under, and `verified`, which replays a stored history and refuses one that does not reproduce
    the stored run (`history-broken`).
 4. `memory`: the in-memory adapter. One atom; each operation is one compare-and-set of the whole state, so
    no write is half done.
 5. `interface`: each operation checks the store and its inputs before an adapter sees them and refuses the
-   wrong shape as `:invalid-input`. `check-adapter` runs the conformance checks.
+   wrong shape as `:invalid-input`. `append-event!` checks the event against `job-run/Event`, so a malformed
+   event is refused the same way whatever the run's state. `check-adapter` runs the conformance checks.
 6. `conformance` and `conformance-scenario`: the checks as data, as caller-identity's are, so an adapter
    outside this repo runs them from its own tests.
 7. `refusal` and the message catalog: `invalid-input`, `invalid-limits`, `idempotency-conflict`,
@@ -54,6 +57,9 @@ use `ledger-store`; its base moves to `main` when #2804 merges.
    ledger adapter next).
 8. Wiring: `deps.edn` paths, the `job-service` project and its `:necessary` list, and the opt-in brick list
    in `development/test/opt_in_profile_test.clj`.
+9. `job-run`: its interface exports `Event`, the Malli schema `transition` checks an event against, so the
+   store checks events without a second copy of the shape. `job-contract`'s digest test upper-cases UUIDs
+   with `Locale/ROOT`.
 
 ## Design Notes
 
@@ -109,17 +115,22 @@ use `ledger-store`; its base moves to `main` when #2804 merges.
 2. `interface_test`: inputs of the wrong shape are `:invalid-input`. Scope elements that are empty, blank,
    spaced, control, non-ASCII or a lone surrogate are refused, as are lists, keywords and UUIDs. A scope at
    the configured depth and element length is accepted and one past either is refused, with the bounds read
-   from the config, not literals. Limits off their schema are the `invalid-limits` fault.
+   from the config, not literals. Limits off their schema are the `invalid-limits` fault. A malformed event
+   is `:invalid-input` on an unknown run and on a stale revision. With the default locale set to `ar-EG`,
+   whose digits are not ASCII, `limits` reloads and bounds scopes as configured; against the old `format`
+   call this test fails with `PatternSyntaxException`.
 3. `memory_test`: a stored history that no longer replays to its run is `history-broken`.
-4. Counts: 5 tests, 38 assertions, 0 failures (`poly test project:js brick:job-store`); poly check OK; the
-   opt-in profile test 2 tests, 7 assertions.
-5. Mutants: 18 of 18 caught. A script applied each mutant, ran the three job-store test namespaces, and
-   restored the file byte-identically, checked by SHA-256. The baseline run passed (5 tests, 38
-   assertions). Seventeen mutants failed an assertion; mutant 14 raised an error in `invalid-input-test`,
-   where a keyword reaches the adapter as a store. None failed by a compile error. The run was made before
-   this branch moved onto #2804's merge with main and before the `conflict-changes-nothing` and
-   `retry-after-a-taken-run-id` checks were added; the four files it mutates are byte-identical at this PR's
-   head.
+4. job-run's `transition_test`: the exported `Event` refuses events `transition` refuses and accepts
+   fitting ones.
+5. Counts: 6 tests, 41 assertions, 0 failures for `job-store` (`poly test project:js
+   brick:job-store:job-run:job-contract`); `job-run` 17 tests, 224 assertions; `job-contract` 29 tests,
+   249 assertions; poly check OK; the opt-in profile test 2 tests, 7 assertions.
+6. Mutants: 20 of 20 caught, run on 18efbcbc7; the doc commit after it changes no code. A script applied
+   each mutant, ran the three job-store test namespaces, and restored the file byte-identically, checked by
+   SHA-256. The baseline run passed (6 tests, 41 assertions). Eighteen mutants failed an assertion. Two
+   raised an error instead: mutant 14 in `invalid-input-test`, where a keyword reaches the adapter as a
+   store, and mutant 20 in `non-ascii-digit-locale-test`, where reloading `limits` under `ar-EG` throws
+   `PatternSyntaxException`, the fault the test exists for.
 
 | # | Mutant | File | Result |
 |---|---|---|---|
@@ -141,14 +152,17 @@ use `ledger-store`; its base moves to `main` when #2804 merges.
 | 16 | limits: a scope element may hold a space | `ai/miniforge/job_store/limits.clj` | caught |
 | 17 | limits: an empty scope is accepted | `ai/miniforge/job_store/limits.clj` | caught |
 | 18 | limits: scope depth is not bounded | `ai/miniforge/job_store/limits.clj` | caught |
+| 19 | interface: the event is not checked | `ai/miniforge/job_store/interface.clj` | caught |
+| 20 | limits: the scope pattern is built with format | `ai/miniforge/job_store/limits.clj` | caught |
 
 1. Other checks: poly check, clj-kondo, stratum-lint and the stratum autofix dry run are clean; the
    opt-in profile test passes with `job-store` in the opt-in brick list.
 
 ## Size
 
-`bb pr-budget` counts 544 reportable lines against the 600 ceiling, measured from `refactor/ledger-store`
-(#2804). The whole store measured 697, so the ledger adapter follows in its own PR.
+`bb pr-budget` counts 590 reportable lines against the 600 ceiling, measured from its merge base with
+`refactor/ledger-store` (#2804). The review fixes for the locale and the event check added 46. The whole store
+measured 697, so the ledger adapter follows in its own PR.
 
 ## Deployment Plan
 
