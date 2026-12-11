@@ -223,7 +223,8 @@ jobs:
       # Pull requests use stable-derived changed-and-affected scope. Main
       # pushes keep the full suite as the stable-tag authority (`bb test:all`
       # is `bb test:poly`, `bb test:integration` and `bb test:dev`, split
-      # here into three steps). GitHub Actions' default Linux shell is
+      # here into three steps); the `stable-tag` job tags each main commit
+      # that passes every job. GitHub Actions' default Linux shell is
       # `bash -e {0}` — no pipefail; without `set -o pipefail`,
       # `bb ... | tee` reports the exit code of `tee` instead of the test
       # command.
@@ -534,6 +535,62 @@ jobs:
           name: miniforge-cli-${{ github.sha }}
           path: dist/miniforge.jar
           retention-days: 7
+
+  # Records a push to main that passed every job as Polylith's stable
+  # point. Pull requests test only the projects changed or affected since
+  # the newest stable tag reachable from them (`bb test`, through
+  # `since:stable`), so a tag on each green main commit keeps a pull
+  # request's scope to its own change. Without one, the anchor stays
+  # wherever the last tag was made by hand and every PR tests more.
+  #
+  # The `if` has no status function, so it implies success(): this runs
+  # only when every job in `needs` passed. `bb stable:ci-tag` skips a
+  # commit a stable tag already points at, so a re-run writes nothing.
+  #
+  # continue-on-error: a failed tag leaves the code exactly as tested, and
+  # must not turn the run red, which would block `bb release` (its gate
+  # reads the run's conclusion). A missing tag only widens later PR scope.
+  stable-tag:
+    name: Tag stable
+    runs-on: ubuntu-latest
+    needs: [structure, lint, test, test-windows, babashka-minimum, build]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    continue-on-error: true
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      # Exact toolchain versions live in .github/tool-versions.json.
+      - name: Read pinned tool versions
+        id: tools
+        run: jq -r 'to_entries[] | "\(.key)=\(.value)"' .github/tool-versions.json >> "$GITHUB_OUTPUT"
+
+      - name: Install Clojure
+        uses: DeLaGuardo/setup-clojure@12.5
+        with:
+          cli: ${{ steps.tools.outputs.clojure-cli }}
+          bb: ${{ steps.tools.outputs.babashka }}
+
+      - name: Cache Clojure dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.m2/repository
+            ~/.gitlibs
+          key: clojure-${{ runner.os }}-${{ hashFiles('deps.edn', '**/deps.edn') }}
+          restore-keys: |
+            clojure-${{ runner.os }}-
+
+      - name: Tag this commit stable
+        run: bb stable:ci-tag
 
   # Alerting for a red `main`. Until this existed, a failing push run
   # produced no signal at all: the Test job was red across six consecutive

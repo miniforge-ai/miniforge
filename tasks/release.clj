@@ -18,7 +18,7 @@
 (ns release
   "Release and stability tagging tasks.
 
-   Two distinct concerns:
+   Three tasks:
    - stable!  — Run full test suite, tag as stable if green. For poly change detection.
    - tag-ci-commit! — Tag the commit main CI just passed as stable; ci.yml
                 runs it once every other job has passed (see ci-stable-tag).
@@ -73,7 +73,8 @@
   "Tag `sha` stable after main CI's run `run-id` passed every job, unless
    a stable tag already points at it. Runs no tests: ci.yml's stable-tag
    job calls it only after all its other jobs passed. Gives the plan it
-   acted on; {:error msg} when origin's tags cannot be listed."
+   acted on; {:error msg} when origin's tags cannot be listed. A failed
+   `git tag` or push throws."
   [sha run-id]
   (let [listed (sh "git" "ls-remote" "--tags" "origin")
         plan (if (nil? listed)
