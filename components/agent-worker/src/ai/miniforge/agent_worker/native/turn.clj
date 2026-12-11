@@ -62,8 +62,7 @@
 (defn- ^{:stratum 0} stream-text
   "A turn directory's stream text; a stream not written yet is empty, and any other read failure is returned."
   [handle dir]
-  (let [text (command/read-text handle (shell/turn-file dir "out.jsonl"))]
-    (if (= :not-found (:anomaly/type text)) "" text)))
+  (or (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "out.jsonl")) ""))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -78,10 +77,10 @@
    it records none, or the anomaly when that cannot be read."
   [handle config attempt turn]
   (let [dir (shell/run-dir (:config/workdir config) attempt turn)
-        recorded (command/read-text handle (shell/turn-file dir shell/launch-pid))
-        pid (when-not (anomaly/anomaly? recorded) (re-matches #"\d+" (str/trim recorded)))]
+        recorded (command/read-present handle (settings/timeout-ms) (shell/turn-file dir shell/launch-pid))
+        pid (when (string? recorded) (re-matches #"\d+" (str/trim recorded)))]
     (cond
-      (= :not-found (:anomaly/type recorded)) nil
+      (nil? recorded) nil
       (anomaly/anomaly? recorded) recorded
       (nil? pid) (launch-failed {:exec/exit 0})
       :else {:native/id nil :native/process-ref (shell/process-ref dir pid)})))

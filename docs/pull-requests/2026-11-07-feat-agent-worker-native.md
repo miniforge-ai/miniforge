@@ -70,7 +70,10 @@ expose real capability differences.
    `tail -f /dev/null`) leaves zombies that `kill -0` still answers, and a process whose leading
    thread ended shows as a zombie in its own stat while its other threads run. The status line always
    exits zero, so a nonzero exit is returned as `status-failed` with its stderr, not read as an
-   unsettled turn. A process that leaves the group itself
+   unsettled turn. A launch whose inputs fail to move started nothing, so it removes its claim and
+   staged inputs and exits 1, and a retry can launch. A read the provider reports as `:not-found`
+   counts as absent only once `[ ! -e ]` in the environment finds nothing there, since a provider
+   can report other read failures that way; any other answer returns the read failure. A process that leaves the group itself
    (its own `setsid`) is not
    tracked; releasing the environment is what stops it.
    A failed status line or stream read is returned as it is: inspect, usage and steering do not
@@ -93,7 +96,9 @@ expose real capability differences.
    uncertain steer in the same ledger update, so one recorded meanwhile with other text refuses
    it too. A turn settles only while the record still holds the session it started from, so a late
    settle cannot clear a newer turn's reservation, and a steer returns the session the record holds
-   for its turn, which a concurrent recovery may have recorded first. An uncertain start or steer stays
+   for its turn, which a concurrent recovery may have recorded first. A recovering steer whose
+   session the record no longer holds after the readiness wait is refused as `unknown-session`. An uncertain start or
+   steer stays
    uncertain until a session replaces it, so a failed retry leaves it retryable, and a recorded
    session is never replaced by a later failure.
    The recorded pid that recovery reads is in the workspace, which the harness can write, so after a

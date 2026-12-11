@@ -125,6 +125,11 @@
   (let [safe (sort (filter #(re-matches env-name %) names))]
     (str "test -n \"" (str/join (map #(str "${" % ":-}") safe)) "\"")))
 
+(defn ^{:stratum 1} absent-script
+  "Exits zero only when nothing, not even a dangling link, is at `path`."
+  [path]
+  (str "[ ! -e " (quote-arg path) " ] && [ ! -L " (quote-arg path) " ]"))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} launch-script
@@ -137,16 +142,20 @@
    which does not fork for a background job, so it leads a group whose id
    is that pid and the harness runs in it. The wrapper handles TERM (a
    handler, not an ignore, so the harness keeps the default) and writes the
-   exit status once the harness ends. A call that finds the turn claimed
-   removes its own staged inputs and prints the recorded pid, or exits
-   `claimed-exit` when none is recorded yet."
+   exit status once the harness ends. When moving the inputs fails, nothing
+   started, so that call removes the claim and its staged inputs and exits
+   1, and a retry can launch; once the start is attempted the claim stays.
+   A call that finds the turn claimed removes its own staged inputs and
+   prints the recorded pid, or exits `claimed-exit` when none is recorded
+   yet."
   [workdir dir staging argv]
   (let [wrapper (str "trap : TERM; \"$@\" < " (quote-arg (turn-file dir "prompt.txt"))
                      " > " (quote-arg (turn-file dir "out.jsonl"))
                      " 2> " (quote-arg (turn-file dir "err.log"))
-                     "; echo $? > " (quote-arg (turn-file dir "exit")))]
-    (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then mv "
-         (quote-arg staging) "/* " (quote-arg dir) " && rmdir " (quote-arg staging) " && { "
+                     "; echo $? > " (quote-arg (turn-file dir "exit")))
+        discard (str "rm -f " (quote-arg staging) "/*; rmdir " (quote-arg staging) " 2>/dev/null; ")]
+    (str "cd " (quote-arg workdir) " && if mkdir " (quote-arg (turn-file dir "launch")) " 2>/dev/null; then if mv "
+         (quote-arg staging) "/* " (quote-arg dir) " && rmdir " (quote-arg staging) "; then { "
          (command-line (into [group-tool "sh" "-c" wrapper "harness"] argv)) " > /dev/null 2>&1 & p=$!; echo \"$p\" > "
-         (quote-arg (turn-file dir launch-pid)) "; echo \"$p\"; }; else rm -f " (quote-arg staging) "/*; rmdir "
-         (quote-arg staging) " 2>/dev/null; cat " (quote-arg (turn-file dir launch-pid)) " 2>/dev/null || exit " claimed-exit "; fi")))
+         (quote-arg (turn-file dir launch-pid)) "; echo \"$p\"; }; else " discard "rmdir " (quote-arg (turn-file dir "launch"))
+         "; exit 1; fi; else " discard "cat " (quote-arg (turn-file dir launch-pid)) " 2>/dev/null || exit " claimed-exit "; fi")))

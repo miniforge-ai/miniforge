@@ -20,6 +20,7 @@
    config, and the environment calls that carry it."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.agent-worker.native.shell :as shell]
    [ai.miniforge.llm.interface :as llm]
    [cheshire.core :as json]))
@@ -65,6 +66,20 @@
   (env/read-file (:env/controller handle) (:env/acting handle) (:env/lease handle) path))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} read-present
+  "The text at `path`, nil when the environment confirms nothing is there,
+   or the failure. A provider can report other read failures as
+   `:not-found`, so that answer counts only once a test in the environment
+   finds nothing at the path."
+  [handle timeout-ms path]
+  (let [text (read-text handle path)
+        probe (when (= :not-found (:anomaly/type text)) (sh! handle timeout-ms (shell/absent-script path)))]
+    (cond
+      (nil? probe) text
+      (anomaly/anomaly? probe) probe
+      (= 0 (:exec/exit probe)) nil
+      :else text)))
 
 (defn ^{:stratum 1} argv
   [settings config dir native-id]

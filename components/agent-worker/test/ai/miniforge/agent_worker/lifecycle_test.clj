@@ -25,6 +25,7 @@
    [ai.miniforge.agent-worker.lifecycle :as lifecycle]
    [ai.miniforge.agent-worker.session :as session]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.content-hash.interface :as content-hash]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
@@ -202,6 +203,10 @@
     (testing "given a record that moved on to a later turn with its own reservation → a late settle leaves it"
       (let [moved {:record/result later :record/earlier [started] :record/turn-starting? true}]
         (is (= moved (controller/turn-settled moved started (assoc later :session/native-id "x") nil)))))
+    (testing "given the record moved on to turn 2 with an uncertain turn 3 → a steer from turn 1 is refused and recovers nothing"
+      (swap! (:worker/ledger (:wc w)) update k assoc :record/result later :record/turn-starting? false
+             :record/uncertain-turn {:turn/number 3 :turn/text-digest (content-hash/content-hash "Go on.")})
+      (is (= :anomalies.agent-worker/unknown-session (reason (#'lifecycle/recovered-turn (:wc w) started nil nil "Go on.")))))
     (testing "given a turn a concurrent recovery recorded first → the session recorded for that turn"
       (let [recorded (assoc later :session/native-id nil)]
         (is (= recorded (#'lifecycle/recorded-turn {:record/result recorded :record/earlier [started]}

@@ -42,11 +42,29 @@
     (is (str/includes? launch "'setsid' 'sh' '-c' 'trap : TERM; \"$@\" <"))
     (is (str/includes? launch (str "' 'harness' 'claude' '-p' > /dev/null 2>&1 & p=$!; echo \"$p\" > '" dir "/launch/pid'; echo \"$p\"; }")))
     (is (not (str/includes? launch "pgid")))
-    (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then mv '" dir "/inputs-1'/* '" dir "' && rmdir")))
+    (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then if mv '" dir "/inputs-1'/* '" dir "' && rmdir '" dir "/inputs-1'; then {")))
+    (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*; rmdir '" dir "/inputs-1' 2>/dev/null; rmdir '" dir "/launch'; exit 1; fi;")))
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*;")))
     (is (str/ends-with? launch (str "cat '" dir "/launch/pid' 2>/dev/null || exit 75; fi")))
     (is (= "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; kill -TERM -\"$p\" 2>/dev/null"
            (shell/cancel-script "42")))))
+
+(deftest ^{:stratum 0} test-a-launch-whose-inputs-cannot-move-releases-its-claim
+  (let [root (str (Files/createTempDirectory "launch" (make-array FileAttribute 0)))
+        dir (str root "/1-1")
+        staging (str dir "/inputs-1")]
+    (.mkdirs (io/file staging))
+    (testing "given an empty staging directory, so the move fails before anything starts → exit 1, no claim, no staging left"
+      (is (= 1 (:exit (sh/sh "sh" "-c" (shell/launch-script root dir staging ["true"]))))))
+    (is (not (.exists (io/file dir "launch"))))
+    (is (not (.exists (io/file staging))))))
+
+(deftest ^{:stratum 0} test-absence-is-confirmed-only-when-nothing-is-at-the-path
+  (let [root (str (Files/createTempDirectory "absent" (make-array FileAttribute 0)))
+        probe #(:exit (sh/sh "sh" "-c" (shell/absent-script (str root "/out.jsonl"))))]
+    (is (zero? (probe)) "nothing there")
+    (.mkdirs (io/file root "out.jsonl"))
+    (is (= 1 (probe)) "a directory where the stream should be")))
 
 (defn- ^{:stratum 0} decoy-group
   "A `sleep` that leads its own process group, as a launched harness does, and the group id `ps` reports for it."
@@ -90,7 +108,7 @@
         (Thread/sleep 500)
         (spit (str dir "/exit") "143\n")
         (testing "given the leading thread ended, a zombie in its own stat, while another thread runs → running"
-          (is (= "Z" (first (str/split (last (str/split (slurp (str "/proc/" pid "/stat")) #"\) ")) #" "))))
+          (is (= "Z" (str/trim (:out (sh/sh "sh" "-c" (str "t=$(cat /proc/" pid "/stat); set -- ${t##*) }; echo \"$1\""))))))
           (is (= "running" (status))))
         (.waitFor (.destroyForcibly decoy))
         (testing "given the process gone → the recorded exit"

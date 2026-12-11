@@ -153,6 +153,10 @@
       (is (= :anomalies.agent-worker/status-failed (reason inspected)))
       (is (= "sh: cannot read /proc" (get-in inspected [:anomaly/data :exec/stderr])))
       (is (= :anomalies.agent-worker/status-failed (reason (worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on."))))))
+  (testing "given a stream the provider reports not found while the environment shows something there → usage returns the read failure"
+    (let [w (nf/native-world :worker/claude :stream-present)
+          session (fx/start! w (fx/config :worker/claude) 1 prompt)]
+      (is (= :not-found (:anomaly/type (worker/usage (:wc w) (:acting w) session))))))
   (testing "given a stream read that fails other than not-found → usage and steering return it"
     (let [w (nf/native-world :worker/claude nil)
           session (fx/start! w (fx/config :worker/claude) 1 prompt)

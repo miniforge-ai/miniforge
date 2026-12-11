@@ -174,17 +174,21 @@
    starts, recorded as the session and returned. nil when no steer is
    uncertain or it launched nothing, so the steer goes through every turn
    check and launches. A steer with other text is refused, since the turn
-   may be running the first text; a failed read leaves the steer uncertain."
+   may be running the first text; a failed read leaves the steer uncertain.
+   A steer whose session the record no longer holds, after waiting for the
+   environment, is refused before any uncertain turn is read."
   [wc session worker handle text]
   (let [binding (:session/binding session)
         record (controller/record wc binding)
+        stale? (not= session (:record/result record))
         uncertain (:record/uncertain-turn record)
         same? (= (content-hash/content-hash text) (:turn/text-digest uncertain))
-        native (when (and uncertain same?)
+        native (when (and uncertain same? (not stale?))
                  (protocol/recover worker handle (:record/submission record) (:turn/number uncertain)))
         steered (when (and native (not (anomaly/anomaly? native))) (steered-session session native))]
     (when steered (controller/settle! wc binding #(controller/turn-settled % session steered nil)))
     (cond
+      stale? (refusal/reason-anomaly :anomalies.agent-worker/unknown-session {})
       (nil? uncertain) nil
       (not same?) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
       steered (recorded-turn (controller/record wc binding) steered)

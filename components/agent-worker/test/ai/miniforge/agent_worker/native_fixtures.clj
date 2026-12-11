@@ -52,7 +52,7 @@
 (defn ^{:stratum 0} staged
   "The file `name` a launch line moves into its turn, from the staging directory it names."
   [launch name]
-  (str (second (re-find #"then mv '([^']+)'/\*" launch)) "/" name))
+  (str (second (re-find #"then if mv '([^']+)'/\*" launch)) "/" name))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -64,13 +64,15 @@
   [missing launches command]
   (let [script (script-of command)]
     (cond
-      (when-let [dir ({:start-reply turn-dir :launch-reply second-turn-dir} missing)] (str/includes? script (str dir "/launch")))
+      (when-let [dir ({:start-reply turn-dir :launch-reply second-turn-dir} missing)]
+        (and (str/includes? script "& p=$!") (str/includes? script (str dir "/launch"))))
       (if (= 1 (swap! launches inc))
         (anomaly/anomaly :unavailable "launch reply lost" {:call/may-still-run? true})
         (assoc ok :exec/exit shell/claimed-exit))
 
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
+      (str/starts-with? script "[ ! -e") (if (and (= :stream-present missing) (str/includes? script "out.jsonl")) not-found ok)
       (str/includes? script "& p=$!") (if (= :pid missing) ok (assoc ok :exec/stdout (str harness-pid "\n")))
       (str/starts-with? script "for f in /proc") (case missing
                                                    :status (anomaly/anomaly :timeout "status exec timed out" {})
