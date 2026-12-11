@@ -1,0 +1,111 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-runner.fake-runner
+  "A small runner, built apart from the in-process one, that the
+   conformance suite is tested against: one run at a time on its own
+   thread, and one more queued. Each keyword in `breaks` breaks one
+   guarantee on purpose: `:ignores-claims`, `:runs-on-nil`, `:starts-twice`,
+   `:unbounded`, `:keeps-queued`, `:accepts-after-shutdown` or
+   `:finishes-twice`."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-runner.conformance-scenario :as sc]
+   [ai.miniforge.job-runner.interface.protocol :as protocol]
+   [ai.miniforge.job-runner.refusal :as refusal]
+   [slingshot.slingshot :refer [try+]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} shape
+  "How many runs the fake runs at once, and how many launches it holds
+   running or queued, as a conformance harness states them."
+  {:concurrency 1 :capacity 2})
+
+(def ^{:stratum 0} shutdown-wait-ms
+  "How long `shutdown!` waits for the running launch: the second a
+   conformance harness allows."
+  1000)
+
+(defn ^{:stratum 0} holds?
+  "Whether a claim's answer lets the run go ahead, unless `breaks` says to
+   ignore it, or to ignore only an answer of nil or false."
+  [breaks answer]
+  (or (breaks :ignores-claims)
+      (and (or answer (breaks :runs-on-nil)) (not (anomaly/anomaly? answer)))))
+
+(defn ^{:stratum 0} ending
+  "How the conformance `script`'s workflow for the launch ends. A workflow
+   that loads calls `observe!` first."
+  [{:keys [workflows observe!]} {:launch/keys [run-id workflow inputs]}]
+  (let [ends-as (get workflows (:id workflow))]
+    (when-not (= :unknown ends-as) (observe! run-id inputs))
+    (cond (map? ends-as) (do @(:blocks ends-as) :completed)
+          (#{:throws :unknown} ends-as) :failed
+          :else ({:completes :completed :fails :failed :cancels :cancelled} ends-as))))
+
+(defn ^{:stratum 0} admitted
+  "`state` with `launch` running or queued, or with why it is refused."
+  [breaks {:keys [running queued shut?] :as state} {:launch/keys [run-id] :as launch}]
+  (cond (and shut? (not (breaks :accepts-after-shutdown))) (assoc state :refused :anomalies.job-runner/shut-down)
+        (and (not (breaks :starts-twice)) (some #(= run-id (:launch/run-id %)) (cons running queued)))
+        (assoc state :refused :anomalies.job-runner/already-started)
+        (nil? running) (assoc state :running launch :refused nil)
+        (or (empty? queued) (breaks :unbounded)) (assoc state :queued (conj queued launch) :refused nil)
+        :else (assoc state :refused :anomalies.job-runner/queue-full)))
+
+(defn ^{:stratum 0} advanced
+  "`state` once its running launch ends: the queued one, if any, runs next."
+  [{:keys [queued] :as state}]
+  (assoc state :running (first queued) :queued (vec (rest queued))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} work!
+  "Run `launch`, then each launch queued behind it, on this thread."
+  [state script breaks launch]
+  (loop [{:launch/keys [claim! finish!] :as l} launch]
+    (when (holds? breaks (try+ (claim!) (catch refusal/caught? _ nil)))
+      (finish! (ending script l))
+      (when (breaks :finishes-twice) (finish! :completed)))
+    (when-let [queued (:running (swap! state advanced))]
+      (recur queued))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} runner
+  "A runner for the conformance `script`, with the guarantees `breaks`
+   names broken. `shutdown!` waits up to a second."
+  [script breaks]
+  (let [state (atom {:queued []})]
+    (reify protocol/JobRunner
+      (start! [_ {:launch/keys [run-id] :as launch}]
+        (let [[before after] (swap-vals! state #(admitted breaks % launch))]
+          (if-let [refused (:refused after)]
+            (refusal/refusal :unavailable refused {})
+            (do (when-not (:running before) (future (work! state script breaks launch)))
+                {:job-runner/run-id run-id}))))
+      (shutdown! [_]
+        (let [keep? (breaks :keeps-queued)
+              [before _] (swap-vals! state #(cond-> (assoc % :shut? true) (not keep?) (assoc :queued [])))]
+          (loop [left shutdown-wait-ms]
+            (when (and (:running @state) (pos? left)) (Thread/sleep sc/poll-ms) (recur (- left sc/poll-ms))))
+          {:job-runner/dropped (if keep? #{} (set (map :launch/run-id (:queued before))))
+           :job-runner/unfinished (set (keep :launch/run-id [(:running @state)]))})))))
+
+(comment
+  (admitted #{} {:queued []} {:launch/run-id (random-uuid)}))
