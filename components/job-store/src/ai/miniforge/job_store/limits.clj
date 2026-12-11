@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-run.interface :as job-run]
    [ai.miniforge.job-store.refusal :as refusal]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -65,7 +66,7 @@
                     [:submission/scope scope]
                     [:submission/idempotency-key (visible-ascii max-idempotency-key-chars)]
                     [:submission/request-digest contract/Sha256Hex]
-                    [:submission/admission map?]]]
+                    [:submission/admission job-run/Admission]]]
     {:scope scope
      :submission submission}))
 
