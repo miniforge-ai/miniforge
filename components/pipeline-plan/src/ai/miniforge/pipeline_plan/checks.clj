@@ -42,17 +42,29 @@
    different types (1 and 1.0, 1 and 1M, 1/2 and 0.5) the same. Members
    it cannot tell apart that way are compared by printed text instead, so
    `#{[1 :a] [1.0 \"s\"] [1 \"t\"]}` sorts in a cycle, by insertion
-   order, and equal values can hash apart."
+   order, and equal values can hash apart.
+
+   The numbers are grouped by double value, then by exact value, so the
+   check is one pass however often a number repeats. Within one double
+   value, a double beside any other type is equal but not `=`; two exact
+   numbers are when their decimals, trailing zeros dropped, match. A ratio
+   keys itself: it never equals an integer, and a ratio beside a decimal
+   is refused by the first clause."
   [x]
-  (let [members      (cond
-                       (map? x) (keys x)
-                       (set? x) (seq x))
-        numbers      (filter number? (tree-seq coll? seq members))
-        equal-apart? (fn [same-double]
-                       (some (fn [a] (some #(and (== a %) (not= a %)) same-double)) same-double))]
+  (let [members (cond
+                  (map? x) (keys x)
+                  (set? x) (seq x))
+        numbers (filter number? (tree-seq coll? seq members))
+        exact   (fn [n] (if (ratio? n) n (.stripTrailingZeros ^BigDecimal (bigdec n))))
+        apart?  (fn [same-double]
+                  (let [values (distinct same-double)
+                        exacts (remove float? values)]
+                    (and (next values)
+                         (or (and (some float? values) (seq exacts))
+                             (some next (vals (group-by exact exacts)))))))]
     (boolean (and members
                   (or (and (some ratio? numbers) (some decimal? numbers))
-                      (some equal-apart? (vals (group-by double numbers))))))))
+                      (some apart? (vals (group-by double numbers))))))))
 
 (defn- ^{:stratum 0} spelled-apart?
   "True for a number that equals another number written differently, so

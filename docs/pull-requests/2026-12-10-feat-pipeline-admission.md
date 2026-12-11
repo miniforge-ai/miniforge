@@ -49,7 +49,9 @@ reuse, and survives JSON.
       hashing sorts them with `compare`, which throws between `1/3` and
       `0.4M` and finds `1` and `1.0` the same; either way it falls back to
       printed text, so `#{[1 :a] [1.0 "s"] [1 "t"]}` sorts in a cycle by
-      insertion order and equal values can hash apart); two
+      insertion order and equal values can hash apart; the numbers are
+      grouped by value, so the check is one pass however often a number
+      repeats); two
       stages with one name; a dependency on no stage; and a dependency
       cycle, naming the stages it leaves unordered (read through
       dag-primitives' `ok?` and `unwrap-anomaly`, not the result map).
