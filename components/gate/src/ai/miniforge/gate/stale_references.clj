@@ -21,7 +21,8 @@
    (`removed-tokens`), the namespace families of the changed producers
    (`producer-families`), the strings that find a family's importers
    (`import-needles`), and whether a line references a token whole."
-  (:require [ai.miniforge.gate.stale-references.produced :as produced]
+  (:require [ai.miniforge.gate.stale-references.lexical :as lexical]
+            [ai.miniforge.gate.stale-references.produced :as produced]
             [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -65,23 +66,10 @@
   "The name bound by a file's (ns ...) form."
   #"\(ns\s+(?:\^\S+\s+|\^\{[^}]*\}\s+)*([A-Za-z][\w.*+!?<>=-]*)")
 
-(def ^{:stratum 0} prose-pattern
-  "The prose in Clojure source: a string literal (docstrings and regex
-   literals included) and a line comment, which ends at a newline or a
-   carriage return as the reader's does. An escape is a backslash and the
-   character after it, a line terminator included (`(?s)`): a regex
-   literal may escape a newline. A character literal is matched whole, as
-   the reader reads it: the character after the backslash, then every
-   character up to whitespace (`Character/isWhitespace` or a comma) or a
-   terminating macro (`\\space`, `\\u0041`). So a quote or semicolon
-   character opens neither, and no part of its name is left as a token.
-   Possessive, so a long string literal cannot overflow the stack."
-  #"(?s)\"[^\"\\]*+(?:\\.[^\"\\]*+)*+\"|;[^\r\n]*+|\\.[^\p{javaWhitespace},;\"@^`~()\[\]{}\\]*+")
-
 (defn- ^{:stratum 0} prose-blank
-  "What `code-text` leaves of a `prose-pattern` match: an empty string
-   literal for a string, so a string type hint such as `^\"[B\"` still
-   reads as metadata, and a space for anything else."
+  "What `code-text` leaves of a `lexical/prose-pattern` match: an empty
+   string literal for a string, so a string type hint such as `^\"[B\"`
+   still reads as metadata, and a space for anything else."
   [match]
   (if (str/starts-with? match "\"") "\"\"" " "))
 
@@ -139,11 +127,11 @@
   (second (re-find ns-pattern (str content))))
 
 (defn ^{:stratum 1} code-text
-  "`content` with its prose (`prose-pattern`) blanked (`prose-blank`): the
-   text whose keywords and def'd names a producer provides or reads.
-   Public for tests."
+  "`content` with its prose (`lexical/prose-pattern`) blanked
+   (`prose-blank`): the text whose keywords and def'd names a producer
+   provides or reads. Public for tests."
   [content]
-  (str/replace (str content) prose-pattern prose-blank))
+  (str/replace (str content) lexical/prose-pattern prose-blank))
 
 (defn ^{:stratum 1} content-tokens
   "The keyword literals and def'd names in `content` that
