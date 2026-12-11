@@ -21,7 +21,11 @@
    and never replaces one, so a read returns the last record's entry and
    every earlier revision stays on disk. A record changed, missing or out
    of place makes the key's ledger unavailable rather than reading as
-   another history. `history` verifies a whole chain again."
+   another history. `history` verifies a whole chain again. Reads hold the
+   key's lock, and a write that fails once its record is linked removes it
+   before letting go, so no read returns a write that was not
+   acknowledged. If that removal fails, the store refuses the key until it
+   is reopened."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.chain :as chain]
@@ -29,7 +33,9 @@
    [ai.miniforge.ledger-store.disk :as disk]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
    [ai.miniforge.ledger-store.refusal :as refusal]
-   [clojure.java.io :as io]))
+   [clojure.java.io :as io])
+  (:import
+   [java.io File]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -50,16 +56,33 @@
     {:ledger/key k :ledger/entry (:chain/entry current) :ledger/revision (:chain/revision current)}
     (assoc ledger/absent :ledger/key k)))
 
-(defn ^{:stratum 0} history
+(defn- ^{:stratum 0} verified-history
   "Every record of `k`'s chain under `dir`, oldest first, the whole chain
-   verified again; or the refusal for the first record that does not hold."
+   verified again; or the refusal for the first record that does not hold.
+   The listing reads later records lazily, so this runs under the lock."
   [dir k]
-  (anomaly/let-ok [_ (disk/key-refusal k)
-                   on-disk (chain-files/listing dir k 0)
+  (anomaly/let-ok [on-disk (chain-files/listing dir k 0)
                    _ (chain/extended k nil on-disk)]
     (mapv (comp chain/hashed second) (:chain/records on-disk))))
 
+(defn- ^{:stratum 0} appended!
+  "Publish `record` as new `file`, or remove what a failed publish linked
+   and return the refusal. Only a file this publish left behind is
+   removed. Runs under the key's lock, so no read sees the failed record."
+  [^File file record]
+  (let [existed? (.exists file)
+        digest (disk/publish-new! file record)]
+    (if (and (anomaly/anomaly? digest) (not existed?) (.exists file))
+      (disk/refusal-after-undo digest (disk/withdraw! file))
+      digest)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} history
+  "`verified-history` of `k` under `dir`, read holding the key's lock."
+  [dir k]
+  (let [dir (io/file dir)]
+    (or (disk/key-refusal k) (disk/with-lock dir k (partial verified-history dir k)))))
 
 (defn- ^{:stratum 1} written
   "Append `entry` as `k`'s next record while `revision` is still the
@@ -69,7 +92,7 @@
     (if (not= revision (:chain/revision current))
       (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict {:ledger/key k})
       (anomaly/let-ok [record (chain/next-record k current entry)
-                       digest (disk/publish-new! (chain-files/chain-file dir k (:ledger/revision record)) record)]
+                       digest (appended! (chain-files/chain-file dir k (:ledger/revision record)) record)]
         (swap! seen update k chain/later (chain/head-of record digest))
         {:ledger/revision (:ledger/revision record)}))))
 
@@ -82,7 +105,7 @@
   [seen dir]
   (anomaly/let-ok [listed-keys (chain-files/chain-keys dir)]
     (let [ks (vec (distinct (concat listed-keys (keys @seen))))
-          heads (mapv (partial head seen dir) ks)]
+          heads (mapv #(disk/with-lock dir % (partial head seen dir %)) ks)]
       (or (first (filter anomaly/anomaly? heads))
           (mapv row ks heads)))))
 
@@ -92,9 +115,13 @@
   "The journal ledger store under `dir`."
   [dir]
   (let [dir (io/file dir)
-        seen (atom {})]
+        seen (atom {})
+        unsettled-keys (atom #{})]
     (reify ledger/LedgerStore
-      (read-entry [_ k] (or (disk/key-refusal k) (stored seen dir k)))
+      (read-entry [_ k]
+        (or (disk/key-refusal k) (disk/unsettled unsettled-keys k) (disk/with-lock dir k (partial stored seen dir k))))
       (write-entry! [_ k revision entry]
-        (or (disk/key-refusal k) (disk/with-lock dir k (partial written seen dir k revision entry))))
-      (entries [_] (listed seen dir)))))
+        (or (disk/key-refusal k)
+            (disk/unsettled unsettled-keys k)
+            (disk/noting-unsettled! unsettled-keys k (disk/with-lock dir k (partial written seen dir k revision entry)))))
+      (entries [_] (or (disk/any-unsettled unsettled-keys) (listed seen dir))))))

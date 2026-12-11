@@ -208,7 +208,7 @@
   [dir file]
   (let [dir (io/file dir)]
     (anomaly/let-ok [ks (chain-files/chain-keys dir)
-                     chains (first-refusal (mapv (partial exported-chain dir) (sort-by disk/key-name ks)))
+                     chains (first-refusal (mapv #(disk/with-lock dir % (partial exported-chain dir %)) (sort-by disk/key-name ks)))
                      digest (digest-of chains)
                      _ (disk/write-document! (io/file file) {:ledger-history/format history-format
                                                              :ledger-history/chains chains

@@ -19,7 +19,11 @@
   "A durable ledger store: one record file per key under a directory. A
    write holds the key's lock, checks the stored revision, and returns only
    once the new record is on stable storage, so a controller started later,
-   in this process or another, reads every acknowledged write."
+   in this process or another, reads every acknowledged write. A write that
+   fails once its record is in place puts the previous record back before
+   it lets go of the lock, and reads hold the lock, so no read returns a
+   write that was not acknowledged. If that undo fails, the store refuses
+   the key until it is reopened."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.ledger-store.disk :as disk]
@@ -32,7 +36,7 @@
 (defn- ^{:stratum 0} listed
   [dir]
   (anomaly/let-ok [files (disk/record-files dir)]
-    (let [records (mapv disk/read-record files)]
+    (let [records (mapv #(disk/with-record-lock % (partial disk/read-record %)) files)]
       (or (first (filter anomaly/anomaly? records)) records))))
 
 (defn- ^{:stratum 0} written
@@ -50,23 +54,25 @@
       (not= revision (:ledger/revision stored)) (refusal/reason-anomaly :anomalies.agent-environment/ledger-conflict
                                                                         {:ledger/key k})
       :else (anomaly/let-ok [_ (disk/round-trip-failure target record)
-                             _ (disk/publish! dir target record)]
+                             _ (disk/publish! dir target record stored)]
               {:ledger/revision next-revision}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defrecord ^{:stratum 1} FileLedger [dir]
+(defrecord ^{:stratum 1} FileLedger [dir unsettled-keys]
   ledger/LedgerStore
   (read-entry [_ k]
-    (anomaly/let-ok [_ (disk/key-refusal k)
-                     stored (disk/read-record (disk/record-file dir k))]
+    (anomaly/let-ok [_ (or (disk/key-refusal k) (disk/unsettled unsettled-keys k))
+                     stored (disk/with-lock dir k (partial disk/read-record (disk/record-file dir k)))]
       (if (= k (get stored :ledger/key k)) (select-keys stored [:ledger/entry :ledger/revision]) (disk/misplaced k))))
   (write-entry! [_ k revision entry]
-    (or (disk/key-refusal k) (disk/with-lock dir k (partial written dir k revision entry))))
-  (entries [_] (listed dir)))
+    (or (disk/key-refusal k)
+        (disk/unsettled unsettled-keys k)
+        (disk/noting-unsettled! unsettled-keys k (disk/with-lock dir k (partial written dir k revision entry)))))
+  (entries [_] (or (disk/any-unsettled unsettled-keys) (listed dir))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} create
   [dir]
-  (->FileLedger (io/file dir)))
+  (->FileLedger (io/file dir) (atom #{})))
