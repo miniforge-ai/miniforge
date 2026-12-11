@@ -42,7 +42,9 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
    idempotency key's maximum length, checked against a schema when the file loads. The `:scope` and `:submission`
    schemas are built from them; a submission's admission must be a `job-run/Admission`. The element pattern joins its
    bound with `str`, not `format`,
-   whose digits follow the default locale.
+   whose digits follow the default locale. `Limits` sets outer bounds: a scope at most 16 deep, an element or a key at
+   most 1024 characters. `read-limits` returns the `unreadable-limits` fault for a missing resource or text that is not
+   EDN, instead of throwing.
 3. `history`: the rules adapters share. The claim's digest check, the revision check, the prefixes a scope
    is listed under, and `verified`, which replays a stored history and refuses one that does not reproduce
    the stored run (`history-broken`).
@@ -53,7 +55,7 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
    event is refused the same way whatever the run's state. `check-adapter` runs the conformance checks.
 6. `conformance` and `conformance-scenario`: the checks as data, as caller-identity's are, so an adapter
    outside this repo runs them from its own tests.
-7. `refusal` and the message catalog: `invalid-input`, `invalid-limits`, `idempotency-conflict`,
+7. `refusal` and the message catalog: `invalid-input`, `invalid-limits`, `unreadable-limits`, `idempotency-conflict`,
    `run-id-taken`, `run-not-found`, `stale-revision`, `history-broken` and `store-unavailable` (used by the
    ledger adapter next).
 8. Wiring: `deps.edn` paths, the `job-service` project and its `:necessary` list, and the opt-in brick list
@@ -92,8 +94,10 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
    same id is refused the same way; retrying with a fresh id is admitted. No refusal carries the other
    run's data. Run ids are random UUIDs from the service, but a caller bug can repeat one, so the check
    `:create/retry-after-a-taken-run-id` holds every adapter to the same answer.
-8. **Limits are config** (rule 007), validated when `limits.edn` loads. Limits off their schema make every
-   interface call return the `invalid-limits` fault, as job-run's model does for a bad model.
+8. **Limits are config** (rule 007), validated when `limits.edn` loads. Limits off their schema, or past the outer
+  bounds (depth 16, 1024 characters), make every interface call return the `invalid-limits` fault, as job-run's model
+  does for a bad model; a missing or unreadable file, the `unreadable-limits` fault. The outer bounds keep every pattern
+  built from the limits valid, so loading the namespace never throws on a configured value.
 9. The ledger adapter's design (claim key, run compare-and-set as the commit point, events keyed by history
    hash, the per-scope index and what a crash leaves) is in the next PR's design notes.
 
@@ -107,32 +111,41 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
          fresh run listed), and three creates at once, two of them one key.
       2. Read: the run with its scope, and an unknown run refused by read, history, uncommitted events and
          append.
-      3. Update: appends in order, a stale revision, a model refusal that changes nothing, and two writers
-         on one revision with exactly one success.
+      3. Update: appends in order, a stale revision, a model refusal that changes nothing, and two writers on one
+        revision with exactly one success, after which the run is at revision 1, its history holds only the winner's
+        event, and the stored run is the one the winner got back.
       4. History: the stored events replay to the stored history hash; refusals leave nothing uncommitted.
       5. List: by tenant, by caller, an element holding `/`, another tenant, and an unknown scope.
-   2. A test adapter that loses history, knows every run id, and lists a caller's runs as its tenant's fails
-      exactly the three checks that cover those.
+   2. A test adapter that loses history, knows every run id, and lists a caller's runs as its tenant's fails exactly the
+     four checks that cover those: the history replay, the race (its history lacks the winner's event), unknown runs,
+     and scoped listing.
 2. `interface_test`: inputs of the wrong shape are `:invalid-input`. Scope elements that are empty, blank,
    spaced, control, non-ASCII or a lone surrogate are refused, as are lists, keywords and UUIDs. A scope at
    the configured depth and element length is accepted and one past either is refused, with the bounds read
-   from the config, not literals. Limits off their schema are the `invalid-limits` fault. A malformed event
+   from the config, not literals. Limits off their schema are the `invalid-limits` fault: limits at the outer bounds are
+   taken, and one past any of them is refused. A missing source, or one that is not EDN, is the `unreadable-limits`
+   fault, without a throw. A malformed event
    is `:invalid-input` on an unknown run and on a stale revision. With the default locale set to `ar-EG`,
    whose digits are not ASCII, `limits` reloads and bounds scopes as configured; against the old `format`
    call this test fails with `PatternSyntaxException`. A spy adapter that records every call shows that a malformed
    admission is `:invalid-input` and reaches no adapter, and that a valid one does.
 3. `memory_test`: a stored history that no longer replays to its run is `history-broken`.
 4. job-run's `transition_test`: the exported `Admission` and `Event` accept and refuse what `admit` and `transition` do.
-5. Counts: 7 tests, 44 assertions, 0 failures for `job-store` (`poly test project:js
+5. Counts: 7 tests, 50 assertions, 0 failures for `job-store` (`poly test project:js
   brick:job-store:job-run:job-contract`); `job-run` 17 tests, 226 assertions; `job-contract` 29 tests,
    249 assertions; poly check OK; the opt-in profile test 2 tests, 7 assertions.
-6. Mutants: 21 of 21 caught. A script applied each mutant, ran the three job-store test namespaces, and restored the
-  file byte-identically, checked by SHA-256. Mutants 1 to 20 ran on 18efbcbc7, with a passing baseline (6 tests, 41
-  assertions). Mutant 21 came with the admission fix and ran on its own on b8647764e, with the same restore check; it
-  failed three assertions in `admission-test`. Nineteen mutants failed an assertion. Two
-   raised an error instead: mutant 14 in `invalid-input-test`, where a keyword reaches the adapter as a
-   store, and mutant 20 in `non-ascii-digit-locale-test`, where reloading `limits` under `ar-EG` throws
-   `PatternSyntaxException`, the fault the test exists for.
+6. Mutants: 27 of 27 caught. A script applied each mutant, ran the three job-store test namespaces, and restored the
+   file byte-identically, checked by SHA-256. They ran in three groups, each on the code as it stood: mutants 1 to 20
+   on 18efbcbc7, with a passing baseline (6 tests, 41 assertions); mutant 21, from the admission fix, on its own on
+   b8647764e; and mutants 22 to 27, from the overview fixes, on b0a2c9b69's tree, with a passing baseline (7 tests,
+   50 assertions). Twenty-four mutants failed an assertion. Three raised an error instead:
+   1. Mutant 14, in `invalid-input-test`, where a keyword reaches the adapter as a store.
+   2. Mutant 20, in `non-ascii-digit-locale-test`, where reloading `limits` under `ar-EG` throws
+      `PatternSyntaxException`, the fault the test exists for.
+   3. Mutant 25, in `scope-test`, where reading a missing or non-EDN source throws, the fault the test exists for.
+
+   Mutants 26 and 27 change the memory adapter so a race is lost silently: one stores the loser's event after
+   refusing it, the other reports an append without writing it. Both fail `:update/one-of-two-racing-writers`.
 
 | # | Mutant | File | Result |
 |---|---|---|---|
@@ -157,22 +170,34 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
 | 19 | interface: the event is not checked | `ai/miniforge/job_store/interface.clj` | caught |
 | 20 | limits: the scope pattern is built with format | `ai/miniforge/job_store/limits.clj` | caught |
 | 21 | limits: a submission's admission is any map | `ai/miniforge/job_store/limits.clj` | caught |
+| 22 | limits: scope depth has no outer bound | `ai/miniforge/job_store/limits.clj` | caught |
+| 23 | limits: element length has no outer bound | `ai/miniforge/job_store/limits.clj` | caught |
+| 24 | limits: key length has no outer bound | `ai/miniforge/job_store/limits.clj` | caught |
+| 25 | limits: an unreadable source throws | `ai/miniforge/job_store/limits.clj` | caught |
+| 26 | memory: a stale append's event is stored after it is refused | `ai/miniforge/job_store/memory.clj` | caught |
+| 27 | memory: an append reports success but writes nothing | `ai/miniforge/job_store/memory.clj` | caught |
 
 1. Other checks: poly check, clj-kondo, stratum-lint and the stratum autofix dry run are clean; the
    opt-in profile test passes with `job-store` in the opt-in brick list.
 
 ## Size
 
-`bb pr-budget` counts 622 reportable lines, over the 600 ceiling, measured from its merge base with
-`refactor/ledger-store` (#2804). It was 544 when the PR opened. Review found three boundary faults: the scope
-pattern failed to load under a locale whose digits are not ASCII, and the interface did not check the event or
-the admission against job-run's shapes. Their fixes, tests and the two job-run schema exports added 78 lines.
-They check the port's own inputs, so they stay with the port rather than in a later PR. The whole store
-measured 697, so the ledger adapter follows in its own PR.
+`bb pr-budget` counts 654 reportable lines, over the 600 ceiling, measured from its merge base with
+`refactor/ledger-store` (#2804). It was 544 when the PR opened. Review found five boundary faults:
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 622 reportable lines. The lines over 600 are boundary-validation fixes from review (the
-locale-safe scope pattern, the event check and the admission check, with job-run's Admission and Event exports) that
-belong with the port they guard.
+1. The scope pattern failed to load under a locale whose digits are not ASCII.
+2. The interface did not check the event against job-run's shape.
+3. The interface did not check the admission against job-run's shape.
+4. An oversized or unreadable limits config threw while the namespace loaded.
+5. The race check passed an adapter that stored the wrong outcome.
+
+Their fixes, tests and the two job-run schema exports added 110 lines. They guard the port's own inputs and
+checks, so they stay with the port rather than in a later PR. The whole store measured 697, so the ledger
+adapter follows in its own PR.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 654 reportable lines. The lines over 600 are boundary-validation fixes from review (the
+locale-safe scope pattern, the event and admission checks with job-run's Admission and Event exports, the limits' outer
+bounds and read fault, and the race check's stored-state assertions) that belong with the port they guard.
 
 ## Deployment Plan
 
