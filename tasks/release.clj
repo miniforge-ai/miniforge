@@ -18,13 +18,16 @@
 (ns release
   "Release and stability tagging tasks.
 
-   Two distinct concerns:
+   Three tasks:
    - stable!  — Run full test suite, tag as stable if green. For poly change detection.
+   - tag-ci-commit! — Tag the commit main CI just passed as stable; ci.yml
+                runs it once every other job has passed (see ci-stable-tag).
    - cut!     — Tag a DateVer release + stable tag, push to trigger CI + Homebrew.
                 Runs no tests itself: it refuses unless HEAD's ci.yml push run
                 on main passed (see release-gate)."
   (:require
    [babashka.process :as p]
+   [ci-stable-tag]
    [clojure.string :as str]
    [release-gate]))
 
@@ -65,6 +68,26 @@
 
 (defn- ^{:stratum 1} clean-working-tree? []
   (str/blank? (sh "git" "status" "--porcelain")))
+
+(defn ^{:stratum 1} tag-ci-commit!
+  "Tag `sha` stable after main CI's run `run-id` passed every job, unless
+   a stable tag already points at it. Runs no tests: ci.yml's stable-tag
+   job calls it only after all its other jobs passed. Gives the plan it
+   acted on; {:error msg} when origin's tags cannot be listed. A failed
+   `git tag` or push throws."
+  [sha run-id]
+  (let [listed (sh "git" "ls-remote" "--tags" "origin")
+        plan (if (nil? listed)
+               {:error "Could not list origin's tags; not tagging."}
+               (ci-stable-tag/plan (java.time.LocalDate/now java.time.ZoneOffset/UTC)
+                                   sha run-id listed))]
+    (when-let [tag (:tag plan)]
+      (p/shell "git" "-c" (str "user.name=" (:name ci-stable-tag/tagger))
+               "-c" (str "user.email=" (:email ci-stable-tag/tagger))
+               "tag" "-a" tag sha "-m" (:message plan))
+      (p/shell "git" "push" "origin" (str "refs/tags/" tag)))
+    (println (or (:error plan) (:skip plan) (str "Pushed " (:tag plan))))
+    plan))
 
 ;------------------------------------------------------------------------------ Layer 2
 
