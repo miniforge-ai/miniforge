@@ -106,6 +106,21 @@
   [branch]
   (str "refs/heads/" branch ":refs/heads/" branch))
 
+(defn- ^{:stratum 0} commit-refspec
+  "Refspec pushing commit `sha` to the remote branch `branch`: the remote
+   gets that commit and its history, whatever a local ref names when the
+   push runs."
+  [sha branch]
+  (str sha ":refs/heads/" branch))
+
+(defn- ^{:stratum 0} validate-commit-sha
+  "Nil when `sha` is a full commit id (40 or 64 lowercase hex digits), else
+   a shell-failure: an abbreviated id or a ref name could name another
+   commit by the time the push runs."
+  [sha]
+  (when-not (re-matches #"[0-9a-f]{40}|[0-9a-f]{64}" (str sha))
+    (result/shell-failure (msg/t :push/invalid-commit {:sha (pr-str sha)}))))
+
 (defn- ^{:stratum 0} timeout-data
   "The :timed-out? flag and :timeout anomaly of a shell/run-bounded result,
    to carry into a shell-failure; {} when the call did not time out."
@@ -444,13 +459,12 @@
       (catch Exception _ nil))))
 
 (defn- ^{:stratum 1} raw-push!
-  "One `git <git-args> push -u origin <branch-refspec>` with GH_TOKEN and
-   `auth-env` (nil, or the fallback's `push-auth/retry-plan` env) injected.
-   Returns a shell-result."
-  [worktree-path branch-name github-token auth-env git-args]
+  "One `git <git-args> push <push-args>` (push-branch!: `-u origin
+   <branch-refspec>`) with GH_TOKEN and `auth-env` (nil, or the fallback's
+   `push-auth/retry-plan` env) injected. Returns a shell-result."
+  [worktree-path push-args github-token auth-env git-args]
   (try
-    (let [r (shell/run-bounded (into ["git"] (concat git-args ["push" "-u" "origin"
-                                                                (branch-refspec branch-name)]))
+    (let [r (shell/run-bounded (into ["git"] (concat git-args ["push"] push-args))
                                (gh-shell-opts worktree-path github-token auth-env))]
       (if (zero? (:exit r))
         (result/shell-success {:output (get r :out "")})
@@ -654,7 +668,24 @@
     (validate-safe-branch-name branch-name)
     (with-https-token-fallback!
      worktree-path github-token
-     #(raw-push! worktree-path branch-name github-token % git-args)))))
+     #(raw-push! worktree-path ["-u" "origin" (branch-refspec branch-name)]
+                 github-token % git-args)))))
+
+(defn ^{:stratum 2} push-commit!
+  "Push commit `sha` to origin's branch `branch-name`
+   (`git <git-args> push origin <sha>:refs/heads/<branch>`): the remote gets
+   that commit and its history, whatever a local ref names by then. A plain
+   fast-forward push, never forced, so a remote branch that moved rejects
+   it. `sha` must be a full commit id. Token handling as push-branch!.
+   Returns {:success? bool :error string}"
+  [worktree-path sha branch-name github-token git-args]
+  (or
+   (validate-safe-branch-name branch-name)
+   (validate-commit-sha sha)
+   (with-https-token-fallback!
+    worktree-path github-token
+    #(raw-push! worktree-path ["origin" (commit-refspec sha branch-name)]
+                github-token % git-args))))
 
 (defn ^{:stratum 2} force-push!
   "Force-push the current branch with --force-with-lease, injecting

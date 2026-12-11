@@ -113,6 +113,12 @@
    Returns {:success? bool :error string}"
   git/push-branch!)
 
+(def ^{:stratum 0} push-commit!
+  "Push a commit, by its full id, to a remote branch as a fast-forward.
+   Args: [worktree-path sha branch github-token git-args].
+   Returns {:success? bool :error string}"
+  git/push-commit!)
+
 (def ^{:stratum 0} create-pr!
   "Create a PR using gh CLI.
    Returns {:success? bool :pr-number int :pr-url string :error string}"
