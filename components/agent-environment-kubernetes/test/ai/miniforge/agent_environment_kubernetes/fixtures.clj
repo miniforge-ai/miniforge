@@ -134,6 +134,8 @@
   "What the kubelet reports for a container whose image was built for another architecture."
   "failed to create containerd task: exec: \"/app\": exec format error: unknown")
 
+(def ^{:stratum 0} service-ip "A Service's cluster IP, from the documentation range." "198.51.100.7")
+
 (def ^{:stratum 0} admission-refusal "pods \"agent-x\" is forbidden: violates PodSecurity \"restricted:latest\"")
 
 (def ^{:stratum 0} quota-refusal "pods \"seed-x\" is forbidden: exceeded quota: room")

@@ -1,0 +1,109 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.checks
+  "Readiness checks as commands in the environment's workload container. Each
+   runs under `bounded-script`, which stops the check and every process it
+   started at the check's timeout, so a check is reported timed out only once
+   it was stopped. A TCP check connects to its Service's cluster IP, read from
+   the API, never to a name the container resolves: the workload can write
+   its own /etc/hosts."
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [ai.miniforge.agent-environment-kubernetes.messages :as msg]
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [clojure.string :as str]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} timed-out-exit "What `bounded-script` exits with once it stopped a check at its timeout." 124)
+
+(def ^{:stratum 0} timed-out-marker
+  "The last line `bounded-script` writes to stderr once it stopped a check, which a check exiting 124 itself lacks."
+  "miniforge-check-timed-out")
+
+(defn ^{:stratum 0} seconds
+  "`ms` as decimal seconds for `sleep`, in ASCII digits whatever the locale."
+  [ms]
+  (str (quot ms 1000) "." (subs (str (+ 1000 (rem ms 1000))) 1)))
+
+(defn- ^{:stratum 0} unsupported [check]
+  (anomaly/sub-anomaly :unsupported :anomalies.agent-environment-kubernetes/check-unsupported
+                       (msg/t :anomalies.agent-environment-kubernetes/check-unsupported)
+                       (select-keys check [:check/name :check/kind :check/service])))
+
+(defn- ^{:stratum 0} cluster-ip
+  "`service`'s cluster IP in `placed`'s namespace: blank when there is no such Service, `None` when it is headless;
+   the read's anomaly, never marked, since nothing ran."
+  [run placed service]
+  (let [read (run ["get" "service" service "-n" (:target/namespace placed) "-o" "jsonpath={.spec.clusterIP}"
+                   "--ignore-not-found=true"] nil)]
+    (if (cluster/ok? read) (str/trim (str (:kubectl/out read))) (cluster/unreadable read))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} bounded-script
+  "Run the check, $2 on, in a session of its own, so it leads one process
+   group with every process it starts, and kill that group after $1 seconds.
+   Exit with the check's status, or end stderr with `timed-out-marker` and
+   exit `timed-out-exit` once the group was killed. The shell's own notices
+   go to /dev/null and the watchdog holds no output stream, so kubectl exec
+   returns as soon as the check ends."
+  (str "s=$1; shift; exec 3>&2 2>/dev/null; setsid \"$@\" 2>&3 3>&- & c=$!; "
+       "( sleep \"$s\"; kill -KILL -\"$c\" ) >/dev/null 3>&- & w=$!; "
+       "wait \"$c\"; r=$?; kill \"$w\"; "
+       "if wait \"$w\"; then echo " timed-out-marker " >&3; exit " timed-out-exit "; fi; exit $r"))
+
+(defn ^{:stratum 1} result
+  "A check's result from its exec: timed out once `bounded-script` reported
+   stopping it, else the command's exit, which a TCP check reads as whether
+   it connected; or the exec's anomaly, marked as one whose end was unseen
+   when it was."
+  [check exec]
+  (let [named {:result/check (:check/name check)}]
+    (cond
+      (anomaly/anomaly? exec) (cluster/marked-if-unseen exec)
+      (and (= timed-out-exit (:kubectl/exit exec)) (= timed-out-marker (last (str/split-lines (str (:kubectl/err exec))))))
+      (assoc named :result/timed-out? true)
+      (= :check/tcp (:check/kind check)) (assoc named :result/connected? (zero? (:kubectl/exit exec)))
+      :else (assoc named :result/exit-code (:kubectl/exit exec)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} ran
+  "Run `check` through `run` in the workload container of `placed`, the target with its namespace UID, under
+   `bounded-script` for `timeout-ms`. A TCP check on a Service that does not exist has not connected, and runs
+   nothing. HTTP and image checks, and TCP checks on a headless Service, are not supported yet."
+  [run placed check timeout-ms]
+  (let [bounded #(result check (cluster/exec run (:target/namespace placed) (manifests/pod-name (:target/uid placed))
+                                             (into ["sh" "-c" bounded-script "sh" (seconds timeout-ms)] %) nil))]
+    (case (:check/kind check)
+      :check/command (bounded (:check/argv check))
+      :check/tcp (let [ip (cluster-ip run placed (:check/service check))]
+                   (cond
+                     (anomaly/anomaly? ip) ip
+                     (str/blank? ip) {:result/check (:check/name check) :result/connected? false}
+                     (= "None" ip) (unsupported check)
+                     :else (bounded ["nc" "-z" "-n" "-w" (str (max 1 (quot (+ timeout-ms 999) 1000))) ip
+                                     (str (:check/port check))])))
+      (unsupported check))))
+
+;------------------------------------------------------------------------------ Rich Comment
+(comment
+  (seconds 100)
+  :rcf)
