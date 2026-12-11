@@ -62,13 +62,15 @@
   (testing "given an admitted, a published and a cancelled run → each is written as a Job"
     (doseq [events [[] (:published f/paths) [(f/queue :cancel) (f/event :execution :cancelled)]]]
       (is (string? (contract/write-value contract/Job (job-after events))) (pr-str events))))
-  (testing "given a run missing a dimension, or the time it entered a state, or with a control not queued → invalid"
-    (doseq [bad [(update (f/run-through []) :run/dimensions dissoc :delivery)
-                 (update-in (f/run-through [(f/event :execution :running)])
-                            [:run/dimensions :execution :entered-at] dissoc :running)
-                 (assoc-in (f/run-through [(f/queue :cancel)])
-                           [:run/controls (get-in f/controls [:cancel :event/control-id]) :entered-at] {})]]
-      (is (= :invalid-input (:anomaly/type (job-run/job bad)))))))
+  (testing "given a run missing a dimension, or the time it entered a state, or a control's queued time → invalid"
+    (let [cancel-times [:run/controls (get-in f/controls [:cancel :event/control-id]) :entered-at]
+          applied (f/run-through [(f/queue :cancel) (f/event :execution :cancelled) (cancel-at :applied 2)])]
+      (doseq [bad [(update (f/run-through []) :run/dimensions dissoc :delivery)
+                   (update-in (f/run-through [(f/event :execution :running)])
+                              [:run/dimensions :execution :entered-at] dissoc :running)
+                   (assoc-in (f/run-through [(f/queue :cancel)]) cancel-times {})
+                   (update-in applied cancel-times dissoc :queued)]]
+        (is (= :invalid-input (:anomaly/type (job-run/job bad))))))))
 
 (deftest ^{:stratum 1} test-admitted-and-published-jobs
   (testing "given an admitted run → initial states, no timelines, no controls"
