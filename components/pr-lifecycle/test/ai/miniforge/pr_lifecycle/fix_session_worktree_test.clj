@@ -20,6 +20,7 @@
    `:execution/worktree-path`, which the implementer's artifact session
    reads, rather than leaving it to the process's cwd."
   (:require
+   [ai.miniforge.pr-lifecycle.fix-config :as fix-config]
    [ai.miniforge.pr-lifecycle.fix-head :as fix-head]
    [ai.miniforge.pr-lifecycle.interface :as pr]
    [clojure.test :refer [deftest is testing]]))
@@ -52,8 +53,11 @@
                                          :worktree-path worktree
                                          :generate-fn (recording-generate-fn seen))]
     (swap! controller assoc :status status :pr {:pr/id 7 :pr/branch "task-1" :pr/head-sha "c1"})
-    ;; The worktree is no git repository; the fix loop reads HEAD before a session.
-    (with-redefs [fix-head/state (constantly {:head "c1"})]
+    ;; The worktree is no git repository and has no origin; the fix loop
+    ;; reads origin's tip, HEAD and the git config before a session.
+    (with-redefs [fix-head/remote-tip (constantly {:sha "c1"})
+                  fix-head/state (constantly {:head "c1" :branch "c1"})
+                  fix-config/snapshot (constantly {})]
       (fix! controller))
     @seen))
 
