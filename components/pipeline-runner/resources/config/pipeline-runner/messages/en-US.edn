@@ -35,6 +35,7 @@
   :run/execution-error       "Run {id} stopped: {message}"
   :run/execution-no-result   "Run {id} ended without a result"
   :run/timeout-invalid       "An await timeout must be a whole number of milliseconds, 0 or more, that fits a long; got {value}"
+  :run/await-interrupted     "Waiting for run {id} was interrupted; the run goes on and can be awaited again"
 
   ;; Preflight problems (preflight.clj)
   :preflight/connector-missing       "Stage {stage}: no connector is bound to ref {ref}"

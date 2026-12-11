@@ -193,6 +193,31 @@
         (is (= :completed (get-in result [:pipeline-run :pipeline-run/status])))
         (is (= :completed (:execution/status (runner/execution-status backend run-id))))))))
 
+(deftest ^{:stratum 2} test-an-interrupted-await-returns-data-and-the-run-goes-on
+  (let [{:keys [started release backend]} (local-run)
+        log       (atom [])
+        recording (runner/recording-backend backend log)
+        run-id    (:plan/run-id issues-plan)
+        outcome   (promise)
+        waiter    (Thread. ^Runnable (fn []
+                                       (let [result (runner/await-result recording run-id 10000)]
+                                         (deliver outcome {:result       result
+                                                           :interrupted? (Thread/interrupted)}))))]
+    (runner/submit recording issues-plan)
+    (deref started 10000 nil)
+    (.start waiter)
+    (.interrupt waiter)
+    (let [{:keys [result interrupted?]} (deref outcome 10000 nil)]
+      (testing "given a thread awaiting a running run that is interrupted → :unavailable, its interrupt flag set again, and the call logged"
+        (is (= :unavailable (:anomaly/type result)))
+        (is (true? interrupted?))
+        (is (= [:await-result :unavailable]
+               ((juxt :recorded/op (comp :anomaly/type :recorded/return)) (last @log)))))
+      (testing "given that interrupt → the run goes on and completes"
+        (is (= :executing (:execution/status (runner/execution-status backend run-id))))
+        (deliver release true)
+        (is (:success? (runner/await-result backend run-id 10000)))))))
+
 (deftest ^{:stratum 2} test-unknown-runs-and-unidentified-plans-are-anomalies
   (let [{:keys [bound release backend]} (local-run)
         unknown #uuid "00000000-0000-4000-8000-000000000001"]

@@ -40,6 +40,8 @@
     "The run's result, as `execute-pipeline` returns it with :execution/id
      set to the run's id, once the run ends; a `:timeout` anomaly when it
      has not ended within `timeout-ms`, and the run goes on; an
+     `:unavailable` anomaly when the waiting thread is interrupted, with
+     its interrupt flag set again, and the run goes on; an
      `:invalid-input` anomaly when `timeout-ms` is not a whole number of
      milliseconds, 0 or more, that fits a long; a `:not-found` anomaly
      for an unknown id.")

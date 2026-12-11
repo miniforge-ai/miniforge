@@ -81,6 +81,18 @@
                      (msg/t :run/timeout-invalid {:value (pr-str timeout-ms)})
                      {:execution/timeout-ms timeout-ms})))
 
+(defn- ^{:stratum 0} wait-for
+  "The run's result once it is delivered within `timeout-ms`, ::running
+   when it is not, or ::interrupted when the waiting thread is interrupted.
+   An interrupt sets the thread's interrupt flag again, so the caller still
+   sees it."
+  [result timeout-ms]
+  (try
+    (deref result (long timeout-ms) ::running)
+    (catch InterruptedException _
+      (.interrupt (Thread/currentThread))
+      ::interrupted)))
+
 (defn- ^{:stratum 0} new-entry []
   {:phase       (atom :pending)
    :cancel-flag (atom false)
@@ -150,11 +162,14 @@
       (await-result [_ execution-id timeout-ms]
         (if-let [{:keys [result]} (get @runs execution-id)]
           (or (timeout-problem timeout-ms)
-              (let [value (deref result (long timeout-ms) ::running)]
-                (if (= ::running value)
-                  (anomaly/anomaly :timeout
-                                   (msg/t :run/execution-timeout {:id execution-id :ms timeout-ms})
-                                   {:execution/id execution-id})
+              (let [value (wait-for result timeout-ms)]
+                (case value
+                  ::running     (anomaly/anomaly :timeout
+                                                 (msg/t :run/execution-timeout {:id execution-id :ms timeout-ms})
+                                                 {:execution/id execution-id})
+                  ::interrupted (anomaly/anomaly :unavailable
+                                                 (msg/t :run/await-interrupted {:id execution-id})
+                                                 {:execution/id execution-id})
                   value)))
           (not-found execution-id)))
       (cancel [this execution-id]
