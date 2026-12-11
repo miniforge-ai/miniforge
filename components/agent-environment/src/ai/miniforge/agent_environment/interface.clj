@@ -162,7 +162,9 @@
    reads its state and runs each check until the declaration's timeout or
    `:judge/max-timeout-seconds`; `command-exit-code` (nil if the requester's
    command did not exit) never makes it ready. Checked and recorded as
-   `exec!` is; the receipt carries the verdict's reason."
+   `exec!` is; the receipt carries the verdict's reason. A snapshot not
+   ready is taken again after `:judge/retry-interval-seconds`, up to
+   `:judge/max-attempts`, each rechecked as the first."
   [c acting lease declaration command-exit-code]
   (or (v/check v/Acting acting schema/Lease lease readiness/Declaration declaration v/CommandExit command-exit-code)
       (lifecycle/judge! c acting lease declaration command-exit-code)))

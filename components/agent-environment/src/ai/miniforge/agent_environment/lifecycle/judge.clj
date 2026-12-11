@@ -16,9 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.lifecycle.judge
-  "The readiness judge for one leased environment: its state and declared
-   checks, read and run through the provider, classified with the
-   requester's command exit code."
+  "The readiness judge for one leased environment: snapshots of its state
+   and declared checks, read and run through the provider, classified with
+   the requester's command exit code, until one is ready or the bounds end."
   (:require
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
@@ -43,6 +43,21 @@
   [verdict]
   (if (anomaly/anomaly? verdict) verdict {:call/value verdict :call/steps [] :call/reason (:readiness/reason verdict)}))
 
+(defn- ^{:stratum 0} refusal-now
+  "Nil while `acting` may still judge `lease`'s environment, read afresh; else the refusal, as an anomaly."
+  [c acting lease]
+  (let [{:keys [entry refusal]} (support/entry-check c :environment/judge acting lease)
+        reason (or refusal (support/authority-refusal c :environment/judge acting entry))]
+    (if (keyword? reason) (refusal/reason-anomaly reason {}) reason)))
+
+(defn- ^{:stratum 0} retry?
+  "Whether a not-ready `verdict` from snapshot `attempt` leaves an attempt, and more time than the pause."
+  [c deadline verdict attempt]
+  (let [{:judge/keys [max-attempts retry-interval-seconds]} (:controller/judge c)]
+    (and (false? (:readiness/ready? verdict))
+         (< attempt max-attempts)
+         (> (- deadline (inst-ms (support/now c))) (.toMillis (Duration/ofSeconds retry-interval-seconds))))))
+
 (defn- ^{:stratum 0} with-result
   "`results` with `check`'s, run for its timeout or what is left before
    `deadline`; none from the deadline on. A provider anomaly ends the snapshot."
@@ -58,6 +73,16 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(defn- ^{:stratum 1} after-pause
+  "Nil to take another snapshot after the pause; else what ends the call:
+   `verdict` when the pause was cut short, or the refusal a fresh check
+   gives, as after a cancel or a revoked grant."
+  [c acting lease verdict]
+  (let [interval (get-in c [:controller/judge :judge/retry-interval-seconds])]
+    (if ((:controller/sleep! c) (.toMillis (Duration/ofSeconds interval)))
+      (refusal-now c acting lease)
+      verdict)))
+
 (defn- ^{:stratum 1} snapshot
   "One verdict, or the anomaly that stopped it. State is read first, so no
    check runs once the provider reports another environment."
@@ -71,13 +96,18 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} judged
-  "The call for `leased`: the verdict, or the anomaly that stopped it. Its
-   checks end at the declaration's timeout, capped by the controller's."
-  [c _acting lease target declaration exit-code]
+  "The call for `leased`: snapshots until one is ready, the attempts are
+   spent, or too little time is left for a pause and another; the last
+   verdict, or what ended the call. Its checks end at the declaration's
+   timeout, capped by the controller's."
+  [c acting lease target declaration exit-code]
   (let [cap (get-in c [:controller/judge :judge/max-timeout-seconds])
         seconds (min (:declaration/timeout-seconds declaration) cap)
         deadline (+ (inst-ms (support/now c)) (.toMillis (Duration/ofSeconds seconds)))]
-    (verdict-call (snapshot c lease target declaration exit-code deadline))))
+    (loop [attempt 1]
+      (let [verdict (snapshot c lease target declaration exit-code deadline)
+            ended (if (retry? c deadline verdict attempt) (after-pause c acting lease verdict) verdict)]
+        (if ended (verdict-call ended) (recur (inc attempt)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

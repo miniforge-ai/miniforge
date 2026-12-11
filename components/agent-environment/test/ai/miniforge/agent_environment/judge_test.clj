@@ -25,6 +25,7 @@
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger-faults :as faults]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.execution-grant.interface :as grant]
    [clojure.test :refer [deftest is testing]]
    [malli.core :as m])
   (:import
@@ -52,13 +53,25 @@
 
 (defn- ^{:stratum 0} faked [opts] (fn [_time] (env/fake-provider opts)))
 
+(defn- ^{:stratum 0} unready-for
+  "A fake whose environments read an api Deployment unready for `seconds` on the clock `time`."
+  [seconds]
+  (fn [time]
+    (let [ready-at (.plusSeconds ^Instant @time seconds)
+          api {:workload/name "api" :workload/kind "deployment" :workload/desired 1 :workload/ready 0 :workload/pods []}
+          unready #(cond-> % (.isBefore ^Instant @time ready-at) (assoc :observed/workloads [api]))]
+      (env/fake-provider {:fake/observed-fn unready}))))
+
 (defn- ^{:stratum 0} leased-world
-  "An environment acquired on `(make-provider time)`, judged by a controller on the clock `time` with `options`."
+  "An environment on `(make-provider time)`, judged on the clock `time` with `options`; pauses go to `:slept`."
   [make-provider options]
   (let [time (atom (Instant/now))
+        slept (atom [])
+        pause (fn [ms] (swap! slept conj ms) (swap! time #(.plusMillis ^Instant % ms)) true)
         w (fx/world (make-provider time) :isolation/shared-kernel)
-        c (faults/controller-over w (get-in w [:c :controller/ledger]) (merge {:clock #(deref time)} options))
-        timed (assoc w :c c :time time)]
+        c (faults/controller-over w (get-in w [:c :controller/ledger])
+                                  (merge {:clock #(deref time) :sleep! pause} options))
+        timed (assoc w :c c :time time :slept slept)]
     (assoc timed :lease (:environment/lease (fx/acquire timed (:a timed) (fx/request timed (:a timed)))))))
 
 (defn- ^{:stratum 0} judge [w decl & [exit-code]] (env/judge! (:c w) (:a w) (:lease w) decl exit-code))
@@ -105,7 +118,8 @@
     (let [unseen (constantly (anomaly/anomaly :timeout "client timed out" {:call/may-still-run? true}))
           w (leased-world (faked {:fake/exec-fn unseen}) {})]
       (is (= :timeout (:anomaly/type (judge w one-check))))
-      (is (= [:environment/judge] (in-flight w))))))
+      (is (= [:environment/judge] (in-flight w)))
+      (is (empty? @(:slept w))))))
 
 (deftest ^{:stratum 2} test-invalid-input-is-refused-without-a-receipt
   (let [w (leased-world (faked {}) {})
@@ -136,3 +150,30 @@
       (is (= :anomalies.agent-environment/uid-mismatch (anomaly/subtype (judge w one-check))))
       (is (empty? (checks-run w)))
       (is (= [:outcome/refused] (fx/outcomes w :environment/judge))))))
+
+(deftest ^{:stratum 2} test-a-snapshot-not-ready-is-taken-again-within-the-bounds
+  (let [w (leased-world (unready-for 1) {:judge {:judge/retry-interval-seconds 10}})]
+    (is (= [true nil 0] (outcome (judge w one-check))))
+    (is (= [[10000] [:a :a]] [@(:slept w) (checks-run w)])))
+  (doseq [[bounds timeout slept] [[{:judge/max-attempts 3 :judge/retry-interval-seconds 1} 60 [1000 1000]]
+                                  [{:judge/retry-interval-seconds 10} 30 [10000 10000]]
+                                  [{:judge/max-timeout-seconds 20 :judge/retry-interval-seconds 10} 900 [10000]]]]
+    (testing (str "given " bounds " and a " timeout "s declaration → paused " slept ", then the last verdict")
+      (let [w (leased-world (unready-for 3600) {:judge bounds})]
+        (is (= [false :reason/dependency-unready 84] (outcome (judge w (declaration timeout :a)))))
+        (is (= slept @(:slept w)))))))
+
+(deftest ^{:stratum 2} test-a-pause-cut-short-or-a-cancel-meanwhile-ends-the-judge
+  (let [w (leased-world (unready-for 3600) {:sleep! (constantly false)})]
+    (is (= [false :reason/dependency-unready 84] (outcome (judge w one-check))))
+    (is (= [:a] (checks-run w))))
+  (doseq [[act reason] [[#(env/cancel! (:c %) (:a %) (:lease %)) :anomalies.agent-environment/environment-cancelled]
+                        [#(swap! (:grants %) update (:entry/grant-id (entry %)) grant/revoke :revocation/operator)
+                         :anomalies.agent-environment/grant-inactive]]]
+    (testing (str "given " (name reason) " during the pause → refused once it ends, no longer in flight")
+      (let [during (promise)
+            w (leased-world (unready-for 3600) {:sleep! (fn [_ms] (@during) true)})]
+        (deliver during #(act w))
+        (is (= reason (anomaly/subtype (judge w one-check))))
+        (is (= [:outcome/refused] (fx/outcomes w :environment/judge)))
+        (is (empty? (in-flight w)))))))
