@@ -25,10 +25,20 @@
    uncertain, and `:fake/recreated-after-provision?` has an outside actor
    recreate it at once, and `:fake/no-steps?` answers cancel and delete with
    no steps. A namespace that already exists fails its create, as an API
-   server's does."
+   server's does. For readiness, `:fake/observed-fn` maps the fake's read
+   of an empty, ready environment to the one it reports and checks run
+   against; a command or image check runs through the exec function. A
+   read takes `:fake/observe-ms` (default 0), spent through `:fake/wait!`
+   (default: the thread sleeps), and stops at its timeout when longer.
+   Unless `:fake/exec-fn` is given, a `sleep N` command check spends N
+   seconds through `:fake/wait!` too, stopping at its budget as timed out;
+   an exec never waits. A read or check interrupted returns an anomaly, the
+   check's marked as one whose end was unseen, with the interrupt flag set
+   again."
   (:require
    [ai.miniforge.agent-environment.fake.world :as world]
-   [ai.miniforge.agent-environment.interface.protocol :as protocol]))
+   [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [ai.miniforge.agent-environment.refusal :as refusal]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -67,7 +77,26 @@
     (let [uncertain? (or (:fake/uncertain-deletes? opts) (:fake/no-steps? opts))
           [before _] (swap-vals! state world/delete target uncertain?)]
       (when-not (:fake/no-steps? opts)
-        {:deprovision/steps [(world/step :step/namespace-deleted (world/delete-outcome before target uncertain?))]}))))
+        {:deprovision/steps [(world/step :step/namespace-deleted (world/delete-outcome before target uncertain?))]})))
+
+  protocol/ReadinessProvider
+  (observe-state [_ target timeout-ms]
+    (let [takes-ms (get opts :fake/observe-ms 0)]
+      (try
+        ((get opts :fake/wait! world/wait) (min takes-ms timeout-ms))
+        (cond
+          (> takes-ms timeout-ms) (refusal/reason-anomaly :anomalies.agent-environment/observe-timeout
+                                                          {:timeout-ms timeout-ms})
+          (world/live @state target) ((get opts :fake/observed-fn identity) (world/baseline-state target))
+          :else (world/missing target))
+        (catch InterruptedException _
+          (world/interrupted :anomalies.agent-environment/observe-interrupted {})))))
+  (run-check! [_ target check timeout-ms]
+    (try
+      (world/checking! state target (get opts :fake/observed-fn identity)
+                       (get opts :fake/exec-fn (world/sleeping (get opts :fake/wait! world/wait))) check timeout-ms)
+      (catch InterruptedException _
+        (world/interrupted :anomalies.agent-environment/check-interrupted {:call/may-still-run? true})))))
 
 (defn ^{:stratum 0} replace-uid!
   "Recreate `namespace` under a new UID and without this controller's
@@ -79,6 +108,11 @@
   "Every command exec'd in `namespace`, in order."
   [provider namespace]
   (get-in @(:state provider) [namespace :commands] []))
+
+(defn ^{:stratum 0} checks
+  "Every readiness check run in `namespace`, in order."
+  [provider namespace]
+  (get-in @(:state provider) [namespace :checks] []))
 
 (defn ^{:stratum 0} forget-namespace!
   "Delete `namespace` behind the controller's back, as an outside actor would."
