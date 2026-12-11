@@ -210,19 +210,18 @@
               "Must NOT emit ERROR when MCP artifact absent but worktree artifact present")
           ;; Worktree-promoted artifact must be populated
           (is (some? (get-in @result [:worktree-artifacts :plan]))
-              "Worktree artifacts should capture the pre-existing plan.edn"))
+              "Worktree artifacts should capture the plan.edn the session wrote"))
         (finally
           (cleanup-dir! workdir))))))
 
 (deftest ^{:stratum 1} with-session-no-warn-when-worktree-artifact-present-test
   (testing "with-session does NOT emit 'no artifact found' WARN when worktree artifact exists"
     (let [workdir       (make-temp-workdir)
-          _             (write-plan-edn! workdir)
           context       {:execution/worktree-path workdir}
           stderr-output (java.io.StringWriter.)]
       (try
         (binding [*err* stderr-output]
-          (session/with-session context (fn [_session] :noop)))
+          (session/with-session context (fn [_session] (write-plan-edn! workdir) :noop)))
         (let [output (str stderr-output)]
           (is (not (re-find #"WARN.*no artifact found" output))
               "Should NOT emit 'no artifact found' WARN when worktree artifact exists"))
@@ -304,12 +303,12 @@
     ;; MUST treat a populated worktree-artifact as a successful delivery and
     ;; suppress :warn/no-artifact-found entirely.
     (let [workdir (make-temp-workdir)
-          _       (write-plan-edn! workdir)
           ctx     {:execution/worktree-path workdir}
           err     (java.io.StringWriter.)]
       (try
         (binding [*err* err]
-          (let [result (session/with-session ctx (fn [_session] :plan-delivered))]
+          (let [result (session/with-session ctx
+                         (fn [_session] (write-plan-edn! workdir) :plan-delivered))]
             (is (= :plan-delivered (:llm-result result))
                 "body-fn return value must be preserved")
             (is (map? (get-in result [:worktree-artifacts :plan]))
@@ -337,12 +336,14 @@
     (let [workdir (make-temp-workdir)
           mf-dir  (io/file workdir ".miniforge")
           _       (.mkdirs mf-dir)
-          _       (spit (io/file mf-dir "plan.edn") "{{{not valid edn at all")
           ctx     {:execution/worktree-path workdir}
           err     (java.io.StringWriter.)]
       (try
         (binding [*err* err]
-          (session/with-session ctx (constantly :malformed)))
+          (session/with-session ctx
+            (fn [_session]
+              (spit (io/file mf-dir "plan.edn") "{{{not valid edn at all")
+              :malformed)))
         (let [output (str err)]
           (is (re-find #"failed to parse worktree artifact" output)
               ":warn/worktree-artifact-parse must fire to alert on the malformed file")
@@ -362,13 +363,13 @@
     ;; delivered work product. Specifically verifies the WARN gate correctly
     ;; checks `(nil? artifact)` and short-circuits when MCP is present.
     (let [workdir (make-temp-workdir)
-          _       (write-plan-edn! workdir)
           ctx     {:execution/worktree-path workdir}
           err     (java.io.StringWriter.)]
       (try
         (binding [*err* err]
           (let [result (session/with-session ctx
                          (fn [sess]
+                           (write-plan-edn! workdir)
                            ;; Simulate MCP submit_artifact being called
                            (spit (:artifact-path sess)
                                  "{:code/id \"550e8400-e29b-41d4-a716-446655440000\" :code/summary \"both channels\"}")
@@ -396,14 +397,16 @@
     (let [workdir (make-temp-workdir)
           mf-dir  (io/file workdir ".miniforge")
           _       (.mkdirs mf-dir)
-          _       (spit (io/file mf-dir "implement.edn")
-                        (pr-str {:status   :already-implemented
-                                 :summary  "All acceptance criteria already met"}))
           ctx     {:execution/worktree-path workdir}
           err     (java.io.StringWriter.)]
       (try
         (binding [*err* err]
-          (let [result (session/with-session ctx (constantly :already-impl))]
+          (let [result (session/with-session ctx
+                         (fn [_session]
+                           (spit (io/file mf-dir "implement.edn")
+                                 (pr-str {:status   :already-implemented
+                                          :summary  "All acceptance criteria already met"}))
+                           :already-impl))]
             (is (= :already-impl (:llm-result result))
                 "body-fn return must be preserved for already-implemented case")
             (is (map? (get-in result [:worktree-artifacts :implement]))
@@ -425,15 +428,17 @@
     (let [workdir (make-temp-workdir)
           mf-dir  (io/file workdir ".miniforge")
           _       (.mkdirs mf-dir)
-          _       (spit (io/file mf-dir "plan.edn")
-                        (pr-str {:status  :already-implemented
-                                 :plan/id "550e8400-e29b-41d4-a716-446655440000"
-                                 :summary "Plan already satisfied"}))
           ctx     {:execution/worktree-path workdir}
           err     (java.io.StringWriter.)]
       (try
         (binding [*err* err]
-          (session/with-session ctx (constantly :already-plan)))
+          (session/with-session ctx
+            (fn [_session]
+              (spit (io/file mf-dir "plan.edn")
+                    (pr-str {:status  :already-implemented
+                             :plan/id "550e8400-e29b-41d4-a716-446655440000"
+                             :summary "Plan already satisfied"}))
+              :already-plan)))
         (is (not (re-find #"no artifact found" (str err)))
             "no-artifact WARN must not fire when plan.edn contains already-implemented status")
         (is (not (re-find #"ERROR" (str err)))
