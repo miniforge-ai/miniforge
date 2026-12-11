@@ -84,14 +84,16 @@
    may. An entry already stored at the next sequence means `retry` when
    the checkpoint has moved since, as another append's claim moves it;
    otherwise the chain is broken by an entry stored without a claim. A
-   store that cannot answer gives its anomaly."
+   store or ledger that cannot answer gives its anomaly."
   [entries ledger k found]
   (let [sequence (next-sequence (:ledger/entry found))
-        stored (store/entry-text entries sequence)]
+        stored (store/entry-text entries sequence)
+        reread (delay (ledger/read-entry ledger k))]
     (cond
       (nil? stored) nil
       (anomaly/anomaly? stored) stored
-      (not= (:ledger/revision found) (:ledger/revision (ledger/read-entry ledger k))) retry
+      (anomaly/anomaly? @reread) @reread
+      (not= (:ledger/revision found) (:ledger/revision @reread)) retry
       :else (anomalies/chain-broken sequence :chain/unclaimed))))
 
 (defn ^{:stratum 1} retry-unless-failed

@@ -96,20 +96,22 @@ No adapter touches disk or network here.
    8. An entry stored without a claim between an append's claim and its
       store fails the append, and the stored entry stays.
    9. An entry store whose reads fail stops the append with its anomaly.
+      So does a ledger whose read fails after the append finds an entry
+      past an absent checkpoint.
    10. A pending entry is stored by the next append.
    11. Forty racing appends keep one chain.
    12. A record appended with namespace maps on reads back with them off.
    13. A checkpoint of the wrong shape is refused, including nil keys.
 2. Mutations, each applied in memory and run once against the tests:
-   1. Caught, nineteen: no checkpoint check; no link check; no sequence
+   1. Caught, twenty: no checkpoint check; no link check; no sequence
       check; no canonical-text check; no UTF-8 check; no stack-overflow
       catch on read, or on write; no catch when writing a record; the
       caller's printer binding reaching the check; no settling of a pending
       entry; no checkpoint shape check; no look for an entry before the
-      claim; that look ignoring a moved checkpoint, or a store's anomaly;
-      a receipt or pending key present with nil accepted; a settle failure
-      reported as the claimed receipt; a store that overwrites;
-      `store-once!` ignoring a taken sequence.
+      claim; that look ignoring a moved checkpoint, a store's anomaly, or a
+      ledger's; a receipt or pending key present with nil accepted; a
+      settle failure reported as the claimed receipt; a store that
+      overwrites; `store-once!` ignoring a taken sequence.
    2. The canonical-text mutation survived the first run, so the
       reformatted-middle test was added. It now catches it.
    3. Once appends looked for an entry before claiming, the overwriting

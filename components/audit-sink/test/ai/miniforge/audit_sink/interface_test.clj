@@ -152,6 +152,19 @@
           sink (sut/chained-sink failing (agent-environment/memory-ledger) sink-id)]
       (is (= down (audit/append! sink {:event/n 1}))))))
 
+(deftest ^{:stratum 1} a-ledger-that-fails-the-second-read-stops-the-append-test
+  (testing "given an entry stored past an absent checkpoint and a ledger whose next read fails → the append returns the ledger's anomaly"
+    (let [down (anomaly/anomaly :unavailable "ledger down" {})
+          store (agent-environment/memory-ledger)
+          reads (atom 0)
+          failing (reify ledger/LedgerStore
+                    (read-entry [_ k] (if (= 1 (swap! reads inc)) (ledger/read-entry store k) down))
+                    (write-entry! [_ k revision entry] (ledger/write-entry! store k revision entry))
+                    (entries [_] (ledger/entries store)))
+          sink (sut/chained-sink (sut/memory-entries) failing sink-id)]
+      (swap! (texts sink) assoc 1 (entry/encode 1 nil {:forged true}))
+      (is (= down (audit/append! sink {:event/n 1}))))))
+
 (deftest ^{:stratum 1} a-pending-entry-is-stored-by-the-next-append-test
   (testing "given an append that stopped after naming its entry → the next append stores it"
     (let [entries (sut/memory-entries)
