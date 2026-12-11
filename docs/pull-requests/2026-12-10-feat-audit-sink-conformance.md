@@ -36,7 +36,10 @@ itself.
       stores, in an entry's place, a well-formed entry for another record,
       linked to the entry before. `:delete!` removes an entry. Only the
       adapter's owner knows its storage, so the target supplies them.
-   3. Each check takes a fresh target, appends three records, and reads
+   3. A hook returns `tamper-refused` when the storage refused the change,
+      as a retention lock does. Need 5 allows refusing instead of
+      detecting.
+   4. Each check makes a fresh target, appends three records, and reads
       through a sink opened after the appends.
 2. The checks:
    1. `:check/append-read-roundtrip`: a fourth record is appended after a
@@ -46,12 +49,17 @@ itself.
    2. `:check/rewritten-middle-entry-detected`,
       `:check/rewritten-last-entry-detected` and
       `:check/deleted-newest-entries-detected`: after the tampering and a
-      restart, the read is a `chain-broken` anomaly.
+      restart, the read is a `chain-broken` anomaly. Its `:chain/fault` is
+      detail only, since `read-range` does not promise one.
+   3. After a refusal, the check passes only if that read still gives back
+      every record as appended. Deleting two entries counts as refused
+      only when both deletions were refused.
 3. Outcomes are `:check/passed`, `:check/failed` or `:check/unrun`, as in
    `agent-environment`'s fixture. A detection check whose hook the target
    lacks is unrun, never passed. A check that throws fails, and the rest
-   still run.
-4. `interface.clj`: `run-conformance`, which calls the fixture.
+   still run. Making the target is inside that boundary.
+4. `interface.clj`: `run-conformance`, which calls the fixture, and
+   `tamper-refused`.
 5. The hosting-target contract names the fixture under need 5.
 
 ## Design
@@ -62,14 +70,19 @@ itself.
    without changing the fixture.
 2. Checks return plain maps. A check that throws becomes a failed result,
    so one broken adapter call cannot hide the other checks.
-3. Imports point one way, with no cycle:
+3. A refusal is the hook's own report. The fixture checks that the
+   records are intact afterwards, not that the storage would refuse
+   anyone else. A qualifying hook should try the change as the identity
+   the target must refuse.
+4. Imports point one way, with no cycle:
    `interface` → `conformance` → `conformance.checks` → `anomaly.interface`,
-   and `conformance` → `interface.protocol`.
+   `conformance` → `interface.protocol`, and `interface` →
+   `conformance.checks` for `tamper-refused`.
 
 ## Testing Plan
 
-1. `conformance_test.clj` runs the fixture against nine targets, defined
-   in `conformance_targets.clj`.
+1. `conformance_test.clj` runs the fixture against fourteen targets, most
+   defined in `conformance_targets.clj`.
    1. The in-memory sink passes every check. Each detection comes from its
       own fault: `:chain/unlinked` for the middle entry,
       `:chain/checkpoint-mismatch` for the last, `:chain/missing` for the
@@ -85,24 +98,32 @@ itself.
       3. One gives every entry the same digest.
       4. One reads past a range's end.
    5. A target with no hooks leaves the detection checks unrun.
-   6. A sink that throws fails each check, and all four still run.
+   6. A sink that throws fails each check, and all four still run. So
+      does a `make-target` that throws.
+   7. Storage that refuses every rewrite and deletion passes every check,
+      each detection by its refusal.
+   8. Hooks that make each change but report it refused fail every
+      detection check.
+   9. Storage that keeps the newest entry and deletes the others passes.
+      The deletion is detected as `:chain/missing`, not taken as refused.
+   10. A sink whose chain-broken anomalies name no fault passes every
+       check.
 2. Mutations of the fixture, each run once against both test namespaces.
-   1. Caught, twelve of thirteen:
-      1. A detection check passing without a chain-broken read.
-      2. A missing hook passed instead of unrun.
-      3. No catch around a check.
-      4. No restart before the roundtrip's fourth append, or before its
-         read.
-      5. The roundtrip ignoring its numbering, its whole read, or its
-         one-entry range.
-      6. Receipts' digests not checked.
-      7. No middle rewrite, or no last rewrite.
-      8. A detection check reading through the sink that appended.
-   2. Not caught: deleting only the newest entry instead of the two
-      newest. No adapter here detects one deletion and misses two.
-   3. The first run left five uncaught. One mutated a roundtrip read
-      that repeated another, and that read was removed. The broken and
-      caching sinks in item 1 catch three more. The fifth is item 2.2.
+   All eighteen are caught:
+   1. A detection check passing without a chain-broken read.
+   2. A missing hook passed instead of unrun.
+   3. No catch around a check, or a target made outside it.
+   4. No restart before the roundtrip's fourth append, or before its
+      read.
+   5. The roundtrip ignoring its numbering, its whole read, or its
+      one-entry range.
+   6. Receipts' digests not checked.
+   7. No middle rewrite, or no last rewrite.
+   8. Deleting only the newest entry instead of the two newest.
+   9. A detection check reading through the sink that appended.
+   10. A refusal ignored, or accepted without the read-back.
+   11. One deletion refused taken as both refused.
+   12. A chain fault required.
 3. The existing `interface_test.clj` passes unchanged.
 
 ## Deployment Plan

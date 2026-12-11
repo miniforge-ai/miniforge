@@ -30,6 +30,11 @@
   "The sequence number of the first entry."
   1)
 
+(def ^{:stratum 0} refused
+  "What a tampering hook returns when the target's storage refused the
+   change, as a retention lock does. Any other return means it was made."
+  :tamper/refused)
+
 (defn ^{:stratum 0} result
   [id passed? detail]
   {:check/id id
@@ -50,11 +55,11 @@
     (or (anomaly/subtype x) (:anomaly/type x))
     (count x)))
 
-(defn ^{:stratum 0} chain-fault
-  "The fault a chain-broken anomaly names; nil for anything else."
+(defn ^{:stratum 0} chain-broken?
+  "True when `read` is the anomaly `read-range` promises for a chain that
+   does not verify. Its `:chain/fault` is optional detail."
   [read]
-  (when (= :anomalies.audit-sink/chain-broken (anomaly/subtype read))
-    (get-in read [:anomaly/data :chain/fault])))
+  (= :anomalies.audit-sink/chain-broken (anomaly/subtype read)))
 
 (defn ^{:stratum 0} read-back?
   "True when `entries` carry `receipts`' numbers and digests, and
@@ -88,10 +93,12 @@
 (defn ^{:stratum 2} rewrite-last! [rewrite!] (rewrite! last-sequence forged-record))
 
 (defn ^{:stratum 2} delete-newest!
-  "Delete every entry after the first, newest first."
+  "Delete every entry after the first, newest first: `refused` when the
+   target refused every deletion. A deletion refused and another made
+   leave the chain to detect."
   [delete!]
-  (doseq [sequence (range last-sequence first-sequence -1)]
-    (delete! sequence)))
+  (let [answers (mapv delete! (range last-sequence first-sequence -1))]
+    (when (every? #{refused} answers) refused)))
 
 (comment
   (numbered? [{:audit/sequence 1 :audit/digest "a"} {:audit/sequence 2 :audit/digest "b"}]))

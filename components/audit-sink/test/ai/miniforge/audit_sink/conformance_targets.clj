@@ -6,6 +6,7 @@
    one that caches its writes, and sinks broken in one way each."
   (:require
    [ai.miniforge.agent-environment.interface :as agent-environment]
+   [ai.miniforge.audit-sink.conformance.checks :as checks]
    [ai.miniforge.audit-sink.entry :as entry]
    [ai.miniforge.audit-sink.interface :as sut]
    [ai.miniforge.audit-sink.interface.protocol :as audit]))
@@ -69,6 +70,23 @@
           receipt))
       (read-range [_ start end]
         (if (seq @cached) @cached (audit/read-range sink start end))))))
+
+(defn ^{:stratum 0} faultless-sink
+  "`sink`, its anomalies carrying no `:chain/fault`, which `read-range`
+   does not promise."
+  [sink]
+  (reify audit/AuditSink
+    (append! [_ record] (audit/append! sink record))
+    (read-range [_ start end]
+      (let [read (audit/read-range sink start end)]
+        (cond-> read (map? read) (update :anomaly/data dissoc :chain/fault))))))
+
+(defn ^{:stratum 0} refusing-newest
+  "`delete!`, refused for the newest entry the fixture appends."
+  [delete! sequence]
+  (if (= checks/last-sequence sequence)
+    sut/tamper-refused
+    (delete! sequence)))
 
 (defn ^{:stratum 0} endless-sink
   "`sink`, reading through the newest entry whatever end a range names."
@@ -161,6 +179,36 @@
   []
   (let [target (memory-target)]
     (assoc target :open (comp endless-sink (:open target)))))
+
+(defn ^{:stratum 2} refusing-target
+  "The in-memory target, its storage refusing every rewrite and deletion,
+   as a retention lock does."
+  []
+  (assoc (memory-target)
+         :rewrite! (constantly sut/tamper-refused)
+         :delete! (constantly sut/tamper-refused)))
+
+(defn ^{:stratum 2} misreporting-target
+  "The in-memory target, its hooks making each change and reporting it
+   refused."
+  []
+  (let [{:keys [rewrite! delete!] :as target} (memory-target)]
+    (assoc target
+           :rewrite! (comp (constantly sut/tamper-refused) rewrite!)
+           :delete! (comp (constantly sut/tamper-refused) delete!))))
+
+(defn ^{:stratum 2} newest-kept-target
+  "The in-memory target, its storage refusing to delete the newest entry
+   and deleting the others."
+  []
+  (let [target (memory-target)]
+    (assoc target :delete! (partial refusing-newest (:delete! target)))))
+
+(defn ^{:stratum 2} faultless-target
+  "The in-memory target, its sinks' anomalies carrying no chain fault."
+  []
+  (let [target (memory-target)]
+    (assoc target :open (comp faultless-sink (:open target)))))
 
 (comment
   (audit/append! ((:open (memory-target))) {:event :start}))

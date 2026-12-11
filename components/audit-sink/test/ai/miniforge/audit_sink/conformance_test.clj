@@ -74,6 +74,39 @@
       (is (= (every-check :check/failed) (outcomes results)))
       (is (every? #(str/includes? (get-in % [:check/detail :thrown] "") targets/thrown-message) results)))))
 
+(deftest ^{:stratum 2} a-target-that-refuses-tampering-passes-detection-test
+  (testing "given storage that refuses every rewrite and deletion → every check passes, each detection by its refusal"
+    (let [results (sut/run-conformance {:make-target targets/refusing-target})]
+      (is (= (every-check :check/passed) (outcomes results)))
+      (is (= (zipmap (keys detection-faults) (repeat true))
+             (into {} (keep (fn [{:check/keys [id detail]}]
+                              (when (contains? detail :refused?) [id (:refused? detail)])))
+                   results))))))
+
+(deftest ^{:stratum 2} a-refusal-that-made-the-change-fails-detection-test
+  (testing "given hooks that make each change and report it refused → every detection check fails"
+    (is (= (assoc (every-check :check/failed) roundtrip-check :check/passed)
+           (outcomes (sut/run-conformance {:make-target targets/misreporting-target}))))))
+
+(deftest ^{:stratum 2} a-deletion-refused-in-part-is-left-to-detect-test
+  (testing "given storage that keeps the newest entry and deletes the others → the deletion is detected, not taken as refused"
+    (let [results (sut/run-conformance {:make-target targets/newest-kept-target})
+          deletion (first (filter #(= :check/deleted-newest-entries-detected (:check/id %)) results))]
+      (is (= (every-check :check/passed) (outcomes results)))
+      (is (= {:refused? false :fault :chain/missing}
+             (select-keys (:check/detail deletion) [:refused? :fault]))))))
+
+(deftest ^{:stratum 2} a-chain-broken-anomaly-without-a-fault-passes-detection-test
+  (testing "given a sink whose chain-broken anomalies name no fault → every check passes"
+    (is (= (every-check :check/passed)
+           (outcomes (sut/run-conformance {:make-target targets/faultless-target}))))))
+
+(deftest ^{:stratum 2} a-target-that-cannot-be-made-fails-each-check-test
+  (testing "given a make-target that throws → each check fails with what it threw, and every check still runs"
+    (let [results (sut/run-conformance {:make-target #(throw (ex-info targets/thrown-message {}))})]
+      (is (= (every-check :check/failed) (outcomes results)))
+      (is (every? #(str/includes? (get-in % [:check/detail :thrown] "") targets/thrown-message) results)))))
+
 (deftest ^{:stratum 2} a-sink-that-caches-its-writes-passes-every-check-test
   (testing "given a sink that serves reads from its own writes until a restart → every check passes"
     (is (= (every-check :check/passed)

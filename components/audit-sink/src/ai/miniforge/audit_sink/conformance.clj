@@ -38,36 +38,43 @@
       :middle (c/summary middle)}]))
 
 (defn ^{:stratum 0} tampered
-  "`[passed? detail]`: passed when, after `tamper!` on the target's `hook`
-   and a restart, the read is a chain-broken anomaly."
-  [{:keys [open] :as target} hook tamper!]
-  (let [sink (open)
-        receipts (mapv (partial protocol/append! sink) c/records)
-        _ (tamper! (get target hook))
-        read (protocol/read-range (open) c/first-sequence nil)
-        fault (c/chain-fault read)]
-    [(and (c/numbered? receipts) (some? fault))
-     {:fault fault
-      :read (c/summary read)}]))
+  "`[passed? detail]` for a fresh target from `make-target`, tampered with
+   by `tamper!` through its `hook`; nil when it has no `hook`. Passed when
+   the read after a restart is a chain-broken anomaly. Passed too when the
+   hook gave `refused` and that read still gives back every record."
+  [make-target hook tamper!]
+  (let [{:keys [open] :as target} (make-target)]
+    (when-let [hook-fn (get target hook)]
+      (let [sink (open)
+            receipts (mapv (partial protocol/append! sink) c/records)
+            refused? (= c/refused (tamper! hook-fn))
+            read (protocol/read-range (open) c/first-sequence nil)]
+        [(and (c/numbered? receipts)
+              (if refused?
+                (c/read-back? receipts c/records read)
+                (c/chain-broken? read)))
+         {:refused? refused?
+          :fault (get-in read [:anomaly/data :chain/fault])
+          :read (c/summary read)}]))))
 
 (defn ^{:stratum 0} checked
-  "Check `id`, run by `check`. A check that throws is that check failed,
-   and the rest still run."
+  "Check `id`, run by `check`, which gives nil when the check cannot run.
+   A check that throws is that check failed, and the rest still run."
   [id check]
   (try
-    (let [[passed? detail] (check)]
-      (c/result id passed? detail))
+    (if-let [[passed? detail] (check)]
+      (c/result id passed? detail)
+      (c/unrun id))
     (catch Exception e
       (c/result id false {:thrown (str e)}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} detection
-  "Detection check `id` on `target`, unrun when the target lacks `hook`."
-  [target [id hook tamper!]]
-  (if (get target hook)
-    (checked id #(tampered target hook tamper!))
-    (c/unrun id)))
+  "Detection check `id` on a fresh target from `make-target`, unrun when
+   the target lacks `hook`."
+  [make-target [id hook tamper!]]
+  (checked id #(tampered make-target hook tamper!)))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -76,7 +83,7 @@
    roundtrip first."
   [{:keys [make-target]}]
   (into [(checked :check/append-read-roundtrip #(roundtrip (make-target)))]
-        (map #(detection (make-target) %))
+        (map (partial detection make-target))
         tamperings))
 
 (comment
