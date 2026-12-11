@@ -48,6 +48,12 @@
 ;; any case: git-remote-ext runs a command named in the URL, and a remote's
 ;; vcs or an insteadOf rewrite reaches it as a URL on ext:: does.
 ;;
+;; :ssh-command-keys are the config keys whose value is an ssh command, as
+;; are the :env-programs variables that stand for them. An -F option there
+;; selects another configuration file, whose Includes are followed as
+;; ~/.ssh/config's are. :ssh-arg-options are the one-letter ssh options
+;; that take an argument, from ssh's getopt string.
+;;
 ;; :max-digest-bytes bounds what a file digest reads; a larger file, or one
 ;; that is not a regular file, refuses the fix instead of being read.
 ;; :max-config-bytes bounds the ssh and gpg configuration files the same
@@ -77,6 +83,8 @@
  {"~/.ssh/config"      "~/.ssh"
   "/etc/ssh/ssh_config" "/etc/ssh"}
  :fix-helpers/ssh-include-depth 16
+ :fix-helpers/ssh-command-keys ["core.sshcommand"]
+ :fix-helpers/ssh-arg-options "bceilmopBDEFIJLOPQRSwW"
  :fix-helpers/native-schemes ["ssh" "git" "file" "ssh+git" "git+ssh"]
  :fix-helpers/refused-remote-helpers ["git-remote-ext"]
  :fix-helpers/max-digest-bytes 268435456

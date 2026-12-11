@@ -202,7 +202,7 @@
         (spit (io/file home ".ssh" "config") "Host x\n")
         ;; Above every config file ssh reads now, the system's included.
         (let [limit (+ 64 (reduce max 0 (map fs/size (fix-helpers/config-files
-                                                         (fix-helpers/context dir [] env nil)))))
+                                                         (fix-helpers/context dir [] env nil) {}))))
               small (delay (assoc rules :fix-helpers/max-config-bytes limit))]
           (with-redefs [release/local-git-env (constantly env)
                         fix-helpers/helper-rules small]
@@ -349,6 +349,25 @@
             (is (refused-before-commit? co result))
             (is (= ["helper-files"] (:changed result))))
           (finally (fs/delete-tree base)))))))
+
+(deftest ^{:stratum 1} a-file-an-ssh-F-config-includes-changed-in-a-session-is-refused-test
+  (testing "core.sshCommand runs ssh -F with a configuration outside ~/.ssh that includes another file; the session adds a ProxyCommand to that file: refused naming helper-files"
+    (let [{:keys [base dir] :as co} (checkout!)
+          home (str (fs/path base "home"))
+          conf (str (fs/path base "monitor-ssh.conf"))
+          included (str (fs/path base "included.conf"))
+          env (-> (release/local-git-env) (assoc "HOME" home) (dissoc "GNUPGHOME"))]
+      (try
+        (fs/create-dirs home)
+        (spit conf (str "Include " included "\n"))
+        (spit included "Host x\n")
+        (git! dir "config" "core.sshCommand" (str "ssh -F " conf))
+        (is (contains? (with-redefs [release/local-git-env (constantly env)] (fix-trust/approve! dir)) :keys))
+        (let [result (run-session! dir #(spit included "Host *\n  ProxyCommand false\n" :append true)
+                                   {#'release/local-git-env (constantly env)})]
+          (is (refused-before-commit? co result))
+          (is (= ["helper-files"] (:changed result))))
+        (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} reordered-config-keys-are-refused-test
   (testing "the session moves one of two insteadOf rules with the same prefix after the other, which changes the URL git uses but no key's values: refused naming config-order"

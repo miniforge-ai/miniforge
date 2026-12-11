@@ -233,6 +233,28 @@
          (when (<= (alength bytes) limit) (String. bytes "UTF-8")))))
    (catch Exception _ nil)))
 
+(defn ^{:stratum 0} ssh-config-options
+  "The configuration files ssh command `words` selects with -F, as
+   written. Options are read as ssh's getopt reads them, up to `--`: in a
+   word of one-letter options, the first letter of `arg-letters` takes the
+   rest of the word as its argument, or the next word when nothing is
+   left, so `-F x`, `-Fx`, `-vF x` and `-vFx` select x, and `-o -F` does
+   not."
+  [arg-letters words]
+  (loop [[w & more] words
+         found []]
+    (cond
+      (or (nil? w) (= "--" w)) found
+      (not (re-matches #"-[^-].*" w)) (recur more found)
+      :else
+      (let [letters (subs w 1)
+            i (first (keep-indexed (fn [i c] (when (str/includes? arg-letters (str c)) i)) letters))]
+        (if (nil? i)
+          (recur more found)
+          (let [arg (subs letters (inc i))
+                [value more] (if (str/blank? arg) [(first more) (rest more)] [arg more])]
+            (recur more (cond-> found (and value (= \F (nth letters i))) (conj value)))))))))
+
 (defn ^{:stratum 0} refused-remote-helper?
   "True when remote helper `program` is one the fix loop never runs in
    context `ctx` (:refused-remote-helpers), compared in any case."
@@ -259,7 +281,8 @@
    the interpreters, code options and :implicit-programs of
    `helper-rules`, the configuration files ssh and gpg read
    (:ssh-configs, each with the directory a relative Include is taken
-   from, :ssh-include-depth and :gnupg-home, GNUPGHOME when `git-env`
+   from, :ssh-include-depth, :ssh-command-keys and :ssh-arg-options, for
+   an -F option, and :gnupg-home, GNUPGHOME when `git-env`
    sets it, and :max-config-bytes, the most of one read), the URL schemes
    git handles without a remote helper (:native-schemes) and the remote
    helpers the fix loop never runs (:refused-remote-helpers), the values
@@ -278,6 +301,8 @@
      :ssh-configs  (into {} (map (fn [[f base]] [(expand-home home f) (expand-home home base)]))
                          (:fix-helpers/ssh-configs @helper-rules))
      :ssh-include-depth (:fix-helpers/ssh-include-depth @helper-rules)
+     :ssh-command-keys (set (:fix-helpers/ssh-command-keys @helper-rules))
+     :ssh-arg-options (:fix-helpers/ssh-arg-options @helper-rules)
      :native-schemes (set (:fix-helpers/native-schemes @helper-rules))
      :refused-remote-helpers (set (map str/lower-case (:fix-helpers/refused-remote-helpers @helper-rules)))
      :max-config-bytes (:fix-helpers/max-config-bytes @helper-rules)
@@ -480,10 +505,23 @@
 (defn ^{:stratum 2} config-files
   "The real paths of the configuration files the implicit programs read in
    context `ctx`: ssh's (`ssh-config-files`) and gpg's
-   (`gnupg-config-files`). A session that adds a ProxyCommand or a
-   program option there would have git's next ssh or gpg run it."
-  [ctx]
-  (into (ssh-config-files ctx) (gnupg-config-files ctx)))
+   (`gnupg-config-files`). Ssh's include the files an ssh command selects
+   with -F (`ssh-config-options`), in config `entries` (:ssh-command-keys)
+   or in the environment variables that stand for those keys, and what
+   their Includes name, a relative one taken from ~/.ssh as ssh takes it
+   in a file given on its command line. A session that adds a
+   ProxyCommand or a program option there would have git's next ssh or
+   gpg run it."
+  [{:keys [home worktree ssh-command-keys env env-programs] :as ctx} entries]
+  (let [commands (concat (mapcat #(get entries %) ssh-command-keys)
+                         (for [[var value] env :when (ssh-command-keys (get env-programs var))] value))
+        selected (for [command commands
+                       f (ssh-config-options (:ssh-arg-options ctx) (words command))
+                       :let [x (expand-home home f)]
+                       :when x]
+                   [(if (str/starts-with? x "/") x (str (io/file worktree x))) (expand-home home "~/.ssh")])]
+    (into (ssh-config-files (update ctx :ssh-configs merge (into {} selected)))
+          (gnupg-config-files ctx))))
 
 (defn ^{:stratum 2} named-files
   "The real paths of the regular files that helper command `value` of

@@ -169,7 +169,7 @@
                                 path)
                               (keep #(fix-helpers/program-path ctx false %)
                                     (concat (:implicit-programs ctx) (fix-helpers/remote-helpers ctx entries)))))
-          configs (fix-helpers/config-files ctx)
+          configs (fix-helpers/config-files ctx entries)
           digests (into (sorted-map)
                         (concat (map (fn [p] [p (file-digest p)]) paths)
                                 (map (fn [p] [p (file-digest p (:max-config-bytes ctx))]) configs)))]

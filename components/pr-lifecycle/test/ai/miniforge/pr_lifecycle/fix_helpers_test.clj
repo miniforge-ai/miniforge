@@ -81,6 +81,19 @@
       (is (nil? (helper "/srv/r.git")))
       (is (nil? (helper nil))))))
 
+(deftest ^{:stratum 0} ssh-config-options-test
+  (testing "-F's argument, joined or the next word, also after other one-letter options; not an argument of another option, nor after --"
+    (let [options (partial sut/ssh-config-options "bceilmopBDEFIJLOPQRSwW")]
+      (is (= ["a"] (options ["ssh" "-F" "a"])))
+      (is (= ["b"] (options ["ssh" "-Fb"])))
+      (is (= ["c"] (options ["ssh" "-vF" "c"])))
+      (is (= ["d"] (options ["ssh" "-vFd"])))
+      (is (= ["e"] (options ["ssh" "-v" "-F" "e"])))
+      (is (= [] (options ["ssh" "-o" "-F" "x"])))
+      (is (= [] (options ["ssh" "-iF"])))
+      (is (= [] (options ["ssh" "--" "-F" "f"])))
+      (is (= [] (options ["ssh" "-F"]))))))
+
 (deftest ^{:stratum 0} text-of-test
   (testing "a regular file within the limit is read; one byte over, a device, a missing file and a FIFO are not, and none blocks"
     (let [base (str (fs/create-temp-dir {:prefix "text-of-"}))
@@ -273,7 +286,7 @@
         (file! ".gnupg/gpg-agent.conf" "")
         (file! ".gnupg/pubring.kbx" "")
         (let [c (ctx base (str base "/bin"))
-              files (sut/config-files c)]
+              files (sut/config-files c {})]
           (is (every? files (map real [".ssh/config" ".ssh/inc/a.conf" ".ssh/spaced name" ".ssh/deep"
                                        ".gnupg/gpg.conf" ".gnupg/gpg-agent.conf"])))
           (is (not-any? files (map real [".ssh/inc/b.txt" ".gnupg/pubring.kbx"])))
@@ -283,8 +296,19 @@
           (file! "gnupg-other/gpg.conf" "")
           (is (contains? (sut/config-files (sut/context (str base "/repo") [] {"HOME" base "PATH" (str base "/bin")
                                                                                 "GNUPGHOME" (str base "/gnupg-other")}
-                                                        nil))
+                                                        nil)
+                                           {})
                          (real "gnupg-other/gpg.conf"))))
+        (testing "a file an ssh command selects with -F, in the config or in GIT_SSH_COMMAND, and what it includes, a relative Include taken from ~/.ssh"
+          (file! "sel.conf" "Include sel-inc.conf\n")
+          (file! ".ssh/sel-inc.conf" "")
+          (file! "env.conf" "")
+          (let [c (sut/context (str base "/repo") [] {"HOME" base "PATH" (str base "/bin")
+                                                      "GIT_SSH_COMMAND" (str "ssh -F" base "/env.conf")}
+                               nil)]
+            (is (every? (sut/config-files c {"core.sshcommand" [(str "ssh -v -F " base "/sel.conf")]})
+                        (map real ["sel.conf" ".ssh/sel-inc.conf" "env.conf"])))
+            (is (not-any? (sut/config-files c {}) (map real ["sel.conf" ".ssh/sel-inc.conf"])))))
         (finally (fs/delete-tree base))))))
 
 (deftest ^{:stratum 1} remote-helpers-test
