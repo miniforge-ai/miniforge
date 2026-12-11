@@ -77,8 +77,18 @@
   (is (= fx/pod (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request) [:metadata :name]))))
 
 (deftest ^{:stratum 1} test-the-pod-is-owned-by-the-namespace-uid-it-was-made-for
-  (is (= [{:apiVersion "v1" :kind "Namespace" :name (:target/namespace fx/placed) :uid (:target/uid fx/placed)}]
-         (get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request) [:metadata :ownerReferences]))))
+  (let [owner {:apiVersion "v1"
+               :kind "Namespace"
+               :name (:target/namespace fx/placed)
+               :uid (:target/uid fx/placed)
+               :controller true}
+        spec {:pod/image "i"
+              :pod/argv ["a"]}
+        check-pod (manifests/check-pod-manifest (fx/settings) default-runtime fx/placed "check-x" spec 1)]
+    (testing "the workload pod and a check pod each name their namespace as controller, so no other controller adopts them"
+      (is (= [[owner] [owner]]
+             [(get-in (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request) [:metadata :ownerReferences])
+              (get-in check-pod [:metadata :ownerReferences])])))))
 
 (deftest ^{:stratum 1} test-node-default-runtime-omits-the-runtime-class
   (let [spec (:spec (manifests/pod-manifest (fx/settings) default-runtime fx/placed fx/request))]
