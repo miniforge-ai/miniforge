@@ -16,11 +16,6 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(def ^{:stratum 0} cli-backends
-  "One streaming backend that takes its prompt in argv, one that takes it
-   on stdin, and one that does not stream."
-  [:claude :codex :cursor])
-
 (def ^{:stratum 0} every-cli-backend
   "Every backend that runs an agent CLI: all but the HTTP ones."
   (->> llm/backends (remove (fn [[_ config]] (= "http" (:cmd config)))) keys sort vec))
@@ -48,27 +43,17 @@
     (throw (ex-info "host start reached" {::host-start true}))))
 
 (defn- ^{:stratum 0} capsule-client
-  "A governed `backend` client whose capture exec function runs in a task
-   capsule; `executed` records each command the capsule runs."
-  [executed backend]
-  (let [execute! (fn [_executor _env-id cmd _opts]
-                   (swap! executed conj cmd)
-                   {:data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})]
-    (llm/governed-client
-     (llm/create-client {:backend backend
-                         :exec-fn (llm/capsule-exec-fn execute! ::executor "env-1" "/workspace")}))))
-
-(defn- ^{:stratum 0} capsule-stream-client
-  "A governed claude client whose stream exec function runs in a task
-   capsule (recording each command in `executed`) and whose capture exec
-   function is the host default."
-  [executed]
-  (let [execute! (fn [_executor _env-id cmd _opts]
-                   (swap! executed conj cmd)
-                   {:data {:stdout "" :stderr "" :exit-code 0}})]
-    (llm/governed-client
-     (llm/create-client {:backend :claude
-                         :stream-exec-fn (llm/capsule-exec-fn execute! ::executor "env-1" "/workspace")}))))
+  "A governed `backend` client whose exec function at `exec-key` (default
+   :exec-fn, the capture one) runs in a task capsule, the other keeping
+   its host default; `executed` records each command the capsule runs."
+  ([executed backend] (capsule-client executed backend :exec-fn))
+  ([executed backend exec-key]
+   (let [execute! (fn [_executor _env-id cmd _opts]
+                    (swap! executed conj cmd)
+                    {:data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})]
+     (llm/governed-client
+      (llm/create-client {:backend backend
+                          exec-key (llm/capsule-exec-fn execute! ::executor "env-1" "/workspace")})))))
 
 (deftest ^{:stratum 0} test-an-http-backend-is-not-refused
   (testing "given a governed HTTP backend client → no refusal: it starts no process"
@@ -116,7 +101,7 @@
         (is (= "host_exec_refused" (get-in response [:error :type])))))))
 
 (deftest ^{:stratum 2} test-local-cli-calls-still-start-the-host-cli
-  (doseq [backend cli-backends
+  (doseq [backend every-cli-backend
           kind [:complete :stream]]
     (testing (str "given a local " (name backend) " client, " (name kind) " → the host CLI starts")
       (let [{:keys [response starts]} (run-recorded (llm/create-client {:backend backend}) kind)]
@@ -155,7 +140,7 @@
 (deftest ^{:stratum 2} test-a-capsule-stream-path-alone-is-not-enough
   (testing "given a governed client streaming in the capsule with a host capture exec function → refused: an empty stream retries through the capture one"
     (let [executed (atom [])
-          {:keys [response starts]} (run-recorded (capsule-stream-client executed) :stream)]
+          {:keys [response starts]} (run-recorded (capsule-client executed :claude :stream-exec-fn) :stream)]
       (is (refused? response))
       (is (empty? @executed))
       (is (empty? starts)))))

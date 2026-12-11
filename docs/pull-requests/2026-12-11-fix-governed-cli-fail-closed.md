@@ -80,8 +80,10 @@ client. The mark is a key in the client's config, so derivation by `assoc` or `a
    sub-workflow gets the parent's `:llm-backend`, already marked. `webhook-serve` passes no
    `:execution-mode`, so its runs are local.
 3. Agents take the context's `:llm-backend` and derive their role's client with
-   `model/resolve-llm-client-for-role`, which now uses `llm/client-with-model`: planner (and planner
-   session), implementer, reviewer, tester, releaser. Submission recovery uses that role client.
+   `model/resolve-llm-client-for-role`: planner (and planner session), implementer, reviewer, tester,
+   releaser. Submission recovery uses that role client. It already derived by `assoc-in`, which keeps the
+   mark; it now calls `llm/client-with-model`, the same `assoc-in` behind the interface, and a test pins
+   that a role client of a governed client is governed.
 4. Used as is, without derivation: the policy-pack semantic judge (`gate.policy-pack.judge`, the context's
    `:llm-client` or `:llm-backend`), the curator (`phase-software-factory.implement` passes `:llm-backend`
    as `:llm-client`), merge resolution (`dag-merge-attempt`, `dag-monitor`), the DAG task runner, the
@@ -98,7 +100,8 @@ client. The mark is a key in the client's config, so derivation by `assoc` or `a
 A plan or DAG file run (`mf run <plan>.edn`, `plan-executor/execute-plan`), a resume (`mf resume`,
 `mf run --resume`, `resume/resume-workflow`) and a chain (`chain/run-chain!`) pass no execution mode to
 the pipeline, so their agents run in a host worktree. Before this PR, `--execution-mode governed` on a
-plan run or a resume was accepted and ignored, and the run's agents ran on the host. A chain under a
+plan run or on `mf run --resume` was accepted and ignored, and the run's agents ran on the host.
+(`mf resume` does not take the flag; its parser rejects it.) A chain under a
 config that requires governed execution ran the host backend preflight, a real model call, before the
 pipeline refused it.
 
@@ -133,6 +136,10 @@ host CLI (`--version` and the probe). The next PR runs those checks in the capsu
    start, and refuse or carry it on resume.
 5. `mf doctor --execution-mode governed` still runs `<cli> --version` on the host. It reads the version
    only, outside a run, with no model call.
+6. Commands that are not runs make their own clients and start a host CLI whatever the config says:
+   `mf tui` (chat, fleet triage, decompose), `mf web`'s ask (`web/github`) and `mf scan --semantic`.
+   `[:execution :require-governed?]` governs runs, and these predate this PR. Whether the config should
+   also refuse them is a separate decision.
 
 ## Testing Plan
 
@@ -142,7 +149,8 @@ host CLI (`--version` and the probe). The next PR runs those checks in the capsu
    a recorder that throws before anything runs:
    1. A governed `claude`, `codex` and `cursor` client, for `complete` and `complete-stream`: refused, with
       the subtype and type above, and nothing started.
-   2. The same clients, not governed: the host CLI start is reached, with the backend's command.
+   2. A client of every CLI backend, not governed: the host CLI start is reached, with the backend's
+      command.
    3. A governed client whose `:exec-fn` is a capsule exec function: `complete` runs in the capsule and
       starts nothing on the host; `complete-stream` is refused, since its stream exec function is the host
       one.
@@ -169,7 +177,8 @@ host CLI (`--version` and the probe). The next PR runs those checks in the capsu
    `:local`, refuses `--execution-mode governed` and a config that requires governed as unsupported, and
    an explicit local mode under that config as forbidden; without the key a governed mode is allowed, as
    before. `mf run <plan>.edn` with `--execution-mode governed`, or under that config, exits 1 with the
-   catalog message on stderr, and the plan never reaches the executor; a local plan run does. A resume
+   catalog message on stderr, and the plan never reaches the executor, where its client would be created; a
+   local plan run does. A resume
    with `--execution-mode governed`, and a chain under that config, are refused before they create an LLM
    client.
 

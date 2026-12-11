@@ -31,26 +31,24 @@
 
 (defn- ^{:stratum 0} run-plan-file
   "Run `mf run <plan file>` with `opts`, the config requiring governed
-   execution when `required?`. Returns {:exit code :plans n :clients n
-   :err stderr}: the exit code, how many plans reached the executor and
-   how many LLM clients were created."
+   execution when `required?`. Returns {:exit code :plans n :err stderr}:
+   the exit code and how many plans reached the executor, which creates
+   the plan's LLM client."
   [required? opts]
   (let [dir     (fs/create-temp-dir)
         spec    (str (fs/path dir "plan.edn"))
         code    (atom :no-exit)
         plans   (atom 0)
-        clients (atom 0)
         err     (java.io.StringWriter.)]
     (spit spec (pr-str {:plan/id "p" :plan/tasks []}))
     (try
       (with-redefs [config-interface/user-config-requires-governed? (constantly required?)
                     shared/exit! (fn [c] (swap! code #(if (= :no-exit %) c %)) nil)
-                    plan-executor/execute-plan (fn [& _] (swap! plans inc) {:success? true})
-                    context/create-llm-client (fn [& _] (swap! clients inc) nil)]
+                    plan-executor/execute-plan (fn [& _] (swap! plans inc) {:success? true})]
         (binding [*out* (java.io.StringWriter.) *err* err]
           (run/run-cmd (assoc opts :spec spec))))
       (finally (fs/delete-tree dir)))
-    {:exit @code :plans @plans :clients @clients :err (str err)}))
+    {:exit @code :plans @plans :err (str err)}))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -82,8 +80,8 @@
 
 (deftest ^{:stratum 1} test-a-governed-plan-file-run-is-refused
   (testing "given a plan file run with --execution-mode governed → exit 1, the plan never runs"
-    (let [{:keys [exit plans clients err]} (run-plan-file false {:execution-mode "governed"})]
-      (is (= [1 0 0] [exit plans clients]))
+    (let [{:keys [exit plans err]} (run-plan-file false {:execution-mode "governed"})]
+      (is (= [1 0] [exit plans]))
       (is (str/includes? err (messages/t message-key)))))
   (testing "given a plan file run under a config that requires governed → refused the same way"
     (is (= [1 0] ((juxt :exit :plans) (run-plan-file true {})))))
