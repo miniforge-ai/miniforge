@@ -197,8 +197,9 @@ own still holds the pipe until the stream's timeout, as before.
    6. `termination-guard-test/an-unwritable-temp-dir-gives-no-listing-test`: with a read-only directory
       (skipped when running as root, which can still write there) and a missing one passed in, the listing
       is nil.
-   7. `termination-guard-test/interrupted-listing-test`: with this thread interrupted, the listing is nil,
-      ps is stopped rather than left running, and the interrupt is set again.
+   7. `termination-guard-test/interrupted-listing-test`: with this thread interrupted, the listing is nil and
+      the interrupt is set again. That the ps is stopped is not asserted: `ps -A` exits within milliseconds
+      on its own, so the check would pass either way.
 3. `llm.agent-process-exit-test/test-an-exited-agent-leaves-nothing-in-its-group` starts a stub agent
    through `agent-processes/start!`. The stub starts a child and a detached grandchild that holds its
    stdout, then exits 0. Both are stopped, and its stdout reaches EOF.
