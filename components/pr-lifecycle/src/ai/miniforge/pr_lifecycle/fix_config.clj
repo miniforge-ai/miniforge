@@ -131,12 +131,16 @@
 (defn ^{:stratum 1} fingerprint
   "Config `entries` as each key's `key-name` mapped to the sorted SHA-256
    digests of every key with that name and its values: a change can be
-   named, and no value is kept. Nil when `entries` is."
+   named, and no value is kept. Nil when `entries` is. The digested text
+   is the key and each value, `=` before a value and `-` for none,
+   joined by NUL, which no key or value holds: not printed, so the
+   caller's printer settings (`*print-length*`) cannot shorten it."
   [entries]
   (when entries
     (update-vals (reduce-kv (fn [m k values]
                               (update m (key-name k) (fnil conj [])
-                                      (mf-config/sha256-hex (pr-str [k values]))))
+                                      (mf-config/sha256-hex
+                                       (str/join "\u0000" (cons k (map #(if (nil? %) "-" (str "=" %)) values))))))
                             {} entries)
                  (comp vec sort))))
 

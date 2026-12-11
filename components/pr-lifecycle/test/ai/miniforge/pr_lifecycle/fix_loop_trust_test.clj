@@ -157,6 +157,19 @@
             (is (= (:commit-sha result) (git! remote "rev-parse" "fix/x")))))
         (finally (fs/delete-tree base))))))
 
+(deftest ^{:stratum 0} a-changed-helper-is-refused-under-truncated-printing-test
+  (testing "*print-length* 1 at approval and at admission: a changed core.sshCommand still differs from the approved one"
+    (let [{:keys [base dir]} (unapproved-checkout!)
+          [before after] (map #(str (fs/path base %)) ["ssh-a" "ssh-b"])]
+      (try
+        (run! #(spit % "") [before after])
+        (binding [*print-length* 1 *print-level* 1]
+          (git! dir "config" "core.sshCommand" before)
+          (is (:keys (fix-trust/approve! dir)))
+          (git! dir "config" "core.sshCommand" after)
+          (is (= :fix-git-config-changed (:reason (run-fix! dir (fn []) {})))))
+        (finally (fs/delete-tree base))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} a-poisoned-config-stops-the-next-loop-before-ls-remote-test
