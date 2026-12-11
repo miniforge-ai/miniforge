@@ -25,6 +25,7 @@
             [ai.miniforge.gate.git-fixtures :refer [fifo-link! head-of persist-attempt!
                                                     relative-to-cwd temp-git-repo
                                                     without-blocking]]
+            [ai.miniforge.gate.messages :as messages]
             [ai.miniforge.gate.stale-references :as stale]
             [ai.miniforge.gate.stale-references.check :as check]
             [ai.miniforge.gate.stale-references.repo :as repo])
@@ -146,7 +147,7 @@
                                                                        {:execution/worktree-path dir}))]
       (is (true? (:passed? result))))))
 
-(deftest ^{:stratum 0} check-fails-on-stale-consumer
+(deftest ^{:stratum 0} check-warns-on-stale-consumer
   (testing "the trap-bench shape: producer renames a key, an uncommitted
             consumer elsewhere still reads the old one"
     (let [producer "src/producer.clj"
@@ -159,9 +160,9 @@
           result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
-      (is (= [":skipped"] (mapv :token (:errors result))))
-      (is (= [[consumer]] (mapv :files (:errors result)))))))
+      (is (true? (:passed? result)))
+      (is (= [":skipped"] (mapv :token (:warnings result))))
+      (is (= [[consumer]] (mapv :files (:warnings result)))))))
 
 (deftest ^{:stratum 0} check-ignores-consumers-of-a-longer-keyword
   (testing "given a removed namespaced keyword → a file using only a longer
@@ -176,9 +177,9 @@
           result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
+      (is (true? (:passed? result)))
       (is (= [[":ledger/skip" ["tasks/exact.clj"]]]
-             (mapv (juxt :token :files) (:errors result)))))))
+             (mapv (juxt :token :files) (:warnings result)))))))
 
 (deftest ^{:stratum 0} check-lists-alias-references-to-a-removed-def
   (testing "given a removed def name → importers that call only a longer
@@ -220,6 +221,25 @@
     (is (= ["[a.b" "'a.b" "(a.b"] (stale/import-needles "a.b")))
     (is (= ["[producer" "'producer"] (stale/import-needles "producer")))))
 
+(deftest ^{:stratum 0} check-denies-a-removed-def-and-warns-on-a-removed-keyword
+  (testing "given one change that removes a def an importer calls and a key
+            it reads → the def is an error, the key a warning"
+    (let [producer "src/producer.clj"
+          dir (temp-git-repo
+               {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
+                "tasks/report.clj" "(ns report (:require [producer :as p]))\n(:skipped (p/read-ledger))"})
+          new-producer "(ns producer)\n(defn load-ledger [] {:torn-lines 0})"
+          _ (spit (str dir "/" producer) new-producer)
+          result (check/check-stale-references
+                  {:code/files [{:path producer :content new-producer :action :modify}]}
+                  {:execution/worktree-path dir})]
+      (is (false? (:passed? result)))
+      (is (= ["read-ledger"] (mapv :token (:errors result))))
+      (is (= [":skipped"] (mapv :token (:warnings result))))
+      (is (str/starts-with? (-> result :warnings first :message)
+                            (messages/t :stale-references/stale-keyword
+                                        {:token ":skipped" :files "tasks/report.clj"}))))))
+
 (deftest ^{:stratum 0} check-lists-a-consumer-git-would-quote
   (testing "given a consumer whose name git quotes → it is listed as named
             on disk, with its hit"
@@ -233,10 +253,10 @@
           result (check/check-stale-references
                   {:code/files [{:path producer :content new-producer :action :modify}]}
                   {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
+      (is (true? (:passed? result)))
       (is (= [[":skipped" [consumer]]]
-             (mapv (juxt :token :files) (:errors result))))
-      (is (= [2] (mapv :line (-> result :errors first :hits)))))))
+             (mapv (juxt :token :files) (:warnings result))))
+      (is (= [2] (mapv :line (-> result :warnings first :hits)))))))
 
 (deftest ^{:stratum 0} check-passes-when-consumers-updated
   (let [producer "src/producer.clj"
@@ -252,10 +272,10 @@
                 {:code/files [{:path producer :content new-producer :action :modify}
                               {:path consumer :content new-consumer :action :modify}]}
                 {:execution/worktree-path dir})]
-    (is (true? (:passed? result)))))
+    (is (= {:passed? true} result))))
 
 (deftest ^{:stratum 0} check-judges-cumulative-worktree-diff-not-just-the-artifact
-  (testing "an EMPTY-artifact retry is still denied when the worktree
+  (testing "an EMPTY-artifact retry is still flagged when the worktree
             carries a prior attempt's stale rename — the vacuous-pass
             escape every repair-demonstration run took"
     (let [producer "src/producer.clj"
@@ -267,8 +287,8 @@
           result (check/check-stale-references
                   {:code/files []}
                   {:execution/worktree-path dir})]
-      (is (false? (:passed? result)))
-      (is (= [":skipped"] (mapv :token (:errors result)))))))
+      (is (true? (:passed? result)))
+      (is (= [":skipped"] (mapv :token (:warnings result)))))))
 
 (deftest ^{:stratum 0} changed-paths-are-listed-as-named-on-disk
   (testing "NUL-delimited and untrimmed: names git would quote or trim come back intact"
@@ -307,16 +327,18 @@
           retry "(ns producer)\n(defn f [] {:demo/other 1})"
           _ (spit (str dir "/" producer) retry)
           artifact {:code/files [{:path producer :content retry :action :modify}]}]
-      (is (true? (:passed? (check/check-stale-references
-                            artifact
-                            {:execution/worktree-path dir
-                             :execution/environment-metadata {:base-sha base}}))))
-      (is (false? (:passed? (check/check-stale-references
-                             artifact
-                             {:execution/worktree-path dir})))
+      (is (= {:passed? true}
+             (check/check-stale-references
+              artifact
+              {:execution/worktree-path dir
+               :execution/environment-metadata {:base-sha base}})))
+      (is (= [":demo/message"]
+             (mapv :token (:warnings (check/check-stale-references
+                                      artifact
+                                      {:execution/worktree-path dir}))))
           "without a base the gate falls back to HEAD, the committed attempt")))
   (testing "given a rename an earlier attempt committed → a later, empty
-            retry is still denied"
+            retry is still flagged"
     (let [producer "src/producer.clj"
           dir (temp-git-repo
                {producer "(ns producer)\n(defn read-ledger [] {:skipped 0})"
@@ -327,8 +349,8 @@
                   {:code/files []}
                   {:execution/worktree-path dir
                    :execution/environment-metadata {:base-sha base}})]
-      (is (false? (:passed? result)))
-      (is (= [":skipped"] (mapv :token (:errors result)))))))
+      (is (true? (:passed? result)))
+      (is (= [":skipped"] (mapv :token (:warnings result)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
