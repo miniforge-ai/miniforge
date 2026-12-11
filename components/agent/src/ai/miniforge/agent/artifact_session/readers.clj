@@ -57,11 +57,10 @@
         parsing/worktree-roles))
 
 (defn ^{:stratum 0} role-file-bytes
-  "The bytes of each `.miniforge/<role>.edn` under `workdir`, by role; a
-   role with no file is left out. Taken when a session starts, so
-   `restore-role-files!` can put the role files back as they were. A
-   link at `.miniforge/` or the role file is recorded as `{:link
-   :target}`, its target unread, for the restore to put back."
+  "The bytes of each `.miniforge/<role>.edn` under `workdir`, by role,
+   taken when a session starts for `restore-role-files!`; a role with no
+   file is left out. A link at `.miniforge/` or the role file is recorded
+   as `{:link :target}`, its target unread."
   [workdir]
   (into {}
         (keep (fn [role]
@@ -310,16 +309,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} restore-role-file!
-  "Put the role file `f` back as `original` (bytes, or nil when there
-   was none): delete it when the session created it, write `original`
-   back when the session rewrote or deleted it, else leave it. A link
-   `role-file-bytes` recorded is put back as it was, after whatever the
-   session left at its path is deleted without following links."
+  "Put the role file `f` back as `original`: no file for nil, its old
+   bytes when the session changed them, and for a link `role-file-bytes`
+   recorded, the same link, after whatever the session left at its path
+   is deleted without following links."
   [f original]
   (try+
    (if-let [{:keys [link target]} (when (map? original) original)]
      (when-not (and (fs/sym-link? link) (= target (str (fs/read-link link))))
        (if (fs/directory? link {:nofollow-links true}) (fs/delete-tree link) (fs/delete-if-exists link))
+       (fs/create-dirs (fs/parent link))
        (fs/create-sym-link link target))
      (let [current (when (Files/isRegularFile (fs/path f) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
                      (fs/read-all-bytes f))]
@@ -329,12 +328,10 @@
    (catch Exception _ nil)))
 
 (defn ^{:stratum 1} stale-roles
-  "Roles whose role file under `workdir` is as it was before the session:
-   the stamp `role-file-stamps` recorded (`stamps`) and the bytes
-   `role-file-bytes` recorded (`originals`) both unchanged. An earlier
-   session wrote it and this one did not rewrite it, so it is not this
-   session's result; a rewrite that keeps the size and the time but not
-   the bytes is. Empty when no role file was there before."
+  "Roles whose role file under `workdir` is as it was before the session,
+   by its stamp (`role-file-stamps`, `stamps`) and its record
+   (`role-file-bytes`, `originals`): an earlier session's file, not this
+   session's result. Empty when no role file was there before."
   [workdir stamps originals]
   (if (seq stamps)
     (let [now (role-file-stamps workdir)
@@ -445,12 +442,11 @@
 
 (defn ^{:stratum 2} restore-role-files!
   "Put each `.miniforge/<role>.edn` under `workdir` back as `originals`
-   (`role-file-bytes` before the session) has it (`restore-role-file!`).
-   Run once the session's role files are read: in a repo that does not
-   ignore `.miniforge/`, a role file left behind is a change that no fix
-   commits. A link on a role file's path (`linked-entry`) other than one
-   `originals` recorded is left alone: neither the write nor the delete
-   may follow a link out of the worktree. Returns the links left."
+   (`role-file-bytes`) has it (`restore-role-file!`), once the session's
+   role files are read: in a repo that does not ignore `.miniforge/`, one
+   left behind is a change no fix commits. A link on a role file's path
+   (`linked-entry`) other than one `originals` recorded is left alone and
+   returned."
   [workdir originals]
   (into []
         (comp (keep (fn [role]

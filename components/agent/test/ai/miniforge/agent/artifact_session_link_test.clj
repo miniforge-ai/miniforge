@@ -135,10 +135,10 @@
         entry (if (= :final where) path (str (fs/parent path)))]
     (spit target content)
     (link! entry (if (= :final where) target out))
-    (session/cleanup-session! (assoc (session/create-session! {:workdir wt})
-                                     :mcp-cleanup-files [path]
-                                     :mcp-config-restore {path {:original (some-> original .getBytes)
-                                                                :written (.getBytes written)}}))
+    (is (nil? (session/cleanup-session! (assoc (session/create-session! {:workdir wt})
+                                               :mcp-cleanup-files [path]
+                                               :mcp-config-restore {path {:original (some-> original .getBytes)
+                                                                          :written (.getBytes written)}}))))
     {:outside (slurp target) :link? (Files/isSymbolicLink (fs/path entry))}))
 
 (deftest ^{:stratum 1} cli-json-cleanup-replaces-a-link-test
@@ -338,15 +338,15 @@
         (is (= :conflict (:anomaly/type result)))
         (is (= root (get-in result [:anomaly/data :config-root]))))
       (is (not (fs/exists? root {:nofollow-links true})) "the link is deleted, not followed")))
-  (testing "a worktree replaced by another directory at the same path, with its own .cursor/cli.json: the file is kept"
-    (let [wt (temp-dir "link-wt-")
-          s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)
-          perms (str (cli-config/cursor-permissions-file wt))]
-      (fs/move wt (str wt "-moved"))
-      (fs/create-dirs (fs/parent perms))
-      (spit perms "{\"user\": 1}\n")
-      (is (= :conflict (:anomaly/type (session/cleanup-session! s))))
-      (is (= "{\"user\": 1}\n" (slurp perms)))))
+  (doseq [[root opts] [["a default session's root" {}] ["a worktree" {:workdir (temp-dir "link-wt-")}]]]
+    (testing (str root " replaced by another directory at the same path, with its own .cursor/cli.json: the file is kept")
+      (let [s (-> (session/create-session! opts) session/write-mcp-config!)
+            perms (str (cli-config/cursor-permissions-file (:config-root s)))]
+        (fs/move (:config-root s) (str (:config-root s) "-moved"))
+        (fs/create-dirs (fs/parent perms))
+        (spit perms "{\"user\": 1}\n")
+        (is (= :conflict (:anomaly/type (session/cleanup-session! s))))
+        (is (= "{\"user\": 1}\n" (slurp perms))))))
   (testing "a worktree given through a link when the session starts: cleanup removes the files it wrote"
     (let [wt (temp-dir "link-wt-")
           via (str (fs/path (temp-dir "link-via-") "wt"))
