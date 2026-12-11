@@ -41,6 +41,7 @@
    [ai.miniforge.llm.interface :as llm]
    [babashka.fs :as fs]
    [clojure.java.io :as io]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
    (java.nio.file Files)))
@@ -90,7 +91,7 @@
       (is (zero? @calls)))))
 
 (deftest ^{:stratum 0} every-session-checks-the-options-it-calls-with-test
-  (testing "each session checks the same :workdir and :disallowed-tools it then calls the LLM with"
+  (testing "each session checks the same :workdir and :disallowed-tools it then calls the LLM with; every role but the releaser has disallowed tools"
     (let [seen (atom [])
           s (session/create-session! {})
           wd (str (fs/create-temp-dir {:prefix "launch-wd-"}))
@@ -102,6 +103,7 @@
                             :planner #(planner-session/invoke-planner-session s nil "p" "s" {} {} nil nil)
                             :tester #(#'tester/invoke-tester-session s nil "p" {} {} nil {})
                             :reviewer #(#'reviewer-session/invoke-reviewer-session s nil "p" nil {} nil 1)
+                            :releaser #(#'releaser/invoke-releaser-session s nil "p" "s" {} {} nil)
                             :retry #(recovery/run-recovery-session
                                      {:context {} :mcp-opts-fn (constantly {:disallowed-tools ["Write"] :workdir wd})})}]
           (reset! seen [])
@@ -109,7 +111,8 @@
           (let [[[check checked] [call called]] @seen]
             (is (= [:check :llm] [check call]) (str role))
             (is (= checked called) (str role))
-            (is (seq (:disallowed-tools checked)) (str role " checks its disallowed tools"))))))))
+            (when-not (= :releaser role)
+              (is (seq (:disallowed-tools checked)) (str role " checks its disallowed tools")))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -243,7 +246,11 @@
         (is (= :elsewhere (refusal-reason refusal)))
         (is (= (str (cli-config/cursor-permissions-file (str (fs/canonicalize other))))
                (get-in refusal [:anomaly :anomaly/data :path]))
-            "names the file Cursor would read"))
+            "names the file Cursor would read")
+        (is (str/includes? (get-in refusal [:error :message]) (str "start in " (fs/canonicalize other) ","))
+            "the message names where Cursor would start")
+        (is (str/includes? (get-in refusal [:error :message]) (str (fs/canonicalize wt)))
+            "and where the allowlist is"))
       (is (= :elsewhere (refusal-reason (session/cursor-allowlist-refusal s cursor {}))) "no :workdir starts in the cwd")
       (is (nil? (session/cursor-allowlist-refusal s cursor {:workdir via})))
       (is (nil? (session/cursor-allowlist-refusal (assoc s :config-root via) cursor {:workdir wt}))))
@@ -283,6 +290,7 @@
       (with-redefs [llm/chat call! llm/chat-stream call!]
         (doseq [on-chunk [nil (fn [_])]]
           (is (= :linked (refusal-reason (#'releaser/invoke-releaser-session s cursor "p" "s" {} {} on-chunk))))))
+      (session/cleanup-session! s)
       (is (zero? @calls))
       (is (= "{}\n" (slurp out))))))
 

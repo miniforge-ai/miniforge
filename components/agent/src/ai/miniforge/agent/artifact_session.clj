@@ -649,7 +649,7 @@
     (when reason
       (let [path    (str (cli-config/cursor-permissions-file
                           (if (= :linked reason) (:config-root session) dir)))
-            message (msg/t (cursor-refusal-messages reason) {:path path :root root})]
+            message (msg/t (cursor-refusal-messages reason) {:path path :root root :cwd dir})]
         {:success false
          :error   {:type "cursor-allowlist-refused" :message message}
          :anomaly (anomaly/anomaly :conflict message {:path path :reason reason})}))))
