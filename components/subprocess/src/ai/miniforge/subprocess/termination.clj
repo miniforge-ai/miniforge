@@ -349,9 +349,12 @@
    recorded at launch, by a session listing taken after the second group
    listing (`session-refusal`): an older process of another session can
    join a group id reused there, and its start time would pass. Refused
-   as :session-mismatch or :session-unknown otherwise. Where the listing
-   gives no session ids and none was recorded, as on macOS, the start
-   time check stands alone."
+   as :session-mismatch or :session-unknown otherwise. Only the members
+   whose handle is still alive once that listing is taken are checked: a
+   member that exited meanwhile is missing from it, or its pid is
+   another process's, and it is not signalled, since its handle is dead.
+   Where the listing gives no session ids and none was recorded, as on
+   macOS, the start time check stands alone."
   [leader grace-ms]
   (let [interrupted (volatile! (Thread/interrupted))]
     (try
@@ -365,8 +368,9 @@
             again   (when-not refusal (process-groups nil listing-timeout-ms))
             members (filterv #(= pid (get again (.pid ^ProcessHandle %))) handles)
             session (when (and (seq members) (get again own-pid))
-                      (session-refusal leader (process-sessions nil listing-timeout-ms)
-                                       (map #(.pid ^ProcessHandle %) members)))]
+                      (let [sessions (process-sessions nil listing-timeout-ms)
+                            live     (into [] (keep #(when (.isAlive ^ProcessHandle %) (.pid ^ProcessHandle %))) members)]
+                        (session-refusal leader sessions live)))]
         (cond
           refusal                     {:stopped? false :refused refusal}
           (nil? (get again own-pid))  {:stopped? false :refused :unlisted}

@@ -69,10 +69,10 @@
 
 (defn- ^{:stratum 0} stub-handle
   "A handle for no process: pid `pid`, start time `start` (nil: none),
-   alive until signalled. Each signal is recorded in `signals` and goes
-   nowhere."
-  ^ProcessHandle [pid start signals]
-  (let [alive (atom true)]
+   alive until signalled when `alive?`, else dead from the start. Each
+   signal is recorded in `signals` and goes nowhere."
+  ^ProcessHandle [pid start signals alive?]
+  (let [alive (atom alive?)]
     (reify ProcessHandle
       (pid [_] pid)
       (info [_] (reify ProcessHandle$Info
@@ -198,16 +198,19 @@
    children. With `recorded?` the leader's :session is its pid, as for a
    session leader. `sessions` is nil for a session listing with no
    session ids, else one entry per member: :same (the leader's pid),
-   :other (this process's pid) or :missing. Returns the result and the
+   :other (this process's pid), :missing, or, for a member whose handle
+   is dead by the session listing, :gone (missing from it) or :reused
+   (its pid in another session). Returns the result and the
    signals the stub handles got."
   ([exited starts] (stubbed-stop! exited starts false nil))
   ([exited starts recorded? sessions]
    (let [[leader-pid & member-pids] (exited-pids (inc (count starts)))
          own (.pid (ProcessHandle/current))
          signals (atom [])
-         handles (mapv #(stub-handle %1 %2 signals) member-pids starts)
+         dead? #{:gone :reused}
+         handles (mapv #(stub-handle %1 %2 signals (not (dead? %3))) member-pids starts (or sessions (repeat nil)))
          listing (into {own own} (map (fn [pid] [pid leader-pid])) member-pids)
-         session-of {:same leader-pid :other own}
+         session-of {:same leader-pid :other own :reused own}
          session-listing (when sessions
                            (into {own own} (keep (fn [[pid s]] (when-let [v (session-of s)] [pid v])))
                                  (map vector member-pids sessions)))]
@@ -257,6 +260,11 @@
     (testing "a member in another session, even one that started before the exit, or missing from the session listing: refused, nothing signalled"
       (is (= (refused :session-mismatch) (stubbed-stop! exited [early early] true [:same :other])))
       (is (= (refused :session-mismatch) (stubbed-stop! exited [early early] true [:same :missing]))))
+    (testing "a member whose handle is dead by the session listing, missing from it or with its pid in another session: not checked, and the live members are stopped"
+      (let [[result signals] (stubbed-stop! exited [early early] true [:same :gone])]
+        (is (true? (:stopped? result)))
+        (is (= 1 (count signals))))
+      (is (true? (:stopped? (first (stubbed-stop! exited [early early] true [:same :reused]))))))
     (testing "no session ids in the listing and none recorded, as on macOS: the start-time check alone decides"
       (is (= {:stopped? true :members 1} (first (stubbed-stop! exited [early] false nil))))
       (is (= (refused :ownership-unknown) (stubbed-stop! exited [late] false nil))))

@@ -132,7 +132,7 @@
    `leader`'s :exited, the instant its exit was seen, which the caller
    records before calling: the group's id may then have been freed and
    taken by another process. Refused as :session-mismatch when a member
-   is not in the leader's :session, and as :session-unknown when only one
+   still alive is not in the leader's :session, and as :session-unknown when only one
    of :session and the session listing is there. Pid 1 and this process
    are never signalled. Returns {:stopped? :members} or {:stopped? false
    :refused reason}."
