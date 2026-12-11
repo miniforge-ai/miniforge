@@ -8,8 +8,9 @@
   :anomalies.job-contract/invalid-body        "Body does not match its schema"
   :anomalies.job-contract/unsupported-version "Body names an api_version this service does not accept"
   :anomalies.job-contract/invalid-record      "Record does not match its schema, so it was not written"
-  :anomalies.job-contract/unpaired-surrogate  "A string holds an unpaired UTF-16 surrogate, which I-JSON (RFC 7493) forbids"
+  :anomalies.job-contract/forbidden-code-point "A string holds an unpaired UTF-16 surrogate or a noncharacter, which I-JSON (RFC 7493) forbids"
 
   ;; Cross-field refusals (schema.clj)
   :schema/blank-text           "must hold more than whitespace"
+  :schema/ratio                "must be an integer or a decimal, not a ratio"
   :schema/control-inconsistent "payload or expected state does not fit the control kind"}}
