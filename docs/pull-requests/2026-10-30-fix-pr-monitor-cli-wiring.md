@@ -375,6 +375,36 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     before the commit and before the push then refuse the fix as `:fix-git-config-changed` naming `helper-files`,
     and at admission the worktree is also quarantined. `fix-config/file-digest` now streams a file's bytes into the
     digest, instead of decoding the whole file to a string, since a program can be megabytes.
+41. The programs of change 39 read configuration of their own that can name a command. `ssh` reads `~/.ssh/config`
+    and `/etc/ssh/ssh_config`, and every file their `Include` lines name; a `ProxyCommand` or `Match exec` there
+    runs a command. `gpg`, `gpgsm` and `gpg-agent` read the `.conf` files in `~/.gnupg` (or `GNUPGHOME`), where an
+    option such as `pinentry-program` names a program. A session could add one, and the monitor's next push or
+    signed commit would run it. `:helper-files` now also digests these files (`fix-helpers/config-files`):
+    1. ssh's two files, listed with the directory a relative `Include` is taken from (`~/.ssh`, `/etc/ssh`) as
+       `:fix-helpers/ssh-configs`, and each file an `Include` names (`fix-helpers/ssh-includes`), `~` expanded and
+       wildcards matched in any path component (`fix-helpers/glob-paths`), nested up to 16 levels, ssh's own limit.
+    2. Every `.conf` file in `GNUPGHOME`, or `~/.gnupg` when it is not set.
+    A changed, added or removed file changes the digest and refuses the fix, as for change 40. `ssh -F /dev/null`
+    was not used: it would drop the user's host aliases and keys.
+42. `fix-helpers/implicit-inside?` failed open: a program of change 39 that `program-path` resolves to no file
+    counted as not inside, even with an entry of that name on the exec path or PATH, such as a file neither the
+    shell nor git runs, a link to nothing, or a pair of files the two lookups pick differently. It now counts as
+    inside when it resolves to no file and such an entry exists (`fix-helpers/path-candidates`, links not followed),
+    so approval and admission refuse it. An unsafe PATH is excluded, since it already refuses every name and is
+    named itself.
+43. The config also selects programs git runs by name: `remote.<name>.vcs` makes git run `git-remote-<vcs>`, and so
+    does a remote URL, push URL or insteadOf base of the form `<transport>::<address>`, or `<scheme>://` with a
+    scheme git does not handle itself (`:fix-helpers/native-schemes`: ssh, git, file and their aliases).
+    `fix-helpers/remote-helpers` lists them, and they are checked and digested as the programs of change 39 are:
+    named in `worktree-helpers` when they resolve into the worktree or a git dir, or to no file while an entry of
+    that name exists, and their files are part of `helper-files`.
+44. `fix-config/file-digest` opened whatever was at a path. A session could replace `.git/info/attributes` with a
+    FIFO, whose open blocks with no writer, or link it to `/dev/zero`, which never ends, and the next snapshot would
+    hang while holding the worktree's fix lock. It now returns `:unreadable`, without opening the file, for anything
+    that is not a regular file once links are followed, and for a file larger than `:fix-helpers/max-digest-bytes`
+    (256 MiB); a read that passes the bound also stops there. An `:unreadable` attributes file makes the snapshot
+    unreadable (`fix-trust/readable?`), so admission refuses as `:fix-config-unreadable`, and after a session the
+    compare names `info/attributes`. A helper file that becomes unreadable changes `helper-files`.
 
 ## Testing Plan
 
@@ -642,6 +672,45 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     mutant, the config fingerprint digesting printed text, survived once `helper-files` existed: its test (item 6
     of 19) changes `core.sshCommand` from one file to another, which now changes `helper-files` too. That test
     now also checks that `core.sshcommand` itself is named, and the mutant is killed again.
+21. Changes 41 and 42, and the compare before the push:
+    1. `fix-helpers-test/config-files-test`: ssh's config and the files its `Include` lines name, through a glob, a
+       quoted name with a space, a `~` path, an upper-case keyword, `=` and a nested include, with a comment and a
+       missing file left out, and a self-include followed once; gpg's `.conf` files and not its other files;
+       `:ssh-include-depth` 1 stops at the first level; `GNUPGHOME` is read when set.
+    2. `fix-helpers-test/an-implicit-program-that-resolves-to-no-file-fails-closed-test`: `ssh` with only a file
+       without execute permission, or a link to nothing, on PATH counts as inside; a name with no entry does not;
+       an unsafe PATH does not, since PATH is named itself.
+    3. `fix-loop-config-test/ssh-or-gpg-config-changed-in-a-session-is-refused-test`, with HOME a temp directory:
+       a session that adds a `ProxyCommand` to `~/.ssh/config`, changes a file included through another included
+       file, or adds `~/.gnupg/gpg.conf` is refused before any gate, naming only `helper-files`.
+    4. `fix-loop-config-test/a-helper-file-rewritten-after-the-commit-stops-the-push-test`: `ssh` on PATH
+       rewritten after the commit leaves the commit unpushed, naming `helper-files`.
+
+    5. `fix-helpers-test/remote-helper-test`: a remote's vcs, a `custom::` URL, an insteadOf base and an `s3://` or
+       `https://` URL name their remote helper; ssh, git and file URLs in any case, scp-like and local paths, a
+       blank vcs and other keys name none; `remote-helpers` collects them sorted, once each.
+       `fix-loop-trust-test/ssh-linked-into-the-checkout-is-refused-test` now also runs with `git-remote-custom`,
+       selected by `remote.other.vcs`, linked into the checkout: refused at approval and admission, naming it.
+       `a-helper-file-rewritten-in-a-session-is-refused-test` adds `git-remote-custom` on PATH as a fifth case.
+    6. `fix-loop-config-test/an-attributes-file-that-is-not-a-regular-file-is-refused-test`: a session that
+       replaces `info/attributes` with a FIFO is refused naming it, within the test's 60-second bound; a link to
+       `/dev/zero` before the fix is refused at admission as `:fix-config-unreadable`.
+       `file-digest-reads-only-bounded-regular-files-test`: a file at the bound is digested, one byte over is
+       `:unreadable`, `/dev/zero` is `:unreadable`, and a missing file is nil.
+
+    9 new mutants for changes 41 and 42, all killed: `helper-files` leaves out the config files; `Include` lines are not
+      followed;
+    they are followed one level only; the depth is ignored; gpg's files are left out; `GNUPGHOME` is ignored; an
+    unresolved implicit program is never inside; a link to nothing is no candidate; and no compare before the push,
+    run against the new push test. 7 for changes 43 and 44, all killed: `worktree-helpers` or `helper-files` skips
+    the remote helpers; a URL transport selects none; every scheme selects one; `file-digest` opens a file that is
+    not regular; it reads past the bound; and an unreadable attributes file counts as readable.
+    With the earlier ones, 152, all killed. The FIFO test writes to the FIFO when its 60-second bound passes, so
+    a snapshot blocked opening it returns and the loop's test redefinitions end; without that, the mutant that
+    opens the FIFO left them in place for every later test.
+    7. `fix-loop-trust-test/a-helper-outside-the-checkout-is-accepted-test` now runs git with an empty global config
+       and no system config. CI runners set `filter.lfs.process` in their global config, so approval listed the
+       value twice and the test failed in CI.
 
 ## Deployment Plan
 
@@ -694,8 +763,16 @@ staging and before the commit narrow what still runs: a filter it sets between a
 runs there, such as the implementer's `git status` after the session check or `git add` after the compare before
 staging, and a `gpg.program` it sets between the compare before the commit and the commit runs at the commit. It
 can also swap a role file or an agent config file for a link between the cleanup's check and its move.
-Such a process can also rewrite a helper file (change 40) between the compare before the push and the push, and
-the push then runs the new bytes. Stopping such processes is a separate PR, `fix/agent-session-tree-on-exit`.
+Such a process can also rewrite a helper file (change 40) or a configuration file (change 41) between the compare
+before the push and the push, and the push then runs the new bytes. Stopping such processes is a separate PR,
+`fix/agent-session-tree-on-exit`.
+
+The compares of the whole snapshot, `:helper-files` included, sit right before the git commands that run a
+helper with what the monitor holds: `git add` (clean filters) after the compare before staging, `git commit`
+(signing) after the compare before the commit, and the push after the compare before the push. The implementer's
+`git status` and `git diff` and the gates' git reads run after the compare that follows the session. The one
+command that reaches the remote before a session, `ls-remote`, runs once per loop, after the admission compare;
+the fix path runs no fetch. A mismatch at any compare refuses the fix.
 
 ## Known Limits
 
@@ -720,9 +797,26 @@ not git itself or this process: the snapshot runs git, so it cannot check git fi
 binary, or another file the
 monitor itself runs, is not caught by it. The remedy is a session that cannot write them.
 
-An update of a file change 39 or 40 digests, such as a package manager upgrading ssh, gpg or git's transport
-programs, changes `helper-files`. The next fix is then refused, and the worktree quarantined, until the operator
-approves the configuration again with `mf pr monitor --approve-config`.
+An update of a file change 39, 40 or 41 digests, such as a package manager upgrading ssh, gpg or git's transport
+programs, or the operator editing `~/.ssh/config` or `~/.gnupg/gpg.conf`, changes `helper-files`. The next fix is
+then refused, and the worktree quarantined, until the operator approves the configuration again with
+`mf pr monitor --approve-config`.
+
+An ssh `Include` path that uses a `%` token or an environment variable is not expanded, so the files it names are
+not digested.
+
+`file-digest` checks a file's type before it opens it. A process the session left running that swaps a regular
+file for a FIFO between the check and the open still blocks that snapshot, and with it the worktree's fix lock,
+until something writes to the FIFO or the monitor stops.
+
+A compare and the git command after it are not one step. A process the session left running can still rewrite a
+digested file after the compare reads it and before git runs it; the compares make that window short, not empty.
+Follow-up: once `fix/agent-session-tree-on-exit` merges, take the snapshot after the session only once the
+session's process group is stopped, so no process of the session is left to write.
+
+In the default local mode the session runs with the user's own rights. Its agent can write any file the user can,
+so these checks narrow what the monitor itself will run with its credentials; they do not contain the session.
+Governed mode, which runs each task in a container, is the containment boundary.
 
 `--approve-config` reads the configuration twice, once for the recorded snapshot and once for the printed values.
 A process that rewrites the configuration between the two reads could show values other than the ones recorded; a
