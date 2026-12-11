@@ -175,7 +175,38 @@
    signal number, so it names no signal."
   255)
 
+(def ^{:stratum 0} ^:private poly-compile-error-line
+  "The line `poly test` prints for a test namespace that did not compile:
+   the compiler's error and its cause, then the form poly evaluated."
+  (str "\u001b[31mCouldn't run test statement\u001b[0m for the miniforge project: "
+       "Cause: java.lang.reflect.InvocationTargetException; "
+       "Syntax error compiling at (demo/broken_test.clj:196:14).; "
+       "java.lang.RuntimeException: Unable to resolve symbol: thrown? in this context "
+       "{:form (do (clojure.core/require (quote demo.broken-test)))}\u001b[0m\n"))
+
+(def ^{:stratum 0} ^:private compile-error-stack-trace
+  "The same error as a stack trace prints it: the location, no cause."
+  (str "clojure.lang.Compiler$CompilerException: "
+       "Syntax error compiling at (demo/broken_test.clj:196:14).\n"
+       "\tat clojure.lang.Compiler.analyze(Compiler.java:7340)\n"))
+
+(def ^{:stratum 0} ^:private poly-compile-error-cause
+  "What the implementer needs from `poly-compile-error-line`: file, line and cause."
+  (str "Syntax error compiling at (demo/broken_test.clj:196:14).; "
+       "java.lang.RuntimeException: Unable to resolve symbol: thrown? in this context"))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} ^:private uncompiled-namespace-run
+  "A poly run with one clean namespace and one that did not compile. Poly
+   prints the error twice, plus a stack trace of it, and counts it only in
+   its roll-up line, which the per-namespace summary pattern skips, so no
+   test is counted as failed."
+  (str clean-counts
+       compile-error-stack-trace
+       poly-compile-error-line
+       "\u001b[31mTest results: 0 passes, 0 failures, 1 errors.\u001b[0m\n"
+       poly-compile-error-line))
 
 (def ^{:stratum 1} ^:private killed-after-printed-header
   "A run stopped in its next namespace after a namespace that printed a
@@ -517,6 +548,13 @@
     (let [result (entered-result (verify/parse-test-output cut-after-failure oom-killed-exit))]
       (is (= 1 (get-in result [:metrics :fail-count])))
       (is (= ["cut-off-test"] (map :test (get-in result [:metrics :failures])))))))
+
+(deftest ^{:stratum 2} verify-names-the-compile-error-of-an-uncounted-run-test
+  (testing "given a test namespace that did not compile → the summary names its file, line and cause once"
+    (is (= (str (messages/t :verify/exited-without-failure {:exit-code 1}) "\n"
+                (messages/t :verify/compile-errors) "\n"
+                poly-compile-error-cause)
+           (:summary (entered-result (verify/parse-test-output uncompiled-namespace-run 1)))))))
 
 (deftest ^{:stratum 2} a-counted-failure-is-never-read-as-a-rate-limit-test
   ;; A counted failure's summary holds test names and counts, never a

@@ -65,6 +65,14 @@
       (messages/t :verify/killed-by-signal {:exit-code exit-code :signal signal})
       (messages/t :verify/exited-without-failure {:exit-code exit-code}))))
 
+(defn- ^{:stratum 0} compile-errors
+  "Each distinct compile error in `output`, once: a stack trace's copy that
+   names the location without the cause gives way to the copy with it."
+  [output]
+  (let [errors (distinct (map str/trim (re-seq config/compile-error-pattern (str output))))
+        superseded (set (for [a errors b errors :when (and (not= a b) (str/starts-with? b a))] a))]
+    (into [] (comp (remove superseded) (take config/max-compile-errors)) errors)))
+
 (defn- ^{:stratum 0} failing-test-list
   "Comma-separated failing test names, at most `config/max-named-failures`, with
    the remainder counted."
@@ -148,6 +156,12 @@
   (let [preview (not-empty (bounded-output-preview (:output results)))]
     (str (messages/t :verify/output-unparseable) (when preview (str "\n" preview)))))
 
+(defn- ^{:stratum 1} uncounted-exit-message
+  [results]
+  (let [errors (compile-errors (:output results))]
+    (cond-> (exit-message (:exit-code results))
+      (seq errors) (str "\n" (messages/t :verify/compile-errors) "\n" (str/join "\n" errors)))))
+
 (defn- ^{:stratum 1} failure-count-message [results failures errors]
   (let [names (map :test (:failures results))
         counts (messages/t :verify/tests-failed {:fail-count failures
@@ -168,7 +182,7 @@
   (cond
     (some results [:timed-out? :output-limit? :output-unsettled?]) (str (:output results))
     (:parse-error? results) (parse-error-message results)
-    (and (:uncounted-error? results) (:exit-code results)) (exit-message (:exit-code results))
+    (and (:uncounted-error? results) (:exit-code results)) (uncounted-exit-message results)
     :else (failure-count-message results failures errors)))
 
 (comment ::test-output-language)

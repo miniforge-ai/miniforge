@@ -60,4 +60,15 @@
    are counted, not listed."
   5)
 
+(def ^{:stratum 0} compile-error-pattern
+  "Clojure's compile error, `Syntax error compiling at (f.clj:3:1).`, with
+   the cause a runner such as `poly test` prints after it on the same line."
+  #"Syntax error\b[^\n]*?\)\.(?:;? ?[^\n{;]+)?")
+
+(def ^{:stratum 0} max-compile-errors
+  "Distinct compile errors named when a run fails outside any test. A
+   broken shared namespace fails every test namespace that requires it;
+   five shows the pattern without flooding the implementer prompt."
+  5)
+
 (comment ::test-output-contract)
