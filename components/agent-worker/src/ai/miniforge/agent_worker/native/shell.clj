@@ -144,10 +144,11 @@
    it. The mark is written by `true` in a group, not `:`: dash and busybox
    exit on a failed redirection of a special builtin, which would skip the
    signal. Exits nonzero when nothing was signalled, so the request reports
-   false."
+   false; it then removes its mark, so a request reported false leaves
+   nothing behind to stop a later start."
   [dir pid]
   (str "p=" (quote-arg pid) "; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; { true > " (quote-arg (turn-file dir cancel-mark))
-       "; } 2>/dev/null; kill -TERM -\"$p\" 2>/dev/null"))
+       "; } 2>/dev/null; kill -TERM -\"$p\" 2>/dev/null || { rm -f " (quote-arg (turn-file dir cancel-mark)) "; exit 1; }"))
 
 (defn ^{:stratum 1} present-script [cmd] (str "command -v " (quote-arg cmd) " > /dev/null"))
 

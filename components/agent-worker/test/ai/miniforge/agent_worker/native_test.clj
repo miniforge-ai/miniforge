@@ -283,6 +283,22 @@
       (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
       (is (= 2 (count (nf/launched-scripts w)))))))
 
+(deftest ^{:stratum 1} test-a-launch-that-cannot-tell-whose-turn-is-recorded-may-still-run
+  (let [w (nf/native-world :worker/claude :owner-unreadable)
+        launch #(turn/launch! (settings/for-kind :worker/claude) (nf/handle w) (fx/config :worker/claude) {:worker/attempt 1} 1 prompt nil)
+        pid! #(env/write-file! (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/launch/pid") %)]
+    (testing "given a recorded pid whose launch's owner key cannot be read → that failure, marked may still run"
+      (pid! "4343\n")
+      (let [failed (launch)]
+        (is (= :not-found (:anomaly/type failed)))
+        (is (true? (get-in failed [:anomaly/data :call/may-still-run?])))))
+    (testing "given a recorded pid that cannot be parsed → launch-failed, marked may still run"
+      (pid! "x\n")
+      (let [failed (launch)]
+        (is (= :anomalies.agent-worker/launch-failed (reason failed)))
+        (is (true? (get-in failed [:anomaly/data :call/may-still-run?])))))
+    (is (empty? (nf/launched-scripts w)) "nothing launched")))
+
 (deftest ^{:stratum 1} test-a-start-whose-launch-failed-after-starting-is-recovered-by-retrying
   (let [w (nf/native-world :worker/claude :start-uncleared)
         submission (fx/submission w (fx/config :worker/claude) 1 prompt)

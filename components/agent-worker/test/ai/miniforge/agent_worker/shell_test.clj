@@ -34,8 +34,8 @@
   (is (= "'a b' '$HOME'" (shell/command-line ["a b" "$HOME"]))))
 
 (deftest ^{:stratum 0} test-a-cancel-that-signals-nothing-is-not-forced-to-succeed
-  (is (str/ends-with? (shell/cancel-script "/w/1-1" "42") "kill -TERM -\"$p\" 2>/dev/null")
-      "the signal is the last command, so its status is the line's"))
+  (is (str/ends-with? (shell/cancel-script "/w/1-1" "42") "kill -TERM -\"$p\" 2>/dev/null || { rm -f '/w/1-1/cancel'; exit 1; }")
+      "a failed signal removes the mark and fails the line"))
 
 (deftest ^{:stratum 0} test-a-cancel-signals-the-harness-process-group-the-launch-recorded
   (let [dir "/w/.miniforge/worker/1-1"
@@ -50,7 +50,7 @@
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*;")))
     (is (str/ends-with? launch (str "p=$(cat '" dir "/launch/pid' 2>/dev/null) || exit 75; echo \"$p claimed\"; fi")))
     (is (= (str "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; { true > '" dir "/cancel'; } 2>/dev/null; "
-                "kill -TERM -\"$p\" 2>/dev/null")
+                "kill -TERM -\"$p\" 2>/dev/null || { rm -f '" dir "/cancel'; exit 1; }")
            (shell/cancel-script dir "42")))))
 
 (deftest ^{:stratum 0} test-a-launch-whose-inputs-cannot-move-releases-its-claim

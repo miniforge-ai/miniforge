@@ -68,7 +68,9 @@ expose real capability differences.
    TERM that reaches the wrapper before the harness exists still stops the turn (exit 143). In
    busybox, cancelling as soon as the pid appeared let the harness run on in 300 of 300 trials
    before and none after. The mark is written with `true` in a group: dash and busybox exit on a
-   failed redirection of `:`, which would skip the signal. The signal is `kill -TERM -<id>`, the
+   failed redirection of `:`, which would skip the signal. A cancel whose signal fails removes its
+   mark, so a request reported false leaves nothing to stop a later start. The signal is `kill -TERM
+   -<id>`, the
    form busybox ash, dash and bash all read
    as a group; an empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1` reach far
    more than the turn. A turn is running while any live, non-zombie member of its group remains: the
@@ -102,7 +104,8 @@ expose real capability differences.
    pid marked `claimed`, and its caller returns it only when that launch was for its own call. A
    retry after a lost reply returns the recorded pid and starts nothing; one that finds the turn
    claimed with no pid yet removes its staged inputs and fails with `launch-in-flight`, marked
-   `:call/may-still-run?`.
+   `:call/may-still-run?`. A recorded launch or owner key that cannot be read is marked the same
+   way, since that launch may be this call's.
    A new `recover` worker call reads what a start or steer that failed with `:call/may-still-run?`
    launched, under the current environment lease alone, since nothing new starts; for a later turn
    it also carries the native session id the turn before reported, which that steer resumed, so a

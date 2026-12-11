@@ -79,24 +79,25 @@
   [binding text]
   (content-hash/content-hash {:binding binding :text text}))
 
-(defn- ^{:stratum 0} own-launch
-  "`found`, the launch the turn in `dir` records, when that launch staged
-   `key`. Another key means another call holds the turn, with other text
-   or another submission on the same lease, so it is refused as
-   `turn-uncertain`; a key that cannot be read is returned."
-  [handle dir found key]
-  (let [launched-key (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "owner"))]
-    (cond
-      (anomaly/anomaly? launched-key) launched-key
-      (not= key launched-key) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
-      :else found)))
-
 (defn- ^{:stratum 0} stream-text
   "A turn directory's stream text; a stream not written yet is empty, and any other read failure is returned."
   [handle dir]
   (or (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "out.jsonl")) ""))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} own-launch
+  "`found`, the launch the turn in `dir` records, when that launch staged
+   `key`. Another key means another call holds the turn, with other text
+   or another submission on the same lease, so it is refused as
+   `turn-uncertain`. A key that cannot be read is returned marked
+   `:call/may-still-run?`, since the launch it guards may be this call's."
+  [handle dir found key]
+  (let [launched-key (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "owner"))]
+    (cond
+      (anomaly/anomaly? launched-key) (dispatched launched-key)
+      (not= key launched-key) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
+      :else found)))
 
 (defn- ^{:stratum 1} launched-pid
   "`{:launch/pid p :launch/claimed? b}` from a launch's output, claimed when
@@ -172,7 +173,8 @@
    this `binding` and `text` (`turn-key`); otherwise another call holds the
    turn, and this one is refused as `turn-uncertain`. The same check applies
    when another launch claims the turn after that read but before this
-   call's launch line runs.
+   call's launch line runs. A recorded launch or key that cannot be read is
+   marked `:call/may-still-run?` too, since that launch may be this call's.
    Inputs go to a
    staging directory of this call's own, so a call that loses the claim to
    a launch still in flight never rewrites the turn's inputs."
@@ -190,7 +192,7 @@
                              {:native/process-ref (shell/process-ref dir (:launch/pid launched))}))
         own (when (and found (not (anomaly/anomaly? found))) (own-launch handle dir found key))]
     (cond
-      (anomaly/anomaly? found) found
+      (anomaly/anomaly? found) (dispatched found)
       (anomaly/anomaly? launched) launched
       (anomaly/anomaly? own) own
       own (assoc own :native/id native-id)
