@@ -127,8 +127,9 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
         event, and the stored run is the one the winner got back.
       4. History: the stored events replay to the stored history hash; refusals leave nothing uncommitted.
       5. List: by tenant, by caller, an element holding `/`, another tenant, and an unknown scope. Three runs created
-         newest first, alternating between two callers of one tenant, list oldest first in the tenant's listing and
-         in each caller's.
+         newest first, alternating between two callers of one tenant, then two that share one `:run/created-at`,
+         created in descending run-id order and split across the callers: the tenant's listing and each caller's
+         return them oldest first, the tied two by run id.
    2. A test adapter that loses history, knows every run id, and lists a caller's runs as its tenant's fails exactly the
      five checks that cover those: the history replay, the race (its history lacks the winner's event), unknown runs,
      scoped listing, and the listing order (a caller's listing holds the other caller's run).
@@ -147,12 +148,13 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
 5. Counts: 7 tests, 50 assertions, 0 failures for `job-store` (`poly test project:js
   brick:job-store:job-run:job-contract`); `job-run` 17 tests, 226 assertions; `job-contract` 29 tests,
    249 assertions; poly check OK; the opt-in profile test 2 tests, 7 assertions.
-6. Mutants: 31 of 31 caught. A script applied each mutant, ran the three job-store test namespaces, and restored the
-   file byte-identically, checked by SHA-256. They ran in five groups, each on the code as it stood: mutants 1 to 20
+6. Mutants: 32 of 32 caught. A script applied each mutant, ran the three job-store test namespaces, and restored the
+   file byte-identically, checked by SHA-256. They ran in six groups, each on the code as it stood: mutants 1 to 20
    on 18efbcbc7, with a passing baseline (6 tests, 41 assertions); mutant 21, from the admission fix, on its own on
    b8647764e; mutants 22 to 27, from the overview fixes, on b0a2c9b69's tree, with a passing baseline (7 tests,
-   50 assertions); mutants 28 and 29, from the second overview, on fb974a902; and mutants 30 and 31, from the listing
-   order, on 910640052. Twenty-eight mutants failed an assertion. Three raised an error instead:
+   50 assertions); mutants 28 and 29, from the second overview, on fb974a902; mutants 30 and 31, from the listing
+   order, on 910640052; and mutant 32, from the tie-break thread, on 5296d644d. Twenty-nine mutants failed an
+   assertion. Three raised an error instead:
    1. Mutant 14, in `invalid-input-test`, where a keyword reaches the adapter as a store.
    2. Mutant 20, in `non-ascii-digit-locale-test`, where reloading `limits` under `ar-EG` throws
       `PatternSyntaxException`, the fault the test exists for.
@@ -162,7 +164,7 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
    refusing it, the other reports an append without writing it. Both fail `:update/one-of-two-racing-writers`.
    Mutant 28 returns the admitted run on a replay and fails the replay checks, the new one after appends included.
    Mutant 29 returns a created run without storing it and fails most checks, `:create/at-once-admits-each-key-once`
-   among them. Mutants 30 and 31 fail `:list/oldest-first-in-every-scope`.
+   among them. Mutants 30, 31 and 32 fail `:list/oldest-first-in-every-scope`.
 
 | # | Mutant | File | Result |
 |---|---|---|---|
@@ -197,13 +199,14 @@ exports its `Admission` and `Event` schemas, and a job-contract test names its l
 | 29 | memory: a create returns its run without storing it | `ai/miniforge/job_store/memory.clj` | caught |
 | 30 | memory: list-runs returns the scope list's order | `ai/miniforge/job_store/memory.clj` | caught |
 | 31 | history: oldest-first sorts by run id alone | `ai/miniforge/job_store/history.clj` | caught |
+| 32 | history: oldest-first sorts by created-at alone | `ai/miniforge/job_store/history.clj` | caught |
 
 1. Other checks: poly check, clj-kondo, stratum-lint and the stratum autofix dry run are clean; the
    opt-in profile test passes with `job-store` in the opt-in brick list.
 
 ## Size
 
-`bb pr-budget` counts 685 reportable lines, over the 600 ceiling, measured from its merge base with `main`
+`bb pr-budget` counts 687 reportable lines, over the 600 ceiling, measured from its merge base with `main`
 after #2804 merged. It was 544 when the PR opened. Review found these faults in the port and its checks:
 
 1. The scope pattern failed to load under a locale whose digits are not ASCII.
@@ -214,11 +217,11 @@ after #2804 merged. It was 544 when the PR opened. Review found these faults in 
 6. The replay and concurrent-create checks passed an adapter that returned a stale or unstored run.
 7. `list-runs` promised an order that the ledger adapter's per-scope indexes cannot keep.
 
-Their fixes, tests and the two job-run schema exports added 141 lines. They guard the port's own inputs and
+Their fixes, tests and the two job-run schema exports added 143 lines. They guard the port's own inputs and
 checks, so they stay with the port rather than in a later PR. The whole store measured 697, so the ledger
 adapter follows in its own PR.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 685 reportable lines. The lines over 600 are fixes from review to the port's contract and
+MINIFORGE_PR_BUDGET_OVERRIDE: 687 reportable lines. The lines over 600 are fixes from review to the port's contract and
 boundary checks (the locale-safe scope pattern, the event and admission checks with job-run's Admission and Event
 exports, the limits' outer bounds and read fault, the race, replay and concurrent-create checks' stored-state
 assertions, and the listing order) that belong with the port they define.
