@@ -15,15 +15,15 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.ledger.chain
+(ns ai.miniforge.ledger-store.chain
   "A key's history as a chain of records, one per revision, each naming
    the SHA-256 of the stored bytes of the record before it, so a record
    changed in any byte breaks its successor's link and one dropped or
    moved breaks the run of revisions. Pure: reading, writing and digesting
    are the journal store's."
   (:require
-   [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.refusal :as refusal]
    [malli.core :as m])
   (:import
    [java.util Locale]))

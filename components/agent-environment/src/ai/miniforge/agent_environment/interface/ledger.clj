@@ -16,27 +16,44 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.agent-environment.interface.ledger
-  "API surface class 1: where a controller keeps its lease ledger, one entry
-   per tenant/run/task key under a store-assigned revision. Controllers
-   sharing a store rely on three guarantees: (1) a write succeeds only while
-   the revision it names (nil: no entry) is still the key's, so two writes
-   naming one revision cannot both succeed; (2) a read returns the latest
-   acknowledged write, and a durable store acknowledges only what survives
-   its own restart; (3) a key's revisions only grow. Operations return data:
-   a lost race is a `:anomalies.agent-environment/ledger-conflict` anomaly,
-   a store that cannot answer `:anomalies.agent-environment/ledger-unavailable`.")
+  "API surface class 1, kept for compatibility. The `LedgerStore` port moved
+   to the ledger-store component (`ai.miniforge.ledger-store.interface.protocol`);
+   this namespace names the same protocol, its three functions and `absent`,
+   so code written against it compiles and runs unchanged. `reify`,
+   `defrecord` and `extend-protocol` through `LedgerStore` implement the one
+   protocol, and `satisfies?` through it sees every implementation. New code
+   uses ledger-store."
+  (:require
+   [ai.miniforge.ledger-store.interface.protocol :as protocol]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} absent
   "What `read-entry` returns for a key with no entry."
-  {:ledger/entry nil :ledger/revision nil})
+  protocol/absent)
 
-(defprotocol ^{:stratum 0} LedgerStore
-  (read-entry [store k]
-    "`{:ledger/entry entry-or-nil :ledger/revision n-or-nil}` for key `k`.")
-  (write-entry! [store k revision entry]
-    "Store `entry` under `k` when `revision` is still the key's revision.
-     Returns `{:ledger/revision n}`, the revision the write created.")
-  (entries [store]
-    "Every key with an entry: `[{:ledger/key :ledger/entry :ledger/revision}]`."))
+(def ^{:stratum 0} LedgerStore
+  "ledger-store's `LedgerStore` protocol, kept current as it is extended."
+  protocol/LedgerStore)
+
+(defn ^{:stratum 0} read-entry
+  "`{:ledger/entry entry-or-nil :ledger/revision n-or-nil}` for key `k`."
+  [store k]
+  (protocol/read-entry store k))
+
+(defn ^{:stratum 0} write-entry!
+  "Store `entry` under `k` when `revision` is still the key's revision.
+   Returns `{:ledger/revision n}`, the revision the write created."
+  [store k revision entry]
+  (protocol/write-entry! store k revision entry))
+
+(defn ^{:stratum 0} entries
+  "Every key with an entry: `[{:ledger/key :ledger/entry :ledger/revision}]`."
+  [store]
+  (protocol/entries store))
+
+;; `extend` and `extend-protocol` give the protocol var a new value naming the
+;; new implementation. This var takes each new value too, or `satisfies?`
+;; through it would miss a type extended after this namespace loaded.
+(add-watch #'protocol/LedgerStore ::follow
+           (fn [_ _ _ current] (alter-var-root #'LedgerStore (constantly current))))

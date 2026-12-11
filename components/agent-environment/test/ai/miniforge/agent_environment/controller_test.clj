@@ -19,8 +19,8 @@
   (:require
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.lease :as lease]
-   [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface :as stores]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.time Instant]))
@@ -64,7 +64,7 @@
         c (controller/create {:provider nil
                               :clock (constantly now)
                               :emit! (partial collect! receipts)
-                              :ledger (memory-ledger/create)
+                              :ledger (stores/memory-ledger)
                               :current-grant (constantly nil)})]
     {:c c :receipts receipts}))
 

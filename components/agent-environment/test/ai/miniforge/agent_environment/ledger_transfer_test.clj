@@ -20,22 +20,18 @@
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.interface :as env]
-   [ai.miniforge.agent-environment.interface.ledger :as store]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger-faults :as faults :refer [outage-world]]
-   [ai.miniforge.agent-environment.ledger.codec :as codec]
-   [ai.miniforge.agent-environment.ledger.disk :as disk]
-   [ai.miniforge.agent-environment.ledger.transfer :as transfer]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.interface.faults :as export-faults]
+   [ai.miniforge.ledger-store.interface.protocol :as store]
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
    [java.nio.file Files]
-   [java.nio.file.attribute FileAttribute]
-   [java.time Instant]
-   [java.util Date]))
+   [java.nio.file.attribute FileAttribute]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -53,43 +49,16 @@
   [s]
   (into {} (map (juxt :ledger/key :ledger/entry)) (store/entries s)))
 
-(defn- ^{:stratum 0} rewritten!
-  [file f]
-  (disk/write-document! (io/file file) (f (disk/read-document (io/file file)))))
+(defn- ^{:stratum 0} rewritten! [file f] (export-faults/rewrite-export! file f))
 
 (defn- ^{:stratum 0} redigested
   [doc]
-  (assoc doc :ledger-export/digest (transfer/digest-of (:ledger-export/records doc))))
-
-(def ^{:stratum 0} bare-key
-  "A key no request names: only the store under test ever sees it."
-  [:tenant :run :task])
-
-(defn- ^{:stratum 0} keyed-entry
-  "An entry whose request names key `k`, so a controller reads it there."
-  [[tenant run task]]
-  {:entry/request {:environment/tenant-id tenant :environment/run-id run :environment/task-id task}})
+  (assoc doc :ledger-export/digest (export-faults/export-digest (:ledger-export/records doc))))
 
 (def ^{:stratum 0} lost-acks
   "Writes that land but report the store unavailable, as a record renamed
    into place whose directory sync then failed, before one is acknowledged."
   2)
-
-(def ^{:stratum 0} instantless-date
-  "A `Date` subclass outside the JDK whose `toInstant` throws, as
-   `java.sql.Date`'s does."
-  (proxy [Date] [0] (toInstant [] (throw (UnsupportedOperationException.)))))
-
-(def ^{:stratum 0} exportable-marks
-  "Marks an export must digest as restore reads them. The content hash
-   throws for a Date and an Instant for one moment, unequal so one set
-   holds both, and for `Instant/MAX`, and reads a set of 1 and 1.0 like
-   one of 1.0. A sorted set reads back as a hash set printed in another order."
-  [(hash-set (Date. 0) Instant/EPOCH) #{Instant/MAX} #{1 1.0} (sorted-set "e" "b" "a" "d" "c" "f")])
-
-(def ^{:stratum 0} unpaired-surrogate
-  "A string with no UTF-8 form."
-  (str (char 0xD800)))
 
 (defn- ^{:stratum 0} unacknowledged
   "`inner`, whose next `losses` writes land but report the store unavailable."
@@ -102,17 +71,11 @@
           (if (pos? (first (swap-vals! left dec))) faults/down written)))
       (entries [_] (store/entries inner)))))
 
-(def ^{:stratum 0} date-change-ms 1000)
-
 (defn- ^{:stratum 0} with-escaped-surrogate
   "Export `text` with its first entry marked by an escaped unpaired
    surrogate, which EDN reads but no UTF-8 can hold."
   [text]
   (str/replace-first text ":entry/request " ":entry/marks \"\\uD800\" :entry/request "))
-
-(defn- ^{:stratum 0} marked
-  [marks doc]
-  (assoc-in doc [:ledger-export/records 0 :ledger/entry :entry/marks] marks))
 
 (defn- ^{:stratum 0} sql-date-expiry
   "`request` expiring at the same moment as a `java.sql.Date`, an `inst?`
@@ -127,11 +90,11 @@
 (defn- ^{:stratum 0} record-doubled
   [doc]
   (let [records (into (:ledger-export/records doc) (:ledger-export/records doc))]
-    (assoc doc :ledger-export/records records :ledger-export/digest (transfer/digest-of records))))
+    (assoc doc :ledger-export/records records :ledger-export/digest (export-faults/export-digest records))))
 
 (defn- ^{:stratum 0} later-format
   [doc]
-  (assoc doc :ledger-export/format (inc transfer/export-format) :ledger-export/later-key true))
+  (assoc doc :ledger-export/format (inc export-faults/export-format) :ledger-export/later-key true))
 
 (defn- ^{:stratum 0} digest-dropped [doc] (dissoc doc :ledger-export/digest))
 
@@ -146,16 +109,6 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 1} encode-then-change
-  "`encode`, which after its first call moves Date `at` on by
-   `date-change-ms`, as a caller changing a Date while export runs."
-  [encode ^Date at]
-  (let [calls (atom 0)]
-    (fn [x]
-      (let [bytes (encode x)]
-        (when (= 1 (swap! calls inc)) (.setTime at (+ (.getTime at) date-change-ms)))
-        bytes))))
-
 (defn- ^{:stratum 1} export-path [] (str (io/file (temp-dir) "ledger-export.edn")))
 
 (defn- ^{:stratum 1} file-world
@@ -165,22 +118,6 @@
   (let [calls (atom {})]
     (assoc (fx/world (faults/counting (env/fake-provider) calls (atom {})) :isolation/shared-kernel (env/file-ledger (temp-dir)))
            :calls calls)))
-
-(defn- ^{:stratum 1} holding
-  "A memory ledger holding an entry under each key in `ks`, written in order."
-  [ks]
-  (let [s (env/memory-ledger)]
-    (doseq [k ks] (store/write-entry! s k nil (keyed-entry k)))
-    s))
-
-(def ^{:stratum 1} unexportable-entries
-  "Each entry export refuses, with the detail it refuses it under: one
-   restore would refuse as misplaced, one with no UTF-8 form, one EDN
-   cannot read, and one that would not read back as written."
-  [[{:entry/state :state/released} :ledger/misplaced-entry]
-   [(assoc (keyed-entry bare-key) :entry/marks unpaired-surrogate) :ledger/unencodable]
-   [(assoc (keyed-entry bare-key) :entry/marks (Object.)) :ledger/unencodable]
-   [(assoc (keyed-entry bare-key) :entry/requested-at (java.sql.Timestamp. 0)) :ledger/round-trip-mismatch]])
 
 (defn- ^{:stratum 1} untrusted-exports
   [w]
@@ -262,12 +199,6 @@
           (is (= [k] (get-in result [:anomaly/data :ledger/keys]))))
         (is (= {k held} (by-key target)))))))
 
-(deftest ^{:stratum 2} test-a-date-that-refuses-an-instant-exports-as-a-plain-date
-  (doseq [at [(java.sql.Time. 0) instantless-date]]
-    (let [s (env/memory-ledger)]
-      (store/write-entry! s bare-key nil (assoc (keyed-entry bare-key) :entry/requested-at at))
-      (is (= 1 (:ledger-export/count (env/export-ledger! s (export-path))))))))
-
 (deftest ^{:stratum 2} test-a-restore-reports-only-what-the-store-acknowledged
   (let [w (file-world)
         req (fx/request w (:a w))
@@ -283,29 +214,6 @@
     (testing "given the store acknowledging again → the entry is written once more and reported"
       (is (= {:ledger-restore/written [] :ledger-restore/unchanged [k]} (env/restore-ledger! target file)))
       (is (= (inc lost-acks) (:ledger/revision (store/read-entry inner k)))))))
-
-(deftest ^{:stratum 2} test-an-entry-restore-could-not-take-is-not-exported
-  (doseq [[entry expected] unexportable-entries]
-    (let [s (env/memory-ledger)
-          file (export-path)]
-      (store/write-entry! s bare-key nil entry)
-      (let [result (env/export-ledger! s file)]
-        (is (= [:anomalies.agent-environment/ledger-unavailable expected]
-               [(reason result) (get-in result [:anomaly/data :ledger/detail])])))
-      (is (not (.exists (io/file file)))))))
-
-(deftest ^{:stratum 2} test-keys-whose-ids-print-alike-export-in-one-order
-  (let [ids [(random-uuid) (random-uuid) (random-uuid)]
-        ks [ids (mapv str ids)]]
-    (is (= (:ledger-export/digest (env/export-ledger! (holding ks) (export-path)))
-           (:ledger-export/digest (env/export-ledger! (holding (reverse ks)) (export-path)))))))
-
-(deftest ^{:stratum 2} test-a-key-without-an-entry-is-not-exported
-  (let [s (env/memory-ledger)
-        file (export-path)]
-    (store/write-entry! s bare-key nil nil)
-    (is (zero? (:ledger-export/count (env/export-ledger! s file))))
-    (is (= {:ledger-restore/written [] :ledger-restore/unchanged []} (env/restore-ledger! (env/memory-ledger) file)))))
 
 (deftest ^{:stratum 2} test-a-restore-the-store-interrupts-finishes-when-run-again
   (let [w (file-world)
@@ -346,33 +254,3 @@
         (spit file (with-escaped-surrogate (slurp file)))
         (is (= :ledger-export/unencodable (detail (env/restore-ledger! target file))))
         (is (empty? (store/entries target)))))))
-
-(deftest ^{:stratum 2} test-marks-export-and-restore-as-written
-  (doseq [marks exportable-marks]
-    (let [s (env/memory-ledger)
-          file (export-path)
-          target (env/memory-ledger)
-          entry (assoc (keyed-entry bare-key) :entry/marks marks)]
-      (store/write-entry! s bare-key nil entry)
-      (is (= 1 (:ledger-export/count (env/export-ledger! s file))) (pr-str marks))
-      (is (= {:ledger-restore/written [bare-key] :ledger-restore/unchanged []} (env/restore-ledger! target file)))
-      (is (= entry (:ledger/entry (store/read-entry target bare-key)))))))
-
-(deftest ^{:stratum 2} test-a-set-of-1-and-1-0-cut-to-1-0-is-refused
-  (let [s (env/memory-ledger)
-        file (export-path)]
-    (store/write-entry! s bare-key nil (assoc (keyed-entry bare-key) :entry/marks #{1 1.0}))
-    (env/export-ledger! s file)
-    (rewritten! file (partial marked #{1.0}))
-    (is (= :ledger-export/digest-mismatch (detail (env/restore-ledger! (env/memory-ledger) file))))))
-
-(deftest ^{:stratum 2} test-a-date-changed-during-export-leaves-the-export-as-digested
-  (let [s (env/memory-ledger)
-        at (Date. 0)
-        file (export-path)
-        target (env/memory-ledger)]
-    (store/write-entry! s bare-key nil (assoc (keyed-entry bare-key) :entry/requested-at at))
-    (with-redefs [codec/encode (encode-then-change codec/encode at)]
-      (is (= 1 (:ledger-export/count (env/export-ledger! s file)))))
-    (is (= {:ledger-restore/written [bare-key] :ledger-restore/unchanged []} (env/restore-ledger! target file)))
-    (is (= (Date. 0) (:entry/requested-at (:ledger/entry (store/read-entry target bare-key)))))))

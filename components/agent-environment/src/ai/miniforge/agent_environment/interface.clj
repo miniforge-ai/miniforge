@@ -26,15 +26,12 @@
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.judge-settings :as judge-settings]
-   [ai.miniforge.agent-environment.ledger.file :as file-ledger]
-   [ai.miniforge.agent-environment.ledger.history-transfer :as history-transfer]
-   [ai.miniforge.agent-environment.ledger.journal :as journal-ledger]
-   [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
-   [ai.miniforge.agent-environment.ledger.transfer :as transfer]
+   [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.lifecycle.sweep :as sweep]
    [ai.miniforge.agent-environment.schema :as schema]
-   [ai.miniforge.agent-environment.validation :as v]))
+   [ai.miniforge.agent-environment.validation :as v]
+   [ai.miniforge.ledger-store.interface :as ledger-store]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -192,7 +189,7 @@
   "An empty ledger store held in memory. It does not survive its process:
    use it for tests and fake-backed runs only."
   []
-  (memory-ledger/create))
+  (ledger-store/memory-ledger))
 
 (defn ^{:stratum 0} file-ledger
   "A durable ledger store keeping one record file per key under `dir`,
@@ -204,7 +201,7 @@
    reads back as written; any other is refused as invalid input, since its
    file name could be another key's."
   [dir]
-  (or (v/check v/LocalPath dir) (file-ledger/create dir)))
+  (or (v/check v/LocalPath dir) (ledger-store/file-ledger dir)))
 
 (defn ^{:stratum 0} journal-ledger
   "A durable ledger store under `dir` that keeps every revision as a
@@ -213,7 +210,7 @@
    `file-ledger`, and refuses the same keys; a record changed, missing or
    out of place makes that key's ledger unavailable."
   [dir]
-  (or (v/check v/LocalPath dir) (journal-ledger/create dir)))
+  (or (v/check v/LocalPath dir) (ledger-store/journal-ledger dir)))
 
 (defn ^{:stratum 0} ledger-history
   "Every revision of key `k` in the journal ledger under `dir`, oldest
@@ -221,7 +218,7 @@
    whole chain verified; or the refusal naming the first record that does
    not hold."
   [dir k]
-  (or (v/check v/LocalPath dir) (journal-ledger/history dir k)))
+  (or (v/check v/LocalPath dir) (ledger-store/ledger-history dir k)))
 
 (defn ^{:stratum 0} export-ledger-history!
   "Write every key's history in the journal ledger under `dir` to `file`:
@@ -233,7 +230,7 @@
    :ledger-history/digest d}`, or the refusal for a chain that does not
    verify or a directory that cannot be read."
   [dir file]
-  (or (v/check v/LocalPath dir v/LocalPath file) (history-transfer/export! dir file)))
+  (or (v/check v/LocalPath dir v/LocalPath file) (ledger-store/export-ledger-history! dir file)))
 
 (defn ^{:stratum 0} restore-ledger-history!
   "Replay the history export in `file` into the journal ledger under `dir`,
@@ -248,7 +245,7 @@
    [k]}`; a refused write returns its anomaly with both lists so far, and
    restoring again finishes the job."
   [dir file]
-  (or (v/check v/LocalPath dir v/LocalPath file) (history-transfer/restore! dir file)))
+  (or (v/check v/LocalPath dir v/LocalPath file) (ledger-store/restore-ledger-history! dir file lease/misplaced?)))
 
 (defn ^{:stratum 0} sweep-orphans!
   "Delete every environment the provider holds at one of `acting`'s
@@ -290,7 +287,7 @@
    the store's own, or one for an entry with no single EDN form to write
    or digest."
   [store file]
-  (or (v/check v/LedgerStore store v/LocalPath file) (transfer/export! store file)))
+  (or (v/check v/LedgerStore store v/LocalPath file) (ledger-store/export-ledger! store file lease/misplaced?)))
 
 (defn ^{:stratum 0} restore-ledger!
   "Restore the export in `file` into ledger store `store`, overwriting
@@ -306,7 +303,7 @@
    anomaly carrying both lists so far, and restoring the same export again
    finishes the job."
   [store file]
-  (or (v/check v/LedgerStore store v/LocalPath file) (transfer/restore! store file)))
+  (or (v/check v/LedgerStore store v/LocalPath file) (ledger-store/restore-ledger! store file lease/misplaced?)))
 
 (defn ^{:stratum 0} fake-provider
   "An in-memory provider; `ai.miniforge.agent-environment.fake` documents

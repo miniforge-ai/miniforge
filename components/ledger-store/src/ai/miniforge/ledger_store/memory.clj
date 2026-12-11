@@ -15,12 +15,12 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.ledger.memory
+(ns ai.miniforge.ledger-store.memory
   "A ledger store in one atom: the compare-and-set and revision guarantees for
    one process's lifetime, so for tests and fakes, never a restartable controller."
   (:require
-   [ai.miniforge.agent-environment.interface.ledger :as ledger]
-   [ai.miniforge.agent-environment.refusal :as refusal]))
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]
+   [ai.miniforge.ledger-store.refusal :as refusal]))
 
 ;------------------------------------------------------------------------------ Layer 0
 

@@ -15,20 +15,20 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.ledger.disk
+(ns ai.miniforge.ledger-store.disk
   "File mechanics of the durable ledger stores, each returning its result
    or a ledger-unavailable anomaly: a key's record and lock files, records
-   in the `ledger.codec` EDN form, whole-record reads, publication forced to
+   in the `ledger-store.codec` EDN form, whole-record reads, publication forced to
    stable storage before it returns, by replacement or create-only, and a
    lock held against other threads and processes. A ledger export is one
    such file, written and read whole."
   (:require
-   [ai.miniforge.agent-environment.interface.ledger :as ledger]
-   [ai.miniforge.agent-environment.ledger.codec :as codec]
-   [ai.miniforge.agent-environment.ledger.printing :as printing]
-   [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.file-durability.interface :as durability]
+   [ai.miniforge.ledger-store.codec :as codec]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]
+   [ai.miniforge.ledger-store.printing :as printing]
+   [ai.miniforge.ledger-store.refusal :as refusal]
    [malli.core :as m])
   (:import
    [java.io File]

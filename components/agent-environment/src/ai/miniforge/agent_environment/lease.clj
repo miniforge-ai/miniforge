@@ -21,7 +21,7 @@
    reservation while it provisions, and which calls each ledger state
    admits. Pure functions over ledger entries; the controller applies them."
   (:require
-   [ai.miniforge.agent-environment.ledger.printing :as printing])
+   [ai.miniforge.agent-environment.lease-digest :as lease-digest])
   (:import
    [java.time Instant]))
 
@@ -158,15 +158,15 @@
    so a Date and an Instant for one moment digest alike, and the caller's
    printer settings do not change it."
   [request]
-  (printing/plain-content-hash (update request :environment/expires-at ->instant)))
+  (lease-digest/plain-content-hash (update request :environment/expires-at ->instant)))
 
 (defn ^{:stratum 1} same-request?
   "True when `entry` holds `request`'s digest in either form a reservation
-   was written in (`printing/stored-content-hashes`): the flat form
+   was written in (`lease-digest/stored-content-hashes`): the flat form
    `request-digest` writes, or the namespace-map form main wrote between
    #2757 and the return to the flat form."
   [entry request]
-  (contains? (printing/stored-content-hashes (update request :environment/expires-at ->instant))
+  (contains? (lease-digest/stored-content-hashes (update request :environment/expires-at ->instant))
              (:entry/request-digest entry)))
 
 (defn ^{:stratum 1} claim-expired?
@@ -177,8 +177,17 @@
   "The namespace for `request`'s key: the same key always names the same
    namespace, across generations and controller restarts."
   [request]
-  (let [digest (printing/plain-content-hash (mapv str (request-key request)))]
+  (let [digest (lease-digest/plain-content-hash (mapv str (request-key request)))]
     (str namespace-prefix (subs digest 0 namespace-hash-chars))))
+
+(defn ^{:stratum 1} misplaced?
+  "True when a controller would not read `record`'s entry under its key:
+   the entry's request, or its environment's lease, names another tenant,
+   run or task."
+  [{:ledger/keys [key entry]}]
+  (let [current (current-lease entry)]
+    (or (not= key (request-key (:entry/request entry)))
+        (and (some? current) (not= key (lease-key current))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

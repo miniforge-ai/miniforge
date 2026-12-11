@@ -15,9 +15,9 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-(ns ai.miniforge.agent-environment.ledger.history-transfer
+(ns ai.miniforge.ledger-store.history-transfer
   "API surface class 1: only this component's restore reads a history
-   export. Export copies every chain of a journal ledger (`ledger.journal`)
+   export. Export copies every chain of a journal ledger (`ledger-store.journal`)
    to one file as its records' stored text, with a digest. Restore reads
    and links every record as the journal does and compares each chain with
    the destination's before any write, then appends what the destination
@@ -26,13 +26,13 @@
    is reported by key and revision. The digest finds damage or edits, not
    a forger who recomputes it."
   (:require
-   [ai.miniforge.agent-environment.ledger.chain :as chain]
-   [ai.miniforge.agent-environment.ledger.chain-files :as chain-files]
-   [ai.miniforge.agent-environment.ledger.codec :as codec]
-   [ai.miniforge.agent-environment.ledger.disk :as disk]
-   [ai.miniforge.agent-environment.ledger.transfer :as transfer]
-   [ai.miniforge.agent-environment.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.ledger-store.chain :as chain]
+   [ai.miniforge.ledger-store.chain-files :as chain-files]
+   [ai.miniforge.ledger-store.codec :as codec]
+   [ai.miniforge.ledger-store.disk :as disk]
+   [ai.miniforge.ledger-store.refusal :as refusal]
+   [ai.miniforge.ledger-store.transfer :as transfer]
    [clojure.java.io :as io]
    [malli.core :as m]))
 
@@ -81,10 +81,10 @@
   (map vector (iterate inc 1) xs))
 
 (defn- ^{:stratum 0} misplaced-revision
-  "The revision of the first record whose entry a controller would not
-   read under the record's key; or nil."
-  [records]
-  (:ledger/revision (first (filter (every-pred :ledger/entry transfer/misplaced?) records))))
+  "The revision of the first record whose entry `misplaced?` says a reader
+   would not read under the record's key; or nil."
+  [misplaced? records]
+  (:ledger/revision (first (filter (every-pred :ledger/entry misplaced?) records))))
 
 (defn- ^{:stratum 0} chain-refusal
   "The export refusal for the chain refusal `replay`, keeping its detail, key and revision."
@@ -171,13 +171,13 @@
    record's digest; or the refusal naming its key and first bad revision:
    an unnameable key, or one naming another directory than its first
    record's, an unreadable, missing, unlinked or misplaced record."
-  [{k :ledger/key texts :history/records :as chain}]
+  [misplaced? {k :ledger/key texts :history/records :as chain}]
   (let [reads (mapv read-text texts)
         records (map :ledger/document reads)
         unread (some (fn [[revision read]] (when (nil? read) revision)) (numbered reads))
         gap (chain/first-gap (map :ledger/revision records))
         replay (chain/extended k nil {:chain/revisions [] :chain/records (numbered reads)})
-        misplaced (when-not (anomaly/anomaly? replay) (misplaced-revision records))]
+        misplaced (when-not (anomaly/anomaly? replay) (misplaced-revision misplaced? records))]
     (cond
       (nil? (chain-files/name-of k)) (transfer/invalid :ledger/unnameable-key {:ledger/key k})
       unread (transfer/invalid :history/invalid-record {:ledger/key k :ledger/revision unread})
@@ -220,11 +220,11 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} restore!
-  [dir file]
+  [dir file misplaced?]
   (let [dir (io/file dir)]
     (anomaly/let-ok [doc (transfer/read-export file)
                      _ (shape-failure doc)
-                     chains (first-refusal (mapv replayed (:ledger-history/chains doc)))
+                     chains (first-refusal (mapv (partial replayed misplaced?) (:ledger-history/chains doc)))
                      _ (content-failure doc)
                      held-keys (chain-files/chain-keys dir)
                      _ (first-refusal (mapv (partial exported-chain dir) held-keys))
