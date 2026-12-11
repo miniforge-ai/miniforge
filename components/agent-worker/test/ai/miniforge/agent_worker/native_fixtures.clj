@@ -96,7 +96,7 @@
 
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
-      (and (= :owner-unreadable missing) (str/includes? script "/owner'; [ -L")) (assoc ok :exec/exit 1)
+      (and (= :owner-unreadable missing) (str/includes? script "/owner'; while [ ! -e")) (assoc ok :exec/exit 1)
       (str/includes? script "while [ ! -e") (if (and (= :stream-present missing) (str/includes? script "out.jsonl")) not-found ok)
       (str/includes? script "& echo \"$!\")") (case missing
                                         :pid ok

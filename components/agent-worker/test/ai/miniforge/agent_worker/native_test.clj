@@ -249,6 +249,17 @@
       (let [[_ scripts] (steer claude-result)]
         (is (str/includes? (first scripts) "'--max-budget-usd' '1'"))
         (is (str/includes? (second scripts) "'--max-budget-usd' '0.75'"))))
+    (testing "given earlier turns rewritten to valid costs whose sum passes a long → refused as spent, nothing thrown"
+      (let [w (nf/native-world :worker/claude nil)
+            session (fx/start! w (fx/config :worker/claude :config/max-budget-usd 1) 1 prompt)
+            cost #(str/replace claude-result "0.25" %)]
+        (nf/write-stream! w claude-result)
+        (let [second (worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on.")]
+          (nf/write-stream! w (cost "9223372036854775807"))
+          (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/second-turn-dir "/out.jsonl") (cost "1"))
+          (is (= :anomalies.agent-worker/budget-exhausted
+                 (reason (worker/send-input! (:wc w) (:acting w) (:spend w) second "Go on."))))
+          (is (= 2 (count (nf/launched-scripts w)))))))
     (testing "given a first turn that spent the whole budget → refused, nothing launched"
       (let [[steered scripts] (steer (str/replace claude-result "0.25" "1.0"))]
         (is (= :anomalies.agent-worker/budget-exhausted (reason steered)))

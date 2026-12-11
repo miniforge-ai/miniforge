@@ -227,13 +227,15 @@
   "The config the turn after `turns` runs under: its budget less the cost
    the attempt's earlier turns reported, since the harness counts only the
    run it is given. Unchanged without a budget; refused when an earlier
-   turn's cost is unknown or unreadable, or nothing is left."
+   turn's cost is unknown or unreadable, or nothing is left. The costs are
+   summed with `+'`: the harness can rewrite earlier streams, and two valid
+   integer costs can pass a long, which must read as spent, not throw."
   [native handle config attempt turns]
   (if-let [budget (:config/max-budget-usd config)]
     (let [reads (mapv #(read-dir native handle (shell/run-dir (:config/workdir config) attempt %)) (range 1 (inc turns)))
           usages (map #(if (anomaly/anomaly? %) % (:stream/usage %)) reads)
           costs (map :usage/cost-usd usages)
-          spent (when (every? number? costs) (reduce + costs))]
+          spent (when (every? number? costs) (reduce +' costs))]
       (cond
         (some anomaly/anomaly? usages) (first (filter anomaly/anomaly? usages))
         (nil? spent) (refusal/reason-anomaly :anomalies.agent-worker/spend-unknown {})

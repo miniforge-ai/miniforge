@@ -168,9 +168,11 @@
   "Exits zero only when nothing, not even a dangling link, is at `path`. A
    path under a directory that cannot be searched also tests as missing, so
    absence counts only when the nearest existing ancestor is a directory
-   this user can search."
+   this user can search. A link on the way up, at `path` or above it, whose
+   target cannot be reached also tests as missing, so meeting one refuses
+   absence: the target may be under a directory this user cannot search."
   [path]
-  (str "p=" (quote-arg path) "; [ -L \"$p\" ] && exit 1; while [ ! -e \"$p\" ]; do q=\"${p%/*}\"; "
+  (str "p=" (quote-arg path) "; while [ ! -e \"$p\" ]; do [ -L \"$p\" ] && exit 1; q=\"${p%/*}\"; "
        "[ \"$q\" = \"$p\" ] && exit 1; p=\"${q:-/}\"; done; [ \"$p\" != " (quote-arg path) " ] && [ -d \"$p\" ] && [ -x \"$p\" ]"))
 
 ;------------------------------------------------------------------------------ Layer 2

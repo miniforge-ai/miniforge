@@ -55,11 +55,12 @@ expose real capability differences.
    session id that is not a non-blank string is skipped, since the next turn's session carries it.
 4. Capabilities differ: Claude steers between turns (`--resume`) and observes a budget; Codex does
    neither, so a spend grant with a cost ceiling refuses it.
-   `--max-budget-usd` bounds one run, so a resumed Claude turn gets the configured budget less
-   the cost the attempt's earlier turns reported; it is refused when an earlier turn reported no
-   cost (`spend-unknown`) or nothing is left (`budget-exhausted`). The stream is written inside
-   the environment, so a cost that is negative, NaN or infinite counts as unreported; an agent can
-   still understate an earlier turn's cost, which gives at most the configured budget again.
+   `--max-budget-usd` bounds one run, so a resumed Claude turn gets the configured budget less the
+   cost the attempt's earlier turns reported; it is refused when an earlier turn reported no cost
+   (`spend-unknown`) or nothing is left (`budget-exhausted`). The stream is written inside the
+   environment, so a cost that is negative, NaN or infinite counts as unreported, and costs are
+   summed without overflow, so valid costs whose sum passes a long read as spent; an agent can still
+   understate an earlier turn's cost, which gives at most the configured budget again.
 5. Preflight checks the CLI, a credential and `setsid` (not POSIX) inside the environment; any one
    missing fails the selected worker. The wrapper runs under `setsid`, which does not fork for a
    background job, so it leads its own process group whose id is the wrapper pid the controller
@@ -100,7 +101,9 @@ expose real capability differences.
    it removes its claim and staged inputs and exits 1, and a retry can launch. A read the provider
    reports as `:not-found` counts as absent only once a probe in the environment finds nothing there
    and finds the nearest existing ancestor a directory it can search (a path under an unsearchable
-   directory also tests as missing), since a provider can report other read failures that way; any
+   directory also tests as missing, and so does one under a link into it, so meeting a link whose
+   target cannot be reached refuses absence), since a provider can report other read failures that
+   way; any
    other answer returns the read failure. A process that leaves the group itself (its own `setsid`)
    is not tracked; releasing the environment is what stops it.
    A failed status line or stream read is returned as it is: inspect, usage and steering do not

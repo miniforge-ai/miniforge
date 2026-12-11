@@ -128,6 +128,9 @@
         (.setReadable locked false false)
         (is (not (zero? (:exit (sh/sh "sh" "-c" (shell/absent-script (str locked "/out.jsonl"))))))
             "a file under a directory this user cannot search")
+        (Files/createSymbolicLink (.toPath (io/file root "link")) (.toPath (io/file locked "child")) (make-array FileAttribute 0))
+        (is (not (zero? (:exit (sh/sh "sh" "-c" (shell/absent-script (str root "/link/out.jsonl"))))))
+            "a file under a link into a directory this user cannot search")
         (finally (.setReadable locked true false) (.setExecutable locked true false))))))
 
 (defn- ^{:stratum 0} decoy-group
