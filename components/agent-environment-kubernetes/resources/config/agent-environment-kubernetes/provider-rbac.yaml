@@ -7,7 +7,8 @@
 # namespaces are created, read (kube-system's UID names the cluster),
 # waited on and deleted; preflight reads /readyz, the RuntimeClass and the
 # eligible nodes, and the readiness judge the nodes' architectures. Pods are
-# created, read, waited on and exec'd into, and the readiness judge lists
+# created, read, waited on and exec'd into, a readiness check's own pod is
+# deleted once it ends, and the readiness judge lists
 # the namespace's workloads, Services, endpoints, Jobs and events, only
 # through a second ClusterRole, which the provider binds to its own account
 # in each namespace it creates, before it makes a pod there, so its token
@@ -55,6 +56,8 @@
 #     validatingadmissionpolicybinding/miniforge-agent-environment-provider-pods \
 #     validatingadmissionpolicy/miniforge-agent-environment-provider-rolebindings \
 #     validatingadmissionpolicybinding/miniforge-agent-environment-provider-rolebindings \
+#     validatingadmissionpolicy/miniforge-agent-environment-check-pods \
+#     validatingadmissionpolicybinding/miniforge-agent-environment-check-pods \
 #     configmap/miniforge-agent-environment-provider-placement
 #   <the enforcement check below>
 #   kubectl apply -n <namespace> -f <the pod access RoleBinding>
@@ -64,7 +67,8 @@
 # namespace labelled as the provider's and miniforge.ai/install-probe=true,
 # binds the pod access role there to the provider-probe account below, and,
 # impersonating that account, asks by server-side dry run for a namespace,
-# a RoleBinding and a pod that each policy must refuse, and for a pod
+# a RoleBinding and a pod that each policy must refuse, a pod labelled as a
+# readiness check that the check-pod policy must refuse, and for a pod
 # labelled as a parameter probe, which the pod policy must refuse naming
 # the digest of the parameter just applied; an API server reading an older
 # parameter names another digest. It goes on once every request is refused
@@ -403,6 +407,52 @@ spec:
         app.kubernetes.io/managed-by: miniforge-agent-environment
   validationActions: ["Deny"]
 ---
+# The readiness judge leaves out of its reading every pod labelled as a
+# readiness check, since the provider makes such a pod to run one check and
+# deletes it after. In a namespace labelled as the provider's, no one but
+# the provider may create a pod carrying that label or add it to a pod, so
+# no other pod can hide from the judge behind it; a controller's pods made
+# from a template carrying it are refused, and the judge reads that
+# refusal. The probe account is not exempt, so the enforcement check can
+# show the refusal. A pod that already carries the label, which only the
+# provider made, may still be updated, as the garbage collector may.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-check-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    namespaceSelector:
+      matchLabels:
+        app.kubernetes.io/managed-by: miniforge-agent-environment
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+  matchConditions:
+    - name: not-the-provider
+      expression: "request.userInfo.username != 'system:serviceaccount:miniforge-agent-environment:provider'"
+  validations:
+    - expression: >-
+        !(has(object.metadata.labels) && 'miniforge.ai/readiness-check' in object.metadata.labels) ||
+        (request.operation == 'UPDATE' && has(oldObject.metadata.labels) &&
+         'miniforge.ai/readiness-check' in oldObject.metadata.labels)
+      message: "only the provider may create a pod labelled as a readiness check or add that label to a pod"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  labels:
+    miniforge.ai/install-step: policy
+  name: miniforge-agent-environment-check-pods
+spec:
+  policyName: miniforge-agent-environment-check-pods
+  validationActions: ["Deny"]
+---
 # RBAC's bind check limits which role the provider can bind; it cannot say
 # where or to whom. The provider may create a RoleBinding only in a
 # namespace labelled as its own, only to its pod access role, and only for
@@ -514,9 +564,10 @@ metadata:
     miniforge.ai/install-step: policy
   name: miniforge-agent-environment-provider-pods
 rules:
+  # Delete removes a readiness check's own pod once the check ends.
   - apiGroups: [""]
     resources: ["pods"]
-    verbs: ["get", "list", "watch", "create"]
+    verbs: ["get", "list", "watch", "create", "delete"]
   # kubectl exec over WebSockets is a GET; newer API servers also require create.
   - apiGroups: [""]
     resources: ["pods/exec"]
