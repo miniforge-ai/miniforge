@@ -1,0 +1,51 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-run.interface
+  "API surface class 1 (internal EDN). The state model of a hosted job's run:
+   fsm machines for execution, environment, domain, delivery and each control,
+   and invariants across them, read from `config/job-run/model.edn`. Pure."
+  (:require
+   [ai.miniforge.job-run.model :as model]
+   [ai.miniforge.job-run.refusal :as refusal]
+   [ai.miniforge.job-run.schema :as schema]
+   [ai.miniforge.job-run.transition :as transition]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} admit
+  "A new run from `admission`, `{:run/id :run/workflow :run/created-at
+   :run/policy-revision}`: every dimension in its initial state, no
+   controls, revision 0. An :invalid-input anomaly for any other shape."
+  [admission]
+  (or (refusal/invalid schema/Admission admission)
+      (transition/admit model/model admission)))
+
+(defn ^{:stratum 0} transition
+  "`run` after `event`, which enters `:event/to` in `:event/dimension` at
+   `:event/at`. A control event names `:event/control-id`; the one that
+   queues it carries `:event/kind` and, for a decision kind,
+   `:event/decision`. Entering `:candidate` carries `:event/candidate-hash`.
+   A recorded event raises `:run/revision` by one and chains
+   `:run/history-hash`.
+
+   Otherwise an anomaly: :invalid-input for an event of another shape,
+   :not-found for a control the run lacks, :conflict for a transition the
+   machine lacks or for invariants the run would break (`:invariants`)."
+  [run event]
+  (or (refusal/invalid schema/Event event)
+      (transition/transition model/model run event)))
