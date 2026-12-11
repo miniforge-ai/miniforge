@@ -248,8 +248,8 @@
    and short of a pod for a third node; pods no controller owns, the
    provider's own among them, one being deleted and one tied to a
    StatefulSet by a reference that does not name it controller; six Jobs,
-   one with a pod; Services of every shape; and refusals both current and
-   stale."
+   one with a pod showing exec format error; Services of every shape; and
+   refusals both current and stale."
   [{:kind "Deployment" :metadata {:name "api" :uid "d1" :generation 2 :annotations {:deployment.kubernetes.io/revision "2"}}
     :spec {:replicas 2} :status {:observedGeneration 2}}
    {:kind "ReplicaSet" :metadata {:name "api-0" :uid "r0" :ownerReferences (controlled-by "Deployment" "d1")
@@ -313,7 +313,9 @@
    {:kind "Job" :metadata {:name "seed" :uid "j2"} :status {}}
    {:kind "Job" :metadata {:name "load" :uid "j3"} :status {:conditions [{:type "Complete" :status "True"}]}}
    {:kind "Job" :metadata {:name "steady" :uid "j4"} :spec {:parallelism 1} :status {:active 1}}
-   {:kind "Pod" :metadata {:name "steady-a" :ownerReferences (controlled-by "Job" "j4")} :status {:conditions ready-conditions}}
+   {:kind "Pod" :metadata {:name "steady-a" :ownerReferences (controlled-by "Job" "j4")}
+    :status {:containerStatuses [{:name "job" :state {:waiting {:reason "CrashLoopBackOff"}}
+                                  :lastState {:terminated {:reason "Error" :exitCode 255 :message exec-format-error}}}]}}
    {:kind "Job" :metadata {:name "batch" :uid "j5"} :spec {:parallelism 2 :completions 3} :status {:active 1 :succeeded 2}}
    {:kind "Job" :metadata {:name "paused" :uid "j6"} :spec {:suspend true}
     :status {:conditions [{:type "Suspended" :status "True"}]}}

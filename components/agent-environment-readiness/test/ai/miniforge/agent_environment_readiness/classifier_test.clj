@@ -129,6 +129,22 @@
                    (assoc error :error/container "exec /app: exec format error") (assoc error :error/source :source/stderr)]]
         (is (anomaly/anomaly? (verdict (errors-in #{bad}))) (str bad))))))
 
+(deftest ^{:stratum 1} test-a-job-pods-architecture-error-is-a-mismatch
+  (let [pod (assoc (get-in fx/evidence [:evidence/observed :observed/workloads 1 :workload/pods 0])
+                   :pod/architecture-errors #{{:error/container "migrate" :error/source :source/message}})
+        v (verdict (assoc-in fx/evidence [:evidence/observed :observed/jobs 0 :job/pods] [pod]))]
+    (is (= [false :reason/image-architecture-mismatch (reasons/exit-code :reason/image-architecture-mismatch)]
+           (outcome v)))
+    (is (= {:architecture/job.migrate #{(str (:pod/name pod) "/migrate message")}}
+           (into {} (for [s (:readiness/steps v) :when (:step/reason s)] [(:step/name s) (:step/causes s)]))))
+    (is (:readiness/ready? (verdict (assoc-in fx/evidence [:evidence/observed :observed/jobs 0 :job/pods] [])))
+        "a Job's pods without errors leave it to its completion")
+    (is (anomaly/anomaly? (verdict (assoc-in fx/evidence [:evidence/observed :observed/jobs 0 :job/pods]
+                                             [(update pod :pod/architecture-errors conj
+                                                      {:error/container "migrate" :error/source :source/message
+                                                       :error/text "exec /app: exec format error"})])))
+        "a Job pod's error text is no more evidence than a workload pod's")))
+
 (deftest ^{:stratum 1} test-failed-steps-name-what-they-saw
   (testing "an unready workload's pod reasons"
     (let [v (verdict (-> fx/evidence

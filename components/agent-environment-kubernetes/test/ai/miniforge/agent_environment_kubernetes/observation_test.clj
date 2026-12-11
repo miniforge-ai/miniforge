@@ -76,7 +76,10 @@
          (mapv (juxt :job/name :job/status) (:observed/jobs state))))
   (testing "each refusal once, only for a controller still listed and still short of pods: a Job short of its
             parallelism or of the completions it has left, and not suspended"
-    (is (= [fx/admission-refusal fx/quota-refusal fx/replica-refusal] (:observed/refusals state)))))
+    (is (= [fx/admission-refusal fx/quota-refusal fx/replica-refusal] (:observed/refusals state))))
+  (testing "each Job with the pods it controls"
+    (is (= [[] [] [] [#{{:error/container "job" :error/source :source/message}}] [] []]
+           (mapv #(mapv :pod/architecture-errors (:job/pods %)) (:observed/jobs state))))))
 
 (deftest ^{:stratum 1} test-an-architecture-error-decides-the-verdict-alone
   (let [declaration {:declaration/contract readiness/contract-version :declaration/timeout-seconds 60
@@ -99,3 +102,13 @@
         failed (filter :step/reason (:readiness/steps verdict))]
     (is (= :reason/dependency-unready (:readiness/reason verdict)) "the workload container's check passes")
     (is (= [[:workload-ready/pod.workload-ns-uid-1 #{"Error"}]] (mapv (juxt :step/name :step/causes) failed)))))
+
+(deftest ^{:stratum 1} test-a-job-pods-architecture-error-decides-the-verdict
+  (let [running (filterv #(= "steady" (:job/name %)) (:observed/jobs state))
+        observed (assoc state :observed/refusals [] :observed/services [] :observed/workloads [] :observed/jobs running)
+        verdict (readiness/classify command-declaration {:evidence/observed observed
+                                                         :evidence/results [{:result/check :up :result/exit-code 0}]
+                                                         :evidence/command-exit-code nil})
+        failed (into {} (comp (filter :step/reason) (map (juxt :step/name :step/causes))) (:readiness/steps verdict))]
+    (is (= :reason/image-architecture-mismatch (:readiness/reason verdict)) "not the running Job's dependency-unready")
+    (is (= {:architecture/job.steady #{"steady-a/job message"} :job-succeeded/steady #{}} failed))))

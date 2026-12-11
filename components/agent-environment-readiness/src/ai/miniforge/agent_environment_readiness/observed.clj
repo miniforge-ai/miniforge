@@ -19,7 +19,8 @@
   "What an environment's workloads look like, as any provider can report it:
    workloads with ready and desired counts, their pods' waiting and
    terminated reasons, image and node architectures, Services with their
-   ready endpoints, Jobs, and what admission refused."
+   ready endpoints, Jobs and optionally their pods, and what admission
+   refused."
   (:require
    [ai.miniforge.agent-environment-readiness.schema :as schema]))
 
@@ -58,12 +59,15 @@
    [:service/ports [:set {:min 1} schema/Port]]
    [:service/ready-endpoints [:set schema/NonBlank]]])
 
-(def ^{:stratum 0} Job
+;------------------------------------------------------------------------------ Layer 1
+
+(def ^{:stratum 1} Job
+  "A Job, whether it succeeded, failed or still runs, read from the Job alone; and optionally its pods, whose
+   architecture evidence counts as a workload's pods' does."
   [:map {:closed true}
    [:job/name schema/DnsSubdomain]
-   [:job/status [:enum :job/running :job/succeeded :job/failed]]])
-
-;------------------------------------------------------------------------------ Layer 1
+   [:job/status [:enum :job/running :job/succeeded :job/failed]]
+   [:job/pods {:optional true} [:vector Pod]]])
 
 (def ^{:stratum 1} Workload
   "A workload of a kind such as `deployment` or `statefulset`; a namespace may hold two kinds with one name."

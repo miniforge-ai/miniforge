@@ -18,10 +18,10 @@
 (ns ai.miniforge.agent-environment-kubernetes.observation
   "One read of an environment's namespace as the provider-neutral observed
    state: Deployments, StatefulSets, DaemonSets and pods no controller owns,
-   each with its pods; Services with their ready endpoints; Jobs; and the
-   pod creations admission refused. A pod belongs to the controller its
-   controller owner reference names. Pure: the provider makes the read and
-   passes its parsed List."
+   each with its pods; Services with their ready endpoints; Jobs with their
+   pods; and the pod creations admission refused. A pod belongs to the
+   controller its controller owner reference names. Pure: the provider
+   makes the read and passes its parsed List."
   (:require
    [ai.miniforge.agent-environment-kubernetes.objects :as objects]
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
@@ -125,12 +125,6 @@
                                             (mapcat :addresses))
                                   slices)})
 
-(defn- ^{:stratum 0} job-of [job]
-  {:job/name (get-in job [:metadata :name])
-   :job/status (cond (objects/condition? job "Complete") :job/succeeded
-                     (objects/condition? job "Failed") :job/failed
-                     :else :job/running)})
-
 (defn ^{:stratum 0} node-architectures
   "Each node's architecture by name from `node-query`'s output, nil for a node without the label."
   [out]
@@ -165,6 +159,18 @@
      :workload/ready (if ready? 1 0)
      :workload/pods [(pod-of architectures pod)]}))
 
+(defn- ^{:stratum 1} job-of
+  "A Job, how it ended from its conditions, and the pods it controls, whose evidence the classifier reads as a
+   workload's pods'."
+  [architectures items job]
+  (let [status (cond (objects/condition? job "Complete") :job/succeeded
+                     (objects/condition? job "Failed") :job/failed
+                     :else :job/running)
+        pods (filter #(objects/controlled-by? #{(objects/uid-of job)} %) (objects/of-kind "Pod" items))]
+    {:job/name (get-in job [:metadata :name])
+     :job/status status
+     :job/pods (mapv #(pod-of architectures %) pods)}))
+
 (defn- ^{:stratum 1} refusals
   "What admission said each time it refused a pod a controller made, for each controller still in the read and still
    short of pods: an event about a controller since fixed or deleted is no refusal now."
@@ -193,7 +199,7 @@
      :observed/refusals (refusals items)
      :observed/workloads (into controlled standalone)
      :observed/services services
-     :observed/jobs (mapv job-of (objects/of-kind "Job" items))}))
+     :observed/jobs (mapv #(job-of architectures items %) (objects/of-kind "Job" items))}))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
