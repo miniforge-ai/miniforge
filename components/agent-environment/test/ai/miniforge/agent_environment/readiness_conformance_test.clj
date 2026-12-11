@@ -88,11 +88,12 @@
     (is (= :check/passed outcome) (str id " " detail))))
 
 (deftest ^{:stratum 0} test-a-suite-without-a-run-count-that-sees-fails-the-uid-check
-  (doseq [checks-run [nil (constantly [])]]
-    (is (= :check/failed (:check/readiness-port-refuses-another-uid
-                          (into {} (map (juxt :check/id :check/outcome))
-                                (env/run-readiness-conformance {:make-provider env/fake-provider
-                                                                :checks-run checks-run})))))))
+  (with-redefs [fx/exec-timeout-ms 300]
+    (doseq [checks-run [nil (constantly [])]]
+      (is (= [:check/failed :check/failed]
+             ((juxt :check/readiness-port-refuses-another-uid :check/readiness-interrupt-unseen)
+              (into {} (map (juxt :check/id :check/outcome))
+                    (env/run-readiness-conformance {:make-provider env/fake-provider :checks-run checks-run}))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -290,8 +291,15 @@
               (fn [state target check] (recorded state target check) (blocked))
               #(env/fake-provider {:fake/fail-step :step/workload}) fake/checks
               {:acquired? false :running? true :unanswered? true}]]]
-      (with-redefs [world/checking! (sleep-check-as run)]
+      (with-redefs [world/checking! (sleep-check-as run) fx/exec-timeout-ms 300]
         (is (= [:check/failed before-interrupt]
                (detail-of (by-id (env/run-readiness-conformance {:make-provider make-provider :checks-run checks-run}))
                           :check/readiness-interrupt-unseen :before-interrupt))
             label)))))
+
+(deftest ^{:stratum 1} test-a-check-that-starts-late-within-its-budget-passes-the-interrupt-check
+  (let [checking world/checking!]
+    (with-redefs [world/checking! (fn [state target observed-fn exec-fn check timeout-ms]
+                                    (when (= :conformance-sleep (:check/name check)) (Thread/sleep 500))
+                                    (checking state target observed-fn exec-fn check timeout-ms))]
+      (is (= :check/passed (:check/readiness-interrupt-unseen (outcomes env/fake-provider)))))))

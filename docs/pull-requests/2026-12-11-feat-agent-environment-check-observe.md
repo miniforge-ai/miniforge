@@ -123,7 +123,8 @@ mistake.
       and the slack, on `:clock-ms`, with its timed-out result. A check that ends any other way, or
       that the suite had to interrupt, fails, as does a failed acquire;
    5. `readiness-interrupt-unseen`: a `sleep 20` command check is interrupted once `:checks-run` shows
-      it started, or after 200 ms at most, so the interrupt lands while it runs. It returns within
+      it started, waiting up to the 30 s budget the check is given, so a port that takes time to
+      resolve or fence its target is not interrupted before it starts. It returns within
       5 s as the port promises: `check-interrupted`, marked as an end that was not seen, with the
       interrupt flag set. A report that it stopped, another anomaly, a cleared flag, a throw or no
       answer fails. So does an interrupt that proves nothing in flight: the environment must have been
@@ -279,8 +280,8 @@ Open questions:
    a read or check that overruns on `:clock-ms` fails its bounded check. `within` reports a late answer
    but `on-time` gives no answer for it, and an interrupt of the caller reaches the call's thread. The
    interrupt check fails for a provider that gives the expected answer without running the probe, one
-   whose answer completes before the interrupt, and one that runs the check with nothing acquired. A
-   provider without the port fails
+   whose answer completes before the interrupt, and one that runs the check with nothing acquired, and
+   passes for one that starts its check 500 ms late. A provider without the port fails
    both port checks while cleanup and receipts still pass; a fake that reaches the absent Service
    fails the judge check, as does one whose every check fails; a port that runs a check for another
    UID fails the UID check. Each fake below passes the suite as it stood before the third review and
@@ -299,9 +300,9 @@ Open questions:
    `provider-threw` or `provider-interrupted`, typed and marked as an unseen end. Its admission stays
    marked unseen, its receipt is failed with that reason, and the flag is set only for the interrupt.
    The next exec and the release then succeed.
-7. The component's whole suite, run in one JVM: 246 tests, 1051 assertions, no failures.
+7. The component's whole suite, run in one JVM: 247 tests, 1052 assertions, no failures.
    The existing tests pass unchanged.
-8. Mutations, one at a time in one JVM, each reverted byte-identical: 105 mutants, each caught. In
+8. Mutations, one at a time in one JVM, each reverted byte-identical: 106 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
    exit code and the receipt reason; swap the check timeout's `min` for `max`; run a check past the
    deadline; swallow a provider anomaly; ignore the cap; allow one attempt too many or a pause with
@@ -336,8 +337,8 @@ Open questions:
    as returned, keeps no late answer or does not pass on its caller's interrupt; the bounded check takes
    any answer, is untimed or is not run; the judge, fenced reads or fenced checks run unbounded; the
    fenced check takes any answer for its own check; the bound on a check takes a late answer; the
-   declaration's timeout is fixed; and the interrupt check drops its acquired, running or unanswered
-   guard, or all three.
+   declaration's timeout is fixed; the interrupt check drops its acquired, running or unanswered
+   guard, or all three; and it stops waiting for the check to start after 200 ms again.
 9. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
@@ -357,7 +358,7 @@ Issue #2511; parent tracker issue #2439. Builds on #2752.
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1354 reportable lines. Review fixes to the port, judge! and suite contract.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1360 reportable lines. Review fixes to the port, judge! and suite contract.
 
 The port, the operation, its bounds, the retry and the conformance suite form one reviewable contract. The lines
 over 600 are review fixes to that contract: the failed-command fix, the recheck after the grant lookup, the

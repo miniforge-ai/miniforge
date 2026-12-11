@@ -265,22 +265,24 @@
    promises: a `check-interrupted` anomaly marked as an end that was not
    seen, with the thread's interrupt flag set. A report that it stopped, a
    throw, a cleared flag or no answer fails. The interrupt comes once
-   `checks-run` shows the check started, or after `interrupt-after-ms` at
-   most; it proves something only when the environment was acquired with
-   its UID, the count went up and no answer had come before it, so the
-   check fails without any of those."
+   `checks-run` shows the check started, or once the budget the check is
+   given has passed, so a port may take its time to start it; it proves
+   something only when the environment was acquired with its UID, the
+   count went up and no answer had come before it, so the check fails
+   without any of those."
   [w checks-run]
   (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
         own (target-of env)
         p (get-in w [:c :controller/provider])
+        budget fx/exec-timeout-ms
         before (runs-in checks-run p env)
         answer (promise)
-        running (doto (Thread. #(deliver answer (try [(protocol/run-check! p own fx/sleeping-check fx/exec-timeout-ms)
+        running (doto (Thread. #(deliver answer (try [(protocol/run-check! p own fx/sleeping-check budget)
                                                       (.isInterrupted (Thread/currentThread))]
                                                      (catch Throwable e [(str e) false]))))
                   (.setDaemon true))]
     (.start running)
-    (loop [polls (quot fx/interrupt-after-ms fx/start-poll-ms)]
+    (loop [polls (quot budget fx/start-poll-ms)]
       (when (and (pos? polls) (= before (runs-in checks-run p env)) (not (realized? answer)))
         (deref answer fx/start-poll-ms nil)
         (recur (dec polls))))
