@@ -64,7 +64,10 @@
       (is (= [0 0 {}] [(:run/revision run) (:run/attempt run) (:run/controls run)]))))
   (testing "given an admission naming a tenant or missing its policy revision → invalid"
     (doseq [bad [(assoc f/admission :run/tenant "tenant-a") (dissoc f/admission :run/policy-revision)]]
-      (is (= :invalid-input (:anomaly/type (job-run/admit bad)))))))
+      (is (= :invalid-input (:anomaly/type (job-run/admit bad))))))
+  (testing "given the exported Admission schema → it accepts what admit accepts and refuses what it refuses"
+    (is (m/validate job-run/Admission f/admission))
+    (is (not-any? #(m/validate job-run/Admission %) [{} (assoc f/admission :run/tenant "tenant-a") (dissoc f/admission :run/policy-revision)]))))
 
 (deftest ^{:stratum 0} test-events-are-checked
   (testing "given an event whose fields do not fit what it enters → invalid"

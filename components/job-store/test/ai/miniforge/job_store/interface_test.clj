@@ -22,6 +22,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-store.conformance-scenario :as sc]
    [ai.miniforge.job-store.interface :as job-store]
+   [ai.miniforge.job-store.interface.protocol :as protocol]
    [ai.miniforge.job-store.limits :as limits]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
@@ -37,6 +38,17 @@
 (def ^{:stratum 0} key-chars (:submission/max-idempotency-key-chars limits/loaded))
 
 (defn ^{:stratum 0} invalid? [result] (= :invalid-input (:anomaly/type result)))
+
+(defn ^{:stratum 0} spy
+  "A `JobStore` that records each call in the atom `calls` and answers nil."
+  [calls]
+  (reify protocol/JobStore
+    (create-run! [_ submission] (swap! calls conj [:create-run! submission]) nil)
+    (read-run [_ run-id] (swap! calls conj [:read-run run-id]) nil)
+    (list-runs [_ scope] (swap! calls conj [:list-runs scope]) nil)
+    (append-event! [_ run-id revision event] (swap! calls conj [:append-event! run-id revision event]) nil)
+    (run-history [_ run-id] (swap! calls conj [:run-history run-id]) nil)
+    (uncommitted-events [_ run-id] (swap! calls conj [:uncommitted-events run-id]) nil)))
 
 (defn ^{:stratum 0} under-locale
   "`(f)` with the JVM's default locale set to `tag`, restored after."
@@ -71,6 +83,18 @@
                     (job-store/append-event! s (sc/id 1) 7 {:event/to :running})
                     (job-store/read-run :not-a-store (sc/id 1))]]
       (is (invalid? result)))))
+
+(deftest ^{:stratum 1} admission-test
+  (let [calls (atom [])
+        s (spy calls)
+        submitted #(job-store/create-run! s (assoc (sc/submission ["t"] "k" :a 1) :submission/admission %))]
+    (testing "given an admission admit refuses → invalid, and the adapter is not called"
+      (is (every? invalid? (map submitted [{} (dissoc (sc/admission 1) :run/policy-revision)
+                                           (assoc (sc/admission 1) :run/tenant "t")])))
+      (is (= [] @calls)))
+    (testing "given an admission admit takes → the adapter is called"
+      (submitted (sc/admission 1))
+      (is (= [:create-run!] (map first @calls))))))
 
 (deftest ^{:stratum 1} scope-test
   (let [s (job-store/memory-store)]
