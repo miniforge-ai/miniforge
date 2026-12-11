@@ -35,9 +35,12 @@ Application: `job-service` only. Base branch: `main`. No new dependencies.
 
 ## Changes in Detail
 
-1. `access/allowed`: a denial is `forbidden` with no data but its code. Before returning it, `allowed` calls the
-   `:refusal-log` port with `{:refusal/action :refusal/acting :refusal/resource :refusal/decision}`, through
-   `injected/called`, so a log that throws changes nothing. The record holds no request body.
+1. `access`: a denial is `forbidden` with no data but its code, on two paths.
+   1. `allowed`, for an action the caller asked for (submit, inspect, events): before returning the refusal it calls
+      the `:refusal-log` port with `{:refusal/action :refusal/acting :refusal/resource :refusal/decision}`, through
+      `injected/called`, so a log that throws changes nothing. The record holds no request body.
+   2. `permitted`, the same decision without the log, for checks the caller did not ask for: discovery's filter and
+      a replay's read check.
 2. `service/submittable` replaces `published`. It asks the Authorizer for `:run/submit` first, then checks the
    catalog. A denial and an unpublished workflow both answer `unknown-workflow` with `{:workflow w}`. An Authorizer
    fault passes through. `submit!` calls it in place of the two old steps; `ceiling/above` still comes after.
@@ -68,7 +71,10 @@ Application: `job-service` only. Base branch: `main`. No new dependencies.
 3. Where the reason goes. No refusal or audit record exists for refusals in the job service, and it has no logger.
    A port keeps the reason out of every answer without adding a logging dependency to the application brick. The
    deployable composition PR wires `:refusal-log` to a log line; until then the reason is not kept anywhere.
-   Discovery also logs one record per catalog entry the caller may not submit.
+   Only a refusal of what the caller asked for is logged. Discovery asks the Authorizer once per published
+   workflow, so logging its filter would let any authenticated caller write one record per catalog entry with each
+   `GET /v1/workflows`, none of them a refusal of anything the caller tried. A replay's read check decides only
+   whether the answer holds the Job or the run id, and logs nothing either.
 4. `forbidden` is no longer an answer of any job-service operation: discovery drops denied entries, reads answer
    `not-found`, the replay receipt answers the run id only, and submit answers `unknown-workflow`. The code stays in
    `job-contract` for the controls PR, where a caller that may read a run but not control it can be told so. The
@@ -77,7 +83,8 @@ Application: `job-service` only. Base branch: `main`. No new dependencies.
 ## Testing Plan
 
 1. `submit_test`:
-   1. `hidden-workflow-test`: the three refusals of design note 1 are equal as values. The refusal carries only
+   1. `hidden-workflow-test`: the three refusals of design note 1 are equal as values, `:invalid-input`
+      `unknown-workflow`. The refusal carries only
       `{:workflow {:id "deploy" :version "2.0.0"} :job-service/error :invalid-request}`. The refusal log receives
       two records, one per Authorizer call, each with bob's id, deploy and `:denied/workflow-not-granted`, so the
       Authorizer was asked for the unpublished id too. A refusal log that throws leaves the refusal unchanged.
@@ -85,17 +92,24 @@ Application: `job-service` only. Base branch: `main`. No new dependencies.
       and of an unpublished one.
    3. `no-reason-reaches-a-caller-test`: with `:run/submit` and then `:run/read` denied, discovery, two submits,
       `inspect` and `events` for alice, bob, carol and erin give no answer whose printed form holds
-      `:decision/reason`. A `forbidden` from `access/allowed` holds only its code.
+      `:decision/reason`. A `forbidden` from `access/allowed` or `access/permitted` holds only its code.
    4. `refused-submit-test`: carol's submit and bob's deploy submit are `unknown-workflow`, not `forbidden`. An
       unpublished workflow and carol's submit, each asking above the cpu ceiling, are `unknown-workflow`, not
       `above-ceiling`.
    5. `ports-test`: a refusal log that is not a function is `invalid-ports`.
-2. Counts: see the PR body; `poly test project:js brick:job-service`.
-3. Mutants: 12 of 12 caught. A script applies each mutant, reloads the job-service namespaces, runs
+   6. `refusal-log-test`: discovery by carol, who may submit nothing, logs nothing; her refused submit logs one
+      record; alice's replay under an Authorizer that denies reads answers the run id and logs nothing; bob's
+      refused inspect and events of alice's run log one `:run/read` record each; an Authorizer that fails logs
+      nothing.
+2. Counts: 20 tests, 85 assertions, 0 failures across `submit_test`, `inspect_test` and `events_test`, the whole
+   job-service test suite, run as the mutant runner's baseline through the shared lock.
+3. Mutants: 18 of 18 caught. A script applies each mutant, reloads the job-service namespaces, runs
    `submit_test`, `inspect_test` and `events_test` in one JVM through the shared lock, and restores the file
    byte-identically (checked by SHA-256), after a baseline with no failures. Mutant 1 restores the old order and
    fails `hidden-workflow-test`. Mutants 10 to 12 were added after the pre-push review found the fault branch and
-   the ceiling order untested; the tests that catch them came with them. Files are under
+   the ceiling order untested; mutants 13 to 15 with the change that keeps discovery and replays out of the log;
+   mutants 16 to 18 after the second review found read logging, fault logging and the refusal's type untested.
+   The tests that catch them came with them. Files are under
    `components/job-service/src/ai/miniforge/job_service/`.
 
    | # | Mutant | File | Result |
@@ -112,10 +126,17 @@ Application: `job-service` only. Base branch: `main`. No new dependencies.
    | 10 | submittable: an Authorizer fault answers unknown-workflow | `service.clj` | caught |
    | 11 | submittable: no fault branch, so a fault on a published workflow passes and on an unpublished one is unknown | `service.clj` | caught |
    | 12 | submit!: the ceilings are checked before the Authorizer and the catalog | `service.clj` | caught |
+   | 13 | usable: discovery logs each workflow the Authorizer refuses again | `service.clj` | caught |
+   | 14 | receipt: a replay's read check logs its refusal | `service.clj` | caught |
+   | 15 | allowed: an allowed decision is logged as a refusal too | `access.clj` | caught |
+   | 16 | visible: a refused read is not logged | `service.clj` | caught |
+   | 17 | allowed: an Authorizer fault is logged as a refusal | `access.clj` | caught |
+   | 18 | submittable: the refusal's type is unauthorized | `service.clj` | caught |
 
 ## Size
 
-152 reportable lines of 600 (`bb pr-budget`), in one commit of 152 of 200 (`bb commit-budget`).
+212 reportable lines of 600 (`bb pr-budget`). Commits: 152, then the doc's size, then 90 for the change that keeps
+discovery and replays out of the refusal log, each under 200 (`bb commit-budget`).
 
 ## Deployment Plan
 

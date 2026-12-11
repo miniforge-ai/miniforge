@@ -94,7 +94,7 @@
         unpublished (bob-deploys {:workflows [(first f/catalog)]})
         allowed-unpublished (bob-deploys {:workflows [(first f/catalog)] :authorizer f/allowing})]
     (testing "given a published workflow bob may not submit, or one not published → equal refusals"
-      (is (= :anomalies.job-service/unknown-workflow (anomaly/subtype hidden)))
+      (is (= [:invalid-input :anomalies.job-service/unknown-workflow] ((juxt :anomaly/type anomaly/subtype) hidden)))
       (is (= (dissoc hidden :anomaly/at) (dissoc unpublished :anomaly/at) (dissoc allowed-unpublished :anomaly/at))))
     (testing "given either → the refusal carries only the workflow asked for"
       (is (= {:workflow {:id "deploy" :version "2.0.0"} :job-service/error :invalid-request} (:anomaly/data hidden))))
@@ -106,6 +106,33 @@
                   @logged))))
     (testing "given a refusal log that throws → the same refusal"
       (is (= (dissoc hidden :anomaly/at) (dissoc (bob-deploys {:refusal-log (fn [_] (f/throwing))}) :anomaly/at))))))
+
+(deftest ^{:stratum 0} refusal-log-test
+  (let [logged (atom [])
+        store (job-store/memory-store)
+        on (fn [authorizer] (job-service/service (f/ports {:store store :authorizer authorizer
+                                                           :refusal-log #(swap! logged conj %)})))
+        logged-as #(map (juxt :refusal/action (comp :acting/principal-id :refusal/acting)) @logged)]
+    (testing "given discovery by a principal with no submit grant → an empty list, nothing logged"
+      (is (= [] (job-service/workflows (on f/adapter) (f/as "carol"))))
+      (is (= [] @logged)))
+    (testing "given a submit the Authorizer refuses → one record"
+      (job-service/submit! (on f/adapter) (f/as "carol") "key-1" (f/body "a"))
+      (is (= [[:run/submit (f/id "carol")]] (logged-as))))
+    (testing "given a replay whose read the Authorizer refuses → the run id only, nothing more logged"
+      (let [run-id (get-in (job-service/submit! (on f/adapter) (f/as "alice") "key-2" (f/body "a"))
+                           [:job-service/job :run-id])]
+        (is (= run-id (:job-service/run-id (job-service/submit! (on (f/denying :run/read)) (f/as "alice") "key-2"
+                                                                 (f/body "a")))))
+        (is (= [[:run/submit (f/id "carol")]] (logged-as)))
+        (testing "then bob's inspect and events of alice's run → one :run/read record each"
+          (job-service/inspect (on f/adapter) (f/as "bob") run-id)
+          (job-service/events (on f/adapter) (f/as "bob") run-id nil)
+          (is (= [[:run/submit (f/id "carol")] [:run/read (f/id "bob")] [:run/read (f/id "bob")]] (logged-as))))))
+    (testing "given an Authorizer that fails → a fault, nothing logged"
+      (reset! logged [])
+      (is (= :fault (:anomaly/type (job-service/submit! (on f/faulty) (f/as "alice") "key-3" (f/body "a")))))
+      (is (= [] @logged)))))
 
 (deftest ^{:stratum 0} no-reason-reaches-a-caller-test
   (let [store (job-store/memory-store)
@@ -125,8 +152,9 @@
   (testing "given a denial → forbidden holds only its code, for whatever calls it next"
     (let [svc (job-service/service (f/ports {:authorizer (f/denying :run/submit)}))
           acting (access/acting svc (f/as "alice"))]
-      (is (= {:job-service/error :forbidden}
-             (:anomaly/data (access/allowed svc acting :run/submit (access/own-run acting (first f/catalog)))))))))
+      (doseq [check [access/allowed access/permitted]]
+        (is (= {:job-service/error :forbidden}
+               (:anomaly/data (check svc acting :run/submit (access/own-run acting (first f/catalog))))))))))
 
 (deftest ^{:stratum 0} adapter-fault-test
   (testing "an Authenticator that fails is a fault, not a caller refused"

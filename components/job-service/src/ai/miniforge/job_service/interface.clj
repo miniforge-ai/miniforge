@@ -120,10 +120,12 @@
    `inputs` is checked only as a JSON object. `:ceilings` caps each
    resource limit a submit asks for, and `:paging` sizes a page of
    events. `:now` returns the current `Instant` and `:run-id` a new run
-   id. `:refusal-log` is called with the record of each action the
-   Authorizer refuses, discovery's included: `:refusal/action`,
+   id. `:refusal-log` is called with the record of each request the
+   Authorizer refuses, a submit, inspect or events call: `:refusal/action`,
    `:refusal/acting`, `:refusal/resource` and `:refusal/decision`, which
-   holds the reason no caller is told; its answer is ignored. Left out,
+   holds the reason no caller is told; its answer is ignored. Discovery's
+   filter and a replay's read check log nothing, since neither refuses
+   what the caller asked for. Left out,
    they are the shipped ceilings and paging, the system clock, a random
    UUID and a log that keeps nothing."
   [max-workflows]

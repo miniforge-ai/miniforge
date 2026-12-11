@@ -87,7 +87,8 @@
    the run as it is now, so it needs the Authorizer's leave to read the
    run; without it, the answer holds only the run id."
   [svc acting {:job-store/keys [run created?]}]
-  (let [may-read (when-not created? (access/allowed svc acting :run/read (access/own-run acting (:run/workflow run))))
+  (let [may-read (when-not created?
+                   (access/permitted svc acting :run/read (access/own-run acting (:run/workflow run))))
         id-only {:job-service/run-id (:run/id run) :job-service/created? false}]
     (cond
       (= :anomalies.job-service/forbidden (anomaly/subtype may-read)) id-only
@@ -134,7 +135,7 @@
   "`found` with `descriptor` when the Authorizer lets `acting` submit a run
    of it; else `found` when it does not; else its fault, ending the reduce."
   [svc acting found descriptor]
-  (let [decision (access/allowed svc acting :run/submit (access/own-run acting descriptor))]
+  (let [decision (access/permitted svc acting :run/submit (access/own-run acting descriptor))]
     (cond
       (= :anomalies.job-service/forbidden (anomaly/subtype decision)) found
       (anomaly/anomaly? decision) (reduced decision)
