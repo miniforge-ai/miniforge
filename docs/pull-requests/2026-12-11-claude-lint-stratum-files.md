@@ -107,6 +107,12 @@ Fixes to the run 53 code:
    of stratum-lint's own code. Git aborts the commit on any nonzero exit,
    so the outcome is unchanged.
 
+Not changed: `tasks/stratum.clj` prints raw English prose, which rule 050
+(localization) does not allow, and no bb task has a message catalog to
+route it through (as `2026-12-04-fix-llm-probe-tls-trust.md` also notes).
+This PR moves the existing `--fix` failure line into `run-fix-step!` and
+adds no prose of its own. A catalog for bb tasks is separate work.
+
 ## Testing Plan
 
 1. `bb test:stratum-lint-files`: 5 tests, 9 assertions, 0 failures. With
