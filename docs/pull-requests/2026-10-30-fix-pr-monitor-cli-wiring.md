@@ -154,7 +154,7 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        keeps the keys of a role-file submission, so an agent could name a commit that already holds its credential
        as the base.
 19. A fix session must leave HEAD (its commit and the ref it names) and the PR branch where they were
-    (`fix-head/state`, read before and after each session). The push sends the PR branch, while the gates read only
+    (`fix-head/state`, read before and after each session). The push sent the PR branch, while the gates read only
     the changes from the commit the session started on. An agent that committed a credential and removed it in a
     second commit left a clean tree; the gates passed it, and the push carried the credential in its history. Now
     a moved HEAD or branch refuses the fix as `:fix-head-moved`, naming the commits the session added, with no
@@ -162,6 +162,31 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     git cannot read HEAD, no session starts (`:fix-head-unreadable`). The fix loop refuses rather than scanning
     the session's commits: the implementer returns file changes, from the worktree or its role file, and
     `commit-fix` makes the only commit the loop needs, so nothing in the fix path uses an agent commit.
+20. What the push sends is checked at the commit, not only after the session. A process the session left running
+    could still commit, rewrite a fix file, or move the branch between item 19's check and the push, and a clean
+    filter in the checkout's config could turn the fix's text into other blobs as it was staged; the push then
+    carried content the gates never read. `commit-fix` now only commits, and `run-fix-loop` then:
+    1. refuses the fix as `:fix-head-moved` unless the commit is one commit whose only parent is the recorded head
+       (`fix-head/unpushable-commits`: `git rev-list --parents <head>..<commit>`), naming the commits found;
+    2. runs the fix gates again on the commit's own files (`fix-head/commit-files`, the blobs as committed, so after
+       any clean filter) and refuses as `:fix-commit-rejected` when one fails;
+    3. pushes that commit by its id (`release/push-commit!`, `git push origin <commit>:refs/heads/<branch>`), a plain
+       fast-forward that a remote branch which moved rejects. Whatever a local ref names by then is not sent.
+
+    Both refusals end the loop: a later attempt would build on the unpushed commit and push it. The commit stays for
+    the operator. The gates read the commit, not the staged index, because a commit cannot change between the gates
+    and the push, while the index lock file can change before the commit. `fix-head` reads objects with
+    `--no-replace-objects`, as the gates already did: a replace ref could otherwise show the fix commit's parent as
+    the recorded head while the push sends the real history.
+21. Every git command the gates run disables hooks (`git-change/git-argv` adds `-c core.hooksPath=/dev/null`). The
+    secret gate's `git add -A` snapshot ran the checkout's `post-index-change` hook, in the monitor's environment,
+    before the fix was judged.
+22. Session cleanup no longer follows a link when it puts a role file back. A session could replace
+    `implement.edn`, or `.miniforge/`, with a link, so the restore wrote the saved bytes, or deleted a file, outside
+    the worktree. `readers/restore-role-files!` now leaves a role file alone when any entry on its path below the
+    worktree is a link (`readers/linked-entry`, read without following links) and returns those links; it writes
+    through a temp file in the same directory moved over the role file (`readers/replace-file!`), which replaces a
+    link rather than writing through it.
 
 ## Testing Plan
 
@@ -251,6 +276,28 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     Each of 2 to 7 fails with its guard removed, one mutant at a time: the env not passed to `sh`, only the branch
     compared, the branch or HEAD's ref not recorded, the artifact's base refs kept, the gates measured from HEAD,
     the session run without a readable HEAD.
+14. Change 20 is tested in `fix-loop-head-test` with a real bare origin; a step of the fix loop is wrapped to change
+    the worktree right after it.
+    1. `one-checked-commit-is-pushed-test`: the origin's branch is one commit on the recorded head.
+    2. `commits-after-the-session-are-not-pushed-test`: commits that add and remove the credential after the
+       session: refused as `:fix-head-moved`, naming them, and the origin is unchanged.
+    3. `a-merge-commit-is-not-pushed-test`: a `MERGE_HEAD` (no-ff) naming a commit already in the history makes the
+       fix commit a merge: refused, and the origin is unchanged.
+    4. `files-changed-after-the-gates-are-not-pushed-test`: a fix file rewritten with the credential after the
+       gates read it: refused as `:fix-commit-rejected`. `a-clean-filter-credential-is-not-pushed-test`: a clean
+       filter turns the fix's harmless text into the credential: refused, origin unchanged.
+    5. `push-sends-the-checked-commit-not-the-branch-test`: the local branch moved to a credential commit just
+       before the push: the origin gets the checked commit.
+    6. `a-replace-ref-does-not-hide-commits-test`: commits before the fix commit, hidden by `git replace --graft`:
+       refused, origin unchanged.
+
+    `release-executor.git-env-test/push-commit-sends-the-named-commit-test` covers `push-commit!`: the named commit
+    is sent, not the local branch; a ref name or a short id is refused; a non-fast-forward is rejected. Change 21:
+    `no-secrets-test/a-hook-the-checkout-names-does-not-run-test`. Change 22: `artifact-session-restore-test`, with
+    a linked role file, a linked `.miniforge/`, and `replace-file!` over a link; the outside file is never touched.
+    Each guard fails a test with it removed, one mutant at a time: the range check, the parent check, the push by
+    branch name, the second gate run (both the rewrite and the filter test), `--no-replace-objects` in `fix-head`,
+    the gate's hook setting, the restore's link check, and the restore's write through a link.
 
 ## Deployment Plan
 
@@ -258,8 +305,9 @@ No migration. Operators who want LLM classification and answers configure an HTT
 `anthropic-api` needs no `llm.model`; `openai-api`, `gemini-api`, `openrouter` and `openai-compat`
 still do, because the model policy has no default for them. Change-request fixes need the monitor to
 run in a clean checkout of the PR's head. Only one monitor fixes in a checkout at a time; while it does, another
-monitor's change requests for that checkout are refused and not retried. After a fix refused as `:fix-head-moved`,
-the checkout stays as the session left it, and the guard refuses later fixes until the operator restores it.
+monitor's change requests for that checkout are refused and not retried. After a fix refused as `:fix-head-moved`
+or `:fix-commit-rejected`, the checkout stays as it was left, unpushed commits included, and the guard refuses later
+fixes until the operator restores it.
 
 ## Related Issues/PRs
 
@@ -273,8 +321,10 @@ the checkout stays as the session left it, and the guard refuses later fixes unt
   `file-artifacts` still inherit the repository variables (`file_artifacts.clj` needs a split first); a
   `.cursor/mcp.json.unparseable.bak` copy the session makes of a non-JSON `mcp.json` stays in the worktree;
   capsule sessions do not yet restore their role files; the inner loop's built-in gates still read only
-  `:artifact/content`; change 19 covers what `commit-fix` pushes, not a push the agent's own tools make during the
-  session.
+  `:artifact/content`; strip push credentials from the session's environment: changes 19 and 20 cover what the
+  fix loop pushes, not a push the agent's own tools make during the session; run sessions without write access to
+  the git dir: a session that writes its config can name a filter or credential helper that git runs when the fix
+  loop stages, gates or pushes.
 
 ## Checklist
 
