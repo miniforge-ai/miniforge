@@ -104,8 +104,8 @@ line 156 to line 196 and then to line 189.
    `verify-gate-validation-test`, `verify-test` and
    `verify-output-limit-test`: 48 tests, 188 assertions, 0 failures,
    0 errors. Against the source without this change, 7 assertions fail:
-   every new one except the timed-out case, which passes both ways, and the
-   names test, whose rendering changed.
+   the four listing cases, the two redirect verdicts, and the names test,
+   whose rendering changed. The timed-out case passes both ways.
 2. The pattern on run 60's recorded verify output (502k characters) finds
    the error three times, two with its cause and one without, in about 5 ms
    under babashka; `compile-errors` keeps the one with its cause.
