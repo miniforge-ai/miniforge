@@ -33,4 +33,7 @@
   :classify/unknown-rule    "Unknown rule; manual review required"
 
   ;; Scan phase — violation current-value labels
-  :scan/missing-header      "(missing copyright header)"}}
+  :scan/missing-header      "(missing copyright header)"
+
+  ;; A scan that refused rules did not run them, so its findings are partial
+  :scan/rules-refused       "Scan incomplete: {count} rule(s) refused and not run"}}

@@ -22,12 +22,16 @@
    - requires `:base-ref`,
    - delegates to `scan` with `:since` populated from `:base-ref`,
    - never invokes `execute!` (the auto-fix path),
-   - returns the rendered comment vector + summary."
+   - returns the rendered comment vector + summary,
+   - fails with an anomaly when the scan refused a rule, as
+     `compliance-run!` does."
   (:require [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.compliance-scanner.interface :as scanner]
             [ai.miniforge.compliance-scanner.classify  :as classify-impl]
             [ai.miniforge.compliance-scanner.scan      :as scan-impl]
-            [ai.miniforge.compliance-scanner.execute   :as execute-impl]))
+            [ai.miniforge.compliance-scanner.execute   :as execute-impl]
+            [ai.miniforge.compliance-scanner.report    :as report-impl]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -130,6 +134,31 @@
                  (get-in result [:pr-review/comments 0
                                  :comment/payload :violation/pack-id])))
           (is (= 1 (get-in result [:pr-review/summary :total]))))))))
+
+(deftest ^{:stratum 2} refused-rule-fails-the-review
+  (testing "a scan that refused a rule fails the review even with findings: no
+            comments, and the anomaly carries the refusals"
+    (let [refused [(anomaly/anomaly :invalid-input "refused" {:rule/id :std/x})]]
+      (with-redefs [scan-impl/scan-repo (fn [_ _ _] (assoc fake-scan-result :rules-refused refused))]
+        (let [result (scanner/pr-review "/some/repo" ".standards" {:base-ref "origin/main"})]
+          (is (anomaly/anomaly? result))
+          (is (= :invalid-input (:anomaly/type result)))
+          (is (= refused (get-in result [:anomaly/data :rules-refused])))
+          (is (re-find #"1 rule\(s\) refused" (:anomaly/message result)))
+          (is (nil? (:pr-review/comments result))))))))
+
+(deftest ^{:stratum 2} refused-rule-fails-compliance-run
+  (testing "compliance-run! on a scan that refused a rule returns the anomaly and
+            writes no report"
+    (let [refused [(anomaly/anomaly :invalid-input "refused" {:rule/id :std/x})]
+          writes  (atom [])]
+      (with-redefs [scan-impl/scan-repo (fn [_ _ _] (assoc fake-scan-result :rules-refused refused))
+                    report-impl/write-report!    (fn [& args] (swap! writes conj args))
+                    report-impl/write-work-spec! (fn [& args] (swap! writes conj args))]
+        (let [result (scanner/compliance-run! "/some/repo" ".standards" {:rules :all})]
+          (is (anomaly/anomaly? result))
+          (is (= refused (get-in result [:anomaly/data :rules-refused])))
+          (is (empty? @writes)))))))
 
 (deftest ^{:stratum 2} pack-info-default
   (testing "no :pack-info supplied → default pack-id/version filled in"

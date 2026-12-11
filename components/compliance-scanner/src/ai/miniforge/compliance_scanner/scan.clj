@@ -55,7 +55,10 @@
        :terraform-plan  - plan output string for :plan-output rules
 
    Returns ScanResult map. A content-scan rule whose glob does not compile
-   is not run; its anomaly is listed under `:rules-refused`."
+   is not run, and a standards file that does not compile defines no rule;
+   `:rules-refused` lists the anomaly of each. A result carrying it is an
+   incomplete scan, so a caller reports the refusals and does not treat the
+   violations alone as the outcome."
   [repo-path standards-path opts]
   (let [start-ms   (System/currentTimeMillis)
         index      (repo-index/build-index repo-path)
@@ -67,9 +70,10 @@
         ;; pack-rule path -- opts may already carry a pre-compiled
         ;; pack (e.g. a caller batching multiple scans), in which case
         ;; that one is reused instead of compiling again.
+        compile-result (when-not (get opts :pack)
+                         (policy-pack/compile-standards-pack standards-path))
         compiled-pack (or (get opts :pack)
-                          (when-let [r (policy-pack/compile-standards-pack standards-path)]
-                            (when (:success? r) (:pack r))))
+                          (when (:success? compile-result) (:pack compile-result)))
         opts+pack     (cond-> opts compiled-pack (assoc :pack compiled-pack))
 
         ;; Resolve all rule configs (content-scan detection configs;
@@ -79,7 +83,9 @@
 
         ;; Content-scan rules use the detection config format (from pack-rule->detection-config)
         content-cfgs (filterv #(contains? % :detect-mode) all-cfgs)
-        refused      (filterv anomaly/anomaly? all-cfgs)
+        refused      (into (get compile-result :rules-refused [])
+                           (filter anomaly/anomaly?)
+                           all-cfgs)
 
         ;; Diff/plan rules use pack rule format directly
         pack-rules   (when compiled-pack

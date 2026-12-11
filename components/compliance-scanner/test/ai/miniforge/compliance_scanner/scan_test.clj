@@ -246,6 +246,26 @@
           (doseq [f (reverse (file-seq tmp-dir))]
             (.delete f)))))))
 
+(deftest ^{:stratum 1} scan-repo-refuses-a-standards-file-that-does-not-compile
+  (testing "compiling standards at scan time, a file that does not compile defines no
+            rule; the scan lists that rule under :rules-refused with the compile
+            error instead of dropping it, and refuses nothing else"
+    (let [tmp-dir (doto (io/file (System/getProperty "java.io.tmpdir")
+                                 (str "cs-compile-refusal-" (System/currentTimeMillis)))
+                    .mkdirs)]
+      (try
+        (write-temp-file! tmp-dir "good.mdc" "---\ndewey: \"001\"\n---\nBody")
+        (write-temp-file! tmp-dir "bad.mdc"
+                          "---\ndewey: \"001\"\nexcludeGlobs:\n  - \"vendor/{a,b\"\n---\nBody")
+        (let [path    (.getAbsolutePath tmp-dir)
+              refused (:rules-refused (scan/scan-repo path path {:rules :all}))]
+          (is (= [{:rule/id :std/bad :filename "bad.mdc"}] (mapv :anomaly/data refused)))
+          (is (re-find #"bad\.mdc: frontmatter excludeGlobs has 'vendor/\{a,b'"
+                       (:anomaly/message (first refused)))))
+        (finally
+          (doseq [f (reverse (file-seq tmp-dir))]
+            (.delete f)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} scan-repo-honours-rule-exclude-globs

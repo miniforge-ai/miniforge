@@ -22,10 +22,12 @@
 
    Layer 0: Schema/factory re-exports + single-phase entry points
             (scan, classify, plan, write-report!, write-work-spec!,
-            execute!, comment renderers)
+            execute!, comment renderers) + the incomplete-scan check
    Layer 1: Composite entry points (write-delta-report!, pr-review,
             compliance-run!)"
-  (:require [ai.miniforge.compliance-scanner.schema             :as schema]
+  (:require [ai.miniforge.anomaly.interface                      :as anomaly]
+            [ai.miniforge.compliance-scanner.messages           :as msg]
+            [ai.miniforge.compliance-scanner.schema             :as schema]
             [ai.miniforge.compliance-scanner.factory            :as factory]
             [ai.miniforge.compliance-scanner.scan               :as scan]
             [ai.miniforge.compliance-scanner.classify           :as classify]
@@ -153,9 +155,20 @@
 
    Returns ScanResult map. A content-scan rule whose `:file-globs` or
    `:exclude-globs` does not compile is not run; `:rules-refused` lists its
-   anomaly, which names the rule, key and pattern."
+   anomaly, which names the rule, key and pattern. A standards file that
+   does not compile is listed there too, with the compile error."
   [repo-path standards-path opts]
   (scan/scan-repo repo-path standards-path opts))
+
+(defn- ^{:stratum 0} incomplete-scan-anomaly
+  "An `:invalid-input` anomaly carrying the scan's `:rules-refused` and the
+   scan result when any rule was refused, nil otherwise. A refused rule was
+   not run, so zero violations from such a scan is not a pass."
+  [scan-result]
+  (when-let [refused (seq (get scan-result :rules-refused))]
+    (anomaly/anomaly :invalid-input
+                     (msg/t :scan/rules-refused {:count (count refused)})
+                     {:rules-refused (vec refused) :scan-result scan-result})))
 
 (defn ^{:stratum 0} classify
   "Add :auto-fixable? and :rationale to each violation.
@@ -267,7 +280,10 @@
                        if not supplied — callers SHOULD provide real values.
        :pack         - pre-compiled PackManifest (optional)
 
-   Returns:
+   Returns an `:invalid-input` anomaly when the scan refused any rule, with
+   the refusals under `:anomaly/data :rules-refused`: the review did not run
+   those rules, so it fails rather than report their absence as no findings.
+   Otherwise returns:
 
      {:pr-review/scan-result <ScanResult>
       :pr-review/classified  <vector of classified Violations>
@@ -293,20 +309,21 @@
                     {:opts _opts :anomaly :pr-review/missing-base-ref})))
   (let [scan-opts    (cond-> {:rules rules :since base-ref}
                        pack (assoc :pack pack))
-        scan-result  (scan repo-path standards-path scan-opts)
-        classified   (classify (:violations scan-result))
-        pi           (or pack-info {:pack/id "unknown" :pack/version "0.0.0"})
-        comment-recs (violations->comments classified pi)
-        total        (count classified)
-        auto-fix     (count (filter :auto-fixable? classified))]
-    {:pr-review/scan-result scan-result
-     :pr-review/classified  classified
-     :pr-review/comments    comment-recs
-     :pr-review/summary     {:total          total
-                             :auto-fixable   auto-fix
-                             :needs-review   (- total auto-fix)
-                             :files-affected (count (distinct (mapv :file classified)))
-                             :rules-violated (count (distinct (mapv :rule/id classified)))}}))
+        scan-result  (scan repo-path standards-path scan-opts)]
+    (or (incomplete-scan-anomaly scan-result)
+        (let [classified   (classify (:violations scan-result))
+              pi           (or pack-info {:pack/id "unknown" :pack/version "0.0.0"})
+              comment-recs (violations->comments classified pi)
+              total        (count classified)
+              auto-fix     (count (filter :auto-fixable? classified))]
+          {:pr-review/scan-result scan-result
+           :pr-review/classified  classified
+           :pr-review/comments    comment-recs
+           :pr-review/summary     {:total          total
+                                   :auto-fixable   auto-fix
+                                   :needs-review   (- total auto-fix)
+                                   :files-affected (count (distinct (mapv :file classified)))
+                                   :rules-violated (count (distinct (mapv :rule/id classified)))}}))))
 
 ;; Convenience orchestrator
 (defn ^{:stratum 1} compliance-run!
@@ -317,21 +334,24 @@
    - standards-path - string path to .standards dir
    - opts           - map with :rules (default :all), :since (optional)
 
-   Returns Plan map (also writes reports to disk)."
+   Returns Plan map (also writes reports to disk). When the scan refused
+   any rule, returns the `:invalid-input` anomaly `pr-review` returns and
+   writes nothing, so no report presents a partial scan as complete."
   [repo-path standards-path opts]
-  (let [scan-result  (scan repo-path standards-path opts)
-        classified   (classify (:violations scan-result))
-        the-plan     (plan classified repo-path)
-        timestamp    (.toString (java.time.Instant/now))
-        delta-report (factory/->delta-report
-                      repo-path
-                      standards-path
-                      timestamp
-                      (:summary the-plan)
-                      classified)]
-    (write-report! delta-report repo-path)
-    (write-work-spec! (:work-spec the-plan) repo-path)
-    the-plan))
+  (let [scan-result (scan repo-path standards-path opts)]
+    (or (incomplete-scan-anomaly scan-result)
+        (let [classified   (classify (:violations scan-result))
+              the-plan     (plan classified repo-path)
+              timestamp    (.toString (java.time.Instant/now))
+              delta-report (factory/->delta-report
+                            repo-path
+                            standards-path
+                            timestamp
+                            (:summary the-plan)
+                            classified)]
+          (write-report! delta-report repo-path)
+          (write-work-spec! (:work-spec the-plan) repo-path)
+          the-plan))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
