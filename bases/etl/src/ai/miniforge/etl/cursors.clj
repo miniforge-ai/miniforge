@@ -79,12 +79,13 @@
   (schema/failure :pipeline-run (msg/t :run/cursor-load-failed {:error error})))
 
 (defn- ^{:stratum 0} save-failure
-  "A watermark the run reached but could not write. `run` is kept so
-   the caller can still summarize and project what did execute."
-  [run error]
+  "A watermark the run reached but could not write. The run, and the
+   :execution/id a backend gave it, are kept so the caller can still
+   summarize and project what did execute, and name the execution."
+  [result error]
   (schema/failure :pipeline-run
                   (msg/t :run/cursor-save-failed {:error error})
-                  {:pipeline-run run}))
+                  (select-keys result [:pipeline-run :execution/id])))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -170,5 +171,8 @@
           saved (cursor-store/save-cursors
                  logger pipeline-path (:pipeline-run/connector-cursors run))]
       (if (schema/failed? saved)
-        (save-failure run (:error saved))
+        (save-failure result (:error saved))
         result))))
+
+(comment
+  (persist-cursors! nil "pipeline.edn" {:pipeline/mode :incremental} {:success? false}))
