@@ -93,26 +93,27 @@
    are pinned to their root values, which a default process already
    holds, so no digest moves on their account.
 
-   `*print-namespace-maps*` is pinned to true, so a map whose keys all
-   share one namespace prints `#:member{:role :admin}`, never
-   `{:member/role :admin}`. Babashka binds it true on every thread, and
-   clojure.main and the test runners bind it true on the calling thread,
-   so this is the form of every digest the `mf` CLI, which runs under
-   babashka, has stored. Unpinned, a JVM thread started without conveyed
-   bindings saw the root value false and gave the same value a second
-   digest.
+   `*print-namespace-maps*` is pinned to `namespace-maps?`. Under true a
+   map whose keys all share one namespace prints `#:member{:role :admin}`;
+   under false it prints `{:member/role :admin}`. Unpinned, the calling
+   thread chose: babashka binds it true on every thread, clojure.main and
+   the test runners bind it true on the calling thread, and a JVM thread
+   started without conveyed bindings sees the root value false. One value
+   had two digests.
 
-   Consequence: a caller that computed a digest with the var bound false,
-   on such a thread or by binding it itself, over a value holding such a
-   map at any depth, no longer gets that digest back. A value with no
-   such map hashes as before."
-  ^String [x]
+   `content-hash` pins true, the form of every digest the `mf` CLI, which
+   runs under babashka, has stored. `content-hash-flat-maps` pins false,
+   for digests stored by callers that bound it false themselves.
+   Consequence: a digest computed with the var false, over a value holding
+   such a map at any depth, is not what `content-hash` returns now. A
+   value with no such map prints alike either way."
+  ^String [namespace-maps? x]
   (binding [*print-length*         nil
             *print-level*          nil
             *print-meta*           false
             *print-dup*            false
             *print-readably*       true
-            *print-namespace-maps* true]
+            *print-namespace-maps* namespace-maps?]
     (pr-str x)))
 
 ;; Comparator
@@ -217,11 +218,12 @@
    compare; cross-type values fall back to string representation comparison
    under a stable type rank.
 
-   The fallback prints through `pinned-pr-str`. Under a caller's
-   `*print-length*` 1, map keys `{:a 1 :b 2}` and `{:a 1 :b 3}` would
-   both print `{:a 1, ...}`, compare equal, and the sorted map would
-   keep only one of them."
-  [a b]
+   The fallback prints through `pinned-pr-str`, under the same
+   `namespace-maps?` as the final text, so keys sort by the form that is
+   printed. Under a caller's `*print-length*` 1, map keys `{:a 1 :b 2}`
+   and `{:a 1 :b 3}` would both print `{:a 1, ...}`, compare equal, and
+   the sorted map would keep only one of them."
+  [namespace-maps? a b]
   (let [ra (type-rank a)
         rb (type-rank b)]
     (if (not= ra rb)
@@ -229,7 +231,8 @@
       (try
         (compare a b)
         (catch Exception _
-          (compare (pinned-pr-str a) (pinned-pr-str b)))))))
+          (compare (pinned-pr-str namespace-maps? a)
+                   (pinned-pr-str namespace-maps? b)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -268,19 +271,23 @@
    `--fix` cannot resolve, so the file was uncommittable while it
    stood. Same tests in the same order, so behavior is unchanged;
    `map-entry?` precedes `coll?`, and `set?` precedes both, because a
-   map entry and a set are also collections."
-  [x]
+   map entry and a set are also collections.
+
+   `namespace-maps?` reaches only the comparator: map keys and set
+   elements that are themselves maps sort by the text `pinned-pr-str`
+   prints for them under the same flag."
+  [namespace-maps? x]
   (cond
     (map? x)       (let [entries (mapv (fn [[k v]]
                                          [(if (inst? k) (inst->literal k) k)
-                                          (->canonical v)])
+                                          (->canonical namespace-maps? v)])
                                        x)]
                      (refuse-collapse! "Map has two keys" (mapv first entries))
-                     (into (sorted-map-by canonical-compare) entries))
-    (set? x)       (let [normalized (mapv ->canonical x)]
+                     (into (sorted-map-by (partial canonical-compare namespace-maps?)) entries))
+    (set? x)       (let [normalized (mapv (partial ->canonical namespace-maps?) x)]
                      (refuse-collapse! "Set has two elements" normalized)
-                     (into (sorted-set-by canonical-compare) normalized))
-    (map-entry? x) [(->canonical (key x)) (->canonical (val x))]
-    (coll? x)      (mapv ->canonical x)
+                     (into (sorted-set-by (partial canonical-compare namespace-maps?)) normalized))
+    (map-entry? x) [(->canonical namespace-maps? (key x)) (->canonical namespace-maps? (val x))]
+    (coll? x)      (mapv (partial ->canonical namespace-maps?) x)
     (inst? x)      (inst->literal x)
     :else          x))
