@@ -18,10 +18,12 @@
 (ns ai.miniforge.job-runner.interface
   "The job runner port: runs a hosted job's workflow. `start!` queues a
    launch and `shutdown!` stops the runner; the protocol in
-   `interface.protocol` states what every adapter guarantees. Both calls go
-   through the port, which checks the launch and the adapter's answer and
-   turns an adapter's throw into an `adapter-failed` fault."
+   `interface.protocol` states what every adapter guarantees, and
+   `check-adapter` checks an adapter against it. Both calls go through the
+   port, which checks the launch and the adapter's answer and turns an
+   adapter's throw into an `adapter-failed` fault."
   (:require
+   [ai.miniforge.job-runner.conformance :as conformance]
    [ai.miniforge.job-runner.port :as port]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -38,5 +40,19 @@
   [runner]
   (port/shutdown! runner))
 
+(defn ^{:stratum 0} check-adapter
+  "Every conformance check against the runner `harness` builds, as a vector
+   of `{:check/id kw :check/passed? b :check/expected x :check/actual y}`;
+   the adapter conforms when every check passed. `harness` is `{:build f
+   :concurrency n :capacity c}`: `(f script)` returns a new runner whose
+   workflows behave as the conformance `script` describes and whose
+   `shutdown!` returns within about a second, but waits long enough for a
+   run that has recorded its outcome to end; `n` runs run at once, and `c`,
+   more than `n`, launches running or queued fit before a start is
+   refused."
+  [harness]
+  (conformance/check-adapter harness))
+
 (comment
-  (start! nil {}))
+  (start! nil {})
+  (check-adapter {:build (fn [_] nil) :concurrency 1 :capacity 2}))
