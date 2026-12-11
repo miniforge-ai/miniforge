@@ -7,6 +7,7 @@
  :deps {org.clojure/clojure {:mvn/version "1.12.0"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
         ai.miniforge/caller-identity {:local/root "../../components/caller-identity"}
+        ai.miniforge/content-hash {:local/root "../../components/content-hash"}
         ai.miniforge/job-contract {:local/root "../../components/job-contract"}
         ai.miniforge/messages {:local/root "../../components/messages"}
         ai.miniforge/tenancy {:local/root "../../components/tenancy"}}}

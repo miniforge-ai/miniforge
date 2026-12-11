@@ -5,4 +5,9 @@
 {:caller-identity/messages
  {:anomalies.caller-identity/invalid-input "Caller identity inputs failed validation"
   :anomalies.caller-identity/adapter-failed "The identity adapter failed instead of returning a value or an anomaly"
-  :anomalies.caller-identity/invalid-adapter-output "The identity adapter returned a value outside its port's contract"}}
+  :anomalies.caller-identity/invalid-adapter-output "The identity adapter returned a value outside its port's contract"
+  :anomalies.caller-identity/invalid-directory "Reference directory is malformed or refers to entries it does not define"
+  :anomalies.caller-identity/unreadable-directory "Reference directory file could not be read as exactly one EDN value"
+  :anomalies.caller-identity/unknown-tenant "No tenant with this id is in the reference directory"
+  :anomalies.caller-identity/unknown-caller "No calling service with this id is in the reference directory"
+  :anomalies.caller-identity/not-delegated "This calling service may not act for this principal"}}
