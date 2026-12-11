@@ -12,19 +12,15 @@
    A call that fails, or an answer that does not parse, is a judge failure:
    one violation per rule asked about, never an empty result.
 
-   Layer 0: one judge call and its outcome; reading a repo file without
-            following a final link
+   Layer 0: one judge call and its outcome
    Layer 1: the single-rule and batched judge calls (over Layer 0)
    Layer 2: the repo-file variant of the single-rule call (over Layer 1)"
   (:require
+   [ai.miniforge.compliance-scanner.interface :as scanner]
    [ai.miniforge.semantic-analyzer.limits :as limits]
    [ai.miniforge.semantic-analyzer.parsing :as parsing]
    [ai.miniforge.semantic-analyzer.prompts :as prompts]
-   [ai.miniforge.semantic-analyzer.selection :as selection]
-   [slingshot.slingshot :refer [try+]])
-  (:import
-   [java.io File IOException]
-   [java.nio.file Files LinkOption OpenOption]))
+   [ai.miniforge.semantic-analyzer.selection :as selection]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,22 +44,6 @@
 
       :else
       {:raws raws})))
-
-(defn- ^{:stratum 0} read-unless-linked
-  "The text of repo file `f`, or ::link when `f` is now a symbolic link.
-   Selection left links out, so one here was put in place of the file after
-   selection. It is not followed: it could reach a file Git does not track,
-   such as an ignored `.env`, and send it to the judge. The open fails on
-   the link (ELOOP); any other I/O error is rethrown."
-  [^File f]
-  (try+
-   (with-open [in (Files/newInputStream (.toPath f)
-                                        (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))]
-     (slurp in))
-   (catch IOException e
-     (if (re-find #"ELOOP|Too many levels of symbolic links" (str (.getMessage e)))
-       ::link
-       (throw e)))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -103,13 +83,15 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} analyze-file-in-repo
-  "Analyze a single file from the repo against a rule. A file that became a
-   symbolic link after selection is not read or sent: it gets a
-   `:symlink` judge-failure violation, which blocks the rule like any file
-   the judge did not judge."
+  "Analyze a single file from the repo against a rule. Selection left
+   links out, so a file that is now a symbolic link, or under a directory
+   that is, was changed after selection. It is not read or sent, since it
+   could reach a file Git does not track, such as an ignored `.env`: it gets
+   a `:symlink` judge-failure violation, which blocks the rule like any
+   file the judge did not judge."
   [llm-client complete-fn repo-path rule f]
   (let [rel-path (selection/relativize repo-path f)
-        content  (read-unless-linked f)]
-    (if (= ::link content)
+        content  (scanner/read-in-repo repo-path rel-path)]
+    (if (= :linked content)
       [(parsing/judge-failure-violation rule rel-path :symlink rel-path)]
       (analyze-file llm-client complete-fn rule rel-path content))))

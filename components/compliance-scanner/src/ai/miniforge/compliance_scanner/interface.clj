@@ -36,7 +36,8 @@
             [ai.miniforge.compliance-scanner.execute            :as execute]
             [ai.miniforge.compliance-scanner.comments           :as comments]
             [ai.miniforge.compliance-scanner.exceptions-as-data :as exc-data]
-            [ai.miniforge.compliance-scanner.named-constants    :as named-const]))
+            [ai.miniforge.compliance-scanner.named-constants    :as named-const]
+            [ai.miniforge.compliance-scanner.symlink            :as symlink]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -121,6 +122,15 @@
 (def ^{:stratum 0} exceptions-as-data-rule-id
   "Stable rule id for the exceptions-as-data linter."
   exc-data/rule-id)
+
+(defn ^{:stratum 0} read-in-repo
+  "The UTF-8 text of `rel-path` under `repo-root`, or `:linked` when the
+   file, or a directory between the root and it, is a symbolic link at read
+   time, so it is not read. Any other I/O error, such as a missing file, is
+   thrown. A directory swapped for a link between the recheck and the open
+   is still followed: the JVM has no `openat`."
+  [repo-root rel-path]
+  (symlink/read-in-repo repo-root rel-path))
 
 (defn ^{:stratum 0} scan-exceptions-as-data
   "Run the exceptions-as-data linter against `repo-root`. Returns a map

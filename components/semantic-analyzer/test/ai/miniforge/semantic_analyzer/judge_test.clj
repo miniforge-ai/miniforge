@@ -103,3 +103,28 @@
         (testing "any other I/O error is rethrown"
           (is (thrown? NoSuchFileException
                        (sut/analyze-file-in-repo nil judge repo rule-t (io/file dir "gone.clj")))))))))
+
+(deftest ^{:stratum 1} analyze-file-in-repo-reads-nothing-under-a-directory-linked-after-selection-test
+  (testing "a selected file whose directory is replaced by a link to a directory outside the repo is not
+            read or sent: the real-path recheck catches the link above the file, which NOFOLLOW_LINKS does not"
+    (git-fixture/with-temp-dir
+      (fn [outside]
+        (git-fixture/write! outside "build.clj" "SECRET=1")
+        (git-fixture/with-git-repo
+          (fn [dir]
+            (git-fixture/write! dir "sub/build.clj" "(ns build)")
+            (git-fixture/git! dir "add" "sub/build.clj")
+            (let [repo     (str dir)
+                  selected (shell/with-sh-env (git-fixture/isolated-env dir)
+                             (vec (selection/select-files-for-rule repo rule-t)))
+                  sent     (atom [])
+                  judge    (fn [_ request] (swap! sent conj request) {:success true :content "[]"})]
+              (is (= ["sub/build.clj"] (mapv #(selection/relativize repo %) selected)))
+              (Files/delete (.toPath (io/file dir "sub/build.clj")))
+              (Files/delete (.toPath (io/file dir "sub")))
+              (git-fixture/link! dir "sub" outside)
+              (let [[v & more] (sut/analyze-file-in-repo nil judge repo rule-t (first selected))]
+                (is (nil? more))
+                (is (= [:std/test "sub/build.clj" :symlink]
+                       ((juxt :rule/id :file :semantic/judge-failure) v)))
+                (is (= [] @sent) "the judge was not called")))))))))
