@@ -28,9 +28,9 @@
    sleep` wrap."
   (:require
    [babashka.fs :as fs]
-   [babashka.process :as process]
    [clojure.string :as str]
    [ai.miniforge.cli.main.commands.pr-review :as pr-review]
+   [ai.miniforge.cli.main.commands.pr-review-monitor.base-ref :as pr-base]
    [ai.miniforge.cli.main.display :as display]
    [ai.miniforge.cli.messages :as messages]
    [ai.miniforge.dag-executor.interface :as dag]
@@ -39,24 +39,6 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 ;; ── helpers ──────────────────────────────────────────────────────────
-(defn- ^{:stratum 0} gh-pr-base-ref
-  "Resolve the base-branch ref for `pr-number` via `gh pr view`,
-   running in `worktree-path` so {owner}/{repo} resolves from the
-   git remote. Returns `\"origin/<base>\"` or nil on failure."
-  [worktree-path pr-number]
-  (try
-    (let [r (process/shell {:dir (str worktree-path)
-                            :out :string
-                            :err :string
-                            :continue true}
-                           "gh" "pr" "view" (str pr-number)
-                           "--json" "baseRefName"
-                           "--jq" ".baseRefName")]
-      (when (zero? (:exit r))
-        (let [name (str/trim (:out r ""))]
-          (when (seq name) (str "origin/" name)))))
-    (catch Throwable _ nil)))
-
 (defn- ^{:stratum 0} existing-shas-by-pr
   "For each PR in `prs`, look up the marker-bearing review SHAs.
    Returns a map keyed by `:pr/number`. PRs whose lookup fails get
@@ -70,15 +52,13 @@
    {}
    prs))
 
-;------------------------------------------------------------------------------ Layer 1
-
-(defn- ^{:stratum 1} review-one-pr!
+(defn- ^{:stratum 0} review-one-pr!
   "Bracket: ephemeral worktree at PR head SHA → run pr-review with
    --post against that worktree. Per-PR errors don't abort the pass
    — they're surfaced to the operator and we move on."
   [base-repo {:pr/keys [number sha url]} review-opts]
   (display/print-info (messages/t :pr/review-monitor-running {:n number :sha (subs sha 0 (min 7 (count sha)))}))
-  (let [base-ref (gh-pr-base-ref base-repo number)]
+  (let [base-ref (pr-base/gh-pr-base-ref base-repo number)]
     (cond
       (not base-ref)
       (display/print-error
@@ -103,9 +83,9 @@
                         :code (str (get-in r [:error :code]))
                         :message (or (get-in r [:error :message]) "")})))))))
 
-;------------------------------------------------------------------------------ Layer 2
+;------------------------------------------------------------------------------ Layer 1
 
-(defn- ^{:stratum 2} run-pass!
+(defn- ^{:stratum 1} run-pass!
   "One pass over the in-scope open PR set."
   [base-repo author review-opts]
   (let [r (pr-lifecycle/poll-open-prs base-repo author)]
@@ -130,10 +110,10 @@
           (doseq [pr needs-review]
             (review-one-pr! base-repo pr review-opts)))))))
 
-;------------------------------------------------------------------------------ Layer 3
+;------------------------------------------------------------------------------ Layer 2
 
 ;; ── command entry ────────────────────────────────────────────────────
-(defn ^{:stratum 3} pr-review-monitor-cmd
+(defn ^{:stratum 2} pr-review-monitor-cmd
   "CLI entry for `bb miniforge pr review-monitor`.
 
    v0: single-pass when `--once` (the only mode). The persistent
