@@ -54,15 +54,17 @@
 (defn ^{:stratum 0} authorize
   "`{:decision/allowed? b :decision/reason kw :decision/policy-revision s}` from
    `authorizer` for the tenancy ActingContext `acting` taking `action`, one of `actions`,
-   on `resource` (`:resource/tenant-id`, `:resource/owner-id`); else an anomaly. `s` is a
-   `PolicyRevision`. An adapter that allows an action on another tenant's run, or names a
-   revision outside `PolicyRevision`, is refused as invalid adapter output."
+   on `resource` (`:resource/tenant-id`, `:resource/owner-id`, and `:resource/workflow`,
+   `{:workflow/id :workflow/version}`); else an anomaly. A resource without a workflow is
+   invalid input. `s` is a `PolicyRevision`. An adapter that allows an action on another
+   tenant's run, or names a revision outside `PolicyRevision`, is refused as invalid
+   adapter output."
   [authorizer acting action resource]
   (port/authorize authorizer acting action resource))
 
 (def ^{:stratum 0} conformance-scenario
-  "The world `check-adapter` runs in: tenants, members with their grants, and the
-   principals each caller acts for."
+  "The world `check-adapter` runs in: tenants, members with their grants and the workflows
+   those cover, and the principals each caller acts for."
   scenario/scenario)
 
 (defn ^{:stratum 0} check-adapter
@@ -88,3 +90,9 @@
   [path]
   (anomaly/let-ok [directory (directory/read-edn path)]
     (reference-adapter directory)))
+
+(comment
+  (let [adapter (reference-adapter conformance-scenario)
+        material (fn [caller-id principal-id] {:material/caller-id caller-id :material/principal-id principal-id})]
+    [(remove :check/passed? (check-adapter {:build reference-adapter :material material}))
+     (authenticate adapter (material "app-a" (scenario/id "alice")))]))

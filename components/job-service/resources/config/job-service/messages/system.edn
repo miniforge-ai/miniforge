@@ -15,6 +15,13 @@
   :anomalies.job-service/invalid-ceilings "The resource ceilings config failed validation"
   :anomalies.job-service/unreadable-ceilings "The resource ceilings config is missing or is not EDN"
   :anomalies.job-service/port-failed "A port the job service was given threw, or answered a value of the wrong type"
+  :anomalies.job-service/invalid-cursor "The cursor is malformed; pass back a cursor the job service answered, or none"
+  :anomalies.job-service/cursor-ahead "The cursor is past the end of this run's event history"
+  :anomalies.job-service/cursor-diverged "The run's history at the cursor's position does not match the cursor; read again from the start"
+  :anomalies.job-service/unreadable-events-config "The event paging config is missing or is not EDN"
+  :anomalies.job-service/invalid-events-config "The event paging config failed validation"
+  :anomalies.job-service/unreadable-catalog "The workflow catalog config is missing or is not EDN"
+  :anomalies.job-service/invalid-catalog "The workflow catalog config failed validation"
   :anomalies.job-service/key-conflict "The idempotency key was already used for a different request"
   :anomalies.job-service/not-found "No run with this id is visible to the caller"
   :anomalies.job-service/not-write-ready "The job store did not take the write; retrying the same request with the same idempotency key is safe"}}

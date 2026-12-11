@@ -17,15 +17,17 @@
 ;; limitations under the License.
 (ns ai.miniforge.job-service.fixtures
   "The world the job service tests run in: caller-identity's conformance
-   scenario behind its reference adapter, one published workflow, a fixed
-   clock, counted run ids, and job stores that stop answering."
+   scenario behind its reference adapter, two published workflows, a fixed
+   clock, counted run ids, and job stores and Authorizers that stop
+   answering."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface :as caller-identity]
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-service.interface :as job-service]
    [ai.miniforge.job-store.interface :as job-store]
-   [ai.miniforge.job-store.interface.protocol :as store])
+   [ai.miniforge.job-store.interface.protocol :as store]
+   [clojure.string :as str])
   (:import
    [java.time Instant]
    [java.util UUID]))
@@ -38,7 +40,11 @@
 
 (def ^{:stratum 0} adapter (caller-identity/reference-adapter caller-identity/conformance-scenario))
 
-(def ^{:stratum 0} catalog [{:id "implement" :version "1.0.0" :input-schema {}}])
+(def ^{:stratum 0} catalog
+  "implement, which every principal's grants in the scenario cover, and
+   deploy, which only alice's cover. deploy is at 2.0.0, so a test sees
+   the version reach the Authorizer."
+  [{:id "implement" :version "1.0.0" :input-schema {}} {:id "deploy" :version "2.0.0" :input-schema {}}])
 
 (def ^{:stratum 0} ceilings
   "Ceilings below the shipped ones, so a test asks for each limit at and
@@ -52,8 +58,13 @@
   (reify identity/Authenticator
     (authenticate [_ _] (throw (ex-info "identity provider down" {})))))
 
+(def ^{:stratum 0} allowing
+  "An Authorizer that allows every action, on another tenant's run too."
+  (reify identity/Authorizer
+    (authorize [_ _ _ _] {:decision/allowed? true :decision/reason :granted/any :decision/policy-revision "r1"})))
+
 (defn ^{:stratum 0} throwing
-  "A clock, run id source or store call that fails."
+  "A clock, run id source, store call or Authorizer call that fails."
   []
   (throw (ex-info "port down" {})))
 
@@ -93,6 +104,32 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
+(def ^{:stratum 1} faulty
+  "An Authorizer whose policy engine fails."
+  (reify identity/Authorizer
+    (authorize [_ _ _ _] (throwing))))
+
+(defn ^{:stratum 1} deploy
+  "SubmitRequest JSON for the deploy workflow with input `task`."
+  [task]
+  (str/replace (body task) "\"id\":\"implement\",\"version\":\"1.0.0\"" "\"id\":\"deploy\",\"version\":\"2.0.0\""))
+
+(defn ^{:stratum 1} recording
+  "The reference Authorizer, which also adds each action it is asked
+   about, with the resource's workflow, to the atom `asked`."
+  [asked]
+  (reify identity/Authorizer
+    (authorize [_ acting action resource]
+      (swap! asked conj [action (:resource/workflow resource)])
+      (identity/authorize adapter acting action resource))))
+
+(def ^{:stratum 1} walk
+  "Events from admission to a validated candidate, as `job-run` takes them."
+  [{:event/dimension :execution :event/to :running :event/at t0}
+   {:event/dimension :domain :event/to :candidate :event/at t0 :event/candidate-hash (apply str (repeat 64 "a"))}
+   {:event/dimension :execution :event/to :completed :event/at t0}
+   {:event/dimension :domain :event/to :validated :event/at t0}])
+
 (defn ^{:stratum 1} denying
   "The reference Authorizer, except that it denies every `action`."
   [action]
@@ -119,15 +156,15 @@
     (uncommitted-events [_ run-id] (store/uncommitted-events inner run-id))))
 
 (defn ^{:stratum 1} raising
-  "A job store over `inner` whose `op`, `:create-run!` or `:read-run`,
-   throws."
+  "A job store over `inner` whose `op`, `:create-run!`, `:read-run` or
+   `:run-history`, throws."
   [inner op]
   (reify store/JobStore
     (create-run! [_ submission] (if (= :create-run! op) (throwing) (store/create-run! inner submission)))
     (read-run [_ run-id] (if (= :read-run op) (throwing) (store/read-run inner run-id)))
     (list-runs [_ scope] (store/list-runs inner scope))
     (append-event! [_ run-id revision event] (store/append-event! inner run-id revision event))
-    (run-history [_ run-id] (store/run-history inner run-id))
+    (run-history [_ run-id] (if (= :run-history op) (throwing) (store/run-history inner run-id)))
     (uncommitted-events [_ run-id] (store/uncommitted-events inner run-id))))
 
 (defn ^{:stratum 1} id
@@ -146,6 +183,13 @@
          overrides))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} walked
+  "Appends events `from` up to `to` of `walk` to run `run-id` in `store`,
+   which holds the ones before `from`."
+  [store run-id from to]
+  (doseq [revision (range from to)]
+    (job-store/append-event! store run-id revision (nth walk revision))))
 
 (defn ^{:stratum 2} as
   "The material principal `label` authenticates with, through the caller
