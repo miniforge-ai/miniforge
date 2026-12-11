@@ -108,9 +108,10 @@
                                  :prompt/enumeration-retry-max-turns
                                  6)}
                      monitor (assoc :progress-monitor monitor))]
-    (if on-chunk
-      (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
-      (llm/chat llm-client retry-prompt retry-opts))))
+    (or (artifact-session/cursor-allowlist-refusal nil llm-client retry-opts)
+        (if on-chunk
+          (llm/chat-stream llm-client retry-prompt on-chunk retry-opts)
+          (llm/chat llm-client retry-prompt retry-opts)))))
 
 (defn- ^{:stratum 0} invoke-reviewer-sessions
   [context llm-client user-prompt on-chunk systems monitor budget-usd max-turns]

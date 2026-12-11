@@ -24,13 +24,17 @@
    written through either, and keeps the file's mode. .cursor/cli.json's
    pre-session bytes are kept in memory, never in a file in the worktree.
    Cursor is not run when its role allowlist could not be installed where
-   Cursor starts, and the session
+   Cursor starts, or outside an artifact session, and the session
    directory is deleted without following links."
   (:require
    [ai.miniforge.agent.artifact-session :as session]
    [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
+   [ai.miniforge.agent.curator.evidence :as evidence]
    [ai.miniforge.agent.implementer.session :as impl-session]
    [ai.miniforge.agent.planner.session :as planner-session]
+   [ai.miniforge.agent.releaser :as releaser]
+   [ai.miniforge.agent.reviewer :as reviewer]
+   [ai.miniforge.agent.reviewer.llm-response :as llm-response]
    [ai.miniforge.agent.reviewer.session :as reviewer-session]
    [ai.miniforge.agent.submission-recovery :as recovery]
    [ai.miniforge.agent.tester :as tester]
@@ -70,7 +74,7 @@
     (get-in refusal [:anomaly :anomaly/data :reason])))
 
 (deftest ^{:stratum 0} every-session-returns-the-refusal-test
-  (testing "the implementer, planner, tester and submission retry return the refusal and never call the LLM"
+  (testing "the implementer, planner, tester, releaser and submission retry return the refusal and never call the LLM"
     (let [refusal {:success false :error {:type "cursor-allowlist-refused"}}
           calls (atom 0)
           call! (fn [& _] (swap! calls inc))
@@ -81,6 +85,7 @@
         (is (= refusal (impl-session/invoke-implementer-session s nil "p" "s" {} {} nil nil nil)))
         (is (= refusal (planner-session/invoke-planner-session s nil "p" "s" {} {} nil nil)))
         (is (= refusal (#'tester/invoke-tester-session s nil "p" {} {} nil {})))
+        (is (= refusal (#'releaser/invoke-releaser-session s nil "p" "s" {} {} nil)))
         (is (= refusal (:llm-result (recovery/run-recovery-session {:context {} :mcp-opts-fn (constantly {})})))))
       (is (zero? @calls)))))
 
@@ -264,6 +269,21 @@
       (session/cleanup-session! s)
       (is (zero? @calls))
       (is (= "{}\n" (slurp out))))))
+
+(deftest ^{:stratum 1} calls-outside-a-session-never-run-cursor-test
+  (testing "the enumeration retries and the curator's report return no Cursor result and never call the LLM"
+    (let [calls (atom 0)
+          ;; A well-formed answer, so that a call that did run would return a result.
+          call! (fn [& _] (swap! calls inc)
+                  {:success true :content "```clojure\n{:review/decision :approved :review/summary \"ok\" :review/issues []}\n```"})
+          cursor (llm/create-client {:backend :cursor})]
+      (with-redefs [llm/chat call! llm/chat-stream call!]
+        (is (= :missing (refusal-reason (#'reviewer/invoke-enumeration-retry-session cursor "p" nil "s" nil))))
+        (is (zero? @calls) "split retry")
+        (is (nil? (llm-response/recover-review-enumeration cursor {} nil "p" "prior")))
+        (is (zero? @calls) "single retry")
+        (is (nil? (#'evidence/try-llm-chat cursor "s" "p")))
+        (is (zero? @calls) "curator")))))
 
 (deftest ^{:stratum 1} default-session-teardown-keeps-a-linked-directory-test
   (testing "no workdir, .codex replaced with a link to an outside directory: the outside file survives teardown"
