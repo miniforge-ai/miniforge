@@ -143,13 +143,16 @@
 (defn- ^{:stratum 0} observe-bounded
   "A read of the acquired environment given a short budget returns within
    it, give or take the slack, on `clock-ms`: a state or an anomaly. A
-   failed acquire proves nothing, so it fails."
+   failed acquire proves nothing, so it fails. The read runs `fx/within`
+   the budget and slack of wall-clock time, so a read that never returns
+   fails the check then instead of holding the suite."
   [w clock-ms]
   (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
         target {:target/namespace (:environment/namespace env) :target/uid (:environment/uid env)
                 :target/generation (get-in env [:environment/lease :lease/generation])}
         started (clock-ms)
-        answer (protocol/observe-state (get-in w [:c :controller/provider]) target fx/observe-budget-ms)
+        answer (fx/within (+ fx/observe-budget-ms fx/observe-slack-ms)
+                          #(protocol/observe-state (get-in w [:c :controller/provider]) target fx/observe-budget-ms))
         ms (- (clock-ms) started)]
     (fx/result :check/readiness-observe-bounded
                (and (some? (:environment/uid env))
@@ -173,6 +176,13 @@
   :isolation/shared-kernel)
 
 (defn- ^{:stratum 0} call-once [f] (f))
+
+(defn- ^{:stratum 0} answered-in
+  "`check` run `fx/within` `ms`: failed as `id` when it has not answered by then, its thread interrupted."
+  [id ms check]
+  (fn [w]
+    (let [result (fx/within ms #(check w))]
+      (if (= fx/no-answer result) (fx/result id false {:no-answer-ms ms}) result))))
 
 (defn- ^{:stratum 0} checked
   "Run check `id` on `w`, then release everything it acquired; returns the
@@ -275,12 +285,14 @@
 (defn ^{:stratum 2} run-readiness
   "The readiness port's suite, apart from `run` until every provider has the port; `run`'s options and shape,
    plus `:checks-run`, `(checks-run provider namespace)`: the checks the provider has run in `namespace`,
-   and `:clock-ms`, the clock a bounded read is timed on, the JVM's monotonic clock unless given."
+   and `:clock-ms`, the clock a bounded read is timed on, the JVM's monotonic clock unless given. Each
+   check that has not answered after `fx/check-answer-ms` fails, so a port that never returns fails
+   the suite instead of holding it."
   [{:keys [make-provider checks-run] :as opts}]
   (let [fresh #(fx/world (make-provider) (get opts :isolation default-isolation))
         runs [[:check/judge-reads-state-and-runs-checks #(judged % (get opts :await-ready call-once)) (fresh)]
               [:check/readiness-port-refuses-another-uid #(readiness-port-fenced % checks-run) (fresh)]
               [:check/readiness-observe-bounded #(observe-bounded % (get opts :clock-ms fx/monotonic-ms)) (fresh)]
               [:check/readiness-interrupt-unseen #(interrupt-unseen % checks-run) (fresh)]]
-        outcomes (mapv checked runs)]
+        outcomes (mapv (fn [[id check w]] (checked [id (answered-in id fx/check-answer-ms check) w])) runs)]
     (conj (mapv first outcomes) (receipts-unqualified (mapv last runs)) (cleanup-confirmed (mapv second outcomes)))))

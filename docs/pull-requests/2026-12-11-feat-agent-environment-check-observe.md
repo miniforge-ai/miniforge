@@ -124,6 +124,13 @@ mistake.
       answer fails;
    5. receipts valid and unqualified, and cleanup confirmed, as in `run`.
 
+   The suite itself cannot hang on a port that never returns. The bounded read runs on a daemon
+   thread for its budget and slack of wall-clock time (`fixtures/within`), then the thread is
+   interrupted and the check fails with no answer. Each readiness check runs the same way under
+   `fixtures/check-answer-ms` (10 minutes, past every budget a check gives the port), so a check
+   whose judge or fenced call waits on such a port fails there, and the cleanup still runs. The
+   interrupt check already stopped waiting after `interrupt-answer-ms`.
+
 ## Design Notes
 
 One operation, `judge!`, rather than separate check and observe operations on the controller: nothing
@@ -162,6 +169,17 @@ change on their own, such as `job-failed`, are still retried; see the open quest
 The receipt's reason is the verdict's reason, such as `:reason/check-failed`, on an applied receipt:
 the judge ran, and the verdict is its result. Refusals and provider failures are receipted refused or
 failed as for any leased call.
+
+The controller trusts the port's timeout: it runs no watchdog thread per call. Every port call carries
+a budget, and the readiness suite is the gate on keeping it: `readiness-observe-bounded` for a read and
+`readiness-interrupt-unseen` for a check, both now bounded themselves. A watchdog would add a thread per
+call, and abandoning a call does not stop the provider's work, so it could only report what the
+unseen-end mark already reports. A call that never answers also blocks no cleanup. Release does not
+wait on in-flight admissions: a verified release ends every call admitted in the environment and drops
+their admissions, and a cancel meanwhile reports its stop uncertain. A test holds a judge call in its
+read, then cancels (uncertain) and releases (applied, the entry released with nothing in flight); the
+read returns later and the call is receipted failed. Exec works the same way on main
+(`test-an-exec-outliving-its-environment-still-returns`), so no admission needs to lapse for either.
 
 Limits of this change:
 
@@ -235,8 +253,16 @@ Open questions:
    15. with the file and journal ledgers, another thread interrupts the caller while the settling write
       runs: a ready check is receipted applied with its admission cleared, a check whose end is unseen
       is receipted failed with its mark written, and the caller returns with the flag set. Before the
-      fix both writes failed.
-4. `readiness_conformance_test`: the fake passes `run-readiness`. A provider without the port fails
+      fix both writes failed;
+   16. while a judge call's read has not returned, its admission is in flight, a cancel is
+      uncertain, and a release is applied and leaves the entry released with nothing in flight. The
+      read then returns, and the call ends failed and is receipted.
+4. `readiness_conformance_test`: the fake passes `run-readiness`. `within` returns a value, rethrows a
+   throw, and for a call still running at its bound returns no answer with its daemon thread
+   interrupted. A fake whose read never returns fails the bounded read at its own bound, and the judge
+   and fenced checks at the suite's bound on a check, while cleanup is still confirmed; one whose
+   command check never returns, even when interrupted, fails the interrupt check at its bound. Both
+   suites finish. A provider without the port fails
    both port checks while cleanup and receipts still pass; a fake that reaches the absent Service
    fails the judge check, as does one whose every check fails; a port that runs a check for another
    UID fails the UID check. Each fake below passes the suite as it stood before the third review and
@@ -255,9 +281,9 @@ Open questions:
    `provider-threw` or `provider-interrupted`, typed and marked as an unseen end. Its admission stays
    marked unseen, its receipt is failed with that reason, and the flag is set only for the interrupt.
    The next exec and the release then succeed.
-7. The component's whole suite, run in one JVM: 237 tests, 1015 assertions, no failures.
+7. The component's whole suite, run in one JVM: 241 tests, 1029 assertions, no failures.
    The existing tests pass unchanged.
-8. Mutations, one at a time in one JVM, each reverted byte-identical: 83 mutants, each caught. In
+8. Mutations, one at a time in one JVM, each reverted byte-identical: 88 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
    exit code and the receipt reason; swap the check timeout's `min` for `max`; run a check past the
    deadline; swallow a provider anomaly; ignore the cap; allow one attempt too many or a pause with
@@ -285,7 +311,9 @@ Open questions:
    For the fourth review `leased` drops the catch; the thrown interrupt is caught as any throw or
    leaves the flag clear; a plain throw is cleared as ended; the thrown anomaly is always a fault. The
    fake's exec sleeps again; its `sleep` ignores the budget, accepts a negative duration, reads a
-   timeout as an exit, waits the whole sleep on a timeout, or ignores `:fake/wait!`.
+   timeout as an exit, waits the whole sleep on a timeout, or ignores `:fake/wait!`. For the fifth
+   review the bounded read runs without its own bound, a readiness check without the suite's, and
+   `within` leaves the thread uninterrupted, returns a throw, or runs on a thread that is not a daemon.
 9. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
@@ -305,11 +333,11 @@ Issue #2511; parent tracker issue #2439. Builds on #2752.
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1125 reportable lines. Review fixes to the port, judge! and suite contract.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1216 reportable lines. Review fixes to the port, judge! and suite contract.
 
 The port, the operation, its bounds, the retry and the conformance suite form one reviewable contract. The lines
 over 600 are review fixes to that contract: the failed-command fix, the recheck after the grant lookup, the
 overflow-safe conversions, the read budget, the fake's interrupt handling and in-flight count for checks,
 settling a leased call where no interrupt reaches it, the observed namespace check, port checks that fail
-when they prove nothing, a suite whose tests do not sleep, a fake whose `sleep` keeps to its budget, and
-a provider throw settled in `leased`, with their tests.
+when they prove nothing, a suite whose tests do not sleep, a fake whose `sleep` keeps to its budget,
+a provider throw settled in `leased`, and a suite that cannot hang on a port that never returns, with their tests.
