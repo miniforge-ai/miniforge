@@ -17,8 +17,8 @@ pod policy left the runtime class and placement to the token holder. This PR:
    the installer derives from the provider's runtime settings, and refuse every other placement
    field;
 3. adds `install-access!`, which refuses an API server older than 1.30, installs the policies and the
-   parameter, checks that the API server enforces the policies, binds pod access in namespaces made
-   under the earlier grant, and only then applies the grant.
+   parameter, checks that the API server enforces the policies and reads the parameter just applied,
+   binds pod access in namespaces made under the earlier grant, and only then applies the grant.
 
 API surface class: additive (`install-access!` in the component interface; a new provision step,
 `:step/pod-access`).
@@ -76,16 +76,21 @@ tolerate the control-plane taint or set affinity.
       there. Each policy's match condition names it beside the provider. The pod access role
       moves from the grant step to the policy step, so the enforcement check can bind it before
       the grant.
+   9. The pod policy's first validation refuses any pod labelled `miniforge.ai/parameter-probe`,
+      which no provider pod carries. Its `messageExpression` appends the parameter's `digest`, so
+      the refusal shows which parameter the API server reads. Without a `digest` key the
+      expression fails and the plain message, naming no digest, is used.
 2. `manifests.clj`: `pod-access-manifest`, the RoleBinding, built by `pod-access-binding`, which the
    backfill also uses.
 3. `provider.clj`: provision creates the RoleBinding after the namespace and before the pod; a
    refused or lost binding create stops before the pod.
 4. `access.clj` (new): derives the parameter from the settings and each RuntimeClass's own
-   scheduling. It runs the install, stopping at the first failure:
+   scheduling, with a `digest` key holding the content hash (the `content-hash` component) of its
+   other entries. It runs the install, stopping at the first failure:
    1. read `kubectl version -o json` and refuse a server older than 1.30 (`server-unsupported`);
    2. read the classes, apply the policy step, apply the parameter;
    3. look up all three policies, their bindings and the parameter;
-   4. run the enforcement check (`enforcement.clj`);
+   4. run the enforcement check (`enforcement.clj`) with the digest just applied;
    5. backfill: apply the pod access RoleBinding in each namespace labelled as the provider's, except
       one being deleted and the check's own;
    6. apply the grant step.
@@ -99,12 +104,16 @@ tolerate the control-plane taint or set affinity.
 7. `enforcement.clj` (new): the enforcement check. The installer makes a namespace labelled as the
    provider's and `miniforge.ai/install-probe=true`, binds the pod access role there to
    `provider-probe`, and impersonates that account (`--as`) for three server-side dry runs: an
-   unlabelled namespace, a binding of the pod access role to another account, and a pod within the
-   restricted standard that names no isolation level. A round passes when each is refused by the
-   policy that must refuse it, with that policy's message; an RBAC refusal does not count. Three
+   unlabelled namespace, a binding of the pod access role to another account, a pod within the
+   restricted standard that names no isolation level, and that pod labelled as the parameter probe.
+   A round passes when each is refused by the policy that must refuse it, with that policy's
+   message, and the parameter probe's refusal names the digest just applied; an RBAC refusal does
+   not count. Three
    passing rounds in a row, a second apart, let the install go on. After 30 rounds without that,
-   the install fails with `policy-unenforced` before the backfill and the grant. The check's
-   namespace is deleted without waiting either way.
+   the install fails with `policy-unenforced` before the backfill and the grant. When the last
+   request not refused shows a stale parameter (another digest, none, or no parameter found), its
+   message says so and says to restart the API server. The check's namespace is deleted without
+   waiting either way.
 
 ## Design Notes
 
@@ -149,12 +158,22 @@ tolerate the control-plane taint or set affinity.
    that can fail once the grant is in place, without narrowing what any account can do.
 10. The backfill grants nothing the provider could not do itself: the binding policy already lets
     it bind the pod access role, to itself, in any namespace labelled as its own.
+11. The parameter probe works on 1.30. There the validating policy plugin compiles each
+    `messageExpression` with `params` declared when the policy has a `paramKind`
+    (`admission/plugin/policy/validating/plugin.go`), and write-time validation allows `params` in
+    it on the same condition (`pkg/apis/admissionregistration/validation/validation.go`). A
+    message expression that fails at run time falls back to `message` (`validator.go`; the v1 API
+    documents the same). A refusal reports the policy's first failed validation
+    (`dispatcher.go`), so the probe's validation comes first. The digest changes only when the
+    entries do; a stale parameter with the same entries as the one applied passes, as it places
+    pods the same way.
 
 ## Testing Plan
 
-1. Unit tests (`agent-environment-kubernetes`, JVM): 75 tests, 401 assertions, 0 failures at the head. Each commit
+1. Unit tests (`agent-environment-kubernetes`, JVM): 77 tests, 422 assertions, 0 failures at the head. Each commit
    was also tested on its own tree: 65 tests after the first, 67 after the second; in the review round 70, 71,
-   71, 73 and 75 tests after `7b55e5014`, `8ecf11335`, `06cd87535`, `8059944f7` and `4ed541f93`.
+   71, 73 and 75 tests after `7b55e5014`, `8ecf11335`, `06cd87535`, `8059944f7` and `4ed541f93`; in the second
+   review round 76 and 77 after `81c271f23` and `ba145b983`.
 2. Kind: a local kind cluster, Kubernetes v1.37.0, one node, podman. `bb test:kind` at the head: 22 tests,
    143 assertions, 0 failures. Of these, the new `provider-confinement-test` namespace is 5 tests and 47
    assertions. The run before it, right after the upgrade check below, failed 12 assertions, every one from
@@ -186,13 +205,19 @@ tolerate the control-plane taint or set affinity.
       ClusterRoleBinding deleted (the provider could not create namespaces), `install-access!` again,
       recorded: nine dry runs as `provider-probe`, refused in turn by the namespace, RoleBinding and pod
       policies, all before the grant was applied; afterwards the provider could create namespaces.
+   8. Stale parameter check, a scratch script on the same cluster, not part of the suite; 9 checks, all
+      passed. This PR's install; `main`'s policy step applied over it; then this PR's install with one more
+      toleration on the shared kernel. That install stopped at `:step/policy-enforced`, with no backfill or
+      grant: the parameter probe's refusal named the earlier digest, not the one applied, and the message
+      said to restart the API server. After restarting only the kube-apiserver container, the same install
+      applied every step. The full suite then passed again (22 tests, 143 assertions).
 3. Mutants of `provider-rbac.yaml`. Each was installed with `install-access!` on kind and the confinement
    namespace run against it. All 25 of the first round were killed, and the unmutated file passed after each
    run. In the review round a scratch script served 5 more through `install-access!`, from scratch copies,
-   and checked the install's steps or ran the named test: the last 4 rows below, all killed. The fifth, the
-   probe's ClusterRole without `bind`, survived: the check still passed, because the probe holds the pod
-   access role's rules in the check's namespace. The right was unused, and `7a23d592c` removes it. The row
-   column names the row built to hit that check.
+   and checked the install's steps or ran the named test: the 4 rows after `Parameter required`, all
+   killed. The fifth, the probe's ClusterRole without `bind`, survived: the check still passed, because the
+   probe holds the pod access role's rules in the check's namespace. The right was unused, and `7a23d592c`
+   removes it. The row column names the row built to hit that check.
 
    | Check | Refusal row | Mutant |
    | --- | --- | --- |
@@ -225,6 +250,10 @@ tolerate the control-plane taint or set affinity.
    | Probe matched like the provider | install stops at the check | probe dropped from the binding policy's match condition |
    | Probe matched like the provider | install stops at the check | probe dropped from the pod policy's match condition |
    | Pod policy only in managed namespaces | parameter deleted: an admin pod in `default` | binding's `namespaceSelector` removed |
+   | Parameter read is the one applied | install stops at the check | message expression without the digest |
+
+   The last row ran in the stale parameter check (2.8), with a Clojure mutant beside it, the parameter
+   applied without its digest; both stopped the install at the check.
 
 4. Mutants of the Clojure changes, against the unit tests: 15, all killed. Provider: pod created though the
    binding failed; no binding made. Manifests: subject in the environment's namespace; the cluster-wide role
@@ -237,14 +266,19 @@ tolerate the control-plane taint or set affinity.
    run after the grant; bound to another subject. Install: check skipped; its failure ignored. Check: any
    failure counted; another policy's refusal counted; the count not reset; one round enough; no
    pause; a round ignoring its results; dry runs not impersonating the probe; its namespace not deleted, or
-   not labelled; no probe binding; a refused probe binding ignored.
+   not labelled; no probe binding; a refused probe binding ignored. In the second review round, 9 more, all
+   killed: the digest dropped from the check's expected message; the digest left out of the parameter, or
+   taken over nothing; the check given no digest; the parameter probe not labelled, or not asked for; the
+   stale parameter message never chosen; any pod policy refusal read as stale; no parameter not read as
+   stale.
 5. Covered by unit tests only: provision stopping before the pod when the binding is refused or its answer lost;
    the install stopping at a failed class read or lookup, and refusing invalid settings; a RuntimeClass's
    selector keys read unchanged and an unreadable class reported as an anomaly; kubectl's `is invalid` text
    counted as a refusal (the fixture is the text kind printed); a server older than 1.30 refused before any
    other call, an unreadable version, and a managed cluster's `30+` minor; a refused backfill binding or an
    unreadable namespace list stopping the install; the check timing out after 30 rounds, an RBAC refusal not
-   counted, and a refused probe binding.
+   counted, and a refused probe binding; the parameter probe's refusal naming no digest, or the pod policy
+   finding no parameter, read as stale.
 6. Not run on K3s or EKS. Not observed: RBAC cache lag between the binding and the pod on a multi-server
    cluster. Versions 1.30 to 1.36 were checked against the API server source (Design Notes 7), not run.
 
@@ -269,16 +303,15 @@ tolerate the control-plane taint or set affinity.
    multi-server cluster could still be refused, which fails the acquire.
 3. A namespace that starts terminating, or is deleted, between the backfill's list and its apply fails the
    install before the grant; installing again succeeds.
-4. The check shows that the policies refuse, not that the pod policy reads the current parameter: its pod
-   names no isolation level, which any parameter refuses. On Kubernetes 1.30 through at least 1.37.0, when
-   no policy uses a ConfigMap parameter for a moment and then one does again, the API server keeps a stopped
+4. Stale placement parameter, now caught by the check. On Kubernetes 1.30 through at least 1.37.0, when no
+   policy uses a ConfigMap parameter for a moment and then one does again, the API server keeps a stopped
    ConfigMap informer, and the pod policy reads the parameter as it was until the API server restarts.
    Upstream fixed this in kubernetes commit 8c5cce6052 ("Keep core-type paramKind informers running when a
-   policy is unbound"), which v1.37.0 does not contain. On kind it followed applying `main`'s policy step
-   over this PR's and then this PR's again: a change to the parameter was not seen for over 20 seconds,
-   twice, and the suite failed 12 pod policy assertions. After an API server restart the change was seen
-   within a second and the suite passed. A fresh install or an upgrade from `main` does not unbind the
-   parameter kind; a rollback to `main` followed by another upgrade does.
+   policy is unbound"), which v1.37.0 does not contain. A rollback to `main` followed by another upgrade
+   does this. The parameter probe's refusal then names the old digest, or no parameter is found, so the
+   install stops before the backfill and the grant with `policy-unenforced`, whose message says to
+   restart the API server. On kind this was reproduced and caught (Testing Plan 2.8). A fresh install or
+   an upgrade from `main` does not unbind the parameter kind.
 5. Not run on K3s or EKS. Kubernetes versions between 1.30 and 1.36 were checked against the API server
    source, not run.
 
@@ -295,6 +328,13 @@ tolerate the control-plane taint or set affinity.
    its RoleBinding, and provision fails before the pod. Deploy both together.
 3. The installer impersonates `provider-probe`, so it needs `impersonate` on that service account in
    addition to creating cluster roles and admission policies.
+4. A cluster with more than one API server is not cleared for native use by the install alone: the
+   check's dry runs reach whichever servers the context's address sends them to (Known Limits 1).
+   Before native use there, run `bb test:native` with the provider's token, as #2672's plan already
+   requires, and run the provider-confinement tests against that cluster. Those tests run today only
+   against a loopback kind cluster (`cluster-target/kind-target`), because they install as an
+   administrator and delete the parameter, so a multi-server cluster stays uncleared until they have
+   a native target, which this PR does not add.
 
 ## Related Issues/PRs
 
