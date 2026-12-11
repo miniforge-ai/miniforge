@@ -28,12 +28,14 @@
 
 (def ^{:stratum 0} CheckResult
   "What the judge saw running one check: a status, a connection, an exit
-   code, or its timeout running out."
+   code, its timeout running out, or a process it started that outlived
+   it, which is never a timeout."
   [:or
    [:map {:closed true} [:result/check simple-keyword?] [:result/status schema/HttpStatus]]
    [:map {:closed true} [:result/check simple-keyword?] [:result/connected? :boolean]]
    [:map {:closed true} [:result/check simple-keyword?] [:result/exit-code :int]]
-   [:map {:closed true} [:result/check simple-keyword?] [:result/timed-out? [:= true]]]])
+   [:map {:closed true} [:result/check simple-keyword?] [:result/timed-out? [:= true]]]
+   [:map {:closed true} [:result/check simple-keyword?] [:result/timed-out? [:= false]] [:result/escaped? [:= true]]]])
 
 (def ^{:stratum 0} Step
   "One condition the judge checked on one subject. A failed step names the

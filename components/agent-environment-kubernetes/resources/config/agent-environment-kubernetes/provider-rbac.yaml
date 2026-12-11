@@ -6,7 +6,9 @@
 # one service account. Every rule maps to kubectl calls the provider makes:
 # namespaces are created, read (kube-system's UID names the cluster),
 # waited on and deleted; preflight reads /readyz, the RuntimeClass and the
-# eligible nodes. Pods are created, read, waited on and exec'd into only
+# eligible nodes, and the readiness judge the nodes' architectures. Pods are
+# created, read, waited on and exec'd into, and the readiness judge lists
+# the namespace's workloads, Services, endpoints, Jobs and events, only
 # through a second ClusterRole, which the provider binds to its own account
 # in each namespace it creates, before it makes a pod there, so its token
 # cannot read pod specs (and the environment values in them) anywhere else.
@@ -519,3 +521,20 @@ rules:
   - apiGroups: [""]
     resources: ["pods/exec"]
     verbs: ["get", "create"]
+  # The readiness judge reads what runs in the namespace in one list, and a
+  # TCP check reads its Service's cluster IP. Reads only: nothing here writes.
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+    verbs: ["list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["list"]
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["list"]

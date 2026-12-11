@@ -23,6 +23,7 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
+   [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
@@ -103,7 +104,9 @@
    `:kubernetes/services` are containers every environment's pod runs
    beside the workload, each with a readiness probe run on the probe period
    and timeout; an acquire waits up to `:kubernetes/ready-timeout-seconds`
-   for all of them."
+   for all of them. `:kubernetes/cluster-domain` is the DNS domain the
+   cluster serves, and a readiness check's call may take
+   `:kubernetes/check-grace-ms` past the check's own timeout."
   [:and
    [:map {:closed true}
     [:kubernetes/kubectl NonBlank]
@@ -133,6 +136,8 @@
     [:kubernetes/ready-timeout-seconds pos-int?]
     [:kubernetes/probe-period-seconds pos-int?]
     [:kubernetes/probe-timeout-seconds pos-int?]
+    [:kubernetes/cluster-domain readiness/ClusterDomain]
+    [:kubernetes/check-grace-ms pos-int?]
     [:kubernetes/services {:optional true} [:vector [:map {:closed true}
                                                      [:service/name ServiceName]
                                                      [:service/image PinnedImage]

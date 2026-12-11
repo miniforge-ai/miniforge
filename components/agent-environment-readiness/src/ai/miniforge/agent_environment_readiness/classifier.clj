@@ -47,6 +47,11 @@
   [{arch :pod/node-architecture images :pod/images}]
   (when arch (remove #(contains? (:image/architectures %) arch) images)))
 
+(defn- ^{:stratum 0} job-subject
+  "A Job's subject, such as `job.migrate`. No workload has the kind `job`, so it is never a workload's subject."
+  [{job :job/name}]
+  (str "job." job))
+
 (defn- ^{:stratum 0} workload-subject
   "A workload's kind and name, such as `deployment.api`. A kind has no dot, so each pair gives its own subject."
   [{kind :workload/kind workload :workload/name}]
@@ -66,19 +71,26 @@
   (step :step/admission (when (seq refusals) :reason/policy-refused) refusals))
 
 (defn- ^{:stratum 1} architecture-step
-  [{pods :workload/pods :as workload}]
-  (let [foreign (mapcat foreign-images pods)]
-    (step (keyword "architecture" (workload-subject workload)) (when (seq foreign) :reason/image-architecture-mismatch)
-          (map :image/digest foreign))))
+  "A mismatch for `subject` when an image's architectures in `pods` leave
+   out its node's, or a container reported an architecture error. The
+   causes are the images' digests and each such container as
+   `pod/container source`."
+  [subject pods]
+  (let [errors (for [{pod-name :pod/name :as pod} pods {:error/keys [container source]} (:pod/architecture-errors pod)]
+                 (str pod-name "/" container " " (name source)))
+        causes (concat (map :image/digest (mapcat foreign-images pods)) errors)]
+    (step (keyword "architecture" subject) (when (seq causes) :reason/image-architecture-mismatch)
+          causes)))
 
 (defn- ^{:stratum 1} service-step
   [{service :service/name ready :service/ready-endpoints}]
   (step (keyword "service-endpoints" service) (when (empty? ready) :reason/service-without-endpoints) []))
 
 (defn- ^{:stratum 1} workload-step
-  [{:workload/keys [desired ready pods] :as workload}]
+  "An unready workload's causes are its own, then its pods' waiting and terminated reasons."
+  [{:workload/keys [desired ready pods causes] :as workload}]
   (step (keyword "workload-ready" (workload-subject workload)) (when (< ready desired) :reason/dependency-unready)
-        (mapcat #(concat (:pod/waiting-reasons %) (:pod/terminated-reasons %)) pods)))
+        (concat causes (mapcat #(concat (:pod/waiting-reasons %) (:pod/terminated-reasons %)) pods))))
 
 (defn- ^{:stratum 1} job-step
   "A running Job leaves the environment waiting on it; a failed one fails it."
@@ -107,11 +119,13 @@
   [declaration {:evidence/keys [observed results command-exit-code]}]
   (let [by-check (into {} (map (juxt :result/check identity)) results)
         workloads (:observed/workloads observed)
+        jobs (:observed/jobs observed)
         seen (vec (concat [(admission-step (:observed/refusals observed))]
-                          (map architecture-step workloads)
+                          (map #(architecture-step (workload-subject %) (:workload/pods %)) workloads)
+                          (map #(architecture-step (job-subject %) (get % :job/pods [])) jobs)
                           (map service-step (:observed/services observed))
                           (map workload-step workloads)
-                          (map job-step (:observed/jobs observed))
+                          (map job-step jobs)
                           (map #(check-step by-check %) (:declaration/checks declaration))
                           [(command-step command-exit-code)]))
         failed (keep :step/reason seen)
