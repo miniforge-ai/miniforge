@@ -63,7 +63,14 @@
       (is (not (enforcement/refused-by? policy message (fx/refusal "Forbidden"))))
       (is (not (enforcement/refused-by? policy message fx/policy-refusal)))
       (is (not (enforcement/refused-by? policy message admitted)))
-      (is (not (enforcement/refused-by? policy message fx/unsent))))))
+      (is (not (enforcement/refused-by? policy message fx/unsent))))
+    (testing "given another policy refusing with the same message, or this policy refusing for another reason → not refused"
+      (is (not (enforcement/refused-by? policy message
+                                        (fx/failed-with (str "ValidatingAdmissionPolicy 'cluster-own' with binding 'cluster-own' "
+                                                             "denied request: " message)))))
+      (is (not (enforcement/refused-by? policy message
+                                        (fx/failed-with (str "ValidatingAdmissionPolicy '" policy "' with binding '" policy
+                                                             "' denied request: failed to configure binding: no params found"))))))))
 
 (deftest ^{:stratum 1} test-the-rounds-refused-must-run-in-a-row
   (let [schedule {:probe/required 3 :probe/rounds 30 :probe/pause-ms 1000}]
@@ -110,6 +117,18 @@
           failure (checked calls (atom []) [[["create" "-f" "-" "--dry-run=server"] admitted]])]
       (is (= :anomalies.agent-environment-kubernetes/policy-unenforced (anomaly/subtype failure)))
       (is (= 30 (count (filter dry-run? @calls))) "the first request each round, the round ending there")
+      (is (= "delete" (first (:args (peek @calls)))))))
+  (testing "given the probe's binding refused → that refusal, no dry run, and the namespace still deleted"
+    (let [calls (atom [])
+          creates (atom [made (fx/refusal "Forbidden")])
+          run (fx/enforcing-runner calls [])
+          answered (fn [args stdin]
+                     (let [result (run nil args stdin)]
+                       (if (= ["create" "-f" "-" "-o" "json"] args)
+                         (ffirst (swap-vals! creates rest))
+                         result)))]
+      (is (= (fx/refusal "Forbidden") (enforcement/failure answered (fx/settings) (constantly nil))))
+      (is (not-any? dry-run? @calls))
       (is (= "delete" (first (:args (peek @calls)))))))
   (testing "given the check's namespace not made → that failure, and no dry run"
     (let [calls (atom [])]
