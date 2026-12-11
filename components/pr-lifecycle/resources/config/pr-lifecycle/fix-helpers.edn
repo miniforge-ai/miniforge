@@ -28,6 +28,13 @@
 ;; runs to the config key whose rules apply to them: the monitor's git
 ;; children inherit them, and a value naming a worktree file is refused as
 ;; that key would be.
+;;
+;; :implicit-programs are the programs git runs by name when the config and
+;; the environment name none: the default ssh command, the signing programs
+;; of each gpg.format, the http transports' remote helpers and the local
+;; transport's pack programs. Each is resolved as a bare name is, on git's
+;; exec path then PATH, and refused when it resolves into the worktree or a
+;; git dir, as through a link in a PATH directory outside them.
 {:fix-helpers/interpreters
  ["sh" "bash" "dash" "zsh" "ksh" "python[0-9.]*" "node" "deno" "bun"
   "perl[0-9.]*" "ruby[0-9.]*" "php[0-9.]*" "lua[0-9.]*" "Rscript" "pwsh"
@@ -40,6 +47,10 @@
           "rcfile" "init-file" "interactive"]}
 
  :fix-helpers/stdin-roots ["/dev" "/proc"]
+
+ :fix-helpers/implicit-programs
+ ["ssh" "ssh-keygen" "gpg" "gpgsm" "git-remote-http" "git-remote-https"
+  "git-receive-pack" "git-upload-pack"]
 
  :fix-helpers/env-programs
  {"GIT_SSH_COMMAND"     "core.sshcommand"

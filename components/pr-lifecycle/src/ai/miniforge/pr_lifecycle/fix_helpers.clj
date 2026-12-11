@@ -85,6 +85,14 @@
   (boolean (and (re-matches #"core\.fsmonitor|pager\..+" (str k))
                 (re-matches #"(?i)true|false|yes|no|on|off|1|0" (str/trim (str value))))))
 
+(defn ^{:stratum 0} credential-lookup?
+  "True when git looks the program of `value`, a value of config key `k`,
+   up as `git-credential-<name>`: a credential helper that is not a `!`
+   command."
+  [k value]
+  (and (str/starts-with? (str k) "credential.")
+       (not (str/starts-with? (str/trim (str value)) "!"))))
+
 (defn ^{:stratum 0} shell-syntax?
   "True when helper command `value`, after git's leading `!`, holds a
    character the shell expands or interprets beyond splitting words:
@@ -164,8 +172,9 @@
    path (its absolute path when it does not exist), the real paths of it
    and its git dirs `git-dirs` (`roots`), the home directory and the PATH
    entries of `git-env`, git's exec path `exec-path` (nil when unknown),
-   the interpreters and code options of `helper-rules`, the values in
-   `git-env` of its :env-programs (:env), :unsafe-path?, true when a
+   the interpreters, code options and :implicit-programs of
+   `helper-rules`, the values in `git-env` of its :env-programs (:env),
+   :unsafe-path?, true when a
    PATH entry is empty or relative, which git and its helpers resolve in
    the worktree they run in, or lies in the worktree or a git dir: a
    program found there, git's default ssh and gpg included, is one a
@@ -178,6 +187,7 @@
     {:interpreters (mapv re-pattern (:fix-helpers/interpreters @helper-rules))
      :code-options (:fix-helpers/code-options @helper-rules)
      :stdin-roots  (:fix-helpers/stdin-roots @helper-rules)
+     :implicit-programs (:fix-helpers/implicit-programs @helper-rules)
      :env-programs (:fix-helpers/env-programs @helper-rules)
      :env          (select-keys git-env (keys (:fix-helpers/env-programs @helper-rules)))
      :unsafe-exec-path? (boolean (and exec-path (or (not (str/starts-with? exec-path "/"))
@@ -296,13 +306,46 @@
       (or (nil? program) (switch-value? k value)) false
       (shell-syntax? value)                       true
       :else
-      (let [credential? (and (str/starts-with? k "credential.") (not bang?))
-            resolved (program-path ctx credential? program)
+      (let [resolved (program-path ctx (credential-lookup? k value) program)
             paths (cons resolved (map (partial program-path ctx false) args))]
         (or (nil? resolved)
             (under? (:roots ctx) resolved)
             (interpreter-refused? ctx (cons program args) paths)
             (boolean (some (partial inside-word? ctx) args)))))))
+
+(defn ^{:stratum 2} implicit-inside?
+  "True when `program`, one git runs by name when the config names none
+   (`context`'s :implicit-programs), resolves (`program-path`) to a file
+   in the worktree or a git dir, as through a link in a PATH directory
+   outside them."
+  [ctx program]
+  (under? (:roots ctx) (program-path ctx false program)))
+
+(defn ^{:stratum 2} named-files
+  "The real paths of the regular files that helper command `value` of
+   config key `k` runs or names in context `ctx` (`context`): its program,
+   resolved as `refused?` resolves it, and each other word that names an
+   existing file, as written, without an option prefix (`option-value`),
+   or after an `=`, with `~` expanded and a relative path taken from the
+   worktree. What the helper runs is their bytes; a file outside the
+   worktree that this process can write, a session can rewrite too,
+   through a hard link from the worktree if not by its path. Empty for a
+   blank value, a git boolean and an alias that is not a `!` command."
+  [{:keys [worktree home] :as ctx} k value]
+  (let [k (str k)
+        [program & args] (words value)
+        file (fn [w]
+               (when-let [x (expand-home home w)]
+                 (when-let [p (real-path (if (str/starts-with? x "/") x (io/file worktree x)))]
+                   (when (.isFile (io/file p)) p))))]
+    (if (or (nil? program) (switch-value? k value)
+            (and (str/starts-with? k "alias.") (not (str/starts-with? (str/trim (str value)) "!"))))
+      #{}
+      (into (set (keep file (remove nil? [(program-path ctx (credential-lookup? k value) program)])))
+            (comp (mapcat (fn [w] (let [s (option-value w)] [w s (second (str/split s #"=" 2))])))
+                  (remove str/blank?)
+                  (keep file))
+            args))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

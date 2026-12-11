@@ -216,7 +216,8 @@
                                         (assign-filter! dir))
                                {})]
           (is (refused-before-commit? co result))
-          (is (= #{"filter.*.clean" "info/attributes" "worktree-helpers"} (set (:changed result))))
+          ;; The driver runs touch, found on PATH: a new helper file too.
+          (is (= #{"filter.*.clean" "info/attributes" "worktree-helpers" "helper-files"} (set (:changed result))))
           (is (not (fs/exists? marker))))
         (finally (fs/delete-tree base)))))
   (testing "the driver was configured before the session, which only assigns it in info/attributes: refused"

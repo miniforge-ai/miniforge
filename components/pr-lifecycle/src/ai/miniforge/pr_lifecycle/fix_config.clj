@@ -31,7 +31,8 @@
    snapshot holds digests, never values: a credential helper line or an
    insteadOf URL can hold a secret, and `fix-trust` writes snapshots to
    disk. It also names the entries the fix loop may not run with
-   (`worktree-helpers`, `fix-helpers`): an unchanged command does not
+   (`worktree-helpers`, `fix-helpers`), and digests the files the
+   helpers run or name (`helper-files`): an unchanged command does not
    mean an unchanged program."
   (:require
    [ai.miniforge.config.interface :as mf-config]
@@ -39,7 +40,10 @@
    [ai.miniforge.pr-lifecycle.fix-helpers :as fix-helpers]
    [clojure.java.io :as io]
    [clojure.string :as str]
-   [slingshot.slingshot :refer [try+]]))
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   (java.io InputStream)
+   (java.security MessageDigest)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -63,11 +67,23 @@
   "command")
 
 (defn ^{:stratum 0} file-digest
-  "The SHA-256 of the bytes of the file at `path` (read as ISO-8859-1,
-   one char per byte), or nil when there is no readable file there."
+  "The SHA-256 of the bytes of the file at `path`, as hex, or nil when
+   there is no readable file there. The bytes are streamed into the
+   digest, never decoded or held whole: a helper program can be megabytes
+   of machine code."
   [path]
-  (try+ (mf-config/sha256-hex (slurp (io/file path) :encoding "ISO-8859-1"))
-        (catch Exception _ nil)))
+  (try+
+   (let [digest (MessageDigest/getInstance "SHA-256")
+         buffer (byte-array 65536)]
+     (with-open [^InputStream in (io/input-stream (io/file path))]
+       (loop []
+         (let [n (.read in buffer)]
+           (when (pos? n)
+             (.update digest buffer 0 n)
+             (recur)))))
+     ;; Not java.util.HexFormat, which Babashka does not have.
+     (apply str (map #(format "%02x" %) (.digest digest))))
+   (catch Exception _ nil)))
 
 (defn ^{:stratum 0} worktree-file
   "File `path` as git reads it in `worktree-path`: a relative path is
@@ -92,9 +108,11 @@
   "The key names (`key-name`) of the entries of config `entries` the fix
    loop may not run with in context `ctx` (`fix-helpers/refused?`); PATH
    or GIT_EXEC_PATH when the PATH or exec path git runs with is unsafe
-   (`fix-helpers/context`); and each environment variable naming a
+   (`fix-helpers/context`); each environment variable naming a
    command git runs (`:env-programs`) whose value its config key would
-   refuse, sorted; nil when `entries` is."
+   refuse; and each program git runs by name when the config names none
+   (`:implicit-programs`) that resolves into the worktree or a git dir
+   (`fix-helpers/implicit-inside?`), sorted; nil when `entries` is."
   [entries ctx]
   (when entries
     (->> entries
@@ -104,10 +122,34 @@
                  (when (:unsafe-exec-path? ctx) ["GIT_EXEC_PATH"])
                  (for [[var value] (:env ctx)
                        :when (fix-helpers/refused? ctx (get-in ctx [:env-programs var]) value)]
-                   var))
+                   var)
+                 (filter (partial fix-helpers/implicit-inside? ctx) (:implicit-programs ctx)))
          distinct
          sort
          vec)))
+
+(defn ^{:stratum 1} helper-files
+  "One digest of the files the helpers of config `entries` run or name
+   (`fix-helpers/named-files`), with those of the environment's helper
+   commands (`:env-programs`) and the programs git runs by name
+   (`:implicit-programs`), in context `ctx`: each file's real path and the
+   digest of its bytes, sorted, joined by NUL. A session that rewrites one
+   of them, through a hard link or by its path, or puts another file
+   first on PATH, changes it. Nil when `entries` is, or no helper names a
+   file."
+  [entries ctx]
+  (when entries
+    (let [paths (into (sorted-set)
+                      (concat (for [[k values] (fix-helpers/program-entries entries)
+                                    value values
+                                    path (fix-helpers/named-files ctx k value)]
+                                path)
+                              (for [[var value] (:env ctx)
+                                    path (fix-helpers/named-files ctx (get-in ctx [:env-programs var]) value)]
+                                path)
+                              (keep #(fix-helpers/program-path ctx false %) (:implicit-programs ctx))))]
+      (when (seq paths)
+        (mf-config/sha256-hex (str/join "\u0000" (mapcat (fn [p] [p (str (file-digest p))]) paths)))))))
 
 (defn ^{:stratum 1} entries
   "`git config --show-scope --list -z` output `out` as a map from each
@@ -160,7 +202,7 @@
         a (:config after)]
     (vec (concat (filter #(not= (get b %) (get a %)) (sort (distinct (concat (keys b) (keys a)))))
                  (when (not= (:attributes before) (:attributes after)) [attributes-path])
-                 (for [k [:attributes-file :git-dir :common-dir :worktree-helpers]
+                 (for [k [:attributes-file :git-dir :common-dir :worktree-helpers :helper-files]
                        :when (not= (get before k) (get after k))]
                    (name k))))))
 
@@ -170,15 +212,18 @@
   "The git configuration git commands in `worktree-path` run with, read
    with `git-env` as git's whole environment, as the fix loop's own git
    commands are: {:git-dir :common-dir :config :attributes
-   :attributes-file}. :config is the `fingerprint` of the entries of `git
-   config --list` with includes expanded, from every file git reads (the
-   worktree config's too, when extensions.worktreeConfig is set).
+   :attributes-file :worktree-helpers :helper-files}. :config is the
+   `fingerprint` of the entries of `git config --list` with includes
+   expanded, from every file git reads (the worktree config's too, when
+   extensions.worktreeConfig is set).
    :attributes is the digest of the info/attributes file, and
    :attributes-file of the file core.attributesFile names, else the
    user's (`user-attributes-path`). :worktree-helpers names the entries
-   the fix loop may not run with (`worktree-helpers`), read with git's
-   exec path and `git-env`'s HOME and PATH. None of these git commands
-   runs a program the config names. A part git cannot read is nil."
+   the fix loop may not run with (`worktree-helpers`), and :helper-files
+   is the digest of the files the helpers run or name (`helper-files`),
+   both read with git's exec path and `git-env`'s HOME and PATH. None of
+   these git commands runs a program the config names. A part git cannot
+   read is nil."
   [worktree-path git-env]
   (let [[git-dir common-dir attributes]
         (some-> (fix-head/git-output worktree-path git-env "rev-parse" "--path-format=absolute"
@@ -194,6 +239,7 @@
      :common-dir       common-dir
      :config           (fingerprint listed)
      :worktree-helpers (worktree-helpers listed ctx)
+     :helper-files     (helper-files listed ctx)
      :attributes       (some-> attributes file-digest)
      :attributes-file  (some-> (if named (worktree-file worktree-path named) (user-attributes-path git-env))
                                file-digest)}))
