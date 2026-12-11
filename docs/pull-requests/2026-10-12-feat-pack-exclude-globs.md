@@ -79,8 +79,13 @@ Measured over this repo's 6,439 tracked paths and the 63 rules of the shipped pa
    an anomaly, so the gate blocks on the pack. `check-artifact` fails. The scanner skips the rule, and the judge
    reports `:status :error` for it. Before, the pattern matched no path.
 8. A scan that refused a rule is incomplete. `miniforge scan` prints each refused rule and exits 1, and
-   `pr-review` and `compliance-run!` return an anomaly. A standards file that does not compile at scan time is
-   refused the same way. Before, each reported only the findings of the rules that ran.
+   `pr-review` and `compliance-run!` return an anomaly. The `:compliance-scan` workflow phase fails. A standards
+   file that does not compile at scan time is refused the same way, and so is a standards directory that does not
+   compile as a whole. Before, each reported only the findings of the rules that ran, and such a directory gave a
+   scan of no rules that passed.
+9. `compile-standards-pack` returns an anomaly instead of `{:success? false :errors [...]}`: `:invalid-input` for
+   a directory that does not compile as a whole, `:not-found` for a missing one. The callers that checked
+   `:success?` still read it as a failure.
 
 ## Glob Classes in Inline Arrays
 
@@ -177,35 +182,46 @@ Review found that a refusal could still end in a clean result. The scanner liste
 `:rules-refused`, but `miniforge scan` and `pr-review` read only `:violations`. A `--pack` rule with
 `:exclude-globs ["vendor/{a,b"]` ran on nothing, and the scan exited 0. A standards file that does not compile was
 left out by `compile-standards-pack` and listed only among the pack's warnings, which `scan-repo` and the CLI's
-semantic pass discard. A refused or uncompiled rule now makes the scan incomplete, and each of these callers
-reports it:
+semantic pass discard. A directory with two files of one name failed as a whole and gave a scan of no rules
+that passed. A refused or uncompiled rule now makes the scan incomplete, and each of these callers reports it:
 
 1. `compile-standards-pack` returns `:rules-refused`: one `:invalid-input` anomaly per file that does not compile.
    Its message is the compile error; its data is `{:rule/id :filename}`, with the id the file would define. The
-   warnings are unchanged.
+   warnings are unchanged. A directory that does not compile as a whole, such as two files of one name, returns
+   an `:invalid-input` anomaly whose message names the directory and the cause, with data
+   `{:standards-dir :duplicate-slugs}`. A missing directory returns a `:not-found` anomaly.
+   `standards-refusals` reads the refusals from any of these results. A missing directory gives none, since it
+   defines no rule: `miniforge scan` defaults to `.standards`, and a scan of a repo without that directory stays
+   complete.
 2. `scan-repo` adds those to `:rules-refused` when it compiles the standards itself (no `:pack`), beside the
    rules whose globs do not compile. The `:rules` selector cannot exclude them: a file that does not compile has no
-   category or detection type, so every such file is listed.
+   category or detection type, so every such file is listed. A directory that did not compile is one entry.
 3. `pr-review` and `compliance-run!` return an `:invalid-input` anomaly carrying the refusals and the scan result
    when `:rules-refused` is not empty. `compliance-run!` then writes no report.
 4. `miniforge scan` prints each refused rule with its reason, then
-   `Scan incomplete: N rule(s) refused and not run, so the findings above do not cover them`, and exits 1. It
-   still prints the findings and, with `--execute`, applies the fixes it found. The semantic pass returns the
-   compile refusals of the standards it compiles. Without `--pack` the policy scan compiles the same files, so
+   `Scan incomplete: N refusal(s) above, so the findings do not cover every rule`, and exits 1. A directory that
+   did not compile prints its message, which names it, in place of a rule name. It still prints the findings and,
+   with `--execute`, applies the fixes it found. The semantic pass returns the refusals of the standards it
+   compiles, and keeps them when judging throws (for example, no LLM client). When the standards do not compile
+   it still judges the bundled pack, as before. Without `--pack` the policy scan compiles the same files, so
    each refusal is printed once. The lines tell the user which rule did not run, why, and that the count does not
    cover it (UI-030).
 5. `miniforge pr review` prints each refused rule and `pr-review failed: Scan incomplete: …`, and emits and posts
    nothing. Its exit code is unchanged; no pr review failure sets one.
+6. The `:compliance-scan` workflow phase fails. `enter-compliance-scan` records an `:error` result carrying the
+   scan result and `{:message … :data {:rules-refused [...]}}`. `leave-compliance-scan` then marks the phase
+   `:failed` with that error, the same state `error-compliance-scan` sets for an exception, and does not count the
+   phase completed. The runner sends `:phase/fail` for a `:failed` phase. The phase does not throw: the refusal
+   is a result, not an exception (rule 005).
 
 The stratum check (SL003) blocks any edit to `commands/scan.clj` (6 layers) and `commands/pr_review.clj` (5
 layers), so each was split first, in commits with no behavior change. `scan.options` holds pack, repo-config and
 selector resolution, `scan.semantic` the semantic pass, and `pr-review.render` the table layout and the posted
 summary body. The refusal printing is in `scan.refusals`, which both commands call.
 
-Two gaps remain outside the callers the review named. The workflow-compliance-scanner's `:compliance-scan` phase
-keeps the scan result, `:rules-refused` included, as its output but completes; failing it needs that phase's
-failure path. A standards directory that does not compile at all, such as one with two files of the same name,
-still gives a scan with no rules and no refusal.
+A `--standards` path the user names and that does not exist is still a scan with no standards rules and no
+refusal, like the default `.standards` in a repo without one. Telling the two apart needs the CLI to know which
+path was given, so it is left out here.
 
 ## Testing Plan
 
@@ -272,6 +288,17 @@ still gives a scan with no rules and no refusal.
        `--semantic`, and the semantic pass alone reports it under `--pack`. A refusal with no rule id prints as
        `unknown`. The cli `pr-review-test`: `run-pr-review!` prints the refusal and the failure, no summary, and
        posts nothing.
+   13. A standards directory that does not compile. `mdc_compiler_test`: two files named `duplicate.mdc` give the
+       `:invalid-input` anomaly naming the directory and the name, and `standards-refusals` returns it. A missing
+       directory gives a `:not-found` anomaly and no refusal. The compliance-scanner `scan_test`
+       (`scan-repo-refuses-a-standards-directory-that-does-not-compile`) and `pr_review_test`
+       (`standards-directory-that-does-not-compile-fails-review-and-run`) run real scans of such a directory:
+       `scan-repo` lists it, and `pr-review` and `compliance-run!` return the anomaly and write nothing. The cli
+       `scan-test`: `scan-cmd` exits 1 and prints the directory line and the incomplete line, once with
+       `--semantic`, and from the semantic pass alone under `--pack`. The semantic pass keeps a file's refusal
+       when the LLM client cannot be created. The workflow-compliance-scanner `scan-refusal-test` (a new
+       namespace, since `phases-test` measures 4 layers): a refused rule fails the phase with the refusals in
+       `[:phase :error :data]` and no completed count; the same scan without it completes.
 4. The behavior-change counts above come from a Babashka script that runs both selections over `git ls-files`.
 5. Mutants of the tracked-file restriction, each loaded over `selection` in one JVM and run against
    `selection_test`; the source file was never edited, and its SHA-256 matched before and after:
@@ -330,14 +357,28 @@ still gives a scan with no rules and no refusal.
     7. The semantic pass dropping the compile refusals.
     8. `report-incomplete-scan!` without `distinct-refusals`: the rule printed twice.
     9. `run-pr-review!` without the anomaly check.
-11. The pinned standards (63 files) compile with no refusal, so a default scan does not start failing.
-12. The policy-pack, compliance-scanner and semantic-analyzer suites with the cli `scan-test`: 493 tests, 5159
+11. Mutants of the directory refusal and the phase, loaded the same way in one JVM and run against
+    `mdc_compiler_test`, the compliance-scanner `scan_test` and `pr_review_test`, the cli `scan-test` and the
+    workflow-compliance-scanner `scan-refusal-test`. All five source files' SHA-256 matched before and after. Each
+    mutant was killed:
+    1. `standards-refusals` returning no refusal for a directory that did not compile.
+    2. `compile-standards-pack` returning the old failure map for two files of one name.
+    3. `scan-repo` reading only `:rules-refused` from the compile result.
+    4. The semantic pass reading only `:rules-refused`.
+    5. The semantic pass dropping its refusals when judging throws.
+    6. The directory refusal printed as an unknown rule.
+    7. `enter-compliance-scan` ignoring the refusals.
+    8. `leave-compliance-scan` not failing the phase.
+    9. `leave-compliance-scan` counting the failed phase as completed.
+12. The pinned standards (63 files) compile with no refusal, and a missing `.standards` gives none, so a default
+    scan does not start failing.
+13. The policy-pack, compliance-scanner and semantic-analyzer suites with the cli `scan-test`: 493 tests, 5159
     assertions, all passing. The gate, governance-provenance, `phase.agent-behavior-test`, phase-deployment
     `deploy-authority-test`, workflow-compliance-scanner `phases-test` and cli `command-exit-code-test` suites:
     391 tests, 1611 assertions, all passing. Every bundled pack passes `compile-pack-checks`.
-13. After the refusal reporting: the policy-pack, compliance-scanner and workflow-compliance-scanner suites with
-    the cli `scan-test`, `command-exit-code-test`, `main-exit-code-test`, `pr-review-test` and `pr-list-test`:
-    506 tests, 5171 assertions, all passing.
+14. After the refusal reporting and the directory refusal: the policy-pack, compliance-scanner and
+    workflow-compliance-scanner suites with the cli `scan-test`, `command-exit-code-test`, `main-exit-code-test`,
+    `pr-review-test` and `pr-list-test`: 511 tests, 5203 assertions, all passing.
 
 ## Deployment Plan
 
@@ -361,4 +402,5 @@ on those rules upstream.
 - [x] A tracked-file listing that fails inside a work tree is reported, not taken for an empty scan
 - [x] A rule glob that does not compile is refused at load and where a rule's scope is applied, naming the pattern
 - [x] A refused or uncompiled rule makes a scan incomplete, and the scan and review callers report it
+- [x] A standards directory that does not compile is refused, and the `:compliance-scan` phase fails on any refusal
 - [x] Suites of touched components and callers green on the merged tree
