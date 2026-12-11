@@ -82,6 +82,41 @@
       (is (not (str/includes? (pr-str fp) "fake-pass")))
       (is (not (str/includes? (pr-str fp) "fake-value"))))))
 
+(deftest ^{:stratum 0} worktree-helpers-test
+  (testing "the program keys whose command names a file in the checkout (relative) or under a root"
+    (doseq [[entries expected]
+            [[{"filter.x.clean" ["sh scripts/filter.sh"]} ["filter.*.clean"]]
+             [{"filter.x.clean" ["bash -e filter.sh"]} ["filter.*.clean"]]
+             [{"diff.x.textconv" ["python3 conv.py"]} ["diff.*.textconv"]]
+             [{"core.sshcommand" ["ssh -F ./ssh_config"]} ["core.sshcommand"]]
+             [{"gpg.program" ["/repo/tools/gpg"]} ["gpg.program"]]
+             [{"credential.helper" ["!tools/helper get"]} ["credential.helper"]]
+             [{"credential.https://host.helper" ["./h"]} ["credential.*.helper"]]
+             [{"remote.origin.receivepack" ["./rp"]} ["remote.*.receivepack"]]
+             [{"core.gitproxy" ["tools/proxy"]} ["core.gitproxy"]]
+             [{"gpg.ssh.defaultkeycommand" ["/repo/.git/key"]} ["gpg.*.defaultkeycommand"]]
+             [{"filter.lfs.process" ["/usr/bin/git-lfs filter-process"]} []]
+             [{"filter.lfs.clean" ["git-lfs clean -- %f"]} []]
+             [{"core.sshcommand" ["ssh -o UserKnownHostsFile=/dev/null -i ~/.ssh/id_test"]} []]
+             [{"merge.x.driver" ["sh -c 'merge-tool %A %B'"]} []]
+             [{"credential.helper" ["store --file=$HOME/creds"]} []]
+             [{"gpg.program" ["/repository/gpg"]} []]
+             [{"core.editor" ["./edit"]} []]]]
+      (is (= expected (fix-config/worktree-helpers entries ["/repo"])) (pr-str entries)))))
+
+(deftest ^{:stratum 0} a-link-into-the-checkout-is-inside-test
+  (testing "an absolute path outside the checkout that links into it is inside; the link's own directory is not a root"
+    (let [base (fs/create-temp-dir {:prefix "helper-link-"})
+          root (str (fs/create-dirs (fs/path base "repo")))
+          link (str (fs/path base "bin" "helper"))]
+      (try
+        (fs/create-dirs (fs/parent link))
+        (spit (str (fs/path root "helper")) "")
+        (fs/create-sym-link link (fs/path root "helper"))
+        (is (fix-config/inside? [(.getCanonicalPath (io/file root))] link))
+        (is (not (fix-config/inside? [(.getCanonicalPath (io/file root))] (str (fs/path base "bin" "other")))))
+        (finally (fs/delete-tree base))))))
+
 (deftest ^{:stratum 0} a-session-that-leaves-the-config-alone-is-pushed-test
   (testing "the session changes no config: its fix reaches origin as one commit on the base"
     (let [{:keys [base dir remote head]} (checkout!)]
