@@ -36,7 +36,16 @@
     (apply str (map #(format "%02x" %) bytes))))
 
 ;; Canonical EDN
-(defn ^{:stratum 0} canonical-edn
+(defn- ^{:stratum 0} canonical-text
+  "`x`'s canonical form printed by `core/pinned-pr-str`, with
+   `*print-namespace-maps*` pinned to `namespace-maps?` for both the key
+   order and the final text."
+  [namespace-maps? x]
+  (core/pinned-pr-str namespace-maps? (core/->canonical namespace-maps? x)))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} canonical-edn
   "Return a deterministic EDN string for `x`.
 
    Maps are emitted with keys sorted under a stable comparator; sets are
@@ -45,19 +54,27 @@
    because logically equal values produce identical strings regardless
    of original insertion order.
 
-   The caller's printer bindings do not reach the output; a map whose
-   keys share one namespace prints as `#:ns{...}`. See
-   `core/pinned-pr-str`.
+   The caller's `*print-length*`, `*print-level*`, `*print-meta*`,
+   `*print-dup*`, `*print-readably*` and `*print-namespace-maps*` do not
+   reach the output. A map whose keys all share one namespace prints
+   `#:a{:b 1}`. See `core/pinned-pr-str`.
 
    Throws `IllegalArgumentException` on an unsupported `inst?` type, and
    on a map or set whose entries would collapse onto one instant — see
    `inst->literal` and `refuse-collapse!` in `core`."
   [x]
-  (core/pinned-pr-str (core/->canonical x)))
+  (canonical-text true x))
 
-;------------------------------------------------------------------------------ Layer 1
+(defn ^{:stratum 1} content-hash-flat-maps
+  "The SHA-256 digest of `x`'s canonical EDN printed with
+   `*print-namespace-maps*` pinned to false, so a map whose keys all
+   share one namespace prints `{:a/b 1}`. See `core/pinned-pr-str`."
+  [x]
+  (sha256-hex (canonical-text false x)))
 
-(defn ^{:stratum 1} content-hash
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} content-hash
   "Compute the SHA-256 digest of the canonical EDN of `x`.
 
    Returns a lowercase 64-character hex string. Logically equal values
