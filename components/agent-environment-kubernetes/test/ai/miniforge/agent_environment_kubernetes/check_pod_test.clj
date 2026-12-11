@@ -86,7 +86,7 @@
   "Run `spec` for `timeout-ms` under `settings` over `answers`: the answer and every call made."
   [settings timeout-ms answers]
   (let [calls (atom [])]
-    [(check-pod/ran (sequenced calls answers) settings placed spec timeout-ms check-pod/system-clock) @calls]))
+    [(check-pod/ran (sequenced calls answers) settings placed spec timeout-ms (fake-clock)) @calls]))
 
 ;------------------------------------------------------------------------------ Layer 2
 
