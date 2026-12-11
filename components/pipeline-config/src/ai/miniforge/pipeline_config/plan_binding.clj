@@ -54,6 +54,16 @@
   [supplied]
   (first (remove #(plan/plain-value? (get supplied % {})) [:environment :inputs])))
 
+(defn- ^{:stratum 0} stage-configs-shaped?
+  "True when the environment's :env/stages, if present, maps stage names to
+   config maps (or nil), the shape stage resolution merges into each
+   stage's config. Admission requires only that the environment is a map,
+   so `{:env/stages {\"Ingest\" 42}}` is admitted, and merging 42 throws."
+  [environment]
+  (let [stages (:env/stages environment)]
+    (or (nil? stages)
+        (and (map? stages) (every? (some-fn nil? map?) (vals stages))))))
+
 (defn- ^{:stratum 0} bind-failure
   "An :invalid-input schema/failure whose `data-key` names `field`."
   [message-key data-key field]
@@ -72,12 +82,15 @@
 
 (defn ^{:stratum 2} bind-plan
   [plan supplied resolution-context]
-  (let [unplain  (inadmissible supplied)
-        mismatch (when-not unplain (mismatched plan supplied))]
+  (let [unplain   (inadmissible supplied)
+        mismatch  (when-not unplain (mismatched plan supplied))
+        malformed (and (not (or unplain mismatch))
+                       (not (stage-configs-shaped? (get supplied :environment {}))))]
     (cond
-      unplain  (bind-failure :anomaly/bind-not-plain-data :bind/not-plain-data unplain)
-      mismatch (bind-failure :anomaly/bind-hash-mismatch :bind/mismatch mismatch)
-      :else    (schema/success :pipeline (bound-pipeline plan supplied resolution-context)))))
+      unplain   (bind-failure :anomaly/bind-not-plain-data :bind/not-plain-data unplain)
+      mismatch  (bind-failure :anomaly/bind-hash-mismatch :bind/mismatch mismatch)
+      malformed (bind-failure :anomaly/bind-malformed-environment :bind/malformed :environment)
+      :else     (schema/success :pipeline (bound-pipeline plan supplied resolution-context)))))
 
 (comment
   (bind-plan {:plan/hashes {}} {} {}))

@@ -172,6 +172,16 @@
           (is (= field (:bind/not-plain-data result)) (pr-str other))
           (is (= :invalid-input (get-in result [:anomaly :anomaly/type])) (pr-str other)))))))
 
+(deftest ^{:stratum 2} test-admitted-environment-of-the-wrong-shape-is-refused
+  (testing "given an admitted environment whose :env/stages does not map stage names to config maps, supplied unchanged → an :invalid-input failure, not a throw"
+    (doseq [stages [{ingest-name 42} [ingest-name] #{ingest-name}]]
+      (let [shaped   (assoc-in request [:request/environment :env/stages] stages)
+            admitted (plan/admit shaped nil)
+            result   (pc/bind-plan admitted (supplied-from shaped) context)]
+        (is (schema/failed? result) (pr-str stages))
+        (is (= :environment (:bind/malformed result)) (pr-str stages))
+        (is (= :invalid-input (get-in result [:anomaly :anomaly/type])) (pr-str stages))))))
+
 (deftest ^{:stratum 2} test-other-environment-or-inputs-are-refused
   (testing "given an environment or inputs other than the admitted ones → an :invalid-input failure naming which"
     (let [admitted (plan/admit request nil)
