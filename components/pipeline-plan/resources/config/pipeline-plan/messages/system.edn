@@ -16,7 +16,7 @@
   "The pipeline, environment or inputs hold a number that equals another number written differently, such as 1N, 1.0M, 1E+2M or -0.0; write it as 1, 1M, 100M or 0.0, so equal requests hash alike."
 
   :admit/unordered-numbers
-  "The pipeline, environment or inputs hold a map whose keys, or a set whose elements, mix a ratio and a decimal such as 1/3 and 0.4M; content hashing cannot order them the same way every time, so use one kind of number."
+  "The pipeline, environment or inputs hold a map whose keys, or a set whose elements, mix a ratio and a decimal such as 1/3 and 0.4M, or hold equal numbers of different types such as 1 and 1.0; content hashing cannot order them the same way every time, so use one kind of number."
 
   :admit/duplicate-stage
   "More than one stage is named {name}."

@@ -35,20 +35,24 @@
   (and (map? x) (some coll? (keys x))))
 
 (defn- ^{:stratum 0} unordered-numbers?
-  "True for a map whose keys, or a set whose elements, hold both a ratio
-   and a decimal at any depth. Content hashing sorts keys and elements
-   with `compare`, which throws between a ratio and a decimal it cannot
-   write exactly (1/3 and 0.4M); it then compares printed text instead,
-   so such keys can sort in a cycle, by insertion order, and equal maps
-   hash apart."
+  "True for a map whose keys, or a set whose elements, hold at any depth
+   numbers content hashing cannot order consistently. It sorts keys and
+   elements with `compare`, which throws between a ratio and a decimal it
+   cannot write exactly (1/3 and 0.4M), and finds equal numbers of
+   different types (1 and 1.0, 1 and 1M, 1/2 and 0.5) the same. Members
+   it cannot tell apart that way are compared by printed text instead, so
+   `#{[1 :a] [1.0 \"s\"] [1 \"t\"]}` sorts in a cycle, by insertion
+   order, and equal values can hash apart."
   [x]
-  (let [members (cond
-                  (map? x) (keys x)
-                  (set? x) (seq x))
-        leaves  (tree-seq coll? seq members)]
+  (let [members      (cond
+                       (map? x) (keys x)
+                       (set? x) (seq x))
+        numbers      (filter number? (tree-seq coll? seq members))
+        equal-apart? (fn [same-double]
+                       (some (fn [a] (some #(and (== a %) (not= a %)) same-double)) same-double))]
     (boolean (and members
-                  (some ratio? leaves)
-                  (some decimal? leaves)))))
+                  (or (and (some ratio? numbers) (some decimal? numbers))
+                      (some equal-apart? (vals (group-by double numbers))))))))
 
 (defn- ^{:stratum 0} spelled-apart?
   "True for a number that equals another number written differently, so

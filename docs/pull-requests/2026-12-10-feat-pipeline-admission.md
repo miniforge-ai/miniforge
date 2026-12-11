@@ -44,10 +44,12 @@ reuse, and survives JSON.
       number that equals another number written differently (`1N`, a
       BigInteger, `1.0M`, `1E+2M`, `-0.0` as a Double or a Float), for the
       same reason; a map whose keys, or a set whose elements, mix a ratio
-      and a decimal at any depth (content hashing sorts them with
-      `compare`, which throws between `1/3` and `0.4M` and falls back to
-      printed text, so they can sort in a cycle by insertion order and
-      equal maps hash apart); two
+      and a decimal at any depth, or hold equal numbers of different types
+      (`1` and `1.0`, `1` and `1M`, `1/2` and `0.5`) at any depth (content
+      hashing sorts them with `compare`, which throws between `1/3` and
+      `0.4M` and finds `1` and `1.0` the same; either way it falls back to
+      printed text, so `#{[1 :a] [1.0 "s"] [1 "t"]}` sorts in a cycle by
+      insertion order and equal values can hash apart); two
       stages with one name; a dependency on no stage; and a dependency
       cycle, naming the stages it leaves unordered (read through
       dag-primitives' `ok?` and `unwrap-anomaly`, not the result map).
@@ -126,17 +128,19 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       `100M`, `0.0`) are admitted, and the same request reuses the plan.
       Map keys mixing ratios or decimals with longs and doubles, but not a
       ratio with a decimal, are admitted, and the same entries in another
-      order reuse the plan; so are values mixing a ratio and a decimal.
+      order reuse the plan; so are values mixing a ratio and a decimal,
+      and a set of vectors mixing unequal longs and doubles.
       A request key with a surrogate pair is admitted, with a run id apart
       from `"k?"`.
-   7. Thirty-seven invalid requests or priors each give their own reason,
+   7. Thirty-nine invalid requests or priors each give their own reason,
       including collection map keys in inputs and in a stage config,
       numbers spelled apart in inputs (also with a prior under the same
       key), the environment and a stage config (Float negative zero among
       them), a lone surrogate in the request key and in a stage name, an
       `AtomicLong` in a stage config, a stage written as a sorted map, a
       stage config sorted by a custom comparator, input keys mixing `1/3`
-      and `0.4M`, a set of `[1/3]` and `[0.4M]` in a stage config, a
+      and `0.4M`, a set of `[1/3]` and `[0.4M]` in a stage config, sets
+      of vectors mixing `1` with `1.0` and with `1M` in inputs, a
       pipeline sorted by a comparator that throws once the map is built,
       and a prior altered after
       admission (another stage config, another run id, an equal `10N` or
@@ -148,8 +152,10 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
 2. `wire-test`: a plan round-trips through JSON unchanged, including one
    whose stage config holds a set of vectors, maps and sets (content
    hashing canonicalizes set members before sorting them, so maps and sets
-   compare by their sorted text; a sampled check found no ordering that
-   depends on insertion); ids, names,
+   compare by their sorted text). A sampled check over 3,301 canonical
+   collections found 455 of 60,000 random sets whose order depended on
+   insertion, every one of them refused by `unordered-numbers?`, and none
+   among the sets admission accepts; ids, names,
    families and dependencies are plain JSON; thirteen bad texts (not JSON,
    an EDN `#=` eval form, an unknown tag, a later version, a malformed
    hash, two disagreeing fields, a changed request key, a changed stage
@@ -166,7 +172,7 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
    an exception).
 3. Mutation checks: disabling the rebuild check, the field agreement
    check, the plain-data (or its collection-class part), read-back,
-   UTF-8, collection-key, number-spelling or mixed-number
+   UTF-8, collection-key, number-spelling, mixed-number or equal-numbers
    check, hashing before the checks in `rebuilds?`, skipping the
    admission checks on a prior's request, the whole-plan value check or
    its number-spelling part, running that check after the plan or request is read, copying the
