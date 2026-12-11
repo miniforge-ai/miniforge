@@ -21,6 +21,7 @@
    with their ready endpoints, Jobs, and the pod creations admission
    refused. Pure: the provider makes the read and passes its parsed List."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.objects :as objects]
    [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [clojure.string :as str]))
 
@@ -40,15 +41,6 @@
 (def ^{:stratum 0} pod-makers
   "The controllers that create pods, whose refused creations admission reports as events."
   #{"ReplicaSet" "StatefulSet" "DaemonSet" "Job"})
-
-(defn- ^{:stratum 0} of-kind [kind items] (filter #(= kind (:kind %)) items))
-
-(defn- ^{:stratum 0} uid-of [object] (get-in object [:metadata :uid]))
-
-(defn- ^{:stratum 0} owned-by? [owners object] (boolean (some #(contains? owners (:uid %)) (get-in object [:metadata :ownerReferences]))))
-
-(defn- ^{:stratum 0} condition? [object type]
-  (boolean (some #(and (= type (:type %)) (= "True" (:status %))) (get-in object [:status :conditions]))))
 
 (defn- ^{:stratum 0} counts
   "A workload's desired pods, ready pods, pods at the current revision and pods in all."
@@ -99,6 +91,12 @@
                                             (mapcat :addresses))
                                   slices)})
 
+(defn- ^{:stratum 0} job-of [job]
+  {:job/name (get-in job [:metadata :name])
+   :job/status (cond (objects/condition? job "Complete") :job/succeeded
+                     (objects/condition? job "Failed") :job/failed
+                     :else :job/running)})
+
 (defn ^{:stratum 0} node-architectures
   "Each node's architecture by name from `node-query`'s output, nil for a node without the label."
   [out]
@@ -112,30 +110,26 @@
    has seen the latest spec."
   [architectures items {:keys [kind metadata status] :as workload}]
   (let [owners (if (= "Deployment" kind)
-                 (into #{} (comp (filter #(owned-by? #{(:uid metadata)} %)) (map uid-of)) (of-kind "ReplicaSet" items))
+                 (into #{} (comp (filter #(objects/owned-by? #{(:uid metadata)} %)) (map objects/uid-of)) (objects/of-kind "ReplicaSet" items))
                  #{(:uid metadata)})
         [desired ready updated total] (counts workload)
         current? (<= (get metadata :generation 0) (get status :observedGeneration 0))
         ready-current (if current? (min updated (max 0 (- ready (max 0 (- total updated))))) 0)
-        pods (into [] (comp (filter #(owned-by? owners %)) (map #(pod-of architectures %))) (of-kind "Pod" items))]
+        pods (into [] (comp (filter #(objects/owned-by? owners %)) (map #(pod-of architectures %))) (objects/of-kind "Pod" items))]
     {:workload/name (:name metadata)
      :workload/kind (str/lower-case kind)
      :workload/desired desired
      :workload/ready ready-current
      :workload/pods pods}))
 
-(defn- ^{:stratum 1} job-of [job]
-  {:job/name (get-in job [:metadata :name])
-   :job/status (cond (condition? job "Complete") :job/succeeded (condition? job "Failed") :job/failed :else :job/running)})
-
 (defn- ^{:stratum 1} refusals
   "What admission said each time it refused a pod a controller made, for each controller still in the read and still
    short of pods: an event about a controller since fixed or deleted is no refusal now."
   [items]
-  (let [short (into #{} (comp (filter #(and (pod-makers (:kind %)) (short-of-pods? %))) (map uid-of)) items)]
+  (let [short (into #{} (comp (filter #(and (pod-makers (:kind %)) (short-of-pods? %))) (map objects/uid-of)) items)]
     (into [] (comp (filter #(and (= "FailedCreate" (:reason %)) (contains? short (get-in % [:involvedObject :uid]))))
                    (map :message) (remove str/blank?) (distinct))
-          (of-kind "Event" items))))
+          (objects/of-kind "Event" items))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -146,14 +140,14 @@
   (let [items (:items listed)
         routed? #(and (seq (get-in % [:spec :ports])) (not= "ExternalName" (get-in % [:spec :type])))
         workloads (mapv #(workload-of architectures items %) (filter #(workload-kinds (:kind %)) items))
-        services (mapv #(service-of (of-kind "EndpointSlice" items) %) (filter routed? (of-kind "Service" items)))]
+        services (mapv #(service-of (objects/of-kind "EndpointSlice" items) %) (filter routed? (objects/of-kind "Service" items)))]
     {:observed/environment-uid environment-uid
      :observed/namespace namespace
      :observed/cluster-domain cluster-domain
      :observed/refusals (refusals items)
      :observed/workloads workloads
      :observed/services services
-     :observed/jobs (mapv job-of (of-kind "Job" items))}))
+     :observed/jobs (mapv job-of (objects/of-kind "Job" items))}))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
