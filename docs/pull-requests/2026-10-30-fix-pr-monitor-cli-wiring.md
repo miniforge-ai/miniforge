@@ -212,10 +212,9 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     its first git command, `ls-remote` for the base, already ran a `core.sshCommand` the session set. Now
     `fix-trust` keeps an approved snapshot and a quarantine record per worktree in the monitor's state directory
     (`<miniforge home>/state/pr-monitor/worktrees/<SHA-256 of the canonical path>/`). A snapshot holds SHA-256
-    digests of the config entries and attributes files, never values. It is recorded when a PR monitor is created
-    on the worktree and none exists (`create-monitor` through `fix-trust/adopt!`); a restart compares against it. A
-    fix loop in a worktree no monitor was created on (the workflow controller's) records it when it first starts
-    there. The fix loop, before `ls-remote`, and the monitor's fix guard, before `git status`, refuse a quarantined
+    digests of the config entries and attributes files, never values. It is recorded when a new PR monitor is
+    created on the worktree and none exists (`create-monitor` through `fix-trust/adopt!`, change 31); a restart
+    compares against it. The fix loop, before `ls-remote`, and the monitor's fix guard, before `git status`, refuse a quarantined
     worktree (`:fix-quarantined`) and a config that is not the approved one (`:fix-git-config-changed`, which also
     quarantines it). A `:fix-git-config-changed` or `:fix-head-moved` refusal from the fix loop quarantines the
     worktree too. It stays refused until the operator runs `mf pr monitor --approve-config --repo <path>`, which
@@ -231,10 +230,10 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     driver to any path and is not in the worktree the gates read.
 28. A quarantined worktree is refused before any git command. Change 25 read the configuration first, so the request
     after a refusal still ran `git config` and `git rev-parse` there, and the monitor's fix lock ran
-    `git rev-parse --absolute-git-dir` before the guard. `fix-trust/quarantine-refusal` reads only the quarantine
-    record, and the monitor checks it before it takes the fix lock. `admission-refusal!` takes the configuration
-    snapshot as a delay and forces it only when the worktree is not quarantined; the fix loop and the guard call it
-    that way.
+    `git rev-parse --absolute-git-dir` before the guard. `fix-trust/record-refusal` reads only the stored records,
+    the quarantine and (change 31) the approved one, and the monitor checks it before it takes the fix lock.
+    `admission-refusal!` takes the configuration snapshot as a delay and forces it only when the worktree is not
+    quarantined; the fix loop and the guard call it that way.
 29. The configuration is compared after each session, before the implementer's own git commands read the worktree.
     The implementer collects the fix with `git status` and `git diff` (`file-artifacts`), which run the fsmonitor
     hook and the filters the configuration names, and it did so before the fix loop compared the configuration. The
@@ -256,6 +255,46 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     allowlist rewrite (`write-cursor-permissions-for-session!`) skips a linked `cli.json`. Otherwise a link already
     in the worktree would get the session's entry and keep it, now that cleanup does not follow it. The agent CLI
     then runs without miniforge's entry in that file.
+31. Nothing in the fix path approves a configuration. Change 25 recorded one at the first fix in a worktree that had
+    none, so such a checkout took whatever config it had then, possibly one an earlier session wrote. Now the fix
+    loop and the monitor's fix guard refuse a worktree with no approved record as `:fix-config-unverified`, before
+    any git command and without writing a record. The message names `mf pr monitor --approve-config --repo <path>`
+    and the checkout. `fix-trust/record-refusal` checks the quarantine and the approved record, both file reads,
+    before the monitor's fix lock; `admission-refusal!` checks them before it forces the snapshot. Two writers
+    remain. `create-monitor` approves through `fix-trust/adopt!` only for a new monitor: one whose repo has nothing
+    in the monitor's state directory (`monitor-state/new-monitor?`, `monitor-store/repo-dir`). The other is the
+    operator's approve command. A restart, with watermarks or budgets saved for the repo, approves nothing, since a
+    restart is when a checkout a session changed would otherwise be trusted. A repo slug that cannot be resolved
+    approves nothing either.
+32. The pre-session bytes of `.cursor/cli.json` are kept in memory with the other config files
+    (`:mcp-config-restore`), not in a `cli.json.mf-bak` file in the worktree. That file was copied and read back
+    without the link check, so a session could reach outside the worktree by linking it or `.cursor/`. Cleanup
+    (`cli-config/cleanup-cursor-permissions!`) puts the pre-session bytes back through `readers/replace-file!`, or
+    deletes the file when there was none, after the same link check as the other files. A role's allowlist rewrite
+    changes the file after the session start records what it wrote, so the exact-bytes restore of change 30 does not
+    apply to it and this cleanup does, whatever the session left there. If miniforge stops mid-session, the file
+    keeps the session's allowlist, as `.codex/config.toml` and `.cursor/mcp.json` already did; the backup file used
+    to carry the original over to the next session.
+33. An approved helper can run a file a session can rewrite. The snapshot holds digests of config values, so
+    `filter.x.clean=sh scripts/filter.sh` still matches after the session rewrites `scripts/filter.sh`, and the fix
+    loop's `git add` would run the new script with the monitor's environment. The snapshot now also names the program
+    keys (`fix-config/program-key?`: filter `clean`, `smudge` and `process`, `core.sshCommand`, `core.askPass`,
+    `core.fsmonitor`, `core.gitProxy`, `gpg.program` and `gpg.*.program`, `gpg.ssh.defaultKeyCommand`, credential
+    helpers, `diff.external`, diff `textconv` and `command`, merge drivers, and a remote's `receivepack` and
+    `uploadpack`, which a push to a local path runs here) whose value names a relative path, or a path under the
+    worktree or its git dirs, as the program or as an argument (`fix-config/worktree-helpers`). An absolute path is
+    checked as written and with its links resolved. The parse is plain: words split on whitespace, quotes and a
+    leading `!` removed, the part after `=` checked, and for `sh`, `bash` and `python` the first argument that is
+    not an option taken as the script unless `-c` or `-m` is given. A path from `~` or a variable is not followed.
+    The snapshot holds the key names only, so a quarantine also fires when the set changes after approval.
+    `fix-trust/approve!` refuses such a configuration and records nothing; `admission-refusal!` refuses the fix as
+    `:fix-helper-in-worktree`. Both messages name the key, with subsections as `*`, never the value.
+    `mf pr monitor --approve-config` now also prints each program key with its value, so the operator sees what they
+    approve; the values stay in memory and are not recorded.
+34. Every config file the session writes in the worktree (`.codex/config.toml`, `.cursor/mcp.json`,
+    `.cursor/cli.json`), at the start and in the fallback cleanup, now goes to a temp file moved over it
+    (`readers/replace-file!`). The link check of change 30 sees symbolic links only; a hard link to an outside file
+    was written through by `spit`. The move replaces the entry, so the outside file keeps its bytes.
 
 ## Testing Plan
 
@@ -425,6 +464,41 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     that is not an error or gets a recovery session, no check passed to the implementer, HEAD read before the
     compare, the implementer's git without the hook settings, cleanup through a link, a restore that writes through
     one, and each config file written through one at the start. 18 new mutants; with the earlier ones, 60, all killed.
+18. Changes 31 and 32:
+    1. `fix-loop-trust-test`: a fix in a checkout with no approved record is refused as `:fix-config-unverified`.
+       No git command starts, no session runs, no record is written, and the message names the approve command and
+       the checkout. A monitor created with no saved state for its repo approves the checkout; a change after it,
+       across a restart, is refused before `ls-remote`. A monitor restarted with a saved watermark and no record
+       approves nothing, and its fix is refused with no git command.
+    2. `monitor-fix-guard-test`: the check before the fix lock and the guard both refuse an unapproved checkout with
+       no git command and write no record. `monitor-fix-reply-test`: a change request to a restarted monitor with no
+       approved record is refused with no git command and no reply.
+    3. `artifact-session-link-test`: the change 30 cases repeated for `.cursor/cli.json` and a linked `.cursor/`.
+       `cleanup-cursor-permissions!` on a link replaces it and leaves the target as it was. A session over an
+       existing `cli.json`, with a role's rewrite, leaves no other file in `.cursor/` and restores the original bytes.
+    4. The fixtures that run real fix loops approve their checkouts (`fix-loop-fixtures/checkout!`), and a test that
+       changes the configuration before its first fix approves it again with `fix-trust/approve!`.
+
+    5. Changes 33 and 34: `fix-loop-trust-test`: with `filter.x.clean=sh scripts/filter.sh` assigned to the fix's
+       file, `approve!` returns an anomaly naming `filter.*.clean` and not the script, and writes no record; with the
+       config adopted, the fix is refused as `:fix-helper-in-worktree` and the script never runs.
+       `filter.lfs.process=/usr/bin/git-lfs filter-process` is approved, returned with its value, and the fix is
+       pushed. `fix-loop-config-test/worktree-helpers-test` covers the parse: relative scripts, `bash -e`,
+       `python3`, `./` arguments, a path under the worktree, a `!` helper, a credential helper for one URL, a remote's
+       `receivepack`, `core.gitProxy`, `gpg.ssh.defaultKeyCommand` under the git dir; and, accepted, absolute
+       programs outside, `-c` code, `~` and `$HOME` paths, an `x=/abs` option, a sibling directory with the same
+       prefix, and a key that runs no program. `a-link-into-the-checkout-is-inside-test`: a path outside that links
+       into the checkout is inside. `pr-monitor-test`: `--approve-config` prints the program key with its value.
+       `artifact-session-link-test`: each config file hard-linked to an outside file before the session, and again
+       before cleanup, leaves the outside file as it was. `main-test`: the `pr monitor` dispatch spec includes
+       `--approve-config`.
+
+    The new guards, one mutant at a time: `record-if-absent!` back in `admission-refusal!`, the check before the fix
+    lock reading only the quarantine, a restart that approves (`new-monitor?` always true), the `cli.json` cleanup
+    without the link check, the path check dropped, the helper check dropped at admission and at approval, the
+    interpreter script rule dropped, links not resolved in the path check, and a session write and a fallback cleanup
+    written through a hard link. 15 new mutants; with
+    the earlier ones, 75, all killed.
 
 ## Deployment Plan
 
@@ -436,9 +510,16 @@ monitor's change requests for that checkout are refused and not retried. After a
 or `:fix-commit-rejected`, the checkout stays as it was left, unpushed commits included, and the guard refuses later
 fixes until the operator restores it. After `:fix-git-config-changed`, the configuration stays as the session left
 it. The fix loop asks origin for the PR branch's tip when it starts, so origin must be reachable then.
-A checkout's git configuration is approved when the first PR monitor is created on it. After a refusal as
+A checkout's git configuration is approved when a PR monitor is created on it and the monitor's state directory
+holds nothing for its repo. Two cases need one `mf pr monitor --approve-config --repo <path>` before any fix runs:
+a monitor that existed before this change, restarted on its checkout, and a new checkout of a repo a monitor has
+state for. Until then every fix there is refused as `:fix-config-unverified`, with a message naming the command and
+the checkout. So is a fix loop in a worktree no monitor was created on, such as the workflow controller's. After a
+refusal as
 `:fix-git-config-changed` or `:fix-head-moved`, or a config change, fixes in that checkout stop until the operator
-inspects it and runs `mf pr monitor --approve-config --repo <path>`. A push to the PR between the monitor's poll and
+inspects it and runs `mf pr monitor --approve-config --repo <path>`. A checkout whose git configuration runs a
+program from the checkout or its git directory (change 33) cannot be approved and gets no automated fixes until
+that helper points outside it. A push to the PR between the monitor's poll and
 the fix loop's start also stops the loop as `:fix-head-moved`, and so quarantines the checkout. In a worktree where
 `.codex/config.toml`, `.cursor/mcp.json` or `.cursor/cli.json` is a link, or sits under a linked directory, an agent
 session no longer writes miniforge's entry into that file, so that agent CLI runs without it.
@@ -446,11 +527,11 @@ session no longer writes miniforge's entry into that file, so that agent CLI run
 ## Security Considerations
 
 The approved configuration is only as trustworthy as the moment it is recorded. `mf pr monitor` adopts a checkout
-the operator set up, so the first monitor created on it records the operator's config. A workflow worktree is
-different: the observe phase creates its monitor after the implement phase's agents have run in it, so a config
-change made during implement would be approved. Follow-up: record the snapshot in the dag-executor right after it
-creates the worktree, through a function in a lower shared component, so dag-executor does not depend on
-pr-lifecycle.
+the operator set up, so the first monitor created on it, with no state saved for its repo, records the operator's
+config. A workflow worktree is different: the observe phase creates its monitor after the implement phase's agents
+have run in it, so when nothing is saved for the repo, a config change made during implement would be approved.
+Follow-up: record the snapshot in the dag-executor right after it creates the worktree, through a function in a
+lower shared component, so dag-executor does not depend on pr-lifecycle.
 
 A `.gitattributes` the session writes in the worktree stays allowed. It can only assign drivers the approved config
 defines, and the second gate run reads the committed blobs, after any clean filter ran (change 20).
@@ -471,6 +552,23 @@ runs there, such as the implementer's `git status` after the session check or `g
 staging, and a `gpg.program` it sets between the compare before the commit and the commit runs at the commit. It
 can also swap a role file or an agent config file for a link between the cleanup's check and its move.
 Stopping such processes is a separate PR, `fix/agent-session-tree-on-exit`.
+
+## Known Limits
+
+The helper check of change 33 reads words, not shell. A command that reaches a worktree file indirectly, such as
+`sh -c 'cd "$(git rev-parse --show-toplevel)" && ./x'`, a path built from a variable, or a program on a `PATH`
+that includes the worktree, is not seen. For those the operator's approval is the trust boundary: approval prints
+every program key with its value, and the operator should not approve one that runs a file in the checkout. A repo
+whose helpers run scripts from the checkout cannot use automated fixes; that is intended.
+
+The same parse has blind spots and false refusals. A script named without a `/` after a program other than `sh`,
+`bash` or `python`, such as `node filter.js` or `env bash filter.sh`, is not seen. A word is refused when it only
+looks relative: an option joined to a path, such as `-i/home/u/key`, or an absolute path with spaces, which the split
+cuts into pieces. Such a helper has to be written another way before the checkout can be approved.
+
+`--approve-config` reads the configuration twice, once for the recorded snapshot and once for the printed values.
+A process that rewrites the configuration between the two reads could show values other than the ones recorded; a
+later change is still caught by the snapshot at admission.
 
 ## Related Issues/PRs
 
