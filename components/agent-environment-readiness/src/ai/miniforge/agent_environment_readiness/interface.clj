@@ -25,6 +25,7 @@
    [ai.miniforge.agent-environment-readiness.declaration :as declaration]
    [ai.miniforge.agent-environment-readiness.observed :as observed]
    [ai.miniforge.agent-environment-readiness.reasons :as reasons]
+   [ai.miniforge.agent-environment-readiness.schema :as schema]
    [ai.miniforge.agent-environment-readiness.validation :as validation]
    [ai.miniforge.agent-environment-readiness.verdict :as verdict]))
 
@@ -35,6 +36,8 @@
 (def ^{:stratum 0} Declaration "The checks that must pass, and the timeout for them." declaration/Declaration)
 
 (def ^{:stratum 0} ObservedState "One provider-neutral read of an environment." observed/ObservedState)
+
+(def ^{:stratum 0} ClusterDomain "The DNS domain a cluster serves, such as `cluster.local`." schema/ClusterDomain)
 
 (def ^{:stratum 0} Evidence "An observed state, check results, and the command's exit code." verdict/Evidence)
 
