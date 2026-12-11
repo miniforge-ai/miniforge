@@ -51,7 +51,10 @@ Base branch: `main`.
    3. this process's pid (`:own-process`) or this process's group (`:own-group`);
    4. a leader whose start time is unknown (`:leader-unknown`);
    5. a live process at the leader's pid now: with a different start time the pid was reused
-      (`:leader-pid-reused`), with the same one the leader has not exited (`:leader-alive`).
+      (`:leader-pid-reused`), with the same one the leader has not exited (`:leader-alive`);
+   6. members listed, but none that started at or before the leader's `:exited`, the instant the exit
+      callback saw the exit (`:ownership-unknown`, item 8). A group with no members is
+      `{:stopped? true :members 0}`.
 6. Pid 1 and this process's pid are never members, whatever the listing says.
 7. Why the leader's group is only the agent's processes: POSIX does not give a new process a pid that is
    still the id of an existing process group. The agent got its pid at start, so no group with that id
@@ -59,6 +62,16 @@ Base branch: `main`.
    `setsid`. This also keeps this process's session out of reach: its processes carry other group ids. `ps`
    has no portable session id column (macOS's `sess` is a kernel address), so the session is not checked by
    id.
+8. That holds only while the group exists. Once every process holding the id as group or session id has
+   exited, another process can take the id. If it then calls `setsid`, forks and exits before the listing,
+   its children would be listed in the group. The exit callback therefore records the instant it saw the
+   exit (`:exited`, before any listing), and `stop-group!` signals only when a listed member started at or
+   before that instant (`ownership-shown?`). The id is freed only after the agent's exit, so a process that
+   took it started later. A member that started at or before the exit is the agent's, which means the id was
+   never freed and every member is the agent's. A member with no start time does not count. Refusing can
+   leave the agent's own processes running; that is chosen over signalling processes not shown to be its.
+   Agent startup is unchanged: an anchor process holding the group would close the window below, but it
+   would change how agents start.
 
 ### llm: `agent-processes/start!`
 
@@ -109,6 +122,12 @@ own still holds the pipe until the stream's timeout, as before.
    callback is added.
 6. The exit hook waits for group stops for at most two grace periods and 1 s. A stop still pending then,
    such as one whose `ps` hangs or whose thread could not be created, is left.
+7. The ownership check leaves a window from the agent's actual exit to the instant the callback records. If
+   the group empties, the pid space wraps to exactly the agent's pid, and the new holder forks within that
+   window, its children count as the agent's. On Linux the JDK reads start times against the boot time in
+   whole seconds, so a start time can read up to 1 s early, which widens the window by up to 1 s.
+8. When every remaining member was forked after the exit by a process that has since died, the stop is
+   refused as `:ownership-unknown`, and those members are not stopped.
 
 ## Testing
 
@@ -146,10 +165,15 @@ own still holds the pipe until the stream's timeout, as before.
    leaves the pending set. `stop-group!` is stubbed.
 7. `test-a-failed-launch-leaves-no-stop-pending`: a launch the closed registry refuses throws
    `:anomalies/interrupted` and leaves no stop pending.
+8. `subprocess.termination-guard-test/ownership-test` calls `stop-group!` with both listings, the leader's
+   pid lookup and the member handles stubbed; the stub handles record signals and reach no process. A
+   member that started before the exit, or at it, gives ownership and every member is signalled. Only late
+   members, a member with no start time beside a late one, or a leader with no `:exited` give
+   `:ownership-unknown`, and nothing is signalled.
 
 ### Counts
 
-Every test namespace of `llm` and `subprocess` (35 namespaces): 361 tests, 1959 assertions, 0 failures.
+Every test namespace of `llm` and `subprocess` (35 namespaces): 362 tests, 1965 assertions, 0 failures.
 
 ### Mutants
 
@@ -159,6 +183,9 @@ let into `group-members`, the `ps` columns swapped, and the listing's `IOExcepti
 temp file that cannot be made throws. All 13 were killed. A thirteenth showed that a separate
 check for a missing listing was redundant, since a missing listing also lacks this process; that check was
 removed.
+
+The ownership check's mutant drops the check. Its test stubs every lookup and handle, so it ran here, and it
+was killed.
 
 The handoff mutants edit code that sends no signal, and their tests stub `stop-group!`, so they ran here.
 There are 4, all killed: the wait drops a pending stop it cannot join (the reported bug), the stop is enrolled
