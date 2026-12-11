@@ -49,12 +49,23 @@ gate saw.
      never showed because they skip the hook).
 3. `.miniforge/config.edn`: `{:id :stratum-lint :extensions ["clj"
    "cljc"] :command ["bb" "lint:stratum-files"] :timeout-ms 180000}`
-   after the `:clj-kondo` entry, with a comment on what it does and what
-   it needs.
+   before the `:clj-kondo` entry, with a comment on what it does and what
+   it needs. The gate runs the linters in declared order and keeps every
+   failure. `--fix` regroups definitions under Layer headings, so
+   clj-kondo runs second and checks the source the phase persists. Run
+   before `--fix`, clj-kondo could deny on an unresolved same-file callee
+   that `--fix` then reorders away.
 4. New `tasks/stratum_lint_files_test.clj`: five subprocess tests (no
    arguments, clean file, 4-layer file exits 1 with SL003, unparseable
    file exits 1 with SL000, fixable file exits 0 and is rewritten).
-5. `work/lint-stratum-declaration.spec.edn` moves to `work/done/`.
+5. `work/lint-stratum-declaration.spec.edn` moves to `work/done/`, with
+   its step 2 changed from after the `:clj-kondo` entry to before it.
+6. `projects/miniforge/test/ai/miniforge/gate/lint_integration_test.clj`:
+   its worktree of this repository now commits the declaration cut to its
+   `:clj-kondo` entry before each test (`clj-kondo-only`). These tests are
+   about clj-kondo and run in CI's project integration step, where the
+   private stratum-lint repository cannot be fetched. With the full
+   declaration, stratum-lint's denial would join each result there.
 
 Fixes to the run 53 code:
 
@@ -76,8 +87,12 @@ Fixes to the run 53 code:
 
 1. Every implement attempt that changes a `.clj` or `.cljc` file now runs
    stratum-lint `--fix` on those files. The fixes (`^{:stratum N}`
-   metadata, normalized layer headings) stay in the worktree, and the
-   phase's persistence commit picks them up.
+   metadata, definitions regrouped under regenerated layer headings) stay
+   in the worktree, and the phase's persistence commit picks them up.
+   Verify runs the `:lint` gate too, after its tests. In every workflow
+   shipped today, implement's gates include `:lint`, so verify's `--fix`
+   finds nothing left to change. A workflow whose implement gates omit
+   `:lint` would get verify's rewrites persisted after its tests ran.
 2. A changed file that is still over the layer budget after `--fix`
    denies the attempt with the SL003 line in the implementer's prompt.
    This includes files that were over budget before the task: 234 Clojure
@@ -100,6 +115,8 @@ Fixes to the run 53 code:
    file; `bb check:bb-classpaths` passes.
 3. The pre-commit hook's stratum-lint ran through the shared helper on
    this PR's own commits.
+4. `ai.miniforge.gate.lint-integration-test` (`-M:test:integration` in
+   `projects/miniforge`): 4 tests, 11 assertions, 0 failures.
 
 ## Deployment Plan
 

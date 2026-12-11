@@ -7,7 +7,7 @@ The `:lint` gate runs in the implement phase. It is in the phase default and in 
 
 WHAT:
 1. A bb task, `lint:stratum-files`, that takes file paths as arguments. It runs stratum-lint `--fix` over them, then the plain check. It exits 0 when they are clean or fully fixed, 1 when findings remain (in practice SL003, which needs a namespace split), and 2 on a usage or tool error. It prints each remaining finding as stratum-lint does (`path:line:col: SLnnn message`). It reuses the stratum-lint git SHA pinned in `tasks/stratum.clj`, so the hook and the gate cannot drift apart. It does not stage or commit anything.
-2. In `.miniforge/config.edn`, add `{:id :stratum-lint :extensions [\"clj\" \"cljc\"] :command [\"bb\" \"lint:stratum-files\"] :timeout-ms 180000}` to `:lint/linters`, after the existing `:clj-kondo` entry.
+2. In `.miniforge/config.edn`, add `{:id :stratum-lint :extensions [\"clj\" \"cljc\"] :command [\"bb\" \"lint:stratum-files\"] :timeout-ms 180000}` to `:lint/linters`, before the existing `:clj-kondo` entry, so clj-kondo checks the source after `--fix` regroups it.
 
 WHY THIS SHAPE: `--fix` writes the worktree. The phase-boundary persistence commit then picks up the fixed files, so agent commits get the same autofix (`^{:stratum N}` metadata, normalized `;---- Layer N` headings) that a human commit gets from the hook. The remaining check catches the over-budget file in the implement phase, before verify and review.
 
