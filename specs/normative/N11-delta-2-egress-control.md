@@ -658,13 +658,23 @@ The contract of §1–§7 is substrate-agnostic. On Kubernetes:
     can change it, so no other namespace can come to match. The same restriction MUST hold in a namespace such a peer
     selects, such as the DNS service's. Item 9's RBAC read covers these rights and the same escalation paths, with the
     same refusal.
+13. Deleting the task's Namespace makes the namespace controller delete every object in it, the task's policy objects
+    included. Item 9 trusts that controller, so its deletes pass the writer restriction, and namespace deletion sets no
+    order among the objects it removes (item 7). A policy could then be deleted while a pod it selects still runs. The
+    substrate MUST therefore allow only the principals item 9 allows to delete the task's Namespace. The executor MUST
+    NOT delete it while a pod in it counts as remaining under item 7. Item 9 trusts the garbage collector too, and by
+    default the garbage collector deletes an object whose owners, named in its owner references, are deleted. The
+    acquisition's own policy objects therefore MUST carry no owner reference, and the executor refuses the acquisition
+    when a control that item 4 or item 11 names carries one. Item 9's RBAC read covers the right to delete the
+    Namespace and the same escalation paths, with the same refusal.
 
 No Kubernetes substrate implements this yet (Annex A). Until one does, a governed Kubernetes acquisition under
 `:restricted` or `:standard` MUST fail with `:egress/unsupported-substrate` (N11.MD.1). So MUST one on a cluster where
 an item 3 or item 4 probe, from the sentinel or the task pod, does not count as blocked, whose plugin is not named under
 item 8, whose configuration does not state item 9's writer restriction, item 10's ingress isolation or item 11's
-protocol control, or where item 9 finds a widening policy or item 9 or item 12 finds another writer. Selection then
-moves on to the next substrate (§2.4).
+protocol control, or where item 9 finds a widening policy, item 9 or item 12 finds another writer, or item 13 finds
+another principal that can delete the task's Namespace or a control with an owner reference. Selection then moves on
+to the next substrate (§2.4).
 
 ---
 
@@ -717,6 +727,7 @@ moves on to the next substrate (§2.4).
 | N11D2.EG.26 | MUST | Substitute only a credential made of `A`–`Z`, `a`–`z`, `0`–`9`, `.`, `_`, `~` and `-`; fail any other with `:egress/credential-charset` unless the operator lists it under `:escaped-credentials` (§5.4). |
 | N11D2.EG.27 | MUST | On Kubernetes, allow only item 9's principals to create, update or patch pods, or write pod-creating objects, in the task's namespace; select pods in the task's namespace by podSelector alone and other namespaces only by `kubernetes.io/metadata.name`; refuse acquisition when RBAC grants these rights, or a path to them, to anyone else (§10). |
 | N11D2.EG.28 | MUST | Write every status line with the registered reason phrase, or none, never the upstream's; redact header names and values in interim and final responses; forward no upstream chunk extension; quote no upstream text in a response the proxy generates (§5.4, §7.1). |
+| N11D2.EG.29 | MUST | On Kubernetes, allow only item 9's principals to delete the task's Namespace, and the executor only once no pod in it remains; give the acquisition's own policy objects no owner reference, and refuse a node or protocol control that carries one; refuse acquisition when RBAC grants the deletion, or a path to it, to anyone else (§10). |
 
 ### Test Obligations
 
@@ -816,6 +827,10 @@ sender's, apart from the controls' own. Source NAT can hide that sender's addres
     the value does not arrive. Where the proxy speaks HTTP/2 upstream, a `GOAWAY` whose debug data holds the value
     yields a `502` without it. So does an upstream whose certificate fails verification and holds the value in its
     subject.
+24. On Kubernetes, a binding that grants an ordinary service account only `delete` on the task's Namespace fails a
+    `:standard` acquisition with `:egress/unsupported-substrate` before the sentinel is created. So does a
+    node-isolation control whose policy object carries an owner reference. The acquisition's own NetworkPolicies carry
+    no owner reference.
 
 ---
 

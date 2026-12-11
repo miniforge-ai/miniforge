@@ -98,7 +98,8 @@ PAODO's design where it goes further than miniforge's.
    selects the task's pods or their traffic. The same principals alone may create, update or patch pods and
    pod-creating objects in the task's namespace. Pods there are selected by podSelector alone, and other
    namespaces only by `kubernetes.io/metadata.name`, so no outside pod can claim the proxy's labels
-   (`N11D2.EG.27`).
+   (`N11D2.EG.27`). They alone may delete the task's Namespace, which removes its policies in no set order, and the
+   acquisition's policies carry no owner reference the garbage collector could act on (`N11D2.EG.29`).
 10. **Annex A.** Current state at `21deea8fe` (main on 2026-12-09), including that the governed agent CLI still
     runs on the host.
 
@@ -188,6 +189,12 @@ the tenth round covers. An upstream the proxy cannot reach or verify now gets a 
 generates quotes no upstream text, including TLS alerts, connection errors and HTTP/2 `GOAWAY` debug data
 (`N11D2.EG.28`, Test Obligation 23). The grammar and registry claims were checked against RFC 9112, RFC 9113, RFC 9114
 and the IANA HTTP Status Code Registry.
+
+The twelfth round found that a principal allowed only to delete the task's Namespace passed the writer rule. The
+namespace controller, which the rule trusts, does the deleting, in no set order, so a policy could be deleted while
+its pod still ran. §10 item 13 gives that right to the same principals only. It also closes the same path through
+the garbage collector: the acquisition's policies carry no owner reference (`N11D2.EG.29`, Test Obligation 24). The
+RBAC and garbage collection claims were checked against the Kubernetes RBAC and garbage collection pages.
 
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
