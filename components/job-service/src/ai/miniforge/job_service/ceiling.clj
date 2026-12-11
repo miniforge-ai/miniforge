@@ -26,7 +26,7 @@
    [clojure.java.io :as io]
    [malli.core :as m]
    [malli.error :as me]
-   [slingshot.slingshot :refer [throw+ try+]]))
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -42,12 +42,10 @@
   "The ceilings `source` holds, or an `unreadable-ceilings` fault when it is
    missing or not EDN. `source` is anything `slurp` reads."
   [source]
-  ;; `Object` also matches ex-info under try+; an Error is left to propagate.
   (try+
    (:job-service/ceilings (edn/read-string (slurp source)))
-   (catch Error _ (throw+))
-   (catch Object _
-     (let [data {:source (str source) :cause (ex-message (:throwable &throw-context))}]
+   (catch refusal/caught? _
+     (let [data {:source (str source) :cause (:message &throw-context)}]
        (refusal/refusal :fault :anomalies.job-service/unreadable-ceilings data)))))
 
 (defn ^{:stratum 0} above

@@ -28,6 +28,13 @@
 (def ^{:stratum 0} t
   (messages/create-translator "config/job-service/messages/system.edn" :job-service/messages))
 
+(defn ^{:stratum 0} caught?
+  "The `try+` selector for a throw the service answers as a fault: ex-info,
+   whose data `try+` hands the selector, or an Exception. An Error is left
+   to propagate."
+  [thrown]
+  (or (map? thrown) (instance? Exception thrown)))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} refusal
@@ -41,5 +48,6 @@
   (refusal type subtype (assoc data :job-service/error code)))
 
 (comment
+  (map caught? [{} (RuntimeException.) (StackOverflowError.)])
   (refusal :invalid-input :anomalies.job-service/invalid-ports {})
   (error :conflict :anomalies.job-service/key-conflict :key-conflict {}))

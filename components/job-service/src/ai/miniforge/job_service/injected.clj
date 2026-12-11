@@ -22,7 +22,7 @@
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-service.refusal :as refusal]
-   [slingshot.slingshot :refer [throw+ try+]])
+   [slingshot.slingshot :refer [try+]])
   (:import
    [java.time Instant]))
 
@@ -31,14 +31,14 @@
 (defn- ^{:stratum 0} instant? [x] (instance? Instant x))
 
 (defn ^{:stratum 0} answer
+  "What `f` answers when `valid?` accepts it; else a `port-failed` fault
+   naming `port`, also when `f` throws."
   [port f valid?]
-  ;; `Object` also matches ex-info under try+; an Error is left to propagate.
   (let [value (try+
                (f)
-               (catch Error _ (throw+))
-               (catch Object _
-                 (let [cause (ex-message (:throwable &throw-context))]
-                   (refusal/refusal :fault :anomalies.job-service/port-failed {:port port :cause cause}))))]
+               (catch refusal/caught? _
+                 (let [data {:port port :cause (:message &throw-context)}]
+                   (refusal/refusal :fault :anomalies.job-service/port-failed data))))]
     (if (or (anomaly/anomaly? value) (valid? value))
       value
       (refusal/refusal :fault :anomalies.job-service/port-failed {:port port}))))
