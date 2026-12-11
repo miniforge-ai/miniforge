@@ -68,6 +68,12 @@ language and are upgraded on their own schedule.
     same hash returns the same run; with another hash it gets 409 and nothing starts.
 11. Errors share one body, `{"error": <code>, "message": <text>}`, whose codes are a closed list in
     `job-contract`.
+12. A job record's state values, confirmed by the run model in the `job-run` component: execution (`admitted`,
+    `running`, `completed`, `failed`, `cancelled`), environment (`none`, `acquiring`, `ready`, `releasing`,
+    `released`, `uncertain`), domain (`none`, `candidate`, `validated`, `accepted`, `published`, `rejected`),
+    delivery (`none`, `pending`, `delivered`, `failed`) and control (`queued`, `applied`, `verified`, `refused`).
+    Each dimension is an fsm machine in `job-run`'s `model.edn`, with the invariants across dimensions beside
+    them. The model does not load unless its states equal `run-states` in `job-contract`.
 
 ## Versioning and deprecation
 
@@ -81,13 +87,9 @@ language and are upgraded on their own schedule.
 5. The fictional client planned for `projects/job-client-example` is the reference client; it uses only this
    contract.
 
-## Provisional and open items
+## Open items
 
-1. The job record's state values are provisional until the run model PR confirms them: execution (`admitted`,
-   `running`, `completed`, `failed`, `cancelled`), environment (`none`, `acquiring`, `ready`, `releasing`,
-   `released`, `uncertain`), domain (`none`, `candidate`, `validated`, `accepted`, `published`, `rejected`),
-   delivery (`none`, `pending`, `delivered`, `failed`) and control (`queued`, `applied`, `verified`, `refused`).
-2. Open: workflows cannot declare their inputs yet. Until they can, a workflow descriptor's `input_schema` is empty
+1. Workflows cannot declare their inputs yet. Until they can, a workflow descriptor's `input_schema` is empty
    and `inputs` is checked only as a JSON object.
 
 ## Consequences
