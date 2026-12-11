@@ -20,7 +20,8 @@
    refused a rule, and when its scan skipped a file; and for `--standards`
    and `--pack` in `pr review` and `pr review-monitor`: the default, a
    named path that is not a directory, and a pack that cannot be found or
-   is not a pack, checked before checkout and again by the review."
+   read or is not a pack, checked before checkout and again by the review;
+   and the exit code of a review whose scan refused a rule."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -230,3 +231,37 @@
              (select-keys (run-review-cmd pr/pr-review-cmd {:repo "." :base "origin/main"
                                                              :pack "foundations-1.0.0"})
                           [:calls :exits]))))))
+
+(deftest ^{:stratum 1} pr-review-exits-1-when-the-scan-refused-a-rule-test
+  (let [refusal (anomaly/anomaly :invalid-input "rule :std/x has :exclude-globs pattern 'vendor/{a,b'"
+                                 {:rule/id :std/x})
+        failed  (anomaly/anomaly :invalid-input "Scan incomplete: 1 rule(s) refused and not run"
+                                 {:rules-refused [refusal]})
+        passed  {:pr-review/comments [] :pr-review/summary {:total 0 :auto-fixable 0 :needs-review 0
+                                                            :files-affected 0 :rules-violated 0}}
+        run     (fn [result opts]
+                  (let [exits (atom []) posts (atom 0)]
+                    (with-out-str
+                      (binding [*err* *out*]
+                        (with-redefs-fn {#'shared/exit!              #(swap! exits conj %)
+                                         #'scanner/pr-review         (fn [& _] result)
+                                         #'pr-lifecycle/post-review! (fn [& _] (swap! posts inc))
+                                         #'pr-lifecycle/parse-pr-url (fn [_] {:number 7})
+                                         #'pr/gh-pr-base-ref         (fn [_] "origin/main")
+                                         #'pr/checkout-pr!           (fn [_] "pr-7")}
+                          #(pr/pr-review-cmd opts))))
+                    {:exits @exits :posts @posts}))
+        by-path {:repo (System/getProperty "java.io.tmpdir") :base "origin/main"
+                 :post true :pr-number "7" :commit-id "abc"}
+        by-url  {:url "https://github.com/o/r/pull/7" :post true}]
+    (testing "a review whose scan refused a rule exits 1 and posts nothing, by path and by URL"
+      (is (= {:exits [1] :posts 0} (run failed by-path)))
+      (is (= {:exits [1] :posts 0} (run failed by-url))))
+    (testing "a review whose scan passed exits 0, by path and by URL"
+      (is (= [] (:exits (run passed (dissoc by-path :post)))))
+      (is (= [] (:exits (run passed (dissoc by-url :post))))))
+    (testing "a directory given as --pack is refused before any review"
+      (let [dir (str (System/getProperty "java.io.tmpdir"))]
+        (is (= {:calls [] :exits [1]}
+               (select-keys (run-review-cmd pr/pr-review-cmd {:repo "." :base "origin/main" :pack dir})
+                            [:calls :exits])))))))

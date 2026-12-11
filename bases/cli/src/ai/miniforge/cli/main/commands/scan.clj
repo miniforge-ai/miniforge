@@ -129,9 +129,10 @@
 (defn- ^{:stratum 0} build-scan-opts
   "Build scan options from CLI opts and repo config.
    Priority: --pack flag > repo config :repo/packs > no pack.
-   Returns a scan-opts map on success, or a canonical `:invalid-input`
-   anomaly (subtype `:anomalies.scan/edn-parse-error`; source in `:anomaly/data`)
-   when any input is malformed. The caller renders the diagnostic; this
+   Returns a scan-opts map on success, or the anomaly of the pack or repo
+   config that cannot be used: one that cannot be found, cannot be read,
+   does not parse, or is not a pack (`options/resolve-pack`,
+   `options/load-repo-config`). The caller renders the diagnostic; this
    function does not print."
   [opts repo-config]
   (let [pack-flag     (get opts :pack)

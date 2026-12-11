@@ -481,3 +481,37 @@
                             ((var-get #'sut/execute-if-requested)
                              {:dag-tasks [{:task/violations [{:auto-fixable? true}]}]} repo true))))]
           (is (re-find #"linked\.clj: not patched" output)))))))
+
+(deftest ^{:stratum 1} scan-refuses-a-pack-or-repo-config-it-cannot-read-test
+  (with-refusal-fixtures
+    (fn [repo _ std]
+      (let [scanned (atom false)
+            run     #(with-redefs [compliance-scanner/scan (fn [& _] (reset! scanned true) nil)]
+                       (run-scan-cmd %))
+            config  (io/file repo ".miniforge" "config.edn")]
+        (testing "a directory given as a pack is the :file-unreadable anomaly, not an exception"
+          (is (= :anomalies.scan/file-unreadable (anomaly/subtype (resolve-pack std))))
+          (is (= :anomalies.scan/file-unreadable
+                 (anomaly/subtype (build-scan-opts {} {:repo/packs [std]})))))
+        (testing "scan --pack with a directory exits 1, naming it once, before any scan"
+          (let [{:keys [exits output]} (run {:repo repo :pack std})]
+            (is (= [1] exits))
+            (is (= 1 (count (re-seq (re-pattern (str "\\Q" std "\\E could not be read, so none of its rules can run"))
+                                    output))))
+            (is (not (re-find #"Scan failed" output)))))
+        (testing "a directory listed in the repo config's :repo/packs exits 1 the same way"
+          (io/make-parents config)
+          (spit config (pr-str {:repo/packs [std]}))
+          (let [{:keys [exits output]} (run {:repo repo})]
+            (is (= [1] exits))
+            (is (re-find (re-pattern (str "\\Q" std "\\E could not be read")) output)))
+          (.delete config))
+        (testing "a repo config that is a directory exits 1 the same way"
+          (.mkdirs config)
+          (let [{:keys [exits output]} (run {:repo repo})]
+            (is (= [1] exits))
+            (is (re-find #"config\.edn could not be read" output))
+            (is (not (re-find #"Scan failed" output))))
+          (.delete config))
+        (testing "none of them was scanned"
+          (is (false? @scanned)))))))

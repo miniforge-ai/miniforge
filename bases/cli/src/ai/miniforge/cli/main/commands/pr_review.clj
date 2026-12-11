@@ -192,10 +192,10 @@
 
    The pack and a named `:standards` path are checked here, against the
    tree as it is now: the URL flow checks out the PR after its own check,
-   and the PR can change either. A pack that cannot be found, is not a
-   pack or does not parse, or a named path that is not a directory, is
-   printed and returned (`options/source-refusal?`), and nothing is
-   scanned or posted."
+   and the PR can change either. A pack that cannot be found or read, is
+   not a pack or does not parse, or a named path that is not a directory,
+   is printed and returned as its anomaly, and nothing is scanned or
+   posted."
   [repo-path
    {:keys [base-ref standards pack rules out post? pr-number commit-id]
     :or   {standards default-standards-path

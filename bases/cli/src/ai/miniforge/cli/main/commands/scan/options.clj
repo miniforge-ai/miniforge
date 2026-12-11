@@ -18,13 +18,14 @@
 (ns ai.miniforge.cli.main.commands.scan.options
   "Pack, repo-config and rule-selector resolution for the scan command,
    split out of `commands.scan` (rule 210: that namespace measured 6
-   layers, max 3). Nothing here prints; a file that does not parse, a
-   pack that cannot be found, or a `--standards` path that is not a
-   directory, comes back as an anomaly for the command to report.
+   layers, max 3). Nothing here prints; a file that cannot be read or
+   does not parse, a pack that cannot be found, or a `--standards` path
+   that is not a directory, comes back as an anomaly for the command to
+   report.
 
-   Layer 0: EDN reading, the pack shape check, the rules selector, the
-            `--standards` check, the name of a pack with no rules, the
-            rule-source refusals and their text
+   Layer 0: file and EDN reading, the pack shape check, the rules
+            selector, the `--standards` check, the name of a pack with no
+            rules, the text of a rule-source refusal
    Layer 1: one pack by name or path, the repo config
    Layer 2: the packs a repo config declares, the `--pack` check"
   (:require
@@ -33,24 +34,42 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [ai.miniforge.anomaly.interface :as anomaly]
-   [ai.miniforge.cli.messages :as messages]))
+   [ai.miniforge.cli.messages :as messages]
+   [slingshot.slingshot :refer [try+]]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} ^:private repo-config-path ".miniforge/config.edn")
 
+(defn- ^{:stratum 0} read-source
+  "The text of `source`, a file path or resource URL, or the `:invalid-input`
+   anomaly (subtype `:anomalies.scan/file-unreadable`) naming `source-label`
+   when it cannot be read, such as a directory or a file without read
+   permission."
+  [source-label source]
+  (try+
+    (slurp source)
+    (catch java.io.IOException e
+      (anomaly/sub-anomaly :invalid-input :anomalies.scan/file-unreadable
+                           (messages/t :scan/file-unreadable {:source source-label
+                                                              :error  (ex-message e)})
+                           {:source source-label}))))
+
 (defn- ^{:stratum 0} safe-read-edn
-  "Read and parse an EDN string. Returns the parsed value on success,
+  "Parse `content`, an EDN string. Returns the parsed value on success,
    or a canonical `:invalid-input` anomaly (subtype `:anomalies.scan/edn-parse-error`)
    on failure; does not print diagnostics. Source label is stored under
-   `:anomaly/data :source`."
+   `:anomaly/data :source`. An anomaly from `read-source` in place of
+   `content` is returned as is."
   [source-label content]
-  (try
-    (edn/read-string content)
-    (catch Exception e
-      (anomaly/sub-anomaly :invalid-input :anomalies.scan/edn-parse-error
-                           (ex-message e)
-                           {:source source-label}))))
+  (if (anomaly/anomaly? content)
+    content
+    (try
+      (edn/read-string content)
+      (catch Exception e
+        (anomaly/sub-anomaly :invalid-input :anomalies.scan/edn-parse-error
+                             (ex-message e)
+                             {:source source-label})))))
 
 (defn- ^{:stratum 0} pack-or-refusal
   "`value`, read from pack `pack-ref`, when it is an anomaly or a map whose
@@ -100,10 +119,6 @@
         (get opts :pack)
         (str/join ", " (get repo-config :repo/packs)))))
 
-(def ^{:stratum 0} ^:private source-refusal-subtypes
-  #{:anomalies.scan/standards-not-found :anomalies.scan/pack-not-found
-    :anomalies.scan/pack-invalid :anomalies.scan/edn-parse-error})
-
 (defn ^{:stratum 0} refusal-message
   "The line to print for `refusal`, a rule-source anomaly from this
    namespace: its message, with the file named for a pack that does not
@@ -116,17 +131,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} source-refusal?
-  "True when `x` is the anomaly this namespace returns for a rule source
-   that cannot be used: a `--standards` path that is not a directory, or a
-   pack that cannot be found, is not a pack, or does not parse."
-  [x]
-  (contains? source-refusal-subtypes (get x :anomaly/subtype)))
-
 (defn ^{:stratum 1} resolve-pack
   "Resolve a pack by name or path. Returns the loaded pack map, a
    `:not-found` anomaly (subtype `:anomalies.scan/pack-not-found`) when no
-   file and no bundled pack has that name, a canonical `:invalid-input`
+   file and no bundled pack has that name, the
+   `:anomalies.scan/file-unreadable` anomaly when the path exists but
+   cannot be read, such as a directory, a canonical `:invalid-input`
    anomaly (subtype `:anomalies.scan/edn-parse-error`) when the file exists
    but is malformed, or the `:anomalies.scan/pack-invalid` anomaly when it
    parses to something other than a pack (`pack-or-refusal`). A pack that
@@ -134,24 +144,25 @@
   [pack-ref]
   (cond
     (fs/exists? pack-ref)
-    (pack-or-refusal pack-ref (safe-read-edn (str pack-ref) (slurp (str pack-ref))))
+    (pack-or-refusal pack-ref (safe-read-edn (str pack-ref) (read-source (str pack-ref) (str pack-ref))))
 
     :else
     (let [resource-path (str "policy_pack/packs/" pack-ref ".pack.edn")]
       (if-let [url (io/resource resource-path)]
-        (pack-or-refusal pack-ref (safe-read-edn resource-path (slurp url)))
+        (pack-or-refusal pack-ref (safe-read-edn resource-path (read-source resource-path url)))
         (anomaly/sub-anomaly :not-found :anomalies.scan/pack-not-found
                              (messages/t :scan/pack-not-found {:pack pack-ref})
                              {:pack pack-ref})))))
 
 (defn ^{:stratum 1} load-repo-config
   "Load .miniforge/config.edn from the repo root. Returns nil if absent,
-   or a canonical `:invalid-input` anomaly (subtype `:anomalies.scan/edn-parse-error`)
-   if the file exists but is malformed."
+   the `:anomalies.scan/file-unreadable` anomaly if it exists but cannot be
+   read, such as a directory, or a canonical `:invalid-input` anomaly
+   (subtype `:anomalies.scan/edn-parse-error`) if the file is malformed."
   [repo-path]
   (let [path (fs/path repo-path repo-config-path)]
     (when (fs/exists? path)
-      (safe-read-edn (str path) (slurp (str path))))))
+      (safe-read-edn (str path) (read-source (str path) (str path))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -172,12 +183,13 @@
 
 (defn ^{:stratum 2} pack-refusal
   "The anomaly when `opts` names a `:pack` that no file and no bundled pack
-   has, or that is not a pack (`pack-or-refusal`), so none of its rules
-   could run; nil otherwise. A pack file that does not parse is not
+   has, that cannot be read, or that is not a pack (`pack-or-refusal`), so
+   none of its rules could run; nil otherwise. A pack file that does not parse is not
    reported here: the command fails on it when it loads the pack."
   [opts]
   (when-let [pack-ref (get opts :pack)]
     (let [pack (resolve-pack pack-ref)]
-      (when (#{:anomalies.scan/pack-not-found :anomalies.scan/pack-invalid}
+      (when (#{:anomalies.scan/pack-not-found :anomalies.scan/file-unreadable
+               :anomalies.scan/pack-invalid}
              (:anomaly/subtype pack))
         pack))))

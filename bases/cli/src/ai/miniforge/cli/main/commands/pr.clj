@@ -164,8 +164,9 @@
    A `--standards` path that is not a directory, or a `--pack` that cannot
    be found or is not a pack, exits 1 before anything is checked out: none
    of the rules asked for could run. The review checks both again, after
-   checkout, since the PR can change either; a refusal there, or a pack
-   file that does not parse, exits 1 too."
+   checkout, since the PR can change either. Any failed review exits 1,
+   with nothing posted: a refusal there, a pack file that does not parse,
+   or a scan that refused a rule."
   [opts]
   (let [{:keys [url repo base]} opts
         refusal (or (options/standards-refusal opts) (options/pack-refusal opts))]
@@ -176,7 +177,7 @@
 
       ;; --repo + --base path: operate on existing checkout
       (and repo base)
-      (when (options/source-refusal? (pr-review/run-pr-review-by-path-cmd opts))
+      (when (anomaly/anomaly? (pr-review/run-pr-review-by-path-cmd opts))
         (shared/exit! 1))
 
       ;; URL path: parse, checkout, derive base, delegate
@@ -203,7 +204,7 @@
                 (let [cwd (System/getProperty "user.dir")]
                   (display/print-info
                    (messages/t :pr/respond-on-branch {:branch branch}))
-                  (when (options/source-refusal?
+                  (when (anomaly/anomaly?
                          (pr-review/run-pr-review!
                           cwd
                           (cond-> {:base-ref base-ref}
