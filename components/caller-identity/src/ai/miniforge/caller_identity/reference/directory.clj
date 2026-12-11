@@ -38,8 +38,8 @@
 (def ^{:stratum 0} Directory
   "CLOSED. Tenants and members are keyed by id, callers by caller id. A member's grants
    hold only on runs of the workflows `:member/workflows` names by id, every version.
-   `:directory/signing-keys` holds each caller's request-signing key, which only the
-   signed-request adapter reads; the directory file is then a secret."
+   `:directory/signing-keys` holds each caller's request-signing key, no two alike, which
+   only the signed-request adapter reads; the directory file is then a secret."
   [:map {:closed true}
    [:directory/tenants [:map-of :uuid tenancy/Tenant]]
    [:directory/members [:map-of :uuid [:map {:closed true}
@@ -58,6 +58,19 @@
 
 (defn ^{:stratum 0} tenant-id-of [member]
   (get-in member [:member/principal :principal/tenant-id]))
+
+(defn- ^{:stratum 0} shared-keys
+  "The callers whose signing key another caller holds too, so either could sign as the
+   other."
+  [signing-keys]
+  (vec (sort (for [[_ entries] (group-by val signing-keys) :when (next entries) [id _] entries] id))))
+
+(defn- ^{:stratum 0} redacted
+  "`explained` saying only that the signing keys are malformed: malli names a failing
+   map entry by its key, which an operator's mistake can make a signing key."
+  [explained]
+  (cond-> explained
+    (contains? explained :directory/signing-keys) (assoc :directory/signing-keys [:signing-key/malformed])))
 
 ;; A local file only, never a URL. It holds exactly one EDN value: a second form, whole or
 ;; truncated, is refused, so an edit appended to the file is never silently ignored.
@@ -85,17 +98,19 @@
         member-tenants (undefined tenants (map tenant-id-of (vals members)))
         delegated (undefined members (mapcat seq (vals callers)))
         keyed (undefined callers (keys signing-keys))]
-    (into {} (filter (comp seq val))
-          {:tenant/key-not-id tenant-keys
-           :member/key-not-id member-keys
-           :member/undefined-tenant member-tenants
-           :caller/undefined-principal delegated
-           :signing-key/undefined-caller keyed})))
+    (cond-> (into {} (filter (comp seq val))
+                  {:tenant/key-not-id tenant-keys
+                   :member/key-not-id member-keys
+                   :member/undefined-tenant member-tenants
+                   :caller/undefined-principal delegated
+                   :signing-key/shared (shared-keys signing-keys)})
+      ;; Counted, not named: a mistake can put a signing key where a caller id goes.
+      (seq keyed) (assoc :signing-key/undefined-callers (count keyed)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} validate [candidate]
-  (let [problems (or (some-> (m/explain Directory candidate) me/humanize)
+  (let [problems (or (some-> (m/explain Directory candidate) me/humanize redacted)
                      (not-empty (reference-problems candidate)))]
     (if problems
       (refusal/refusal :invalid-input :anomalies.caller-identity/invalid-directory

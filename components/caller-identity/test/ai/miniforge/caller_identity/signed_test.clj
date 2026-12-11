@@ -23,6 +23,7 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.conformance-scenario :as s]
    [ai.miniforge.caller-identity.interface :as ci]
+   [ai.miniforge.caller-identity.reference.signing-config :as signing-config]
    [ai.miniforge.caller-identity.signed-fixtures :as f]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -38,10 +39,10 @@
   (ci/signed-reference-adapter f/directory {:now (constantly f/t0)}))
 
 (defn- ^{:stratum 0} leaks?
-  "True when `value` printed holds a signing key or `signature`."
+  "True when `value` printed holds part of a signing key, in either case, or `signature`."
   [value signature]
-  (let [text (pr-str value)]
-    (boolean (or (some #(str/includes? text %) (vals f/signing-keys))
+  (let [text (str/lower-case (pr-str value))]
+    (boolean (or (some #(str/includes? text (subs % 2 40)) (vals f/signing-keys))
                  (and signature (str/includes? text signature))))))
 
 (defn- ^{:stratum 0} tampered
@@ -61,6 +62,28 @@
 (defn- ^{:stratum 1} login
   [material]
   (ci/authenticate adapter material))
+
+(deftest ^{:stratum 1} test-a-directory-needs-a-key-per-caller
+  (testing "given a keyless caller, a key for no caller, a shared or malformed key → invalid-directory, no key"
+    (doseq [[directory problem] [[(update f/directory :directory/signing-keys dissoc "app-b") :caller/no-signing-key]
+                                 [(assoc-in f/directory [:directory/signing-keys "app-z"] (get f/signing-keys "app-a"))
+                                  :signing-key/undefined-callers]
+                                 [(assoc-in f/directory [:directory/signing-keys (get f/signing-keys "app-a")]
+                                            (apply str (repeat 64 "1")))
+                                  :signing-key/undefined-callers]
+                                 [(assoc-in f/directory [:directory/signing-keys "app-b"] (get f/signing-keys "app-a"))
+                                  :signing-key/shared]
+                                 [(update-in f/directory [:directory/signing-keys "app-a"] str/upper-case)
+                                  :directory/signing-keys]
+                                 [(update-in f/directory [:directory/signing-keys "app-a"] subs 2)
+                                  :directory/signing-keys]
+                                 [(assoc f/directory :directory/signing-keys (zipmap (vals f/signing-keys)
+                                                                                     (keys f/signing-keys)))
+                                  :directory/signing-keys]]]
+      (let [refusal (ci/signed-reference-adapter directory)]
+        (is (= :anomalies.caller-identity/invalid-directory (anomaly/subtype refusal)))
+        (is (contains? (get-in refusal [:anomaly/data :problems]) problem) (pr-str refusal))
+        (is (not (leaks? refusal nil)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -104,7 +127,16 @@
       (is (not (anomaly/anomaly? (login (f/as "app-a" "alice" :timestamp (f/at-offset offset)))))))
     (doseq [offset [(- (inc shipped-skew-seconds)) (inc shipped-skew-seconds)]]
       (is (= :anomalies.caller-identity/stale-request
-             (anomaly/subtype (login (f/as "app-a" "alice" :timestamp (f/at-offset offset)))))))))
+             (anomaly/subtype (login (f/as "app-a" "alice" :timestamp (f/at-offset offset))))))))
+  (testing "given a config allowing 10 s → 10 s off is accepted, 11 s is stale"
+    (let [narrow (with-redefs [signing-config/settings (constantly {:max-skew-seconds 10})]
+                   (ci/signed-reference-adapter f/directory {:now (constantly f/t0)}))
+          at #(ci/authenticate narrow (f/as "app-a" "alice" :timestamp (f/at-offset %)))]
+      (is (not (anomaly/anomaly? (at 10))))
+      (is (= :anomalies.caller-identity/stale-request (anomaly/subtype (at 11))))))
+  (testing "given no clock → the system's, so a request signed at the fixtures' past time is stale"
+    (is (= :anomalies.caller-identity/stale-request
+           (anomaly/subtype (ci/authenticate (ci/signed-reference-adapter f/directory) (f/as "app-a" "alice")))))))
 
 (deftest ^{:stratum 2} test-material-of-another-shape-is-refused
   (testing "given a line break in a field, a malformed timestamp or signature, a field missing or one added → invalid"
