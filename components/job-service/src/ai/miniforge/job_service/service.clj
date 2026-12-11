@@ -1,0 +1,140 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.job-service.service
+  "The service's operations. Each authenticates its request and asks the
+   Authorizer before it reads a run into its answer or writes one."
+  (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-run.interface :as job-run]
+   [ai.miniforge.job-service.access :as access]
+   [ai.miniforge.job-service.ceiling :as ceiling]
+   [ai.miniforge.job-service.refusal :as refusal]
+   [ai.miniforge.job-store.interface :as job-store])
+  (:import
+   [java.time Instant]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} probe-run-id
+  "The run id the readiness probe reads. Run ids are random, so the store
+   answers `run-not-found` for it when it answers at all."
+  #uuid "00000000-0000-0000-0000-000000000000")
+
+(defn- ^{:stratum 0} system-now [] (Instant/now))
+
+(defn ^{:stratum 0} requested
+  "The SubmitRequest `body` holds; else `unsupported` for an api_version
+   this service does not accept, or `invalid-request`."
+  [body]
+  (let [request (contract/read-submit body)
+        data (:anomaly/data request)]
+    (cond
+      (not (anomaly/anomaly? request)) request
+      (= :unsupported (:anomaly/type request))
+      (refusal/error :unsupported :anomalies.job-service/unsupported-version :unsupported data)
+      :else (refusal/error :invalid-input :anomalies.job-service/invalid-request :invalid-request data))))
+
+(defn ^{:stratum 0} published
+  "Nil when `catalog` publishes `workflow`; else `unknown-workflow`."
+  [catalog workflow]
+  (when-not (some #(= workflow (select-keys % [:id :version])) catalog)
+    (refusal/error :invalid-input :anomalies.job-service/unknown-workflow :invalid-request {:workflow workflow})))
+
+(defn ^{:stratum 0} submission
+  [{:keys [now run-id]} acting decision idempotency-key request]
+  (let [digest (contract/request-hash :submit request)
+        admission {:run/id (run-id)
+                   :run/workflow (:workflow request)
+                   :run/created-at (now)
+                   :run/policy-revision (:decision/policy-revision decision)}]
+    {:submission/scope (access/scope acting)
+     :submission/idempotency-key idempotency-key
+     :submission/request-digest digest
+     :submission/admission admission}))
+
+(defn ^{:stratum 0} created
+  "The store's answer to a create, with the refusals a caller acts on as
+   contract errors: a key reused for another request, a key the store does
+   not take, and a store that does not take the write."
+  [result]
+  (case (anomaly/subtype result)
+    :anomalies.job-store/idempotency-conflict
+    (refusal/error :conflict :anomalies.job-service/key-conflict :key-conflict {})
+    :anomalies.job-store/invalid-input
+    (refusal/error :invalid-input :anomalies.job-service/invalid-request :invalid-request (:anomaly/data result))
+    :anomalies.job-store/store-unavailable
+    (refusal/error :unavailable :anomalies.job-service/not-write-ready :not-write-ready {})
+    result))
+
+(defn ^{:stratum 0} visible
+  "`stored` when its run is in `acting`'s tenant. An unknown id and a run in
+   another tenant both answer `not-found`, before the Authorizer is asked, so
+   no caller learns that another tenant's run exists."
+  [stored acting run-id]
+  (let [unseen (refusal/error :not-found :anomalies.job-service/not-found :not-found {:run/id run-id})]
+    (cond
+      (= :anomalies.job-store/run-not-found (anomaly/subtype stored)) unseen
+      (= :anomalies.job-store/invalid-input (anomaly/subtype stored))
+      (refusal/error :invalid-input :anomalies.job-service/invalid-request :invalid-request (:anomaly/data stored))
+      (anomaly/anomaly? stored) stored
+      (not= (str (:acting/tenant-id acting)) (first (:job-store/scope stored))) unseen
+      :else stored)))
+
+(defn ^{:stratum 0} workflows
+  [svc material]
+  (anomaly/let-ok [acting (access/acting svc material)]
+    (let [decision (access/allowed svc acting :run/submit (access/own-run acting))]
+      (cond
+        (= :anomalies.job-service/forbidden (anomaly/subtype decision)) []
+        (anomaly/anomaly? decision) decision
+        :else (:workflows svc)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} configured
+  "`ports` with the system clock, random run ids and the shipped ceilings
+   for any it leaves out, or the shipped ceilings' load fault."
+  [ports]
+  (anomaly/let-ok [ceilings (get ports :ceilings ceiling/shipped)]
+    (merge {:now system-now :run-id random-uuid :ceilings ceilings} ports)))
+
+(defn ^{:stratum 1} submit!
+  [svc material idempotency-key body]
+  (anomaly/let-ok [acting (access/acting svc material)
+                   decision (access/allowed svc acting :run/submit (access/own-run acting))
+                   request (requested body)
+                   _ (published (:workflows svc) (:workflow request))
+                   _ (ceiling/above (:ceilings svc) (:resources request))
+                   pending (submission svc acting decision idempotency-key request)
+                   admitted (created (job-store/create-run! (:store svc) pending))
+                   job (job-run/job (:job-store/run admitted))]
+    {:job-service/job job :job-service/created? (:job-store/created? admitted)}))
+
+(defn ^{:stratum 1} inspect
+  [svc material run-id]
+  (anomaly/let-ok [acting (access/acting svc material)
+                   stored (visible (job-store/read-run (:store svc) run-id) acting run-id)
+                   _ (access/allowed svc acting :run/read (access/run-in (:job-store/scope stored)))]
+    (job-run/job (:job-store/run stored))))
+
+(defn ^{:stratum 1} readiness
+  [{:keys [store]}]
+  (let [probe (job-store/read-run store probe-run-id)]
+    {:readiness/write? (or (not (anomaly/anomaly? probe))
+                           (= :anomalies.job-store/run-not-found (anomaly/subtype probe)))}))
