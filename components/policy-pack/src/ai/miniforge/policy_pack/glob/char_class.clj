@@ -60,24 +60,33 @@
 ;; character that is not already a range's end. A Java regex reads
 ;; `[a-b-c]` as `a` to `b`, `-` and `c`; PathMatcher refuses it, and the
 ;; author's meaning is unclear, so the pattern is refused here too.
+;; The body is read by code point, as the regex reads it, so a character
+;; outside the Basic Multilingual Plane is one character. PathMatcher reads
+;; UTF-16 units: it takes the low surrogate after a range's end as a new
+;; range start, so it accepts `[a-🧫-]`, which the regex reads as matching
+;; `-`. That pattern is refused here, as `[a-b-]` is.
 (defn ^{:stratum 0} stray-hyphen?
   "Whether the class `body`, negated or not, holds a `-` that starts no
    range: the second `-` in `[a-b-c]` or `[a-b-]`, or the second in `[--0]`.
    A `-` first in the body, as in `[-a]` or `[!-a]`, and one after a
    range's start and before the class's end, as in `[a-]`, are literals.
    As under PathMatcher, a `^` that opens a class that is not negated is a
-   literal that starts no range, so `[^-a]` holds a stray `-` too."
+   literal that starts no range, so `[^-a]` holds a stray `-` too. The
+   body is read by code point, so `[🧪-🧫-]` holds a stray `-` as
+   `[a-b-]` does."
   [negated? ^String body]
-  (let [n (count body)]
+  (let [n     (count body)
+        after (fn [i] (+ i (Character/charCount (.codePointAt body (int i)))))]
     (loop [i 0, range-start? false]
       (if (>= i n)
         false
         (let [c (.charAt body i)]
           (cond
-            (not= \- c) (recur (inc i) (not (and (zero? i) (not negated?) (= \^ c))))
+            (not= \- c) (recur (after i) (not (and (zero? i) (not negated?) (= \^ c))))
             (zero? i) (recur (inc i) false)
-            range-start? (recur (+ i 2) false)
-            :else true))))))
+            (not range-start?) true
+            (>= (inc i) n) false
+            :else (recur (after (inc i)) false)))))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

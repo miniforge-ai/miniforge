@@ -165,10 +165,15 @@ nothing reported it. The matcher treats each shape the same in `globs` and `excl
    `-` and `c`, so as an exclusion it would also skip paths with a `-` there, which its author did not name. A `-`
    first in a class, as in `[-a]` or `[!-a]`, and one just before its end, as in `[a-]`, stay literals, as under
    `PathMatcher`.
-2. An empty alternative compiles and matches the empty string, as under `PathMatcher`: `a{}b` matches `ab`, and
+2. A class is read by code point, as the regex reads it, so a character outside the Basic Multilingual Plane is
+   one character: `[🧪-🧫-]` holds a stray `-` as `[a-b-]` does. `PathMatcher` reads UTF-16 units, so it differs
+   from this matcher on such classes in two ways. It accepts `[a-🧫-]`, whose regex also matches `-`; this matcher
+   refuses it. It refuses `[🧪-🧫]`, because it compares the second range end's high surrogate with the first
+   one's low surrogate; this matcher accepts it and matches the characters it names.
+3. An empty alternative compiles and matches the empty string, as under `PathMatcher`: `a{}b` matches `ab`, and
    `config{,.local}.edn` matches `config.edn` and `config.local.edn`. It stays valid. `{,x}` is a real idiom, and
    refusing `{}` alone would be arbitrary.
-3. A `}` outside a group is a literal, as before.
+4. A `}` outside a group is a literal, as before.
 
 `glob/valid?` tells whether a pattern compiles. Loading refuses a rule whose pattern does not, and so does each
 caller that applies a rule's scope:
@@ -617,6 +622,10 @@ effect for every file under it.
     the path table. Two mutants, loaded in place of `char-class/stray-hyphen?` with the glob namespace reloaded,
     were killed: one that finds no stray `-`, and one where a leading `^` starts a range. `glob_test`: 4 tests,
     1854 assertions, all passing.
+32. `glob_test`: `[🧪-🧫-]` is not `valid?`, matches nothing, and `PathMatcher` refuses it. `[a-🧫-]` is not
+    `valid?`, though `PathMatcher` accepts it and matches `-`. `[a-🧫]`, `[🧫-]` and `[!🧫]` are valid and match
+    as under `PathMatcher`. Two more mutants were killed: one that steps the body by UTF-16 unit, and one that
+    steps only a range's end by unit. `glob_test`: 4 tests, 1871 assertions, all passing.
 
 ## Deployment Plan
 

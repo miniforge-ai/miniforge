@@ -224,10 +224,20 @@
             class `-` that starts no range. Rule loading refuses these, since as an exclusion they would exclude
             nothing, or files the author did not name"
     (doseq [pattern ["vendor/{a,b" "{a,{b,c}}/**" "{{a}}" "docs\\" "a[b/c]d" "[z-a]"
-                     "[a-b-c]" "[a-b-]" "x[a-c-e]y" "[--0]" "[^-a]"]]
+                     "[a-b-c]" "[a-b-]" "x[a-c-e]y" "[--0]" "[^-a]" "[🧪-🧫-]"]]
       (is (false? (sut/valid? pattern)) pattern)
       (is (false? (sut/matches? pattern "vendor/a")) pattern)
       (is (thrown? Exception (nio-matches? pattern "x")) pattern)))
+
+  (testing "a class is read by code point: a `-` after a range that ends outside the Basic
+            Multilingual Plane starts no range. PathMatcher reads UTF-16 units and accepts `[a-🧫-]`;
+            its regex also matches `-`, so it is refused here, as `[a-b-]` is"
+    (is (false? (sut/valid? "[a-🧫-]")))
+    (is (true? (nio-matches? "[a-🧫-]" "-")))
+    (doseq [[pattern path] [["[a-🧫]" "b"] ["[🧫-]" "-"] ["[🧫-]" "🧫"] ["[!🧫]" "a"]]]
+      (is (true? (sut/valid? pattern)) pattern)
+      (is (true? (sut/matches? pattern path)) (str pattern " vs " path))
+      (is (true? (nio-matches? pattern path)) (str pattern " vs " path))))
 
   (testing "an empty alternative compiles and matches the empty string, as under PathMatcher"
     (doseq [[pattern path expected] [["a{}b" "ab" true]
