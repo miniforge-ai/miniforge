@@ -78,11 +78,11 @@ Measured over this repo's 6,439 tracked paths and the 63 rules of the shipped pa
 7. A pack read without either check is refused where the rule's scope is applied. `compile-pack-checks` returns
    an anomaly, so the gate blocks on the pack. `check-artifact` fails. The scanner skips the rule, and the judge
    reports `:status :error` for it. Before, the pattern matched no path.
-8. A scan that refused a rule is incomplete. `miniforge scan` prints each refused rule and exits 1, and
-   `pr-review` and `compliance-run!` return an anomaly. The `:compliance-scan` workflow phase fails. A standards
-   file that does not compile at scan time is refused the same way, and so is a standards directory that does not
-   compile as a whole. Before, each reported only the findings of the rules that ran, and such a directory gave a
-   scan of no rules that passed.
+8. A scan that refused a rule is incomplete. `miniforge scan` and `miniforge pr review` print each refused rule and
+   exit 1, and `pr-review` and `compliance-run!` return an anomaly. The `:compliance-scan` workflow phase fails. A
+   standards file that does not compile at scan time is refused the same way, and so is a standards directory that
+   does not compile as a whole. Before, each reported only the findings of the rules that ran, and such a directory
+   gave a scan of no rules that passed.
 9. `compile-standards-pack` returns an anomaly instead of `{:success? false :errors [...]}`: `:invalid-input` for
    a directory that does not compile as a whole, `:not-found` for a missing one. The callers that checked
    `:success?` still read it as a failure.
@@ -219,9 +219,9 @@ that passed. A refused or uncompiled rule now makes the scan incomplete, and eac
    it still judges the bundled pack, as before. Without `--pack` the policy scan compiles the same files, so
    each refusal is printed once. The lines tell the user which rule did not run, why, and that the count does not
    cover it (UI-030).
-5. `miniforge pr review` prints each refused rule and `pr-review failed: Scan incomplete: …`, and emits and posts
-   nothing. Its exit code is unchanged: of the pr review failures, only a named `--standards` path that is not
-   a directory sets one (below).
+5. `miniforge pr review` prints each refused rule and `pr-review failed: Scan incomplete: …`, emits and posts
+   nothing, and exits 1, by URL and by path, as `miniforge scan` does. It exited 0 before. `pr.clj` exits 1 on any
+   anomaly the review returns, so the rule-source refusals below exit 1 the same way.
 6. The `:compliance-scan` workflow phase fails. `enter-compliance-scan` records an `:error` result carrying the
    scan result and `{:message … :data {:rules-refused [...]}}`. `leave-compliance-scan` then marks the phase
    `:failed` with that error, the same state `error-compliance-scan` sets for an exception, and does not count the
@@ -263,6 +263,13 @@ directory check. Its own pack reader is removed: it returned nil for an unknown 
 place, and threw on a file that did not parse. A refusal is printed and returned before any scan or post, and `pr
 review`, by URL or by path, exits 1 on it. A pack file that does not parse is refused the same way, naming the file.
 `pr review-monitor` prints the refusal and posts nothing for that PR, so the next pass reviews it again.
+
+A pack path or repo config that exists but cannot be read, such as a directory or a file without read permission,
+made `slurp` throw. `miniforge scan` caught it as `Scan failed`, and the review commands' pack check, which runs
+outside any catch, let it out of the command. `read-source` now reads inside a `try+` and returns the
+`:anomalies.scan/file-unreadable` anomaly, printed as `<path> could not be read, so none of its rules can run:
+<error>`. `scan` exits 1 on it, whether the path is `--pack`, a `:repo/packs` entry or the repo config. `pr review`
+and `pr review-monitor` refuse a `--pack` that cannot be read before any checkout or listing.
 
 The stratum check (SL003) blocks any edit to `commands/scan.clj` (6 layers) and `commands/pr_review.clj` (5
 layers), so each was split first, in commits with no behavior change. `scan.options` holds pack, repo-config and
@@ -563,6 +570,14 @@ effect for every file under it.
     the standards half, and without the pack half; each flow ignoring the review's refusal; a parse error not
     counted as a refusal; and a parse error printed without its file. The cli suites of item 25 with `main-test`,
     `pr-monitor-test` and `typed-defaults-test`: 86 tests, 433 assertions, all passing.
+27. In `scan-test`, a directory given as a pack, by name or as a `:repo/packs` entry, is the `:file-unreadable`
+    anomaly. With a directory as `--pack`, as a `:repo/packs` entry, or in place of the repo config, `scan` exits 1
+    naming the path and runs no scan; for `--pack` and the repo config the test also checks that no `Scan failed` is
+    printed. `pr-review-test` checks that a review whose scan refused a rule exits 1 and posts nothing, by path and
+    by URL, that a passing review exits 0 in both flows, and that a directory given as `--pack` is refused before
+    any review. Six mutants were killed: each flow exiting 1 only on a rule-source refusal, as before; the pack path
+    and the repo config each read outside `read-source`; the review pre-check letting an unreadable pack through;
+    and an IO failure reported as a parse error. The same cli suites: 88 tests, 449 assertions, all passing.
 
 ## Deployment Plan
 
@@ -618,4 +633,6 @@ on those rules upstream.
 - [x] A pack that cannot be found, or is not a pack, is refused by `scan`, `pr review` and `pr review-monitor`
 - [x] A pack with no rules is kept as the rule source, and `scan` says it has no rules
 - [x] `pr review` checks its pack and a named `--standards` path again after checking out the PR
+- [x] `pr review` exits 1 when its scan refused a rule, and posts nothing
+- [x] A pack or repo config that cannot be read, such as a directory, is refused as data, not thrown
 - [x] Suites of touched components and callers green on the merged tree
