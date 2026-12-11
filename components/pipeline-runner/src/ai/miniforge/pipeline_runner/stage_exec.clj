@@ -24,6 +24,7 @@
             [ai.miniforge.pipeline-runner.messages :as msg]
             [ai.miniforge.pipeline-runner.processing-stage
              :refer [execute-transform-stage execute-validate-stage]]
+            [ai.miniforge.pipeline-runner.spawn :refer [with-spawns]]
             [ai.miniforge.pipeline-runner.stage-result :refer [stage-result]]
             [ai.miniforge.pipeline.interface :as pipeline]
             [ai.miniforge.response.interface :as response]))
@@ -121,9 +122,16 @@
    [...]} from its dependencies, and return its stage result with
    :stage/outcome. When the context's :cancelled? fn returns true the stage
    does not start and no connector opens. A stage whose :stage/family is
-   missing or not a stage family is a permanent configuration failure."
+   missing or not a stage family is a permanent configuration failure.
+
+   A completed stage whose config names a :stage/spawn-fn returns the
+   children it spawns as data, under :stage/spawns: stage defs whose ids
+   derive from this stage's id and each child's name, so a spawn fn that
+   names the same children again gets the same ids. A spawn fn that is
+   missing, throws or returns a malformed request fails the stage."
   [stage-def connectors context inputs]
-  (let [result (attempt-stage stage-def connectors context inputs)]
+  (let [result (->> (attempt-stage stage-def connectors context inputs)
+                    (with-spawns stage-def context))]
     (assoc result :stage/outcome (outcome result))))
 
 (comment
