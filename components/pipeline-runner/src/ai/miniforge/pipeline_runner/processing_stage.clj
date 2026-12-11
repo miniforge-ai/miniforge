@@ -75,13 +75,18 @@
 
 (defn- ^{:stratum 0} apply-transform
   "Realizes the transform's records inside the catch, so a lazy result that
-   throws fails this stage instead of whatever first reads the records."
+   throws fails this stage instead of whatever first reads the records. A
+   failed `assert` in the transform (an AssertionError) fails it too, as
+   for a quality rule or a spawn fn; other JVM errors stay fatal. Plain
+   try: pipeline-runner has no slingshot dependency (rule 211)."
   [id name transform-fn config input-records]
   (try
     (let [result-records (doall (transform-fn input-records config))]
       (stage-result id name :completed
                     (assoc (timestamps) :records result-records)))
     (catch Exception e
+      (stage-result id name :failed (exception-context e)))
+    (catch AssertionError e
       (stage-result id name :failed (exception-context e)))))
 
 (defn- ^{:stratum 0} rule-error-result
