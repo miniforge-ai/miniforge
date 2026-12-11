@@ -48,10 +48,12 @@ itself.
       digests, and a one-entry range reads back alone.
    2. `:check/rewritten-middle-entry-detected`,
       `:check/rewritten-last-entry-detected` and
-      `:check/deleted-newest-entries-detected`: after the tampering and a
-      restart, two reads. One reads every entry; the other ends at the
-      middle entry, before any tampered one. Both must be `chain-broken`
-      anomalies, since `read-range` checks the whole chain for any range.
+      `:check/deleted-newest-entries-detected`: after the tampering, two
+      reads, each the first through a sink opened for it. One ends at the
+      middle entry, before any tampered one; the other reads every entry.
+      Both must be `chain-broken` anomalies, since `read-range` checks the
+      whole chain for any range. A sink of its own keeps a failure the
+      full read found from answering the bounded one.
       `:chain/fault` is detail only, since `read-range` does not promise
       one.
    3. After a refusal, the check passes only if both reads still give back
@@ -84,7 +86,7 @@ itself.
 
 ## Testing Plan
 
-1. `conformance_test.clj` runs the fixture against seventeen targets,
+1. `conformance_test.clj` runs the fixture against eighteen targets,
    most defined in `conformance_targets.clj`.
    1. The in-memory sink passes every check. Each detection comes from its
       own fault: `:chain/unlinked` for the middle entry,
@@ -118,8 +120,11 @@ itself.
        clean.
    13. Storage that refuses every change, over a sink that reads past a
        range's end, fails every check.
+   14. A sink whose bounded reads stop at the end, and which repeats a
+       failure an earlier read through it found, fails every detection
+       check.
 2. Mutations of the fixture, each run once against both test namespaces.
-   All twenty are caught:
+   All twenty-one are caught:
    1. A detection check passing without a chain-broken read.
    2. A missing hook passed instead of unrun.
    3. No catch around a check, or a target made outside it.
@@ -130,7 +135,8 @@ itself.
    6. Receipts' digests not checked.
    7. No middle rewrite, or no last rewrite.
    8. Deleting only the newest entry instead of the two newest.
-   9. A detection check reading through the sink that appended.
+   9. A detection check reading through the sink that appended, or both
+      reads through one sink.
    10. A refusal ignored, or accepted without either read-back.
    11. One deletion refused taken as both refused.
    12. A chain fault required.

@@ -97,6 +97,19 @@
           (filterv #(<= start (:audit/sequence %) (dec end)) @appended)
           (audit/read-range sink start end))))))
 
+(defn ^{:stratum 0} failure-caching-sink
+  "`sink`, giving back for every read the anomaly an earlier read through
+   this same sink gave."
+  [sink]
+  (let [seen (atom nil)]
+    (reify audit/AuditSink
+      (append! [_ record] (audit/append! sink record))
+      (read-range [_ start end]
+        (or @seen
+            (let [read (audit/read-range sink start end)]
+              (when (map? read) (reset! seen read))
+              read))))))
+
 (defn ^{:stratum 0} refusing
   "`target`, its storage refusing every rewrite and deletion, as a
    retention lock does."
@@ -219,6 +232,12 @@
 (defn ^{:stratum 2} refusing-target [] (refusing (memory-target)))
 
 (defn ^{:stratum 2} misreporting-target [] (misreporting (memory-target)))
+
+(defn ^{:stratum 2} failure-caching-prefix-only-target
+  "The prefix-only target, each sink it opens giving back for every read
+   an anomaly an earlier read through it found."
+  []
+  (reading-through (comp failure-caching-sink (partial prefix-only-sink (atom []))) (memory-target)))
 
 (defn ^{:stratum 2} misreporting-prefix-only-target
   "The misreporting target, its bounded reads checking the chain only up

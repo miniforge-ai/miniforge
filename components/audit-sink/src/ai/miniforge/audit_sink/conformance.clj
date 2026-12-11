@@ -39,20 +39,20 @@
 
 (defn ^{:stratum 0} tampered
   "`[passed? detail]` for a fresh target from `make-target`, tampered with
-   by `tamper!` through its `hook`; nil when it has no `hook`. After a
-   restart, two reads: every entry, and the range ending at the middle
-   entry, before any tampered one. Passed when both are chain-broken
-   anomalies, since a read checks the whole chain. Passed too when the
-   hook gave `refused` and both still give back their records."
+   by `tamper!` through its `hook`; nil when it has no `hook`. Then two
+   reads, each first on a sink of its own, opened after the tampering:
+   the range ending at the middle entry, before any tampered one, and
+   every entry. Passed when both are chain-broken anomalies, since a read
+   checks the whole chain. Passed too when the hook gave `refused` and
+   both still give back their records."
   [make-target hook tamper!]
   (let [{:keys [open] :as target} (make-target)]
     (when-let [hook-fn (get target hook)]
       (let [sink (open)
             receipts (mapv (partial protocol/append! sink) c/records)
             refused? (= c/refused (tamper! hook-fn))
-            restarted (open)
-            read (protocol/read-range restarted c/first-sequence nil)
-            prefix (protocol/read-range restarted c/first-sequence c/middle-sequence)]
+            prefix (protocol/read-range (open) c/first-sequence c/middle-sequence)
+            read (protocol/read-range (open) c/first-sequence nil)]
         [(and (c/numbered? receipts)
               (if refused?
                 (and (c/read-back? receipts c/records read)

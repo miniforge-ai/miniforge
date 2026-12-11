@@ -101,6 +101,11 @@
     (is (= (assoc (every-check :check/failed) roundtrip-check :check/passed)
            (outcomes (sut/run-conformance {:make-target targets/prefix-only-target}))))))
 
+(deftest ^{:stratum 2} a-sink-caching-an-earlier-failure-still-fails-detection-test
+  (testing "given a sink checking only up to a range's end that repeats a failure an earlier read through it found → every detection check fails"
+    (is (= (assoc (every-check :check/failed) roundtrip-check :check/passed)
+           (outcomes (sut/run-conformance {:make-target targets/failure-caching-prefix-only-target}))))))
+
 (deftest ^{:stratum 2} a-misreported-refusal-fails-detection-whatever-a-bounded-read-gives-test
   (testing "given hooks that make each change and report it refused, over a sink checking only up to a range's end → every detection check fails"
     (is (= (assoc (every-check :check/failed) roundtrip-check :check/passed)
