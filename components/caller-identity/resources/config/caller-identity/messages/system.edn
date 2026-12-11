@@ -14,4 +14,5 @@
   :anomalies.caller-identity/unreadable-signing-config "The signed-request config is missing or is not EDN"
   :anomalies.caller-identity/invalid-signing-config "The signed-request config failed validation"
   :anomalies.caller-identity/bad-signature "The request's signature is not its caller's signature of this request"
-  :anomalies.caller-identity/stale-request "The request's timestamp is further from the service's clock than the allowed skew"}}
+  :anomalies.caller-identity/stale-request "The request's timestamp is further from the service's clock than the allowed skew"
+  :anomalies.caller-identity/exposed-directory "The directory file holds signing keys, so only its owner may read or write it"}}
