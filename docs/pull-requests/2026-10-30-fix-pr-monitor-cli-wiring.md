@@ -123,6 +123,24 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     old cleanup removed the artifact entry and re-serialized the rest (pretty-printed JSON, trimmed TOML), so a
     tracked config became a change the implementer collected and the fix pushed. A config the agent changed in
     the session still gets the entry-removing cleanup, which keeps the agent's change.
+15. A fix passes the gate component's `:syntax` and `:no-secrets` gates before it is written
+    (`fix-loop/check-fix`). Both read the content of each `:code/files` entry and, given the worktree
+    path, the worktree's changes, where the agent wrote its files, measured from HEAD. The inner loop's built-in
+    gates read only `:artifact/content`, which an implementer's fix does not carry, so a file holding a credential
+    reached commit and push unread. A failed gate fails the attempt as `:fix-rejected`, logged with each error's
+    file and line; nothing is written, committed or pushed. The loop's lint gate only warns, so it is not added.
+    The workflow's own callers of the inner loop are unchanged: the workflow runs `gate/outgoing-secrets` before
+    it commits or pushes a phase's work.
+16. `run-monitor!` gives the monitor the canonical `:worktree-path`. With a relative `--repo`, the guard read the
+    path against the process's cwd, but the implementer starts its session in that directory and passes the same
+    relative path to the MCP server's `--workdir` and the hook's `--root`, which read it against the session
+    directory a second time.
+17. Host session cleanup puts the `.miniforge/<role>.edn` files back as they were before the session
+    (`readers/restore-role-files!`, from the bytes `readers/role-file-bytes` takes in `create-session!`): a role
+    file the session created is deleted, and one it rewrote gets its old bytes back. `run-session` has read them
+    by then. In a repo that does not ignore `.miniforge/`, an `implement.edn` submission stayed untracked: the fix
+    committed only the files it listed, and the guard then refused every later fix as `:worktree-dirty`.
+    Change 13 still keeps a role file that was there before the session from being read as its result.
 
 ## Testing Plan
 
@@ -172,14 +190,24 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     repositories, with only the agent's session replaced by one that writes given files:
     1. `fix-session-ignores-inherited-repository-env-test`: with `GIT_DIR`, `GIT_WORK_TREE` and `GIT_INDEX_FILE`
        of another repository bound as the environment `sh` inherits, the fix collects the file it wrote.
-    2. `earlier-fix-role-file-is-not-the-next-fix-test`: two consecutive fixes in a worktree that ignores
-       `.miniforge/`; the first writes `implement.edn` with `:already-implemented`, and the second's artifact is
-       the file it wrote.
+    2. `role-file-already-in-the-worktree-is-not-the-fix-test`: a worktree that ignores `.miniforge/` already
+       holds an `implement.edn` with `:already-implemented`. The fix's artifact is the file it wrote, and the
+       leftover keeps its bytes; a fix that rewrites it is read as its result, and the leftover is put back.
     3. `tracked-agent-configs-keep-their-bytes-test`: with a tracked compact `.cursor/mcp.json` and a tracked
        `.codex/config.toml` with no final newline, a no-op fix collects nothing, both files keep their bytes and
        `git status` is clean.
 
     Each fails with its change (12, 13 or 14) reverted.
+12. Fixes run through the real fix loop with the monitor's generate-fn and the real implementer; only the agent's
+    session and the push are replaced:
+    1. `fix-holding-a-credential-is-not-committed-test`: a fix file holding an AWS access key id leaves HEAD
+       where it was and pushes nothing. Without change 15 the key is committed and pushed.
+    2. `role-file-submissions-leave-the-worktree-clean-test`: without an ignore rule, two consecutive fixes
+       submitted through `.miniforge/implement.edn` each commit only their own file, and the guard finds the
+       worktree clean after each. Without change 17 the first leaves `implement.edn` behind.
+
+    `pr-monitor-test/relative-repo-reaches-the-monitor-canonical-test`: a `--repo` relative to the cwd reaches the
+    monitor as the canonical directory; without change 16 it stays relative.
 
 ## Deployment Plan
 
@@ -199,7 +227,9 @@ monitor's change requests for that checkout are refused and not retried.
   comments (the loop advances its watermark before routing; `monitor_loop.clj` needs a split first);
   a tool-disabled completion API in the llm component; the implement phase's local git calls in
   `file-artifacts` still inherit the repository variables (`file_artifacts.clj` needs a split first); a
-  `.cursor/mcp.json.unparseable.bak` copy the session makes of a non-JSON `mcp.json` stays in the worktree.
+  `.cursor/mcp.json.unparseable.bak` copy the session makes of a non-JSON `mcp.json` stays in the worktree;
+  capsule sessions do not yet restore their role files; the inner loop's built-in gates still read only
+  `:artifact/content`.
 
 ## Checklist
 
