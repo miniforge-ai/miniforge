@@ -55,17 +55,19 @@ PR #2828's review found four problems with the check PR 2 added:
       one call and nothing collected. Nil then a refusal stops it after the recovery session, with two calls and
       nothing collected after the recovery; the error carries the second result and the stopped-by marker.
    3. `a-stopped-recovery-that-submits-code-is-refused-test`: the recovery session submits a valid artifact and
-      the check then stops it. The result is the session-stopped error with no output.
+      the check then stops it, once with a refusal and once with `false`. The result is the session-stopped error
+      carrying that result, with no output, and its tokens add both turns' (1 and 2).
 2. `implement-test/implement-does-not-curate-a-stopped-session-test`: the implementer returns a stopped error and
    the stubbed curator returns a file, standing for what the session left on disk. The curator is not called, the
    phase result is the implementer's error, and there is no degraded handoff and no code.
 3. `collect-test` passes the new `stop` argument.
-4. Every agent and phase-software-factory test namespace, with PR 1b merged in: 1046 tests, 4697 assertions, 0
+4. Every agent and phase-software-factory test namespace, with PR 1b merged in: 1046 tests, 4705 assertions, 0
    failures.
-5. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 7
+5. Mutation check (each mutant loaded over the real namespace, then the test that should catch it run), 10
    mutants, all killed: `false` letting the turn go on (C1) or letting collection run (C1b); collection calling the
-   check again (C2); a recovery the check stopped normalized as usual (C3); the recovery's stop dropped (C4); the
-   phase curating a stopped turn (C5); and `session-stopped-in-result?` never matching (C6).
+   check again (C2); a recovery the check stopped, with a refusal (C3) or with `false` (C3b), normalized as usual;
+   the recovery's stop dropped (C4); a stopped recovery's sentinel used as the result (C7) or its spend left out
+   (C8); the phase curating a stopped turn (C5); and `session-stopped-in-result?` never matching (C6).
 
 ## Deployment Plan
 
@@ -75,12 +77,18 @@ No migration. A caller whose check returns `false` now stops the turn. No caller
 
 The check exists so that no git command reads a working tree whose git config a session may have changed: `git
 status` runs the fsmonitor hook and the filters the config names. Before this PR a second call to the check, or a
-curator run after a stopped turn, could run git on such a tree. Now each session's tree is read only after that
-session's single check returned nil.
+curator run after a stopped turn, could run git on such a tree. Now the implementer runs git on a session's tree only
+after that session's single check returned nil, and the implement phase's curator does not run on a stopped turn.
+The session's role files are read and its config files restored before the check; neither runs git.
 
 ## Known Limits
 
-None known beyond PR 2's.
+1. Only the PR monitor's fix loop passes a session check (PR 7), and it calls the implementer directly. The workflow
+   runner passes none, so its gates, its commit of the workspace at the phase boundary and its retries run git on
+   the worktree as they do on main. If the workflow ever passes a check, those need the same guard.
+2. A session that throws is not checked by the implementer. Nothing in the implementer runs git after it, the agent
+   boundary turns the throw into an error result, and the fix loop compares the git config after every generation
+   (PR 7).
 
 ## Related Issues/PRs
 
