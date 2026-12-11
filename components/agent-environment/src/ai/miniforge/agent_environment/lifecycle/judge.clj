@@ -79,6 +79,17 @@
              #(-> % (update :telemetry/failures inc) (assoc :telemetry/last answer))))
     nil))
 
+;; Plain try: this component has no slingshot dependency (rule 211). A throw is caught only to name it in
+;; the call's spans as `leased` receipts it, then thrown on to `leased`.
+(defn- ^{:stratum 0} recorded
+  "`(run)`'s value, kept in `result`; for a throw, the reason `leased` receipts it under, kept as an
+   anomaly, then the throw."
+  [result run]
+  (try (vreset! result (run))
+       (catch Throwable t
+         (vreset! result (refusal/reason-anomaly (support/thrown-reason t) {}))
+         (throw t))))
+
 (defn- ^{:stratum 0} verdict-call
   "A verdict as the call's value, its reason on the receipt; an anomaly as is."
   [verdict]
@@ -169,7 +180,9 @@
    and its spans and summary are put in `telemetry` for `spans-sent!`, also
    when a provider call throws: the spans that ended before it are kept,
    and the part that threw, with the spans around it, ends at the throw
-   marked `:span/outcome :threw`. The throw then goes on to `leased`."
+   marked `:span/outcome :threw`. The call span and summary name the
+   reason `leased` receipts the throw under. The throw then goes on to
+   `leased`."
   [c acting lease target declaration exit-code telemetry]
   (let [cap (get-in c [:controller/judge :judge/max-timeout-seconds])
         seconds (min (:declaration/timeout-seconds declaration) cap)
@@ -188,7 +201,7 @@
     (if (:controller/spans! c)
       (let [result (volatile! nil)]
         (verdict-call (latency/timed #(inst-ms (support/now c)) #(vreset! telemetry (batch % @spans @result))
-                                     {:span/name :judge/call} #(vreset! result (run)))))
+                                     {:span/name :judge/call} #(recorded result run))))
       (verdict-call (run)))))
 
 ;------------------------------------------------------------------------------ Rich Comment

@@ -49,7 +49,9 @@ a change worth making; one that stays in its bucket is not.
       since they contain the reads and checks;
    4. a provider call that throws, plainly or as an interrupt, still yields a batch. The spans that ended
       before it are kept; the part that threw, and the snapshot and call spans around it, end at the
-      throw marked `:span/outcome :threw`. The throw then goes on to `leased`, so its anomaly
+      throw marked `:span/outcome :threw`. The call span and summary carry, as `:judge/reason`, the
+      reason the receipt gives: `support/thrown-reason` classifies the throw for both, and `answered`
+      uses it too, so the two cannot drift. The throw then goes on to `leased`, so its anomaly
       (`provider-threw` or `provider-interrupted`), its failed receipt and the interrupt flag set again
       are as before, and the batch follows the receipt as on success;
    5. `spans-sent!` hands the batch to `:spans!`. A throw (as `spans-refused`, a fault) or an anomaly is
@@ -96,7 +98,7 @@ a change worth making; one that stays in its bucket is not.
       `observe-state` that throws: each call returns its anomaly (`provider-threw`, or
       `provider-interrupted` with the flag set again), the failed receipt comes first, then one batch
       with the spans that ended and the thrown ones marked `:threw`, each a valid `Span`, then a summary
-      counting one snapshot;
+      counting one snapshot. The call span and summary name the receipt's reason;
    7. the existing tests are unchanged: their controllers have no `:spans!`.
 2. `latency` `interface_test`:
    1. a value comes back as is, the same object, after `keep!` got the span;
@@ -106,16 +108,17 @@ a change worth making; one that stays in its bucket is not.
    3. a thunk that sets the interrupt flag and throws leaves the flag set;
    4. a `keep!` that throws on the throw path is attached as suppressed to the thunk's throwable, which
       is what the caller catches.
-3. Mutations, one at a time in one JVM, each reverted byte-identical: 27 mutants, each caught. They send the
+3. Mutations, one at a time in one JVM, each reverted byte-identical: 29 mutants, each caught. They send the
    spans without the call span and summary, sum the snapshot spans into the summary, drop the attempt, the
    anomaly's reason or a check's name and kind, send the batch before the receipt or on the calling thread,
    let a throwing `:spans!` escape, leave a returned anomaly or the last failure uncounted, time the parts or
    the call without a port, leave the read, check or pause untimed, count one snapshot, and accept any
    `:spans!`. For the throw path they send nothing, drop the part that threw, leave the thrown span
-   unmarked, or take `:span/outcome` out of `Span`. In `latency/timed` they swallow the throw, wrap
+   unmarked, take `:span/outcome` out of `Span`, drop the reason on a throw, or classify an interrupt
+   as a plain throw. In `latency/timed` they swallow the throw, wrap
    it, skip `keep!` on a throw or on a value, drop the suppressed failure, or let a failing `keep!`
    replace the throw.
-4. The component's whole suite: 252 tests, 1088 assertions, no failures. The latency
+4. The component's whole suite: 252 tests, 1091 assertions, no failures. The latency
    and agent-worker tests: 28 tests, 148 assertions, no failures.
 5. clj-kondo and stratum-lint are clean.
 

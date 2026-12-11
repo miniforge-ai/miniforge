@@ -178,18 +178,22 @@
               {#'world/interrupted thrown-on} :anomalies.agent-environment/provider-interrupted true checked]]]
       (testing (str "given " label " → the spans that ended, then the thrown ones, after the failed receipt")
         (let [log (atom [])
-              w (leased-world (faked opts) {:emit! #(swap! log conj [:receipt (:receipt/outcome %) (flag)])
+              w (leased-world (faked opts) {:emit! #(swap! log conj [:receipt (:receipt/outcome %) (flag)
+                                                                     (:receipt/reason %)])
                                             :spans! #(do (swap! log conj [:batch % (flag)]) nil)})
               result (with-redefs-fn redefs #(judge w (declaration 60 :a :b)))
               set-again (Thread/interrupted)
-              [[_ outcome receipt-flag] [kind batch batch-flag]] (take-last 2 @log)
+              [[_ outcome receipt-flag receipt-reason] [kind batch batch-flag]] (take-last 2 @log)
               [timed [summary]] (split-at (dec (count batch)) batch)]
           (is (= [reason interrupted?] [(anomaly/subtype result) set-again]))
           (is (= [:outcome/failed false :batch false] [outcome receipt-flag kind batch-flag]))
           (is (= spans (map (juxt :span/name :span/outcome (comp :check/name :span/attributes)) timed)))
           (is (every? #(m/validate latency/Span %) timed))
           (is (= [:judge/call 1]
-                 [(:summary/name summary) (get-in summary [:summary/attributes :judge/snapshots])])))))))
+                 [(:summary/name summary) (get-in summary [:summary/attributes :judge/snapshots])]))
+          (is (= [reason reason reason]
+                 [receipt-reason (get-in (last timed) [:span/attributes :judge/reason])
+                  (get-in summary [:summary/attributes :judge/reason])])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
