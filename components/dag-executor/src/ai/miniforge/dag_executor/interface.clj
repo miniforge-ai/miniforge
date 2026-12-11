@@ -494,6 +494,17 @@
    See executor-execute! for full documentation."
   executor/execute!)
 
+(def ^{:stratum 0} exec-argv
+  "The host argv that runs a command in an environment as execute! does,
+   for a caller that runs the process itself. See
+   `protocols.executor/exec-argv`."
+  executor/exec-argv)
+
+(def ^{:stratum 0} copy-to!
+  "Copy a host file into an environment: [executor environment-id
+   local-path remote-path] -> result with {:copied-bytes long}."
+  executor/copy-to!)
+
 (def ^{:stratum 0} persist-workspace!
   "Persist workspace state from an execution environment."
   executor/persist-workspace!)

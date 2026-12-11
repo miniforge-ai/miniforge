@@ -209,6 +209,27 @@
       (catch Exception e
         (result/err :exec-failed (.getMessage e)))))
 
+  (exec-argv [_this environment-id command opts]
+    (try+
+      (if (seq (:env opts))
+        (result/err :env-unsupported
+                    (messages/t :executor/exec-argv-env {:names (str (vec (sort (keys (:env opts)))))}))
+        (let [pod-result (if-let [pod-name (get @pod-cache environment-id)]
+                           (result/ok {:pod-name pod-name})
+                           (client/get-pod-for-job kubectl-path namespace environment-id nil))]
+          (if (result/ok? pod-result)
+            (let [pod-name (get-in pod-result [:data :pod-name])]
+              (swap! pod-cache assoc environment-id pod-name)
+              (result/ok {:argv (kubernetes-exec/exec-argv (client/executable kubectl-path) namespace
+                                                           pod-name (:timeout-ms opts) command)}))
+            pod-result)))
+      (catch InterruptedException interrupted
+        (.interrupt (Thread/currentThread))
+        (throw interrupted))
+      (catch Error fatal (throw fatal))
+      (catch Object _
+        (result/err :exec-failed (ex-message (:throwable &throw-context))))))
+
   (copy-to! [_this environment-id local-path remote-path]
     (try+
       (if-let [pod-name (get @pod-cache environment-id)]
