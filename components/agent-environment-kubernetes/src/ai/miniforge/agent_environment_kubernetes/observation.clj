@@ -39,10 +39,6 @@
 
 (def ^{:stratum 0} workload-kinds #{"Deployment" "StatefulSet" "DaemonSet"})
 
-(def ^{:stratum 0} pod-makers
-  "The controllers that create pods, whose refused creations admission reports as events."
-  #{"ReplicaSet" "StatefulSet" "DaemonSet" "Job"})
-
 (defn- ^{:stratum 0} desired
   "How many pods a workload wants: a DaemonSet one on each node it should run on."
   [{:keys [kind spec status]}]
@@ -70,13 +66,22 @@
                                   (objects/label pod objects/template-generation-label))
     true))
 
-(defn- ^{:stratum 0} short-of-pods?
-  "True while a pod-making controller has made fewer pods than it wants, or a Job has not finished."
+(defn- ^{:stratum 0} job-short?
+  "True while an unfinished Job runs fewer pods than it wants now: its parallelism, or fewer when fewer completions
+   remain. Without completions it wants its parallelism."
+  [{:keys [kind spec status] :as job}]
+  (let [finished? (or (objects/condition? job "Complete") (objects/condition? job "Failed"))
+        parallelism (get spec :parallelism 1)
+        remaining (if-some [completions (:completions spec)] (- completions (get status :succeeded 0)) parallelism)]
+    (and (= "Job" kind) (not finished?) (< (get status :active 0) (min parallelism remaining)))))
+
+(defn- ^{:stratum 0} controller-short?
+  "True while a ReplicaSet, StatefulSet or DaemonSet has made fewer pods than it wants."
   [{:keys [kind spec status]}]
   (case kind
-    "Job" (not-any? #(and (#{"Complete" "Failed"} (:type %)) (= "True" (:status %))) (:conditions status))
+    ("ReplicaSet" "StatefulSet") (< (get status :replicas 0) (get spec :replicas 1))
     "DaemonSet" (< (get status :currentNumberScheduled 0) (get status :desiredNumberScheduled 0))
-    (< (get status :replicas 0) (get spec :replicas 1))))
+    false))
 
 (defn- ^{:stratum 0} pod-of
   "A pod's node architecture and the reasons in every container's current
@@ -155,7 +160,7 @@
   "What admission said each time it refused a pod a controller made, for each controller still in the read and still
    short of pods: an event about a controller since fixed or deleted is no refusal now."
   [items]
-  (let [short (into #{} (comp (filter #(and (pod-makers (:kind %)) (short-of-pods? %))) (map objects/uid-of)) items)]
+  (let [short (into #{} (comp (filter #(or (job-short? %) (controller-short? %))) (map objects/uid-of)) items)]
     (into [] (comp (filter #(and (= "FailedCreate" (:reason %)) (contains? short (get-in % [:involvedObject :uid]))))
                    (map :message) (remove str/blank?) (distinct))
           (objects/of-kind "Event" items))))
@@ -171,7 +176,8 @@
         routed? #(and (seq (get-in % [:spec :ports])) (not= "ExternalName" (get-in % [:spec :type])))
         controlled (mapv #(workload-of architectures items %) (filter #(workload-kinds (:kind %)) items))
         standalone (mapv #(pod-workload architectures %) (remove objects/controlled? (objects/of-kind "Pod" items)))
-        services (mapv #(service-of (objects/of-kind "EndpointSlice" items) %) (filter routed? (objects/of-kind "Service" items)))]
+        slices (objects/of-kind "EndpointSlice" items)
+        services (mapv #(service-of slices %) (filter routed? (objects/of-kind "Service" items)))]
     {:observed/environment-uid environment-uid
      :observed/namespace namespace
      :observed/cluster-domain cluster-domain

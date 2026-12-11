@@ -59,10 +59,12 @@
   (testing "a routed Service with its ready endpoints, an endpoint without a ready condition counted ready"
     (is (= [{:service/name "api" :service/ports #{80 9090} :service/ready-endpoints #{"192.0.2.1" "192.0.2.3"}}]
            (:observed/services state))))
-  (is (= [["migrate" :job/failed] ["seed" :job/running] ["load" :job/succeeded]]
+  (is (= [["migrate" :job/failed] ["seed" :job/running] ["load" :job/succeeded] ["steady" :job/running]
+          ["batch" :job/running]]
          (mapv (juxt :job/name :job/status) (:observed/jobs state))))
-  (testing "each refusal once, only for a controller still listed and still short of pods"
-    (is (= [fx/admission-refusal fx/quota-refusal] (:observed/refusals state)))))
+  (testing "each refusal once, only for a controller still listed and still short of pods: a Job short of its
+            parallelism or of the completions it has left"
+    (is (= [fx/admission-refusal fx/quota-refusal fx/replica-refusal] (:observed/refusals state)))))
 
 (deftest ^{:stratum 1} test-an-architecture-error-decides-the-verdict-alone
   (let [declaration {:declaration/contract readiness/contract-version :declaration/timeout-seconds 60

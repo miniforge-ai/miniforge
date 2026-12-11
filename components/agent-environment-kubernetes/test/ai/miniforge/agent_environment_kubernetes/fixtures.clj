@@ -142,6 +142,8 @@
 
 (def ^{:stratum 0} quota-refusal "pods \"seed-x\" is forbidden: exceeded quota: room")
 
+(def ^{:stratum 0} replica-refusal "pods \"cache-2\" is forbidden: exceeded quota: room")
+
 (def ^{:stratum 0} ready-conditions [{:type "Ready" :status "True"}])
 
 (defn- ^{:stratum 0} controlled-by [kind owner-uid] [{:kind kind :uid owner-uid :controller true}])
@@ -236,12 +238,12 @@
    still ready beside two new ones, one that cannot start and one once
    killed for memory; a StatefulSet whose controller has not seen its latest
    spec and whose replicas are left to the default of 1; a StatefulSet with
-   a ready pod at an old revision; a DaemonSet at template generation 2
-   though its spec is at 3, one node holding a ready old pod and an unready
-   new one, another a ready new pod, and short of a pod for a third node;
-   pods no controller owns, the provider's own among them; three Jobs, one
-   with a pod; Services of every shape; and refusals both current and
-   stale."
+   a ready pod at an old revision, short of a pod admission refused; a
+   DaemonSet at template generation 2 though its spec is at 3, one node
+   holding a ready old pod and an unready new one, another a ready new pod,
+   and short of a pod for a third node; pods no controller owns, the
+   provider's own among them; five Jobs, one with a pod; Services of every
+   shape; and refusals both current and stale."
   [{:kind "Deployment" :metadata {:name "api" :uid "d1" :generation 2 :annotations {:deployment.kubernetes.io/revision "2"}}
     :spec {:replicas 2} :status {:observedGeneration 2}}
    {:kind "ReplicaSet" :metadata {:name "api-0" :uid "r0" :ownerReferences (controlled-by "Deployment" "d1")
@@ -289,8 +291,10 @@
     :status {:conditions ready-conditions}}
    {:kind "Job" :metadata {:name "migrate" :uid "j1"} :status {:conditions [{:type "Failed" :status "True"}]}}
    {:kind "Job" :metadata {:name "seed" :uid "j2"} :status {}}
-   {:kind "Pod" :metadata {:name "seed-a" :ownerReferences (controlled-by "Job" "j2")} :status {}}
    {:kind "Job" :metadata {:name "load" :uid "j3"} :status {:conditions [{:type "Complete" :status "True"}]}}
+   {:kind "Job" :metadata {:name "steady" :uid "j4"} :spec {:parallelism 1} :status {:active 1}}
+   {:kind "Pod" :metadata {:name "steady-a" :ownerReferences (controlled-by "Job" "j4")} :status {:conditions ready-conditions}}
+   {:kind "Job" :metadata {:name "batch" :uid "j5"} :spec {:parallelism 2 :completions 3} :status {:active 1 :succeeded 2}}
    {:kind "Service" :metadata {:name "api"} :spec {:ports [{:port 80} {:port 9090}]}}
    {:kind "Service" :metadata {:name "outside"} :spec {:type "ExternalName" :ports [{:port 80}]}}
    {:kind "Service" :metadata {:name "bare"} :spec {:clusterIP "None"}}
@@ -302,8 +306,11 @@
    (failed-create "a1" admission-refusal)
    (failed-create "a1" admission-refusal)
    (failed-create "j2" quota-refusal)
+   (failed-create "s2" replica-refusal)
    (failed-create "r1" "stale: the ReplicaSet has every pod it wants")
    (failed-create "j1" "stale: the Job has finished")
+   (failed-create "j4" "stale: the Job runs the one pod it wants")
+   (failed-create "j5" "stale: the Job runs a pod for each completion left")
    (failed-create "gone" "stale: the controller was deleted")
    {:kind "Event" :reason "BackOff" :involvedObject {:uid "a1"} :message "not a refusal"}])
 
