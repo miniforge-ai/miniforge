@@ -53,7 +53,8 @@ plan it decoded.
       run goes on. `execute-pipeline` gives its pipeline run an id of its
       own, so `:execution/id` is the one status and await take. A timeout
       that is not a whole number of milliseconds, 0 or more, that fits a
-      long is `:invalid-input`.
+      long is `:invalid-input`. An interrupted wait is `:unavailable`: the
+      waiting thread's interrupt flag is set again, and the run goes on.
    4. `cancel` stops any further stage from starting, and a stage already
       running finishes, as with `execute-pipeline`'s `:cancelled?` fn. The
       run ends :cancelled when a stage was left unstarted. A cancel during
@@ -79,7 +80,7 @@ plan it decoded.
 4. `select-backend` returns the backend registered under a kind, or an
    `:unsupported` anomaly whose data names the kinds there are. A nil kind
    is refused too, even when the map has a nil key: there is no default.
-5. Six new messages in `messages/en-US.edn`, and what each lets the user
+5. Seven new messages in `messages/en-US.edn`, and what each lets the user
    do:
    1. `:run/backend-unknown`: correct a backend name, given the names this
       runner has.
@@ -92,6 +93,8 @@ plan it decoded.
       backend could not report.
    6. `:run/timeout-invalid`: correct an await timeout, given the value
       that was refused.
+   7. `:run/await-interrupted`: know the wait stopped but the run did
+      not, and await it again.
 6. `interface.clj` holds the public API: `local-backend`,
    `recording-backend` and `select-backend`, and the operations as
    `submit`, `execution-status`, `await-result` and `cancel-execution`.
@@ -102,7 +105,7 @@ plan it decoded.
 
 ## Testing Plan
 
-1. `backend-test`, 8 tests and 67 assertions, run against a source whose
+1. `backend-test`, 9 tests and 72 assertions, run against a source whose
    extract blocks until the test releases it:
    1. A submitted plan completes its stages under the plan's stage ids. A
       second submit of the same plan returns the same id and binds
@@ -117,7 +120,10 @@ plan it decoded.
       an empty map, a string run id and a plan whose stage config changed
       after admission are :invalid-input on submit, and nothing is bound.
       A nil, string, negative, fractional or too-large timeout is
-      :invalid-input; an int or a bigint one waits.
+      :invalid-input; an int or a bigint one waits. Interrupting a thread
+      that awaits a running run through the recording backend returns
+      :unavailable, leaves the thread's interrupt flag set, logs the call,
+      and the run still completes.
    4. A bind that returns a failure, throws, fails an assert, or throws an
       `Error` ends the run :failed with the matching message and the run's
       `:execution/id`.
@@ -145,9 +151,10 @@ plan it decoded.
    11. Looking up a nil kind.
    12. Leaving `:execution/id` off a completed or a failed bind's result.
    13. Not checking the timeout, or allowing a negative one.
-3. The pipeline-runner and pipeline-plan tests pass under bb: 98 tests,
-   529 assertions. With the ETL base tests, they pass on the JVM: 16
-   namespaces, 127 tests, 702 assertions. The strata audit reports 0
+   14. Not catching the interrupt, or not setting the flag again.
+3. The pipeline-runner and pipeline-plan tests pass under bb: 99 tests,
+   534 assertions. With the ETL base tests, they pass on the JVM: 16
+   namespaces, 128 tests, 707 assertions. The strata audit reports 0
    violations.
 
 ## Deployment Plan
