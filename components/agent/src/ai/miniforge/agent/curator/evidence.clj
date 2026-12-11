@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.agent.curator.evidence
   "File evidence, artifact construction, and conflict checks for curator pipelines."
-  (:require [ai.miniforge.agent.file-artifacts :as file-artifacts]
+  (:require [ai.miniforge.agent.artifact-session :as artifact-session]
+            [ai.miniforge.agent.file-artifacts :as file-artifacts]
             [ai.miniforge.agent.prompts :as prompts]
             [ai.miniforge.agent.role-config :as role-config]
             [ai.miniforge.llm.interface :as llm]
@@ -401,9 +402,9 @@
    Isolates the try/catch so the caller has a linear happy-path shape."
   [llm-client system-prompt user-prompt]
   (try
-    (let [result (llm/chat llm-client user-prompt
-                           (merge (role-config/agent-llm-default :curator)
-                                  {:system system-prompt}))]
+    (let [opts   (merge (role-config/agent-llm-default :curator) {:system system-prompt})
+          result (or (artifact-session/cursor-allowlist-refusal nil llm-client opts)
+                     (llm/chat llm-client user-prompt opts))]
       (when (llm/success? result)
         (parse-llm-response (llm/get-content result))))
     (catch Exception _ nil)))
