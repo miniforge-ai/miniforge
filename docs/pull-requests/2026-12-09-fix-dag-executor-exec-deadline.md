@@ -79,8 +79,8 @@ checkout after the caller had moved on.
    12. `host-timeout-ms` bounds the host's CLI ten seconds past the
        deadline, so the supervisor normally ends the call.
    13. The end of input normally stops the command. The timer is the
-       fallback, where that end never arrives. Killing `kubectl exec` did not
-       close the Pod-side stdin on a local kind cluster.
+       fallback, where that end never arrives. Under podman and on a local
+       kind cluster, killing the CLI also closed the command's stdin.
    14. Before any `kill`, the reader checks each pid it read. An empty,
        non-numeric, 0 or 1 pid makes it exit 125 without signalling. The
        supervisor's own pids are never any of those. `kill -KILL -1` would
@@ -175,7 +175,14 @@ checkout after the caller had moved on.
       fraction for both timer arguments, as with no fallback, the command
       is stopped and writes nothing.
    10. No test pins the reaping in item 1.7, because the host's PID 1 reaps
-       orphans. It was checked by hand under podman and kind.
+       orphans. It was checked by hand on the final script, in an Alpine
+       container under podman and an Alpine pod on kind. Each had
+       `sleep infinity` as PID 1.
+       1. The command's status and output come through. The deadline, the
+          end of input and a killed CLI each stop it.
+       2. Commands with no children of their own leave no zombie.
+       3. A child the command leaves behind, or one killed along with it,
+          stays a zombie under PID 1, as item 1.7 says.
    11. The host closing stdin at 1 s stops a command whose supervisor
        deadline is 30 s.
    12. Neither transport starts its CLI past the caller's deadline.
@@ -214,7 +221,9 @@ checkout after the caller had moved on.
       in the transport; no launch refusal in OCI exec.
    3. Caught against an earlier version and not rerun: `kubectl exec`
       through uncapped `shell/sh`.
-   4. Not caught: no reaping of the subshells, which item 2.10 explains.
+   4. Caught by hand in a podman container, not by a test: no reaping of
+      the subshells. Each round of two calls then left two or three zombie
+      `sh` processes. The final script left none.
    5. Not run: the script's variable reset removed. Run on a developer's
       Mac, that mutation sent `kill -KILL -1`, before the pid check
       existed. Mutations of the script now run only in a container.
