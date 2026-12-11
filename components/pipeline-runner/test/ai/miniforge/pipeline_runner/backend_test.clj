@@ -36,6 +36,14 @@
                                                      :stage/dependencies ["Issues"]}]}}
               nil))
 
+(def ^{:stratum 0} one-stage-plan
+  "An admitted plan of one ingest stage."
+  (plan/admit {:request/key      "backend-test/one"
+               :request/pipeline {:pipeline/name   "Issue"
+                                  :pipeline/stages [{:stage/name   "Issues"
+                                                     :stage/family :ingest}]}}
+              nil))
+
 (defn- ^{:stratum 0} gated-source
   "A source whose extract delivers `started`, then waits for `release`
    before it answers one issue."
@@ -125,6 +133,7 @@
         (runner/submit backend issues-plan)
         (let [result (runner/await-result backend run-id 10000)]
           (is (false? (:success? result)))
+          (is (= run-id (:execution/id result)))
           (is (str/includes? (str (:error result)) expected))
           (is (= :failed (:execution/status (runner/execution-status backend run-id)))))))))
 
@@ -138,6 +147,8 @@
       (is (= {:execution/id run-id} (runner/submit backend issues-plan)))
       (let [result (runner/await-result backend run-id 10000)]
         (is (:success? result))
+        (is (= run-id (:execution/id result)))
+        (is (= :completed (:execution/status (runner/execution-status backend (:execution/id result)))))
         (is (= (mapv :stage/id (:plan/stages issues-plan))
                (mapv :stage/id (get-in result [:pipeline-run :pipeline-run/stage-runs]))))
         (is (= {:execution/id     run-id
@@ -169,17 +180,41 @@
         (is (= :cancelled (get-in result [:pipeline-run :pipeline-run/status])))
         (is (= :cancelled (:execution/status (runner/execution-status backend run-id))))))))
 
+(deftest ^{:stratum 2} test-a-cancel-during-the-last-stage-lets-the-run-complete
+  (let [{:keys [started release backend]} (local-run)
+        run-id (:plan/run-id one-stage-plan)]
+    (runner/submit backend one-stage-plan)
+    (deref started 10000 nil)
+    (testing "given a cancel while the only stage runs → the stage finishes and the run ends :completed, as its effects did"
+      (is (= :executing (:execution/status (runner/cancel-execution backend run-id))))
+      (deliver release true)
+      (let [result (runner/await-result backend run-id 10000)]
+        (is (= [:completed] (mapv :status (get-in result [:pipeline-run :pipeline-run/stage-runs]))))
+        (is (= :completed (get-in result [:pipeline-run :pipeline-run/status])))
+        (is (= :completed (:execution/status (runner/execution-status backend run-id))))))))
+
 (deftest ^{:stratum 2} test-unknown-runs-and-unidentified-plans-are-anomalies
-  (let [{:keys [backend]} (local-run)
+  (let [{:keys [bound release backend]} (local-run)
         unknown #uuid "00000000-0000-4000-8000-000000000001"]
     (testing "given a run id the backend was not given → status, await and cancel are :not-found"
       (is (= [:not-found :not-found :not-found]
              (mapv :anomaly/type [(runner/execution-status backend unknown)
                                   (runner/await-result backend unknown 10)
                                   (runner/cancel-execution backend unknown)]))))
-    (testing "given a value with no uuid run id → submit is :invalid-input"
-      (doseq [value [nil {} {:plan/run-id "not-a-uuid"}]]
-        (is (= :invalid-input (:anomaly/type (runner/submit backend value))))))))
+    (testing "given a value with no uuid run id, or a plan altered after admission with its ids and hashes kept → submit is :invalid-input, and nothing is bound or run"
+      (let [altered (assoc-in issues-plan [:plan/stages 0 :stage/config] {:issues/state "closed"})]
+        (doseq [value [nil {} {:plan/run-id "not-a-uuid"} altered]]
+          (is (= :invalid-input (:anomaly/type (runner/submit backend value)))))
+        (is (= :not-found (:anomaly/type (runner/execution-status backend (:plan/run-id altered)))))
+        (is (empty? @bound))))
+    (testing "given a known run and a timeout that is not a whole number of milliseconds, 0 or more, that fits a long → await is :invalid-input; a whole one of any integer type waits"
+      (deliver release true)
+      (runner/submit backend issues-plan)
+      (doseq [timeout [nil "10000" -1 1.5 (inc' Long/MAX_VALUE)]]
+        (is (= :invalid-input (:anomaly/type (runner/await-result backend (:plan/run-id issues-plan) timeout)))
+            (pr-str timeout)))
+      (doseq [timeout [(int 10000) 10000N]]
+        (is (:success? (runner/await-result backend (:plan/run-id issues-plan) timeout)))))))
 
 (deftest ^{:stratum 2} test-selection-names-a-backend-or-fails
   (let [{:keys [backend]} (local-run)
@@ -190,7 +225,9 @@
       (doseq [kind [:remote nil]]
         (let [refusal (runner/select-backend backends kind)]
           (is (= :unsupported (:anomaly/type refusal)))
-          (is (= [:local] (get-in refusal [:anomaly/data :backend/known]))))))))
+          (is (= [:local] (get-in refusal [:anomaly/data :backend/known]))))))
+    (testing "given no kind, and a backend registered under a nil key → still :unsupported"
+      (is (= :unsupported (:anomaly/type (runner/select-backend {nil backend} nil)))))))
 
 (deftest ^{:stratum 2} test-the-recording-backend-sends-plans-over-the-wire-and-logs-each-operation
   (let [{:keys [bound release backend]} (local-run)

@@ -42,13 +42,24 @@ plan it decoded.
    cannot do is an anomaly:
    1. `submit` takes an admitted plan and returns `{:execution/id <the
       plan's run id>}`. A plan whose run id the backend already has starts
-      nothing. A value with no uuid `:plan/run-id` is `:invalid-input`.
+      nothing. A value that is not an admitted plan, as `pipeline-plan`'s
+      encode checks one, is `:invalid-input`, and nothing runs. That
+      includes a plan altered after admission with its ids and hashes
+      kept.
    2. `status` returns :pending, :executing, :completed, :failed or
       :cancelled.
    3. `await-result` returns the run's result as `execute-pipeline` returns
-      it, or `:timeout` while the run goes on.
-   4. `cancel` stops any further stage from starting, so the run ends
-      :cancelled unless it ends first; a stage already running finishes.
+      it, with `:execution/id` set to the run's id, or `:timeout` while the
+      run goes on. `execute-pipeline` gives its pipeline run an id of its
+      own, so `:execution/id` is the one status and await take. A timeout
+      that is not a whole number of milliseconds, 0 or more, that fits a
+      long is `:invalid-input`.
+   4. `cancel` stops any further stage from starting, and a stage already
+      running finishes, as with `execute-pipeline`'s `:cancelled?` fn. The
+      run ends :cancelled when a stage was left unstarted. A cancel during
+      its last stages lets it end :completed, since those stages' effects
+      happened; reporting :cancelled would also keep an incremental
+      pipeline's cursor from advancing past data it published.
    5. An unknown run id is `:not-found` for status, await and cancel.
 2. `local-backend` takes a worker, `{:bind :connectors :context}`. On
    submit it starts a thread that binds the plan and runs the bound
@@ -67,43 +78,52 @@ plan it decoded.
    backend.
 4. `select-backend` returns the backend registered under a kind, or an
    `:unsupported` anomaly whose data names the kinds there are. A nil kind
-   is refused too: there is no default.
+   is refused too, even when the map has a nil key: there is no default.
 5. Six new messages in `messages/en-US.edn`, and what each lets the user
    do:
    1. `:run/backend-unknown`: correct a backend name, given the names this
       runner has.
-   2. `:run/plan-unidentified`: see that what was submitted is not an
-      admitted plan.
-   3. `:run/execution-unknown`: see that a run id was never submitted to
+   2. `:run/execution-unknown`: see that a run id was never submitted to
       this backend.
-   4. `:run/execution-timeout`: know the run is still going, and await it
+   3. `:run/execution-timeout`: know the run is still going, and await it
       again.
-   5. `:run/execution-error`: see why a run stopped.
-   6. `:run/execution-no-result`: see that a run ended on an error the
+   4. `:run/execution-error`: see why a run stopped.
+   5. `:run/execution-no-result`: see that a run ended on an error the
       backend could not report.
+   6. `:run/timeout-invalid`: correct an await timeout, given the value
+      that was refused.
 6. `interface.clj` holds the public API: `local-backend`,
    `recording-backend` and `select-backend`, and the operations as
    `submit`, `execution-status`, `await-result` and `cancel-execution`.
    The protocol namespace is for backends that implement it.
 7. `pipeline-runner/deps.edn` declares `anomaly`, which it now requires
-   directly.
+   directly. A submit refused as not admitted carries `pipeline-plan`'s
+   own refusal message.
 
 ## Testing Plan
 
-1. `backend-test`, 7 tests and 46 assertions, run against a source whose
+1. `backend-test`, 8 tests and 67 assertions, run against a source whose
    extract blocks until the test releases it:
    1. A submitted plan completes its stages under the plan's stage ids. A
       second submit of the same plan returns the same id and binds
-      nothing.
+      nothing. The result's `:execution/id` is the plan's run id, and
+      status takes it.
    2. While the first stage runs, status is :executing and a 50 ms await
       times out. A cancel then lets that stage finish, the second stage
-      does not start, and the run ends :cancelled.
+      does not start, and the run ends :cancelled. A cancel while the
+      only stage of a one-stage plan runs lets it finish, and the run ends
+      :completed.
    3. An unknown run id is :not-found for status, await and cancel. A nil,
-      an empty map and a string run id are :invalid-input on submit.
+      an empty map, a string run id and a plan whose stage config changed
+      after admission are :invalid-input on submit, and nothing is bound.
+      A nil, string, negative, fractional or too-large timeout is
+      :invalid-input; an int or a bigint one waits.
    4. A bind that returns a failure, throws, fails an assert, or throws an
-      `Error` ends the run :failed with the matching message.
+      `Error` ends the run :failed with the matching message and the run's
+      `:execution/id`.
    5. Selection returns the named backend; an unknown kind and a nil kind
-      are :unsupported, naming `[:local]`.
+      are :unsupported, naming `[:local]`, and so is a nil kind when a
+      backend is registered under a nil key.
    6. A worker context whose `:cancelled?` answers true ends the run
       :cancelled; one holding nil is ignored and the run completes.
    7. The recording backend: the inner backend binds an equal plan that is
@@ -115,16 +135,19 @@ plan it decoded.
    2. Ignoring the cancel flag, ignoring the caller's `:cancelled?` fn,
       or reading it with `get` and a default, which calls a nil fn.
    3. Falling back to another backend on an unknown kind.
-   4. Dropping the run-id check.
+   4. Checking only for a uuid run id instead of encoding the plan.
    5. Dropping the AssertionError catch.
    6. Dropping the `finally`.
    7. Ignoring the await timeout.
    8. Status not reading a finished result.
    9. Passing the original plan to the inner backend.
    10. Passing a refused plan through.
-3. The pipeline-runner and pipeline-plan tests pass under bb: 97 tests,
-   508 assertions. With the ETL base tests, they pass on the JVM: 16
-   namespaces, 126 tests, 681 assertions. The strata audit reports 0
+   11. Looking up a nil kind.
+   12. Leaving `:execution/id` off a completed or a failed bind's result.
+   13. Not checking the timeout, or allowing a negative one.
+3. The pipeline-runner and pipeline-plan tests pass under bb: 98 tests,
+   529 assertions. With the ETL base tests, they pass on the JVM: 16
+   namespaces, 127 tests, 702 assertions. The strata audit reports 0
    violations.
 
 ## Deployment Plan

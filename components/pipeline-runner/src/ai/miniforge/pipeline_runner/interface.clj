@@ -60,7 +60,8 @@
 (defn ^{:stratum 0} submit
   "Start running admitted `plan` on `backend`. Returns {:execution/id <the
    plan's :plan/run-id>}; a plan whose run id the backend already has starts
-   nothing. A value with no uuid :plan/run-id is an :invalid-input anomaly."
+   nothing. A value that is not an admitted plan, a plan altered after
+   admission included, is an :invalid-input anomaly, and nothing runs."
   [backend plan]
   (backend/submit backend plan))
 
@@ -72,16 +73,20 @@
   (backend/status backend execution-id))
 
 (defn ^{:stratum 0} await-result
-  "The run's result, as `execute-pipeline` returns it, once the run ends; a
-   :timeout anomaly when it has not ended within `timeout-ms`, and the run
-   goes on; a :not-found anomaly for an unknown id."
+  "The run's result, as `execute-pipeline` returns it with :execution/id
+   set to the run's id, once the run ends; a :timeout anomaly when it has
+   not ended within `timeout-ms`, and the run goes on; an :invalid-input
+   anomaly for a timeout that is not a whole number of milliseconds, 0 or
+   more, that fits a long; a :not-found anomaly for an unknown id."
   [backend execution-id timeout-ms]
   (backend/await-result backend execution-id timeout-ms))
 
 (defn ^{:stratum 0} cancel-execution
-  "Ask the run to stop: no stage starts after this, so it ends :cancelled
-   unless it ends first; a stage already running finishes. Returns the
-   status as `execution-status` does, or a :not-found anomaly."
+  "Ask the run to stop: no stage starts after this, and a stage already
+   running finishes. The run ends :cancelled when a stage was left
+   unstarted; when the cancel came during its last stages it ends
+   :completed, as their effects did. Returns the status as
+   `execution-status` does, or a :not-found anomaly."
   [backend execution-id]
   (backend/cancel backend execution-id))
 
@@ -107,7 +112,8 @@
 (defn ^{:stratum 0} select-backend
   "The backend registered under `kind` in `backends`, a map of kind to
    backend, or an `:unsupported` anomaly naming the kinds there are. There
-   is no default, and no fallback to the local backend."
+   is no default, and no fallback to the local backend; a nil kind is
+   refused even when `backends` has a nil key."
   [backends kind]
   (execution/select-backend backends kind))
 
