@@ -25,6 +25,7 @@
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lease :as lease]
    [ai.miniforge.agent-environment.lifecycle.cleanup :as cleanup]
+   [ai.miniforge.agent-environment.lifecycle.judge :as judge]
    [ai.miniforge.agent-environment.lifecycle.provisioning :as provisioning]
    [ai.miniforge.agent-environment.lifecycle.reconcile :as reconcile]
    [ai.miniforge.agent-environment.lifecycle.support :as support]
@@ -122,7 +123,7 @@
     {:preflight/failures failures}))
 
 (defn- ^{:stratum 0} admission-check
-  "The entry check, then for exec, copy and export the live grant, then the
+  "The entry check, then for exec, copy, export and judge the live grant, then the
    call's admission recorded in the ledger: the grant lookup can block, and a
    cancel or release that lands meanwhile must refuse the call."
   [c operation acting lease]
@@ -153,9 +154,15 @@
   "Run `call` on the leased environment only after every check, each read
    from the ledger, never from what the caller holds: the acting tenant,
    the lease and the entry's state, the principal that acquired it, and
-   for exec, copy and export the grant that authorized it, as it stands
+   for exec, copy, export and judge the grant that authorized it, as it stands
    now, and the call's admission, cleared once the provider answers. A
-   refusal reaches no provider."
+   refusal reaches no provider. A call that throws is `answered`'s anomaly,
+   settled and receipted as any failure. The call settles and is receipted
+   `uninterruptible`: a durable ledger's file channel closes on an
+   interrupt, even one this thread already consumed, and the call's end
+   would then go unrecorded. An interrupt the call returned with, from a
+   provider's answer or a pause cut short, or one that lands meanwhile, is
+   set again after."
   [c operation acting lease call]
   (let [subject (receipt/lease-subject acting lease)
         forged (admission/tenant-refusal acting (:lease/tenant-id lease))
@@ -164,8 +171,9 @@
       forged (controller/refuse! c subject operation forged [])
       (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject operation refusal)
       refusal (controller/refuse! c subject operation refusal [])
-      :else (controller/finish! c subject operation
-                                (support/cleared! c lease admission (call (controller/target entry)))))))
+      :else (let [result (support/answered call (controller/target entry))]
+              (support/uninterruptible
+               #(controller/finish! c subject operation (support/cleared! c lease admission result)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -210,6 +218,14 @@
 (defn ^{:stratum 2} artifacts
   [c acting lease]
   (leased c :environment/artifacts acting lease (partial recorded-artifacts c acting lease)))
+
+(defn ^{:stratum 2} judge!
+  "A provider without the readiness port is refused before any ledger change."
+  [c acting lease declaration exit-code]
+  (if (satisfies? protocol/ReadinessProvider (support/provider c))
+    (leased c :environment/judge acting lease #(judge/judged c acting lease % declaration exit-code))
+    (controller/refuse! c (receipt/lease-subject acting lease) :environment/judge
+                        :anomalies.agent-environment/readiness-unsupported [])))
 
 (defn ^{:stratum 2} cancel!
   [c acting lease]

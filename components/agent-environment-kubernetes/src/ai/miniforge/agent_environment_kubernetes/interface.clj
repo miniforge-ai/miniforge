@@ -22,9 +22,12 @@
    RuntimeClass, and a level with none installed fails preflight rather
    than running on the node default."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.access :as access]
    [ai.miniforge.agent-environment-kubernetes.boundary.kubectl :as kubectl]
+   [ai.miniforge.agent-environment-kubernetes.cluster :as cluster]
    [ai.miniforge.agent-environment-kubernetes.provider :as provider]
-   [ai.miniforge.agent-environment-kubernetes.settings :as settings]))
+   [ai.miniforge.agent-environment-kubernetes.settings :as settings]
+   [ai.miniforge.anomaly.interface :as anomaly]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -61,3 +64,31 @@
   ([settings] (create-provider settings kubectl/run))
   ([settings runner]
    (or (settings/failure settings) (provider/->KubernetesProvider settings runner))))
+
+(defn ^{:stratum 0} install-access!
+  "Install the provider account's access on the cluster `settings` name:
+   check that its API server is Kubernetes 1.30 or later, refuse settings
+   whose node selector conflicts with a RuntimeClass's own, apply the policy
+   step of `provider-rbac.yaml` and the placement parameter derived from
+   `settings` and the scheduling of each RuntimeClass they name, look up
+   every policy, binding and the parameter, check that the API server
+   enforces each policy by asking, as a probe account the policies match,
+   for what each must refuse, bind the provider's pod access in each
+   namespace already labelled as its own, then apply the grant step,
+   stopping at the first that fails. Run it as an account that may
+   create cluster roles and admission policies, with the settings the
+   provider will run under. `{:install/steps [...]}`, with `:install/failure`
+   holding the failed call's result or the check's anomaly; or the
+   `invalid-settings` or `server-unresolved` anomaly. `runner` as for
+   `create-provider`; every call goes to the API server the context named
+   at the start. `pause` is called with the milliseconds to wait between
+   the check's rounds. An interrupt ends the install with its failure as
+   data, the interrupt still set."
+  ([settings] (install-access! settings kubectl/run))
+  ([settings runner] (install-access! settings runner #(Thread/sleep (long %))))
+  ([settings runner pause]
+   (or (settings/failure settings)
+       (let [endpoint (cluster/endpoint (partial runner settings))]
+         (if (anomaly/anomaly? endpoint)
+           endpoint
+           (access/install! (partial runner (merge settings endpoint)) settings pause))))))

@@ -40,9 +40,11 @@
   (admit/admit request prior))
 
 (defn ^{:stratum 0} plain-value?
-  "True when `x` passes the value checks admission applies to a request:
+  "True when `x` passes the value checks admission applies to a plan:
    plain data of the types EDN reads, that reads back from its canonical
-   EDN, with no collection map keys and numbers in their one spelling.
+   EDN, with no collection map keys, numbers in their one spelling, and no
+   keys or set elements mixing a ratio and a decimal or equal numbers of
+   two types.
    Check a value before comparing its content hash with an admitted one:
    the hash collapses some distinct values, such as 1 and 1.0 in one set."
   [x]

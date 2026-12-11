@@ -109,9 +109,16 @@
 
 (defn ^{:stratum 0} import-needles
   "The literal forms a file uses to require a namespace family: the
-   opening of a require vector and a quoted symbol. Public for tests."
+   opening of a require vector, a quoted symbol, and for a dotted family
+   the opening of a prefix list -- an undotted one would also open every
+   call to a function of that name. Public for tests."
   [family]
-  [(str "[" family) (str "'" family)])
+  (cond-> [(str "[" family) (str "'" family)]
+    (str/includes? (str family) ".") (conj (str "(" family))))
+
+(defn ^{:stratum 0} keyword-token?
+  [token]
+  (str/starts-with? (str token) ":"))
 
 (defn ^{:stratum 0} namespaced-keyword?
   "`:ledger/skipped` -- precise enough to search the whole repo for."
@@ -165,7 +172,7 @@
    not as a keyword's name or a qualifier itself. Public for tests."
   [line token]
   (token-present? (cond-> (str line)
-                    (not (str/starts-with? token ":")) (str/replace alias-qualifier "$1"))
+                    (not (keyword-token? token)) (str/replace alias-qualifier "$1"))
                   token))
 
 ;------------------------------------------------------------------------------ Layer 2

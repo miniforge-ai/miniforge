@@ -26,7 +26,7 @@
   (testing "an override that drops a policy gate gets it re-added (appended)"
     (is (= [:tests-pass :policy-verify]
            (registry/merge-gates
-            [:pre-verify-lint :tests-pass :coverage :policy-verify]
+            [:lint :tests-pass :coverage :policy-verify]
             [:tests-pass])))))
 
 (deftest ^{:stratum 0} merge-gates-preserves-codex-consultation-gate-test
@@ -43,7 +43,7 @@
   (testing "an override that keeps the policy gate is returned as-is (no dup)"
     (is (= [:tests-pass :policy-verify]
            (registry/merge-gates
-            [:pre-verify-lint :tests-pass :coverage :policy-verify]
+            [:lint :tests-pass :coverage :policy-verify]
             [:tests-pass :policy-verify])))))
 
 (deftest ^{:stratum 0} merge-gates-mechanical-only-default-unchanged-test
@@ -91,7 +91,7 @@
 
 (deftest ^{:stratum 1} merge-with-defaults-no-gates-override-keeps-defaults-test
   (testing "a config without :gates keeps the full default gate vector"
-    (is (= [:pre-verify-lint :tests-pass :coverage :policy-verify]
+    (is (= [:lint :tests-pass :coverage :policy-verify]
            (:gates (registry/merge-with-defaults
                     {:phase verify-like-phase :budget {:tokens 5}}))))))
 
@@ -106,5 +106,5 @@
  verify-like-phase
  {:phase verify-like-phase
   :agent nil
-  :gates [:pre-verify-lint :tests-pass :coverage :policy-verify]
+  :gates [:lint :tests-pass :coverage :policy-verify]
   :budget {:tokens 0 :iterations 3 :time-seconds 300}})

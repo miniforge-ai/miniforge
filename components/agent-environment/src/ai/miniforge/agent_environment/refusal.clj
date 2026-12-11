@@ -35,7 +35,7 @@
    :invalid-input #{:anomalies.agent-environment/request-expired :anomalies.agent-environment/invalid-input
                    :anomalies.agent-environment/ledger-export-invalid}
    :unsupported #{:anomalies.agent-environment/preflight-failed :anomalies.agent-environment/isolation-unavailable
-                 :anomalies.agent-environment/limits-exceeded}
+                 :anomalies.agent-environment/limits-exceeded :anomalies.agent-environment/readiness-unsupported}
    :conflict #{:anomalies.agent-environment/conflicting-request :anomalies.agent-environment/acquire-in-flight
                :anomalies.agent-environment/environment-cancelled :anomalies.agent-environment/environment-released
                :anomalies.agent-environment/environment-releasing
@@ -44,7 +44,10 @@
                :anomalies.agent-environment/uid-mismatch :anomalies.agent-environment/operation-not-admitted
                :anomalies.agent-environment/ledger-conflict :anomalies.agent-environment/claim-lost
                :anomalies.agent-environment/ledger-restore-conflict}
-   :unavailable #{:anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable}})
+   :unavailable #{:anomalies.agent-environment/ledger-unavailable :anomalies.agent-environment/grant-unavailable
+                 :anomalies.agent-environment/observe-interrupted :anomalies.agent-environment/check-interrupted
+                 :anomalies.agent-environment/provider-interrupted}
+   :timeout #{:anomalies.agent-environment/observe-timeout}})
 
 (def ^{:stratum 0} refusal-types
   "Anomaly types a provider result is receipted as refused, not failed."
@@ -64,3 +67,9 @@
 (defn ^{:stratum 2} reason-anomaly
   [reason data]
   (anomaly/sub-anomaly (get reason->type reason :fault) reason (msg/t reason) data))
+
+(defn ^{:stratum 2} thrown-anomaly
+  "`reason` as an anomaly carrying what `thrown` was, its class and message, with `data`."
+  [reason data thrown]
+  (assoc (anomaly/exception-anomaly (get reason->type reason :fault) (msg/t reason) data thrown)
+         :anomaly/subtype reason))

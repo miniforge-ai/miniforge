@@ -18,4 +18,9 @@
   :anomalies.agent-environment-kubernetes/file-read-failed "The file could not be read in the environment"
   :anomalies.agent-environment-kubernetes/path-outside-scratch "File calls may only name plain paths under the environment's scratch volumes: no control characters, no empty, . or .. segments"
   :anomalies.agent-environment-kubernetes/path-escapes-scratch "The path resolves through a symlink to outside the environment's scratch volumes"
-  :anomalies.agent-environment-kubernetes/cluster-read-failed "The API server did not answer the read, or answered with an error other than not found"}}
+  :anomalies.agent-environment-kubernetes/cluster-read-failed "The API server did not answer the read, or answered with an error other than not found"
+  :anomalies.agent-environment-kubernetes/server-unsupported "The API server is older than Kubernetes {minimum}, the first to serve ValidatingAdmissionPolicy v1; nothing was installed"
+  :anomalies.agent-environment-kubernetes/policy-unenforced "The admission policies were not seen refusing the probe account's requests {required} rounds in a row within {rounds} rounds; nothing was granted"
+  :anomalies.agent-environment-kubernetes/parameter-stale "The pod policy still read a placement parameter other than the one applied after {rounds} rounds; nothing was granted. An API server can keep a stale parameter until it restarts: restart the API server, then install again"
+  :anomalies.agent-environment-kubernetes/placement-conflict "Isolation level {level} selects nodes with {key}={value}, but its RuntimeClass {class} sets {key}={class-value}, so the API server would refuse each of its pods; nothing was installed. Make the two agree, then install again"
+  :anomalies.agent-environment-kubernetes/check-interrupted "The enforcement check was interrupted in round {round}; nothing was granted"}}
