@@ -150,6 +150,8 @@
 
 (def ^{:stratum 0} drain-refusal "pods \"drain-x\" is forbidden: exceeded quota: drain")
 
+(def ^{:stratum 0} uncounted-refusal "pods \"tally-x\" is forbidden: exceeded quota: tally")
+
 (def ^{:stratum 0} ready-conditions [{:type "Ready" :status "True"}])
 
 (def ^{:stratum 0} deleted-at "When a deleted pod's grace period began." "2026-12-11T10:00:00Z")
@@ -361,6 +363,8 @@
     :status {:conditions [{:type "Suspended" :status "True"}]}}
    {:kind "Job" :metadata {:name "intake" :uid "j7"} :spec {:parallelism 2} :status {:active 1}}
    {:kind "Job" :metadata {:name "drain" :uid "j8"} :spec {:parallelism 2} :status {:active 1 :succeeded 1}}
+   {:kind "Job" :metadata {:name "tally" :uid "j9"} :spec {:parallelism 2}
+    :status {:active 1 :succeeded 0 :uncountedTerminatedPods {:succeeded ["tally-a-uid"]}}}
    {:kind "Service" :metadata {:name "api"} :spec {:ports [{:port 80} {:port 9090}]}}
    {:kind "Service" :metadata {:name "outside"} :spec {:type "ExternalName" :ports [{:port 80}]}}
    {:kind "Service" :metadata {:name "bare"} :spec {:clusterIP "None"}}
@@ -376,6 +380,7 @@
    (failed-create "a2" surge-refusal)
    (failed-create "j7" intake-refusal)
    (failed-create "j8" drain-refusal)
+   (failed-create "j9" uncounted-refusal)
    (failed-create "r1" "stale: the ReplicaSet has every pod it wants")
    (failed-create "j1" "stale: the Job has finished")
    (failed-create "j4" "stale: the Job runs the one pod it wants")

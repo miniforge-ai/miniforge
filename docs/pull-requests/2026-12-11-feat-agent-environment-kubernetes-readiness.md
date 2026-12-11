@@ -105,7 +105,9 @@ judge's snapshot with an anomaly and fail the suite.
       `min(parallelism, completions - succeeded)`, or than its parallelism when it sets no completions
       and no pod has succeeded. A work-queue Job, with no completions, makes no new pods once one has
       succeeded and only waits for its active ones, as the job controller's `manageJob` sets
-      `wantActive`; it is never short then. A suspended Job wants no pods and is never short. A DaemonSet is short while
+      `wantActive`; it is never short then. Succeeded pods include those under
+      `uncountedTerminatedPods.succeeded`, which the controller counts before it moves them into
+      `succeeded`. A suspended Job wants no pods and is never short. A DaemonSet is short while
       `updatedNumberScheduled` is below `desiredNumberScheduled`; a ReplicaSet or StatefulSet while
       `status.replicas` is below `spec.replicas`.
 7. `checks` (new): a check runs through kubectl exec in the workload container under `bounded-script`.
@@ -234,31 +236,31 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
 
 ## Testing Plan
 
-1. Unit tests (`clojure -M:dev:test`) for both components: 126 tests, 693 assertions, no failures.
+1. Unit tests (`clojure -M:dev:test`) for both components: 126 tests, 694 assertions, no failures.
    1. `observation_test`: a namespace list with a Deployment mid-rollout whose old ReplicaSet's pod is
       still ready, a pod that cannot start, one killed for memory, a StatefulSet behind its spec and
-      left to the default replicas, a StatefulSet with a ready pod at an old revision, a DaemonSet
-      whose spec generation is past its template generation with a ready old pod and an unready new
-      one on one node, a Deployment whose Ready pod is being deleted beside an unready replacement, a
-      Deployment whose new pod is ready while its old pod crash-loops on `exec format error`, a
-      DaemonSet whose first status is all zeros, a one-node DaemonSet whose new pod admission refused while
-      its old pod stays ready, an init container that exited 0 after the error, pods no controller
-      owns (one being deleted, one whose container exited 1 after the error, one with a non-controller
-      reference to a StatefulSet), a ready sidecar whose last state holds `exec format error`, eight
-      Jobs (a failed one, a running one and one that succeeded on a retry each have a pod showing that
-      error), Services of every shape, and current and stale refusals. The stale ones include a Job
-      running its one pod, a Job running a pod for each completion left, a suspended Job, and a
-      work-queue Job with one of two pods active after one succeeded. The result validates as an
-      `ObservedState`. The architecture error names the container and source;
+      left to the default replicas, a StatefulSet with a ready pod at an old revision, a DaemonSet whose
+      spec generation is past its template generation with a ready old pod and an unready new one on one
+      node, a Deployment whose Ready pod is being deleted beside an unready replacement, a Deployment
+      whose new pod is ready while its old pod crash-loops on `exec format error`, a DaemonSet whose
+      first status is all zeros, a one-node DaemonSet whose new pod admission refused while its old pod
+      stays ready, an init container that exited 0 after the error, pods no controller owns (one being
+      deleted, one whose container exited 1 after the error, one with a non-controller reference to a
+      StatefulSet), a ready sidecar whose last state holds `exec format error`, nine Jobs (a failed one,
+      a running one and one that succeeded on a retry each have a pod showing that error), Services of
+      every shape, and current and stale refusals. The stale ones include a Job running its one pod, a
+      Job running a pod for each completion left, a suspended Job, and two work-queue Jobs with one of
+      two pods active after one succeeded, its success counted in one and not yet counted in the other.
+      The result validates as an `ObservedState`. The architecture error names the container and source;
       the secret printed in the fixture's message appears nowhere in the state or the verdict; and the
       error alone decides `image-architecture-mismatch`. A failed service container in the provider's
       own pod gives `dependency-unready` while the command check passes. A running or failed Job's pod
       with the error gives `image-architecture-mismatch`; a Job that succeeded on a retry, and the
       Deployment whose old pod still shows the error, are ready. Each workload lists only its current,
-      live pods. The unseen DaemonSet with a passing command check is `dependency-unready`; the
-      surging DaemonSet's refusal is kept and gives `policy-refused`; a work-queue Job with one of two
-      pods active and none succeeded keeps its refusal and gives `policy-refused`, and the same Job
-      after a success gives `dependency-unready`;
+      live pods. The unseen DaemonSet with a passing command check is `dependency-unready`; the surging
+      DaemonSet's refusal is kept and gives `policy-refused`; a work-queue Job with one of two pods
+      active and none succeeded keeps its refusal and gives `policy-refused`, and the same Job after a
+      success, in `succeeded` or only in `uncountedTerminatedPods`, gives `dependency-unready`;
    2. `checks_test`: the exact exec argv; exit codes; a timeout only with the marker; TCP to the
       cluster IP with the `nc` wait rounded up; a missing, headless or ExternalName Service; HTTP; an
       unseen end marked; and a Service read failure left unmarked;
@@ -351,8 +353,8 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
    shell, so the cancel kills it too; with a `sleep` binary it would leak. Dropping `trap '' TERM`
    survives, as before.
 
-   The fifth round added 2 unit mutants, both killed: a work-queue Job short of its parallelism after
-   a success, and a work-queue Job never short.
+   The fifth round added 3 unit mutants, all killed: a work-queue Job short of its parallelism after
+   a success, a work-queue Job never short, and succeeded pods counted without the uncounted list.
 
    Survivors found on the way, and fixed: the observation test computed its state when loaded, so the
    first round could not reach observation mutants until the driver reloaded it; the StatefulSet

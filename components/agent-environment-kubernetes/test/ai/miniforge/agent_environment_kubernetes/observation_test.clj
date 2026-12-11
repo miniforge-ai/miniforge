@@ -101,7 +101,8 @@
     (is (= [{:service/name "api" :service/ports #{80 9090} :service/ready-endpoints #{"192.0.2.1" "192.0.2.3"}}]
            (:observed/services state))))
   (is (= [["migrate" :job/failed] ["seed" :job/running] ["load" :job/succeeded] ["steady" :job/running]
-          ["batch" :job/running] ["paused" :job/running] ["intake" :job/running] ["drain" :job/running]]
+          ["batch" :job/running] ["paused" :job/running] ["intake" :job/running] ["drain" :job/running]
+          ["tally" :job/running]]
          (mapv (juxt :job/name :job/status) (:observed/jobs state))))
   (testing "each refusal once, only for a controller still listed and still short of pods: a Job short of its
             parallelism or of the completions it has left, without completions only until a pod succeeds, and not
@@ -109,7 +110,8 @@
     (is (= [fx/admission-refusal fx/quota-refusal fx/replica-refusal fx/surge-refusal fx/intake-refusal]
            (:observed/refusals state))))
   (testing "each Job with the pods it controls, a Job that succeeded with none"
-    (is (= [["migrate-a"] [] [] ["steady-a"] [] [] [] []] (mapv #(mapv :pod/name (:job/pods %)) (:observed/jobs state))))))
+    (is (= [["migrate-a"] [] [] ["steady-a"] [] [] [] [] []]
+           (mapv #(mapv :pod/name (:job/pods %)) (:observed/jobs state))))))
 
 (deftest ^{:stratum 1} test-an-architecture-error-decides-the-verdict-alone
   (let [declaration {:declaration/contract readiness/contract-version :declaration/timeout-seconds 60
@@ -172,4 +174,9 @@
     (let [drain (named :job/name "drain" (:observed/jobs state))
           verdict (verdict-for {:observed/jobs [drain]
                                 :observed/refusals (filterv #{fx/drain-refusal} (:observed/refusals state))})]
+      (is (= :reason/dependency-unready (:readiness/reason verdict)))))
+  (testing "a pod the controller has not yet moved into succeeded counts as succeeded → not policy-refused"
+    (let [tally (named :job/name "tally" (:observed/jobs state))
+          verdict (verdict-for {:observed/jobs [tally]
+                                :observed/refusals (filterv #{fx/uncounted-refusal} (:observed/refusals state))})]
       (is (= :reason/dependency-unready (:readiness/reason verdict))))))
