@@ -13,6 +13,7 @@
    Layer 1: the same, bounded by a timeout (over Layer 0)
    Layer 2: many rules in parallel batches (over Layer 1)"
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.semantic-analyzer.judge :as judge]
    [ai.miniforge.semantic-analyzer.limits :as limits]
    [ai.miniforge.semantic-analyzer.selection :as selection]))
@@ -20,17 +21,27 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn ^{:stratum 0} analyze-rule
+  "Judge the rule's files in the repo. When git cannot list the repo's tracked
+   files, the result is `:status :error` with git's message under `:error`, the
+   shape a thrown rule gets, not a completed scan of zero files."
   [llm-client complete-fn repo-path rule]
   (let [start-ms (System/currentTimeMillis)
-        files    (selection/select-files-for-rule repo-path rule)
-        viols    (vec (mapcat #(judge/analyze-file-in-repo llm-client complete-fn repo-path rule %)
-                              files))
-        end-ms   (System/currentTimeMillis)]
-    {:rule/id        (get rule :rule/id)
-     :violations     viols
-     :files-analyzed (count files)
-     :duration-ms    (- end-ms start-ms)
-     :status         :completed}))
+        files    (selection/select-files-for-rule repo-path rule)]
+    (if (anomaly/anomaly? files)
+      {:rule/id        (get rule :rule/id)
+       :violations     []
+       :files-analyzed 0
+       :duration-ms    (- (System/currentTimeMillis) start-ms)
+       :status         :error
+       :error          (get files :anomaly/message)}
+      (let [viols  (vec (mapcat #(judge/analyze-file-in-repo llm-client complete-fn repo-path rule %)
+                                files))
+            end-ms (System/currentTimeMillis)]
+        {:rule/id        (get rule :rule/id)
+         :violations     viols
+         :files-analyzed (count files)
+         :duration-ms    (- end-ms start-ms)
+         :status         :completed}))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

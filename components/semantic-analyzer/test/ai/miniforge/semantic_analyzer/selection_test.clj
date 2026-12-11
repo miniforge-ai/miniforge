@@ -7,6 +7,7 @@
    [clojure.java.io :as io]
    [clojure.string :as str]
    [clojure.test :refer [deftest testing is]]
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.semantic-analyzer.git-fixture :as git-fixture]
    [ai.miniforge.semantic-analyzer.selection :as sut]))
 
@@ -84,6 +85,27 @@
   [dir applies-to]
   (mapv #(sut/relativize (str dir) %)
         (sut/select-files-for-rule (str dir) (scoped applies-to))))
+
+(deftest ^{:stratum 1} select-files-for-rule-listing-failure-test
+  (testing "git failing inside a work tree is an :unavailable anomaly carrying its exit code and stderr, not an
+            empty selection"
+    (git-fixture/with-git-repo
+      (fn [dir]
+        (git-fixture/write! dir "src/core.clj" "(ns core)")
+        (git-fixture/git! dir "add" "src/core.clj")
+        (spit (io/file dir ".git/index") "DIRC")
+        (let [result (sut/select-files-for-rule (str dir) (scoped nil))
+              {:keys [exit stderr]} (get result :anomaly/data)]
+          (is (anomaly/anomaly? result))
+          (is (= :unavailable (get result :anomaly/type)))
+          (is (pos-int? exit))
+          (is (not (str/blank? stderr)) "git's own message travels with the anomaly")
+          (is (str/includes? (get result :anomaly/message) (str/trim stderr)))))))
+
+  (testing "a missing scan root inside a work tree selects nothing rather than failing"
+    (git-fixture/with-git-repo
+      (fn [dir]
+        (is (= [] (sut/select-files-for-rule (str (io/file dir "missing")) (scoped nil))))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

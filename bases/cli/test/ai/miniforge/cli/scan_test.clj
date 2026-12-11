@@ -8,7 +8,11 @@
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.compliance-scanner.interface :as compliance-scanner]
    [ai.miniforge.cli.main.commands.scan :as sut]
-   [ai.miniforge.cli.main.commands.shared :as shared])
+   [ai.miniforge.cli.main.commands.shared :as shared]
+   [ai.miniforge.llm.interface :as llm]
+   [ai.miniforge.policy-pack.interface :as policy-pack]
+   [clojure.java.io :as io]
+   [clojure.java.shell :as shell])
   (:import [java.io File]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -19,6 +23,26 @@
 (def ^{:stratum 0} resolve-pack (var-get #'sut/resolve-pack))
 
 (def ^{:stratum 0} build-scan-opts (var-get #'sut/build-scan-opts))
+
+(def ^{:stratum 0} run-semantic-analysis (var-get #'sut/run-semantic-analysis))
+
+(defn- ^{:stratum 0} with-unreadable-repo
+  "Call `f` with the path of a temp git repo that tracks one file and whose
+   index is then truncated, so `git ls-files` fails. Git runs with no host
+   config, template or inherited GIT_* variable."
+  [f]
+  (let [dir (doto (File/createTempFile "scan-unreadable" nil) (.delete) (.mkdirs))
+        env {"PATH" (System/getenv "PATH") "HOME" (str dir) "XDG_CONFIG_HOME" (str dir)
+             "GIT_CONFIG_NOSYSTEM" "1" "GIT_CONFIG_GLOBAL" "/dev/null"}
+        git (fn [& args] (apply shell/sh "git" (concat args [:dir dir :env env])))]
+    (try
+      (git "init" "-q" "--template=")
+      (spit (io/file dir "core.clj") "(ns core)")
+      (git "add" "core.clj")
+      (spit (io/file dir ".git" "index") "DIRC")
+      (f (str dir))
+      (finally
+        (doseq [file (reverse (file-seq dir))] (.delete file))))))
 
 ;; ============================================================================
 ;; scan-cmd pipeline regression
@@ -183,3 +207,22 @@
       (doseq [v (:violations result)]
         (is (not= "(missing copyright header)" (:current v))
             (str "Violation in " (:file v) " should not use hardcoded header message"))))))
+
+;; ============================================================================
+;; Semantic analysis
+;; ============================================================================
+(deftest ^{:stratum 1} semantic-analysis-reports-failed-listing-test
+  (testing "a repo git cannot list → each rule reports git's error; none is counted as skipped"
+    (with-unreadable-repo
+      (fn [repo]
+        (let [result (atom nil)
+              output (with-out-str
+                       (with-redefs [policy-pack/compile-standards-pack
+                                     (fn [_] {:success? true
+                                              :pack {:pack/rules [{:rule/id :std/r
+                                                                   :rule/knowledge-content "k"}]}})
+                                     llm/create-client (fn [& _] :client)]
+                         (reset! result (run-semantic-analysis repo "standards"))))]
+          (is (= [] @result))
+          (is (re-find #"r: error — git could not list the tracked files" output))
+          (is (not (re-find #"Skipped" output))))))))

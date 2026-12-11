@@ -16,14 +16,16 @@
    copies every selected file into the LLM prompt.
 
    Layer 0: behavioral-rule filtering, path scope, path relativization,
-     size predicates, the repository-binding git variables, the no-symlink
-     check
+     size predicates, the repository-binding git variables, the work-tree
+     and no-symlink checks
    Layer 1: changed-file judgeability and the tracked-file listing (over
      Layer 0)
    Layer 2: repo file selection for one rule (over Layer 1)"
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.policy-pack.interface :as policy-pack]
    [ai.miniforge.semantic-analyzer.limits :as limits]
+   [ai.miniforge.semantic-analyzer.messages :as messages]
    [clojure.java.io :as io]
    [clojure.java.shell :as shell]
    [clojure.string :as str])
@@ -85,21 +87,39 @@
     (and (Files/isRegularFile path no-opts)
          (= path (.toRealPath ^Path path no-opts)))))
 
+(defn- ^{:stratum 0} inside-work-tree?
+  "True when `dir` or a directory above it has a `.git` entry: a checkout's
+   directory, or the file a linked worktree carries. Git's own discovery walks
+   up for the same entry. Checking the filesystem, not git's localized error
+   text, tells a directory outside any repository from a repository git cannot
+   read."
+  [dir]
+  (boolean (some #(.exists (io/file % ".git"))
+                 (take-while some? (iterate #(.getParentFile ^java.io.File %)
+                                            (.getCanonicalFile (io/file dir)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} tracked-paths
   "The '/'-delimited paths, relative to `repo-path`, that Git tracks under it,
    each once (`git ls-files` lists an unmerged path once per stage). Empty when
-   `repo-path` is not a directory inside a git work tree. The compliance
-   scanner's repo index covers no files there either."
+   `repo-path` is not a directory inside a git work tree; the compliance
+   scanner's repo index covers no files there either. An `:unavailable`
+   anomaly carrying git's exit code and stderr when git fails inside a work
+   tree, as for a corrupt index or a `safe.directory` refusal, so a scan that
+   could not read the repo is not taken for an empty one."
   [repo-path]
-  (let [dir (io/file repo-path)
-        env (apply dissoc (into {} (System/getenv)) repository-env-vars)
-        {:keys [exit out]} (when (.isDirectory dir)
-                             (shell/sh "git" "ls-files" "-z" :dir dir :env env))]
-    (if (= 0 exit)
-      (distinct (remove empty? (str/split out #"\u0000")))
-      [])))
+  (let [dir (io/file repo-path)]
+    (if-not (and (.isDirectory dir) (inside-work-tree? dir))
+      []
+      (let [env (apply dissoc (into {} (System/getenv)) repository-env-vars)
+            {:keys [exit out err]} (shell/sh "git" "ls-files" "-z" :dir dir :env env)]
+        (if (= 0 exit)
+          (distinct (remove empty? (str/split out #"\u0000")))
+          (anomaly/anomaly :unavailable
+                           (messages/t :selection/listing-failed
+                                       {:repo (str dir) :exit exit :stderr (str/trim err)})
+                           {:repo-path (str dir) :exit exit :stderr err}))))))
 
 (defn ^{:stratum 1} judgeable-file?
   "True when a changed-file entry has the string path/content shape the judge
@@ -111,11 +131,15 @@
 
 (defn ^{:stratum 2} select-files-for-rule
   "Select the files Git tracks under repo-path that are in the rule's path
-   scope. Limits to max-files-per-rule, skips files over max-file-size-bytes."
+   scope. Limits to max-files-per-rule, skips files over max-file-size-bytes.
+   Returns `tracked-paths`' anomaly unchanged when git cannot list the files."
   [repo-path rule]
-  (->> (tracked-paths repo-path)
-       (filter #(in-rule-scope? rule %))
-       (filter #(own-file? repo-path %))
-       (map #(io/file repo-path %))
-       (filter under-size-limit?)
-       (take limits/max-files-per-rule)))
+  (let [paths (tracked-paths repo-path)]
+    (if (anomaly/anomaly? paths)
+      paths
+      (->> paths
+           (filter #(in-rule-scope? rule %))
+           (filter #(own-file? repo-path %))
+           (map #(io/file repo-path %))
+           (filter under-size-limit?)
+           (take limits/max-files-per-rule)))))

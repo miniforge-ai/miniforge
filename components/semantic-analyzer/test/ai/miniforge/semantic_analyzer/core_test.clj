@@ -77,3 +77,16 @@
                                                  {:timeout-ms 1000 :max-parallel 1}))]
       (is (= 1 (count results)))
       (is (= :timeout (:status (first results)))))))
+
+(deftest ^{:stratum 1} analyze-rule-listing-failure-test
+  (testing "a repo git cannot list → :status :error with git's message, and no judge call"
+    (let [calls  (atom 0)
+          mock   (fn [_client _request] (swap! calls inc) {:success true :content "[]"})
+          result (with-temp-repo
+                   (fn [path]
+                     (spit (str path "/.git/index") "DIRC")
+                     (sut/analyze-rule :mock mock path base-rule)))]
+      (is (= :error (:status result)))
+      (is (= 0 (:files-analyzed result)))
+      (is (re-find #"git could not list" (:error result)))
+      (is (= 0 @calls)))))

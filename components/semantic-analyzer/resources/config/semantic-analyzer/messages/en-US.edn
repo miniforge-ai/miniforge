@@ -8,4 +8,9 @@
   "The policy judge's answer was not a list of findings, so this file was not judged: {detail}"
 
   :judge/deadline-exceeded
-  "The policy judge reached its {detail} ms deadline before judging this file"}}
+  "The policy judge reached its {detail} ms deadline before judging this file"
+
+  ;; A repo scan whose tracked-file listing failed, such as for a corrupt index
+  ;; or a safe.directory refusal. {stderr} is git's own message.
+  :selection/listing-failed
+  "git could not list the tracked files in {repo} (exit {exit}): {stderr}"}}

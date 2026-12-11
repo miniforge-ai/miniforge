@@ -107,7 +107,16 @@ each selected file into the LLM prompt. Main's `**/*` already reached ignored fi
    hook's `GIT_DIR` or `GIT_INDEX_FILE` cannot point the listing at another index.
 5. A scan root outside any git work tree, or one that does not exist, selects nothing. The compliance scanner does
    the same there: its repo index is nil and it scans no files. `miniforge scan --semantic` then reports every
-   behavioral rule as skipped.
+   behavioral rule as skipped. "Outside a work tree" means no `.git` entry in the root or any directory above it,
+   the entry git's own discovery walks up for. The check reads no git output, so git's message language does not
+   matter.
+6. Inside a work tree, a failed `git ls-files` is an `:unavailable` anomaly carrying git's exit code and stderr, as
+   for a corrupt index or a `safe.directory` refusal. Returning no files there would make an unreadable repo look
+   like an empty scan. `analyze-rule` turns the anomaly into `:status :error` with git's message, the shape a rule
+   that threw already gets. `miniforge scan --semantic` keeps every rule, because the anomaly is a non-empty value
+   to its `rule-has-matching-files?`, and prints `<rule>: error — git could not list the tracked files in …` for
+   each. One scan-level message would need an edit to `commands/scan.clj`, which already uses six layers; the
+   pre-commit stratum check blocks any edit to it until the namespace is split.
 
 The changed-files judge, which the workflow gate uses, takes its files from the caller and is unchanged.
 
@@ -140,6 +149,12 @@ The changed-files judge, which the workflow gate uses, takes its files from the 
       and in a subdirectory, a tracked link to the `.env`, and a tracked file under a directory replaced by a link
       to an ignored directory. An unmerged path is selected once. A directory outside any work tree, and a missing
       one, select nothing. `core_test`'s temp repo now tracks its source file.
+   8. `selection_test` (`select-files-for-rule-listing-failure-test`): a repo whose `.git/index` is truncated yields
+      an `:unavailable` anomaly carrying git's exit code and stderr, and a missing scan root inside a work tree
+      selects nothing. `core_test`: `analyze-rule` on that repo returns `:status :error` with git's message and
+      makes no judge call. The cli `scan-test`: `run-semantic-analysis` on that repo prints an error for the rule
+      and no "Skipped" line. A `safe.directory` refusal needs a repository owned by another user, so no test forces
+      one. Run by hand with `GIT_TEST_ASSUME_DIFFERENT_OWNER=1`, the selection returned the same anomaly.
 4. The behavior-change counts above come from a Babashka script that runs both selections over `git ls-files`.
 5. Mutants of the tracked-file restriction, each loaded over `selection` in one JVM and run against
    `selection_test`; the source file was never edited, and its SHA-256 matched before and after:
@@ -153,6 +168,15 @@ The changed-files judge, which the workflow gate uses, takes its files from the 
    7. The directory guard dropped: killed (git cannot start in a missing directory).
    8. The inherited environment kept, repository variables included: survived. The test JVM has no hook
       variables to strip, and the variable list has no test seam.
+6. Mutants of the listing-failure handling, loaded the same way and run against `selection_test`, the two
+   listing-failure and parallel tests in `core_test`, and the cli semantic test; both source files' SHA-256
+   matched before and after:
+   1. `[]` on any listing failure, as before: killed in all three suites (the anomaly checks fail, `analyze-rule`
+      reports `:completed`, and the cli prints "Skipped" with no error).
+   2. The work-tree check dropped: killed (a directory outside any repo becomes an anomaly).
+   3. `analyze-rule` ignoring the anomaly: killed (it judges the anomaly map's entries and throws).
+   4. `select-files-for-rule` filtering the anomaly instead of returning it: killed.
+   5. The directory guard dropped: killed (git cannot start in a missing directory inside a work tree).
 
 ## Deployment Plan
 
@@ -173,4 +197,5 @@ on those rules upstream.
 - [x] The matcher implements `?`, braces and classes, and a class never matches `/`
 - [x] Selection changes measured rule by rule over this repo
 - [x] Whole-repo scans read only files Git tracks
+- [x] A tracked-file listing that fails inside a work tree is reported, not taken for an empty scan
 - [x] Suites of touched components and callers green on the merged tree
