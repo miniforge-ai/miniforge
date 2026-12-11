@@ -199,3 +199,63 @@
             (is (every? :date published)))
           (finally
             (run! io/delete-file (reverse (file-seq dir)))))))))
+
+(deftest ^{:stratum 2} test-run-pack-admits-the-pipeline-under-its-request-key
+  (testing "given one pack run twice under one key, the second naming :local, and once under another key → the same stage ids twice, and other ids under the other key"
+    (let [dir       (.toFile (java.nio.file.Files/createTempDirectory
+                              "etl-admit" (make-array java.nio.file.attribute.FileAttribute 0)))
+          input     (write-edn! dir "input.edn" ratio-input-records)
+          output    (.getPath (io/file dir "output.edn"))
+          pipeline  (write-edn! dir "pipeline.edn" ratio-pipeline)
+          env       (write-edn! dir "env.edn" (file-env input output))
+          stage-ids (fn [context]
+                      (mapv :stage/id (get-in (runner/run-pack pipeline env context)
+                                              [:pipeline-run :pipeline-run/stage-runs])))]
+      (try
+        (let [first-run  (stage-ids {})
+              second-run (stage-ids {:execution/backend :local})
+              other-key  (stage-ids {:request/key "ratio/other"})]
+          (is (= 4 (count first-run)))
+          (is (= first-run second-run))
+          (is (= 4 (count other-key)))
+          (is (empty? (filter (set first-run) other-key))))
+        (finally
+          (run! io/delete-file (reverse (file-seq dir))))))))
+
+(deftest ^{:stratum 2} test-run-pack-refuses-a-backend-it-does-not-have
+  (testing "given a context naming a backend this runner does not have → the run fails :unsupported, with no run and nothing published"
+    (let [dir      (.toFile (java.nio.file.Files/createTempDirectory
+                             "etl-backend" (make-array java.nio.file.attribute.FileAttribute 0)))
+          input    (write-edn! dir "input.edn" ratio-input-records)
+          output   (.getPath (io/file dir "output.edn"))
+          pipeline (write-edn! dir "pipeline.edn" ratio-pipeline)
+          env      (write-edn! dir "env.edn" (file-env input output))]
+      (try
+        (let [result (runner/run-pack pipeline env {:execution/backend :remote})]
+          (is (schema/failed? result))
+          (is (= :unsupported (get-in result [:anomaly :anomaly/type])))
+          (is (nil? (:pipeline-run result)))
+          (is (not (.exists (io/file output)))))
+        (finally
+          (run! io/delete-file (reverse (file-seq dir))))))))
+
+(deftest ^{:stratum 2} test-validate-and-run-refuse-a-pipeline-admission-refuses
+  (testing "given a pipeline with two stages named Ingest → validation and the run both fail :invalid-input, and nothing is published"
+    (let [dir      (.toFile (java.nio.file.Files/createTempDirectory
+                             "etl-refused" (make-array java.nio.file.attribute.FileAttribute 0)))
+          input    (write-edn! dir "input.edn" ratio-input-records)
+          output   (.getPath (io/file dir "output.edn"))
+          doubled  (update ratio-pipeline :pipeline/stages conj (first (:pipeline/stages ratio-pipeline)))
+          pipeline (write-edn! dir "pipeline.edn" doubled)
+          env      (write-edn! dir "env.edn" (file-env input output))]
+      (try
+        (doseq [result [(runner/validate-pack pipeline env)
+                        (runner/run-pack pipeline env {})]]
+          (is (schema/failed? result))
+          (is (= :invalid-input (get-in result [:anomaly :anomaly/type]))))
+        (is (not (.exists (io/file output))))
+        (finally
+          (run! io/delete-file (reverse (file-seq dir))))))))
+
+(comment
+  (series-ids ratio-input-records))
