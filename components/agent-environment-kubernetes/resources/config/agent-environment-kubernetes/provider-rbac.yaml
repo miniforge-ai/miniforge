@@ -62,10 +62,12 @@
 # namespace labelled as the provider's and miniforge.ai/install-probe=true,
 # binds the pod access role there to the provider-probe account below, and,
 # impersonating that account, asks by server-side dry run for a namespace,
-# a RoleBinding and a pod that each policy must refuse. It goes on once
-# every request is refused by its own policy three rounds in a row, a
-# second apart, and stops after 30 rounds otherwise; then it deletes that
-# namespace. kubectl cannot pick one API server among several behind one
+# a RoleBinding and a pod that each policy must refuse, and for a pod
+# labelled as a parameter probe, which the pod policy must refuse naming
+# the digest of the parameter just applied; an API server reading an older
+# parameter names another digest. It goes on once every request is refused
+# so three rounds in a row, a second apart, and stops after 30 rounds
+# otherwise; then it deletes that namespace. kubectl cannot pick one API server among several behind one
 # address, so this bounds the time a server may still lack a policy, but
 # does not show that every server has it.
 apiVersion: v1
@@ -230,6 +232,13 @@ spec:
 # server defaults schedulerName, so only the default scheduler is allowed.
 # A pod mounts no service account token and runs as the namespace's
 # default account, the only one in a namespace the provider made.
+#
+# The first validation refuses any pod labelled miniforge.ai/parameter-probe,
+# which no provider pod carries, and names the parameter's digest key in its
+# message, so the installer's check can see which parameter the API server
+# reads. It comes first because a refusal reports the first failed
+# validation. Without a digest key the message expression fails and the
+# plain message, naming no digest, is used.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
 metadata:
@@ -281,6 +290,11 @@ spec:
         variables.podTolerations.filter(t,
           !t.matches('^node[.]kubernetes[.]io/(not-ready|unreachable)[|]Exists[|][|]NoExecute[|][0-9]+$'))
   validations:
+    - expression: "!has(object.metadata.labels) || !('miniforge.ai/parameter-probe' in object.metadata.labels)"
+      message: "the provider may create no pod labelled as a parameter probe"
+      messageExpression: >-
+        'the provider may create no pod labelled as a parameter probe; this policy reads the placement parameter with digest ' +
+        params.data.digest
     - expression: "variables.placed"
       message: "the provider may create only pods labelled with an isolation level its placement parameter names"
     - expression: >-

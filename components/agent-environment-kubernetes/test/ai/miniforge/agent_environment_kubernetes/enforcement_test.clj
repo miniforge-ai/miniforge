@@ -21,6 +21,7 @@
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
+   [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -46,10 +47,11 @@
 (defn- ^{:stratum 1} checked
   "The check's outcome through a runner answering `answers` first, the
    namespace create with `made`, and every other dry run refused by its
-   policy; the calls and pauses it made are kept in `calls` and `pauses`."
-  [calls pauses answers]
-  (let [run (fx/enforcing-runner calls (conj (vec answers) [["create" "-f" "-" "-o" "json"] made]))]
-    (enforcement/failure (partial run nil) (fx/settings) #(swap! pauses conj %))))
+   policy, the pod policy reading `fx/applied-digest` or `frozen`; the
+   calls and pauses it made are kept in `calls` and `pauses`."
+  [calls pauses answers & [frozen]]
+  (let [run (fx/enforcing-runner calls (conj (vec answers) [["create" "-f" "-" "-o" "json"] made]) frozen)]
+    (enforcement/failure (partial run nil) (fx/settings) fx/applied-digest #(swap! pauses conj %))))
 
 (deftest ^{:stratum 1} test-only-a-refusal-by-the-policy-counts
   (let [[ns-request] (enforcement/requests "ns" (fx/settings))
@@ -72,6 +74,20 @@
                                         (fx/failed-with (str "ValidatingAdmissionPolicy '" policy "' with binding '" policy
                                                              "' denied request: failed to configure binding: no params found"))))))))
 
+(deftest ^{:stratum 1} test-the-parameter-probe-counts-only-the-digest-applied
+  (let [{:probe/keys [policy message]} (peek (enforcement/with-parameter-probe (enforcement/requests "ns" (fx/settings)) "digest-new"))]
+    (testing "given the pod policy naming the digest applied → refused"
+      (is (enforcement/refused-by? policy message (fx/probe-refusal "digest-new"))))
+    (testing "given it naming another digest, or none → not refused, and read as a stale parameter"
+      (is (not (enforcement/refused-by? policy message (fx/probe-refusal "digest-older"))))
+      (is (not (enforcement/refused-by? policy message (fx/probe-refusal nil))))
+      (is (every? enforcement/stale? [(fx/probe-refusal "digest-older") (fx/probe-refusal nil)])))
+    (testing "given the pod policy finding no parameter → stale; another refusal or an admitted request → not"
+      (let [by-pod-policy #(fx/failed-with (str "ValidatingAdmissionPolicy '" policy "' with binding '" policy "' denied request: " %))]
+        (is (enforcement/stale? (by-pod-policy "failed to configure binding: no params found")))
+        (is (not-any? enforcement/stale? [(by-pod-policy "the provider may create only pods labelled with an isolation level")
+                                          fx/policy-refusal (fx/refusal "Forbidden") admitted]))))))
+
 (deftest ^{:stratum 1} test-the-rounds-refused-must-run-in-a-row
   (let [schedule {:probe/required 3 :probe/rounds 30 :probe/pause-ms 1000}]
     (testing "given three refused rounds → passed after three, paused between them"
@@ -87,7 +103,12 @@
             failure (enforcement/unenforced (rounds-of (cycle [nil nil admitted])) #(swap! pauses conj %) schedule)]
         (is (= :anomalies.agent-environment-kubernetes/policy-unenforced (anomaly/subtype failure)))
         (is (= admitted (get-in failure [:anomaly/data :probe/unrefused])))
-        (is (= 29 (count @pauses)))))))
+        (is (not (str/includes? (:anomaly/message failure) "restart")))
+        (is (= 29 (count @pauses)))))
+    (testing "given the last request not refused showing a stale parameter → the message names the fix"
+      (let [failure (enforcement/unenforced (constantly (fx/probe-refusal "digest-older")) (constantly nil) schedule)]
+        (is (= :anomalies.agent-environment-kubernetes/policy-unenforced (anomaly/subtype failure)))
+        (is (str/includes? (:anomaly/message failure) "restart the API server"))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -97,9 +118,10 @@
         failure (checked calls pauses [])
         [namespace-create binding-create] (take 2 @calls)
         dry-runs (filter dry-run? @calls)]
-    (testing "given every request refused by its policy → passed after three rounds"
+    (testing "given every request refused by its policy → passed after three rounds of four"
       (is (nil? failure))
-      (is (= 9 (count dry-runs)))
+      (is (= 12 (count dry-runs)))
+      (is (= "true" (get-in (json/parse-string (:stdin (last dry-runs))) ["metadata" "labels" "miniforge.ai/parameter-probe"])))
       (is (= [1000 1000] @pauses)))
     (testing "the namespace labelled as the provider's and the check's, then the probe's pod access there"
       (is (= {"app.kubernetes.io/managed-by" "miniforge-agent-environment" "miniforge.ai/install-probe" "true"
@@ -118,6 +140,12 @@
       (is (= :anomalies.agent-environment-kubernetes/policy-unenforced (anomaly/subtype failure)))
       (is (= 30 (count (filter dry-run? @calls))) "the first request each round, the round ending there")
       (is (= "delete" (first (:args (peek @calls)))))))
+  (testing "given the pod policy reading an older parameter → policy-unenforced naming the fix, the namespace still deleted"
+    (let [calls (atom [])
+          failure (checked calls (atom []) [] "digest-older")]
+      (is (= (fx/probe-refusal "digest-older") (get-in failure [:anomaly/data :probe/unrefused])))
+      (is (str/includes? (:anomaly/message failure) "restart the API server"))
+      (is (= "delete" (first (:args (peek @calls)))))))
   (testing "given the probe's binding refused → that refusal, no dry run, and the namespace still deleted"
     (let [calls (atom [])
           creates (atom [made (fx/refusal "Forbidden")])
@@ -127,7 +155,7 @@
                        (if (= ["create" "-f" "-" "-o" "json"] args)
                          (ffirst (swap-vals! creates rest))
                          result)))]
-      (is (= (fx/refusal "Forbidden") (enforcement/failure answered (fx/settings) (constantly nil))))
+      (is (= (fx/refusal "Forbidden") (enforcement/failure answered (fx/settings) fx/applied-digest (constantly nil))))
       (is (not-any? dry-run? @calls))
       (is (= "delete" (first (:args (peek @calls)))))))
   (testing "given the check's namespace not made → that failure, and no dry run"

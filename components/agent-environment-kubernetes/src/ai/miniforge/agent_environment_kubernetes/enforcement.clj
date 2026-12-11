@@ -20,8 +20,10 @@
    API server enforces the admission policies. As a probe account each
    policy matches as it matches the provider, it asks by server-side dry
    run for a namespace, a role binding and a pod that each policy must
-   refuse, in a namespace made for the check, until every one is refused
-   by its policy several rounds in a row. kubectl cannot pick one API
+   refuse, and for a pod the pod policy must refuse naming the digest of
+   the parameter just applied, in a namespace made for the check, until
+   every one is refused so several rounds in a row. An API server that
+   reads an older parameter names another digest. kubectl cannot pick one API
    server among several behind one address, so the rounds bound the time
    a server may still lack a policy; they do not show that every server
    has it."
@@ -43,6 +45,11 @@
   "Marks the namespace made for the check, which the backfill leaves out."
   "miniforge.ai/install-probe")
 
+(def ^{:stratum 0} parameter-label
+  "Marks the check's parameter probe, a pod the pod policy refuses naming
+   the digest of the parameter it reads."
+  "miniforge.ai/parameter-probe")
+
 (def ^{:stratum 0} schedule
   "Every request refused in `:probe/required` rounds in a row, within
    `:probe/rounds` rounds `:probe/pause-ms` apart."
@@ -56,6 +63,15 @@
     (and (not (cluster/ok? result))
          (str/includes? err (str "ValidatingAdmissionPolicy '" policy "'"))
          (str/includes? err message))))
+
+(defn ^{:stratum 0} stale?
+  "kubectl's `result` is the pod policy refusing on a placement parameter
+   other than the one applied: the parameter probe refused naming another
+   digest or none, or a pod refused for want of any parameter."
+  [result]
+  (let [err (str (:kubectl/err result))]
+    (and (str/includes? err "ValidatingAdmissionPolicy 'miniforge-agent-environment-provider-pods'")
+         (or (str/includes? err "parameter probe") (str/includes? err "no params found")))))
 
 (defn ^{:stratum 0} requests
   "What the probe account asks for in the check's namespace `ns`, each with
@@ -80,27 +96,38 @@
                             :containers [{:name "probe" :image (:kubernetes/image settings)
                                           :securityContext manifests/container-security}]}}}])
 
-(defn ^{:stratum 0} unenforced
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} unenforced
   "Call `round`, which answers nil when every request was refused by its
    policy and else the first result that was not, until `required` rounds
    in a row answer nil, calling `pause` with `pause-ms` between rounds.
    nil then; after `rounds` rounds without that, the `policy-unenforced`
-   anomaly holding the last result that was not refused."
+   anomaly holding the last result that was not refused, its message
+   naming a stale parameter when that result shows one."
   [round pause {:probe/keys [required rounds pause-ms]}]
   (loop [n 1 in-a-row 0 last-unrefused nil]
     (let [unrefused (round)
-          refused-rounds (if unrefused 0 (inc in-a-row))]
+          refused-rounds (if unrefused 0 (inc in-a-row))
+          latest (or unrefused last-unrefused)]
       (cond
         (= refused-rounds required) nil
         (= n rounds) (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/policy-unenforced
-                                          (msg/t :anomalies.agent-environment-kubernetes/policy-unenforced
+                                          (msg/t (if (stale? latest)
+                                                   :anomalies.agent-environment-kubernetes/parameter-stale
+                                                   :anomalies.agent-environment-kubernetes/policy-unenforced)
                                                  {:required required :rounds rounds})
-                                          {:probe/required required :probe/rounds rounds
-                                           :probe/unrefused (or unrefused last-unrefused)})
+                                          {:probe/required required :probe/rounds rounds :probe/unrefused latest})
         :else (do (pause pause-ms)
-                  (recur (inc n) refused-rounds (or unrefused last-unrefused)))))))
+                  (recur (inc n) refused-rounds latest))))))
 
-;------------------------------------------------------------------------------ Layer 1
+(defn ^{:stratum 1} with-parameter-probe
+  "`requests` and, last, its pod labelled as the parameter probe, which the
+   pod policy must refuse naming `digest`, that of the parameter applied."
+  [requests digest]
+  (conj requests {:probe/policy (:probe/policy (peek requests))
+                  :probe/message (str "this policy reads the placement parameter with digest " digest)
+                  :probe/manifest (assoc-in (:probe/manifest (peek requests)) [:metadata :labels] {parameter-label "true"})}))
 
 (def ^{:stratum 1} username
   "The user name the API server gives `account`, which kubectl impersonates."
@@ -140,12 +167,13 @@
 
 (defn ^{:stratum 2} failure
   "Check through `run`, as `username`, that the API server enforces each
-   policy: make a namespace for the check, bind the pod access role there
-   to `account`, run rounds of `requests` on `schedule`, calling `pause`
-   with milliseconds between rounds, then delete the namespace without
-   waiting. nil when the policies refused as `schedule` requires; else the
+   policy and reads the parameter whose digest is `digest`: make a
+   namespace for the check, bind the pod access role there to `account`,
+   run rounds of `requests` and the parameter probe on `schedule`, calling
+   `pause` with milliseconds between rounds, then delete the namespace
+   without waiting. nil when the policies refused as `schedule` requires; else the
    failed call's result or the `policy-unenforced` anomaly."
-  [run settings pause]
+  [run settings digest pause]
   (let [made (cluster/create! run namespace-manifest)
         ns (get-in (cluster/parsed made) [:metadata :name])]
     (if-not ns
@@ -153,7 +181,7 @@
       (let [as-probe (fn [args stdin] (run (conj args (str "--as=" username)) stdin))
             bound (cluster/create! run (access-binding ns))
             found (if (cluster/ok? bound)
-                    (unenforced #(round as-probe (requests ns settings)) pause schedule)
+                    (unenforced #(round as-probe (with-parameter-probe (requests ns settings) digest)) pause schedule)
                     bound)
             removed (run ["delete" "namespace" ns "--wait=false"] nil)]
         (or found (when-not (cluster/ok? removed) removed))))))

@@ -59,6 +59,11 @@
 
 (def ^{:stratum 0} delete-timeout-seconds 5)
 
+(def ^{:stratum 0} applied-digest
+  "The parameter digest the enforcing runner's pod policy reads before a
+   parameter is applied through it."
+  "digest-applied")
+
 (def ^{:stratum 0} request
   {:environment/tenant-id #uuid "00000000-0000-0000-0000-00000000000a"
    :environment/run-id #uuid "00000000-0000-0000-0000-00000000000b"
@@ -178,6 +183,15 @@
       (assoc-in [:kubernetes/runtimes :isolation/dedicated-kernel]
                 {:runtime/class kata :runtime/node-selector kata-nodes})))
 
+(defn ^{:stratum 1} probe-refusal
+  "The pod policy's refusal of the parameter probe on a parameter whose
+   digest is `digest`, or, with none, its plain message."
+  [digest]
+  (failed-with (str "The pods \"probe-x1\" is invalid: : ValidatingAdmissionPolicy 'miniforge-agent-environment-provider-pods'"
+                    " with binding 'miniforge-agent-environment-provider-pods' denied request: "
+                    "the provider may create no pod labelled as a parameter probe"
+                    (when digest (str "; this policy reads the placement parameter with digest " digest)))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (def ^{:stratum 2} target
@@ -218,14 +232,22 @@
 (defn ^{:stratum 2} enforcing-runner
   "`provider-runner`, with each server-side dry run that `answers` leave
    open refused by the policy the enforcement check expects to refuse it,
-   as kubectl prints such a refusal on kind."
-  [calls answers]
-  (let [run (scripted calls (conj (vec answers) [["create" "-f" "-" "--dry-run=server"] ::refused]))
-        by-kind (into {} (map (juxt (comp :kind :probe/manifest) identity)) (enforcement/requests "ns" {}))]
-    (fn [_settings args stdin]
-      (let [answer (run args stdin)]
-        (if (= ::refused answer)
-          (let [{:probe/keys [policy message]} (by-kind (:kind (json/parse-string stdin true)))]
-            (failed-with (str "The x \"y\" is invalid: : ValidatingAdmissionPolicy '" policy "' with binding '" policy
-                              "' denied request: " message)))
-          answer)))))
+   as kubectl prints such a refusal on kind. Its pod policy reads the last
+   parameter applied through it, `applied-digest` before one, or, given
+   `frozen`, that digest whatever is applied, as a stale API server does."
+  ([calls answers] (enforcing-runner calls answers nil))
+  ([calls answers frozen]
+   (let [run (scripted calls (conj (vec answers) [["create" "-f" "-" "--dry-run=server"] ::refused]))
+         read-digest (atom (or frozen applied-digest))
+         by-kind (into {} (map (juxt (comp :kind :probe/manifest) identity)) (enforcement/requests "ns" {}))]
+     (fn [_settings args stdin]
+       (let [answer (run args stdin)
+             sent #(json/parse-string stdin true)]
+         (when (and (= ["apply" "-f" "-"] args) (not frozen))
+           (reset! read-digest (get-in (sent) [:data :digest])))
+         (cond
+           (not= ::refused answer) answer
+           (get-in (sent) [:metadata :labels (keyword enforcement/parameter-label)]) (probe-refusal @read-digest)
+           :else (let [{:probe/keys [policy message]} (by-kind (:kind (sent)))]
+                   (failed-with (str "The x \"y\" is invalid: : ValidatingAdmissionPolicy '" policy "' with binding '" policy
+                                     "' denied request: " message)))))))))

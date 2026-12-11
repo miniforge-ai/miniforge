@@ -191,22 +191,23 @@
    that fails: check that the API server is `minimum-server` or later, read
    each RuntimeClass `settings` name, apply the policy step, apply the
    parameter, look up every policy, binding and the parameter, check that
-   the API server enforces each policy, calling `pause` between the
-   check's rounds, bind the provider's pod access in each of its
+   the API server enforces each policy and reads the parameter applied,
+   calling `pause` between the check's rounds, bind the provider's pod access in each of its
    namespaces, then apply the grant step. `{:install/steps [...]}`, with
    `:install/failure` holding the failed call's result or the check's
    anomaly."
   [run settings pause]
   (let [found (delay (schedulings run settings))
+        placement (delay (parameter settings @found))
         manifest (slurp (io/resource rbac-resource))
         applied #(called (run ["apply" "-f" "-" "-l" (str install-step-label "=" %)] manifest))]
     (performed
      [[:step/server-version-checked #(server-unsupported run)]
       [:step/runtime-classes-read #(when (anomaly/anomaly? @found) @found)]
       [:step/policy-applied #(applied "policy")]
-      [:step/parameter-applied #(called (run ["apply" "-f" "-"] (json/generate-string (parameter settings @found))))]
+      [:step/parameter-applied #(called (run ["apply" "-f" "-"] (json/generate-string @placement)))]
       [:step/policy-found #(called (run (into ["get" "-n" (:namespace manifests/provider-account) "-o" "name"] installed) nil))]
-      [:step/policy-enforced #(enforcement/failure run settings pause)]
+      [:step/policy-enforced #(enforcement/failure run settings (get-in @placement [:data "digest"]) pause)]
       [:step/pod-access-backfilled #(backfill-failure run)]
       [:step/grant-applied #(applied "grant")]])))
 
