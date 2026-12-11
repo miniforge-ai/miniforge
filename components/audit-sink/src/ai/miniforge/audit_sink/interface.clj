@@ -9,6 +9,8 @@
    an identity that can write both stores can defeat it."
   (:require
    [ai.miniforge.agent-environment.interface :as agent-environment]
+   [ai.miniforge.audit-sink.conformance :as conformance]
+   [ai.miniforge.audit-sink.conformance.checks :as checks]
    [ai.miniforge.audit-sink.memory :as memory]
    [ai.miniforge.audit-sink.sink :as sink]))
 
@@ -29,6 +31,30 @@
    takes a string, keyword, UUID or integer `sink-id`."
   [entries ledger sink-id]
   (sink/->ChainedSink entries ledger (sink/ledger-key sink-id)))
+
+(def ^{:stratum 0} tamper-refused
+  "What a `run-conformance` hook returns when the target's storage refused
+   the change, as a retention lock does."
+  checks/refused)
+
+(defn ^{:stratum 0} run-conformance
+  "Run the checks every audit sink adapter must pass. `:make-target` makes
+   a fresh target for each check: a map whose `:open` opens a sink over
+   the target's storage. Calling `:open` again opens another sink over the
+   same storage, as after a restart. Two optional hooks tamper with what
+   is stored. `:rewrite!` takes a sequence number and a record, and stores
+   in that entry's place the entry the adapter would write for the record,
+   linked to the entry before. `:delete!` takes a sequence number and
+   removes that entry. A hook returns `tamper-refused` when the storage
+   refused the change; any other return means it was made. A detection
+   check passes when the read after the tampering and a restart is a
+   `chain-broken` anomaly, or, after a refusal, still gives back every
+   record. Returns one `{:check/id :check/outcome :check/detail}` per
+   check. Only `:check/passed` counts. A check whose hook the target lacks
+   is `:check/unrun`. One that throws, in making its target or after, is
+   `:check/failed`."
+  [opts]
+  (conformance/run opts))
 
 ;------------------------------------------------------------------------------ Layer 1
 
