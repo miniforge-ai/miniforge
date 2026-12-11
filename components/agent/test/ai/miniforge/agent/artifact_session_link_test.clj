@@ -1,0 +1,235 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent.artifact-session-link-test
+  "An agent CLI config file reached through a symbolic link in the
+   worktree is not written when the session starts, and is not restored,
+   rewritten or deleted when it ends: each would follow the link out of
+   the worktree. A restore, and every write of a config file, replaces
+   the file, never writing through it, so a hard link there is never
+   written through either, and keeps the file's mode. .cursor/cli.json's
+   pre-session bytes are kept in memory, never in a file in the worktree.
+   Cursor is not run when its role allowlist could not be installed, and
+   the session directory is deleted without following links."
+  (:require
+   [ai.miniforge.agent.artifact-session :as session]
+   [ai.miniforge.agent.artifact-session.cli-config :as cli-config]
+   [ai.miniforge.agent.implementer.session :as impl-session]
+   [ai.miniforge.agent.planner.session :as planner-session]
+   [ai.miniforge.agent.submission-recovery :as recovery]
+   [ai.miniforge.agent.tester :as tester]
+   [ai.miniforge.llm.interface :as llm]
+   [babashka.fs :as fs]
+   [clojure.java.io :as io]
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   (java.nio.file Files)))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} written
+  "What the session wrote into .codex/config.toml."
+  "[mcp_servers.artifact]\ncommand = \"mf\"\n")
+
+(def ^{:stratum 0} rewritten
+  "What the agent left there instead: it still holds the session's
+   block, so the fallback cleanup would rewrite it."
+  "model = \"x\"\n\n[mcp_servers.artifact]\ncommand = \"mf\"\n")
+
+(defn- ^{:stratum 0} temp-dir
+  "A new temp directory, as a string."
+  [prefix]
+  (str (fs/create-temp-dir {:prefix prefix})))
+
+(defn- ^{:stratum 0} link!
+  "Make `from` a symbolic link to `to`."
+  [from to]
+  (fs/create-dirs (fs/parent from))
+  (fs/create-sym-link from to))
+
+(deftest ^{:stratum 0} every-session-returns-the-refusal-test
+  (testing "the implementer, planner, tester and submission retry return the refusal and never call the LLM"
+    (let [refusal {:success false :error {:type "cursor-allowlist-linked"}}
+          calls (atom 0)
+          call! (fn [& _] (swap! calls inc))
+          s (session/create-session! {})]
+      (with-redefs [session/cursor-allowlist-refusal (constantly refusal)
+                    llm/chat call!
+                    llm/chat-stream call!]
+        (is (= refusal (impl-session/invoke-implementer-session s nil "p" "s" {} {} nil nil nil)))
+        (is (= refusal (planner-session/invoke-planner-session s nil "p" "s" {} {} nil nil)))
+        (is (= refusal (#'tester/invoke-tester-session s nil "p" {} {} nil {})))
+        (is (= refusal (:llm-result (recovery/run-recovery-session {:context {} :mcp-opts-fn (constantly {})})))))
+      (is (zero? @calls)))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} cleanup-through!
+  "Clean up a session that wrote `file` (.codex/config.toml for `:codex`,
+   .cursor/cli.json for `:perms`) in a temp worktree (pre-session bytes
+   `original`) after the agent pointed it at a file outside holding
+   `content`: by a link at the file (`:final`) or at its directory
+   (`:parent`). Returns {:outside (that file now) :link? (the linked entry
+   is still a link)}."
+  [file where original content]
+  (let [wt (temp-dir "link-wt-")
+        out (temp-dir "link-out-")
+        path (str (if (= :codex file)
+                    (cli-config/codex-config-file wt)
+                    (cli-config/cursor-permissions-file wt)))
+        target (str (fs/path out (fs/file-name path)))
+        entry (if (= :final where) path (str (fs/parent path)))]
+    (spit target content)
+    (link! entry (if (= :final where) target out))
+    (session/cleanup-session! {:dir (temp-dir "link-session-") :config-root wt
+                               :mcp-cleanup-files [path]
+                               :mcp-config-restore {path {:original (some-> original .getBytes)
+                                                          :written (.getBytes written)}}})
+    {:outside (slurp target) :link? (Files/isSymbolicLink (fs/path entry))}))
+
+(deftest ^{:stratum 1} cli-json-cleanup-replaces-a-link-test
+  (testing "cleanup-cursor-permissions! puts the bytes in a new file in place of a link, never through it"
+    (let [out (str (fs/path (temp-dir "link-out-") "cli.json"))
+          path (str (cli-config/cursor-permissions-file (temp-dir "link-wt-")))]
+      (spit out "{}\n")
+      (link! path out)
+      (cli-config/cleanup-cursor-permissions! path (.getBytes "{\"user\": 1}\n"))
+      (is (= "{}\n" (slurp out)))
+      (is (= "{\"user\": 1}\n" (slurp path)))
+      (is (not (Files/isSymbolicLink (fs/path path)))))))
+
+(deftest ^{:stratum 1} session-keeps-cli-json-in-memory-test
+  (testing "a session over an existing cli.json, with a role's rewrite: no copy in the worktree, and the bytes come back"
+    (let [wt (temp-dir "link-wt-")
+          cursor (str (fs/path wt ".cursor"))
+          original "{\"permissions\": {\"allow\": [\"Shell(git)\"]}}\n"]
+      (fs/create-dirs cursor)
+      (spit (str (fs/path cursor "cli.json")) original)
+      (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
+        (session/write-cursor-permissions-for-session! s [:Write])
+        (is (= #{"cli.json" "mcp.json"} (set (.list (io/file cursor)))))
+        (session/cleanup-session! s))
+      (is (= original (slurp (str (fs/path cursor "cli.json")))))
+      (is (= ["cli.json"] (vec (.list (io/file cursor))))))))
+
+(deftest ^{:stratum 1} hard-linked-configs-are-replaced-test
+  (testing "each config file hard-linked to an outside file before the session, and again before cleanup: the outside files keep their bytes"
+    (let [wt (temp-dir "link-wt-")
+          out (temp-dir "link-out-")
+          files {".codex/config.toml" rewritten
+                 ".cursor/mcp.json" "{\"mcpServers\": {\"artifact\": {}, \"other\": {}}}\n"
+                 ".cursor/cli.json" "{}\n"}
+          target #(str (fs/path out (fs/file-name %)))
+          link-all! #(doseq [[rel content] files
+                             :let [path (fs/path wt rel)]]
+                       (spit (target rel) content)
+                       (fs/create-dirs (fs/parent path))
+                       (fs/delete-if-exists path)
+                       (Files/createLink path (fs/path (target rel))))
+          outside #(into {} (for [rel (keys files)] [rel (slurp (target rel))]))]
+      (link-all!)
+      (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
+        (is (= files (outside)) "the session's writes")
+        (link-all!)
+        (session/cleanup-session! s))
+      (is (= files (outside)) "the cleanup"))))
+
+(deftest ^{:stratum 1} restore-replaces-a-link-test
+  (testing "restore-config! puts the bytes in a new file in place of a link, never through it"
+    (let [out (str (fs/path (temp-dir "link-out-") "config.toml"))
+          path (str (cli-config/codex-config-file (temp-dir "link-wt-")))]
+      (spit out written)
+      (link! path out)
+      (is (true? (cli-config/restore-config! path {:original (.getBytes "model = \"y\"\n")
+                                                   :written (.getBytes written)})))
+      (is (= written (slurp out)))
+      (is (= "model = \"y\"\n" (slurp path)))
+      (is (not (Files/isSymbolicLink (fs/path path)))))))
+
+(deftest ^{:stratum 1} session-start-skips-linked-configs-test
+  (testing "linked .codex and .cursor: none of their files is written, at the start or by a role's allowlist"
+    (let [wt (temp-dir "link-wt-")
+          out (temp-dir "link-out-")
+          files {"config.toml" "model = \"x\"\n" "mcp.json" "{}\n" "cli.json" "{}\n"}]
+      (doseq [[f content] files]
+        (spit (str (fs/path out f)) content))
+      (link! (str (fs/path wt ".codex")) out)
+      (link! (str (fs/path wt ".cursor")) out)
+      (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
+        (session/write-cursor-permissions-for-session! s [:Write])
+        (is (= [] (:mcp-cleanup-files s)))
+        (session/cleanup-session! s))
+      (is (= files (into {} (map (fn [f] [f (slurp (str (fs/path out f)))])) (keys files)))))))
+
+(deftest ^{:stratum 1} cursor-is-refused-without-its-allowlist-test
+  (let [wt (temp-dir "link-wt-")
+        perms (str (cli-config/cursor-permissions-file wt))
+        out (str (fs/path (temp-dir "link-out-") "cli.json"))
+        s (session/create-session! {:workdir wt})
+        cursor (llm/create-client {:backend :cursor})]
+    (testing "no link: the allowlist is installed and Cursor may run"
+      (is (nil? (session/cursor-allowlist-refusal s cursor [:Write])))
+      (is (fs/regular-file? perms {:nofollow-links true})))
+    (fs/delete perms)
+    (spit out "{}\n")
+    (link! perms out)
+    (testing "cli.json linked outside: Cursor is refused, another backend is not, and the outside file is not written"
+      (let [refusal (session/cursor-allowlist-refusal s cursor [:Write])]
+        (is (session/allowlist-refused? refusal))
+        (is (false? (:success refusal))))
+      (is (nil? (session/cursor-allowlist-refusal s (llm/create-client {:backend :claude}) [:Write])))
+      (is (nil? (session/cursor-allowlist-refusal (assoc s :capsule? true) cursor [:Write])) "a capsule writes none")
+      (is (= "{}\n" (slurp out))))))
+
+(deftest ^{:stratum 1} default-session-teardown-keeps-a-linked-directory-test
+  (testing "no workdir, .codex replaced with a link to an outside directory: the outside file survives teardown"
+    (let [out (temp-dir "link-out-")
+          s (-> (session/create-session! {}) session/write-mcp-config!)
+          codex (fs/path (:dir s) ".codex")]
+      (spit (str (fs/path out "keep.txt")) "keep\n")
+      (fs/delete-tree codex)
+      (fs/create-sym-link codex out)
+      (session/cleanup-session! s)
+      (is (= "keep\n" (slurp (str (fs/path out "keep.txt")))))
+      (is (not (fs/exists? (:dir s) {:nofollow-links true}))))))
+
+(deftest ^{:stratum 1} a-config-file-keeps-its-mode-test
+  (doseq [mode ["rwxr-xr-x" "rw-r-----"]]
+    (testing (str mode ": the same mode after the session's write and after the restore")
+      (let [wt (temp-dir "link-wt-")
+            path (fs/path wt ".codex" "config.toml")
+            mode-now #(fs/posix->str (fs/posix-file-permissions path))]
+        (fs/create-dirs (fs/parent path))
+        (spit (str path) "model = \"x\"\n")
+        (fs/set-posix-file-permissions path mode)
+        (let [s (-> (session/create-session! {:workdir wt}) session/write-mcp-config!)]
+          (is (not= "model = \"x\"\n" (slurp (str path))) "the session wrote it")
+          (is (= mode (mode-now)) "after the write")
+          (session/cleanup-session! s))
+        (is (= "model = \"x\"\n" (slurp (str path))))
+        (is (= mode (mode-now)) "after the restore")))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(deftest ^{:stratum 2} cleanup-leaves-linked-configs-test
+  (doseq [file [:codex :perms]
+          where [:final :parent]]
+    (testing (str (name file) ", a link at the " (name where) " entry: the outside file keeps its bytes and the link stays")
+      (testing "where the restore would run"
+        (is (= {:outside written :link? true} (cleanup-through! file where "model = \"y\"\n" written))))
+      (testing "where the fallback cleanup would run"
+        (is (= {:outside rewritten :link? true} (cleanup-through! file where nil rewritten)))))))

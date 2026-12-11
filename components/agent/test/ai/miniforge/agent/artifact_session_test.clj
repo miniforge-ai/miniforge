@@ -337,13 +337,11 @@
         ;; old string-stripping cleanup could not preserve.
         (let [original (json/generate-string {"permissions" {"allow" ["Shell(git)" "Write(**)"]}})]
           (spit cli original)
-          (session/backup-cursor-permissions! (str tmp))
           (session/write-cursor-permissions! (str tmp) session/mcp-tools ["Write" "Edit" "MultiEdit"])
           (is (not= original (slurp cli)) "writer mutates the live file")
-          (cleanup-fn (str cli))
+          (cleanup-fn (str cli) (.getBytes original))
           (is (= original (slurp cli)) "cleanup restores the exact original")
-          (is (not (.exists (io/file dir (str "cli.json" @#'cli-config/cursor-permissions-backup-suffix))))
-              "backup file is removed after restore"))
+          (is (= ["cli.json"] (vec (.list dir))) "no other file is left in .cursor"))
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))
 
@@ -355,10 +353,9 @@
           cleanup-fn @#'session/cleanup-cursor-permissions!]
       (try
         (.mkdirs tmp)
-        (session/backup-cursor-permissions! (str tmp)) ; no-op: nothing to back up
         (session/write-cursor-permissions! (str tmp) session/mcp-tools nil)
         (is (.exists cli))
-        (cleanup-fn (str cli))
+        (cleanup-fn (str cli) nil)
         (is (not (.exists cli)) "generated file is deleted, leaving no stray config")
         (finally
           (doseq [f (reverse (file-seq tmp))] (.delete ^java.io.File f)))))))

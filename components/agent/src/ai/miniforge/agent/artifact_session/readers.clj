@@ -22,9 +22,14 @@
   (:require
    [ai.miniforge.agent.artifact-session.parsing :as parsing]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
+   [babashka.fs :as fs]
    [clojure.edn :as edn]
    [clojure.java.io :as io]
-   [clojure.string :as str]))
+   [clojure.string :as str]
+   [slingshot.slingshot :refer [try+]])
+  (:import
+   (java.nio.file CopyOption Files LinkOption OpenOption Path StandardCopyOption)
+   (java.nio.file.attribute FileAttribute)))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -36,6 +41,39 @@
   [read-role-artifact workdir]
   (when workdir
     (into {} (keep #(parsing/read-role-entry read-role-artifact %)) parsing/worktree-roles)))
+
+(defn ^{:stratum 0} linked-entry
+  "The first entry on the way from `workdir` down to `f` (`workdir`
+   itself excluded) that is a symbolic link, or nil. Read without
+   following links: a session can replace a role file or `.miniforge/`
+   with a link that sends a write or a delete outside the worktree."
+  [workdir f]
+  (let [^Path root (fs/path workdir)
+        ^Path rel  (fs/relativize root (fs/path f))]
+    (some (fn [n]
+            (let [entry (.resolve root (.subpath rel 0 n))]
+              (when (Files/isSymbolicLink entry) entry)))
+          (range 1 (inc (.getNameCount rel))))))
+
+(defn ^{:stratum 0} replace-file!
+  "Write `content` (bytes) to `f` through a temp file in its directory,
+   then move that over `f` atomically. The move replaces the entry `f`
+   names, a link included, and never writes through it. A regular file
+   there keeps its POSIX permissions, read without following a link, so a
+   tracked 0755 file does not come back as the temp file's 0600."
+  [f content]
+  (let [^Path dir (fs/path (fs/create-dirs (fs/parent f)))
+        nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
+        perms (when (and (contains? (.supportedFileAttributeViews (.getFileSystem dir)) "posix")
+                         (Files/isRegularFile (fs/path f) nofollow))
+                (Files/getPosixFilePermissions (fs/path f) nofollow))
+        tmp       (Files/createTempFile dir ".restore-" ".tmp" (make-array FileAttribute 0))]
+    (try+
+     (Files/write tmp ^bytes content (make-array OpenOption 0))
+     (some->> perms (Files/setPosixFilePermissions tmp))
+     (Files/move tmp (fs/path f) (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING
+                                                         StandardCopyOption/ATOMIC_MOVE]))
+     (finally (Files/deleteIfExists tmp)))))
 
 (defn ^{:stratum 0} read-capsule-artifact
   "Read artifact EDN from inside the capsule via executor.
