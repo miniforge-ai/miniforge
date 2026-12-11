@@ -205,13 +205,14 @@ none failed by a compile error.
 
 ## Size
 
-`bb pr-budget` counts 1346 reportable lines, over the 600 ceiling. Nearly all of it is the move: the
+`bb pr-budget` counts 1345 reportable lines, over the 600 ceiling. Nearly all of it is the move: the
 split test files count as deleted from one file and added to another, and the new interface namespaces
 restate the delegating functions. The only logic change is the placement parameter. Removing the
-compatibility namespace took it from 1432 to 1346. Splitting the move across PRs would leave two copies of
+compatibility namespace took it from 1432 to 1346, and dropping an unused test fixture to 1345. Splitting the move
+across PRs would leave two copies of
 the protocol, which are two different protocols.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1346 reportable lines. A behavior-neutral move of the LedgerStore port, its stores and
+MINIFORGE_PR_BUDGET_OVERRIDE: 1345 reportable lines. A behavior-neutral move of the LedgerStore port, its stores and
 export/restore into ledger-store, plus one parameter, the placement check; the move cannot be split without two copies
 of the protocol.
 
