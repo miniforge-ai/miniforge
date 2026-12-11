@@ -29,8 +29,7 @@ reuse, and survives JSON.
    id is a name-based UUID of the run id and the stage's name. The same
    request gives the same ids in any process.
 2. `admit request prior`:
-   1. Refuses, as `:invalid-input` anomalies, through `checks`: a request
-      off the schema; a
+   1. Refuses, as `:invalid-input` anomalies, through `checks`: a
       value that is not plain data (a function, record, atom, Java
       collection, mutable number such as an `AtomicLong`, or a collection
       of a type EDN does not read, such as a sorted map: its comparator is
@@ -38,7 +37,9 @@ reuse, and survives JSON.
       replace another key) or whose EDN does not read back equal (a keyword with a
       space, a float, NaN) or does not encode to UTF-8 without loss (a lone
       UTF-16 surrogate, which UTF-8 writes as `?`, so `"k?"` and the
-      surrogate would share run ids, stage ids and hashes); a map with a collection as a key, which content
+      surrogate would share run ids, stage ids and hashes), checked before
+      the schema reads the request so that no sorted map's comparator runs;
+      a request off the schema; a map with a collection as a key, which content
       hashing would print as given, so equal requests could hash apart; a
       number that equals another number written differently (`1N`, a
       BigInteger, `1.0M`, `1E+2M`, `-0.0` as a Double or a Float), for the
@@ -127,15 +128,16 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       order reuse the plan; so are values mixing a ratio and a decimal.
       A request key with a surrogate pair is admitted, with a run id apart
       from `"k?"`.
-   7. Thirty-six invalid requests or priors each give their own reason,
+   7. Thirty-seven invalid requests or priors each give their own reason,
       including collection map keys in inputs and in a stage config,
       numbers spelled apart in inputs (also with a prior under the same
       key), the environment and a stage config (Float negative zero among
       them), a lone surrogate in the request key and in a stage name, an
       `AtomicLong` in a stage config, a stage written as a sorted map, a
       stage config sorted by a custom comparator, input keys mixing `1/3`
-      and `0.4M`, a set of `[1/3]` and `[0.4M]` in a stage config, and
-      a prior altered after
+      and `0.4M`, a set of `[1/3]` and `[0.4M]` in a stage config, a
+      pipeline sorted by a comparator that throws once the map is built,
+      and a prior altered after
       admission (another stage config, another run id, an equal `10N` or
       `AtomicLong` in place of `10`, hashes as a record, a version of
       `1N` or an `AtomicLong`, pipeline info sorted by a comparator that
@@ -160,7 +162,7 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
    UTF-8, collection-key, number-spelling or mixed-number
    check, hashing before the checks in `rebuilds?`, skipping the
    admission checks on a prior's request, the whole-plan value check or
-   its number-spelling part, running that check after the plan is read, copying the
+   its number-spelling part, running that check after the plan or request is read, copying the
    pipeline hash into the rebuilt plan, the prior checks (including
    the comparison with the rebuilt plan), the
    duplicate, dependency or cycle check, the pipeline hash check, or using

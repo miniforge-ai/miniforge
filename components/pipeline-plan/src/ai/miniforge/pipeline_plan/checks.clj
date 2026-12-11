@@ -149,20 +149,23 @@
 
 (defn ^{:stratum 2} request-problem
   "Why `request` cannot be admitted, as [message-key params], or nil when
-   it passes every check."
+   it passes every check. Plain data is checked first, before the schema
+   reads the request: a sorted map's comparator runs on every lookup and
+   can throw, and the plain-data check refuses a sorted map by its class
+   without calling it."
   [request]
-  (let [valid?  (schema/valid-request? request)
-        plain?  (and valid? (plain-data? request) (reads-back? request))
-        keyed?  (and plain? (collection-keyed? request))
-        apart?  (and plain? (numbers-spelled-apart? request))
-        mixed?  (and plain? (numbers-unordered? request))
+  (let [plain?  (and (plain-data? request) (reads-back? request))
+        valid?  (and plain? (schema/valid-request? request))
+        keyed?  (and valid? (collection-keyed? request))
+        apart?  (and valid? (numbers-spelled-apart? request))
+        mixed?  (and valid? (numbers-unordered? request))
         stages  (when valid? (get-in request [:request/pipeline :pipeline/stages]))
         dup     (duplicate-name stages)
         unknown (unknown-dependency stages)
         cycle   (when-not unknown (cycle-names stages))]
     (cond
-      (not valid?) [:admit/invalid-request {}]
       (not plain?) [:admit/not-plain-data {}]
+      (not valid?) [:admit/invalid-request {}]
       keyed?       [:admit/collection-key {}]
       apart?       [:admit/number-spelling {}]
       mixed?       [:admit/unordered-numbers {}]

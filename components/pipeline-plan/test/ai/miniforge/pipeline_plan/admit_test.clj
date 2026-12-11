@@ -63,6 +63,18 @@
 
 (defrecord ^{:stratum 0} Hashes [pipeline environment inputs])
 
+(defn- ^{:stratum 0} sorted-then-throwing
+  "`m` as a sorted map whose comparator throws on every comparison once
+   the map is built, as a caller's comparator can."
+  [m]
+  (let [built? (atom false)
+        cmp    (fn [a b]
+                 (when @built? (throw (ex-info "comparator refused" {})))
+                 (compare a b))
+        sorted (into (sorted-map-by cmp) m)]
+    (reset! built? true)
+    sorted))
+
 (defn- ^{:stratum 0} throws-on-stages
   "A key comparator that throws when it meets :pipeline/stages, as a sorted
    map's own comparator can."
@@ -196,6 +208,7 @@
                [:admit/invalid-prior request (assoc admitted :plan/run-id (random-uuid))]
                [:admit/invalid-prior request (update admitted :plan/hashes map->Hashes)]
                [:admit/invalid-prior request (update admitted :plan/pipeline (partial into (sorted-map-by throws-on-stages)))]
+               [:admit/not-plain-data (update request :request/pipeline sorted-then-throwing) nil]
                [:admit/invalid-prior request (assoc admitted :plan/version (java.util.concurrent.atomic.AtomicLong. 1))]
                [:admit/invalid-prior request (assoc admitted :plan/version 1N)]
                [:admit/invalid-prior limited (assoc-in limited-plan limit-path 10N)]
