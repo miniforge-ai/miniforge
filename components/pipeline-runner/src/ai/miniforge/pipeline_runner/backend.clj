@@ -1,0 +1,146 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pipeline-runner.backend
+  "The local execution backend, and backend selection. The local backend
+   binds each submitted plan and runs it with `execute-pipeline` on a
+   thread of its own. It keeps each run in memory, so a run does not
+   survive the process. Plain try: pipeline-runner has no slingshot
+   dependency (rule 211)."
+  (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.pipeline-runner.interface.backend :as backend]
+            [ai.miniforge.pipeline-runner.messages :as msg]
+            [ai.miniforge.pipeline-runner.run :as run]
+            [ai.miniforge.schema.interface :as schema]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn ^{:stratum 0} select-backend
+  "The backend registered under `kind` in `backends`, a map of kind to
+   backend, or an `:unsupported` anomaly naming the kinds there are. There
+   is no default: a caller that wants the local backend names it."
+  [backends kind]
+  (or (get backends kind)
+      (let [known (vec (sort-by pr-str (keys backends)))]
+        (anomaly/anomaly :unsupported
+                         (msg/t :run/backend-unknown {:kind kind :known known})
+                         {:backend/kind  kind
+                          :backend/known known}))))
+
+(defn- ^{:stratum 0} not-found [execution-id]
+  (anomaly/anomaly :not-found
+                   (msg/t :run/execution-unknown {:id execution-id})
+                   {:execution/id execution-id}))
+
+(defn- ^{:stratum 0} run-status
+  "A finished run's status: its pipeline run's, or :failed for a result
+   with none, as when validation, preflight or binding refused the plan."
+  [result]
+  (get-in result [:pipeline-run :pipeline-run/status] :failed))
+
+(defn- ^{:stratum 0} with-cancel
+  "`context` whose :cancelled? also answers true once `flag` is set. A
+   context without a :cancelled? fn, or with nil, has only the flag."
+  [context flag]
+  (let [caller-cancelled? (:cancelled? context)]
+    (assoc context :cancelled? (fn [] (or @flag
+                                          (and (some? caller-cancelled?)
+                                               (true? (caller-cancelled?))))))))
+
+(defn- ^{:stratum 0} failed-run
+  "A failed result for run `id`, whose message `message-key` fills in from
+   the id and from `e`'s message when there is an `e`."
+  [message-key id e]
+  (let [message (when e (or (ex-message e) (.getName (class e))))]
+    (schema/failure :pipeline-run (msg/t message-key {:id id :message message}))))
+
+(defn- ^{:stratum 0} new-entry []
+  {:phase       (atom :pending)
+   :cancel-flag (atom false)
+   :result      (promise)})
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} entry-status [{:keys [phase result]}]
+  (if (realized? result)
+    (run-status @result)
+    @phase))
+
+(defn- ^{:stratum 1} run-entry!
+  "Bind `plan` with the worker's bind fn and run it, delivering the result
+   to the entry's promise. A bind or run that throws an Exception or a
+   failed assert ends the run :failed with the error's message. Any other
+   error leaves a result too, a run that ended without one, so no caller
+   waits on it forever; the error then ends the thread."
+  [{:keys [bind connectors context]} plan {:keys [phase cancel-flag result]}]
+  (let [id (:plan/run-id plan)]
+    (reset! phase :executing)
+    (try
+      (deliver result
+               (let [bound (bind plan)]
+                 (if (schema/failed? bound)
+                   bound
+                   (run/execute-pipeline (:pipeline bound) connectors (with-cancel context cancel-flag)))))
+      (catch Exception e
+        (deliver result (failed-run :run/execution-error id e)))
+      (catch AssertionError e
+        (deliver result (failed-run :run/execution-error id e)))
+      (finally
+        (deliver result (failed-run :run/execution-no-result id nil))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} local-backend
+  "A backend that runs each plan in this process. `worker` is {:bind
+   (fn [plan]) :connectors {...} :context {...}}; bind returns
+   schema/success with :pipeline, or a schema/failure that becomes the
+   run's result. A run starts on a new thread at submit."
+  [worker]
+  (let [runs (atom {})]
+    (reify backend/ExecutionBackend
+      (submit [_ plan]
+        (let [id (:plan/run-id plan)]
+          (if-not (uuid? id)
+            (anomaly/anomaly :invalid-input (msg/t :run/plan-unidentified {}) {})
+            (let [entry  (new-entry)
+                  stored (get (swap! runs #(if (contains? % id) % (assoc % id entry))) id)]
+              (when (identical? stored entry)
+                (.start (Thread. ^Runnable (fn [] (run-entry! worker plan entry))
+                                 (str "pipeline-run-" id))))
+              {:execution/id id}))))
+      (status [_ execution-id]
+        (if-let [entry (get @runs execution-id)]
+          {:execution/id     execution-id
+           :execution/status (entry-status entry)}
+          (not-found execution-id)))
+      (await-result [_ execution-id timeout-ms]
+        (if-let [{:keys [result]} (get @runs execution-id)]
+          (let [value (deref result timeout-ms ::running)]
+            (if (= ::running value)
+              (anomaly/anomaly :timeout
+                               (msg/t :run/execution-timeout {:id execution-id :ms timeout-ms})
+                               {:execution/id execution-id})
+              value))
+          (not-found execution-id)))
+      (cancel [this execution-id]
+        (if-let [{:keys [cancel-flag]} (get @runs execution-id)]
+          (do (reset! cancel-flag true)
+              (backend/status this execution-id))
+          (not-found execution-id))))))
+
+(comment
+  (select-backend {:local (local-backend {:bind identity :connectors {} :context {}})} :remote))
