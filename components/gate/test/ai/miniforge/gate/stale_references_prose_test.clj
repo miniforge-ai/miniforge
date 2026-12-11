@@ -42,6 +42,13 @@
   "A file outside the change that imports or reads the producer."
   "tasks/runner.clj")
 
+(deftest ^{:stratum 0} removed-tokens-skip-unevaluated-forms-anywhere
+  (testing "given a discarded def outside a rich comment, or a rich comment
+            nested in a fn, deleted → no token is removed"
+    (is (= [] (stale/removed-tokens ["(ns a)\n#_(def workflow {:workflow/id 1})"] ["(ns a)"])))
+    (is (= [] (stale/removed-tokens ["(ns a)\n(defn f [] (comment (def workflow {:workflow/id 1})) 1)"]
+                                    ["(ns a)\n(defn f [] 1)"])))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} check-producer-change

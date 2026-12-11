@@ -43,6 +43,8 @@
    "a rich comment with paren character literals"   "(comment [\\( \\) :gone/key])"
    "a rich comment whose line comment has a paren"  "(comment ;; )\n  :gone/key)"
    "a rich comment holding nested collections"      "(comment (def workflow {:workflow/id [:test #{1}]}))"
+   "a rich comment holding a char outside the BMP"  "(comment \"\uD83D\uDE00\" :gone/key)"
+   "a rich comment over \\r\\n line breaks"          "(comment\r\n  :gone/key\r\n)"
    "a discarded keyword"                            "#_:gone/key"
    "a discarded form after whitespace"              "#_ (f :gone/key)"
    "two forms discarded by two #_"                  "#_ #_ :gone/key :gone/other"
@@ -60,15 +62,17 @@
    `evaluated-text` leaves to `code-text`, by what each shows."
   {"a list headed by another symbol"   "(comment-out :kept/key)"
    "a quoted list headed by comment"   "'(comment :kept/key)"
+   "an anonymous fn headed by comment" "#(comment :kept/key)"
+   "a syntax-quoted list"              "`(comment :kept/key)"
    "a symbol that contains #_"         "(f x#_y)"
    "a string naming a rich comment"    "(f \"(comment :kept/key)\")"
    "a line comment naming #_"          ";; #_ :kept/key"})
 
 (defn ^{:stratum 0} blanked
-  "TEXT as `evaluated-text` blanks it: a space for each character but a
-   line break."
+  "TEXT as `evaluated-text` blanks it: a space for each UTF-16 char but
+   a line break."
   [text]
-  (str/replace text #"[^\n]" " "))
+  (str/escape text #(when-not (#{\return \newline} %) \space)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -97,4 +101,12 @@
   (testing "given unevaluated forms at the start, at the end and side by side
             → each is blanked and only the text between them is kept"
     (is (= (str (blanked "#_:gone/a") " " (blanked "(comment :gone/b)") (blanked "#_:gone/c"))
-           (unevaluated/evaluated-text "#_:gone/a (comment :gone/b)#_:gone/c")))))
+           (unevaluated/evaluated-text "#_:gone/a (comment :gone/b)#_:gone/c"))))
+  (testing "given a rich comment right after a token or a character literal,
+            or nested in a fn → it is blanked, as the reader reads it apart"
+    (is (= (str ":kept/a" (blanked "(comment :gone/b)"))
+           (unevaluated/evaluated-text ":kept/a(comment :gone/b)")))
+    (is (= (str "(def c \\a" (blanked "(comment :gone/b)") ")")
+           (unevaluated/evaluated-text "(def c \\a(comment :gone/b))")))
+    (is (= (str "(defn f [] " (blanked "(comment (def b 2))") " :kept/key)")
+           (unevaluated/evaluated-text "(defn f [] (comment (def b 2)) :kept/key)")))))

@@ -26,18 +26,20 @@
 
 (def ^{:stratum 0} unevaluated-start
   "Where a form the reader never evaluates begins in
-   `lexical/masked-text`, after a reader boundary (the start, whitespace,
-   a comma, a delimiter or a closing quote, so not after a prefix such as
-   `'` or `#`): `#_`, whose match ends where the form it discards begins,
-   or, matched empty, the opening parenthesis of a list headed by
-   `comment` or `clojure.core/comment`."
-  #"(?<![^\p{javaWhitespace},\"()\[\]{}])(?:#_|(?=\([\p{javaWhitespace},]*(?:clojure\.core/)?comment(?![^\p{javaWhitespace},\";@^`~()\[\]{}\\])))")
+   `lexical/masked-text`: `#_` after a reader boundary (the start,
+   whitespace, a comma, a delimiter or a quote, so not inside a symbol
+   such as `x#_y` nor after a prefix such as `'`), whose match ends where
+   the form it discards begins; or, matched empty, the opening
+   parenthesis of a list headed by `comment` or `clojure.core/comment`
+   that no prefix (`#`, `'`, a syntax quote, `~`, `@`, `^`) turns into
+   another form."
+  #"(?<![^\p{javaWhitespace},\"()\[\]{}])#_|(?<![#'`~@^])(?=\([\p{javaWhitespace},]*(?:clojure\.core/)?comment(?![^\p{javaWhitespace},\";@^`~()\[\]{}\\]))")
 
 (defn ^{:stratum 0} blank
-  "S with every character but a line break a space, so every offset in
-   it still holds."
+  "S with every UTF-16 char but a line break a space, so every offset in
+   it, which `subs` counts in UTF-16 chars, still holds."
   [s]
-  (str/replace s #"[^\r\n]" " "))
+  (str/escape s #(when-not (#{\return \newline} %) \space)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
