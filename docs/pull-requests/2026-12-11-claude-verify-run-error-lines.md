@@ -143,7 +143,7 @@ line 156 to line 196 and then to line 189.
    plain compiler line whose cause ends in `{:form (do (demo/call))}` fails.
 2. The pattern on run 60's recorded verify output (502k characters) finds
    the error three times, two with its cause and one without, in about 5 ms
-   under babashka; `compile-errors` keeps the one with its cause. On a line
+   under babashka; `compile-error/listed` keeps the one with its cause. On a line
    repeating `Syntax error here` with no location, the earlier unbounded
    pattern took about 170 ms at 18k characters and 3 s at 72k; the bounded
    one takes under 25 ms at 72k.
