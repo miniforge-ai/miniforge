@@ -91,7 +91,27 @@
   (testing "given an EMPTY :task/earlier-gate-failures → neither rendered nor claimed"
     (let [task {:task/description "x" :task/earlier-gate-failures []}]
       (is (= [] (impl-prompt/task-sections task)))
-      (is (not (str/includes? (impl-prompt/task->text task) earlier-header))))))
+      (is (not (str/includes? (impl-prompt/task->text task) earlier-header)))))
+  (testing "given gate warnings → claimed and rendered under their own header,
+            after the denials, each under its gate with its files and lines"
+    (let [warnings-header (messages/t :prompt/gate-warnings-header)
+          task {:task/description "x"
+                :task/gate-failures (gate-denial "LATEST-DENIAL")
+                :task/gate-warnings [{:gate :stale-references
+                                      :warnings [{:message "WARNED"
+                                                  :files ["src/b.clj"]
+                                                  :hits [{:file "src/b.clj" :line 3 :text "(:a/key m)"}]}]}]}
+          text (impl-prompt/task->text task)]
+      (is (= [:task/gate-failures :task/gate-warnings] (impl-prompt/task-sections task)))
+      (is (< (str/index-of text "LATEST-DENIAL")
+             (str/index-of text warnings-header)
+             (str/index-of text "- [stale-references] WARNED")))
+      (is (str/includes? text "  - src/b.clj:3: (:a/key m)"))))
+  (testing "given an EMPTY :task/gate-warnings → neither rendered nor claimed"
+    (let [task {:task/description "x" :task/gate-warnings []}]
+      (is (= [] (impl-prompt/task-sections task)))
+      (is (not (str/includes? (impl-prompt/task->text task)
+                              (messages/t :prompt/gate-warnings-header)))))))
 
 (deftest ^{:stratum 1} a-dag-task's-files-and-criteria-render-after-its-description-test
   (let [files-header    (messages/t :prompt/task-files-header)

@@ -18,8 +18,8 @@
 (ns ai.miniforge.agent.implementer.prompt
   "Implementer prompt text: the system prompt and its prompt data, the
    task text with its files, acceptance criteria, plan, intent, review,
-   verify, gate-failure, prior-attempt and phase-handoff sections, the
-   user prompt, and the submission-retry prompt."
+   verify, gate-failure, gate-warning, prior-attempt and phase-handoff
+   sections, the user prompt, and the submission-retry prompt."
   (:require
    [ai.miniforge.agent.implementer.handoff :as impl-handoff]
    [ai.miniforge.agent.prompts :as prompts]
@@ -84,33 +84,35 @@
        (when-let [test-output (:test-output verify-failures)]
          (str "\n\n" (messages/t :prompt/test-output-label) "\n" test-output))))
 
-(defn- ^{:stratum 0} format-gate-failures-section
-  "Format gate denials as an imperative repair section under the header and
-   intro named by the message keys. The latest denial reads as instructions:
-   the same change resubmitted unchanged is denied again. Earlier rounds'
-   denials read as constraints the next change must keep."
-  [header-key intro-key gate-failures]
+(defn- ^{:stratum 0} format-gate-results-section
+  "Format gate results under the header and intro named by the message keys:
+   each error of a `{:gate :errors}` denial, or each warning of a
+   `{:gate :warnings}` entry. The latest denial reads as instructions: the
+   same change resubmitted unchanged is denied again. Earlier rounds'
+   denials read as constraints the next change must keep; warnings, as
+   items to check."
+  [header-key intro-key gate-results]
   (str "\n\n## " (messages/t header-key) "\n\n"
        (messages/t intro-key) "\n\n"
        (str/join "\n"
-                 (for [{:keys [gate errors]} gate-failures
-                       error errors]
+                 (for [{:keys [gate errors warnings]} gate-results
+                       finding (concat errors warnings)]
                    ;; The file list and matching lines ride structurally,
                    ;; not only inside :message: when a catalog entry was
                    ;; missing, :message was the bare word "stale" and five
                    ;; trap-bench reps never saw the file they had to fix.
                    (str "- [" (name (or gate :unknown)) "] "
-                        (or (:message error) (pr-str error))
-                        (when-let [files (seq (:files error))]
+                        (or (:message finding) (pr-str finding))
+                        (when-let [files (seq (:files finding))]
                           (str "\n  " (messages/t :prompt/gate-failure-files)
                                " " (str/join ", " files)))
                         (str/join ""
-                                  (for [{:keys [file line text]} (:hits error)]
+                                  (for [{:keys [file line text]} (:hits finding)]
                                     (str "\n  - " file ":" line ": " text)))
                         ;; :tests-pass carries verify's failing tests here so
                         ;; the denial names what to fix, not only how many.
                         (str/join ""
-                                  (for [{:keys [test location]} (:failures error)]
+                                  (for [{:keys [test location]} (:failures finding)]
                                     (str "\n  - " test
                                          (when location (str " (" location ")"))))))))
        "\n"))
@@ -133,6 +135,7 @@
       (:task/prior-attempts task) (conj :task/prior-attempts)
       (seq (:task/gate-failures task)) (conj :task/gate-failures)
       (seq (:task/earlier-gate-failures task)) (conj :task/earlier-gate-failures)
+      (seq (:task/gate-warnings task)) (conj :task/gate-warnings)
       (:task/phase-handoff task) (conj :task/phase-handoff)
       (:task/review-feedback task) (conj :task/review-feedback)
       (:task/verify-failures task) (conj :task/verify-failures))))
@@ -230,21 +233,27 @@
                       verify-failures (:task/verify-failures task)
                       gate-failures (:task/gate-failures task)
                       earlier-gate-failures (:task/earlier-gate-failures task)
+                      gate-warnings (:task/gate-warnings task)
                       prior-attempts (:task/prior-attempts task)
                       sections (set (task-sections task))
                       leading (cond-> []
                                 (sections :task/prior-attempts)
                                 (conj (format-prior-attempts-section prior-attempts))
                                 (sections :task/gate-failures)
-                                (conj (format-gate-failures-section
+                                (conj (format-gate-results-section
                                        :prompt/gate-failures-header
                                        :prompt/gate-failures-intro
                                        gate-failures))
                                 (sections :task/earlier-gate-failures)
-                                (conj (format-gate-failures-section
+                                (conj (format-gate-results-section
                                        :prompt/earlier-gate-failures-header
                                        :prompt/earlier-gate-failures-intro
                                        earlier-gate-failures))
+                                (sections :task/gate-warnings)
+                                (conj (format-gate-results-section
+                                       :prompt/gate-warnings-header
+                                       :prompt/gate-warnings-intro
+                                       gate-warnings))
                                 (sections :task/phase-handoff)
                                 (conj (format-phase-handoff-section phase-handoff))
                                 desc
