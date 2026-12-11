@@ -194,6 +194,12 @@
 
 (def ^{:stratum 0} tr-less-dir "A PATH holding every program the check script needs but `tr`." "/tmp/no-tr")
 
+(def ^{:stratum 0} zombie-probe
+  "Print how many processes in the container are zombies: exited and not reaped, as under the keep-alive, which
+   reaps none."
+  (str "n=0; for p in /proc/[0-9]*; do v=$(cat \"$p/stat\" 2>/dev/null) || continue; set -- ${v##*) }; "
+       "[ \"$1\" = Z ] && n=$((n+1)); done; echo $n"))
+
 (def ^{:stratum 0} slow-check-argv "The check behind the planted `setsid`, which outlives the bound." ["sleep" "10"])
 
 (def ^{:stratum 0} session-leaving-check
@@ -442,6 +448,13 @@
                                                :exec/timeout-ms probe-timeout-ms})]
     (when (= 0 (:exec/exit probe)) (str/trim (str (:exec/stdout probe))))))
 
+(defn- ^{:stratum 1} zombies
+  "How many zombies `zombie-probe` counted, or nil when the probe itself failed."
+  [provider leased]
+  (let [probe (protocol/exec! provider leased {:exec/argv ["sh" "-c" zombie-probe]
+                                               :exec/timeout-ms probe-timeout-ms})]
+    (when (= 0 (:exec/exit probe)) (parse-long (str/trim (str (:exec/stdout probe)))))))
+
 (deftest ^{:stratum 1} test-only-a-loopback-api-server-counts-as-local
   (testing "given an API server URL → local only when its host is on loopback"
     (doseq [[server local?] server-examples]
@@ -615,12 +628,15 @@
         (testing "given stderr with no closing newline, then the bound → timed out"
           (is (= {:result/check :unterminated :result/timed-out? true}
                  (protocol/run-check! provider leased unterminated-check check-bound-ms))))
-        (testing "given fast checks under a long bound, back to back → no watchdog sleep is left"
+        (testing "given fast checks under a long bound, back to back → no watchdog sleep is left, not even a zombie"
           (let [passed {:result/check :fast :result/exit-code 0}
+                before (zombies provider leased)
                 results (doall (repeatedly fast-check-runs #(protocol/run-check! provider leased fast-check long-bound-ms)))]
-            (is (= (repeat fast-check-runs passed) results)))
-          (Thread/sleep (long settle-ms))
-          (is (= stopped-marker (process-state provider leased sleeper-probe))))
+            (is (= (repeat fast-check-runs passed) results))
+            (Thread/sleep (long settle-ms))
+            (is (= stopped-marker (process-state provider leased sleeper-probe)))
+            (is (some? before))
+            (is (= before (zombies provider leased)) "the watchdog reaps its own sleep")))
         (testing "given a check with no process group yet when its bound ends → a timeout at the bound, nothing left"
           (is (= 0 (:exec/exit (protocol/exec! provider leased plant-slow-setsid))))
           (let [[ran elapsed-ms] (timed #(protocol/exec! provider leased late-session-check))]

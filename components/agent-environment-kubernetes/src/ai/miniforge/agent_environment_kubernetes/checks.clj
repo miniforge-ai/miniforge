@@ -100,10 +100,16 @@
    `sleep` is missing or /proc cannot be read, write `unsupported-marker`
    on a line of its own and exit `unsupported-exit`, running nothing. The
    watchdog counts the whole seconds down one `sleep 1` at a time, then
-   sleeps the fraction, with no trap set: a cancel kills it at once and
-   leaves at most its current sleep, which ends within a second. Once the
-   countdown ends it ignores cancelling before it kills the group, so a
-   timeout is always reported. A cancel that lands
+   sleeps the fraction, each sleep started in the background and waited
+   for. A cancel interrupts that wait, and the watchdog's trap kills and
+   reaps its sleep before it exits, so a cancel stops it at once and leaves
+   no sleep to become a zombie under the keep-alive, which does not reap.
+   The sleep's pid is cleared once its wait returns. A cancel between
+   starting a sleep and noting its pid leaves that sleep, which ends within
+   a second; one after the wait reaped the sleep but before its pid is
+   cleared signals a pid just freed, which the kernel hands out again only
+   after every other. Once the countdown ends it ignores cancelling before
+   it kills the group, so a timeout is always reported. A cancel that lands
    before that comes only after the check exited by itself, so the check's
    own status is the right answer. A check that has not yet made its
    session has no group, so the group kill fails and the watchdog kills the
@@ -136,7 +142,9 @@
        "a() { for p in $(e); do v=$(cat \"/proc/$p/stat\") || continue; set -- ${v##*) }; "
        "[ \"$1\" = Z ] || [ \"$1\" = X ] || return 0; done; return 1; }; "
        tag-variable "=$t setsid \"$@\" 2>&3 3>&- & c=$!; "
-       "( n=${s%.*}; while [ \"$n\" -gt 0 ]; do sleep 1; n=$((n-1)); done; sleep \"0.${s#*.}\"; "
+       "( z=; trap '[ -n \"$z\" ] && kill \"$z\" && wait \"$z\"; exit 143' TERM; n=${s%.*}; "
+       "while [ \"$n\" -gt 0 ]; do sleep 1 & z=$!; wait \"$z\"; z=; n=$((n-1)); done; "
+       "sleep \"0.${s#*.}\" & z=$!; wait \"$z\"; z=; "
        "trap '' TERM; kill -KILL -\"$c\" 2>/dev/null || kill -KILL \"$c\"; f=$?; k; exit $f ) >/dev/null 3>&- & w=$!; "
        "wait \"$c\"; r=$?; kill -KILL -\"$c\"; k; kill \"$w\"; wait \"$w\"; f=$?; i=0; "
        "while a; do [ \"$i\" -lt 10 ] || { echo >&3; echo " escaped-marker " >&3; exit " escaped-exit "; }; "
