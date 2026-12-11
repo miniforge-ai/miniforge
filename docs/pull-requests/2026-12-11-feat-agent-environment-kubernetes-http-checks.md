@@ -154,9 +154,25 @@ Contract for image checks (3c), recorded here because they will run in the same 
    time loses its check pod, and that check ends with an anomaly. Cancel stops all work in the room by
    design; see the follow-up below on two judge calls at once.
 
+This PR is where HTTP checks first appear, so on its own it would ship the three gaps below. Each is
+fixed in the hardening PR, #2840:
+
+1. A check pod create whose answer was lost, or that failed without a refusal (a server timeout or an
+   internal error), is deleted, and when that delete finds no pod the create's anomaly comes back
+   unmarked, as `check-pod-refused` saying the check did not run, though the create may still commit
+   and its pod run. #2840 merges directly after this PR, before any release.
+2. A first line with no line end reads as a status: a server that sends `HTTP/1.1 200 OK` and then
+   stalls reads as 200 at the timeout, and one that then closes reads as 200 at once. A fragment that
+   is not a status line, cut off at the timeout, reads as unanswered rather than timed out. #2840
+   merges directly after this PR, before any release.
+3. An empty first line (`\r\n` or `\n`) on a held-open connection reads as timed out at once, since
+   the script takes `nc`'s exit 137 from its own kill for the watchdog's; followed by a close, it reads
+   as unanswered or timed out depending on which ends `nc` first. #2840 merges directly after this
+   PR, before any release.
+
 ## Testing Plan
 
-1. Unit tests (`clojure -M:dev:test`) for the component: 118 tests, 619 assertions, no failures.
+1. Unit tests (`clojure -M:dev:test`) for the component: 118 tests, 621 assertions, no failures.
    `clj-kondo` and the stratum lint are clean.
    1. `check_pod_test`: a pod read until it ends, named by the prefix and a UUID, read and deleted by
       that name, with the deadline and placement asked for; a container that ended is reported even
@@ -199,8 +215,12 @@ Contract for image checks (3c), recorded here because they will run in the same 
    10 s timeout; the first version took the full 10 s. A server that accepts and never answers gave
    timed out at 3 s under a 3 s timeout. A Service with no endpoints, and a port nothing listens on,
    gave unanswered.
-4. Cluster cases for HTTP checks through the provider are in the next PR, stacked on this one. They run
-   against this head before either part of 3b merges, and their results will be recorded here.
+4. Mutants of the rendered script on the kind cluster, through the provider's cluster cases, each
+   reverted byte-identical: 4 of 4 killed. They dropped the kill of `nc` after `head`, made the
+   watchdog never fire within the check, read a killed `nc` as timed out even after a line, and wrote
+   the whole rest of the status line in place of the code.
+5. Cluster cases for HTTP checks through the provider are in the cluster-test PR, stacked on #2840.
+   Their results will be recorded here.
 
 ## Deployment Plan
 
@@ -209,7 +229,8 @@ Nothing deploys. The first part's install grants everything this part uses.
 ## Related Issues/PRs
 
 Issue #2511; parent tracker issue #2439. Builds on #2809 (PR 3a) and #2827 (3b, first part). Next: the
-cluster tests for HTTP checks, then TCP checks moved onto the check pod, then image checks (3c).
+hardening PR #2840, which merges directly after this PR; then the cluster tests for HTTP checks,
+then TCP checks moved onto the check pod, then image checks (3c).
 
 Follow-up, its own question: two judge calls can run at once on one lease, because `admitted!` does not
 refuse a second. Whether judge calls on a lease should be serialized is not decided here.
