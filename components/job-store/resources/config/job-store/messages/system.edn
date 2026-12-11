@@ -10,4 +10,4 @@
   :anomalies.job-store/run-not-found "No run with this id is stored"
   :anomalies.job-store/stale-revision "The run changed since the revision this write names; read it again"
   :anomalies.job-store/history-broken "The run's stored history does not replay to its history hash"
-  :anomalies.job-store/store-unavailable "The job store's ledger did not answer; nothing is known to be written"}}
+  :anomalies.job-store/store-unavailable "The job store's ledger did not answer; the write may be partly done, so read the run again"}}

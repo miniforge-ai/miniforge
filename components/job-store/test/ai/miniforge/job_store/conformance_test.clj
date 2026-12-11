@@ -27,7 +27,7 @@
 
 (def ^{:stratum 0} core-checks
   #{:create/admits :create/replay-returns-the-run :create/replay-with-another-digest
-    :create/same-key-in-another-scope :create/run-id-taken :create/at-once-admits-each-key-once
+    :create/conflict-changes-nothing :create/same-key-in-another-scope :create/run-id-taken :create/at-once-admits-each-key-once
     :read/run-and-scope :read/unknown-run :update/applies :update/stale-revision :update/model-refusal-changes-nothing
     :update/one-of-two-racing-writers :history/replays-to-the-hash
     :history/refusals-leave-nothing-uncommitted :list/scoped})

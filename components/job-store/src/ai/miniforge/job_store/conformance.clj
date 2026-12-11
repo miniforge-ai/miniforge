@@ -89,7 +89,7 @@
         made [(created s ["tenant-a" "alice"] "key-1" :a 1) (created s ["tenant-a" "alice"] "key-1" :a 2)
               (created s ["tenant-a" "alice"] "key-1" :b 3) (created s ["tenant-b" "erin"] "key-1" :a 4)
               (created s ["tenant-b" "erin"] "key-2" :a 1) (created s ["tenant-a" "bob"] "key-1" :a 6)
-              (created s ["tenant-a/alice"] "key-1" :a 10)]
+              (created s ["tenant-a/alice"] "key-1" :a 10) (created s ["tenant-a" "alice"] "key-1" :a 11)]
         walked (appended s (sc/id 1) 0 sc/path)
         refused-event (sc/event :execution :admitted)
         stale (store/append-event! s (sc/id 1) 0 sc/cancel)
@@ -104,6 +104,7 @@
     [(sc/check :create/admits [true admitted] (made 0))
      (sc/check :create/replay-returns-the-run [false admitted] (made 1))
      (sc/check :create/replay-with-another-digest [:refused :anomalies.job-store/idempotency-conflict] (made 2))
+     (sc/check :create/conflict-changes-nothing [false admitted] (made 7))
      (sc/check :create/same-key-in-another-scope true (first (made 3)))
      (sc/check :create/run-id-taken [:refused :anomalies.job-store/run-id-taken] (made 4))
      (sc/check :create/at-once-admits-each-key-once [#{true false} true [2 true]]
