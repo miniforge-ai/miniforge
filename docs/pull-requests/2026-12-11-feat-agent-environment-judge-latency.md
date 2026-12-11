@@ -34,8 +34,8 @@ a change worth making; one that stays in its bucket is not.
 1. `interface/create-controller`: an optional `:spans!` option, a function of one batch, validated as a
    function when given. A new `telemetry-failures` reads `{:telemetry/failures n :telemetry/last a}`: how
    many batches `:spans!` refused, by a throw or an anomaly, and the last refusal. Receipt emit failures
-   are not counted there. `controller/create` holds that count in `:controller/telemetry-failures`, one
-   atom per controller.
+   are not counted there. `controller/create` holds the port in `:controller/spans!`, nil without the
+   option, and that count in `:controller/telemetry-failures`, one atom per controller.
 2. `lifecycle/judge`:
    1. `timer` times a thunk as a span on the controller's clock, tags it with the snapshot's attempt,
       and keeps it for the end of the call. Without `:spans!` it runs the thunk as it is, and the call
@@ -52,7 +52,8 @@ a change worth making; one that stays in its bucket is not.
       as without the port.
 3. `lifecycle/leased` takes an optional `settled` thunk, run after `finish!` writes the receipt, on the
    same `uninterruptible` settlement thread (#2775). `judge!` passes `spans-sent!` there. So the batch
-   always follows the receipt, a slow or failing sink can neither delay nor fail the receipt, an
+   always follows the receipt, a slow or failing sink can neither delay nor fail the receipt (one that
+   blocks does hold the caller, which waits for its settlement thread), an
    interrupt aimed at the caller cannot close a sink's file channel, and the batch costs no thread of its
    own: one settlement thread per judge call, as before, and none per span. Whether `:spans!` only
    publishes in memory is the caller's choice: no production code wires a controller yet (the tests and
@@ -80,12 +81,12 @@ a change worth making; one that stays in its bucket is not.
       verdict and an applied receipt, and both failures are counted, the last kept: `spans-refused` as a
       fault for the throw, the anomaly as returned;
    6. the existing tests are unchanged: their controllers have no `:spans!`.
-2. Mutations, one at a time in one JVM, each reverted byte-identical: 17 mutants, each caught. They send the spans
-  without the call span and
-   summary, sum the snapshot spans into the summary, drop the attempt, the anomaly's reason or a check's
-   name and kind, send the batch before the receipt or on the calling thread, let a throwing `:spans!`
-   escape, leave a returned anomaly or the last failure uncounted, time the parts or the call without a
-   port, leave the read, check or pause untimed, count one snapshot, and accept any `:spans!`.
+2. Mutations, one at a time in one JVM, each reverted byte-identical: 17 mutants, each caught. They send the
+   spans without the call span and summary, sum the snapshot spans into the summary, drop the attempt, the
+   anomaly's reason or a check's name and kind, send the batch before the receipt or on the calling thread,
+   let a throwing `:spans!` escape, leave a returned anomaly or the last failure uncounted, time the parts or
+   the call without a port, leave the read, check or pause untimed, count one snapshot, and accept any
+   `:spans!`.
 3. The component's whole suite: 245 tests, 1050 assertions, no failures.
 4. clj-kondo and stratum-lint are clean.
 
