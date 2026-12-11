@@ -99,7 +99,7 @@ child graph". Before this change:
    name or parent gives another id; a child of a run id named like a plan
    stage does not get that stage's id.
 3. The existing pipeline-runner, pipeline-plan and ETL base tests pass on
-   the JVM: 117 tests, 596 assertions. They include the five
+   the JVM: 117 tests, 623 assertions. They include the five
    `execute-pipeline` spawn tests and the ETL qualification fixtures that
    run spawned children.
 4. Mutation checks: random child ids, no duplicate check, no blank-name
