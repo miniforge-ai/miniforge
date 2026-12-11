@@ -86,7 +86,9 @@ which added `code-text`. This PR extends `code-text`.
    count of forms; a discarded form with spaces. Length and line breaks
    are kept. Text nested deeper than the stack can walk is returned
    unchanged: `code-text` reads every changed file, Clojure or not, and a
-   `StackOverflowError` would escape the gate.
+   `StackOverflowError` would escape the gate. `stack-overflow?` matches
+   it by class name, since Babashka 1.12.215, the declared minimum,
+   cannot resolve the class; any other Error escapes.
 3. `stale-references`: `code-text` replaces the unevaluated forms, then
    blanks the prose. `removed-tokens` passes each before- and
    after-content through `evaluated-text` before `produced/tokens`,
@@ -183,7 +185,8 @@ on it (`^:m nil` is not readable).
    - a quote prefix reading code (6);
    - a dispatch's list and a metadata target read as code (2);
    - a list head not read past `#_` (2);
-   - a rich comment blanked rather than read as `nil` (20).
+   - a rich comment blanked rather than read as `nil` (20);
+   - `stack-overflow?` matching every Error (1) or none (1 error).
 4. Repo-wide oracle over 4,278 `.clj`, `.cljc`, `.cljs` and `.bb` files
    under `bases`, `components`, `projects`, `development`, `tasks`, `scripts`
    and `test`:
@@ -197,11 +200,16 @@ on it (`^:m nil` is not readable).
    unevaluated forms takes 631 ms, and it grows linearly with the file.
    A first version blanked one span at a time by copying the whole text
    and took 25 s on that file.
-6. Every gate test namespace: 341 tests, 1,341 assertions, 0 failures
+6. Every gate test namespace: 341 tests, 1,342 assertions, 0 failures
    (`LANG=C.UTF-8`). Without a UTF-8 locale, two existing tests fail on
    main and here because their `café.clj` fixture name is mangled.
 7. `clj-kondo --lint` on the changed files: 0 errors, 0 warnings.
-8. Every commit ran the full pre-commit hook, with no bypass and no warn
+8. Babashka 1.12.215, the declared minimum, runs the CI job's steps:
+   `bb check:bb-classpaths` loads every task's namespaces and
+   `bb miniforge --help` starts. There `evaluated-text` gives the JVM's
+   results, returns 100,000-deep text unchanged and lets any other Error
+   escape.
+9. Every commit ran the full pre-commit hook, with no bypass and no warn
    mode. That includes stratum-lint at the hook's pinned revision: every
    changed Clojure file passes with no findings. The merge of main skips
    the budget and stratum steps, as the hook does for every merge.
