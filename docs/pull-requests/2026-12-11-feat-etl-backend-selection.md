@@ -55,10 +55,12 @@ called `execute-pipeline` directly.
       so running a pack again under the same key runs it again.
    5. When the caller's thread is interrupted while it waits, cancels the
       run, waits for it to stop, and passes its result on to cursor
-      persistence, then sets the interrupt flag again. A run cancelled
-      during its last stages completes, so a run that published records
-      its watermark, and the next incremental run does not replay that
-      data.
+      persistence. The interrupt flag is held clear while the cursors are
+      written and set again after: the store's pprint runs STM
+      transactions, which consume a pending interrupt, and a FileChannel
+      force that met one would fail the write. A run cancelled during its last
+      stages completes, so a run that published records its watermark,
+      and the next incremental run does not replay that data.
 2. A refused admission or an unknown backend becomes a run failure whose
    `:anomaly` is the refusal and whose message is the refusal's.
 3. When an incremental run completes but its watermark cannot be
@@ -90,6 +92,9 @@ called `execute-pipeline` directly.
       returns the run's own result, and leaves the interrupt flag set; a
       wait not interrupted makes one call and leaves the flag clear. The
       backend here is a stub that keeps the protocol's interrupt contract.
+   6. With an interrupt pending, the cursor write runs with the flag
+      clear, a real cursor-store write lands, and the flag is set again
+      after both.
 2. A new `cursors-test` case: a watermark write blocked by a directory
    fails the run and keeps its `:pipeline-run` and `:execution/id`.
 3. `resolve-env-config-test` in pipeline-config: placeholders resolve,
@@ -102,11 +107,12 @@ called `execute-pipeline` directly.
    an unknown backend's plan locally, validating with the old resolve
    path instead of admission, reading the environment a second time for
    the resolved form, not cancelling or not draining an interrupted
-   run, not setting the interrupt flag again, and dropping
+   run, not setting the interrupt flag again, leaving it set during the
+   cursor write, and dropping
    `:execution/id` from a failed watermark write.
 6. On the JVM, with #2815's latest head merged in, the ETL base,
-   pipeline-runner and pipeline-plan tests pass: 16 namespaces, 133
-   tests, 733 assertions. The pipeline-config interface tests pass: 27
+   pipeline-runner and pipeline-plan tests pass: 16 namespaces, 134
+   tests, 739 assertions. The pipeline-config interface tests pass: 27
    tests, 65 assertions. The strata audit reports 0 violations.
 
 ## Deployment Plan

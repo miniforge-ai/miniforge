@@ -117,6 +117,20 @@
               (.interrupt (Thread/currentThread)))
             result)))))
 
+(defn- ^{:stratum 0} persist-uninterrupted
+  "Call `persist` with the thread's interrupt flag clear, and set the flag
+   again afterwards if it was set. The cursor store must not see a pending
+   interrupt: its pprint runs STM transactions, which consume one, so the
+   caller would lose it; and a FileChannel force that met one would close
+   the channel and fail the watermark write."
+  [persist]
+  (let [interrupted? (Thread/interrupted)]
+    (try
+      (persist)
+      (finally
+        (when interrupted?
+          (.interrupt (Thread/currentThread)))))))
+
 (defn- ^{:stratum 0} with-built-in-transforms
   "The runner context with pipeline-runner's built-in transforms registered
    under :transforms. Transforms the caller supplies take precedence."
@@ -218,7 +232,7 @@
    etc.); its `:logger`, if any, also carries the cursor store's own
    logging. A caller interrupted while it waits cancels the run, waits for
    it to stop, and gets its result, with the thread's interrupt flag set
-   again.
+   again once the run's cursors are persisted.
 
    An `:incremental` pipeline resumes from the watermark its previous
    run persisted and writes a new one when this run succeeds — see
@@ -249,13 +263,14 @@
                      primed (cursors/prime-context logger pipeline-path pipeline context)]
                  (if (schema/failed? primed)
                    primed
-                   (cursors/persist-cursors!
-                    logger pipeline-path pipeline
-                    (run-on-backend plan
-                                    {:bind       bind
-                                     :connectors connectors
-                                     :context    (with-built-in-transforms (:context primed))}
-                                    context))))))))))))
+                   (persist-uninterrupted
+                    (partial cursors/persist-cursors!
+                             logger pipeline-path pipeline
+                             (run-on-backend plan
+                                             {:bind       bind
+                                              :connectors connectors
+                                              :context    (with-built-in-transforms (:context primed))}
+                                             context)))))))))))))
 
 (defn ^{:stratum 2} validate-pack
   "Load the pipeline at `pipeline-path` with `env-path`, admit and bind it

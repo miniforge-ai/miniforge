@@ -18,6 +18,7 @@
 (ns ai.miniforge.etl.runner-test
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.cursor-store.interface :as cursor-store]
    [ai.miniforge.etl.runner :as runner]
    [ai.miniforge.pipeline-config.interface :as pc]
    [ai.miniforge.pipeline-runner.interface.backend :as backend]
@@ -115,6 +116,34 @@
         (is (= done result))
         (is (= calls @log))
         (is (= (pos? interrupts) interrupted?))))))
+
+(deftest ^{:stratum 0} test-cursors-persist-with-the-interrupt-flag-clear-and-it-is-set-again-after
+  (testing "given an interrupt pending → the persist fn runs with the flag clear, and the flag is set again after"
+    (let [seen         (atom nil)
+          _            (.interrupt (Thread/currentThread))
+          result       (#'runner/persist-uninterrupted
+                        (fn [] (reset! seen (.isInterrupted (Thread/currentThread))) :persisted))
+          interrupted? (Thread/interrupted)]
+      (is (= :persisted result))
+      (is (false? @seen))
+      (is (true? interrupted?))))
+
+  (testing "given an interrupt pending → a real cursor-store write lands, and the flag is set again after"
+    (let [dir          (.toFile (java.nio.file.Files/createTempDirectory
+                                 "etl-interrupt" (make-array java.nio.file.attribute.FileAttribute 0)))
+          path         (.getPath (io/file dir "pipeline.edn"))
+          cursors      {(random-uuid) {:stage/name        "Ingest"
+                                       :stage/schema-name "rows"
+                                       :cursor            {:cursor/type :offset :cursor/value 7}}}
+          _            (.interrupt (Thread/currentThread))
+          saved        (#'runner/persist-uninterrupted (partial cursor-store/save-cursors nil path cursors))
+          interrupted? (Thread/interrupted)]
+      (try
+        (is (schema/succeeded? saved))
+        (is (true? interrupted?))
+        (is (= 7 (-> (cursor-store/load-cursors nil path) :cursors vals first :cursor :cursor/value)))
+        (finally
+          (run! io/delete-file (reverse (file-seq dir))))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
