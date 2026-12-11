@@ -69,14 +69,16 @@
   [{:keys [page-size]} {:job-store/keys [events] :as history} cursor]
   (anomaly/let-ok [hashes (chain history)]
     (let [position (get cursor :cursor/position 0)
-          end (min (count events) (+ position page-size))
           at {:cursor/position position}]
       (cond
         (> position (count events)) (refusal/error :conflict :anomalies.job-service/cursor-ahead :cursor-ahead at)
         (and cursor (not= (:cursor/history-hash cursor) (nth hashes position)))
         (refusal/error :conflict :anomalies.job-service/cursor-diverged :cursor-diverged at)
-        :else {:job-service/events (subvec (vec events) position end)
-               :job-service/cursor {:cursor/position end :cursor/history-hash (nth hashes end)}}))))
+        ;; `end` waits until `position` is known to be in range, so a huge
+        ;; position cannot overflow the sum.
+        :else (let [end (min (count events) (+ position page-size))]
+                {:job-service/events (subvec (vec events) position end)
+                 :job-service/cursor {:cursor/position end :cursor/history-hash (nth hashes end)}})))))
 
 (def ^{:stratum 1} shipped
   "The shipped paging, or its load fault."

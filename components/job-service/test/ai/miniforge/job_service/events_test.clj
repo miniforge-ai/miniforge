@@ -91,8 +91,10 @@
         at-4 (:job-service/cursor p2)]
     (testing "the same cursor answers the same page"
       (is (= p2 (read-from at-2))))
-    (testing "a cursor past the end is cursor-ahead"
-      (is (= :cursor-ahead (code (read-from (update at-4 :cursor/position inc))))))
+    (testing "a cursor past the end is cursor-ahead, however far past"
+      (is (= [:cursor-ahead :cursor-ahead]
+             (map (comp code read-from)
+                  [(update at-4 :cursor/position inc) (assoc at-4 :cursor/position Long/MAX_VALUE)]))))
     (testing "a cursor whose hash is not the run's at its position is cursor-diverged, at the start too"
       (is (= [:cursor-diverged :cursor-diverged]
              (map (comp code read-from) [(assoc at-2 :cursor/history-hash (:cursor/history-hash at-4))
