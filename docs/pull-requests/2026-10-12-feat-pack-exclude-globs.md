@@ -102,6 +102,14 @@ an optional `!`, a literal `]` in the first body position, then the next `]`; an
 file a fourth layer. Inside quotes a `[` is text, and `\[` opens no class. A `[` whose closing `]` lies past a later
 comma keeps both in one item, as `glob->regex` would read the joined text; quote the first item to split them.
 
+Inside single quotes, `''` is YAML's escaped apostrophe. The splitter closed the quote there, so
+`excludeGlobs: ['docs/owner''s-guide, v.md', 'vendor/**']` split the file name at its comma and the exclusion
+matched nothing. The splitter now keeps the quote open over `''`, and `strip-quotes` turns `''` into `'` in any
+single-quoted value. A quoted item with no closing quote, such as `globs: ['src/**, test/**]`, used to compile
+as one glob that kept its quote and matched no path, so the rule ran on nothing. The file now fails to compile,
+naming the item, and the scan lists the rule as refused. The pinned standards hold no `''` and no unclosed quote:
+they compile to the same rules as before.
+
 ## Repository Scans Read Only Tracked Files
 
 Review found that `select-files-for-rule` walked the scan root with `file-seq`. With the `**/*` default gone, a rule
@@ -207,12 +215,17 @@ that passed. A refused or uncompiled rule now makes the scan incomplete, and eac
    each refusal is printed once. The lines tell the user which rule did not run, why, and that the count does not
    cover it (UI-030).
 5. `miniforge pr review` prints each refused rule and `pr-review failed: Scan incomplete: …`, and emits and posts
-   nothing. Its exit code is unchanged; no pr review failure sets one.
+   nothing. Its exit code is unchanged: of the pr review failures, only a named `--standards` path that is not
+   a directory sets one (below).
 6. The `:compliance-scan` workflow phase fails. `enter-compliance-scan` records an `:error` result carrying the
    scan result and `{:message … :data {:rules-refused [...]}}`. `leave-compliance-scan` then marks the phase
    `:failed` with that error, the same state `error-compliance-scan` sets for an exception, and does not count the
    phase completed. The runner sends `:phase/fail` for a `:failed` phase. The phase does not throw: the refusal
    is a result, not an exception (rule 005).
+7. `bb standards:pack` (`development/src/compile_standards.clj`) writes the bundled pack only when no rule was
+   refused. Otherwise it prints each refused rule with its reason, leaves the pack on disk as it was, and exits
+   1. The written pack keeps no `:rules-refused`, so a gate or `--pack` scan reading it could not tell that a
+   rule was missing.
 
 The stratum check (SL003) blocks any edit to `commands/scan.clj` (6 layers) and `commands/pr_review.clj` (5
 layers), so each was split first, in commits with no behavior change. `scan.options` holds pack, repo-config and
@@ -223,7 +236,12 @@ A `--standards` path the user names that does not exist, or is not a directory, 
 prints `Standards path <path> is not a directory, so none of its rules can run` and exits 1 before scanning. The
 user asked for rules that would never run. The scan spec used to set `:default "standards/miniforge"`, so the
 command could not tell a named path from none. The spec now only describes the default (`:default-desc`), and
-`scan.clj` applies it. With no `--standards`, a missing default stays silent.
+`scan.clj` applies it. With no `--standards`, a missing default stays silent. `miniforge pr review` and
+`pr review-monitor` do the same: their specs only describe the default, `run-pr-review!` applies it (it was
+`.standards`, which the spec default hid), and a named path that is not a directory prints the same line and
+exits 1 before any checkout or PR listing. The stratum check blocked any edit to `pr_review_monitor.clj` (4
+layers), so its base-ref lookup moved first to `pr-review-monitor.base-ref`, in a commit with no behavior
+change.
 
 ## Symlinks Are Not Read or Written
 
@@ -246,7 +264,10 @@ effect for every file under it.
    opening the PR moved into `commit-and-open-pr!` first, in a commit with no
    behavior change.
 4. The scan's read and the patch's read and write open the file with `NOFOLLOW_LINKS`. A final link swapped in
-   between the check and the open fails the open (an exception) instead of being followed. No atomic-write
+   between the check and the open fails the open instead of being followed. `patch-file!` returns the same
+   `:invalid-input` anomaly for it as for a link the check found. JDK 21 and Babashka raise a plain
+   `IOException` here, not a `FileSystemException`, so the catch matches the system's ELOOP text
+   (`Too many levels of symbolic links`) and rethrows any other I/O error. No atomic-write
    helper fits this case. `file-durability` publishes through a temporary file and an atomic rename; its
    interface does not expose the rename alone, and a rename would give the patched file a new inode and the
    temporary file's mode. Truncating the existing file with `NOFOLLOW_LINKS` keeps both and refuses a final link
@@ -437,6 +458,30 @@ effect for every file under it.
     12. The scan spec given back its `--standards` default.
 18. After the symlink handling and the `--standards` check: the suites of item 14 with `symlink_test` and the cli
     `parse-errors-test`: 525 tests, 5281 assertions, all passing.
+19. `compile_standards_test` runs `-main` over a temporary standards directory. With one good file it writes the
+    pack. With a file whose `excludeGlobs` does not compile, it prints the refused rule, leaves the earlier pack
+    unchanged and exits 1. `frontmatter_values_test` checks `'owner''s-guide, v.md'` as one item, a plain
+    single-quoted item, a double-quoted item holding a comma, a single-quoted scalar with `''`, and three unclosed
+    quotes, each refused naming the item; through `mdc->rule`, the `''` exclusion and the refused file.
+    `symlink_test` puts a link in place of a file after the check, before the read and between the read and the
+    write: each gives the link anomaly and leaves the outside file unchanged; a missing file still throws. The
+    cli `pr-review-test` checks that neither spec sets a `--standards` default, that `run-pr-review!` defaults
+    to `standards/miniforge`, and that `pr review` (by path and by URL) and `pr review-monitor` exit 1 on a
+    named missing path before any checkout, review or PR listing, and do not exit without one.
+20. Mutants of this round, loaded the same way in one JVM and run against those four test namespaces. All seven
+    source files' SHA-256 matched before and after. Each mutant was killed:
+    1. `-main` writing the pack when a rule was refused.
+    2. `split-array-items` closing the quote at `''`.
+    3. `strip-quotes` keeping `''`.
+    4. `parse-inline-array` keeping an unclosed item.
+    5. `patch-file!` letting the final-link error through.
+    6. `patch-file!` turning any I/O error into a link refusal.
+    7. `pr review` without the `--standards` check; `pr review-monitor` without it, each as its own mutant.
+    8. Each spec given back its `--standards` default, as two mutants.
+    9. `run-pr-review!` defaulting to `.standards` again.
+21. The pinned standards compile to the same 63 rules with the old and new frontmatter parser, with no refusal,
+    and `-main` over them writes the pack without exiting.
+22. After this round: the suites of item 18 with `compile_standards_test`: 532 tests, 5327 assertions, all passing.
 
 ## Deployment Plan
 
@@ -448,11 +493,10 @@ on those rules upstream.
 
 1. Locale of the refusal messages (rule 050). The compile refusals' text lives in policy-pack's `system.edn`, its
    only catalog, and reaches `miniforge scan` output as is. It is not in the CLI's locale catalog.
-2. `miniforge pr review` and `pr review-monitor` still set a `--standards` default in their specs, so a named
-   path that is not a directory is not refused there yet.
-3. Other readers that meet a tracked link. repo-index counts the lines of a link's target. The semantic pass and
-   the exceptions-as-data linter already leave linked files out, but do not list them as skipped.
-4. `NOFOLLOW_LINKS` covers only the final path component. A directory swapped for a link between the check and
+2. Other readers that meet a tracked link. repo-index counts the lines of a link's target. The semantic pass and
+   the exceptions-as-data linter already leave linked files out, but do not list them as skipped. The scan's own
+   read of a final link swapped in after the check gives that file no findings and does not list it as skipped.
+3. `NOFOLLOW_LINKS` covers only the final path component. A directory swapped for a link between the check and
    the open is still followed.
 
 ## Related Issues/PRs
@@ -472,6 +516,9 @@ on those rules upstream.
 - [x] A rule glob that does not compile is refused at load and where a rule's scope is applied, naming the pattern
 - [x] A refused or uncompiled rule makes a scan incomplete, and the scan and review callers report it
 - [x] A standards directory that does not compile is refused, and the `:compliance-scan` phase fails on any refusal
-- [x] A named `--standards` path that is not a directory is refused
+- [x] A named `--standards` path that is not a directory is refused by `scan`, `pr review` and
+      `pr review-monitor`
+- [x] `bb standards:pack` writes no pack while a rule is refused
+- [x] A single-quoted inline-array item reads `''` as one apostrophe; an unclosed quote fails the file
 - [x] A file reached through a symlink is neither scanned nor patched, and each is listed
 - [x] Suites of touched components and callers green on the merged tree
