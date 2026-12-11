@@ -32,7 +32,7 @@
                                               "agent-environment-readiness" "agent-worker"
                                               "anomaly" "audit-sink" "config" "content-hash"
                                               "execution-grant" "file-durability"
-                                              "kubernetes-target" "latency" "llm" "logging" "messages"
+                                              "kubernetes-target" "latency" "ledger-store" "llm" "logging" "messages"
                                               "redaction" "response" "subprocess" "tenancy"]
                                   ;; llm's own tests need the agent brick, which this project
                                   ;; does not include; they run in the projects that include it.
@@ -40,14 +40,14 @@
             ;; Opt-in hosted job service (#2508). No base yet, so every brick is
             ;; listed; no default project may depend on them.
             "job-service" {:alias "js"
-                           :necessary ["anomaly" "caller-identity" "content-hash" "job-contract" "messages" "tenancy"]}
+                           :necessary ["anomaly" "caller-identity" "content-hash" "fsm" "job-contract" "job-run" "messages" "tenancy"]}
             ;; Gate-evidence harness (tracker #2421). No base, so every brick is
             ;; listed.
             "qualification" {:alias "qual"
                              :necessary ["anomaly" "content-hash" "file-durability" "messages" "qualification" "resource-cleanup"]}
             ;; :necessary holds test-only bricks (the project's :test alias).
             "data-foundry"   {:alias "df"
-                              :necessary ["dataset" "pipeline-pack" "qualification"]}
+                              :necessary ["dataset" "pipeline-pack" "pipeline-plan" "qualification"]}
             "miniforge-core" {:alias "core"
                               ;; Runtime-loaded via phase/namespaces.edn resource discovery
                               ;; (see components/phase/src/ai/miniforge/phase/loader.clj) and

@@ -5,7 +5,6 @@
   "An audit sink over an entry store and a checkpoint in a ledger. Reads
    check the whole chain through the checkpoint."
   (:require
-   [ai.miniforge.agent-environment.interface.ledger :as ledger]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.audit-sink.anomalies :as anomalies]
    [ai.miniforge.audit-sink.append :as append]
@@ -13,7 +12,8 @@
    [ai.miniforge.audit-sink.checkpoint :as checkpoint]
    [ai.miniforge.audit-sink.entry :as entry]
    [ai.miniforge.audit-sink.interface.protocol :as protocol]
-   [ai.miniforge.audit-sink.store :as store]))
+   [ai.miniforge.audit-sink.store :as store]
+   [ai.miniforge.ledger-store.interface.protocol :as ledger]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -72,7 +72,7 @@
 
 (comment
   (require '[ai.miniforge.audit-sink.memory :as memory]
-           '[ai.miniforge.agent-environment.interface :as agent-environment])
-  (let [sink (->ChainedSink (memory/create) (agent-environment/memory-ledger) (ledger-key "repl"))]
+           '[ai.miniforge.ledger-store.interface :as ledger-store])
+  (let [sink (->ChainedSink (memory/create) (ledger-store/memory-ledger) (ledger-key "repl"))]
     (protocol/append! sink {:event :start})
     (protocol/read-range sink 1 nil)))

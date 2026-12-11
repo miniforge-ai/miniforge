@@ -31,7 +31,8 @@
 
 (def ^{:stratum 0} Span
   "One timed part of the work. `:span/parent` names the span it ran inside;
-   `:span/attributes` tell spans of the same name apart."
+   `:span/attributes` tell spans of the same name apart; `:span/outcome
+   :threw` marks a part that threw, ended when it did."
   [:map {:closed true}
    [:span/name :keyword]
    [:span/start-ms :int]
@@ -39,7 +40,8 @@
    [:span/ms :int]
    [:span/bucket :qualified-keyword]
    [:span/parent {:optional true} :keyword]
-   [:span/attributes {:optional true} [:map-of :keyword :any]]])
+   [:span/attributes {:optional true} [:map-of :keyword :any]]
+   [:span/outcome {:optional true} [:enum :threw]]])
 
 (def ^{:stratum 0} Summary
   "Where one call's time went: the call's milliseconds and bucket, each part

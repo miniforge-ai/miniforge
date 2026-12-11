@@ -1,8 +1,9 @@
 {:paths ["src" "resources"]
  :deps {ai.miniforge/anomaly      {:local/root "../anomaly"}
         ai.miniforge/connector    {:local/root "../connector"}
+        ai.miniforge/content-hash {:local/root "../content-hash"}
         ai.miniforge/data-quality {:local/root "../data-quality"}
         ai.miniforge/pipeline     {:local/root "../pipeline"}
+        ai.miniforge/pipeline-plan {:local/root "../pipeline-plan"}
         ai.miniforge/schema       {:local/root "../schema"}}
- :aliases {:test {:extra-paths ["test" "test-resources"]
-                  :extra-deps {}}}}
+ :aliases {:test {:extra-paths ["test" "test-resources"]}}}

@@ -51,7 +51,10 @@
   (testing "given every control kind → its action is one caller-identity owns"
     (is (every? caller-identity/actions (map contract/control-action (keys schema/control-rules)))))
   (testing "given an unknown kind → no action"
-    (is (nil? (contract/control-action :approve-all)))))
+    (is (nil? (contract/control-action :approve-all))))
+  (testing "given each kind → only the decisions carry a decision"
+    (is (= [false false true true]
+           (map contract/decision-kind? [:cancel :input :approval-decision :acceptance-decision])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

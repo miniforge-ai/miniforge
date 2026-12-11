@@ -51,6 +51,33 @@
     result
     {:call/value result :call/steps []}))
 
+;; Plain try: this component has no slingshot dependency (rule 211).
+(defn ^{:stratum 0} uninterruptible
+  "`(f)`'s value, or what it threw, run on a thread of its own that nothing
+   else can reach, while this one waits. An interrupt aimed at this thread
+   can close a file channel it opens even after the flag was consumed: JDK
+   21 sets the flag first and closes the target's open channel after. So
+   `f`'s files are not this thread's. An interrupt pending or arriving while
+   this thread waits is kept and set again once `f` has returned."
+  [f]
+  (let [answer (promise)
+        run (bound-fn [] (deliver answer (try [:value (f)] (catch Throwable t [:thrown t]))))]
+    (doto (Thread. ^Runnable run "agent-environment-settle") (.setDaemon true) .start)
+    (loop [interrupted? false]
+      (let [[kind value] (try (deref answer) (catch InterruptedException _ [:interrupted]))]
+        (case kind
+          :interrupted (recur true)
+          (do (when interrupted? (.interrupt (Thread/currentThread)))
+              (if (= :thrown kind) (throw value) value)))))))
+
+(defn ^{:stratum 0} thrown-reason
+  "The reason a provider call that threw `t` is receipted under: `provider-interrupted` for an interrupt,
+   else `provider-threw`."
+  [t]
+  (if (instance? InterruptedException t)
+    :anomalies.agent-environment/provider-interrupted
+    :anomalies.agent-environment/provider-threw))
+
 (defn ^{:stratum 0} environment
   [request target uid]
   (when uid
@@ -174,6 +201,23 @@
     (receipt/request-subject acting request)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+;; Plain try: this component has no slingshot dependency (rule 211). The provider call is the
+;; boundary where a throw becomes data.
+(defn ^{:stratum 1} answered
+  "`(call target)`, or what it threw as an anomaly, so that a provider
+   breaking its promise never to throw still has its call settled and
+   receipted. A throw says nothing of whether the call reached the
+   environment, so the anomaly is marked as one whose end was unseen:
+   `provider-threw`, or for an interrupt `provider-interrupted`, with the
+   flag set again as an interrupted answer has it."
+  [call target]
+  (try
+    (call target)
+    (catch Throwable t
+      (let [reason (thrown-reason t)]
+        (when (= :anomalies.agent-environment/provider-interrupted reason) (.interrupt (Thread/currentThread)))
+        (refusal/thrown-anomaly reason {:call/may-still-run? true} t)))))
 
 (defn ^{:stratum 1} admission-cleared
   [id entry]

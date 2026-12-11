@@ -1,0 +1,248 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.agent-environment-kubernetes.provider-confinement-test
+  "The provider account's confinement, on a kind target only: the fixture
+   installs the access for this run's settings, makes two RuntimeClasses
+   and provisions as the provider's account by impersonation. Each refused
+   pod shape, RoleBinding and pod read must be refused by its own rule."
+  (:require
+   [ai.miniforge.agent-environment-kubernetes.cluster-target :as cluster-target]
+   [ai.miniforge.agent-environment-kubernetes.handle :as handle]
+   [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
+   [ai.miniforge.agent-environment.interface.protocol :as protocol]
+   [cheshire.core :as json]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing use-fixtures]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} kind-cluster (cluster-target/kind-target))
+
+(def ^{:stratum 0 :dynamic true} *confined*
+  "What the fixture made: `:settings`, `:as-provider` (a runner of args and
+   stdin), `:envs` (each `{:target :outcomes}`) and `:env`, the
+   dedicated-kernel environment's target as manifests take it."
+  nil)
+
+(def ^{:stratum 0} pod-policy "miniforge-agent-environment-provider-pods")
+
+(def ^{:stratum 0} pod-rules
+  "A fragment of each pod rule's message: the first rule a pod breaks is the one its refusal names."
+  {:level "labelled with an isolation level" :class "on the RuntimeClass" :selector "with the node selector"
+   :exact "exact NoSchedule ones" :listed "with the tolerations its" :placement "name no node"
+   :account "mount no service account token" :container "probe only by exec"})
+
+(def ^{:stratum 0} binding-policy "miniforge-agent-environment-provider-rolebindings")
+
+(def ^{:stratum 0} sandbox-class "miniforge-confinement-sandbox")
+
+(def ^{:stratum 0} other-class "miniforge-confinement-other")
+
+(def ^{:stratum 0} control-plane "node-role.kubernetes.io/control-plane")
+
+(def ^{:stratum 0} unmanaged-pod
+  "A pod an administrator makes in a namespace the provider did not make."
+  {:apiVersion "v1" :kind "Pod" :metadata {:name "confinement-unmanaged" :namespace "default"}
+   :spec {:containers [{:name "c" :image "docker.io/library/busybox:1.36"}]}})
+
+(defn- ^{:stratum 0} request [isolation]
+  {:environment/isolation isolation :environment/tenant-id (random-uuid) :environment/run-id (random-uuid)
+   :environment/task-id (random-uuid)
+   :environment/limits {:limits/cpu-millicores 100 :limits/memory-mib 64 :limits/ephemeral-storage-mib 64}})
+
+(defn- ^{:stratum 0} admitted? [result] (= 0 (:kubectl/exit result)))
+
+(defn- ^{:stratum 0} forbidden? [result] (str/includes? (str (:kubectl/err result)) "(Forbidden)"))
+
+(defn- ^{:stratum 0} installed?
+  "Every install step applied: the steps stop at the first failure, so the grant last and applied."
+  [install]
+  (= [:step/grant-applied :outcome/applied] ((juxt :step/name :step/outcome) (peek (:install/steps install)))))
+
+(defn- ^{:stratum 0} polled
+  "`(poll)` until `done?` holds, at most 30 tries a second apart: policies and parameters load asynchronously."
+  [done? poll]
+  (loop [n 30]
+    (let [r (poll)]
+      (if (or (done? r) (zero? n)) r (do (Thread/sleep 1000) (recur (dec n)))))))
+
+(defn- ^{:stratum 0} as-provider [run settings args stdin]
+  (run settings (into ["--as=system:serviceaccount:miniforge-agent-environment:provider"] args) stdin))
+
+(defn- ^{:stratum 0} binding-shapes [own unmanaged]
+  (let [stranger {:kind "ServiceAccount" :name "default" :namespace "miniforge-agent-environment"}]
+    {"another role" (assoc own :roleRef {:apiGroup "rbac.authorization.k8s.io" :kind "ClusterRole" :name "system:basic-user"})
+     "an unmanaged namespace" unmanaged
+     "another account in the provider's namespace" (assoc own :subjects [stranger])
+     "an account named provider elsewhere" (assoc-in own [:subjects 0 :namespace] (get-in own [:metadata :namespace]))
+     "a second subject" (update own :subjects conj stranger)
+     "a group" (assoc own :subjects [{:kind "Group" :apiGroup "rbac.authorization.k8s.io" :name "system:serviceaccounts"}])
+     "a user named provider" (assoc own :subjects [(assoc stranger :kind "User" :apiGroup "rbac.authorization.k8s.io" :name "provider")])}))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} refused-by? [policy result & [fragment]]
+  (let [err (str (:kubectl/err result))]
+    (and (not (admitted? result)) (str/includes? err (str "ValidatingAdmissionPolicy '" policy "'")) (str/includes? err (str fragment)))))
+
+(def ^{:stratum 1} admin (partial cluster-target/pinned-run kubernetes/kubectl-run kind-cluster))
+
+(def ^{:stratum 1} runtime-classes
+  "A sandbox stand-in whose own scheduling adds a selector and a toleration
+   the settings also name, and another class."
+  [{:apiVersion "node.k8s.io/v1" :kind "RuntimeClass" :metadata {:name sandbox-class} :handler "runc"
+    :scheduling {:nodeSelector {"kubernetes.io/os" "linux"}
+                 :tolerations [{:key "miniforge.ai/confinement" :operator "Equal" :value "sandbox" :effect "NoSchedule"}]}}
+   {:apiVersion "node.k8s.io/v1" :kind "RuntimeClass" :metadata {:name other-class} :handler "runc"}])
+
+(defn- ^{:stratum 1} settings []
+  (assoc-in (:cluster/settings kind-cluster) [:kubernetes/runtimes :isolation/dedicated-kernel]
+            {:runtime/class sandbox-class :runtime/node-selector {}
+             :runtime/tolerations [{:key "miniforge.ai/confinement" :operator "Equal" :value "sandbox" :effect "NoSchedule"}
+                                   {:key "miniforge.ai/confinement-pool" :operator "Equal" :value "agents" :effect "NoSchedule"}]}))
+
+(defn- ^{:stratum 1} dry-run
+  "Create `manifest` as the provider in a server dry run: admission runs, nothing is stored."
+  [manifest]
+  ((:as-provider *confined*) ["create" "-f" "-" "--dry-run=server" "-o" "name"] (json/generate-string manifest)))
+
+(defn- ^{:stratum 1} probe-pod [isolation]
+  (let [{:keys [settings env]} *confined*]
+    (-> (manifests/pod-manifest settings (get-in settings [:kubernetes/runtimes isolation]) env (request isolation))
+        (assoc-in [:metadata :name] "confinement-probe"))))
+
+(defn- ^{:stratum 1} probe-binding [namespace]
+  (-> (manifests/pod-access-manifest {:target/namespace namespace :target/generation 1} (request :isolation/shared-kernel))
+      (assoc-in [:metadata :name] "confinement-probe")))
+
+(defn- ^{:stratum 1} pod-shapes
+  "Each refused shape by name, with the rule that must refuse it."
+  [dedicated shared]
+  (let [on #(update %1 :spec merge %2)
+        tolerating #(update-in dedicated [:spec :tolerations] conj %)
+        toward-control-plane {:nodeSelectorTerms [{:matchExpressions [{:key control-plane :operator "Exists"}]}]}]
+    {"no isolation label" [:level (update-in shared [:metadata :labels] dissoc "miniforge.ai/isolation")]
+     "an isolation level the parameter does not name" [:level (assoc-in shared [:metadata :labels "miniforge.ai/isolation"] "microvm")]
+     "no runtime class" [:class (update dedicated :spec dissoc :runtimeClassName)]
+     "another runtime class" [:class (on dedicated {:runtimeClassName other-class})]
+     "a runtime class where none is named" [:class (on shared {:runtimeClassName sandbox-class})]
+     "another node selector" [:selector (on shared {:nodeSelector {control-plane ""}})]
+     "an Exists toleration on a key" [:exact (tolerating {:key control-plane :operator "Exists" :effect "NoSchedule"})]
+     "an Exists toleration on no key" [:exact (tolerating {:operator "Exists"})]
+     "a NoExecute toleration" [:exact (tolerating {:key "miniforge.ai/confinement-pool" :operator "Equal" :value "agents" :effect "NoExecute"})]
+     "an unbounded not-ready toleration" [:exact (on shared {:tolerations [{:key "node.kubernetes.io/not-ready" :operator "Exists" :effect "NoExecute"}]})]
+     "an exact toleration not listed" [:listed (tolerating {:key control-plane :operator "Equal" :value "" :effect "NoSchedule"})]
+     "a listed toleration missing" [:listed (update-in dedicated [:spec :tolerations] #(vec (butlast %)))]
+     "a node name" [:placement (on dedicated {:nodeName "mf-ae-control-plane"})]
+     "affinity" [:placement (on shared {:affinity {:nodeAffinity {:requiredDuringSchedulingIgnoredDuringExecution toward-control-plane}}})]
+     "a spread constraint" [:placement (on shared {:topologySpreadConstraints [{:maxSkew 1 :topologyKey "kubernetes.io/hostname" :whenUnsatisfiable "DoNotSchedule"}]})]
+     "another scheduler" [:placement (on shared {:schedulerName "other-scheduler"})]
+     "a mounted token" [:account (on shared {:automountServiceAccountToken true})]
+     "another service account" [:account (on shared {:serviceAccountName "confinement-other"})]
+     "a gRPC readiness probe" [:container (assoc-in shared [:spec :containers 0 :readinessProbe] {:grpc {:port 9090}})]}))
+
+(defn- ^{:stratum 1} provisioned [provider isolation]
+  (let [target {:target/namespace (str "mf-env-confine-" (subs (str (random-uuid)) 0 8)) :target/generation 1}
+        result (protocol/provision! provider target (request isolation))]
+    {:target (assoc target :target/uid (:provision/uid result)) :outcomes (mapv :step/outcome (:provision/steps result))}))
+
+(deftest ^{:stratum 1} test-the-providers-own-environments-pass-as-its-account
+  (when kind-cluster
+    (doseq [{:keys [target outcomes]} (:envs *confined*)]
+      (testing (str "given " (:target/namespace target) " → every step applied, exec allowed")
+        (is (= (repeat 5 :outcome/applied) outcomes))
+        (is (= 0 (:exec/exit (protocol/exec! (:provider *confined*) target {:exec/argv ["true"] :exec/timeout-ms 30000}))))))))
+
+(deftest ^{:stratum 1} test-pod-reads-reach-only-the-providers-namespaces
+  (when kind-cluster
+    (let [as-account (:as-provider *confined*)]
+      (testing "given a namespace the provider did not make, or every namespace → forbidden"
+        (is (forbidden? (as-account ["get" "pods" "-n" "kube-system" "-o" "name"] nil)))
+        (is (forbidden? (as-account ["get" "pods" "-A" "-o" "name"] nil))))
+      (testing "given its own namespace → listed"
+        (is (admitted? (as-account ["get" "pods" "-n" (get-in *confined* [:env :target/namespace]) "-o" "name"] nil)))))))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn- ^{:stratum 2} with-confined-provider
+  "Around `f`: make the classes, install the access for `settings`, wait for
+   its policies, provision one environment per isolation level as the
+   provider. Then release them, install for the target's own settings and
+   remove the classes."
+  [f]
+  (if-not kind-cluster
+    (f)
+    (let [own (:cluster/settings kind-cluster)
+          as-admin #(admin own %1 %2)
+          as-account #(as-provider admin own %1 %2)
+          provider (kubernetes/create-provider (settings) (partial as-provider admin))]
+      (try
+        (is (every? #(admitted? (as-admin ["apply" "-f" "-"] (json/generate-string %))) runtime-classes))
+        (is (installed? (kubernetes/install-access! (settings) admin)))
+        (polled #(refused-by? binding-policy %) #(as-account ["create" "-f" "-" "--dry-run=server"] (json/generate-string (probe-binding "default"))))
+        (let [envs (mapv #(provisioned provider %) [:isolation/shared-kernel :isolation/dedicated-kernel])
+              env (:target (peek envs))]
+          (try
+            (binding [*confined* {:settings (settings) :as-provider as-account :envs envs :provider provider
+                                  :env (assoc env :target/uid (:handle/namespace-uid (handle/parts (:target/uid env))))}]
+              (f))
+            (finally
+              (doseq [{:keys [target]} envs]
+                (is (= [:outcome/applied] (mapv :step/outcome (:deprovision/steps (protocol/deprovision! provider target)))))))))
+        (finally
+          (is (installed? (kubernetes/install-access! own admin)) "left installed for the target's own settings")
+          (as-admin ["delete" "runtimeclass" sandbox-class other-class "--ignore-not-found=true"] nil))))))
+
+(deftest ^{:stratum 2} test-each-refused-pod-shape-is-refused-by-the-pod-policy
+  (when kind-cluster
+    (let [dedicated (probe-pod :isolation/dedicated-kernel)
+          shared (probe-pod :isolation/shared-kernel)]
+      (testing "given the provider's own pod at each isolation level → admitted"
+        (is (admitted? (dry-run dedicated)))
+        (is (admitted? (dry-run shared))))
+      (is (admitted? (admin (:cluster/settings kind-cluster) ["create" "serviceaccount" "confinement-other" "-n" (get-in *confined* [:env :target/namespace])] nil)))
+      (doseq [[shape [rule pod]] (pod-shapes dedicated shared)]
+        (testing (str "given " shape " → refused by its rule")
+          (let [result (dry-run pod)]
+            (is (refused-by? pod-policy result (pod-rules rule)) (str (:kubectl/err result)))))))))
+
+(deftest ^{:stratum 2} test-each-refused-binding-is-refused-by-the-binding-policy
+  (when kind-cluster
+    (let [own (probe-binding (get-in *confined* [:env :target/namespace]))]
+      (testing "given the provider's own binding in its namespace → admitted"
+        (is (admitted? (dry-run own))))
+      (doseq [[shape binding] (binding-shapes own (probe-binding "default"))]
+        (testing (str "given " shape " → refused")
+          (is (refused-by? binding-policy (dry-run binding))))))))
+
+(deftest ^{:stratum 2} test-without-the-parameter-every-provider-pod-is-refused
+  (when kind-cluster
+    (let [own (probe-pod :isolation/shared-kernel)
+          as-admin #(admin (:cluster/settings kind-cluster) % %2)]
+      (is (admitted? (as-admin ["delete" "configmap" "miniforge-agent-environment-provider-placement"
+                                "-n" "miniforge-agent-environment"] nil)))
+      (testing "given the placement parameter deleted → the provider's own pod refused"
+        (is (str/includes? (str (:kubectl/err (polled (complement admitted?) #(dry-run own)))) "no params found")))
+      (testing "given the placement parameter deleted → an administrator's pod outside the provider's namespaces admitted"
+        (is (admitted? (as-admin ["create" "-f" "-" "--dry-run=server" "-o" "name"] (json/generate-string unmanaged-pod)))))
+      (testing "given it installed again → admitted"
+        (is (installed? (kubernetes/install-access! (:settings *confined*) admin)))
+        (is (admitted? (polled admitted? #(dry-run own))))))))
+
+(use-fixtures :once with-confined-provider)

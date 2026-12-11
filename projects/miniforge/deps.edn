@@ -108,7 +108,7 @@
         ai.miniforge/patterns {:local/root "../../components/patterns"}
         ;; Workflow compliance scanning (phase-level compliance checks)
         ai.miniforge/workflow-compliance-scanner {:local/root "../../components/workflow-compliance-scanner"}
-        ;; Linter connector (pre-verify lint gate)
+        ;; Linter connector (the CLI's `scan` command)
         ai.miniforge/connector-linter {:local/root "../../components/connector-linter"}
         ai.miniforge/compliance-scanner {:local/root "../../components/compliance-scanner"}
         ai.miniforge/connector {:local/root "../../components/connector"}

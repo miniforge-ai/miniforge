@@ -115,7 +115,7 @@ Where a run's built images are pushed and pulled.
 Miniforge's own records and artifacts, kept outside disposable compute.
 
 1. Ports:
-   1. `LedgerStore` (`agent-environment`, `interface/ledger.clj`):
+   1. `LedgerStore` (`ledger-store`, `interface/protocol.clj`):
       `read-entry`, `write-entry!` (compare-and-set on revision), `entries`.
       Exists.
    2. `ArtifactStore` (`artifact`, `interface/protocols/artifact_store.clj`):
@@ -177,6 +177,9 @@ Where miniforge sends the events it must keep outside its own process.
    refuse any write by a tenant workload.
 7. Conformance covers a rewritten middle record, a rewritten last record
    and deleted newest records, each checked after a restart.
+   `run-conformance` (`audit-sink` interface) runs these checks and a
+   roundtrip against any adapter. The adapter's owner supplies how to open
+   a sink over its storage and how to tamper with what it stores.
 8. Today, event-stream sinks are plain functions called after the
    durable commit, best effort (for example `fleet-sink`). They are not an
    audit sink.

@@ -443,7 +443,14 @@
 
 (def ^{:stratum 0} create-event-trigger
   "Subscribe to an event stream and fire workflows on matching events. Args:
-   [event-stream trigger-config opts]. Returns
+   [event-stream trigger-config opts]; `opts` reach each run, an
+   optional :prepare-run-opts (fn [workflow opts]) in them returns the
+   options for one run of the loaded workflow, an optional
+   :release-run-opts (fn [run-opts]) is called with those options when
+   the run ends, however it ends, and an optional :on-run-failure
+   (fn [run-spec throwable]) is called when a run throws or returns a
+   failed context. Throws an :invalid-input anomaly, before subscribing,
+   when config/workflow/trigger/defaults.edn fails its schema. Returns
    {:subscriber-id keyword :stop-fn (fn [])}."
   configurable/create-event-trigger)
 
@@ -454,8 +461,11 @@
   configurable/create-merge-trigger)
 
 (def ^{:stratum 0} stop-trigger!
-  "Stop a trigger: unsubscribe and cancel pending work. Args:
-   [trigger-handle] (the map returned by create-event-trigger). Returns nil."
+  "Stop a trigger: unsubscribe, cancel its runs, and wait up to
+   :run-stop-timeout-ms (config/workflow/trigger/defaults.edn) for runs
+   already running to end, since a cancelled run still cleans up. Args:
+   [trigger-handle] (the map returned by create-event-trigger). Returns
+   the run-specs of runs still running when the wait ended."
   configurable/stop-trigger!)
 
 (def ^{:stratum 0} load-state-profile-provider

@@ -2,18 +2,25 @@
 ;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.execution-grant.opsv-commit-fixtures
-  (:require [ai.miniforge.effect-transaction.interface :as fx]
+  (:require [ai.miniforge.decision-envelope.interface :as decision]
+            [ai.miniforge.effect-transaction.interface :as fx]
             [ai.miniforge.execution-grant.interface :as grant]
             [ai.miniforge.execution-grant.opsv-scope-fixtures :as fixtures]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
-(defn ^{:stratum 0} proposal [g scope]
-  (let [payload (dissoc scope :effect/id)]
+(defn ^{:stratum 0} proposal
+  "Propose options for `g`, carrying an allowing envelope the runtime signed."
+  [g scope]
+  (let [payload (dissoc scope :effect/id)
+        envelope (fx/sign-envelope (decision/envelope [] [] {:pins/pack-revision "opsv-test"
+                                                             :pins/rule-ids []
+                                                             :pins/event-watermark 0}))]
     {:effect-id (:effect/id scope)
      :effect-class (:grant/effect-class g)
      :grant-id (:grant/id g)
-     :envelope-id (random-uuid)
+     :envelope-id (:envelope/id envelope)
+     :envelope envelope
      :proposal payload}))
 
 (defn ^{:stratum 0} success [] {:effect/outcome :succeeded})

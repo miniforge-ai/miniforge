@@ -112,19 +112,22 @@
     :else :outcome/uncertain))
 
 (defn- ^{:stratum 0} pod-steps
-  "Create the pod in the namespace `placed` names. Once it is created, wait
-   up to the ready timeout and add the readiness steps from a read after
-   the wait, whose exit is not trusted."
+  "Bind the provider's pod access in the namespace `placed` names, then,
+   once bound, create the pod there. Once it is created, wait up to the
+   ready timeout and add the readiness steps from a read after the wait,
+   whose exit is not trusted."
   [settings run isolation placed request]
   (let [runtime (get-in settings [:kubernetes/runtimes isolation])
         namespace (:target/namespace placed)
         pod-name (manifests/pod-name (:target/uid placed))
-        pod (cluster/create! run (manifests/pod-manifest settings runtime placed request))
-        seen (when (cluster/ok? pod)
+        access (cluster/create! run (manifests/pod-access-manifest placed request))
+        pod (when (cluster/ok? access) (cluster/create! run (manifests/pod-manifest settings runtime placed request)))
+        seen (when (and pod (cluster/ok? pod))
                (cluster/await-ready! run namespace pod-name (:kubernetes/ready-timeout-seconds settings))
                (cluster/pod-state run namespace pod-name))]
-    (into [(step/named :step/workload (cluster/created-outcome pod))]
-          (when seen (readiness/steps settings runtime (name isolation) seen)))))
+    (cond-> [(step/named :step/pod-access (cluster/created-outcome access))]
+      pod (conj (step/named :step/workload (cluster/created-outcome pod)))
+      seen (into (readiness/steps settings runtime (name isolation) seen)))))
 
 (defn- ^{:stratum 0} capabilities-of
   "What the settings offer: each isolation level they map, and the ceilings."
@@ -223,11 +226,11 @@
       :else [])))
 
 (defn- ^{:stratum 1} provision
-  "Read the cluster's UID, then create the namespace with its profile hash
-   and the pod; nothing when that UID is unreadable. Once the pod is
-   created, wait up to the ready timeout and add the readiness steps, so a
-   service that never passes its probe fails the acquire. Returns the
-   joined UID."
+  "Read the cluster's UID, then create the namespace with its profile hash,
+   the provider's pod access there, and the pod; nothing when that UID is
+   unreadable. Once the pod is created, wait up to the ready timeout and
+   add the readiness steps, so a service that never passes its probe fails
+   the acquire. Returns the joined UID."
   [{:keys [settings] :as provider} target request]
   (let [run (runner-for provider (deadline-ms settings (:kubernetes/ready-timeout-seconds settings)) :operation)
         isolation (:environment/isolation request)

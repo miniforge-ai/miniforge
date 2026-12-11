@@ -3,6 +3,7 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.phase-opsv.pr-audit-test
   (:require [ai.miniforge.anomaly.interface :as anomaly]
+            [ai.miniforge.effect-transaction.interface :as effect]
             [ai.miniforge.evidence-bundle.interface :as evidence]
             [ai.miniforge.event-stream.interface :as events]
             [ai.miniforge.execution-grant.interface :as grant]
@@ -81,6 +82,8 @@
     (is (every? #(= effect-ref (:opsv/governed-effect %)) audit))
     (is (every? #(= (:evidence/envelope-id effect-ref)
                     (get-in % [:opsv/decision-envelope :envelope/id])) audit))
+    (is (every? #(effect/envelope-signed? (:opsv/decision-envelope %)) audit)
+        "the receipt's copy of the envelope, with a millisecond Date, still verifies")
     (is (= #{effect-ref} (:opsv/governed-effects retained)))
     (is (= #{(:evidence/grant-id effect-ref)} (:opsv/grant-refs retained)))
     (is (every? (:opsv/event-refs retained) (map :event/id audit)))))
