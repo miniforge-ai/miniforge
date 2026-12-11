@@ -54,9 +54,11 @@
 (defn ^{:stratum 0} authorize
   "`{:decision/allowed? b :decision/reason kw :decision/policy-revision s}` from
    `authorizer` for the tenancy ActingContext `acting` taking `action`, one of `actions`,
-   on `resource` (`:resource/tenant-id`, `:resource/owner-id`); else an anomaly. `s` is a
-   `PolicyRevision`. An adapter that allows an action on another tenant's run, or names a
-   revision outside `PolicyRevision`, is refused as invalid adapter output."
+   on `resource` (`:resource/tenant-id`, `:resource/owner-id`, and `:resource/workflow`,
+   `{:workflow/id :workflow/version}`); else an anomaly. A resource without a workflow is
+   invalid input. `s` is a `PolicyRevision`. An adapter that allows an action on another
+   tenant's run, or names a revision outside `PolicyRevision`, is refused as invalid
+   adapter output."
   [authorizer acting action resource]
   (port/authorize authorizer acting action resource))
 

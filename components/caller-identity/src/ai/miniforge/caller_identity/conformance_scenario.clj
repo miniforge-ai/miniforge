@@ -37,6 +37,11 @@
 
 (def ^{:stratum 0} own-runs #{:run/submit :run/read :run/control})
 
+(defn ^{:stratum 0} workflow
+  "The workflow ref the scenario's runs of `workflow-id` name."
+  [workflow-id]
+  {:workflow/id workflow-id :workflow/version "1.0.0"})
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} tenant [label]
@@ -49,8 +54,11 @@
                    :principal/display-name label}]
     {:member/principal principal :member/own-runs own :member/tenant-runs tenant-wide}))
 
-(defn ^{:stratum 1} run [owner tenant-label]
-  {:resource/tenant-id (id tenant-label) :resource/owner-id (id owner)})
+(defn ^{:stratum 1} run
+  "`owner`'s run in `tenant-label` of the workflow `workflow-id`, implement when left out."
+  ([owner tenant-label] (run owner tenant-label "implement"))
+  ([owner tenant-label workflow-id]
+   {:resource/tenant-id (id tenant-label) :resource/owner-id (id owner) :resource/workflow (workflow workflow-id)}))
 
 (def ^{:stratum 1} callers
   {"app-a" #{(id "alice") (id "bob") (id "carol") (id "dave")}

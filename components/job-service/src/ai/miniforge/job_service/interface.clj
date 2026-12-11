@@ -45,10 +45,10 @@
 
 (defn ^{:stratum 0} workflows
   "The published workflows the principal `material` authenticates to may
-   run: the whole catalog when the Authorizer lets it submit a run it would
-   own, else `[]`. The Authorizer's resource names no workflow yet, so it
-   decides for the catalog as a whole. `not-authenticated` when the
-   Authenticator refuses `material`."
+   run: each catalog entry the Authorizer lets it submit a run of, in
+   catalog order, one decision per entry. An Authorizer fault on any entry
+   is the answer. `not-authenticated` when the Authenticator refuses
+   `material`."
   [svc material]
   (ops/workflows svc material))
 
@@ -56,12 +56,12 @@
   "`{:job-service/job j :job-service/created? b}`: the `Job` record of the
    run that `body`, SubmitRequest JSON text, admits under `idempotency-key`
    for the principal `material` authenticates to. In order: authenticate,
-   ask the Authorizer for `:run/submit` on a run the principal would own,
    read the body against the /v1 contract, check that it names a published
-   workflow and asks for no resource above its ceiling, and admit through
-   the store. The tenant and principal come from the authenticated answer;
-   the contract refuses a body naming either. The answer comes only once
-   the store holds the run.
+   workflow, ask the Authorizer for `:run/submit` on a run of that workflow
+   the principal would own, check that it asks for no resource above its
+   ceiling, and admit through the store. The tenant and principal come
+   from the authenticated answer; the contract refuses a body naming
+   either. The answer comes only once the store holds the run.
 
    A retry with the same key and body replays: `created?` is false, and
    the Job is the run as it is now when the Authorizer lets the principal
@@ -69,9 +69,10 @@
    :job-service/created? false}`, the run's id and nothing else. The same
    key with another body is `key-conflict` and admits nothing.
    The key is required; one the store does not take is `invalid-request`.
-   Else a refusal: `not-authenticated`, `forbidden`, `unsupported-version`,
-   `invalid-request`, `unknown-workflow`, `above-ceiling`, or
-   `not-write-ready` when the store does not take the write."
+   Else a refusal: `not-authenticated`, `unsupported-version`,
+   `invalid-request`, `unknown-workflow`, `forbidden` with the decision's
+   reason, `above-ceiling`, or `not-write-ready` when the store does not
+   take the write."
   [svc material idempotency-key body]
   (ops/submit! svc material idempotency-key body))
 

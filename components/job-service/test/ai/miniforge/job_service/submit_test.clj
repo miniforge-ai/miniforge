@@ -180,10 +180,10 @@
               ["alice" "key-1" (f/body "a" (f/asking (f/above :cpu-millicores))) :anomalies.job-service/above-ceiling]
               ["alice" "a key" (f/body "a") :anomalies.job-service/invalid-request]
               ["carol" "key-1" (f/body "a") :anomalies.job-service/forbidden]
-              ["carol" "key-1" (f/body "a" ",\"role\":\"admin\"") :anomalies.job-service/forbidden]
+              ["carol" "key-1" (f/body "a" ",\"role\":\"admin\"") :anomalies.job-service/invalid-request]
               ["frank" "key-1" (f/body "a") :anomalies.job-service/not-authenticated]]
         results (mapv (fn [[who k text _]] (job-service/submit! svc (f/as who) k text)) rows)]
-    (testing "each refusal names its reason, in the order: authenticate, authorize, read the body, admit"
+    (testing "each refusal names its reason, in the order: authenticate, read the body, authorize, admit"
       (is (= (map peek rows) (map anomaly/subtype results))))
     (testing "each refusal answers with a contract error body, and none admits a run"
       (is (every? #(m/validate contract/ErrorBody (f/error-body %)) results))

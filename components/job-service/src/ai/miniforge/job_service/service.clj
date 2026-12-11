@@ -77,7 +77,7 @@
    the run as it is now, so it needs the Authorizer's leave to read the
    run; without it, the answer holds only the run id."
   [svc acting {:job-store/keys [run created?]}]
-  (let [may-read (when-not created? (access/allowed svc acting :run/read (access/own-run acting)))
+  (let [may-read (when-not created? (access/allowed svc acting :run/read (access/own-run acting (:run/workflow run))))
         id-only {:job-service/run-id (:run/id run) :job-service/created? false}]
     (cond
       (= :anomalies.job-service/forbidden (anomaly/subtype may-read)) id-only
@@ -112,14 +112,15 @@
       (not= (str (:acting/tenant-id acting)) (first (:job-store/scope stored))) unseen
       :else stored)))
 
-(defn ^{:stratum 0} workflows
-  [svc material]
-  (anomaly/let-ok [acting (access/acting svc material)]
-    (let [decision (access/allowed svc acting :run/submit (access/own-run acting))]
-      (cond
-        (= :anomalies.job-service/forbidden (anomaly/subtype decision)) []
-        (anomaly/anomaly? decision) decision
-        :else (:workflows svc)))))
+(defn ^{:stratum 0} usable
+  "`found` with `descriptor` when the Authorizer lets `acting` submit a run
+   of it; else `found` when it does not; else its fault, ending the reduce."
+  [svc acting found descriptor]
+  (let [decision (access/allowed svc acting :run/submit (access/own-run acting descriptor))]
+    (cond
+      (= :anomalies.job-service/forbidden (anomaly/subtype decision)) found
+      (anomaly/anomaly? decision) (reduced decision)
+      :else (conj found descriptor))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -134,9 +135,9 @@
 (defn ^{:stratum 1} submit!
   [svc material idempotency-key body]
   (anomaly/let-ok [acting (access/acting svc material)
-                   decision (access/allowed svc acting :run/submit (access/own-run acting))
                    request (requested body)
                    _ (published (:workflows svc) (:workflow request))
+                   decision (access/allowed svc acting :run/submit (access/own-run acting (:workflow request)))
                    _ (ceiling/above (:ceilings svc) (:resources request))
                    pending (submission svc acting decision idempotency-key request)
                    admitted (created (injected/called :store job-store/create-run! (:store svc) pending))]
@@ -148,8 +149,13 @@
    `forbidden` when the read is denied."
   [svc acting run-id]
   (anomaly/let-ok [stored (visible (injected/called :store job-store/read-run (:store svc) run-id) acting run-id)
-                   _ (access/allowed svc acting :run/read (access/run-in (:job-store/scope stored)))]
+                   _ (access/allowed svc acting :run/read (access/run-in stored))]
     stored))
+
+(defn ^{:stratum 1} workflows
+  [svc material]
+  (anomaly/let-ok [acting (access/acting svc material)]
+    (reduce (partial usable svc acting) [] (:workflows svc))))
 
 (defn ^{:stratum 1} readiness
   [{:keys [store]}]

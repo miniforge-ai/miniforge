@@ -17,7 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.caller-identity.schema
   "The values that cross the two identity ports: authentication material, the
-   authenticated caller and principal, run actions, the run acted on, and a decision."
+   authenticated caller and principal, run actions, the run acted on and its workflow,
+   and a decision."
   (:require
    [ai.miniforge.tenancy.interface :as tenancy]
    [clojure.string :as str]))
@@ -40,15 +41,15 @@
    acts for; each adapter adds, and checks, the keys it authenticates with."
   [:map [:material/principal-id :uuid]])
 
-(def ^{:stratum 0} Resource
-  "CLOSED. The run an action is on: its tenant and the principal that owns it."
-  [:map {:closed true}
-   [:resource/tenant-id :uuid]
-   [:resource/owner-id :uuid]])
-
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} Action (into [:enum] actions))
+
+(def ^{:stratum 1} WorkflowRef
+  "CLOSED. The published workflow a run runs, by id and version."
+  [:map {:closed true}
+   [:workflow/id NonBlank]
+   [:workflow/version NonBlank]])
 
 (def ^{:stratum 1} PolicyRevision
   "Opaque to miniforge: whatever the adapter names its policy version with, such as a
@@ -65,6 +66,15 @@
    [:identity/principal tenancy/Principal]])
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(def ^{:stratum 2} Resource
+  "CLOSED. The run an action is on: its tenant, the principal that owns it,
+   and the workflow it runs. Every run action names a workflow, so a call
+   that leaves it out is refused rather than decided for every workflow."
+  [:map {:closed true}
+   [:resource/tenant-id :uuid]
+   [:resource/owner-id :uuid]
+   [:resource/workflow WorkflowRef]])
 
 (def ^{:stratum 2} Decision
   "CLOSED. Whether the action is allowed, why, and the policy revision that decided it."

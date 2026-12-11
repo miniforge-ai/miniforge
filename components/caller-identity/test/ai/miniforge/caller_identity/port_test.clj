@@ -56,7 +56,7 @@
    "a trailing newline" ["r1\n" false]
    "no characters" ["" false]})
 
-(def ^{:stratum 0} run {:resource/tenant-id (s/id "tenant-a") :resource/owner-id (s/id "alice")})
+(def ^{:stratum 0} run (s/run "alice" "tenant-a"))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -92,6 +92,10 @@
     (is (= failed (anomaly/subtype (ci/authenticate {} material))))
     (is (= decision (authorize decision :run/read)))
     (is (= invalid (anomaly/subtype (authorize decision :job/delete))))
+    (testing "a run with no workflow, or a blank workflow id, is invalid input"
+      (is (= [invalid invalid]
+             (map #(anomaly/subtype (ci/authorize (stub decision) acting :run/read %))
+                  [(dissoc run :resource/workflow) (assoc-in run [:resource/workflow :workflow/id] " ")]))))
     (is (= invalid-output (anomaly/subtype (authorize (dissoc decision :decision/policy-revision) :run/read))))
     (is (= invalid-output (anomaly/subtype (ci/authorize (stub decision) acting :run/read
                                                          (assoc run :resource/tenant-id (s/id "tenant-b"))))))
