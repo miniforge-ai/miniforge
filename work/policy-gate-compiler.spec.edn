@@ -43,15 +43,16 @@
 ;;
 ;; What remains: the :lint capability wraps gate :lint, which runs the
 ;; linters a repository declares as :lint/linters in .miniforge/config.edn
-;; over the checkout's changed files (this repo declares clj-kondo); it
-;; reports a failing linter's output whole, not per-finding §3.3.1 maps,
-;; and passes a repo that declares none. The :format capability compares against
+;; over the checkout's changed files (this repo declares clj-kondo). It
+;; passes a repo that declares none unless that repo sets :lint/required?
+;; true. It reports a failing linter's output whole, not per-finding
+;; §3.3.1 maps. The :format capability compares against
 ;; :artifact/formatted-content or an injected :format-check-fn that nothing
 ;; in production injects, so it never runs cljfmt. No pack rule can declare
 ;; a capability: mdc_compiler.rule-config/build-detection-config emits only
 ;; :content-scan or :custom.
 
-{:spec/title "Bind policy-pack :lint and :format capabilities to clj-kondo and cljfmt"
+{:spec/title "Report declared-linter findings per finding, and bind :format to cljfmt"
 
  :spec/description
  "The rule -> check-fn compiler and the capability registry exist (see
@@ -60,15 +61,22 @@
   fail a run.
 
   GROUP 2: Mechanical capabilities run their tools
-  - :lint runs clj-kondo over the changed files' content carried in
-    `artifacts` and maps each finding to an N4 §3.3.1 finding
+  - :lint runs the linters the repository declares, through gate :lint,
+    over the file a rule's artifact names. It never names a tool: what
+    runs is the repository's declaration, which may name no Clojure
+    linter at all. A declared linter may name the connector-linter
+    mapping its output follows (for example `:output :clj-kondo`, read by
+    connector-linter `get-mapping` and `apply-mapping`). For such a linter,
+    each error-level finding becomes an N4 §3.3.1 finding
     (:violation/rule-id, :violation/severity from the rule,
     :violation/message, :violation/auto-fixable?, :violation/remediation,
-    :violation/location); the gate runtime completes it into a violation.
+    :violation/location from the finding's file and line). A linter with
+    no mapping reports its output whole as one finding, as gate :lint does
+    now. The gate runtime completes each finding into a violation.
   - :format runs cljfmt check (or a production-injected
     :format-check-fn backed by it) over the content in `artifacts` and
     reports each unformatted file as a §3.3.1 finding.
-  - A tool that is missing, errors, or exceeds the N4 §3.5.2 per-rule
+  - A declared linter or other tool that is missing, errors, or exceeds the N4 §3.5.2 per-rule
     timeout is a §3.5.1 rule failure: a violation with :failure/class and
     :violation/auto-fixable? false. Never a pass, never a stub fallback.
   - :poly-check and :bb-load exist as capabilities, or leave this scope.
@@ -86,6 +94,8 @@
  {:type :feature
   :scope ["components/policy-pack/src"
           "components/gate/src"
+          "components/connector-linter/src"
+          ".miniforge/config.edn"
           "components/loop/src"
           "components/semantic-analyzer/src"
           "components/phase/resources/packs"
@@ -93,29 +103,31 @@
 
  :spec/constraints
  ["Conform to N4 §3.1: every check-fn is (fn [artifacts context] -> {:passed? :violations :metadata})"
-  "Capability check-fns MUST be pure and deterministic per N4 §3.1.1: they read only `artifacts` and `context`, never the live working tree"
+  "Capability check-fns read only `artifacts` and `context`, never the live working tree (N4 §3.1.1), with one scoped exception: the :lint capability may run the repository's declared linters, read-only, over the checkout at the task's base commit. It must return equal results for identical artifacts, checkout, base commit and linter, and have no other side effects. N4 §3.1.1 does not yet state this exception; n4-tool-backed-capabilities.spec.edn tracks the amendment"
   "A check-fn that throws, times out, or returns a malformed result fails closed per N4 §3.5.1, within the §3.5.2 per-rule timeout"
   "Check-fns return N4 §3.3.1 findings; the gate runtime completes them into violations"
   "No ENABLED rule may compile to a no-op (nil/never-violates) check-fn; an unbindable enabled rule fails compilation loudly"
   "Rule :severity is preserved end-to-end onto the produced violations (no downgrade in the compiler)"
-  "Mechanical capabilities wrap the EXISTING tool gates (clj-kondo, cljfmt, poly, bb-load, no-secrets) — do not reimplement linters"
+  "Mechanical capabilities wrap the EXISTING tool gates (gate :lint over the declared linters, cljfmt, poly, bb-load, no-secrets) — do not reimplement linters or their output parsers"
+  "Never hard-code a linter in the :lint capability: what it runs comes only from the repository's :lint/linters declaration"
   "Compiler changes are additive: do not break the existing :behavioral gate / policy-pack check-artifact callers"
   "Exceptions are data at component interfaces — the compiler returns anomalies, not throws, except at boundaries"]
 
  :spec/acceptance-criteria
  ["A unit test feeds a sample artifact with a DRY/duplication violation to one of the shipped pack's rules (not a literal-text content-scan fixture) and its check-fn returns :passed? false with a violation naming the rule-id"
-  "A :capability :lint rule binds to clj-kondo and a lint error surfaces as an N4 violation with the rule's :severity"
+  "In a repository that declares clj-kondo with `:output :clj-kondo`, a :capability :lint rule turns each clj-kondo error in the named file into its own N4 violation with the rule's :severity and the error's file and line"
+  "A :capability :lint rule over a declared linter with no output mapping yields one violation carrying the linter's whole output"
   "A :capability :format rule binds to cljfmt and an unformatted artifact yields a violation"
   "The compiled standards pack contains at least one enabled :capability :lint rule and one :capability :format rule"
-  "Capability-backed check-fns are deterministic (N4 §3.1.1, §3.5.4): called twice on identical artifacts they return equal results"
-  "With clj-kondo missing or timing out, a :capability :lint rule yields an N4 §3.5.1 rule-failure violation, not a pass"
+  "Capability-backed check-fns are deterministic (N4 §3.1.1, §3.5.4): called twice on identical artifacts (and, for :lint, the same checkout and base commit) they return equal results"
+  "With a declared linter missing or timing out, a :capability :lint rule yields an N4 §3.5.1 rule-failure violation, not a pass"
   "Every compiled :capability rule carries :rule/applies-to and :rule/provenance, and compilation preserves its declared :rule/enforceability"]
 
  :spec/priority
  {:tier :blocker
   :axes #{:correctness :dogfood-enabler :observation}
   :theme :policy-enforcement
-  :rationale "The compiler binds every rule, but no lint or format rule reaches a real tool, so a run still cannot fail for the lint and format defects PR #979 shipped."
+  :rationale "The compiler binds every rule, but no pack rule can declare the :lint or :format capability, and :format reaches no real tool, so a pack rule still cannot fail a run for the lint and format defects PR #979 shipped."
   :blocks []
   :blocked-by []}
 

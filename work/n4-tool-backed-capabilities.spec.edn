@@ -1,0 +1,54 @@
+;; =============================================================================
+;; Spec: Amend N4 §3.1.1 for a capability that runs a declared tool
+;; =============================================================================
+;;
+;; Why this exists: N4 §3.1.1 says a check function MUST be pure (no side
+;; effects) and deterministic. The :lint capability wraps gate :lint, which
+;; runs the linters a repository declares as :lint/linters in
+;; .miniforge/config.edn, read at the task's base commit, as processes over
+;; the checkout. This repository's clj-kondo task (`bb lint:kondo-files`)
+;; also builds its call cache from the workspace's sources, which is how it
+;; catches a wrong-arity call into an unchanged namespace. So the
+;; capability is deterministic for a given checkout, base
+;; commit and linter, but it is not pure. policy-gate-compiler.spec.edn
+;; adopts a scoped exception for it; the canon does not yet state one.
+
+{:spec/title "Amend N4 §3.1.1 to allow a capability that runs a repository's declared tool"
+
+ :spec/description
+ "Amend N4 §3.1.1 so a tool-backed capability conforms. The exception it
+  states: the capability may run a tool the repository declares (today
+  the :lint capability's :lint/linters), read-only, over the checkout at
+  the task's base commit. It writes nothing in the checkout and has no
+  other side effects. Determinism for such a capability means equal
+  results for identical artifacts, checkout, base commit and tool. Every
+  other check function stays pure and reads only `artifacts` and
+  `context`.
+
+  Then point policy-gate-compiler.spec.edn's purity constraint at the
+  amended section in place of this spec."
+
+ :spec/intent
+ {:type :docs
+  :scope ["specs/normative/N4-policy-packs.md"
+          "work/policy-gate-compiler.spec.edn"]}
+
+ :spec/constraints
+ ["Amend the normative spec as foundations/specification-standards requires (version and changelog)"
+  "The exception covers only tools the repository declares, read at the task's base commit; a pack cannot use it to run a tool of its own"
+  "Do not weaken §3.5.1 fail-closed: a declared tool that is missing, errors or times out is still a rule failure"]
+
+ :spec/acceptance-criteria
+ ["N4 §3.1.1 states the exception: a capability may run a tool the repository declares, read-only, over the checkout at the task's base commit"
+  "N4 §3.1.1 defines determinism for such a capability as equal results for identical artifacts, checkout, base commit and tool"
+  "work/policy-gate-compiler.spec.edn's purity constraint cites the amended N4 section, not this spec"]
+
+ :spec/priority
+ {:tier :medium
+  :axes #{:correctness}
+  :theme :policy-enforcement
+  :rationale "The :lint capability already runs declared linters over the checkout; until N4 says so, the canon and the code disagree."
+  :blocks []
+  :blocked-by []}
+
+ :spec/workflow-type :canonical-sdlc}
