@@ -71,7 +71,7 @@
         w (fx/world (make-provider time) :isolation/shared-kernel)
         c (faults/controller-over w (get-in w [:c :controller/ledger])
                                   (merge {:clock #(deref time) :sleep! pause} options))
-        timed (assoc w :c c :time time :slept slept)]
+        timed (assoc w :c c :slept slept)]
     (assoc timed :lease (:environment/lease (fx/acquire timed (:a timed) (fx/request timed (:a timed)))))))
 
 (defn- ^{:stratum 0} judge [w decl & [exit-code]] (env/judge! (:c w) (:a w) (:lease w) decl exit-code))

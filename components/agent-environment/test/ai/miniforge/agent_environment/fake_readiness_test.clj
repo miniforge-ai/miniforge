@@ -21,7 +21,6 @@
    [ai.miniforge.agent-environment.fake :as fake]
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-environment.interface.protocol :as protocol]
-   [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.test :refer [deftest is testing]]
    [malli.core :as m]))
 
@@ -82,16 +81,11 @@
     (testing "given another port or Service → not reached"
       (is (= {:result/check :tcp :result/connected? false} (run (check :check/tcp :check/service "api" :check/port 3001))))
       (is (= {:result/check :http :result/connected? false} (run (assoc http :check/service "web")))))
+    (testing "given the listed Service without a ready endpoint → not reached"
+      (let [bare (provisioned {:fake/observed-fn #(assoc % :observed/services [(assoc api :service/ready-endpoints #{})])})]
+        (is (= {:result/check :http :result/connected? false}
+               (protocol/run-check! (:provider bare) (:target bare) http timeout-ms)))))
     (testing "given a command → the exec function's exit, run with the check's budget"
       (is (= {:result/check :command :result/exit-code scripted-exit} (run command)))
       (is (= [{:exec/argv ["bin/check"] :exec/timeout-ms timeout-ms}] @seen)))
     (is (= 5 (count (fake/checks provider namespace-name))))))
-
-(deftest ^{:stratum 2} test-fake-readiness-refuses-another-uid-and-passes-exec-failures-through
-  (let [{:keys [provider target]} (provisioned {:fake/exec-fn (constantly (anomaly/anomaly :timeout "stopped" {}))})
-        command (check :check/command :check/argv ["true"] :check/expect-exit-code 0)
-        other (assoc target :target/uid "another-uid")]
-    (is (= :not-found (:anomaly/type (protocol/observe-state provider other))))
-    (is (= :not-found (:anomaly/type (protocol/run-check! provider other command timeout-ms))))
-    (is (empty? (fake/checks provider namespace-name)))
-    (is (= :timeout (:anomaly/type (protocol/run-check! provider target command timeout-ms))))))

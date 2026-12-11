@@ -1,0 +1,177 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(agent-environment): judge readiness through the controller
+
+## Overview
+
+For issue #2511, PR 2 of 5: the controller runs the readiness judge. A provider now supplies two more
+things behind a port: one read of an environment's state, and a way to run one declared check. The
+controller's new `judge!` reads the leased environment's state, runs every check the requester
+declared, and hands both to the classifier from #2752, which returns the verdict and its exit code.
+A snapshot that is not ready is taken again after a pause, within bounds set in EDN config.
+
+API surface class 1: in-process EDN. The fake provider implements the port; the Kubernetes provider
+does in PR 3.
+
+## Layer
+
+Domain and adapter: `agent-environment` (controller, fake provider, conformance suite) gains a
+dependency on `agent-environment-readiness`. Both are opt-in, in the `agent-environments` project
+only. Base branch: `main`.
+
+## Motivation
+
+PR #2752 defined what ready means and how one snapshot is classified, but nothing ran a check or
+read an environment. The judge has to run inside the controller: the checks run commands and images in
+the run's environment, so they need the same lease, ledger record and live grant as `exec!`, and
+the verdict must name the environment the lease names, not one the provider was pointed at by
+mistake.
+
+## Changes in Detail
+
+1. `interface/protocol`: a second protocol, `ReadinessProvider`, beside `EnvironmentProvider`:
+   1. `observe-state`: one read of the environment as an `ObservedState` from #2752;
+   2. `run-check!`: run one declared check for at most a given number of milliseconds and return its
+      check result, or an anomaly marked as for `exec!` when its end was unseen.
+
+   Both refuse a target whose UID is not the environment's. A separate protocol leaves the Kubernetes
+   provider working unchanged until it implements the port in PR 3.
+2. `fake`: the fake implements the port. It reads an environment as empty and ready, unless
+   `:fake/observed-fn` maps that read to another. An HTTP or TCP check reaches only a Service the read
+   lists with a ready endpoint on the check's port; a command or image check runs its argv through the
+   exec function. `fake/checks` lists the checks run in a namespace.
+3. `judge_settings` and `resources/config/agent-environment/judge.edn`: the judge's bounds as config
+   (rule 007): `:judge/max-timeout-seconds` 900, `:judge/max-attempts` 60,
+   `:judge/retry-interval-seconds` 15. A controller's `:judge` option overrides any of them;
+   `create-controller` checks the merged map against a closed schema, so a value that is not a
+   positive integer, or an unknown key, is invalid input naming the key.
+4. `controller`: a `:sleep!` option, the wait between snapshots (default: `pause`, which sleeps the
+   calling thread and returns false when interrupted, with the interrupt flag set again).
+5. `lifecycle/judge` and `interface/judge!`: `(judge! controller acting lease declaration
+   command-exit-code)` returns the Verdict, or a refusal or failure anomaly. Each snapshot:
+   1. reads the state; one naming another environment UID is refused, `uid-mismatch`, before any
+      check runs;
+   2. runs the checks in order, each for its own timeout or what is left before the deadline (the
+      declaration's timeout, capped by `:judge/max-timeout-seconds`). A check not started by then
+      has no result, which the classifier reads as `readiness-timeout`;
+   3. classifies the state and results with the exit code.
+
+   A provider anomaly ends the call. A snapshot that is not ready is taken again after the retry
+   interval while an attempt is left and more time than the interval remains; after each pause the
+   entry, lease, state, principal and live grant are checked again, so a cancel or a revoked grant
+   during the wait ends the call with its refusal. A pause cut short returns the verdict so far.
+6. Wiring: `:environment/judge` joins the receipt operations, is admitted only while provisioned,
+   records its admission in the ledger, and needs the acquire's grant to still authorize it, as exec
+   does. A provider without the port is refused, `readiness-unsupported`, before any ledger change.
+   The receipt carries the verdict's reason.
+7. `conformance/run-readiness` and `interface/run-readiness-conformance`: the port's suite, with
+   `run-conformance`'s options and result shape:
+   1. `judge-reads-state-and-runs-checks`: a ready environment is judged ready by a command check,
+      and not ready, `check-failed`, by a TCP check on a Service it does not have;
+   2. `readiness-port-refuses-another-uid`: both port operations refuse a target with another UID;
+   3. receipts valid and unqualified, and cleanup confirmed, as in `run`.
+
+## Design Notes
+
+One operation, `judge!`, rather than separate check and observe operations on the controller: nothing
+calls either alone, and a verdict needs both under one admission, one deadline and one UID check.
+The port keeps them as two provider calls, so a provider reads the cluster once per snapshot and runs
+each check on its own timeout.
+
+The port is a second protocol rather than two more methods on `EnvironmentProvider`. The Kubernetes
+provider keeps compiling and passing `run-conformance` unchanged; `judge!` refuses a provider without
+the port. `run-readiness` is a separate suite for the same reason: the cluster conformance test
+requires every `run-conformance` check to pass, so it joins that test when the Kubernetes provider
+implements the port in PR 3.
+
+The judge reads the state before it runs any check, and compares the state's environment UID with the
+lease's. A provider that answered for a recreated namespace is refused before a check reaches it.
+
+The deadline is per call, not per snapshot: the declaration's timeout is how long the requester will
+wait for ready. `:judge/max-timeout-seconds` caps it so one call cannot hold its admission
+indefinitely. A check runs for the smaller of its own timeout and what is left, and a check that would
+start after the deadline does not run, so its missing result decides `readiness-timeout`.
+
+The judge retries any verdict that is not ready, as #2752 left that choice to the caller. Some
+reasons, such as `command-failed` or `job-failed`, will not change on their own, and a retry only
+spends the wait; see the limits below.
+
+The receipt's reason is the verdict's reason, such as `:reason/check-failed`, on an applied receipt:
+the judge ran, and the verdict is its result. Refusals and provider failures are receipted refused or
+failed as for any leased call.
+
+Limits of this change:
+
+1. Only the fake implements the port. The Kubernetes provider's observer and check runner are PR 3.
+2. Every not-ready reason is retried until the attempts or the deadline end the call.
+3. The verdict reports only the last snapshot; earlier snapshots leave no record but the checks the
+   provider ran.
+4. Checks run in declaration order, one at a time.
+
+## Testing Plan
+
+1. `fake_readiness_test`: the fake reads an empty environment as a valid, ready `ObservedState` with the
+   target's UID and namespace, or what `:fake/observed-fn` makes it. HTTP and TCP checks reach a
+   listed Service only on its port and only with a ready endpoint; another port or Service is not
+   reached. A command check returns the exec function's exit and passes the timeout through.
+2. `judge_settings_test`: the shipped bounds are valid; one override merges over them. Refused, naming
+   the key: an attempt count of 0, a fractional interval, a nil timeout, a misspelled key, and a
+   `:judge` that is not a map. The default pause returns false when the thread is interrupted and
+   leaves the interrupt flag set.
+3. `judge_test`, on a fake clock:
+   1. a ready environment is judged ready from its state and both checks, in order; the verdict and
+      receipt are valid, and no admission is left in flight. A nonzero command exit gives
+      `command-failed` (87), on the receipt too;
+   2. checks share the deadline: with 20-second checks and a 30-second declaration the second gets
+      10 seconds and the third none (`readiness-timeout`, 86); a 25-second cap bounds a 900-second
+      declaration;
+   3. a provider without the port is refused, `readiness-unsupported`; a state naming another UID is
+      refused, `uid-mismatch`, and no check runs;
+   4. a namespace gone from the provider fails the call and clears its admission; a state that fails
+      its schema gives the classifier's `invalid-evidence`; a check whose end was unseen keeps the
+      admission in flight and is not retried;
+   5. invalid input (no checks, a string exit code) is refused with no receipt;
+   6. a snapshot not ready is taken again after the interval and then ready; the attempts, the
+      deadline and the cap each end the retries with the last verdict (`dependency-unready`, 84),
+      after the expected pauses;
+   7. a pause cut short returns the verdict so far; a cancel or a grant revocation during the pause
+      ends the call refused, `environment-cancelled` or `grant-inactive`, with nothing in flight.
+4. `readiness_conformance_test`: the fake passes `run-readiness`. A provider without the port fails
+   both port checks while cleanup and receipts still pass; a fake that reaches the absent Service
+   fails the judge check, as does one whose every check fails; a port that runs a check for another
+   UID fails the UID check.
+5. The component's whole suite, run in one JVM: 215 tests, 894 assertions, no failures. The
+   existing tests pass unchanged.
+6. Mutations, one at a time in one JVM, each reverted byte-identical: 31 mutants, each caught. In
+   the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
+   exit code and the receipt reason; swap the check timeout's `min` for `max`; run a check past the
+   deadline; swallow a provider anomaly; ignore the cap; allow one attempt too many or a pause with
+   no time after it; retry an anomaly; and ignore a pause cut short. In the wiring they skip the port
+   check, admit judging a cancelled environment and drop its grant check. In the fake they ignore
+   the UID in either port operation, a Service's port or its endpoints, and the check timeout. In
+   the settings they open the schema, allow zero attempts, reverse the override merge and skip the
+   check in `create-controller`; one clears the interrupt flag in `pause`. In the suite they accept
+   any verdict for the absent Service, any ready verdict, any answer for another UID, and return no
+   port checks.
+7. clj-kondo and stratum-lint are clean.
+
+## Deployment Plan
+
+Nothing deploys. The components are opt-in, and only the fake implements the port.
+
+## Related Issues/PRs
+
+Issue #2511; parent tracker issue #2439. Builds on #2752.
+
+## Checklist
+
+- [x] Readiness port beside the provider protocol, implemented by the fake
+- [x] Judge bounds in EDN config, validated when the controller is created
+- [x] `judge!` with retries, deadline and re-checked admission
+- [x] Readiness conformance suite, passed by the fake
+- [ ] Gate 1 and gate 2 reviews before the first push
+- [ ] CI green, Copilot threads resolved, squash-merged

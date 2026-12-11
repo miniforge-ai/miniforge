@@ -19,6 +19,7 @@
   "Synthetic tenants, grants and requests the conformance checks run on.
    A world is one fresh controller with its own receipt log."
   (:require
+   [ai.miniforge.agent-environment-readiness.interface :as readiness]
    [ai.miniforge.agent-environment.controller :as controller]
    [ai.miniforge.agent-environment.ledger :as ledger]
    [ai.miniforge.agent-environment.ledger.memory :as memory-ledger]
@@ -59,6 +60,17 @@
 (def ^{:stratum 0} probe-text
   "Content a write then read must return unchanged."
   "conformance probe")
+
+(def ^{:stratum 0} passing-check "A readiness check every environment image passes."
+  {:check/name :conformance-true :check/kind :check/command :check/timeout-seconds 30 :check/argv ["true"]
+   :check/expect-exit-code 0})
+
+(def ^{:stratum 0} absent-check "A readiness check on a Service no environment has."
+  {:check/name :conformance-absent :check/kind :check/tcp :check/timeout-seconds 5
+   :check/service "mf-conformance-absent" :check/port 80})
+
+(defn ^{:stratum 0} declaring [& checks]
+  {:declaration/contract readiness/contract-version :declaration/timeout-seconds 60 :declaration/checks (vec checks)})
 
 (defn ^{:stratum 0} acting-for [tenant-name now]
   (tenancy/establish-acting (tenancy/operator-identity tenant-name now) now))

@@ -326,3 +326,8 @@
    Returns one `{:check/id :check/outcome :check/detail}` per check."
   [opts]
   (conformance/run opts))
+
+(defn ^{:stratum 0} run-readiness-conformance
+  "Run the readiness port's suite: `run-conformance`'s options and result shape."
+  [opts]
+  (conformance/run-readiness opts))

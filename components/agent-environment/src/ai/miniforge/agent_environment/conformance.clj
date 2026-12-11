@@ -21,6 +21,7 @@
    grants. A check with no fixture from the provider is unrun, never passed."
   (:require
    [ai.miniforge.agent-environment.conformance.fixtures :as fx]
+   [ai.miniforge.agent-environment.interface.protocol :as protocol]
    [ai.miniforge.agent-environment.lifecycle :as lifecycle]
    [ai.miniforge.agent-environment.schema :as schema]
    [ai.miniforge.anomaly.interface :as anomaly]
@@ -120,6 +121,29 @@
                     (= 1 (count (fx/outcomes w :environment/release))))
                {:acquire (fx/outcomes w :environment/acquire) :release (fx/outcomes w :environment/release)})))
 
+(defn- ^{:stratum 0} judged
+  "A ready environment is judged ready, and not ready by a check on a Service it lacks."
+  [{:keys [c a] :as w} await-ready]
+  (let [lease (:environment/lease (fx/acquire w a (fx/request w a)))
+        _ (await-ready #(lifecycle/readiness c a lease))
+        ready (lifecycle/judge! c a lease (fx/declaring fx/passing-check) 0)
+        once (assoc-in c [:controller/judge :judge/max-attempts] 1)
+        absent (lifecycle/judge! once a lease (fx/declaring fx/passing-check fx/absent-check) 0)]
+    (fx/result :check/judge-reads-state-and-runs-checks
+               (and (true? (:readiness/ready? ready)) (= :reason/check-failed (:readiness/reason absent))
+                    (= [:outcome/applied :outcome/applied] (fx/outcomes w :environment/judge)))
+               {:ready ready :absent absent})))
+
+(defn- ^{:stratum 0} readiness-port-fenced
+  "The port refuses a target whose UID is not the environment's."
+  [w]
+  (let [env (fx/acquire w (:a w) (fx/request w (:a w)))
+        other {:target/namespace (:environment/namespace env) :target/uid "conformance-other-uid"
+               :target/generation (get-in env [:environment/lease :lease/generation])}
+        p (get-in w [:c :controller/provider])
+        answers [(protocol/observe-state p other) (protocol/run-check! p other fx/passing-check fx/exec-timeout-ms)]]
+    (fx/result :check/readiness-port-refuses-another-uid (every? anomaly/anomaly? answers) {:answers answers})))
+
 (defn- ^{:stratum 0} receipts-unqualified [worlds]
   (let [all (mapcat (comp deref :receipts) worlds)
         bad (remove #(and (m/validate schema/Receipt %) (= :profile/unqualified (:receipt/profile %))) all)]
@@ -169,3 +193,12 @@
         (cond-> (nil? partial-world) (conj (unrun :check/partial-provisioning-receipts)))
         (conj (receipts-unqualified worlds))
         (conj (cleanup-confirmed (mapv second outcomes))))))
+
+(defn ^{:stratum 1} run-readiness
+  "The readiness port's suite, apart from `run` until every provider has the port; `run`'s options and shape."
+  [{:keys [make-provider] :as opts}]
+  (let [fresh #(fx/world (make-provider) (get opts :isolation default-isolation))
+        runs [[:check/judge-reads-state-and-runs-checks #(judged % (get opts :await-ready call-once)) (fresh)]
+              [:check/readiness-port-refuses-another-uid readiness-port-fenced (fresh)]]
+        outcomes (mapv checked runs)]
+    (conj (mapv first outcomes) (receipts-unqualified (mapv last runs)) (cleanup-confirmed (mapv second outcomes)))))
