@@ -19,6 +19,7 @@
   (:require
    [ai.miniforge.agent-environment-kubernetes.enforcement :as enforcement]
    [ai.miniforge.agent-environment-kubernetes.fixtures :as fx]
+   [ai.miniforge.agent-environment-kubernetes.manifests :as manifests]
    [ai.miniforge.anomaly.interface :as anomaly]
    [cheshire.core :as json]
    [clojure.string :as str]
@@ -41,6 +42,16 @@
   [answers]
   (let [left (atom answers)]
     (fn [] (let [answer (first @left)] (swap! left rest) answer))))
+
+(deftest ^{:stratum 0} test-the-check-pod-probe-is-a-check-pod-the-provider-could-make
+  (let [probe (:probe/manifest (first (filter #(= "miniforge-agent-environment-check-pods" (:probe/policy %))
+                                              (enforcement/requests "ns" (fx/settings)))))]
+    (testing "labelled as a readiness check at the first isolation level offered, placed for it, with no owner"
+      (is (= ["true" "dedicated-kernel" fx/kata fx/kata-nodes nil "ns"]
+             [(get-in probe [:metadata :labels manifests/check-label]) (get-in probe [:metadata :labels "miniforge.ai/isolation"])
+              (get-in probe [:spec :runtimeClassName]) (get-in probe [:spec :nodeSelector])
+              (get-in probe [:metadata :ownerReferences]) (get-in probe [:metadata :namespace])])))
+    (is (= (:kubernetes/check-image (fx/settings)) (get-in probe [:spec :containers 0 :image])))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -127,9 +138,9 @@
         failure (checked calls pauses [])
         [namespace-create binding-create] (take 2 @calls)
         dry-runs (filter dry-run? @calls)]
-    (testing "given every request refused by its policy → passed after three rounds of four"
+    (testing "given every request refused by its policy → passed after three rounds of five"
       (is (nil? failure))
-      (is (= 12 (count dry-runs)))
+      (is (= 15 (count dry-runs)))
       (is (= "true" (get-in (json/parse-string (:stdin (last dry-runs))) ["metadata" "labels" "miniforge.ai/parameter-probe"])))
       (is (= [1000 1000] @pauses)))
     (testing "the namespace labelled as the provider's and the check's, then the probe's pod access there"

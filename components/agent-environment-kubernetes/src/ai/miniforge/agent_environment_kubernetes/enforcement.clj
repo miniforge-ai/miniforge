@@ -75,28 +75,24 @@
     (and (str/includes? err "ValidatingAdmissionPolicy 'miniforge-agent-environment-provider-pods'")
          (or (str/includes? err "parameter probe") (str/includes? err "no params found")))))
 
-(defn ^{:stratum 0} requests
-  "What the probe account asks for in the check's namespace `ns`, each with
-   the policy that must refuse it and part of that refusal's message: a
-   namespace not labelled as the provider's; a binding of the pod access
-   role to another account; and a pod within the restricted standard that
-   names no isolation level, on the image `settings` name."
+(defn ^{:stratum 0} check-pod-request
+  "The request only the check-pod policy refuses: a readiness check's pod in
+   `ns` as the provider makes one, at the first isolation level `settings`
+   offer, with no owner, since only the provider may make such a pod."
   [ns settings]
-  [{:probe/policy "miniforge-agent-environment-provider"
-    :probe/message "the provider may create only namespaces labelled as its own"
-    :probe/manifest {:apiVersion "v1" :kind "Namespace" :metadata {:generateName "miniforge-agent-environment-unlabelled-"}}}
-   {:probe/policy "miniforge-agent-environment-provider-rolebindings"
-    :probe/message "the provider may bind its pod access role only to its own account"
-    :probe/manifest (assoc (manifests/pod-access-binding ns {}) :subjects [{:kind "ServiceAccount" :name "default" :namespace ns}])}
-   {:probe/policy "miniforge-agent-environment-provider-pods"
-    :probe/message "the provider may create only pods labelled with an isolation level"
-    :probe/manifest {:apiVersion "v1"
-                     :kind "Pod"
-                     :metadata {:generateName "probe-" :namespace ns}
-                     :spec {:automountServiceAccountToken false
-                            :securityContext manifests/pod-security
-                            :containers [{:name "probe" :image (:kubernetes/image settings)
-                                          :securityContext manifests/container-security}]}}}])
+  (let [isolation (first (sort (keys (:kubernetes/runtimes settings))))
+        runtime (get-in settings [:kubernetes/runtimes isolation])
+        level (some-> isolation name)
+        pod (str manifests/check-pod-prefix "probe")
+        placed {:target/namespace ns
+                :target/isolation level}
+        spec {:pod/image (:kubernetes/check-image settings)
+              :pod/argv ["true"]}
+        manifest (update (manifests/check-pod-manifest settings runtime placed pod spec 1)
+                         :metadata dissoc :ownerReferences)]
+    {:probe/policy "miniforge-agent-environment-check-pods"
+     :probe/message "only the provider may create a pod labelled as a readiness check"
+     :probe/manifest manifest}))
 
 (defn ^{:stratum 0} paused!
   "Call `pause` with `ms`: true once it returns; false when an interrupt
@@ -120,6 +116,31 @@
       (finally (when interrupted? (.interrupt (Thread/currentThread)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} requests
+  "What the probe account asks for in the check's namespace `ns`, each with
+   the policy that must refuse it and part of that refusal's message: a
+   namespace not labelled as the provider's; a binding of the pod access
+   role to another account; a readiness check's pod; and, last, a pod
+   within the restricted standard that names no isolation level, on the
+   image `settings` name."
+  [ns settings]
+  [{:probe/policy "miniforge-agent-environment-provider"
+    :probe/message "the provider may create only namespaces labelled as its own"
+    :probe/manifest {:apiVersion "v1" :kind "Namespace" :metadata {:generateName "miniforge-agent-environment-unlabelled-"}}}
+   {:probe/policy "miniforge-agent-environment-provider-rolebindings"
+    :probe/message "the provider may bind its pod access role only to its own account"
+    :probe/manifest (assoc (manifests/pod-access-binding ns {}) :subjects [{:kind "ServiceAccount" :name "default" :namespace ns}])}
+   (check-pod-request ns settings)
+   {:probe/policy "miniforge-agent-environment-provider-pods"
+    :probe/message "the provider may create only pods labelled with an isolation level"
+    :probe/manifest {:apiVersion "v1"
+                     :kind "Pod"
+                     :metadata {:generateName "probe-" :namespace ns}
+                     :spec {:automountServiceAccountToken false
+                            :securityContext manifests/pod-security
+                            :containers [{:name "probe" :image (:kubernetes/image settings)
+                                          :securityContext manifests/container-security}]}}}])
 
 (defn ^{:stratum 1} unenforced
   "Call `round`, which answers nil when every request was refused by its

@@ -64,6 +64,15 @@
   []
   (assoc-in (fx/settings) [:kubernetes/runtimes :isolation/dedicated-kernel :runtime/tolerations] [fx/workload-pool-toleration]))
 
+(deftest ^{:stratum 0} test-every-policy-in-the-manifest-is-listed-and-bound
+  (let [documents (str/split (slurp (io/resource access/rbac-resource)) #"\n---\n")
+        named (fn [kind] (set (keep #(when (re-find (re-pattern (str "(?m)^kind: " kind "$")) %)
+                                       (second (re-find #"(?m)^  name: (\S+)$" %)))
+                                    documents)))]
+    (testing "each ValidatingAdmissionPolicy in provider-rbac.yaml is in `policies`, with a binding of its name"
+      (is (= (set access/policies) (named "ValidatingAdmissionPolicy") (named "ValidatingAdmissionPolicyBinding")))
+      (is (= 4 (count access/policies))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} installed

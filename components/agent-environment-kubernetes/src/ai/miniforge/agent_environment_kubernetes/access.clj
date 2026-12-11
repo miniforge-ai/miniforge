@@ -48,7 +48,8 @@
   "The admission policies in `provider-rbac.yaml`, each bound by a binding of the same name."
   ["miniforge-agent-environment-provider"
    "miniforge-agent-environment-provider-pods"
-   "miniforge-agent-environment-provider-rolebindings"])
+   "miniforge-agent-environment-provider-rolebindings"
+   "miniforge-agent-environment-check-pods"])
 
 (def ^{:stratum 0} minimum-server
   "The oldest Kubernetes `[major minor]` the install accepts: the first to
