@@ -82,36 +82,37 @@
 
 ;; Printing
 (defn ^{:stratum 0} pinned-pr-str
-  "`pr-str` with the printer vars that change its text pinned to their
-   root values, whatever the calling thread has bound.
+  "`pr-str` with the printer vars that change its text pinned, whatever
+   the calling thread has bound.
 
    A digest is a hash of printed text, so a caller's binding reaches it.
    Under `*print-length*` 1, `[:tag {:a 1}]` and `[:tag {:a 2}]` both
    print `[:tag ...]` and share one digest. `*print-level*` truncates the
    same way. `*print-meta*` prints metadata into the text, and
-   `*print-dup*` and `*print-readably*` change the rendering. A default
-   process already holds these five values, so no digest moves on their
-   account.
+   `*print-dup*` and `*print-readably*` change the rendering. These five
+   are pinned to their root values, which a default process already
+   holds, so no digest moves on their account.
 
-   `*print-namespace-maps*` is pinned to false. Babashka, clojure.main
-   and the test runners bind it true on the calling thread; a thread the
-   JVM starts without conveyed bindings sees false. Under true, a map
-   whose keys all share one namespace prints `#:member{:role :admin}`;
-   under false it prints `{:member/role :admin}`. One value had two
-   digests, chosen by the thread that computed it. False is the form a
-   server thread already prints, and the canonical form must not depend
-   on the caller's thread.
+   `*print-namespace-maps*` is pinned to true, so a map whose keys all
+   share one namespace prints `#:member{:role :admin}`, never
+   `{:member/role :admin}`. Babashka binds it true on every thread, and
+   clojure.main and the test runners bind it true on the calling thread,
+   so this is the form of every digest the `mf` CLI, which runs under
+   babashka, has stored. Unpinned, a JVM thread started without conveyed
+   bindings saw the root value false and gave the same value a second
+   digest.
 
-   Consequence: a digest computed where the thread saw true, over a
-   value holding such a map at any depth, does not equal the digest of
-   the same value now. A value with no such map hashes as before."
+   Consequence: a caller that computed a digest with the var bound false,
+   on such a thread or by binding it itself, over a value holding such a
+   map at any depth, no longer gets that digest back. A value with no
+   such map hashes as before."
   ^String [x]
   (binding [*print-length*         nil
             *print-level*          nil
             *print-meta*           false
             *print-dup*            false
             *print-readably*       true
-            *print-namespace-maps* false]
+            *print-namespace-maps* true]
     (pr-str x)))
 
 ;; Comparator

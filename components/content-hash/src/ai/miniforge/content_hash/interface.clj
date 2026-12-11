@@ -40,8 +40,8 @@
    `java.time.Instant` or a `java.util.Date`; other scalars pass
    through. Logically equal inputs produce identical output regardless
    of original insertion order, and regardless of the caller's printer
-   bindings. Namespaced maps always print in full, `{:a/b 1}`, never
-   `#:a{:b 1}`.
+   bindings. A map whose keys all share one namespace always prints in
+   namespace-map form, `#:a{:b 1}`, never `{:a/b 1}`.
 
    Throws `IllegalArgumentException` in two cases, rather than hashing
    a value under a rendering nothing has checked or quietly losing one:

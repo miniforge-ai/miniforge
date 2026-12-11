@@ -20,7 +20,7 @@
    bound must not reach it. Under `*print-length*` 1, `[:tag {:a 1}]` and
    `[:tag {:a 2}]` both print `[:tag ...]`; unpinned, they shared a digest.
 
-   `*print-namespace-maps*` is pinned to false (see `pinned-pr-str`). It
+   `*print-namespace-maps*` is pinned to true (see `pinned-pr-str`). It
    changes the text only of a map whose keys share one namespace, so it
    has its own test and placements below; `sample` keeps unqualified
    keys."
@@ -49,23 +49,23 @@
 
 (def ^{:stratum 0} ^:private namespaced-placements
   "A map whose keys all share one namespace, which `pr-str` prints
-   `#:member{...}` under `*print-namespace-maps*` true, placed at top
-   level, nested, and as a map key, with the canonical text each must
-   print.
+   `{:member/own-runs 3, ...}` under `*print-namespace-maps*` false,
+   placed at top level, nested, and as a map key, with the canonical text
+   each must print: the `#:member{...}` form.
 
    The map-key case pairs it with a key whose namespaces differ, which
    never prints lifted. Map keys are ordered by their printed text, so
-   unpinned the lifted key sorts first (`#` before `{`) and pinned it
-   sorts second: the comparator's printing is covered, not only the
-   final text."
+   pinned the lifted key sorts first (`#` before `{`) and printed under
+   false it would sort second: the comparator's printing is covered, not
+   only the final text."
   {"top level" [{:member/own-runs 3 :member/role :admin}
-                "{:member/own-runs 3, :member/role :admin}"]
+                "#:member{:own-runs 3, :role :admin}"]
    "nested"    [{:team {:member/own-runs 3 :member/role :admin}}
-                "{:team {:member/own-runs 3, :member/role :admin}}"]
+                "{:team #:member{:own-runs 3, :role :admin}}"]
    "map key"   [{{:member/own-runs 3 :member/role :admin}            :owner
                  {:member/own-runs 3 :member/role :admin :team/id 7} :guest}
-                (str "{{:member/own-runs 3, :member/role :admin, :team/id 7} :guest, "
-                     "{:member/own-runs 3, :member/role :admin} :owner}")]})
+                (str "{#:member{:own-runs 3, :role :admin} :owner, "
+                     "{:member/own-runs 3, :member/role :admin, :team/id 7} :guest}")]})
 
 (defn- ^{:stratum 0} printed-under
   "`value`'s plain `pr-str`, canonical text and digest with
@@ -113,5 +113,5 @@
         (is (not= (:pr-str under-false) (:pr-str under-true))
             "the binding does change plain pr-str")
         (is (= text (:canonical under-false) (:canonical under-true))
-            "printed in full under both, never #:member{...}")
+            "the #:member{...} form under both")
         (is (= (:digest under-false) (:digest under-true)))))))
