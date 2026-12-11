@@ -16,10 +16,9 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references.unevaluated
-  "The forms a Clojure file never evaluates, `(comment ...)` forms and
-   `#_` discarded forms, found by reading its forms in context
-   (`form-spans`), and the file with each replaced by a stand-in
-   (`evaluated-text`)."
+  "The forms a Clojure file never evaluates, top-level `(comment ...)`
+   forms and `#_` discarded forms, found by reading its forms
+   (`form-spans`), and the file with each blanked (`evaluated-text`)."
   (:require [ai.miniforge.gate.stale-references.lexical :as lexical]
             [clojure.string :as str]
             [slingshot.slingshot :refer [try+]]))
@@ -27,10 +26,11 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (def ^{:stratum 0} comment-heads
-  "The heads of a rich comment by context: at top level, `comment` or
-   `clojure.core/comment`; nested in code, where a local may shadow
-   `comment`, only the qualified one."
-  {:top #{"comment" "clojure.core/comment"} :code #{"clojure.core/comment"}})
+  "The heads of a rich comment, read at top level only: there the reader
+   evaluates every form, while whether a nested list is evaluated rests
+   on the forms around it (a quote, `case`, a local named `comment`, a
+   reader conditional, any macro), which the text does not settle."
+  #{"comment" "clojure.core/comment"})
 
 (defn ^{:stratum 0} list-head
   "The token heading the list whose `(` is at index I of MASKED
@@ -46,41 +46,22 @@
           :token   (subs masked start after)
           nil)))))
 
-(defn ^{:stratum 0} form-contexts
-  "The context each form a head of KIND holds (`lexical/forms-read`) is
-   read in, the head being in context CTX: in quoted data, quoted; after
-   a quote or a tag, and for metadata, quoted; for the collection of a
-   dispatch (`#(`, `#{`, `#?(`) and the target of metadata, code that is
-   not itself a rich comment (:fixed); else code."
-  [kind ctx]
-  (take (get lexical/forms-read kind 0)
-        (if (= :quoted ctx)
-          (repeat :quoted)
-          (get {:quote [:quoted] :tag [:quoted] :dispatch [:fixed] :meta [:quoted :fixed]} kind (repeat :code)))))
-
-(defn ^{:stratum 0} child-context
-  "The context of the elements of a collection in context CTX headed by
-   HEAD (`list-head`): quoted in quoted data or a quote form (headed by
-   `quote` or `clojure.core/quote`), else code."
-  [ctx head]
-  (if (or (= :quoted ctx) (contains? #{"quote" "clojure.core/quote"} head)) :quoted :code))
-
 (defn ^{:stratum 0} read-forms
-  "[end spans] once READ-FORM ([masked i ctx] -> [end spans]) has read
-   the forms of MASKED from index I, each in the next context of CTXS:
-   up to the last context; with CLOSE :close, up to a closing delimiter
+  "[end spans] once READ-FORM ([masked i top?] -> [end spans]) has read
+   forms of MASKED from index I, at top level when TOP?: N of them, or
+   every one when N is nil; with CLOSE :close, up to a closing delimiter
    or the end, END then past it; with CLOSE :top, to the end, past any
    closing delimiter no form opened."
-  [read-form masked i ctxs close]
-  (loop [pos i, ctxs ctxs, spans []]
+  [read-form masked i n top? close]
+  (loop [pos i, n n, spans []]
     (let [[start kind] (lexical/form-head masked pos)]
       (cond
-        (and kind (seq ctxs))
-        (let [[end found] (read-form masked pos (first ctxs))]
-          (recur end (rest ctxs) (into spans found)))
+        (and kind (not= 0 n))
+        (let [[end found] (read-form masked pos top?)]
+          (recur end (some-> n dec) (into spans found)))
 
         (and (= :top close) (< start (count masked)))
-        (recur (inc start) ctxs spans)
+        (recur (inc start) n spans)
 
         close
         [(min (inc start) (count masked)) spans]
@@ -94,53 +75,45 @@
   [e]
   (= "java.lang.StackOverflowError" (.getName (class e))))
 
-(defn ^{:stratum 0} stand-in
-  "What replaces S, the text of a span of KIND, keeping its length and
-   line breaks so every offset holds (`subs` counts UTF-16 chars): spaces
-   for a discarded form, which reads as nothing; for a rich comment,
-   `##NaN` between spaces in its first run of seven blanked chars (its
-   head's `comment` makes one), so it reads as one form apart from its
-   neighbors, equal to no form, not even another `##NaN`."
-  [s kind]
-  (let [blank (str/escape s #(when-not (#{\return \newline} %) \space))]
-    (if (= :comment kind) (str/replace-first blank "       " " ##NaN ") blank)))
+(defn ^{:stratum 0} blanked
+  "S with a space for each char but a line break, so every offset holds
+   (`subs` counts UTF-16 chars) and the reader reads nothing there."
+  [s]
+  (str/escape s #(when-not (#{\return \newline} %) \space)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} form-spans
   "[end spans]: where the form at index I of MASKED (`lexical/form-head`)
-   ends, read in context CTX (:top, at top level, or :code; :quoted, for
-   data; :fixed, for code that is not itself a rich comment), and the
-   spans [start end kind] in it of what the reader never evaluates, in
-   order: `#_` with the form it discards (:discard), in data too, and a
-   list headed by a rich comment's head in CTX (`comment-heads`) (:comment)."
-  [masked i ctx]
-  (let [[start kind after] (lexical/form-head masked i)
-        head               (list-head masked start)]
+   ends, and the spans [start end] in it of what the reader never
+   evaluates, in order: `#_` with the form it discards, at any depth,
+   and, when TOP?, a list headed by a rich comment's head
+   (`comment-heads`)."
+  [masked i top?]
+  (let [[start kind after] (lexical/form-head masked i)]
     (cond
       (= :discard kind)
       (let [gone        (lexical/form-end masked after)
-            [end spans] (form-spans masked gone ctx)]
-        [end (into [[start gone :discard]] spans)])
+            [end spans] (form-spans masked gone top?)]
+        [end (into [[start gone]] spans)])
 
-      (contains? (get comment-heads ctx) head)
+      (and top? (contains? comment-heads (list-head masked start)))
       (let [end (lexical/form-end masked start)]
-        [end [[start end :comment]]])
+        [end [[start end]]])
 
       (= :collection kind)
-      (read-forms form-spans masked after (repeat (child-context ctx head)) :close)
+      (read-forms form-spans masked after nil false :close)
 
       :else
-      (read-forms form-spans masked after (form-contexts kind ctx) nil))))
+      (read-forms form-spans masked after (get lexical/forms-read kind 0) false nil))))
 
 (defn ^{:stratum 1} blank-spans
-  "TEXT with each [start end kind] of SPANS (in order, none overlapping)
-   replaced by its `stand-in`, and the text between them unchanged, in
-   one pass."
+  "TEXT with each [start end] of SPANS (in order, none overlapping)
+   `blanked`, and the text between them unchanged, in one pass."
   [text spans]
-  (let [cuts (partition 2 1 (concat [0] (mapcat #(take 2 %) spans) [(count text)]))
+  (let [cuts (partition 2 1 (concat [0] (apply concat spans) [(count text)]))
         kept (map #(apply subs text %) (take-nth 2 cuts))
-        gone (map (fn [[start end kind]] (stand-in (subs text start end) kind)) spans)]
+        gone (map (fn [[start end]] (blanked (subs text start end))) spans)]
     (apply str (interleave kept (concat gone [""])))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -148,24 +121,24 @@
 (defn ^{:stratum 2} evaluated-text
   "CONTENT as the reader evaluates it: each form it never evaluates
    (`form-spans`, bounded in `lexical/masked-text` so no string, comment
-   or character literal moves a bound) replaced by its `stand-in`
-   (`blank-spans`). All of CONTENT is unchanged where its forms nest
-   deeper than the stack can read: the gate reads every changed file,
-   Clojure or not, and an Error would escape it."
+   or character literal moves a bound) blanked (`blank-spans`). All of
+   CONTENT is unchanged where its forms nest deeper than the stack can
+   read: the gate reads every changed file, Clojure or not, and an Error
+   would escape it."
   [content]
   (let [text (str content)]
     (try+
-      (blank-spans text (second (read-forms form-spans (lexical/masked-text text) 0 (repeat :top) :top)))
+      (blank-spans text (second (read-forms form-spans (lexical/masked-text text) 0 nil true :top)))
       (catch stack-overflow? _ text))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  ;; A rich comment reads as `##NaN`, a discarded form as nothing
+  ;; A top-level rich comment and a discarded form read as nothing
   (evaluated-text "(def a 1)\n(comment :x)\n#_ :gone/key (def b 1)")
-  ;; => "(def a 1)\n ##NaN      \n             (def b 1)"
+  ;; => "(def a 1)\n            \n             (def b 1)"
 
-  ;; Quoted data keeps its comment lists; `#_` discards in data too
-  (evaluated-text "'[(comment :x) #_ :y]")
-  ;; => "'[(comment :x)      ]"
+  ;; A nested comment list is kept; `#_` discards at any depth
+  (evaluated-text "(f (clojure.core/comment :x) #_ :y)")
+  ;; => "(f (clojure.core/comment :x)      )"
 
   :leave-this-here)

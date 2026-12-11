@@ -16,9 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references-unevaluated-test
-  "The forms a Clojure file never evaluates, `(comment ...)` forms and
-   `#_` discarded forms, are blanked whole: their bounds are the reader's,
-   which no string, comment or character literal inside them moves."
+  "The forms a Clojure file never evaluates, top-level `(comment ...)`
+   forms and `#_` discarded forms, are blanked whole: their bounds are
+   the reader's, which no string, comment or character literal inside
+   them moves."
   (:require [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [ai.miniforge.gate.stale-references.unevaluated :as unevaluated]))
@@ -34,7 +35,7 @@
   "\n(def kept {:kept/after [1]})")
 
 (def ^{:stratum 0} rich-comments
-  "Rich comments, which the reader reads as nil, by what each shows."
+  "Top-level rich comments, which the reader reads as nil, by what each shows."
   {"a rich comment"                                 "(comment (f :gone/key))"
    "an empty rich comment"                          "(comment)"
    "a qualified rich comment"                       "(clojure.core/comment :gone/key)"
@@ -47,6 +48,7 @@
    "a rich comment over \\r\\n line breaks"          "(comment\r\n  :gone/key\r\n)"
    "a rich comment headed past a discarded form"    "(#_ :ignored comment :gone/key)"
    "a rich comment with metadata on its head"       "(^:m comment :gone/key)"
+   "a rich comment with `#^` metadata on its head"  "(#^:m comment :gone/key)"
    "a rich comment whose head a char literal ends"  "(comment\\a :gone/key)"})
 
 (def ^{:stratum 0} discarded-forms
@@ -79,17 +81,12 @@
    "a line comment naming #_"          ";; #_ :kept/key"})
 
 (defn ^{:stratum 0} blanked
-  "TEXT as `evaluated-text` blanks a discarded form: a space for each
+  "TEXT as `evaluated-text` blanks an unevaluated form: a space for each
    UTF-16 char but a line break."
   [text]
   (str/escape text #(when-not (#{\return \newline} %) \space)))
 
 ;------------------------------------------------------------------------------ Layer 1
-
-(defn ^{:stratum 1} replaced
-  "BEFORE then FORM, a rich comment, as `evaluated-text` replaces FORM."
-  [before form]
-  (str before (str/replace-first (blanked form) "       " " ##NaN ")))
 
 (deftest ^{:stratum 1} evaluated-text-keeps-code
   (doseq [[shows text] evaluated-forms]
@@ -97,58 +94,35 @@
       (let [content (str code-before text code-after)]
         (is (= content (unevaluated/evaluated-text content)))))))
 
-;------------------------------------------------------------------------------ Layer 2
-
-(deftest ^{:stratum 2} evaluated-text-replaces-unevaluated-forms-whole
-  (doseq [[shows form] rich-comments]
-    (testing (str "given " shows " between code → it reads as `##NaN`,
-                   line breaks kept, and the code around it is unchanged")
-      (is (= (str (replaced code-before form) code-after)
-             (unevaluated/evaluated-text (str code-before form code-after))))))
-  (doseq [[shows form] discarded-forms]
+(deftest ^{:stratum 1} evaluated-text-replaces-unevaluated-forms-whole
+  (doseq [[shows form] (merge rich-comments discarded-forms)]
     (testing (str "given " shows " between code → it is blanked, line breaks
                    kept, and the code around it is unchanged")
       (is (= (str code-before (blanked form) code-after)
              (unevaluated/evaluated-text (str code-before form code-after)))))))
 
-(deftest ^{:stratum 2} evaluated-text-bounds
+(deftest ^{:stratum 1} evaluated-text-bounds
   (testing "given a rich comment no delimiter closes → it runs to the end, as
             the reader reads it"
-    (is (= (replaced code-before "(comment (f :gone/key)") (unevaluated/evaluated-text (str code-before "(comment (f :gone/key)")))))
-  (testing "given a discarded form at the end of a vector → only the form is
-            blanked, not the vector's closing bracket"
-    (is (= (str "[:kept/key " (blanked "#_:gone/key") "]") (unevaluated/evaluated-text "[:kept/key #_:gone/key]"))))
-  (testing "given unevaluated forms at the start, at the end and side by side
-            → each is replaced and only the text between them is kept"
-    (is (= (str (replaced (str (blanked "#_:gone/a") " ") "(comment :gone/b)") (blanked "#_:gone/c"))
-           (unevaluated/evaluated-text "#_:gone/a (comment :gone/b)#_:gone/c"))))
-  (testing "given a rich comment right after a token, a symbol ending in a
-            quote or a character literal, or a qualified one nested in a fn
-            → it reads as `##NaN`, spaced apart as the reader reads it"
-    (is (= (replaced ":kept/a" "(comment :gone/b)") (unevaluated/evaluated-text ":kept/a(comment :gone/b)")))
-    (is (= (replaced "value'" "(comment :gone/b)") (unevaluated/evaluated-text "value'(comment :gone/b)")))
-    (is (= (replaced "\\a" "(comment :gone/b)") (unevaluated/evaluated-text "\\a(comment :gone/b)")))
-    (is (= (str (replaced "(defn f [] " "(clojure.core/comment (def b 2))") " :kept/key)")
-           (unevaluated/evaluated-text "(defn f [] (clojure.core/comment (def b 2)) :kept/key)"))))
+    (is (= (str code-before (blanked "(comment (f :gone/key)")) (unevaluated/evaluated-text (str code-before "(comment (f :gone/key)")))))
+  (testing "given a discarded form at the end of a vector, or in quoted data
+            → only the form is blanked, as the reader discards it there too"
+    (is (= (str "[:kept/key " (blanked "#_:gone/key") "]") (unevaluated/evaluated-text "[:kept/key #_:gone/key]")))
+    (is (= (str "'[:kept/key " (blanked "#_:gone/key") "]") (unevaluated/evaluated-text "'[:kept/key #_:gone/key]"))))
+  (testing "given unevaluated forms at the start, at the end, side by side,
+            right after a token, a symbol ending in a quote or a character
+            literal → each is blanked and only the text between them is kept"
+    (is (= (blanked "#_:gone/a (comment :gone/b)#_:gone/c") (unevaluated/evaluated-text "#_:gone/a (comment :gone/b)#_:gone/c")))
+    (doseq [before [":kept/a" "value'" "\\a"]]
+      (is (= (str before (blanked "(comment :gone/b)")) (unevaluated/evaluated-text (str before "(comment :gone/b)"))))))
   (testing "given a local named comment → a nested call to it is kept, and a
-            top-level rich comment is still replaced"
-    (is (= (replaced "(fn [comment] (comment :kept/key))\n" "(comment :gone/key)")
+            top-level rich comment is still blanked"
+    (is (= (str "(fn [comment] (comment :kept/key))\n" (blanked "(comment :gone/key)"))
            (unevaluated/evaluated-text "(fn [comment] (comment :kept/key))\n(comment :gone/key)"))))
-  (testing "given qualified rich comments as a map value, a reader-conditional
-            branch or set members → each reads as `##NaN`, one form"
-    (is (= (str (replaced "(def opts {:example " "(clojure.core/comment :gone)") "})")
-           (unevaluated/evaluated-text "(def opts {:example (clojure.core/comment :gone)})")))
-    (is (= (str (replaced "#?(:clj " "(clojure.core/comment :gone/key)") " :cljs 1)")
-           (unevaluated/evaluated-text "#?(:clj (clojure.core/comment :gone/key) :cljs 1)")))
-    (is (= (str (replaced (str (replaced "#{" "(clojure.core/comment :a)") " ") "(clojure.core/comment :b)") "}")
-           (unevaluated/evaluated-text "#{(clojure.core/comment :a) (clojure.core/comment :b)}"))))
   (testing "given forms nested deeper than the stack can read → the text is
             unchanged, and no Error escapes"
-    (let [deep (str (apply str (repeat 100000 "[")) "(comment :gone/key)")]
+    (let [deep (str (apply str (repeat 100000 "[")) "#_ :gone/key")]
       (is (= deep (unevaluated/evaluated-text deep)))))
   (testing "given any other Error → it escapes"
     (with-redefs [unevaluated/blank-spans (fn [& _] (throw (Error. "other")))]
-      (is (thrown-with-msg? Error #"other" (unevaluated/evaluated-text "(comment)")))))
-  (testing "given a discarded form in quoted data → it is blanked, as the
-            reader discards it there too"
-    (is (= (str "'[:kept/key " (blanked "#_:gone/key") "]") (unevaluated/evaluated-text "'[:kept/key #_:gone/key]")))))
+      (is (thrown-with-msg? Error #"other" (unevaluated/evaluated-text "(comment)"))))))

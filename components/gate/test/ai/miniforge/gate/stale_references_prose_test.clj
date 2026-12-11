@@ -43,12 +43,10 @@
   "tasks/runner.clj")
 
 (deftest ^{:stratum 0} removed-tokens-skip-unevaluated-forms-anywhere
-  (testing "given a discarded def, a qualified rich comment nested in a fn,
-            or a rich comment after `v'`, headed past `#_` or metadata, or
-            whose head a character literal ends, deleted → no token is removed"
+  (testing "given a discarded def, or a top-level rich comment after `v'`,
+            headed past `#_` or metadata, or whose head a character literal
+            ends, deleted → no token is removed"
     (is (= [] (stale/removed-tokens ["(ns a)\n#_(def workflow {:workflow/id 1})"] ["(ns a)"])))
-    (is (= [] (stale/removed-tokens ["(ns a)\n(defn f [] (clojure.core/comment (def workflow {:workflow/id 1})) 1)"]
-                                    ["(ns a)\n(defn f [] 1)"])))
     (is (= [] (stale/removed-tokens ["(ns a)\nv'(comment (def workflow {:workflow/id 1}))"] ["(ns a)\nv'"])))
     (doseq [head ["#_ :ignored comment" "^:m comment" "#^:m comment" "comment\\a"]]
       (is (= [] (stale/removed-tokens [(str "(ns a)\n(" head " {:ledger/skipped 0})")] ["(ns a)"])))))
