@@ -115,7 +115,7 @@ Application: `job-service` only. Base branch: `main`. No new dependencies.
 
 ## Size
 
-TBD
+152 reportable lines of 600 (`bb pr-budget`), in one commit of 152 of 200 (`bb commit-budget`).
 
 ## Deployment Plan
 
