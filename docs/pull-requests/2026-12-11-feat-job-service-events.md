@@ -139,8 +139,9 @@ Application. The `job-service` component only. Base branch: `main`.
 
 ## Size
 
-`bb pr-budget` against main counts 306 reportable lines, under the 600 ceiling. The commits count 82, 117, 105, 12
-and 0 (this doc). Two merges, of #2821's head and then of main after #2821 merged, add no lines of this PR's own.
+`bb pr-budget` against main counts 306 reportable lines, under the 600 ceiling. The commits count 82, 117, 105 and 12;
+the two doc commits count 0. Two merges, of #2821's head and then of main after #2821 merged, add none of
+this PR's own lines.
 
 ## Deployment Plan
 
