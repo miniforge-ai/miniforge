@@ -27,6 +27,7 @@
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]])
   (:import
+   [java.io File]
    [java.util Locale]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -38,6 +39,14 @@
 (def ^{:stratum 0} key-chars (:submission/max-idempotency-key-chars limits/loaded))
 
 (defn ^{:stratum 0} invalid? [result] (= :invalid-input (:anomaly/type result)))
+
+(def ^{:stratum 0} outer-bounds
+  {:scope/max-depth 16 :scope/max-element-chars 1024 :submission/max-idempotency-key-chars 1024})
+
+(defn ^{:stratum 0} temp-file
+  "A temp file holding `text`, deleted when the JVM exits."
+  [text]
+  (doto (File/createTempFile "limits" ".edn") (spit text) (.deleteOnExit)))
 
 (defn ^{:stratum 0} spy
   "A `JobStore` that records each call in the atom `calls` and answers nil."
@@ -107,9 +116,14 @@
       (is (= [] (job-store/list-runs s (vec (repeat depth element)))))
       (is (invalid? (job-store/list-runs s (vec (repeat (inc depth) "t")))))
       (is (invalid? (job-store/list-runs s [(str element "e")]))))
-    (testing "limits that do not match their schema are a fault"
-      (is (= :anomalies.job-store/invalid-limits
-             (anomaly/subtype (limits/checked (assoc limits/loaded :scope/max-depth 0))))))))
+    (testing "limits at their outer bounds are taken; limits past them, or off their schema, are a fault"
+      (is (= outer-bounds (limits/checked outer-bounds)))
+      (doseq [[k v] [[:scope/max-depth 0] [:scope/max-depth 17] [:scope/max-element-chars 1025]
+                     [:submission/max-idempotency-key-chars 1025]]]
+        (is (= :anomalies.job-store/invalid-limits (anomaly/subtype (limits/checked (assoc limits/loaded k v)))) (str k v))))
+    (testing "a limits source that is missing or not EDN is a fault, not a throw"
+      (doseq [source [nil (temp-file "{:job-store/limits")]]
+        (is (= :anomalies.job-store/unreadable-limits (anomaly/subtype (limits/read-limits source))) (str source))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
