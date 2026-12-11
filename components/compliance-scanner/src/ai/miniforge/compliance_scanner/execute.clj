@@ -23,8 +23,9 @@
    `execute-semantic-repair`, and `execute-git` respectively (rule 210:
    a fifth real layer here is the signal to split it).
 
-   Layer 0: Per-rule fix, commit, and PR orchestration
-   Layer 1: Top-level execute! entry point"
+   Layer 0: Committing a rule's patched files and opening the PR
+   Layer 1: Per-rule fix, commit, and PR orchestration
+   Layer 2: Top-level execute! entry point"
   (:require [ai.miniforge.compliance-scanner.execute-git    :as git]
             [ai.miniforge.compliance-scanner.execute-patch  :as patch]
             [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]
@@ -33,65 +34,72 @@
 
 ;------------------------------------------------------------------------------ Layer 0
 
-;; Per-rule fix, commit, and PR
-(defn- ^{:stratum 0} fix-and-pr-for-rule!
-  "Create a branch, apply auto-fixable fixes, write PR doc, commit, push, and open a PR.
-   Returns a result map with :branch, :pr-url, :violations-fixed, :files-changed, :pr-doc."
-  [repo-path rule-id category title tasks]
-  (let [branch   (git/branch-slug category title)
-        pr-title (str "fix: [" category "] " title " compliance pass")]
-    (git/reset-to-origin-main! repo-path)
-    (git/create-rule-branch! repo-path branch)
-    (let [auto-tasks      (filter #(some :auto-fixable? (get % :task/violations)) tasks)
-          patched-files   (mapv (fn [task]
-                                  (let [file  (get task :task/file)
-                                        viols (filter :auto-fixable? (get task :task/violations))]
-                                    (patch/patch-file! repo-path file viols)
-                                    file))
-                                auto-tasks)
-          auto-violations (->> auto-tasks
-                               (mapcat #(filter :auto-fixable? (get % :task/violations)))
-                               vec)
-          violations-fixed (count auto-violations)
-          ;; Write PR doc
-          pr-doc-path     (pr-doc/pr-doc-filename category title)
-          pr-doc-content  (pr-doc/build-pr-doc branch category title patched-files
-                                               violations-fixed auto-violations)
-          _               (pr-doc/write-pr-doc! repo-path pr-doc-path pr-doc-content)
-          all-files       (conj patched-files pr-doc-path)]
-      ;; Stage changed files + PR doc
-      (apply git/git! repo-path "add" all-files)
-      ;; Commit — skip pre-commit hook; changes are mechanically verified by the scanner.
-      ;; Signing off for this commit only (1Password agent blocks in subprocess
-      ;; contexts). `-c`, not `git config`: a config write lands in the shared
-      ;; config of the user's checkout and turns signing off for every commit there.
-      (git/git! repo-path "-c" "commit.gpgsign=false" "commit" "--no-verify" "-m"
-               (str "fix: [" category "] " title " compliance pass ("
-                    (count patched-files) " file" (when (> (count patched-files) 1) "s") ")"))
-      ;; Push (force-with-lease in case branch already exists from a prior run)
-      (git/git! repo-path "push" "origin"
-               (str branch ":refs/heads/" branch) "--force-with-lease")
-      ;; Create PR via gh CLI
-      (let [pr-body   (pr-doc/build-pr-body category title violations-fixed
-                                            (count patched-files) pr-doc-path)
-            pr-result (shell/sh "gh" "pr" "create"
-                                "--base"  "main"
-                                "--head"  branch
-                                "--title" pr-title
-                                "--body"  pr-body
-                                :dir repo-path)
-            pr-url    (str/trim (:out pr-result))]
-        {:rule/id          rule-id
-         :branch           branch
-         :pr-url           pr-url
-         :pr-doc           pr-doc-path
-         :violations-fixed violations-fixed
-         :files-changed    (count patched-files)}))))
+(defn- ^{:stratum 0} commit-and-open-pr!
+  "Write the PR doc for `patched`, one `{:file f :violations [...]}` per
+   patched file, commit the files with it on `branch`, push the branch and
+   open a PR. Returns
+   `{:pr-url :pr-doc :violations-fixed :files-changed}`."
+  [repo-path branch category title patched]
+  (let [pr-title         (str "fix: [" category "] " title " compliance pass")
+        patched-files    (mapv :file patched)
+        auto-violations  (vec (mapcat :violations patched))
+        violations-fixed (count auto-violations)
+        ;; Write PR doc
+        pr-doc-path      (pr-doc/pr-doc-filename category title)
+        pr-doc-content   (pr-doc/build-pr-doc branch category title patched-files
+                                              violations-fixed auto-violations)
+        _                (pr-doc/write-pr-doc! repo-path pr-doc-path pr-doc-content)
+        all-files        (conj patched-files pr-doc-path)]
+    ;; Stage changed files + PR doc
+    (apply git/git! repo-path "add" all-files)
+    ;; Commit — skip pre-commit hook; changes are mechanically verified by the scanner.
+    ;; Signing off for this commit only (1Password agent blocks in subprocess
+    ;; contexts). `-c`, not `git config`: a config write lands in the shared
+    ;; config of the user's checkout and turns signing off for every commit there.
+    (git/git! repo-path "-c" "commit.gpgsign=false" "commit" "--no-verify" "-m"
+              (str "fix: [" category "] " title " compliance pass ("
+                   (count patched-files) " file" (when (> (count patched-files) 1) "s") ")"))
+    ;; Push (force-with-lease in case branch already exists from a prior run)
+    (git/git! repo-path "push" "origin"
+              (str branch ":refs/heads/" branch) "--force-with-lease")
+    ;; Create PR via gh CLI
+    (let [pr-body   (pr-doc/build-pr-body category title violations-fixed
+                                          (count patched-files) pr-doc-path)
+          pr-result (shell/sh "gh" "pr" "create"
+                              "--base"  "main"
+                              "--head"  branch
+                              "--title" pr-title
+                              "--body"  pr-body
+                              :dir repo-path)]
+      {:pr-url           (str/trim (:out pr-result))
+       :pr-doc           pr-doc-path
+       :violations-fixed violations-fixed
+       :files-changed    (count patched-files)})))
 
 ;------------------------------------------------------------------------------ Layer 1
 
+;; Per-rule fix, commit, and PR
+(defn- ^{:stratum 1} fix-and-pr-for-rule!
+  "Create a branch, apply auto-fixable fixes, write PR doc, commit, push, and open a PR.
+   Returns a result map with :branch, :pr-url, :violations-fixed, :files-changed, :pr-doc."
+  [repo-path rule-id category title tasks]
+  (let [branch (git/branch-slug category title)]
+    (git/reset-to-origin-main! repo-path)
+    (git/create-rule-branch! repo-path branch)
+    (let [auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) tasks)
+          patched    (mapv (fn [task]
+                             (let [file  (get task :task/file)
+                                   viols (filterv :auto-fixable? (get task :task/violations))]
+                               (patch/patch-file! repo-path file viols)
+                               {:file file :violations viols}))
+                           auto-tasks)]
+      (merge {:rule/id rule-id :branch branch}
+             (commit-and-open-pr! repo-path branch category title patched)))))
+
+;------------------------------------------------------------------------------ Layer 2
+
 ;; Top-level entry point
-(defn ^{:stratum 1} execute!
+(defn ^{:stratum 2} execute!
   "Apply all auto-fixable violations and create one PR per rule.
 
    Reads DAG tasks from plan, groups by :task/rule-id, and for each rule
