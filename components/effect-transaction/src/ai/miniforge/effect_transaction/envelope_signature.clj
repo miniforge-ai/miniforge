@@ -87,7 +87,7 @@
     ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
     (try
       (if-not (signing/within-depth? t)
-        (unencodable "nested past the signing depth bound")
+        (unencodable (msg/t :record/too-deep-to-sign))
         (let [t (cond-> (wire-text/normalize-instants t)
                   (contains? t :effect/envelope) (update :effect/envelope normalize-at))]
           (if (anomaly/anomaly? key-bytes)
