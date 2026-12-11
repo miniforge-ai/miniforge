@@ -11,7 +11,8 @@
 This PR adds the job store's durable adapter: `ledger-backed-store` keeps runs, their event histories and
 the per-scope run lists on any `LedgerStore`, durable on a file or journal ledger. It passes the
 conformance checks of the previous PR, plus new checks for what only a durable adapter meets: an append
-cut off between its event and its run, a create cut off at each of its writes, and a reopen.
+cut off between its event and its run, a create cut off at each of its writes, a ledger whose every write
+loses a race, and a reopen.
 
 ## Motivation
 
@@ -30,11 +31,14 @@ bricks it needs (`file-durability`, `resource-cleanup`). Base branch: `feat/job-
    only where none is and returns whichever entry won; `claimed!` does the same for a claim, and replaces a
    claim whose run another claim holds (design note 3); `listed!` adds a run id to a scope's list only when
    absent; `stored-run` reads a run with its ledger revision; `chain` reads a run's events back along their
-   previous hashes.
-2. `ledger`: `LedgerJobStore`, the `JobStore` operations on those entries.
+   previous hashes. `held`, `claimed!` and `listed!` each retry a lost compare-and-set at most `max-tries`
+   (64) times (design note 7).
+2. `ledger`: `LedgerJobStore`, the `JobStore` operations on those entries. A listing returns its runs in
+   `history/oldest-first` order (design note 2); `uncommitted-events` lists the ledger's keys before it
+   reads the run (design note 4).
 3. `interface/ledger-backed-store`: a job store on a ledger store, refusing anything that is not one.
 4. `conformance-faults`: the checks a harness runs when it can cause each fault (`:crash!`,
-   `:cut-off-at`, `:reopen`). `check-adapter` now runs these after the core checks.
+   `:cut-off-at`, `:contended`, `:reopen`). `check-adapter` now runs these after the core checks.
 5. `history/within?`, for the listing's scope filter. `conformance/appended` and `listed-ids` become public
    for the fault checks.
 6. Wiring: `job-store` depends on `ledger-store`; the `job-service` project and its `:necessary` list gain
@@ -57,7 +61,11 @@ which write commits each, and what a reader sees when a process stops between th
       the run only when both match its own; otherwise it is `run-id-taken`, so a create never returns
       another submission's run.
    4. A listing reads each listed id's run and leaves out an id with no run yet, and one whose run has a
-      scope outside the one listed (an id added before `run-id-taken` was found).
+      scope outside the one listed (an id added before `run-id-taken` was found). It returns the runs oldest
+      first by `:run/created-at`, ties by run id, as the protocol states (#2808). The order cannot come from
+      the lists: each takes ids in the order its writes land. A create that lists its run under the tenant,
+      then pauses while another create runs whole, leaves the tenant list as `[A B]` and the caller list as
+      `[B A]`; a create refused after its tenant list write and retried later does the same.
    5. So a create cut off at any write leaves nothing a listing shows, and a run that exists is in every
       list of its scope, because the lists are written before it. No list holds an id twice, since an id is
       added only when absent and two writers of one list cannot both succeed. Replaying the submission
@@ -86,7 +94,10 @@ which write commits each, and what a reader sees when a process stops between th
    2. The run is written by compare-and-set against the ledger revision it was read at. This write is the
       commit point: of two writers on one revision, one wins and the other gets `stale-revision`.
    3. A crash between the two leaves the run as it was, and its history still replays. The event is on no
-      path back from the run's history hash, so a reader detects it: `uncommitted-events` lists it.
+      path back from the run's history hash, so a reader detects it: `uncommitted-events` lists it. It lists
+      the ledger's keys before it reads the run. An event in that listing that commits before the run is read
+      is on the chain of the run it reads, so a committed event is never reported. Read in the other order,
+      two appends that commit between the reads would both be reported although both are committed.
    4. A loser's or a crashed writer's event does not block the winner. A different event at the same
       revision leads to a different history hash and so a different key. The same event at the same
       revision has the same key and the same record, which `held` accepts, so a retry commits.
@@ -98,8 +109,13 @@ which write commits each, and what a reader sees when a process stops between th
 6. **Authorization stays out of the store.** It answers for whatever scope or run it is named. A service
    that lists `["tenant-a"]` must first have the Authorizer approve tenant-wide listing; one that reads a run
    by id authorizes against the scope `read-run` returns before releasing the run.
-7. **Ledger refusals.** A lost compare-and-set is handled where it happens. Any other ledger refusal is
-   `store-unavailable`, with the ledger's anomaly kept under `:job-store/ledger-anomaly`.
+7. **Ledger refusals.** A lost compare-and-set is retried where it happens, at most `max-tries` (64) times
+   for one write. Past that the write gives up as `store-unavailable`, naming the key's kind
+   (`:job-store/claim`, `:job-store/scope`, `:job-store/run` or `:job-store/event`) and the tries, not the
+   values in the key. So a ledger that keeps answering conflict cannot hold a request forever. A lost race
+   means another writer succeeded, so a working store retries a few times at most; the bound is a named
+   constant in `ledger.entries`, not config, because it guards a fault, not a tuning choice. Any other
+   ledger refusal is `store-unavailable`, with the ledger's anomaly kept under `:job-store/ledger-anomaly`.
 8. **Known limits.**
    1. Each scope list is one entry, rewritten on every create in that scope; a journal ledger keeps every
       revision of it. Enough for the pilot; a later PR can split lists if a tenant's runs grow large.
@@ -111,10 +127,11 @@ which write commits each, and what a reader sees when a process stops between th
 
 ## Testing Plan
 
-1. `conformance_test`: the memory adapter passes the 17 core checks; the ledger adapter on a memory, a file
-   and a journal ledger passes them plus the four fault checks, and on the file and journal ledgers the
+1. `conformance_test`: the memory adapter passes the 19 core checks; the ledger adapter on a memory, a file
+   and a journal ledger passes them plus the five fault checks, and on the file and journal ledgers the
    reopen check. The create cut-off check cuts each of a create's four writes: the claim, two scope lists,
-   the run.
+   the run. The contention check, `:contention/create-gives-up`, runs a create on a ledger whose every write
+   loses a race and requires `store-unavailable` within 10 seconds.
 2. `ledger_test`:
    1. A run whose history hash leads to a missing event, and an event changed after commit, are
       `history-broken`.
@@ -126,18 +143,32 @@ which write commits each, and what a reader sees when a process stops between th
       and its list goes on with the winners'; an append whose run write fails changes nothing and leaves its
       event uncommitted; an append that loses the run to another writer's cancel is `stale-revision`, and
       its event stays uncommitted.
+   6. A ledger whose writes of one key kind always lose a race, for each kind in turn: the claim, the scope
+      list and the run on create, and the event on append. Each gives up as `store-unavailable` naming only
+      that kind and the 64 tries, under a 10-second timeout, so a missing bound fails the test rather than
+      hanging it.
+   7. A ledger whose first key listing first commits two appends: `uncommitted-events` reports neither, and
+      the run is at revision 2.
+   8. Interleaved creates in one caller scope, created-at in submission order: run 1 lists itself under the
+      tenant, run 2 is created whole, then run 1 lists itself under the caller. Then a second store where run
+      1's create is refused at its caller list write, run 2 is created, and run 1's create is retried. In both,
+      the tenant's and the caller's listings return `[run-1 run-2]`.
 3. `property_test`: 24 seeded random walks of valid transitions, alternating file and journal ledgers. Each
    walk appended to the store and read back after a reopen equals the walk done in memory: the run, the
    events, and no uncommitted events.
-4. Counts: 14 tests, 375 assertions, 0 failures for `job-store` (`poly test project:js
-   brick:job-store:job-run`, on 1fd36dd2d); `job-run` 17 tests, 226 assertions. The ledger adapter passes the
-   race check as #2808 now states it (revision 1, only the winner's event, the winner's run stored) on all three
-   ledgers.
-5. Mutants: 32 of 32 caught. A script applied each mutant, ran the five job-store test namespaces, and restored
-   the file byte-identically, checked by SHA-256. The run was on 7bf9c8d37, with a passing baseline (14 tests,
-   369 assertions); the four files it mutates are unchanged at this PR's head. Thirty-one mutants failed an
-   assertion; mutant 14 raised an error in `ledger-adapter-conforms-test`, where an unknown run read as `{}`
-   reaches code that needs a run.
+4. Counts: 17 tests, 385 assertions, 0 failures for `job-store` (`poly test project:js brick:job-store:job-run`, on
+   9a625e183); `job-run` 17 tests, 226 assertions; poly check OK. The ledger adapter passes the race check as #2808
+   now states it (revision 1, only the winner's event, the winner's run stored) on all three ledgers.
+5. Mutants: 38 of 38 caught. A script applied each mutant, ran the five job-store test namespaces, and restored the
+   file byte-identically, checked by SHA-256. Mutants 1 to 32 ran on 7bf9c8d37, with a passing baseline (14 tests,
+   369 assertions). Mutants 33 to 38 cover the review fixes since (the retry bound, the recovery order and the
+   listing order) and ran on 80bb79afa, with a passing baseline (17 tests, 385 assertions). Thirty-one of the first
+   32 failed an assertion; mutant 14 raised an error in `ledger-adapter-conforms-test`, where an unknown run read as
+   `{}` reaches code that needs a run. All six of the rest failed an assertion. Mutants 33 to 35 each remove one
+   loop's bound: that loop then spins until the 10-second timeout in `endless-conflict-test`, which fails, and the
+   runner's exit ends the spinning thread. Mutant 34 also fails the contention check, whose create loses its claim
+   write first. Mutant 37 fails `appends-during-recovery-test`; mutant 38 fails `interleaved-creates-test` and the
+   conformance order check.
 
 | # | Mutant | File | Result |
 |---|---|---|---|
@@ -173,14 +204,30 @@ which write commits each, and what a reader sees when a process stops between th
 | 30 | an append writes the run before its event | `ai/miniforge/job_store/ledger.clj` | caught |
 | 31 | the ledger constructor takes any value | `ai/miniforge/job_store/interface.clj` | caught |
 | 32 | every scope is within every prefix | `ai/miniforge/job_store/history.clj` | caught |
+| 33 | held: no bound on lost races | `ai/miniforge/job_store/ledger/entries.clj` | caught |
+| 34 | claimed!: no bound on lost races | `ai/miniforge/job_store/ledger/entries.clj` | caught |
+| 35 | listed!: no bound on lost races | `ai/miniforge/job_store/ledger/entries.clj` | caught |
+| 36 | contended: names the whole key, not its kind | `ai/miniforge/job_store/ledger/entries.clj` | caught |
+| 37 | uncommitted: reads the run before listing the keys | `ai/miniforge/job_store/ledger.clj` | caught |
+| 38 | listed-runs: returns the scope list's order | `ai/miniforge/job_store/ledger.clj` | caught |
 
 1. Other checks: poly check OK; clj-kondo, stratum-lint and the stratum autofix are clean on every changed
-   file; the pre-commit hook passed on all four commits.
+   file; the pre-commit hook passed on every commit.
 
 ## Size
 
-`bb pr-budget` counts 542 reportable lines against the 600 ceiling, measured from its merge base with
-`feat/job-store` (#2808).
+`bb pr-budget` counts 666 reportable lines, over the 600 ceiling, measured from its merge base with
+`feat/job-store` (#2808). It was 542 when the PR opened. Review found three faults in the adapter's own
+guarantees, and their fixes and tests added 124 lines:
+
+1. A write that kept losing its compare-and-set retried forever inside a request.
+2. `uncommitted-events` could report committed events as uncommitted while appends ran.
+3. Listings of two scopes could return the same runs in different orders.
+
+They fix this adapter's own guarantees, so they stay with it rather than in a later PR.
+
+MINIFORGE_PR_BUDGET_OVERRIDE: 666 reportable lines. The lines over 600 are fixes from review to the ledger adapter's
+own guarantees (the bound on lost-race retries, the recovery read order and the listing order), with their tests.
 
 ## Deployment Plan
 
@@ -189,7 +236,7 @@ Nothing deploys. The component is reached only through the opt-in `job-service` 
 ## Related Issues/PRs
 
 1. Issue #2508: authenticated durable job API for consuming applications.
-2. #2804: `ledger-store`, the port and stores this adapter runs on.
+2. #2804 (merged): `ledger-store`, the port and stores this adapter runs on.
 3. Base: #2808, `feat/job-store`: the port, the memory adapter and the core checks.
 4. Next: the service, which calls this store and the Authorizer.
 
