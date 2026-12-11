@@ -1,0 +1,115 @@
+;; Title: Miniforge.ai
+;; Subtitle: An agentic SDLC / fleet-control platform
+;; Author: Christopher Lester
+;; Line: Founder, Miniforge.ai (project)
+;; Copyright 2025-2026 Christopher Lester (christopher@miniforge.ai)
+;;
+;; Licensed under the Apache License, Version 2.0 (the "License");
+;; you may not use this file except in compliance with the License.
+;; You may obtain a copy of the License at
+;;
+;;     http://www.apache.org/licenses/LICENSE-2.0
+;;
+;; Unless required by applicable law or agreed to in writing, software
+;; distributed under the License is distributed on an "AS IS" BASIS,
+;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+;; See the License for the specific language governing permissions and
+;; limitations under the License.
+(ns ai.miniforge.pr-lifecycle.fix-helpers-test
+  "Which helper commands the fix loop refuses: shell syntax, a program
+   that does not resolve outside the worktree and its git dirs, a word
+   naming a file inside them, an unsafe PATH, an ext:: transport. Files
+   in a temp layout stand in for PATH, git's exec path and the home
+   directory."
+  (:require
+   [ai.miniforge.pr-lifecycle.fix-helpers :as sut]
+   [babashka.fs :as fs]
+   [clojure.java.io :as io]
+   [clojure.string :as str]
+   [clojure.test :refer [deftest is testing]]))
+
+;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} layout!
+  "A temp directory, returned as a string, holding the worktree repo/
+   (git dir repo/.git, scripts/x, scripts/key, x.js), a git dir outside
+   it (gitdir/hooks/x), PATH programs bin/{git-lfs,sh,ssh,node}, an exec
+   path exec/git-credential-osxkeychain, opt/gh, .ssh/id_ed25519, a
+   sibling repo-other/x, and link, a symbolic link to repo/scripts/x."
+  []
+  (let [base (str (fs/create-temp-dir {:prefix "fix-helpers-"}))]
+    (doseq [rel ["repo/.git/HEAD" "repo/scripts/x" "repo/scripts/key" "repo/x.js" "gitdir/hooks/x"
+                 "bin/git-lfs" "bin/sh" "bin/ssh" "bin/node" "exec/git-credential-osxkeychain"
+                 "opt/gh" ".ssh/id_ed25519" "repo-other/x"]
+            :let [f (io/file base rel)]]
+      (io/make-parents f)
+      (spit f ""))
+    (fs/create-sym-link (fs/path base "link") (fs/path base "repo" "scripts" "x"))
+    base))
+
+(defn- ^{:stratum 0} ctx
+  "The context of base/repo, with git dirs repo/.git and gitdir, HOME
+   base, PATH `path` and exec path base/exec."
+  [base path]
+  (sut/context (str base "/repo") [(str base "/repo/.git") (str base "/gitdir")]
+               {"HOME" base "PATH" path} (str base "/exec")))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} each-bypass-is-refused-test
+  (testing "shell syntax, a worktree file reached through ~, an interpreter, an option, a case change or a link, a git dir, an unresolved name, the added keys, ext::"
+    (let [base (layout!)
+          c (ctx base (str base "/bin"))]
+      (try
+        (doseq [[k v] [["filter.x.clean" "$PWD/scripts/x"]
+                       ["filter.x.clean" "git-lfs filter-process $PWD/x"]
+                       ["filter.x.clean" "git-lfs `scripts/x`"]
+                       ["filter.x.clean" "sh ~/repo/scripts/x"]
+                       ["filter.x.clean" "node x.js"]
+                       ["filter.x.clean" (str/replace (str base "/repo/scripts/x") "/repo/" "/REPO/")]
+                       ["filter.x.clean" (str base "/link")]
+                       ["filter.x.clean" "scripts/x"]
+                       ["filter.x.clean" (str "sh " base "/gitdir/hooks/x")]
+                       ["filter.x.clean" "~other/x"]
+                       ["core.sshcommand" "ssh -i./scripts/key"]
+                       ["core.sshcommand" "ssh -oIdentityFile=scripts/key"]
+                       ["credential.helper" "nosuch"]
+                       ["credential.https://example.invalid.helper" "!sh scripts/x"]
+                       ["core.editor" "node x.js"]
+                       ["sequence.editor" "scripts/x"]
+                       ["core.pager" "scripts/x"]
+                       ["pager.log" "scripts/x"]
+                       ["interactive.difffilter" "node x.js"]
+                       ["uploadpack.packobjectshook" "scripts/x"]
+                       ["remote.origin.url" "ext::sh -c x"]
+                       ["url.ext::sh -c x.insteadof" "https://example.invalid/"]]]
+          (is (sut/refused? c k v) (pr-str [k v])))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} programs-outside-the-checkout-are-accepted-test
+  (testing "a bare name on PATH or, for a credential helper, git-credential-<name> on the exec path; an absolute program; arguments outside; git booleans; keys that run nothing"
+    (let [base (layout!)
+          c (ctx base (str base "/bin"))]
+      (try
+        (doseq [[k v] [["filter.lfs.process" "git-lfs filter-process"]
+                       ["filter.lfs.clean" "git-lfs clean -- %f"]
+                       ["credential.helper" "osxkeychain"]
+                       ["credential.https://github.com.helper" (str "!" base "/opt/gh auth git-credential")]
+                       ["credential.https://github.com.helper" ""]
+                       ["core.sshcommand" "ssh -i ~/.ssh/id_ed25519"]
+                       ["filter.x.clean" (str "sh " base "/repo-other/x")]
+                       ["core.fsmonitor" "true"]
+                       ["pager.log" "off"]
+                       ["filter.lfs.required" "true"]
+                       ["remote.origin.url" "https://example.invalid/repo.git"]]]
+          (is (not (sut/refused? c k v)) (pr-str [k v])))
+        (finally (fs/delete-tree base))))))
+
+(deftest ^{:stratum 1} an-unsafe-path-refuses-bare-names-test
+  (testing "an empty or relative PATH entry, or one in the worktree, refuses a bare name; an absolute program does not search PATH"
+    (let [base (layout!)]
+      (try
+        (doseq [path [(str base "/bin:") (str "bin:" base "/bin") (str base "/repo/scripts:" base "/bin")]]
+          (is (sut/refused? (ctx base path) "filter.lfs.process" "git-lfs filter-process") path))
+        (is (not (sut/refused? (ctx base (str base "/bin:")) "filter.x.clean" (str base "/opt/gh"))))
+        (finally (fs/delete-tree base))))))
