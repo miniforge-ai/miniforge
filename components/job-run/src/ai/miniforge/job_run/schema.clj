@@ -20,7 +20,8 @@
    a run and of the events that move a run."
   (:require
    [ai.miniforge.caller-identity.interface :as caller-identity]
-   [ai.miniforge.job-contract.interface :as contract]))
+   [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-run.refusal :as refusal]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -48,6 +49,11 @@
     [:map {:closed true}
      [:state state]
      [:entered-at [:map-of state contract/Timestamp]]]))
+
+(defn- ^{:stratum 0} decision-fits-the-kind?
+  "A control of a decision kind carries its decision; any other carries none."
+  [{:keys [kind] :as control}]
+  (= (contract/decision-kind? kind) (contains? control :decision)))
 
 (defn ^{:stratum 0} machines
   "Every machine of `definition`, keyed by the dimension it runs."
@@ -86,9 +92,12 @@
          [:run/dimensions (into [:map {:closed true}]
                                 (for [[dimension states] (dissoc contract/run-states :control)]
                                   [dimension (instance states)]))]
-         [:run/controls [:map-of :uuid (conj (instance (:control contract/run-states))
-                                             [:kind contract/ControlKind]
-                                             [:decision {:optional true} contract/Decision])]]]))
+         [:run/controls [:map-of :uuid [:and
+                                        (conj (instance (:control contract/run-states))
+                                              [:kind contract/ControlKind]
+                                              [:decision {:optional true} contract/Decision])
+                                        [:fn {:error/message (refusal/t :schema.job-run/control-decision)}
+                                         decision-fits-the-kind?]]]]]))
 
 (def ^{:stratum 1} Machine
   "An fsm machine definition whose events are named by the state they enter."
