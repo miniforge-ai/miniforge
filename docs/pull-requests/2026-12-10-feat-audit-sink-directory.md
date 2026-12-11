@@ -80,7 +80,8 @@ Infrastructure: an adapter over the local filesystem, behind the
    1. `run-conformance` passes every check. Each `:open` opens new stores
       over the same directories, as a fresh process would. Each detection
       comes from its own fault: `:chain/unlinked`,
-      `:chain/checkpoint-mismatch` and `:chain/missing`.
+      `:chain/checkpoint-mismatch` and `:chain/missing`. The store detects;
+      its hooks never report a refusal.
    2. A second write at a taken number is refused. The first text stays,
       and no temporary file is left.
    3. With `confirm!` stubbed to fail, a write is unavailable, though its
@@ -107,7 +108,7 @@ Infrastructure: an adapter over the local filesystem, behind the
 3. The two forcing mutations in item 2 went uncaught until the stubbed
    test in item 1.3 was added.
 4. The conformance and interface tests pass unchanged. The three
-   namespaces run 29 tests with 92 assertions.
+   namespaces run 39 tests with 105 assertions.
 
 ## Deployment Plan
 
@@ -117,8 +118,8 @@ points it.
 ## Related Issues/PRs
 
 1. Part of #2734.
-2. Builds on #2774, the port and the in-memory fake, and on #2782, the
-   conformance fixture.
+2. Builds on #2774 (merged), the port and the in-memory fake, and on
+   #2782 (merged), the conformance fixture.
 
 ## Checklist
 
