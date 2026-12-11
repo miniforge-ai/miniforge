@@ -50,7 +50,7 @@ Application. One new opt-in component, `job-service`, added to the `job-service`
 5. `injected`: calls the clock, the run id source and the job store. A throw becomes a `port-failed` fault, and so
    does a clock or id source answering a value of the wrong type.
 6. `refusal` and the message catalog: one message per refusal subtype, and `caught?`, the `try+` selector for what
-   the service turns into a fault.
+   the service turns into a fault: anything thrown but an Error.
 7. Wiring: `deps.edn` paths, the `job-service` project and its `:necessary` list, and the opt-in brick list in
    `development/test/opt_in_profile_test.clj`.
 
@@ -78,9 +78,10 @@ Application. One new opt-in component, `job-service`, added to the `job-service`
    Workflows cannot declare inputs yet (the open item in `docs/architecture/job-service-api.md`), and `submit!`
    checks `inputs` only as a JSON object. A nonempty schema would advertise a requirement the service does not
    enforce.
-5. Ports that throw. The service calls `:now`, `:run-id` and each job store operation through `injected`. A throw,
-   ex-info or an Exception, becomes a `port-failed` fault, and so does a clock or id source answering a value that is
-   not an `Instant` or a UUID. An anomaly a store returns passes through unchanged. So `workflows`, `inspect`,
+5. Ports that throw. The service calls `:now`, `:run-id` and each job store operation through `injected`. Anything
+   thrown but an Error (ex-info, an Exception, or any object thrown with `throw+`) becomes a `port-failed` fault, and
+   so does a clock or id source answering a value that is not an `Instant` or a UUID. An anomaly a store returns passes
+   through unchanged. So `workflows`, `inspect`,
    `submit!` and `readiness` answer an anomaly instead of throwing; only an Error propagates. The identity ports
    already wrap their adapters the same way.
 6. Run persistence. `create-run!` returns only once the store holds the run, so a submit's answer never names a run
@@ -157,9 +158,10 @@ Application. One new opt-in component, `job-service`, added to the `job-service`
       one `invalid-ceilings`. `Ceilings` names exactly the limits the contract's `resources` takes.
    10. Replays and read: under an Authorizer that denies `:run/read`, a fresh submit answers the Job and its replay
        answers only the run id. A replay through an Authorizer that allows the read answers the run as it is now.
-   11. Injected ports: a clock that throws ex-info, one called with the wrong arity (an Exception) and one answering
-       a string are `port-failed` faults from `workflows`, `inspect` and `submit!`. A run id source answering nil is
-       one from `submit!`, the only operation that draws a run id.
+   11. Injected ports: a clock that throws ex-info, one called with the wrong arity (an Exception), one answering a
+       string and one that throws a keyword with `throw+` are `port-failed` faults from `workflows`, `inspect` and
+       `submit!`. A clock that throws an AssertionError propagates it. A run id source answering nil is a fault from
+       `submit!`, the only operation that draws a run id.
    12. Store throws: a store whose create throws gives the fault from `submit!`, and one whose read throws gives it
        from `inspect` and makes `readiness` report not ready.
 2. `inspect_test`, with caller-identity's conformance scenario behind its reference adapter:
@@ -167,12 +169,14 @@ Application. One new opt-in component, `job-service`, added to the `job-service`
    2. A same-tenant principal without that grant gets exactly the `forbidden` anomaly, with only the decision reason.
    3. A principal of another tenant gets the same answer for the run's id as for an unknown id.
    4. An unknown principal is `not-authenticated`. A malformed id is `invalid-request`.
-3. Counts: 11 tests, 40 assertions, 0 failures for `job-service` (`poly test project:js brick:job-service`); poly
+3. Counts: 11 tests, 42 assertions, 0 failures for `job-service` (`poly test project:js brick:job-service`); poly
    check OK; the opt-in profile test 2 tests, 7 assertions; clj-kondo and stratum-lint clean.
 4. Mutants: 42 of 42 caught, one per guard. A script applied each mutant, ran the two job-service test namespaces
    through the shared JVM lock, and restored the file byte-identically, checked by SHA-256. All 42 ran on 6486c313e
-   after a passing baseline (11 tests, 40 assertions). Rows 28 to 42 cover Copilot's first review and the store
-   wrapping that followed it. The REPL comment blocks do not run when a namespace loads; each block's samples were
+   after a passing baseline (11 tests, 40 assertions). 8c0970e3b then widened `refusal/caught?`; the 12 mutants of
+   `injected`, `refusal` and `ceiling`, which use it, ran again on 8c0970e3b after a passing baseline (11 tests, 42
+   assertions) and were caught. Rows 38 and 39 are the new `caught?` mutants. Rows 28 to 42 cover Copilot's reviews
+   and the store wrapping. The REPL comment blocks do not run when a namespace loads; each block's samples were
    evaluated once to check they work.
 
    | # | Mutant | File | Result |
@@ -214,8 +218,8 @@ Application. One new opt-in component, `job-service`, added to the `job-service`
    | 35 | submit!: the store's create is called unwrapped | `ai/miniforge/job_service/service.clj` | caught |
    | 36 | inspect: the store's read is called unwrapped | `ai/miniforge/job_service/service.clj` | caught |
    | 37 | readiness: the store's probe read is called unwrapped | `ai/miniforge/job_service/service.clj` | caught |
-   | 38 | caught?: ex-info is not caught | `ai/miniforge/job_service/refusal.clj` | caught |
-   | 39 | caught?: an Exception is not caught | `ai/miniforge/job_service/refusal.clj` | caught |
+   | 38 | caught?: only an Exception is caught | `ai/miniforge/job_service/refusal.clj` | caught |
+   | 39 | caught?: an Error is caught too | `ai/miniforge/job_service/refusal.clj` | caught |
    | 40 | read-ceilings: an unreadable file throws | `ai/miniforge/job_service/ceiling.clj` | caught |
    | 41 | now: the clock's answer is not checked | `ai/miniforge/job_service/injected.clj` | caught |
    | 42 | run-id: the run id's answer is not checked | `ai/miniforge/job_service/injected.clj` | caught |
@@ -254,9 +258,9 @@ Nothing deploys. The component is reached only through the opt-in `job-service` 
 
 1. Each source namespace ends with a short REPL `(comment …)` block, as `languages/clojure` (210) asks. The
    interface's block builds a service from the test fixtures' ports.
-2. Catches use slingshot `try+` (211) with one predicate selector, `refusal/caught?`: ex-info data or an
-   Exception. A class-only `try+` with no other slingshot use is the form the rule rejects, and `catch Exception`
-   alone would miss ex-info under `try+`.
+2. Catches use slingshot `try+` (211) with one predicate selector, `refusal/caught?`: anything thrown but an Error.
+   A class-only `try+` with no other slingshot use is the form the rule rejects, and `catch Exception` alone would
+   miss ex-info and other `throw+` objects under `try+`.
 3. Test names keep the `-test` suffix and plain `testing` sentences used across those components.
 
 ## Related Issues/PRs
