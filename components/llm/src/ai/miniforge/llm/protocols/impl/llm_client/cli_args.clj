@@ -88,8 +88,12 @@
    (see `completion/with-client-config`), also gets
    `-c sandbox_workspace_write.network_access=true`: commands the agent
    runs inside that sandbox may then reach the network. Without it
-   Codex's default applies, and those commands have no network."
-  [{:keys [prompt model system prompt-via network-access?]
+   Codex's default applies, and those commands have no network.
+
+   A request with `:effort` (`:low`, `:medium`, `:high`, ...) sets
+   `-c model_reasoning_effort=<level>`, which bounds how long the model
+   reasons before it answers."
+  [{:keys [prompt model system prompt-via network-access? effort]
     :or {prompt-via :stdin}}]
   (let [stdin? (= prompt-via :stdin)]
     (cond-> ["exec"
@@ -100,6 +104,7 @@
       true   (into ["-c" "approval_policy=never"])
       (true? network-access?) (into ["-c" "sandbox_workspace_write.network_access=true"])
       model  (into ["-m" model])
+      effort (into ["-c" (str "model_reasoning_effort=" (name effort))])
       system (into ["-c" (str "system_prompt=" (json/generate-string system))])
       stdin? (conj "-")
       (not stdin?) (conj prompt))))
@@ -277,10 +282,16 @@
    none of the operator's settings, hooks, plugins or skills, rather than
    whatever tools the operator's own settings would allow it. A call
    with hook settings and no `:isolated?` gets `claude-session-args`
-   instead."
+   instead.
+
+   A request with `:effort` (`:low`, `:medium`, `:high`, ...) sets
+   `--effort`, which bounds how long the model thinks before it answers.
+   Without it the CLI's default applies, and a model can spend its whole
+   output budget thinking: on a policy-judge prompt `claude-sonnet-4-6`
+   wrote no answer in 22 minutes (dogfood run 5, 2026-12-11)."
   [{:keys [prompt system system-prompt-file max-tokens streaming? mcp-config
            mcp-allowed-tools disallowed-tools supervision budget-usd max-turns
-           model resume prompt-via isolated?]
+           model effort resume prompt-via isolated?]
     :or   {prompt-via :argv}}]
   (let [budget (or budget-usd
                    (when max-tokens (default-claude-cli-budget-usd)))
@@ -319,5 +330,6 @@
       budget                       (into ["--max-budget-usd" (str budget)])
       max-turns                    (into ["--max-turns" (str max-turns)])
       model                        (into ["--model" model])
+      effort                       (into ["--effort" (name effort)])
       resume                       (into ["--resume" resume])
       (not stdin?)                 (conj prompt))))
