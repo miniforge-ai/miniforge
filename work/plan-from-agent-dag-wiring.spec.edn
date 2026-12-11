@@ -9,7 +9,7 @@
 ;;     validate-dag-readiness: a zero-task plan fails with
 ;;     :anomalies.dag/no-tasks, an unknown dependency id with
 ;;     :anomalies.dag/unknown-deps.
-;;   - planner/validate-plan (agent/validate-plan on the agent interface)
+;;   - planner.plan/validate-plan (agent/validate-plan on the agent interface)
 ;;     checks a plan against the malli Plan schema (each task needs a uuid
 ;;     :task/id, a non-empty :task/description and a :task/type) and rejects
 ;;     unknown dependencies and self-dependencies. It is wired only as the
@@ -101,7 +101,7 @@
  :spec/constraints
  ["Preserve the plan-from-spec-tasks fast path — specs that pre-declare tasks keep working"
   "Plan schema must be malli-validated; invalid plans fail fast with an anomaly, never silently and never as a fallback to one implement phase"
-  "Validate against planner/validate-plan's Plan schema; do not add a second plan schema"
+  "Validate against planner.plan/validate-plan's Plan schema; do not add a second plan schema"
   "Before failing on the schema, check it against recent dogfood plans; if planner output routinely omits a field the schema requires, fill it in finalize-plan or relax the schema in the same change"
   "Do not add a second cycle detector beside workflow.dag-plan/traverse-levels; share one"
   "Do not change the DAG orchestrator's execution of valid plans — the fix is upstream of it"

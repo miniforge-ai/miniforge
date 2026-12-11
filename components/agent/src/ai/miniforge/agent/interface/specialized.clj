@@ -22,11 +22,13 @@
    [ai.miniforge.agent.implementer :as implementer]
    [ai.miniforge.agent.implementer.code :as impl-code]
    [ai.miniforge.agent.planner :as planner]
+   [ai.miniforge.agent.planner.plan :as planner-plan]
    [ai.miniforge.agent.releaser :as releaser]
    [ai.miniforge.agent.reviewer :as reviewer]
    [ai.miniforge.agent.reviewer.artifact :as reviewer-artifact]
    [ai.miniforge.agent.reviewer.issues :as reviewer-issues]
    [ai.miniforge.agent.tester :as tester]
+   [ai.miniforge.agent.tester.artifact :as tester-artifact]
    [ai.miniforge.agent.protocols.records.specialized :as specialized-records]
    [ai.miniforge.progress-detector.interface :as progress-detector]))
 
@@ -130,13 +132,13 @@
   "Malli schema (a [:map ...] vector) for a planner's output: :plan/id
    :plan/name :plan/tasks (vector of PlanTask) plus optional complexity,
    risks, assumptions."
-  planner/Plan)
+  planner-plan/Plan)
 
 (def ^{:stratum 0} PlanTask
   "Malli schema (a [:map ...] vector) for one task in a Plan: :task/id
    :task/description :task/type plus optional dependencies, acceptance
    criteria, effort, component, stratum, merge-strategy."
-  planner/PlanTask)
+  planner-plan/PlanTask)
 
 (def ^{:stratum 0} CodeArtifact
   "Malli schema (a [:map ...] vector) for the implementer's output: :code/id
@@ -153,16 +155,16 @@
   "Malli schema (a [:map ...] vector) for the tester's output: :test/id
    :test/files (vector of TestFile) :test/type plus optional coverage,
    framework, assertions/cases counts, summary."
-  tester/TestArtifact)
+  tester-artifact/TestArtifact)
 
 (def ^{:stratum 0} TestFile
   "Malli schema (a [:map ...] vector) for one test file: :path :content."
-  tester/TestFile)
+  tester-artifact/TestFile)
 
 (def ^{:stratum 0} Coverage
   "Malli schema (a [:map ...] vector) for test coverage: optional :lines
    :branches :functions, each a double 0.0-100.0."
-  tester/Coverage)
+  tester-artifact/Coverage)
 
 (def ^{:stratum 0} ReviewArtifact
   "Malli schema (a [:map ...] vector) for the reviewer's output: :review/id
@@ -191,17 +193,17 @@
 (def ^{:stratum 0} plan-summary
   "Summarize a plan for logging/display. Arg: plan. Returns a map
    {:id :name :task-count :complexity :risk-count}."
-  planner/plan-summary)
+  planner-plan/plan-summary)
 
 (def ^{:stratum 0} task-dependency-order
   "Topologically sort a plan's tasks (dependency-free first). Arg: plan.
    Returns a vector of task maps; on a cycle, remaining tasks are appended."
-  planner/task-dependency-order)
+  planner-plan/task-dependency-order)
 
 (def ^{:stratum 0} validate-plan
   "Validate a plan against the Plan schema and check structural issues
    (invalid/circular deps). Arg: plan. Returns {:valid? bool :errors ...}."
-  planner/validate-plan)
+  planner-plan/validate-plan)
 
 (def ^{:stratum 0} code-summary
   "Summarize a code artifact for logging/display. Arg: artifact. Returns a
@@ -227,23 +229,23 @@
 (def ^{:stratum 0} test-summary
   "Summarize a test artifact for logging/display. Arg: artifact. Returns a
    map {:id :file-count :type :framework :assertions :cases :coverage}."
-  tester/test-summary)
+  tester-artifact/test-summary)
 
 (def ^{:stratum 0} coverage-meets-threshold?
   "Check whether an artifact's coverage meets thresholds. Args: artifact,
    optional :lines :branches :functions (defaults 80/70/80). Returns boolean."
-  tester/coverage-meets-threshold?)
+  tester-artifact/coverage-meets-threshold?)
 
 (def ^{:stratum 0} tests-by-path
   "Map a test artifact's file paths to their content. Arg: artifact. Returns
    a map of path string -> content string."
-  tester/tests-by-path)
+  tester-artifact/tests-by-path)
 
 (def ^{:stratum 0} validate-test-artifact
   "Validate a test artifact against the schema and check for issues (naming
    convention, missing assertions). Arg: artifact. Returns
    {:valid? bool :errors ...}."
-  tester/validate-test-artifact)
+  tester-artifact/validate-test-artifact)
 
 (def ^{:stratum 0} review-summary
   "Summarize a review artifact for logging/display. Arg: artifact. Returns a

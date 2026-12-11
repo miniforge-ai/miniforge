@@ -33,6 +33,13 @@
       (is (.contains system "Report every violation, one map per place"))
       (is (.contains system "return each place, not one example of it"))))
 
+  (testing "both judges take a file's component from its path, not from a namespace"
+    (doseq [{:keys [system]} [(sut/build-judge-prompt {} "f.clj" "code")
+                              (sut/build-batched-prompt [{:rule/id :std/a}] "f.clj" "code")]]
+      (is (.contains system "a file belongs to the component or base its path names"))
+      (is (.contains system "or a keyword prefix does not name a component"))
+      (is (.contains system "that neither the file path nor the file content names"))))
+
   (testing "handles missing rule fields gracefully"
     (let [result (sut/build-judge-prompt {} "f.clj" "code")]
       (is (string? (:system result)))

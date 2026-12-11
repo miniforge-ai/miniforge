@@ -11,6 +11,7 @@
         ai.miniforge/agent-environment-readiness {:local/root "../../components/agent-environment-readiness"}
         ai.miniforge/agent-worker {:local/root "../../components/agent-worker"}
         ai.miniforge/anomaly {:local/root "../../components/anomaly"}
+        ai.miniforge/audit-sink {:local/root "../../components/audit-sink"}
         ai.miniforge/config {:local/root "../../components/config"}
         ai.miniforge/content-hash {:local/root "../../components/content-hash"}
         ai.miniforge/execution-grant {:local/root "../../components/execution-grant"}
@@ -18,6 +19,8 @@
         ai.miniforge/file-durability {:local/root "../../components/file-durability"}
         ai.miniforge/resource-cleanup {:local/root "../../components/resource-cleanup"}
         ai.miniforge/kubernetes-target {:local/root "../../components/kubernetes-target"}
+        ;; latency is general, not opt-in; CI tests it here until a default project uses it.
+        ai.miniforge/latency {:local/root "../../components/latency"}
         ai.miniforge/messages {:local/root "../../components/messages"}
         ai.miniforge/subprocess {:local/root "../../components/subprocess"}
         ai.miniforge/tenancy {:local/root "../../components/tenancy"}}
