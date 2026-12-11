@@ -19,8 +19,11 @@
   "Agent CLI config an artifact session writes: the miniforge and MCP
    server commands, the Claude PreToolUse hook settings, the Codex MCP
    block, and the Cursor MCP config and permission allowlist, with their
-   cleanup."
+   cleanup. Every file written in the worktree goes to a temp file moved
+   over it (`readers/replace-file!`): a hard link there to a file outside
+   is replaced, never written through."
   (:require
+   [ai.miniforge.agent.artifact-session.readers :as readers]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
    [ai.miniforge.agent.tool-supervisor :as tool-supervisor]
    [babashka.fs :as fs]
@@ -74,6 +77,30 @@
   "Suffix of the copy kept of a .cursor/mcp.json that is not a JSON object,
    so replacing it never destroys the user's only copy."
   ".unparseable.bak")
+
+(defn ^{:stratum 0} codex-config-file
+  "The Codex project config under `config-root` (default: the process's
+   working directory)."
+  [config-root]
+  (io/file (or config-root (System/getProperty "user.dir")) ".codex" "config.toml"))
+
+(defn ^{:stratum 0} cursor-mcp-file
+  "The Cursor MCP config under `config-root` (default: the process's
+   working directory)."
+  [config-root]
+  (io/file (or config-root (System/getProperty "user.dir")) ".cursor" "mcp.json"))
+
+(defn ^{:stratum 0} cursor-permissions-file
+  "The Cursor permission allowlist under `config-root` (default: the
+   process's working directory)."
+  [config-root]
+  (io/file (or config-root (System/getProperty "user.dir")) ".cursor" "cli.json"))
+
+(defn ^{:stratum 0} file-bytes
+  "The bytes of the file at `path`, or nil when there is no such file."
+  [path]
+  (when (fs/regular-file? path)
+    (fs/read-all-bytes path)))
 
 (defn- ^{:stratum 0} read-cursor-mcp-config
   "Parse an existing .cursor/mcp.json. Returns the JSON object map, {} for
@@ -200,7 +227,7 @@
                         (assoc config "mcpServers" servers))]
           (if (empty? config')
             (.delete f)
-            (spit f (json/generate-string config' {:pretty true}))))
+            (readers/replace-file! f (.getBytes ^String (json/generate-string config' {:pretty true}) "UTF-8"))))
         (catch Exception _ nil)))))
 
 (defn ^{:stratum 0} hook-eval-command
@@ -276,9 +303,8 @@
    Returns the path to the config file."
   [config-root server-cmd]
   (let [{:keys [command args]} server-cmd
-        root (or config-root (System/getProperty "user.dir"))
-        dir (io/file root ".cursor")
-        config-file (io/file dir "mcp.json")
+        config-file (cursor-mcp-file config-root)
+        dir (.getParentFile config-file)
         backup-file (io/file dir (str "mcp.json" cursor-mcp-unparseable-backup-suffix))
         entry {"command" command "args" args}
         existing (when (.exists config-file)
@@ -287,7 +313,7 @@
     (when (and (.exists config-file) (nil? existing) (not (.exists backup-file)))
       (fs/copy config-file backup-file {:copy-attributes true}))
     (.mkdirs dir)
-    (spit config-file (json/generate-string config {:pretty true}))
+    (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
     (str config-file)))
 
 (defn ^{:stratum 1} resolve-miniforge-command
@@ -450,6 +476,26 @@
         (.delete config-file)))
     (catch Exception _ nil)))
 
+(defn ^{:stratum 1} restore-config!
+  "Put a project config file the session wrote back as it was before the
+   session: its pre-session bytes (`original`), or no file when there was
+   none. Only while the file still holds exactly the bytes the session
+   wrote (`written`): a file the agent changed since is left to the
+   cleanup that removes just the session's entry. The bytes go to a temp
+   file moved over `path` (`readers/replace-file!`), never through a
+   link there. Returns true when it restored the file, false otherwise
+   (also when the restore failed)."
+  [path {:keys [original written]}]
+  (try+
+   (let [current (file-bytes path)]
+     (if (and written current (java.util.Arrays/equals ^bytes written ^bytes current))
+       (do (if original
+             (readers/replace-file! path original)
+             (fs/delete-if-exists path))
+           true)
+       false))
+   (catch Exception _ false)))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; MCP config generation
@@ -467,9 +513,8 @@
    Returns the path to the config file."
   [config-root server-cmd]
   (let [{:keys [command args]} server-cmd
-        root (or config-root (System/getProperty "user.dir"))
-        dir (io/file root ".codex")
-        config-file (io/file dir "config.toml")
+        config-file (codex-config-file config-root)
+        dir (.getParentFile config-file)
         block-header "[mcp_servers.artifact]"
         block (str block-header "\n"
                    "command = " (json/generate-string command) "\n"
@@ -477,14 +522,16 @@
                    "default_tools_approval_mode = \"approve\"\n"
                    "required = true\n")]
     (.mkdirs dir)
-    (if (.exists config-file)
-      (let [content (slurp config-file)
-            preserved (-> content strip-codex-artifact-config str/trim)]
-        (spit config-file
-              (if (str/blank? preserved)
-                block
-                (str preserved "\n\n" block))))
-      (spit config-file block))
+    (readers/replace-file! config-file
+                           (.getBytes ^String (if (.exists config-file)
+                                                (let [preserved (-> (slurp config-file)
+                                                                    strip-codex-artifact-config
+                                                                    str/trim)]
+                                                  (if (str/blank? preserved)
+                                                    block
+                                                    (str preserved "\n\n" block)))
+                                                block)
+                                      "UTF-8"))
     (str config-file)))
 
 (defn ^{:stratum 2} write-cursor-permissions!
@@ -517,7 +564,7 @@
                           (assoc-in ["permissions" "deny"]
                                     (vec (distinct (concat user-deny cursor-permission-deny)))))]
     (.mkdirs dir)
-    (spit config-file (json/generate-string config {:pretty true}))
+    (readers/replace-file! config-file (.getBytes ^String (json/generate-string config {:pretty true}) "UTF-8"))
     (str config-file)))
 
 (defn ^{:stratum 2} write-claude-settings!
@@ -546,4 +593,4 @@
       (let [cleaned (-> (slurp f) strip-codex-artifact-config str/trim)]
         (if (str/blank? cleaned)
           (.delete f)
-          (spit f (str cleaned "\n")))))))
+          (readers/replace-file! f (.getBytes (str cleaned "\n") "UTF-8")))))))
