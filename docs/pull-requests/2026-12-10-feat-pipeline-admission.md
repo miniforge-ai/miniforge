@@ -145,7 +145,11 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       throws on `:pipeline/stages`).
    8. A first stage depending on the last is refused naming every stage
       the cycle leaves unordered: `Check, Ingest A, Join`.
-2. `wire-test`: a plan round-trips through JSON unchanged; ids, names,
+2. `wire-test`: a plan round-trips through JSON unchanged, including one
+   whose stage config holds a set of vectors, maps and sets (content
+   hashing canonicalizes set members before sorting them, so maps and sets
+   compare by their sorted text; a sampled check found no ordering that
+   depends on insertion); ids, names,
    families and dependencies are plain JSON; thirteen bad texts (not JSON,
    an EDN `#=` eval form, an unknown tag, a later version, a malformed
    hash, two disagreeing fields, a changed request key, a changed stage

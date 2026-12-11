@@ -78,6 +78,17 @@
    both normalize to one #inst."
   #{(java.time.Instant/ofEpochMilli 0) (java.util.Date. 0)})
 
+(deftest ^{:stratum 0} test-sets-of-collections-round-trip
+  (testing "given a stage config holding a set of vectors, maps and sets → its JSON decodes to the same plan"
+    (let [members #{[1 {:a 0}] [2] [1 {:b 0}] [10 "s"] {:k [3]} #{:x :y}}
+          request {:request/key      "nightly/sets"
+                   :request/pipeline {:pipeline/name   "Sets"
+                                      :pipeline/stages [{:stage/name   "Ingest"
+                                                         :stage/family :ingest
+                                                         :stage/config {:members members}}]}}
+          with-set (plan/admit request nil)]
+      (is (= with-set (plan/decode (plan/encode with-set)))))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (def ^{:stratum 1} ^:private encoded (plan/encode admitted))
