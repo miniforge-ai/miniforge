@@ -47,6 +47,16 @@
   [text]
   (lexical/form-end (lexical/masked-text text) 0))
 
+(deftest ^{:stratum 0} form-head-kinds
+  (testing "given each head → its kind, a token whole with any quote or #
+            inside it, and none at a closing delimiter"
+    (doseq [[text kind] {"#_ a" :discard "^:m a" :meta "'a" :quote "`a" :quote "~a" :unquote
+                         "~@a" :unquote "@a" :unquote "#(f)" :dispatch "#{1}" :dispatch
+                         "#?(:clj 1)" :dispatch "#'a" :tag "#inst \"x\"" :tag "(a)" :collection
+                         "a'#b" :token ")" nil}]
+      (is (= kind (second (lexical/form-head (lexical/masked-text text) 0))) text))
+    (is (= [1 :token 5] (lexical/form-head " a'#b" 0)))))
+
 (deftest ^{:stratum 0} masked-text-hides-prose-delimiters
   (testing "given a string, a character literal and a line comment holding
             parens → each is masked to its length, and the code's

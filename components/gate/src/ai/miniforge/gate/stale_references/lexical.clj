@@ -17,8 +17,8 @@
 ;; limitations under the License.
 (ns ai.miniforge.gate.stale-references.lexical
   "The forms in the text of a Clojure file: its prose (`prose-pattern`)
-   masked so that every delimiter left is code (`masked-text`), and where
-   each form there ends (`form-end`)."
+   masked so that every delimiter left is code (`masked-text`), how each
+   form there begins (`form-head`), and where it ends (`form-end`)."
   (:require [clojure.string :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -41,17 +41,26 @@
   #"[\p{javaWhitespace},]*")
 
 (def ^{:stratum 0} form-heads
-  "How a form begins in `masked-text`, in the order tried, each with what
-   follows that head within the form: the number of forms (2 after `#_`,
-   which discards the first, and after `^`, whose first is metadata on
-   the second; 1 after a quote, syntax quote, unquote, deref, var quote,
-   read-eval, reader conditional, tagged literal's tag or the `#` of a
-   fn, set or regex literal; 0 after a string literal or token, which is
-   whole), or `:collection` after an opening delimiter."
-  [[#"#_|\^" 2]
-   [#"'|`|~@?|@|#\?@?|#'|#=|#(?=[({\"])|#[^\p{javaWhitespace},\";@^`~()\[\]{}\\#]+" 1]
+  "How a form begins in `masked-text`, in the order tried, by kind:
+   `#_` (:discard); `^` (:meta); a quote or syntax quote (:quote); an
+   unquote or deref (:unquote); the `#` of a fn or set literal, or a
+   reader conditional (:dispatch); a var quote, read-eval, the `#` of a
+   regex literal, or a tagged literal's tag (:tag); an opening delimiter
+   (:collection); and a string literal or token, which is whole (:token)."
+  [[#"#_" :discard]
+   [#"\^" :meta]
+   [#"'|`" :quote]
+   [#"~@?|@" :unquote]
+   [#"#\?@?|#(?=[({])" :dispatch]
+   [#"#'|#=|#(?=\")|#[^\p{javaWhitespace},\";@^`~()\[\]{}\\#]+" :tag]
    [#"[(\[{]" :collection]
-   [#"\"[^\"]*+\"?|[^\p{javaWhitespace},\";@^`~()\[\]{}\\]++" 0]])
+   [#"\"[^\"]*+\"?|[^\p{javaWhitespace},\";@^`~()\[\]{}\\]++" :token]])
+
+(def ^{:stratum 0} forms-read
+  "How many forms after its head a form of each kind (`form-heads`)
+   holds: 2 after `#_`, which discards the first, and after `^`, whose
+   first is metadata on the second; 1 after a prefix; 0 after a token."
+  {:discard 2 :meta 2 :quote 1 :unquote 1 :dispatch 1 :tag 1 :token 0})
 
 (defn ^{:stratum 0} prose-mask
   "What `masked-text` leaves of a `prose-pattern` match, as long as the
@@ -86,21 +95,30 @@
   [content]
   (str/replace content prose-pattern prose-mask))
 
-(defn ^{:stratum 1} form-end
-  "The index in MASKED (`masked-text`) past the form that begins at index
-   I, after any whitespace there: past a token or string literal, past a
-   head and the forms `form-heads` gives it, or past a collection's
-   elements and closing delimiter (the end of MASKED when none closes
-   it). Where no form begins -- a closing delimiter, or the end -- the
-   index of that."
+(defn ^{:stratum 1} form-head
+  "[start kind after] of the form MASKED (`masked-text`) holds at index
+   I or after whitespace there: where it starts, the kind of its head
+   (`form-heads`), and where that head ends. KIND is nil where no form
+   begins: at a closing delimiter, or the end."
   [masked i]
   (let [start       (+ i (count (match-at space-pattern masked i)))
-        [head then] (some (fn [[pattern then]] (some-> (match-at pattern masked start) (vector then))) form-heads)
-        after       (+ start (count head))]
-    (case then
+        [head kind] (some (fn [[pattern kind]] (some-> (match-at pattern masked start) (vector kind))) form-heads)]
+    [start kind (+ start (count head))]))
+
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} form-end
+  "The index in MASKED (`masked-text`) past the form at index I
+   (`form-head`): past a token or string literal, past a head and the
+   forms it holds (`forms-read`), or past a collection's elements and
+   closing delimiter (the end of MASKED when none closes it). Where no
+   form begins -- a closing delimiter, or the end -- the index of that."
+  [masked i]
+  (let [[start kind after] (form-head masked i)]
+    (case kind
       nil         start
       :collection (min (inc (fixpoint #(form-end masked %) after)) (count masked))
-      (nth (iterate #(form-end masked %) after) then))))
+      (nth (iterate #(form-end masked %) after) (forms-read kind)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
