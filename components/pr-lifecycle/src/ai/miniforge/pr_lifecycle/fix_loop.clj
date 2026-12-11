@@ -185,13 +185,13 @@
 (defn ^{:stratum 0} fix-file-bytes
   "What each `:code/files` path of FIX-ARTIFACT holds in WORKTREE-PATH
    before the fix is applied: its bytes and permissions, or nil where no
-   regular file is, read without following a link. A path that does not
-   resolve inside the worktree, or has a link on it, is left out;
-   `apply-fix-to-worktree` refuses the whole fix before writing anything."
+   regular file is, read without following a link. A path resolves as
+   the apply's write or, failing that, its delete would; else it is left out."
   [worktree-path fix-artifact]
   (into {}
         (keep (fn [{:keys [path]}]
-                (when-let [full (policy-fs/safe-worktree-path worktree-path path)]
+                (when-let [full (or (policy-fs/safe-worktree-path worktree-path path)
+                                    (policy-fs/safe-worktree-entry-path worktree-path path))]
                   (let [p (.toPath (io/file full))
                         nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])]
                     [path (when (Files/isRegularFile p nofollow)
@@ -200,19 +200,20 @@
 
 (defn ^{:stratum 0} take-back-fix!
   "Put each path of BEFORE (`fix-file-bytes`) back as it was before a
-   refused fix was applied: a file it rewrote or deleted gets its old
-   bytes and permissions, and a regular file it created is deleted. Each
-   path is resolved again just before, as `apply-fix-to-worktree` does. A
-   path that cannot be put back is left as the fix wrote it: it is not
-   committed, since the attempt fails."
+   refused fix was applied, deletes first: a regular file it created is
+   deleted, and one it rewrote or deleted gets its bytes, permissions and
+   directory back. Each path resolves again, as in `fix-file-bytes`; one
+   that cannot be put back is left as the fix wrote it, uncommitted."
   [worktree-path before]
-  (doseq [[path [content perms]] before
-          :let [full (policy-fs/safe-worktree-path worktree-path path)]
+  (doseq [[path [content perms]] (sort-by (comp some? first val) before)
+          :let [full (or (policy-fs/safe-worktree-path worktree-path path)
+                         (policy-fs/safe-worktree-entry-path worktree-path path))]
           :when full
           :let [p (.toPath (io/file full))]]
     (try+
      (if content
-       (do (io/copy ^bytes content (io/file full))
+       (do (io/make-parents (io/file full))
+           (io/copy ^bytes content (io/file full))
            (Files/setPosixFilePermissions p perms))
        (when (Files/isRegularFile p (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
          (Files/delete p)))
@@ -416,8 +417,9 @@
    branch must be at it (`fix-head/state`), else the loop stops as
    :fix-head-moved, naming the commits they hold beyond it: one a failed
    commit step left behind, for example. When origin or HEAD cannot be
-   read, no session starts (:fix-head-unreadable). Each generated fix
-   passes `check-fix`, measured from the base, before it is written.
+   read, no session starts (:fix-head-unreadable). Each generated fix is
+   applied, then passes `check-fix`, measured from the base, or is taken
+   back.
    Every session must leave HEAD and the PR branch where they were,
    else :fix-head-moved. Each refusal leaves what it found in place for
    the operator. The gates and these checks run git with
@@ -530,14 +532,16 @@
                   ;; fix is applied first, and a fix a gate refuses, or
                   ;; one whose writes fail part way, is taken back, so it
                   ;; is neither left written nor committed or pushed.
-                  before (fix-file-bytes worktree-path artifact)
+                  ;; In a finally, so a gate that throws an Error (a
+                  ;; reader's stack overflow) is taken back too.
+                  prior-files (fix-file-bytes worktree-path artifact)
                   applied (apply-fix-to-worktree worktree-path artifact logger)
-                  apply-result (let [checked (if (dag/ok? applied)
-                                               (check-fix worktree-path base git-env artifact logger)
-                                               applied)]
-                                 (when-not (dag/ok? checked)
-                                   (take-back-fix! worktree-path before))
-                                 checked)]
+                  checked (volatile! nil)
+                  apply-result (try (vreset! checked (if (dag/ok? applied)
+                                                       (check-fix worktree-path base git-env artifact logger)
+                                                       applied))
+                                    (finally (when-not (dag/ok? @checked)
+                                               (take-back-fix! worktree-path prior-files))))]
 
               (if (dag/ok? apply-result)
                 ;; Commit and push

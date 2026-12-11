@@ -85,7 +85,7 @@
   :fix/ci-logs-missing
   "CI failed but no failed-job logs were fetched; the fixer is not run without them"
 
-  ;; fix-loop — a fix refused before it is written: a fix gate failed
+  ;; fix-loop — a fix a gate refused, taken back after it was applied
   :fix/gates-failed
   "Fix not committed: it failed the {gates} gate: {errors}"
 

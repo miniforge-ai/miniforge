@@ -282,28 +282,19 @@
       (is (false? pushed?)))))
 
 (deftest ^{:stratum 2} malformed-clojure-on-disk-is-refused-test
-  (testing "a session that wrote malformed Clojure the artifact does not list: the syntax gate refuses it, nothing is committed or pushed"
-    (let [dir (repo! {"README" "base\n"})
-          [gates committed? pushed? message]
-          (syntax-refusal! dir (fn []
-                                 (write! dir "src/bad.clj" "(defn broken [")
-                                 (fix-files! dir {"fix.txt" "fixed\n"})))]
-      (is (contains? gates :syntax))
-      (is (str/includes? message "src/bad.clj:") "the reader's error names the file on disk")
-      (is (false? committed?))
-      (is (false? pushed?)))))
-
-(deftest ^{:stratum 2} an-artifact-path-does-not-narrow-the-scan-test
-  (testing "an artifact naming :artifact/path notes.txt, and malformed Clojure on disk it does not list: refused, nothing committed or pushed"
-    (let [dir (repo! {"README" "base\n"})
-          [gates committed? pushed? message]
-          (syntax-refusal! dir (fn []
-                                 (write! dir "src/bad.clj" "(defn broken [")
-                                 (assoc (fix-files! dir {"fix.txt" "fixed\n"}) :artifact/path "notes.txt")))]
-      (is (contains? gates :syntax))
-      (is (str/includes? message "src/bad.clj:"))
-      (is (false? committed?))
-      (is (false? pushed?)))))
+  (doseq [artifact-path [nil "notes.txt"]]
+    (testing (str "a session that wrote malformed Clojure the artifact (:artifact/path " artifact-path ") does not "
+                  "list: the syntax gate refuses it, nothing is committed or pushed")
+      (let [dir (repo! {"README" "base\n"})
+            [gates committed? pushed? message]
+            (syntax-refusal! dir (fn []
+                                   (write! dir "src/bad.clj" "(defn broken [")
+                                   (cond-> (fix-files! dir {"fix.txt" "fixed\n"})
+                                     artifact-path (assoc :artifact/path artifact-path))))]
+        (is (contains? gates :syntax))
+        (is (str/includes? message "src/bad.clj:") "the reader's error names the file on disk")
+        (is (false? committed?))
+        (is (false? pushed?))))))
 
 (deftest ^{:stratum 2} a-refused-attempt-does-not-fail-the-repair-test
   (testing "attempt 1 writes and submits malformed Clojure and is refused; attempt 2 submits the same file valid, unwritten: it is committed and pushed"
@@ -324,15 +315,31 @@
 (deftest ^{:stratum 2} a-refused-fix-is-taken-back-test
   (doseq [[refused last-file] [[:by-a-gate {:path "src/new.clj" :content "(defn broken [" :action :create}]
                                [:by-a-failed-write {:path "no-dir/x.clj" :content "(ns x)\n" :action :create}]]]
-    (testing (str "a fix refused " (name refused) " after it rewrote, deleted and created files: each is put back, "
-                  "the deleted one with its mode, and nothing is committed or pushed")
-      (let [dir (doto (repo! {"src/a.clj" "(ns a)\n" "run.sh" "echo hi\n"})
+    (testing (str "a fix refused " (name refused) " after it rewrote, deleted and created files and deleted a "
+                  "directory, then made it a file: each is put back, the deleted file with its mode, nothing committed or pushed")
+      (let [dir (doto (repo! {"src/a.clj" "(ns a)\n" "run.sh" "echo hi\n" "lib/f.clj" "(ns f)\n"})
                   (-> (fs/path "run.sh") (fs/set-posix-file-permissions "rwxr-xr-x"))
-                  (git! "commit" "-qam" "mode"))
-            [_ committed? pushed? _ status]
+                  (git! "commit" "-qam" "mode")
+                  (-> (git! "ls-files" "-s" "run.sh") (str/starts-with? "100755") assert))
+            [gates committed? pushed? _ status]
             (syntax-refusal! dir (fn [] {:code/files [{:path "src/a.clj" :content "(ns a)\n(def b 1)\n" :action :modify}
                                                       {:path "run.sh" :action :delete}
+                                                      {:path "lib/f.clj" :action :delete}
+                                                      {:path "lib" :action :delete}
+                                                      {:path "lib" :content "now a file\n" :action :create}
                                                       last-file]}))]
+        (is (= (= :by-a-gate refused) (contains? gates :syntax)))
         (is (= "" status))
         (is (false? committed?))
         (is (false? pushed?))))))
+
+(deftest ^{:stratum 2} a-fix-whose-gate-throws-is-taken-back-test
+  (testing "a gate that throws an Error after the fix is applied: the fix is taken back, and the Error goes on"
+    (let [dir (repo! {"src/a.clj" "(ns a)\n"})]
+      (try
+        (with-redefs [fix/check-fix (fn [& _] (throw (StackOverflowError.)))]
+          (is (thrown? StackOverflowError
+                       (run-fix! dir (constantly {:code/files [{:path "src/a.clj" :content "(ns b)\n" :action :modify}]})
+                                 (atom false)))))
+        (is (= "" (git! dir "status" "--porcelain")))
+        (finally (fs/delete-tree dir))))))
