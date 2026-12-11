@@ -73,7 +73,8 @@
     "Run one declared `check` against the environment, stopping it after
      `timeout-ms`. Returns its check result, named by the check's name: the
      status, the connection, the exit code, or `:result/timed-out?` once the
-     provider stopped it at the timeout. An anomaly when it could not run
+     provider stopped it at the timeout; `:result/escaped?`, never timed out,
+     when a process the check started outlived it. An anomaly when it could not run
      the check; one whose end was unseen is marked as for `exec!`. An
      interrupt is never thrown: the call returns a `check-interrupted`
      anomaly marked that way, with the thread's interrupt flag set again."))

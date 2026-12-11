@@ -101,7 +101,8 @@
 
 (deftest ^{:stratum 1} test-checks-pass-only-on-their-expectation
   (doseq [[i observation] [[2 {:result/connected? false}] [3 {:result/exit-code 1}] [4 {:result/timed-out? true}]
-                           [0 {:result/exit-code 0}] [3 {:result/status 200}]]
+                           [0 {:result/exit-code 0}] [3 {:result/status 200}]
+                           [3 {:result/timed-out? false :result/escaped? true}]]
           :let [result (assoc observation :result/check (get-in fx/evidence [:evidence/results i :result/check]))]]
     (is (= :reason/check-failed (:readiness/reason (verdict (assoc-in fx/evidence [:evidence/results i] result))))
         (str observation))))
