@@ -51,6 +51,16 @@
      (llm/create-client {:backend :claude
                          :exec-fn (llm/capsule-exec-fn execute! ::executor "env-1" "/workspace")}))))
 
+(deftest ^{:stratum 0} test-the-mark
+  (testing "given a client → the mark is on it and on a client derived with assoc-in"
+    (let [governed (llm/governed-client (llm/create-client {:backend :claude}))]
+      (is (llm/client-governed? governed))
+      (is (llm/client-governed? (llm/client-with-model governed "claude-sonnet-4-6")))
+      (is (not (llm/client-governed? (llm/create-client {:backend :claude}))))))
+  (testing "given nil or a value that is not a map → returned unchanged"
+    (is (nil? (llm/governed-client nil)))
+    (is (= ::custom (llm/governed-client ::custom)))))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} refused? [response]

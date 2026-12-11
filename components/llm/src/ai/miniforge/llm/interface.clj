@@ -200,6 +200,14 @@
   (and (satisfies? p/LLMClient client)
        (true? (:governed? (p/get-config client)))))
 
+(defn ^{:stratum 0} client-with-model
+  "A client derived from `client` that sends `model` and keeps everything
+   else: backend, exec functions, usage ledger and settings, the governed
+   mark (`governed-client`) included. Derive a client this way rather than
+   create one from another client's backend, which would drop the mark."
+  [client model]
+  (assoc-in client [:config :model] model))
+
 (defn ^{:stratum 0} client-model
   "Return the model id an LLM client sends, or nil when it names none (the
    backend's default applies) or `client` is not an LLMClient."

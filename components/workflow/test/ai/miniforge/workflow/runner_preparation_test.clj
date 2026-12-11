@@ -3,6 +3,7 @@
 ;; Licensed under the Apache License, Version 2.0.
 (ns ai.miniforge.workflow.runner-preparation-test
   (:require [ai.miniforge.dag-executor.interface :as dag-exec]
+            [ai.miniforge.llm.interface :as llm]
             [ai.miniforge.workflow.boundary.environment :as boundary]
             [ai.miniforge.workflow.runner-environment :as environment]
             [ai.miniforge.workflow.runner-preparation :as preparation]
@@ -44,7 +45,39 @@
             (is (thrown? Exception (invoke))))
           (is (= (if (and acquired (not accepted?)) [[:fixture :fixture]] []) @released)))))))
 
+(defn- ^{:stratum 0} counting-client
+  "A claude client whose exec functions count their calls in `calls` and
+   start nothing."
+  [calls]
+  (let [exec-fn (fn [& _] (swap! calls inc) {:out "" :err "" :exit 0})]
+    (llm/create-client {:backend :claude :exec-fn exec-fn :stream-exec-fn exec-fn})))
+
+(defn- ^{:stratum 0} context-for
+  "The initial context of a run in `mode` whose LLM client is `client`."
+  [mode client]
+  (preparation/build-initial-context
+   {:workflow/id :t :workflow/version "1.0.0" :workflow/pipeline [{:phase :done}]}
+   {:task "x"}
+   (cond-> {:execution-mode mode :llm-backend client}
+     (= :governed mode) (assoc :executor ::capsule :environment-id "env-1"
+                               :worktree-path "/host/worktrees/task-1"
+                               :capsule-workdir "/workspace"))
+   (constantly nil)))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(deftest ^{:stratum 1} a-governed-run-context-carries-a-governed-client
+  (let [calls (atom 0)
+        ctx (context-for :governed (counting-client calls))]
+    (is (llm/client-governed? (:llm-backend ctx)))
+    (is (llm/client-governed? (get-in ctx [:execution/opts :llm-backend])))
+    (is (= :anomalies.llm/host-exec-refused
+           (get-in (llm/complete (:llm-backend ctx) {:prompt "p"}) [:anomaly :anomaly/subtype])))
+    (is (zero? @calls))))
+
+(deftest ^{:stratum 1} a-local-run-context-keeps-its-client
+  (let [client (counting-client (atom 0))]
+    (is (identical? client (:llm-backend (context-for :local client))))))
 
 (deftest ^{:stratum 1} a-fresh-run-drops-lifecycle-owned-input
   (is (= {:task "x"} (preparation/admit-input pipeline {:task "x" :a/record {:forged true}} {}))))
