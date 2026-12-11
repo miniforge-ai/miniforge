@@ -18,8 +18,9 @@ the observer can report a wrong-architecture image from what the cluster shows.
 API surface class 1: in-process EDN. Cluster access: list and get reads in each environment
 namespace.
 
-MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for two rounds of six review
-findings. They change the same observation and check code this PR adds and cannot land apart from it.
+MINIFORGE_PR_BUDGET_OVERRIDE: the diff passes 600 lines with the fixes for three rounds of review findings
+(six, six and four) and a follow-up that limits evidence to current pods. They change the same observation
+and check code this PR adds and cannot land apart from it.
 
 ## Layer
 
@@ -43,14 +44,17 @@ judge's snapshot with an anomaly and fail the suite.
 1. `agent-environment-readiness`:
    1. `Pod` gains an optional `:pod/architecture-errors`. A provider that cannot learn which
       architectures an image was built for reports each container that showed `exec format error`.
-      An entry is a closed map: the container's name and where the error was found, `:source/message`
-      or `:source/log-tail`. The text is never kept;
+      An entry is a closed map: the container's name, an RFC 1123 label checked by the existing
+      `NamespaceName` schema, and where the error was found, `:source/message` or `:source/log-tail`.
+      The text is never kept;
    2. the classifier counts such entries as `image-architecture-mismatch`, beside the existing path
       through digests and architectures. Each cause reads `pod/container source`;
    3. `Job` gains an optional `:job/pods`. The classifier reads a Job's pods for the same architecture
       evidence, in a step named `architecture/job.<name>`; whether the Job succeeded is still read from
-      the Job alone;
-   4. the interface exports `ClusterDomain`.
+      the Job alone. A provider gives a Job that succeeded no pods;
+   4. the `Workload` and `Job` docstrings state which pods a provider gives: those that decide the
+      verdict now;
+   5. the interface exports `ClusterDomain`.
 2. `agent-environment` interface: `port-anomaly`. A provider uses it to return `observe-timeout`,
    `observe-interrupted` and `check-interrupted` with the same type and wording as the controller's own.
 3. `agent-environment-kubernetes` settings, both required, defaults in `provider.edn`:
@@ -68,32 +72,40 @@ judge's snapshot with an anomaly and fail the suite.
    an `ObservedState`. `objects` (new, pure) holds the helpers it reads objects with: by kind,
    controller, deletion, condition, label and annotation. A pod or ReplicaSet belongs to the object its
    owner reference marked `controller: true` names; other owner references only tie deletion.
-   1. Deployments, StatefulSets and DaemonSets. Ready counts the controlled pods whose Ready condition
-      is true, that are not being deleted, and whose revision is the controller's current one. For a
-      Deployment, the current pods are those of the ReplicaSet whose `deployment.kubernetes.io/revision`
-      annotation matches the Deployment's. For a StatefulSet, the pod's `controller-revision-hash`
-      label matches `status.updateRevision`. For a DaemonSet, the pod's `pod-template-generation`
-      label matches the `deprecated.daemonset.template.generation` annotation. An unknown revision matches no pod. Ready
-      is 0 until `status.observedGeneration` reaches `metadata.generation`;
-   2. their pods, with a Deployment's pods found through its ReplicaSets by owner UID. Waiting and
-      terminated reasons come from every container's current and last state, init containers
-      included. A container whose status message holds `exec format error` is named as an
-      architecture error. A running container's last state is not read for it: one restarted on a
-      fixed image keeps the old message there. `:pod/images` stays empty;
+   1. Deployments, StatefulSets and DaemonSets, each with its current pods: the controlled pods whose
+      revision is the controller's current one and that are not being deleted. For a Deployment, the
+      current pods are those of the ReplicaSet whose `deployment.kubernetes.io/revision` annotation
+      matches the Deployment's. For a StatefulSet, the pod's `controller-revision-hash` label matches
+      `status.updateRevision`. For a DaemonSet, the pod's `pod-template-generation` label matches the
+      `deprecated.daemonset.template.generation` annotation. An unknown revision matches no pod. Ready
+      counts the current pods whose Ready condition is true. Until `status.observedGeneration`
+      reaches `metadata.generation`, ready is 0 and at least one pod is wanted, for every kind, so a
+      DaemonSet whose controller has not yet written a status is not satisfied. Once seen, a workload
+      scaled to 0 is satisfied at 0 of 0;
+   2. only the current pods carry evidence: an old revision's pod or one being deleted adds no
+      reasons and no architecture errors. Waiting and terminated reasons come from every container's
+      current and last state, init containers included. A container whose status message holds
+      `exec format error` is named as an architecture error. A container's last state is read for it
+      only while the container waits or has exited non-zero: one running again, or an init container
+      that has since exited 0, keeps the old message there. `:pod/images` stays empty;
    3. each pod with no controller owner reference, the provider's own pod among them (its Namespace
       owns it but does not control it), as a workload of kind `pod` with one desired pod. It is ready
-      when its Ready condition is true and it is not being deleted, or when it has succeeded. A pod a
-      controller owns counts only under that controller;
+      when its Ready condition is true and it is not being deleted, or when it has succeeded. A pod
+      being deleted carries no evidence. A pod a controller owns counts only under that controller;
    4. Services with their ports, and the addresses of ready endpoints from EndpointSlices. An endpoint
       with no ready condition counts as ready, as kube-proxy treats it. ExternalName Services and
       Services with no ports are left out;
-   5. Jobs, from their `Complete` and `Failed` conditions, each with the pods it controls;
+   5. Jobs, from their `Complete` and `Failed` conditions. A running or failed Job carries the pods it
+      controls, whose evidence explains the failure; a Job that succeeded carries none, so an error on
+      an attempt before its success fails nothing;
    6. refusals: the messages of `FailedCreate` events, once each. An event counts only while the
       ReplicaSet, StatefulSet, DaemonSet or Job it names is in the same read and still short of pods.
       An event lasts an hour, and a controller that has since been fixed or deleted has no current
       refusal. A Job is short while it is unfinished and its active pods are fewer than
       `min(parallelism, completions - succeeded)`, or than its parallelism when it sets no completions.
-      A suspended Job wants no pods and is never short.
+      A suspended Job wants no pods and is never short. A DaemonSet is short while
+      `updatedNumberScheduled` is below `desiredNumberScheduled`; a ReplicaSet or StatefulSet while
+      `status.replicas` is below `spec.replicas`.
 7. `checks` (new): a check runs through kubectl exec in the workload container under `bounded-script`.
    The script starts the check with `setsid`, so the check leads one process group with every process
    it starts. A watchdog kills that group at the check's timeout. When the check exits first, the
@@ -172,6 +184,28 @@ is read. A StatefulSet held at a partition never brings every pod to the update 
 reads ready. A pod controlled by a kind the read does not list as a workload, such as a ReplicaSet with
 no Deployment or a custom resource, counts nowhere.
 
+A refusal during a rollout. A DaemonSet counts a node running only an old pod as scheduled, so with
+`maxSurge: 1` on one node an old ready pod keeps `currentNumberScheduled` equal to the desired count
+while admission refuses every new pod. The shortfall therefore uses `updatedNumberScheduled`. A
+ReplicaSet cannot be masked this way: each holds one revision's pods, so the new ReplicaSet's own
+`status.replicas` stays below its `spec.replicas`. Nor can a StatefulSet: it deletes a pod before it
+creates the replacement under the same name, so a refused replacement lowers `status.replicas`. On the
+kind cluster, with an admission policy refusing the new template in a scratch namespace, all three
+behaved so: the DaemonSet read desired 1, current 1, updated absent (0); the StatefulSet read replicas
+0 of 1; the new ReplicaSet read 0 of 1 while the old one held its pod. Each had current `FailedCreate`
+events. A limit remains: an event counts again whenever its controller is short within the event's
+hour, so during a later rollout a refusal since fixed reads as current until the rollout ends. The
+judge retries that verdict like any other that is not ready.
+
+Evidence from current pods only. A stale error on a pod that no longer decides readiness must not fail
+a run that has recovered: during a rollout that fixes an image, the old ReplicaSet's pod can still
+crash-loop on `exec format error` while the new pod is ready. So a workload's pods are the same current,
+live pods its ready count uses, and a succeeded Job has none. The classifier does not stop early: it
+evaluates every step and picks the reason first in precedence, and the judge retries every verdict
+that is not ready, unless the command failed. The only reason a pod can decide is
+`image-architecture-mismatch`, through the architecture step, and that step now sees current pods only.
+A workload's unreadiness comes from its counts; its causes list the current pods' reasons.
+
 Timeouts. A read of the namespace ends within its budget because `runner-for` puts every call on one
 operation deadline. A check's budget is its own, and the call around it may take
 `:kubernetes/check-grace-ms` longer. A client deadline cut short would leave the check running in the
@@ -189,21 +223,28 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
 
 ## Testing Plan
 
-1. Unit tests (`clojure -M:dev:test`) for both components: 122 tests, 684 assertions, no failures.
+1. Unit tests (`clojure -M:dev:test`) for both components: 125 tests, 691 assertions, no failures.
    1. `observation_test`: a namespace list with a Deployment mid-rollout whose old ReplicaSet's pod is
       still ready, a pod that cannot start, one killed for memory, a StatefulSet behind its spec and
-      left to the default replicas, a StatefulSet with a ready pod at an old revision, a DaemonSet whose
-      spec generation is past its template generation with a ready old pod and an unready new one on
-      one node, a Deployment whose Ready pod is being deleted beside an unready replacement, pods no
-      controller owns (one being deleted, one with a non-controller reference to a StatefulSet), a
-      ready sidecar whose last state holds `exec format error`, six Jobs, one with a pod showing that
-      error, Services of every shape, and current and stale refusals. The stale ones include a Job
+      left to the default replicas, a StatefulSet with a ready pod at an old revision, a DaemonSet
+      whose spec generation is past its template generation with a ready old pod and an unready new
+      one on one node, a Deployment whose Ready pod is being deleted beside an unready replacement, a
+      Deployment whose new pod is ready while its old pod crash-loops on `exec format error`, a
+      DaemonSet with an empty first status, a one-node DaemonSet whose new pod admission refused while
+      its old pod stays ready, an init container that exited 0 after the error, pods no controller
+      owns (one being deleted, one whose container exited 1 after the error, one with a non-controller
+      reference to a StatefulSet), a ready sidecar whose last state holds `exec format error`, six
+      Jobs (a failed one, a running one and one that succeeded on a retry each have a pod showing that
+      error), Services of every shape, and current and stale refusals. The stale ones include a Job
       running its one pod, a Job running a pod for each completion left, and a suspended Job. The
       result validates as an `ObservedState`. The architecture error names the container and source;
       the secret printed in the fixture's message appears nowhere in the state or the verdict; and the
       error alone decides `image-architecture-mismatch`. A failed service container in the provider's
-      own pod gives `dependency-unready` while the command check passes. A running Job's pod with the
-      error gives `image-architecture-mismatch`, not `dependency-unready`;
+      own pod gives `dependency-unready` while the command check passes. A running or failed Job's pod
+      with the error gives `image-architecture-mismatch`; a Job that succeeded on a retry, and the
+      Deployment whose old pod still shows the error, are ready. Each workload lists only its current,
+      live pods. The unseen DaemonSet with a passing command check is `dependency-unready`; the
+      surging DaemonSet's refusal is kept and gives `policy-refused`;
    2. `checks_test`: the exact exec argv; exit codes; a timeout only with the marker; TCP to the
       cluster IP with the `nc` wait rounded up; a missing, headless or ExternalName Service; HTTP; an
       unseen end marked; and a Service read failure left unmarked;
@@ -216,12 +257,11 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
    5. `classifier_test`: an architecture error alone is a mismatch, an empty set is not, and an entry
       with text under any key, a free-text container or an unknown source is invalid evidence. A Job
       pod's error is a mismatch named `architecture/job.<name>`, and a Job pod's entry with text is
-      invalid as well.
+      invalid as well. A container named `1db` with the error is a mismatch, not invalid evidence.
 2. Cluster, on a kind cluster on Podman (arm64, Kubernetes 1.37): `bb test:kind` ran 24 tests with 157
    assertions and no failures in 887 s, including `run-readiness-conformance` against the provider and
-   the check test above, with both rounds of review fixes in. A later commit put the check maps one
-   key per line; the check test passed again on that tree. By hand on the same cluster, with scratch
-   namespaces deleted afterwards:
+   the check test above, on the head with every review fix in. By hand on the same cluster, with
+   scratch namespaces and the admission policy deleted afterwards:
    1. the exec format error status shape above, with and without `FallbackToLogsOnError`;
    2. the Service read gives `ClusterIP/<ip>`, `ClusterIP/None` for a headless Service,
       `ExternalName/` for an ExternalName Service, and nothing for an absent one;
@@ -242,7 +282,9 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
       own process. The new script's backgrounded sleep is its own process, so the kind test checks
       for it. With the new script a fast check exits 0, a check exiting 3 exits 3, a check past a 1 s
       bound exits 124 with the marker after 1 s, and a check that leaves a child behind returns at
-      once; no sleeper remains in any case.
+      once; no sleeper remains in any case;
+   7. the rollout refusals described under design notes, with a validating admission policy bound to
+      a scratch namespace that refused the new template.
 3. Mutants: 93 runs over six rounds, each reverted byte-identical (the driver compares the tree before
    and after). On the final code every mutant is killed:
    1. `observation`: the ready count (the old-pod subtraction, the DaemonSet and Deployment totals, the
@@ -256,7 +298,7 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
    3. `provider`: interrupts on both calls; `observe-timeout` only after the deadline;
       `check-interrupted` marked; the string namespace check; the profile check on checks; a failed
       list; the node read;
-   4. readiness model: architecture errors ignored; the closed map; the container as a DNS label; the
+   4. readiness model: architecture errors ignored; the closed map; the container as an RFC 1123 label; the
       source enum; the cause naming the container and source;
    5. `manifests`: the termination message policy on workload and service containers, and its value.
 
@@ -275,6 +317,16 @@ image, as the pinned busybox provides. Cancel already needs `sh`, `sleep` and `k
    Job pod's entry with text is invalid. Two cluster mutants are killed: a cancel that leaves the
    sleep running, and a cancel that exits 0. The third, dropping `trap '' TERM`, survives, as the
    design notes explain.
+
+   The follow-up on current-pod evidence added 7 unit mutants, all killed: a Deployment's old
+   ReplicaSets' pods, a StatefulSet's or DaemonSet's old-revision pods, and terminating pods let back
+   into a workload's pods; a deleting standalone pod's evidence kept; a succeeded Job's pods kept; a
+   failed Job's pods dropped; and the ready count taken from every current pod.
+
+   The third review round added 6 unit mutants, all killed: no minimum of 1 for an unseen workload;
+   the DaemonSet shortfall back on `currentNumberScheduled`; the last state read unless running, read
+   without the waiting case, and read without the non-zero case (which survived until the fixture
+   gained a pod whose container exited 1 after the error); and the container name back on `DnsLabel`.
 
    Survivors found on the way, and fixed: the observation test computed its state when loaded, so the
    first round could not reach observation mutants until the driver reloaded it; the StatefulSet
