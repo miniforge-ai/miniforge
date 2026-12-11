@@ -69,9 +69,10 @@
                        {:target target :namespace/profile (:namespace/profile known)}))
 
 (defn- ^{:stratum 0} on-namespace
-  "`target` with its namespace's own UID, as manifests and file calls take it."
-  [target bound]
-  (assoc target :target/uid (:handle/namespace-uid bound)))
+  "`target` with its namespace's own UID, as manifests and file calls take it, and the isolation level `known`, the
+   namespace as read, records, which a check pod is labelled and placed for."
+  [target bound known]
+  (assoc target :target/uid (:handle/namespace-uid bound) :target/isolation (:namespace/isolation known)))
 
 (defn- ^{:stratum 0} workload-exec
   [run placed argv stdin]
@@ -254,7 +255,7 @@
       (not= (:handle/cluster-uid bound) (:cluster/uid known)) (cluster-mismatch target known)
       (not= (:handle/namespace-uid bound) (:namespace/uid known)) (missing target)
       (and (= :checks/profile checks) (not (handle/current-profile? settings known))) (profile-changed target known)
-      :else (f run (on-namespace target bound)))))
+      :else (f run (on-namespace target bound known)))))
 
 (defn- ^{:stratum 1} preflight-failures [{:keys [settings] :as provider} request]
   (let [run (runner-for provider nil)
@@ -333,7 +334,8 @@
 
   ;; A read of the namespace ends within its budget, all its calls on one
   ;; deadline. A check is stopped in the pod at its timeout; its call, the
-  ;; identity read included, may take `:kubernetes/check-grace-ms` longer.
+  ;; identity read included, may take `:kubernetes/check-grace-ms` longer,
+  ;; and `:kubernetes/check-start-ms` more for a check run in a pod of its own.
   protocol/ReadinessProvider
   (observe-state [this target timeout-ms]
     (let [deadline (kubectl/deadline-in timeout-ms)]
@@ -341,5 +343,5 @@
                                (partial namespace-read settings target))
                       timeout-ms deadline)))
   (run-check! [this target check timeout-ms]
-    (check-answer (guarded this target (runner-for this (+ timeout-ms (:kubernetes/check-grace-ms settings)) :operation)
-                           :checks/profile #(checks/ran %1 %2 check timeout-ms)))))
+    (check-answer (guarded this target (runner-for this (checks/call-ms settings check timeout-ms) :operation)
+                           :checks/profile #(checks/ran settings %1 %2 check timeout-ms)))))
