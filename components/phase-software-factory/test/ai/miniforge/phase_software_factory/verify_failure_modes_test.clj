@@ -177,10 +177,14 @@
 
 (defn- ^{:stratum 0} poly-compile-error
   "The line `poly test` prints for a test namespace that did not compile at
-   `location`: the compiler's error and its `cause`, then the form poly
-   evaluated."
+   `location`: the statement it could not run, then its exception: the
+   message, the compiler's error and its `cause`, and the exception's data,
+   the statement again."
   [location cause]
   (str "\u001b[31mCouldn't run test statement\u001b[0m for the miniforge project: "
+       "(do (clojure.core/require (quote demo.broken-test))) \u001b[31m"
+       "clojure.lang.ExceptionInfo: Error while evaluating form "
+       "(do (clojure.core/require (quote demo.broken-test))) in class-loader. "
        "Cause: java.lang.reflect.InvocationTargetException; "
        "Syntax error compiling at (" location ").; " cause
        " {:form (do (clojure.core/require (quote demo.broken-test)))}\u001b[0m\n"))
@@ -574,15 +578,19 @@
                   "clojure.lang.ExceptionInfo: Invalid configuration {:mode :bad}; see docs")
              (summary (str "Syntax error macroexpanding at (demo/config.clj:3:1).; "
                            "clojure.lang.ExceptionInfo: Invalid configuration {:mode :bad}; see docs\n")))))
-    (testing "given a :form map inside a cause → it stays, with or without poly's trailing form"
-      (let [cause "Invalid expansion {:form (demo/call)}; expected a binding vector"
-            listed (str exited "Syntax error compiling at (demo/a_test.clj:3:1). " cause)]
-        (is (= listed (summary (poly-compile-error "demo/a_test.clj:3:1" cause))))
-        (is (= listed (summary (str "Syntax error compiling at (demo/a_test.clj:3:1).; " cause "\n"))))
-        (testing "and a trailing form longer than the preview limit"
-          (is (= listed (summary (str "Syntax error compiling at (demo/a_test.clj:3:1).; " cause
-                                      " {:form (do " (str/join " " (repeat 200 "(clojure.core/require (quote demo.a-long-test))"))
-                                      ")}\u001b[0m\n")))))))
+    (testing "given a :form map in a cause → it stays, with or without poly's trailing form"
+      (doseq [cause ["Invalid expansion {:form (demo/call)}; expected a binding vector"
+                     "Invalid expansion {:form (do (demo/call))}"]]
+        (let [listed (str exited "Syntax error compiling at (demo/a_test.clj:3:1). " cause)]
+          (is (= listed (summary (poly-compile-error "demo/a_test.clj:3:1" cause))))
+          (is (= listed (summary (str "Syntax error compiling at (demo/a_test.clj:3:1).; " cause "\n"))))
+          (testing "and poly's stack trace heading its own line, its form longer than the preview limit"
+            (let [form (str/join " " (repeat 200 "(clojure.core/require (quote demo.a-long-test))"))]
+              (is (= listed (summary (str "clojure.lang.ExceptionInfo: Error while evaluating form (do " form
+                                          ") in class-loader. Cause: java.lang.reflect.InvocationTargetException; "
+                                          "Syntax error compiling at (demo/a_test.clj:3:1).; " cause
+                                          " {:form (do " form ")}\n"
+                                          "\tat polylith.clj.core.test_runner_orchestrator.core$eval_in_project.invoke(core.clj:110)\n")))))))))
     (testing "given a long line that repeats the error's opening with no location → nothing is listed"
       (is (= (messages/t :verify/exited-without-failure {:exit-code 1})
              (summary (str (str/join (repeat 4000 "Syntax error here ")) "\n")))))

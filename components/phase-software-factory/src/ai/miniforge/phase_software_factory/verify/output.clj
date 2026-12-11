@@ -4,6 +4,7 @@
 (ns ai.miniforge.phase-software-factory.verify.output
   "Parse test output and build bounded verification summaries."
   (:require [ai.miniforge.phase-software-factory.verify.output-config :as config]
+            [ai.miniforge.phase-software-factory.verify.compile-error :as compile-error]
             [ai.miniforge.phase-software-factory.verify.failure-block :as block]
             [ai.miniforge.phase-software-factory.verify.result :as result]
             [ai.miniforge.phase-software-factory.messages :as messages]
@@ -66,21 +67,6 @@
       (messages/t :verify/killed-by-signal {:exit-code exit-code :signal signal})
       (messages/t :verify/exited-without-failure {:exit-code exit-code}))))
 
-(defn- ^{:stratum 0} compile-errors
-  "Each distinct compile error in `output`, once, with the cause printed
-   beside it, less poly's trailing form. A copy without a cause, as a stack
-   trace prints it, gives way to a copy of the same error with one."
-  [output]
-  (let [found (distinct (for [[_ header cause] (re-seq config/compile-error-pattern (str output))]
-                          [header (some-> cause (str/replace config/form-trailer-pattern "")
-                                          str/trim not-empty)]))
-        caused (set (keep (fn [[header cause]] (when cause header)) found))]
-    (into []
-          (comp (remove (fn [[header cause]] (and (nil? cause) (caused header))))
-                (map (fn [[header cause]] (str/join " " (remove nil? [header cause]))))
-                (take config/max-compile-errors))
-          found)))
-
 (defn- ^{:stratum 0} failing-test-list
   "Comma-separated failing test names, at most `config/max-named-failures`, with
    the remainder counted."
@@ -132,7 +118,7 @@
 
 (defn- ^{:stratum 1} parse-no-tests [output exit-code]
   (cond-> (assoc (result/summary (zero? exit-code) 0 0 0 0 output) :no-tests? true)
-    (not (zero? exit-code)) (uncounted-exit-result exit-code (compile-errors output))))
+    (not (zero? exit-code)) (uncounted-exit-result exit-code (compile-error/listed output))))
 
 (defn- ^{:stratum 1} parse-clojure [output exit-code]
   (let [summed-failures (sum-groups config/namespace-summary-pattern 1 output)
@@ -148,7 +134,7 @@
         tests (sum-groups config/ran-tests-pattern 1 output)
         assertions (sum-groups config/ran-tests-pattern 2 output)]
     (cond-> (assoc (result/summary passed? tests assertions failures errors output) :failures blocks)
-      (uncounted-exit? failures errors exit-code) (uncounted-exit-result exit-code (compile-errors output)))))
+      (uncounted-exit? failures errors exit-code) (uncounted-exit-result exit-code (compile-error/listed output)))))
 
 (defn- ^{:stratum 1} parse-unsummarized
   "Output with no clojure.test summary. Failure headers in it are a run

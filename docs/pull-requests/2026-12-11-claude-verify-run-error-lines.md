@@ -54,19 +54,34 @@ line 156 to line 196 and then to line 189.
    are bounded, so a long line that repeats `Syntax error` with no location
    costs linear work. `form-trailer-pattern` matches the `{:form (do ...)}`
    map poly ends the line with: the statement it ran, not part of the
-   cause. `max-compile-errors` caps the list at 5.
-2. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify/output.clj`:
-   - `compile-errors` returns each distinct error once, rendered as the
-     error and its cause, with poly's trailing form removed. A `:form` map
-     inside the cause is kept. A copy without a cause, as a stack trace
-     prints it, is dropped when a copy of the same error has one.
-   - `parse-clojure` and `parse-no-tests` pass those errors to
-     `uncounted-exit-result`, which records them as `:compile-errors`.
+   cause. That map is the data of the exception poly throws for a statement
+   it could not run, whose message `poly-form-error-marker` holds
+   (`Error while evaluating form`). `max-compile-errors` caps the list at 5.
+2. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify/compile_error.clj`
+   (new): `listed` returns each distinct error once, rendered as the error
+   and its cause. It is a namespace of its own because reading a line takes
+   two helper layers below it, which in `output.clj` would push the parsers
+   to a fourth layer.
+   - Poly's trailing form is removed only on a line holding poly's
+     exception message. On any other line a `{:form ...}` ending is the
+     cause's own and is kept, as is a `:form` map inside the cause.
+   - The check is the exception message, not the
+     `Couldn't run test statement` prefix: poly prints each such exception
+     twice, once after that prefix and once as the first line of its stack
+     trace, with the same trailer. In the Linux dogfood checkpoints every
+     recorded copy holds the message. Keyed on the prefix, the stack-trace
+     copy would keep its trailer and list the error a second time.
+   - A copy without a cause, as the compiler's own stack trace prints it,
+     is dropped when a copy of the same error has one.
+3. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify/output.clj`:
+   - `parse-clojure` and `parse-no-tests` pass the errors
+     `compile-error/listed` returns to `uncounted-exit-result`, which
+     records them as `:compile-errors`.
    - `uncounted-exit-message` appends them to the exit message under a
      `:verify/compile-errors` heading, cut at the existing 2,000-character
      preview limit. With no compile error in the output, the message is
      unchanged.
-3. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify.clj`:
+4. `components/phase-software-factory/src/ai/miniforge/phase_software_factory/verify.clj`:
    - `enter-verify` sets the `:compile-errors?` metric when the summary
      lists compile errors, unless the run timed out (a timed-out run's
      summary is the timeout message).
@@ -76,15 +91,17 @@ line 156 to line 196 and then to line 189.
      this, an error at line 429, in a file named for rate limits, or with a
      cause that says "timed out" would end the workflow instead of sending
      it back to implement.
-4. `components/phase-software-factory/resources/config/phase/messages/en-US.edn`:
+5. `components/phase-software-factory/resources/config/phase/messages/en-US.edn`:
    new `:verify/compile-errors` heading.
-5. `components/phase-software-factory/test/ai/miniforge/phase_software_factory/verify_failure_modes_test.clj`:
-   - a `poly-compile-error` fixture in the shape poly printed in run 60, and
-     a run with the error line twice, a stack-trace copy and the roll-up
-     line; the summary names the file, line and cause once.
+6. `components/phase-software-factory/test/ai/miniforge/phase_software_factory/verify_failure_modes_test.clj`:
+   - a `poly-compile-error` fixture in the shape poly prints (the
+     statement, then its exception), and a run with the error line twice,
+     a stack-trace copy and the roll-up line; the summary names the file,
+     line and cause once.
    - text with no compiler location lists nothing; a cause holding braces
      and semicolons is kept whole; a cause holding its own `{:form ...}`
-     map is kept whole, with no trailer, with poly's trailer, and with a
+     map, inside it or at its end, is kept whole on a plain compiler line,
+     on poly's line, and on the first line of poly's stack trace with a
      trailer longer than the preview limit; a 72,000-character
      line repeating `Syntax error here` lists nothing; two causes at one
      location, one a prefix of the other, are both listed; a long cause is
@@ -117,11 +134,13 @@ line 156 to line 196 and then to line 189.
 
 1. `clojure -M:dev:test` on `verify-failure-modes-test`,
    `verify-gate-validation-test`, `verify-test` and
-   `verify-output-limit-test`: 48 tests, 192 assertions, 0 failures,
-   0 errors. Against the source without this change, 10 assertions fail:
-   the four listing cases, the three `:form` cases, the two redirect
-   verdicts, and the names test, whose rendering changed. The timed-out
-   case and the long-line case pass both ways.
+   `verify-output-limit-test`: 48 tests, 195 assertions, 0 failures,
+   0 errors. Against the source without this change, 12 assertions fail:
+   three listing cases, the six `:form` cases (three for each cause), the
+   two redirect verdicts, and the names test, whose rendering changed. The
+   no-location, long-line and timed-out cases pass both ways. Against the
+   previous head of this PR, which removed the trailer on every line, the
+   plain compiler line whose cause ends in `{:form (do (demo/call))}` fails.
 2. The pattern on run 60's recorded verify output (502k characters) finds
    the error three times, two with its cause and one without, in about 5 ms
    under babashka; `compile-errors` keeps the one with its cause. On a line

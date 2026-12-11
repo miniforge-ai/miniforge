@@ -75,6 +75,14 @@
    other such map inside it matches, so a `:form` map within a cause stays."
   #"(?:^| )\{:form \(do (?:(?! \{:form ).)*\}$")
 
+(def ^{:stratum 0} poly-form-error-marker
+  "The message of the exception `poly test` throws for a test statement it
+   could not run, `Error while evaluating form (do ...)`. That exception's
+   data is the trailing `{:form (do ...)}` map, so only a line holding this
+   message has poly's trailer to strip. The line can start with the
+   exception: output the test writes meanwhile can split poly's line."
+  "Error while evaluating form")
+
 (def ^{:stratum 0} max-compile-errors
   "Distinct compile errors named when a run fails outside any test. A
    broken shared namespace fails every test namespace that requires it;
