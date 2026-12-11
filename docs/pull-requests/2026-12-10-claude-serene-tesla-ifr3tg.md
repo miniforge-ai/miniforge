@@ -12,14 +12,15 @@ The :stale-references gate compares a producer's code before and after a
 change. It read `(comment ...)` rich-comment forms and `#_` discarded forms
 as code, so deleting an example from a rich comment was denied as removing
 the keys and def'd names the example named. The gate now reads each
-producer, before and after, with those forms blanked. The consumer-side
-search is unchanged.
+producer, before and after, as the reader evaluates it: each rich comment
+in code reads as `nil` and each discarded form is blanked. The
+consumer-side search is unchanged.
 
 [miniforge-ai/miniforge#2724](https://github.com/miniforge-ai/miniforge/pull/2724)
 merged while this was in progress. It covers top-level rich comments on
 the before side only, by the spans edamame records. This PR covers that
-case and the rest, so it replaces that PR's helpers with the text-level
-blanking and keeps its behavior tests.
+case and the rest, so it replaces that PR's helpers and keeps its behavior
+tests.
 
 ## Motivation
 
@@ -57,71 +58,96 @@ which added `code-text`. This PR extends `code-text`.
 
 ## Changes in Detail
 
-1. `stale-references.lexical` (new, 2 strata). It holds `prose-pattern`,
+1. `stale-references.lexical` (new, 3 strata). It holds `prose-pattern`,
    moved verbatim from `stale-references`, and `masked-text`, which
    replaces each prose match with text of the same length: spaces for a
    line comment, `x`s inside a string's quotes, `x`s for a character
    literal. Every delimiter left is code, and offsets agree with the
-   original. `form-end` bounds the form that starts at an index in the
-   masked text by balanced delimiters. The `form-heads` table drives it:
-   `#_` and `^` take two forms, reader-macro prefixes and tagged-literal
-   tags take one, an opening delimiter takes a collection, and a token or
-   string is whole.
-2. `stale-references.unevaluated` (new, 3 strata). `unevaluated-spans`
-   finds each outermost `(comment ...)` / `(clojure.core/comment ...)` list
-   that no prefix such as `#` or `'` turns into another form, and each
-   `#_` at a reader boundary (so not inside a symbol such as `x#_y`), then
-   bounds it with `form-end`.
-   `evaluated-text` blanks those spans in the original text, in one pass
-   (`blank-spans`). It keeps line breaks and length, so a blanked text is
-   still readable Clojure.
-3. `stale-references`: `code-text` blanks the unevaluated forms, then the
-   prose. `removed-tokens` passes each before- and after-content through
-   `evaluated-text` before `produced/tokens`, `produced/names` and
-   `code-text` read it. `removed-per-file`, `producer-families` and the
-   `survives-in` check reach both changes through `code-text` and
-   `removed-tokens`. `stale-references.check` is unchanged.
+   original. `form-head` finds where the form at an index starts and the
+   kind of its head (`form-heads`): `#_`, metadata, a quote or syntax
+   quote, an unquote or deref, a dispatch (`#(`, `#{`, `#?(`), a tag, a
+   collection, or a token or string, which is whole. `form-end` bounds the
+   form by balanced delimiters, reading the forms each kind holds
+   (`forms-read`).
+2. `stale-references.unevaluated` (new, 3 strata). `form-spans` reads the
+   masked text form by form, as the reader does, in a context:
+   - code, where a list headed by `comment` or `clojure.core/comment`,
+     past any `#_` before the head, is a rich comment;
+   - quoted data (after `'` or a syntax quote, in a `(quote ...)` form, a
+     tagged literal's form, metadata), where a comment list is data;
+   - a dispatch's list (`#(...)`, `#?(...)`) or a metadata target, code
+     that is never itself a rich comment.
+
+   `#_` with the form it discards is a span in every context: the reader
+   discards it in data too. `evaluated-text` replaces each span in one
+   pass (`blank-spans`): a rich comment with `nil` and spaces, the nil it
+   evaluates to, so a map or reader conditional holding one keeps its
+   count of forms; a discarded form with spaces. Length and line breaks
+   are kept. Text nested deeper than the stack can walk is returned
+   unchanged: `code-text` reads every changed file, Clojure or not, and a
+   `StackOverflowError` would escape the gate.
+3. `stale-references`: `code-text` replaces the unevaluated forms, then
+   blanks the prose. `removed-tokens` passes each before- and
+   after-content through `evaluated-text` before `produced/tokens`,
+   `produced/names` and `code-text` read it. `removed-per-file`,
+   `producer-families` and the `survives-in` check reach both changes
+   through `code-text` and `removed-tokens`. `stale-references.check` is
+   unchanged.
 4. `stale-references.produced`: back to its code before
    miniforge-ai/miniforge#2724, with `names` left where that PR moved it.
    `comment-form?`, `row-offsets` and `code-outside-comments` are removed,
    and `tokens` reads its content as given again. `removed-tokens` hands it
    content without its unevaluated forms, so the top-level rich comments
-   that PR left out are already blank. The test helper `produced-in` reads
+   that PR left out already read as `nil`. The test helper `produced-in` reads
    as `removed-tokens` does, and that PR's behavior tests are kept. Its unit
    tests of the removed helpers are gone. Their cases (a char outside the
    BMP, `\r\n` breaks, a nested comment, unreadable content) are in
    `stale-references-unevaluated-test` or `rich-comment-produces-nothing`.
 
-Not blanked, by design: a quoted `'(comment ...)` (data), a list headed by
-another symbol (`comment-out`), a `(comment` directly after a prefix (`#`,
-`'`, a syntax quote, `~`, `@`, `^`), and a `#_` inside a symbol or after a
-prefix. Blanking `#(comment ...)` would leave a bare `#` that edamame
-cannot read.
+Kept, by design: a comment list in quoted data, a list headed by another
+symbol (`comment-out`), `#(comment ...)` (a fn whose body calls `comment`;
+replacing the list would leave `#nil`), and a comment list with metadata
+on it (`^:m nil` is not readable).
 
 ### Considered and rejected
 
-edamame can report locations (`:location?`, `:end-location`) and calls an
-`:uneval` hook for `#_`. miniforge-ai/miniforge#2724 used the locations for
-top-level comments.
-A reader-based version needs row/column to offset conversion, gets no
-location for a discarded keyword or string, and blanks nothing in a file
-edamame cannot read. The
-balanced-delimiter scan over masked text has none of those gaps, and the
-repo-wide comparison below checks it against the reader.
+- This PR's first version found `(comment` with a regex and a
+  one-character lookbehind, and blanked a rich comment to spaces.
+  Copilot's review found four faults, each reproduced:
+  - It blanked a comment list in quoted data, so removing a key that data
+    wrote passed.
+  - It read the `'` ending a symbol (`v'`) as a quote prefix.
+  - It missed a rich comment headed past a `#_`.
+  - Blanking a map value left an odd count of forms, so edamame could not
+    read the file and an unrelated read was reported as removed.
+
+  The walk in context replaced it.
+- edamame can report locations (`:location?`, `:end-location`) and calls an
+  `:uneval` hook for `#_`. miniforge-ai/miniforge#2724 used the locations
+  for top-level comments. A reader-based version needs row/column to
+  offset conversion, gets no location for a discarded keyword or string,
+  and replaces nothing in a file edamame cannot read. The walk over masked
+  text has none of those gaps, and the repo-wide comparison below checks
+  it against the reader.
 
 ## Testing Plan
 
 1. New tests:
-   - `stale-references-lexical-test`: `masked-text`, and `form-end` on a
+   - `stale-references-lexical-test`: `masked-text`, `form-head`'s kind
+     for each head, and `form-end` on a
      token, a string or character literal holding a paren, a collection,
      each prefix kind, `#_`, metadata, a tagged literal, a reader
      conditional, a closing delimiter and an unclosed collection.
-   - `stale-references-unevaluated-test`: `evaluated-text` blanks 21
-     unevaluated-form shapes whole and keeps the code on both sides. It
-     keeps seven look-alikes, runs an unclosed rich comment to the end,
-     stops a `#_` at its vector's closing bracket, and blanks forms at the
-     start, at the end, side by side, right after a token or a character
-     literal, and nested in a fn.
+   - `stale-references-unevaluated-test`: `evaluated-text` replaces 11
+     rich-comment shapes with `nil` and 11 discarded-form shapes with
+     spaces, whole, and keeps the code on both sides. It keeps 11
+     look-alikes, quoted data among them. It runs an unclosed rich comment
+     to the end, stops a `#_` at its vector's closing bracket, and
+     replaces forms at the start, at the end, side by side, right after a
+     token, a symbol ending in a quote or a character literal, and nested
+     in a fn. A rich comment reads as `nil` in a map value and a
+     reader-conditional branch, a `#_` in quoted data is blanked, and text
+     nested 100,000 deep comes back unchanged.
    - `stale-references-prose-test`, gate level, with git fixtures:
      - Deleting rich-comment lines that alone name `:workflow/id`,
        `:no-secrets` and the def `workflow` passes. On main it is denied
@@ -134,31 +160,42 @@ repo-wide comparison below checks it against the reader.
      - `code-text` blanks a rich comment holding a 200,000-character
        string without overflowing the stack.
      - `removed-tokens` removes nothing when a `#_` discarded def outside a
-       rich comment, or a rich comment nested in a fn, is deleted.
+       rich comment, a rich comment nested in a fn, after `v'`, or headed
+       past a `#_`, is deleted. It removes nothing when a rich comment
+       sits as a map value beside a removed read. A comment list in quoted
+       data still produces its key, so removing that key is reported.
    - `stale-references-produced-test`: `rich-comment-produces-nothing`
      also deletes a rich comment holding a char outside the BMP.
 2. On main, which has miniforge-ai/miniforge#2724, both "still names"
-   cases and both `removed-tokens` cases fail. The rich-comment deletion
-   test passes on main since that PR and failed before it. The
-   unbalanced-paren test passes on main too: it guards the new scanner,
-   not the old gate.
-3. Mutants, each killed: no prose masking (8 failures), `#_` taking one
-   form (4), no reader-boundary lookbehind (2), the reader-boundary
-   lookbehind on `(comment` too (2), and no lookbehind on `(comment` (3).
+   cases fail, as do the `removed-tokens` cases for a `#_` def, a nested
+   rich comment and a rich comment after `v'`. The cases for a
+   discard-headed rich comment, a map value and quoted data pass on main.
+   They guard against the faults of this PR's first version, on whose
+   head they fail. The rich-comment deletion test passes on main since
+   miniforge-ai/miniforge#2724 and failed before it. The unbalanced-paren
+   test passes on main too: it guards the new scanner, not the old gate.
+3. Mutants, each killed (failures in brackets):
+   - no prose masking (7);
+   - `#_` reading one form (2);
+   - no quote scope (4);
+   - a quote prefix reading code (6);
+   - a dispatch's list and a metadata target read as code (2);
+   - a list head not read past `#_` (2);
+   - a rich comment blanked rather than read as `nil` (20).
 4. Repo-wide oracle over 4,278 `.clj`, `.cljc`, `.cljs` and `.bb` files
    under `bases`, `components`, `projects`, `development`, `tasks`, `scripts`
    and `test`:
    - `evaluated-text` keeps each file's length and line breaks, and running
      it twice gives the same text.
-   - edamame reads the result as the original's forms minus top-level
-     `(comment ...)` forms. Forms are compared printed, with auto-gensym
-     numbers normalized.
+   - edamame reads the result as the original's forms with each comment
+     list outside a quote form replaced by `nil`. Forms are compared
+     printed, with auto-gensym numbers normalized.
    - All 4,278 files agree.
 5. Cost: `evaluated-text` on a 780,000-character file holding 40,000
-   unevaluated forms takes 320 ms, and it grows linearly with the file.
+   unevaluated forms takes 631 ms, and it grows linearly with the file.
    A first version blanked one span at a time by copying the whole text
    and took 25 s on that file.
-6. Every gate test namespace: 340 tests, 1,309 assertions, 0 failures
+6. Every gate test namespace: 341 tests, 1,341 assertions, 0 failures
    (`LANG=C.UTF-8`). Without a UTF-8 locale, two existing tests fail on
    main and here because their `café.clj` fixture name is mangled.
 7. `clj-kondo --lint` on the changed files: 0 errors, 0 warnings.
@@ -169,15 +206,12 @@ repo-wide comparison below checks it against the reader.
 
 ### Known limits
 
-- A `(comment ...)` nested where removing a form changes the shape, such as
-  a map value or a reader-conditional branch, leaves an odd form count. edamame
-  then cannot read the file, and `produced/tokens` falls back to every
-  candidate, which was the behavior before
-  [miniforge-ai/miniforge#2705](https://github.com/miniforge-ai/miniforge/pull/2705).
-  The repo has no such use: outside docstrings and this PR's tests, every
-  `(comment` starts a line.
-- `form-end` recurses once per nesting level inside an unevaluated form. It
-  handles 1,000 levels; edamame, already on this path, overflows there.
+- A comment list inside a syntax quote, a tagged literal or a namespaced
+  map (`#:ns{...}`) is read as data and kept, as on main, even where the
+  reader would evaluate it.
+- `form-spans` and `form-end` recurse once per nesting level. They handle
+  1,000 levels; deeper text comes back unchanged. edamame, on the producer
+  path, overflows at 1,000 already.
 
 ## Deployment Plan
 

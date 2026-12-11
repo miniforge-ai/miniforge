@@ -86,11 +86,14 @@
         [pos spans]))))
 
 (defn ^{:stratum 0} stand-in
-  "What replaces S, the text of a span the reader never evaluates,
-   keeping its length and line breaks so every offset holds (`subs`
-   counts UTF-16 chars): spaces."
-  [s]
-  (str/escape s #(when-not (#{\return \newline} %) \space)))
+  "What replaces S, the text of a span of KIND, keeping its length and
+   line breaks so every offset holds (`subs` counts UTF-16 chars):
+   spaces for a discarded form, which reads as nothing; `nil` and
+   spaces for a rich comment, which reads as nil, so a map or reader
+   conditional holding one keeps its count of forms."
+  [s kind]
+  (let [blank (str/escape s #(when-not (#{\return \newline} %) \space))]
+    (if (= :comment kind) (str/replace-first blank "   " "nil") blank)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -127,7 +130,7 @@
   [text spans]
   (let [cuts (partition 2 1 (concat [0] (mapcat #(take 2 %) spans) [(count text)]))
         kept (map #(apply subs text %) (take-nth 2 cuts))
-        gone (map (fn [[start end]] (stand-in (subs text start end))) spans)]
+        gone (map (fn [[start end kind]] (stand-in (subs text start end) kind)) spans)]
     (apply str (interleave kept (concat gone [""])))))
 
 ;------------------------------------------------------------------------------ Layer 2
@@ -148,9 +151,9 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  ;; A rich comment and a discarded form are blanked
-  (evaluated-text "(def a 1)\n(comment :x)\n#_ :gone/key (def b 1)")
-  ;; => "(def a 1)\n            \n             (def b 1)"
+  ;; A rich comment reads as nil, a discarded form as nothing
+  (evaluated-text "(def a {:k (comment :x)})\n#_ :gone/key (def b 1)")
+  ;; => "(def a {:k nil         })\n             (def b 1)"
 
   ;; Quoted data keeps its comment lists; `#_` discards in data too
   (evaluated-text "'[(comment :x) #_ :y]")

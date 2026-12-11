@@ -53,6 +53,10 @@
     (is (= [] (stale/removed-tokens ["(ns a)\n(defn f [v'] v'(comment (def workflow {:workflow/id 1})))"]
                                     ["(ns a)\n(defn f [v'] v')"])))
     (is (= [] (stale/removed-tokens ["(ns a)\n(#_ :ignored comment {:ledger/skipped 0})"] ["(ns a)"]))))
+  (testing "given a rich comment as a map value beside a removed read → it
+            reads as nil, the file stays readable, and the read is not removed"
+    (is (= [] (stale/removed-tokens ["(ns a)\n(def opts {:example (comment :unused)})\n(defn f [m] (get m :read/only))"]
+                                    ["(ns a)\n(def opts {:example (comment :unused)})\n(defn f [m] m)"]))))
   (testing "given a comment list in quoted data, a written value → its key
             is still produced, so removing it is still removed"
     (doseq [quoted ["'[(comment {:ledger/skipped 0})]" "' (comment {:ledger/skipped 0})"
