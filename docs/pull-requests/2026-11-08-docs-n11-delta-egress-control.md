@@ -270,6 +270,17 @@ These claims were checked against the Node authorizer's `node_authorizer.go` at 
 node rules in `bootstrappolicy/policy.go`, the commit that added selector authorization, and the
 `AuthorizeNodeWithSelectors` gate's versions in `kube_features.go` before the gate was removed.
 
+The sixteenth round found that writes return the pod too. The API server answers `delete`, `update` and `patch` on a
+pod, and a write to `pods/status`, `pods/ephemeralcontainers` or `pods/resize`, with the whole pod, status and
+termination message included, and `deletecollection` with every pod it deleted. A principal allowed only to delete
+pods, or only to patch their status, therefore read the task's output past item 14's read restriction. Item 14 now
+gives every verb on pods and pod subresources in the task's namespace to item 9's principals only, apart from
+`create` on pods, `pods/binding` and `pods/eviction`: a new pod's response holds only that pod, and the other two
+answer with a status alone (`N11D2.EG.30`, Test Obligation 25 with delete-only and status-patch-only cases). These
+claims were checked against `pkg/registry/core/pod/storage/storage.go` and `eviction.go` and the generic store's
+`DeleteCollection` at the commit Copilot cited: pod storage sets `ReturnDeletedObject: true`, the status, ephemeral
+container and resize subresources return the updated pod, and binding and eviction return a `metav1.Status`.
+
 `bb fmt:md` and the commit budget run in the pre-commit hook. The delta's own Test Obligations bind the
 implementation PRs.
 
