@@ -105,31 +105,40 @@ mistake.
 7. `conformance/run-readiness` and `interface/run-readiness-conformance`: the port's suite, with
    `run-conformance`'s options and result shape, plus `:checks-run`, `(checks-run provider namespace)`:
    the checks a provider has run in a namespace (`fake/checks` for the fake), and `:clock-ms`, the clock
-   the bounded read is timed on (the JVM's monotonic clock unless given). A check whose setup fails
-   fails; none passes on zero evidence:
+   the bounded read and check are timed on (the JVM's monotonic clock unless given). A check whose setup
+   fails fails; none passes on zero evidence:
    1. `judge-reads-state-and-runs-checks`: a ready environment is judged ready by a command check,
-      and not ready, `check-failed`, by a TCP check on a Service it does not have;
+      and not ready, `check-failed`, by a TCP check on a Service it does not have. Each judge call must
+      return on its own within the declaration's timeout (60 s) and the slack;
    2. `readiness-port-refuses-another-uid`: both port operations refuse a target with another UID, and
       one missing its UID or namespace or holding keywords for them, and `checks-run` counts no check
       run in the environment's namespace meanwhile. A refusal marked as one that may still run does not
       count. Then the environment's own target reads as a valid `ObservedState` and its check is
-      counted, which proves the count sees runs; without `:checks-run`, or with one that sees none, the
-      check fails, as it does for a failed acquire or a port that refuses every target;
-   3. `readiness-observe-bounded`: a read of the acquired environment given 100 ms returns within it
-      and one second's slack, on `:clock-ms`; a failed acquire fails the check;
-   4. `readiness-interrupt-unseen`: a `sleep 20` command check is interrupted once `:checks-run` shows
+      counted and exits 0, which proves the count sees runs; without `:checks-run`, or with one that
+      sees none, the check fails, as it does for a failed acquire or a port that refuses every target.
+      Each call must return on its own within its 30 s budget and the slack;
+   3. `readiness-observe-bounded`: a read of the acquired environment given 100 ms returns on its own
+      within it and one second's slack, on `:clock-ms`; a failed acquire fails the check;
+   4. `readiness-check-bounded`: a `sleep 20` command check given 100 ms returns on its own within it
+      and the slack, on `:clock-ms`, with its timed-out result. A check that ends any other way, or
+      that the suite had to interrupt, fails, as does a failed acquire;
+   5. `readiness-interrupt-unseen`: a `sleep 20` command check is interrupted once `:checks-run` shows
       it started, or after 200 ms at most, so the interrupt lands while it runs. It returns within
       5 s as the port promises: `check-interrupted`, marked as an end that was not seen, with the
       interrupt flag set. A report that it stopped, another anomaly, a cleared flag, a throw or no
-      answer fails;
-   5. receipts valid and unqualified, and cleanup confirmed, as in `run`.
+      answer fails. So does an interrupt that proves nothing in flight: the environment must have been
+      acquired with its UID, `:checks-run` must show the check started, and no answer may have come
+      before the interrupt;
+   6. receipts valid and unqualified, and cleanup confirmed, as in `run`.
 
-   The suite itself cannot hang on a port that never returns. The bounded read runs on a daemon
-   thread for its budget and slack of wall-clock time (`fixtures/within`), then the thread is
-   interrupted and the check fails with no answer. Each readiness check runs the same way under
-   `fixtures/check-answer-ms` (10 minutes, past every budget a check gives the port), so a check
-   whose judge or fenced call waits on such a port fails there, and the cleanup still runs. The
-   interrupt check already stopped waiting after `interrupt-answer-ms`.
+   The suite bounds each port and judge call it makes on wall-clock time, at the budget it gave the
+   call plus the slack. `fixtures/within` runs the call on a daemon thread and reports how it ended:
+   returned on its own, threw, or still running at the bound. A call still running is interrupted, and
+   it fails its check whatever it returns after (`fixtures/on-time`): the controller sends no interrupt
+   in production, so a port that only stops when interrupted would run past every limit there. The
+   interrupt check is the exception, since there the suite's interrupt is the point. Each readiness
+   check also runs within `fixtures/check-answer-ms` (10 minutes), which covers its setup and cleanup,
+   so a port that never returns fails the suite instead of holding it, and the cleanup still runs.
 
 ## Design Notes
 
@@ -171,8 +180,9 @@ the judge ran, and the verdict is its result. Refusals and provider failures are
 failed as for any leased call.
 
 The controller trusts the port's timeout: it runs no watchdog thread per call. Every port call carries
-a budget, and the readiness suite is the gate on keeping it: `readiness-observe-bounded` for a read and
-`readiness-interrupt-unseen` for a check, both now bounded themselves. A watchdog would add a thread per
+a budget, and the readiness suite is the gate on keeping it: `readiness-observe-bounded` for a read,
+`readiness-check-bounded` for a check, and a bound on every other port and judge call the suite makes,
+each failing a call the suite had to interrupt. A watchdog would add a thread per
 call, and abandoning a call does not stop the provider's work, so it could only report what the
 unseen-end mark already reports. A call that never answers also blocks no cleanup. Release does not
 wait on in-flight admissions: a verified release ends every call admitted in the environment and drops
@@ -262,7 +272,15 @@ Open questions:
    interrupted. A fake whose read never returns fails the bounded read at its own bound, and the judge
    and fenced checks at the suite's bound on a check, while cleanup is still confirmed; one whose
    command check never returns, even when interrupted, fails the interrupt check at its bound. Both
-   suites finish. A provider without the port fails
+   suites finish. A port that ignores its budget, runs until interrupted, then answers as if on time
+   fails each bounded check that had to interrupt it: with such reads and sleeps the judge, fenced,
+   bounded-read and bounded-check checks fail; with such commands the judge, fenced and bounded-check
+   checks fail and the bounded read passes. A `sleep` that exits 0 at once fails the bounded check, and
+   a read or check that overruns on `:clock-ms` fails its bounded check. `within` reports a late answer
+   but `on-time` gives no answer for it, and an interrupt of the caller reaches the call's thread. The
+   interrupt check fails for a provider that gives the expected answer without running the probe, one
+   whose answer completes before the interrupt, and one that runs the check with nothing acquired. A
+   provider without the port fails
    both port checks while cleanup and receipts still pass; a fake that reaches the absent Service
    fails the judge check, as does one whose every check fails; a port that runs a check for another
    UID fails the UID check. Each fake below passes the suite as it stood before the third review and
@@ -281,9 +299,9 @@ Open questions:
    `provider-threw` or `provider-interrupted`, typed and marked as an unseen end. Its admission stays
    marked unseen, its receipt is failed with that reason, and the flag is set only for the interrupt.
    The next exec and the release then succeed.
-7. The component's whole suite, run in one JVM: 241 tests, 1029 assertions, no failures.
+7. The component's whole suite, run in one JVM: 246 tests, 1051 assertions, no failures.
    The existing tests pass unchanged.
-8. Mutations, one at a time in one JVM, each reverted byte-identical: 88 mutants, each caught. In
+8. Mutations, one at a time in one JVM, each reverted byte-identical: 105 mutants, each caught. In
    the judge they drop the UID check, the grant recheck, the recheck after a pause, the retry, the
    exit code and the receipt reason; swap the check timeout's `min` for `max`; run a check past the
    deadline; swallow a provider anomaly; ignore the cap; allow one attempt too many or a pause with
@@ -314,6 +332,12 @@ Open questions:
    timeout as an exit, waits the whole sleep on a timeout, or ignores `:fake/wait!`. For the fifth
    review the bounded read runs without its own bound, a readiness check without the suite's, and
    `within` leaves the thread uninterrupted, returns a throw, or runs on a thread that is not a daemon.
+   For the sixth review an interrupted call's late answer counts, `within` reports an interrupted call
+   as returned, keeps no late answer or does not pass on its caller's interrupt; the bounded check takes
+   any answer, is untimed or is not run; the judge, fenced reads or fenced checks run unbounded; the
+   fenced check takes any answer for its own check; the bound on a check takes a late answer; the
+   declaration's timeout is fixed; and the interrupt check drops its acquired, running or unanswered
+   guard, or all three.
 9. clj-kondo and stratum-lint are clean.
 
 ## Deployment Plan
@@ -333,11 +357,13 @@ Issue #2511; parent tracker issue #2439. Builds on #2752.
 - [x] Gate 1 and gate 2 reviews before the first push
 - [ ] CI green, Copilot threads resolved, squash-merged
 
-MINIFORGE_PR_BUDGET_OVERRIDE: 1216 reportable lines. Review fixes to the port, judge! and suite contract.
+MINIFORGE_PR_BUDGET_OVERRIDE: 1354 reportable lines. Review fixes to the port, judge! and suite contract.
 
 The port, the operation, its bounds, the retry and the conformance suite form one reviewable contract. The lines
 over 600 are review fixes to that contract: the failed-command fix, the recheck after the grant lookup, the
 overflow-safe conversions, the read budget, the fake's interrupt handling and in-flight count for checks,
 settling a leased call where no interrupt reaches it, the observed namespace check, port checks that fail
 when they prove nothing, a suite whose tests do not sleep, a fake whose `sleep` keeps to its budget,
-a provider throw settled in `leased`, and a suite that cannot hang on a port that never returns, with their tests.
+a provider throw settled in `leased`, a suite that cannot hang on a port that never returns, one that
+fails a port that keeps its budget only when interrupted, and an interrupt check that proves the check was
+in flight, with their tests.

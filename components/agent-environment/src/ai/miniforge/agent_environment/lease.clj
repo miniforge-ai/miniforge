@@ -160,6 +160,15 @@
   [request]
   (printing/plain-content-hash (update request :environment/expires-at ->instant)))
 
+(defn ^{:stratum 1} same-request?
+  "True when `entry` holds `request`'s digest in either form a reservation
+   was written in (`printing/stored-content-hashes`): the flat form
+   `request-digest` writes, or the namespace-map form main wrote between
+   #2757 and the return to the flat form."
+  [entry request]
+  (contains? (printing/stored-content-hashes (update request :environment/expires-at ->instant))
+             (:entry/request-digest entry)))
+
 (defn ^{:stratum 1} claim-expired?
   [entry now]
   (not (.isAfter (->instant (get-in entry [:entry/claim :claim/expires-at])) (->instant now))))
@@ -213,7 +222,7 @@
   (let [state (:entry/state entry)]
     (cond
       (or (nil? entry) (= :state/released state)) (decision :new)
-      (not= (request-digest request) (:entry/request-digest entry)) (decision :refuse :anomalies.agent-environment/conflicting-request)
+      (not (same-request? entry request)) (decision :refuse :anomalies.agent-environment/conflicting-request)
       (= :state/provisioned state) (decision :duplicate)
       (and (#{:state/provisioning :state/releasing} state) (:entry/claim entry) (claim-expired? entry now)) (decision :reconcile)
       (= :state/cleanup-uncertain state) (decision :reconcile)
