@@ -51,6 +51,7 @@
      components/policy-pack/src/.../schema.clj  — Rule schema (target format)
      .standards/                                 — source .mdc files (input)"
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.messages.interface :as messages]
    [ai.miniforge.policy-pack.glob :as glob]
    [ai.miniforge.policy-pack.mdc-compiler.agent-behavior :as agent-behavior]
@@ -238,6 +239,15 @@
   [{:keys [filename error]}]
   (t :mdc/compile-failed {:filename filename :error error}))
 
+(defn- ^{:stratum 1} compile-failed-refusal
+  "The refusal for a failed `mdc->rule` result: an `:invalid-input` anomaly
+   whose message is the compile error and whose data names the rule the
+   file would have defined."
+  [{:keys [filename error]}]
+  (anomaly/anomaly :invalid-input
+                   (t :mdc/compile-failed {:filename filename :error error})
+                   {:rule/id (slug->rule-id filename) :filename filename}))
+
 ;; Rule compilation
 (defn ^{:stratum 1} mdc->rule
   "Compile a single MDC file into a policy-pack rule map.
@@ -379,13 +389,17 @@
    assembles into a complete PackManifest.
 
    Fails with a clear error if duplicate filename slugs are detected.
-   Logs warnings for files that fail to compile but continues with others.
+   A file that fails to compile is left out of the pack and the others are
+   compiled. Its rule is listed under `:rules-refused`, one anomaly per
+   file, so a caller that scans with the pack can report the rule as not
+   run instead of losing it among the warnings.
 
    Arguments:
    - standards-dir - Path to .standards/ directory (string or File)
 
    Returns:
    - {:success? true  :pack <PackManifest> :warnings [...]
+      :rules-refused [<anomaly> ...]
       :compiled-count <int> :failed-count <int>}
    - {:success? false :errors [...]}"
   [standards-dir]
@@ -451,6 +465,7 @@
                            (conj (t :mdc/always-inject-no-phases)))]
 
             (schema-validation/success :pack pack {:warnings       warnings
+                                        :rules-refused  (mapv compile-failed-refusal failures)
                                         :compiled-count (count successes)
                                         :failed-count   (count failures)})))))))
 

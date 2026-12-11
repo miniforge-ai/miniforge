@@ -577,7 +577,12 @@
         (let [result (sut/compile-standards-pack (str tmp-dir))]
           (is (= [:std/good] (mapv :rule/id (get-in result [:pack :pack/rules]))))
           (is (= 1 (:failed-count result)))
-          (is (some #(str/includes? % "bad.mdc: frontmatter excludeGlobs has 'vendor/{a,b'") (:warnings result))))
+          (is (some #(str/includes? % "bad.mdc: frontmatter excludeGlobs has 'vendor/{a,b'") (:warnings result)))
+          (testing "and the left-out rule is refused, naming the rule and the compile error"
+            (is (= [{:rule/id :std/bad :filename "bad.mdc"}] (mapv :anomaly/data (:rules-refused result))))
+            (is (= [:invalid-input] (mapv :anomaly/type (:rules-refused result))))
+            (is (str/includes? (:anomaly/message (first (:rules-refused result)))
+                               "bad.mdc: frontmatter excludeGlobs has 'vendor/{a,b'"))))
         (finally
           (.delete good)
           (.delete bad)
@@ -642,6 +647,7 @@
           (is (true? (:success? result)))
           (is (= 1 (:compiled-count result)))
           (is (= 0 (:failed-count result)))
+          (is (= [] (:rules-refused result)))
           (let [pack (:pack result)]
             (is (= "miniforge/standards" (:pack/id pack)))
             (is (= "Miniforge Engineering Standards" (:pack/name pack)))

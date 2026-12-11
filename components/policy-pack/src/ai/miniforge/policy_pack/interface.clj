@@ -546,6 +546,8 @@
 ;------------------------------------------------------------------------------ MDC compilation
 (def ^{:stratum 0} compile-standards-pack
   "Compile all MDC files under a standards directory into a PackManifest.
+   A file that does not compile is left out; `:rules-refused` holds one
+   `:invalid-input` anomaly per such file, naming its rule and the error.
    Delegates to mdc-compiler/compile-standards-pack."
   mdc-compiler/compile-standards-pack)
 
