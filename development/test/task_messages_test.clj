@@ -16,10 +16,10 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns task-messages-test
-  "The bb-task catalog and the tasks agree: every key a task passes to
-   `msg/t` has an entry, every entry has a caller, and a migrated task
-   prints no prose literal. A missing key renders its bare name instead of
-   failing, so only this test notices."
+  "The bb-task catalog and the task sources on disk agree: every key a task
+   passes to `msg/t` has an entry, every entry has a caller, and a migrated
+   task prints no prose literal. A missing key renders its bare name instead
+   of failing, so only this test notices."
   (:require
    [clojure.edn :as edn]
    [clojure.java.io :as io]

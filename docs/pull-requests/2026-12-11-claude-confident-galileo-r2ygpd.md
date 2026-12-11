@@ -71,7 +71,9 @@ Import graph, all edges downward:
 The stratum-lint step's lines lose their emoji. Rule 060 (`ui-restraint`,
 UI-012) forbids emoji as icons in CLI output, and the new catalog matches
 its `**/messages/*.edn` glob, so ❌ became `Error:` and ⚠️ became `Warning:`.
-The words, runtime values and exit codes did not change:
+The prefixes keep the severity the glyphs showed: every `Error:` line comes
+just before the step exits and fails the commit, and every `Warning:` line
+lets it continue. The words, runtime values and exit codes did not change:
 
 ```text
 before: ❌ Stratified-design lint could not auto-fix — exit code: 1
