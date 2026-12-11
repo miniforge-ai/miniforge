@@ -247,7 +247,9 @@ repo config, was skipped; either way the scan ran the standards in their place. 
 keeps an empty merged pack, and `resolve-pack` returns a `:not-found` anomaly for an unknown name. `miniforge
 scan`, `pr review` and `pr review-monitor` print `Pack <name> is neither a file nor a bundled pack, so none of its
 rules can run` and exit 1 before scanning, checking out or listing a PR. A pack file that does not parse already
-failed each command.
+failed each command. A pack with no rules runs no policy rule, and `miniforge scan` says so after its banner:
+`Pack <name> has no rules, so the policy scan runs none`, naming the pack's `:pack/id`, the `--pack` given, or the
+packs the repo config lists.
 
 The stratum check (SL003) blocks any edit to `commands/scan.clj` (6 layers) and `commands/pr_review.clj` (5
 layers), so each was split first, in commits with no behavior change. `scan.options` holds pack, repo-config and
@@ -532,8 +534,11 @@ effect for every file under it.
     exits 1 with one message and no scan. `pr-review-test` checks that `pr review`, by path and by URL, and `pr
     review-monitor` exit 1 on an unknown pack before any checkout, review or listing, and that a bundled pack is not
     refused. Five mutants were killed: dropping an empty pack, returning nil for an unknown name, `scan` printing
-    nothing for it, and each review command ignoring it. The cli suites (`scan-test`, the exit-code, pr review, pr
-    list, parse-error, execution-mode and policy tests): 56 tests, 292 assertions, all passing.
+    nothing for it, and each review command ignoring it. A `scan-cmd` test lists a pack with no rules in the repo
+    config and points `--standards` at a directory whose `bad.mdc` would be refused: the scan exits 0, names the
+    empty pack, and never mentions `bad.mdc`. Restoring the drop of an empty pack, and removing the message, are
+    each killed. The cli suites (`scan-test`, the exit-code, pr review, pr list, parse-error, execution-mode and
+    policy tests): 56 tests, 295 assertions, all passing.
 
 ## Deployment Plan
 
@@ -587,4 +592,5 @@ on those rules upstream.
 - [x] A file reached through a symlink is neither scanned nor patched, and each is listed
 - [x] An explicit pack is the only rule source; standards are not scanned in its place
 - [x] A pack that cannot be found is refused by `scan`, `pr review` and `pr review-monitor`
+- [x] A pack with no rules is kept as the rule source, and `scan` says it has no rules
 - [x] Suites of touched components and callers green on the merged tree
