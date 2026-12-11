@@ -66,6 +66,19 @@
           [rule]   (get-in resolved [:pipeline/stages 0 :stage/config :stage/quality-pack :pack/rules])]
       (is (fn? (:rule/check-fn rule))))))
 
+(deftest ^{:stratum 1} test-malformed-environment-packs-reach-preflight-unchanged
+  (testing "given an environment-only pack that is not a map, or whose rules are a map or a number → resolution returns it as given instead of throwing"
+    (let [env-only (update-in (validate-pipeline-edn []) [:pipeline/stages 0] dissoc :stage/config)]
+      (doseq [pack ["oops"
+                    {:pack/id :p :pack/rules {:rule/type :required}}
+                    {:pack/id :p :pack/rules 5}]]
+        (let [ctx      (pc/create-resolution-context
+                        {:rule-registry (pc/resolve-rules (pc/create-rule-registry))
+                         :stage-configs {"Validate" {:stage/quality-pack pack}}})
+              resolved (pc/resolve-pipeline env-only ctx)]
+          (is (= pack (get-in resolved [:pipeline/stages 0 :stage/config :stage/quality-pack]))
+              (pr-str pack)))))))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 ;; Tests

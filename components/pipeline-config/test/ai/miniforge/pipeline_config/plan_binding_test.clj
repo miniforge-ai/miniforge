@@ -66,10 +66,20 @@
   {:valid?  (boolean (seq record))
    :message "record is empty"})
 
+(defn- ^{:stratum 0} stage-without-check-fns [stage]
+  (let [rules-path [:stage/config :stage/quality-pack :pack/rules]]
+    (cond-> stage
+      (get-in stage rules-path) (update-in rules-path (partial mapv #(dissoc % :rule/check-fn))))))
+
 (defn- ^{:stratum 0} stage-named [pipeline-def stage-name]
   (some #(when (= stage-name (:stage/name %)) %) (:pipeline/stages pipeline-def)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} without-check-fns
+  "`pipeline-def` with every quality rule's :rule/check-fn removed."
+  [pipeline-def]
+  (update pipeline-def :pipeline/stages (partial mapv stage-without-check-fns)))
 
 (def ^{:stratum 1} request
   "An ingest and a quality check with symbolic connector and dataset refs.
@@ -112,6 +122,21 @@
       (is (= (:plan/run-id admitted) (:pipeline/id bound)))
       (is (= plan-ids (mapv (juxt :stage/id :stage/dependencies) (:pipeline/stages bound))))
       (is (= bound again)))))
+
+(deftest ^{:stratum 2} test-built-in-rules-are-rebuilt-on-each-bind
+  (testing "given a plan with a built-in rule bound twice → the same pipeline without check fns, and a new check fn each time"
+    (let [required  [{:rule/type :required :rule/field :id}]
+          admitted  (plan/admit (assoc-in request
+                                          [:request/pipeline :pipeline/stages 1 :stage/config :stage/quality-pack :pack/rules]
+                                          required)
+                                nil)
+          built-ins (assoc context :rule-registry (pc/resolve-rules (pc/create-rule-registry)))
+          bound     (:pipeline (pc/bind-plan admitted (supplied-from request) built-ins))
+          again     (:pipeline (pc/bind-plan admitted (supplied-from request) built-ins))
+          check-fn  (fn [p] (get-in (stage-named p check-name) [:stage/config :stage/quality-pack :pack/rules 0 :rule/check-fn]))]
+      (is (fn? (check-fn bound)))
+      (is (not (identical? (check-fn bound) (check-fn again))))
+      (is (= (without-check-fns bound) (without-check-fns again))))))
 
 (deftest ^{:stratum 2} test-binding-resolves-the-workers-refs
   (testing "given this worker's refs, rules and environment → each stage resolved against them, placeholders interpolated"

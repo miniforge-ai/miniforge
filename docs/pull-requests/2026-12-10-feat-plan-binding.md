@@ -55,7 +55,9 @@ written that admission hashes.
       interpolated environment.
    4. The pipeline is `:plan/pipeline` with `:pipeline/id` set to the
       plan's run id and the resolved stages. Nothing is minted, so binding
-      the same plan twice gives equal pipelines.
+      the same plan twice gives the same ids, dependencies and stage data.
+      Built-in quality rules are rebuilt on each bind with new check fns,
+      so two bindings are equal only without them.
 3. `env/read-env-config` reads an environment file as written, without
    interpolation. `load-env-config` is now `read-env-config` followed by
    `resolve-env-vars`, with the same results and failures as before.
@@ -84,6 +86,12 @@ written that admission hashes.
    edit armed stratum-lint's autofix on `rules.clj`, which had no layer
    headings: it added them and `:stratum` metadata, and moved
    `type-check-rule` below `type-predicates`. No rule changes behavior.
+8. `resolve-quality-pack` returns a pack that is not a map, or whose
+   `:pack/rules` is a map or a scalar, as it is. Hydration threw on these
+   (or turned a map into its entries); preflight already refuses them as
+   `:quality-pack/empty` or `:quality-pack/malformed`. Environment-only
+   packs now reach hydration, so this keeps a malformed one from throwing
+   out of `bind-plan` or `resolve-pipeline`.
 
 Not in this PR: a caller that binds a decoded plan and runs it. The ETL
 runner keeps its `resolve-pipeline` path.
@@ -92,7 +100,10 @@ runner keeps its `resolve-pipeline` path.
 
 1. `plan-binding-test`, with a plan from `pipeline-plan/admit`:
    1. The bound pipeline passes `validate-pipeline`, carries the plan's run
-      id, stage ids and dependencies, and equals a second binding.
+      id, stage ids and dependencies, and equals a second binding (its
+      custom rule is the registry's own instance). With a built-in rule,
+      two bindings agree without check fns, and the check fn is new each
+      time.
    2. The connector ref, both stages' datasets and a custom quality rule
       resolve against the worker's context, and the environment's
       `${PATH}` placeholder is interpolated in the stage config.
@@ -113,6 +124,11 @@ runner keeps its `resolve-pipeline` path.
    unresolved, the old rule-resolution order, freshly minted stage ids, a
    `:fault` anomaly, a dropped severity, an unchecked severity and an
    unchecked type-check type each fail a test.
+5. `resolver-test`: an environment-only pack that is not a map, or whose
+   `:pack/rules` is a map or a number, comes back from resolution as
+   given, for preflight to refuse as `:quality-pack/empty` or
+   `:quality-pack/malformed`, instead of hydration throwing. Hydrating
+   them fails the test.
 
 ## Deployment Plan
 
@@ -123,7 +139,9 @@ resolve. A built-in rule that declares a severity now has that severity,
 in declared and environment-supplied packs alike; one that declares a
 severity other than `:error` or `:warning`, or a type-check for a type
 data-quality does not check, fails preflight. Before, such a type-check
-in a declared pack hydrated and passed every value.
+in a declared pack hydrated and passed every value. A malformed pack,
+declared or from the environment, now fails preflight by name instead of
+throwing during resolution.
 
 ## Related Issues/PRs
 

@@ -75,8 +75,10 @@
    {:environment <as read-env-config reads it> :inputs <map>}; each must
    hash to the plan's hash, or the result is an :invalid-input
    schema/failure whose :bind/mismatch names the field. Returns
-   schema/success with :pipeline, whose id is the plan's run id; binding the
-   same plan twice gives equal pipelines."
+   schema/success with :pipeline, whose id is the plan's run id. Binding the
+   same plan twice gives the same ids, dependencies and stage data; built-in
+   quality rules are rebuilt on each bind, so their check fns are new
+   objects and the two pipelines are equal only without them."
   [plan supplied resolution-context]
   (plan-binding/bind-plan plan supplied resolution-context))
 
