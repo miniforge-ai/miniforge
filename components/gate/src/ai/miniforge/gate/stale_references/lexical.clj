@@ -65,14 +65,14 @@
 (defn ^{:stratum 0} prose-mask
   "What `masked-text` leaves of a `prose-pattern` match, as long as the
    match so the two texts' offsets agree: spaces for a comment; for a
-   string literal its quotes around `x`s, and for a character literal
-   `x`s, so each is still one form but hides its delimiters."
+   string or character literal, quotes around `x`s, so each is still one
+   form, hides its delimiters, and ends a token right before it as the
+   reader's `\\` does."
   [match]
   (let [n (count match)]
-    (case (first match)
-      \; (str/join (repeat n " "))
-      \" (str "\"" (str/join (repeat (- n 2) "x")) "\"")
-      (str/join (repeat n "x")))))
+    (if (= \; (first match))
+      (str/join (repeat n " "))
+      (str "\"" (str/join (repeat (- n 2) "x")) "\""))))
 
 (defn ^{:stratum 0} match-at
   "The text PATTERN matches in S starting exactly at index I, or nil."

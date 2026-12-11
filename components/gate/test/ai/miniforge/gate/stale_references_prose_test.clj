@@ -43,20 +43,24 @@
   "tasks/runner.clj")
 
 (deftest ^{:stratum 0} removed-tokens-skip-unevaluated-forms-anywhere
-  (testing "given a discarded def outside a rich comment, or a rich comment
-            nested in a fn, deleted → no token is removed"
+  (testing "given a discarded def, or a rich comment nested in a fn, after
+            `v'`, headed past `#_` or metadata, or whose head a character
+            literal ends, deleted → no token is removed"
     (is (= [] (stale/removed-tokens ["(ns a)\n#_(def workflow {:workflow/id 1})"] ["(ns a)"])))
     (is (= [] (stale/removed-tokens ["(ns a)\n(defn f [] (comment (def workflow {:workflow/id 1})) 1)"]
-                                    ["(ns a)\n(defn f [] 1)"]))))
-  (testing "given a rich comment after a symbol ending in a quote, or headed
-            past a discarded form, deleted → no token is removed"
+                                    ["(ns a)\n(defn f [] 1)"])))
     (is (= [] (stale/removed-tokens ["(ns a)\n(defn f [v'] v'(comment (def workflow {:workflow/id 1})))"]
                                     ["(ns a)\n(defn f [v'] v')"])))
-    (is (= [] (stale/removed-tokens ["(ns a)\n(#_ :ignored comment {:ledger/skipped 0})"] ["(ns a)"]))))
-  (testing "given a rich comment as a map value beside a removed read → it
-            reads as nil, the file stays readable, and the read is not removed"
-    (is (= [] (stale/removed-tokens ["(ns a)\n(def opts {:example (comment :unused)})\n(defn f [m] (get m :read/only))"]
-                                    ["(ns a)\n(def opts {:example (comment :unused)})\n(defn f [m] m)"]))))
+    (doseq [head ["#_ :ignored comment" "^:m comment" "comment\\a"]]
+      (is (= [] (stale/removed-tokens [(str "(ns a)\n(" head " {:ledger/skipped 0})")] ["(ns a)"])))))
+  (testing "given rich comments as a map value, set members or map keys
+            beside a removed read → the read is not removed"
+    (doseq [coll ["{:example (comment :unused)}" "#{(comment :a) (comment :b)}" "{(comment :a) 1 (comment :b) 2}"]]
+      (is (= [] (stale/removed-tokens [(str "(ns a)\n(def opts " coll ")\n(defn f [m] (get m :read/only))")]
+                                      [(str "(ns a)\n(def opts " coll ")\n(defn f [m] m)")])))))
+  (testing "given a key right before a rich comment, deleted → it is removed"
+    (is (= [":ledger/skipped"] (stale/removed-tokens ["(ns a)\n(def d [:ledger/skipped(comment :x)])"]
+                                                     ["(ns a)\n(def d [(comment :x)])"]))))
   (testing "given a comment list in quoted data, a written value → its key
             is still produced, so removing it is still removed"
     (doseq [quoted ["'[(comment {:ledger/skipped 0})]" "' (comment {:ledger/skipped 0})"

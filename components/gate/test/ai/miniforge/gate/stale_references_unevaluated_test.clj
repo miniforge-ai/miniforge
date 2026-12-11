@@ -45,7 +45,9 @@
    "a rich comment holding nested collections"      "(comment (def workflow {:workflow/id [:test #{1}]}))"
    "a rich comment holding a char outside the BMP"  "(comment \"\uD83D\uDE00\" :gone/key)"
    "a rich comment over \\r\\n line breaks"          "(comment\r\n  :gone/key\r\n)"
-   "a rich comment headed past a discarded form"    "(#_ :ignored comment :gone/key)"})
+   "a rich comment headed past a discarded form"    "(#_ :ignored comment :gone/key)"
+   "a rich comment with metadata on its head"       "(^:m comment :gone/key)"
+   "a rich comment whose head a char literal ends"  "(comment\\a :gone/key)"})
 
 (def ^{:stratum 0} discarded-forms
   "Forms the reader discards, by what each shows."
@@ -84,11 +86,12 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(defn ^{:stratum 1} nilled
-  "TEXT as `evaluated-text` replaces a rich comment: `nil` at the first
-   three blanked chars in a row."
-  [text]
-  (str/replace-first (blanked text) "   " "nil"))
+(defn ^{:stratum 1} numbered
+  "BEFORE then FORM, a rich comment, as `evaluated-text` replaces FORM
+   after BEFORE: its offset between spaces in the first blanked run."
+  [before form]
+  (let [n (str " " (count before) " ")]
+    (str before (str/replace-first (blanked form) (str/replace n #"." " ") n))))
 
 (deftest ^{:stratum 1} evaluated-text-keeps-code
   (doseq [[shows text] evaluated-forms]
@@ -100,9 +103,9 @@
 
 (deftest ^{:stratum 2} evaluated-text-replaces-unevaluated-forms-whole
   (doseq [[shows form] rich-comments]
-    (testing (str "given " shows " between code → it reads as nil, line
-                   breaks kept, and the code around it is unchanged")
-      (is (= (str code-before (nilled form) code-after)
+    (testing (str "given " shows " between code → it reads as its offset,
+                   line breaks kept, and the code around it is unchanged")
+      (is (= (str (numbered code-before form) code-after)
              (unevaluated/evaluated-text (str code-before form code-after))))))
   (doseq [[shows form] discarded-forms]
     (testing (str "given " shows " between code → it is blanked, line breaks
@@ -113,7 +116,7 @@
 (deftest ^{:stratum 2} evaluated-text-bounds
   (testing "given a rich comment no delimiter closes → it runs to the end, as
             the reader reads it"
-    (is (= (str code-before (nilled "(comment (f :gone/key)"))
+    (is (= (numbered code-before "(comment (f :gone/key)")
            (unevaluated/evaluated-text (str code-before "(comment (f :gone/key)")))))
   (testing "given a discarded form at the end of a vector → only the form is
             blanked, not the vector's closing bracket"
@@ -121,25 +124,27 @@
            (unevaluated/evaluated-text "[:kept/key #_:gone/key]"))))
   (testing "given unevaluated forms at the start, at the end and side by side
             → each is replaced and only the text between them is kept"
-    (is (= (str (blanked "#_:gone/a") " " (nilled "(comment :gone/b)") (blanked "#_:gone/c"))
+    (is (= (str (numbered (str (blanked "#_:gone/a") " ") "(comment :gone/b)") (blanked "#_:gone/c"))
            (unevaluated/evaluated-text "#_:gone/a (comment :gone/b)#_:gone/c"))))
   (testing "given a rich comment right after a token, a symbol ending in a
             quote or a character literal, or nested in a fn → it reads as
-            nil, as the reader reads it apart"
-    (is (= (str ":kept/a" (nilled "(comment :gone/b)"))
+            its offset, spaced apart from the token as the reader reads it"
+    (is (= (numbered ":kept/a" "(comment :gone/b)")
            (unevaluated/evaluated-text ":kept/a(comment :gone/b)")))
-    (is (= (str "(f value'" (nilled "(comment :gone/b)") ")")
+    (is (= (str (numbered "(f value'" "(comment :gone/b)") ")")
            (unevaluated/evaluated-text "(f value'(comment :gone/b))")))
-    (is (= (str "(def c \\a" (nilled "(comment :gone/b)") ")")
+    (is (= (str (numbered "(def c \\a" "(comment :gone/b)") ")")
            (unevaluated/evaluated-text "(def c \\a(comment :gone/b))")))
-    (is (= (str "(defn f [] " (nilled "(comment (def b 2))") " :kept/key)")
+    (is (= (str (numbered "(defn f [] " "(comment (def b 2))") " :kept/key)")
            (unevaluated/evaluated-text "(defn f [] (comment (def b 2)) :kept/key)"))))
-  (testing "given a rich comment as a map value or a reader-conditional
-            branch → it reads as nil, so each keeps its count of forms"
-    (is (= (str "(def opts {:example " (nilled "(comment :gone)") "})")
+  (testing "given rich comments as a map value, a reader-conditional branch
+            or set members → each reads as its own offset, one form"
+    (is (= (str (numbered "(def opts {:example " "(comment :gone)") "})")
            (unevaluated/evaluated-text "(def opts {:example (comment :gone)})")))
-    (is (= (str "#?(:clj " (nilled "(comment :gone/key)") " :cljs 1)")
-           (unevaluated/evaluated-text "#?(:clj (comment :gone/key) :cljs 1)"))))
+    (is (= (str (numbered "#?(:clj " "(comment :gone/key)") " :cljs 1)")
+           (unevaluated/evaluated-text "#?(:clj (comment :gone/key) :cljs 1)")))
+    (is (= (str (numbered (str (numbered "#{" "(comment :a)") " ") "(comment :b)") "}")
+           (unevaluated/evaluated-text "#{(comment :a) (comment :b)}"))))
   (testing "given forms nested deeper than the stack can read → the text is
             unchanged, and no Error escapes"
     (let [deep (str (apply str (repeat 100000 "[")) "(comment :gone/key)")]

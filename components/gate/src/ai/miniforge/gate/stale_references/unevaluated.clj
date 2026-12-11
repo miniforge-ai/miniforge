@@ -33,14 +33,14 @@
 (defn ^{:stratum 0} list-head
   "The token heading the list whose `(` is at index I of MASKED
    (`lexical/masked-text`), as the reader reads it: past any form
-   discarded (`#_`) before it. Nil when no list starts at I, or no token
-   heads it."
+   discarded (`#_`) and any metadata (`^`) before it. Nil when no list
+   starts at I, or no token heads it."
   [masked i]
   (when (= \( (get masked i))
     (loop [pos (inc i)]
       (let [[start kind after] (lexical/form-head masked pos)]
         (case kind
-          :discard (recur (lexical/form-end masked after))
+          (:discard :meta) (recur (lexical/form-end masked after))
           :token   (subs masked start after)
           nil)))))
 
@@ -93,14 +93,16 @@
   (= "java.lang.StackOverflowError" (.getName (class e))))
 
 (defn ^{:stratum 0} stand-in
-  "What replaces S, the text of a span of KIND, keeping its length and
-   line breaks so every offset holds (`subs` counts UTF-16 chars):
-   spaces for a discarded form, which reads as nothing; `nil` and
-   spaces for a rich comment, which reads as nil, so a map or reader
-   conditional holding one keeps its count of forms."
-  [s kind]
-  (let [blank (str/escape s #(when-not (#{\return \newline} %) \space))]
-    (if (= :comment kind) (str/replace-first blank "   " "nil") blank)))
+  "What replaces S, the text at offset START of a span of KIND, keeping
+   its length and line breaks so every offset holds (`subs` counts UTF-16
+   chars): spaces for a discarded form, which reads as nothing; for a rich
+   comment, START between spaces in the first blanked run that fits it
+   (spaces where none does, possible only past offset 99,999), so it
+   reads as one form apart from its neighbors, distinct from any other."
+  [s kind start]
+  (let [blank (str/escape s #(when-not (#{\return \newline} %) \space))
+        n     (str " " start " ")]
+    (if (= :comment kind) (str/replace-first blank (str/replace n #"." " ") n) blank)))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -137,19 +139,18 @@
   [text spans]
   (let [cuts (partition 2 1 (concat [0] (mapcat #(take 2 %) spans) [(count text)]))
         kept (map #(apply subs text %) (take-nth 2 cuts))
-        gone (map (fn [[start end kind]] (stand-in (subs text start end) kind)) spans)]
+        gone (map (fn [[start end kind]] (stand-in (subs text start end) kind start)) spans)]
     (apply str (interleave kept (concat gone [""])))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} evaluated-text
   "CONTENT as the reader evaluates it: each form it never evaluates
-   (`form-spans`), found and bounded in its `lexical/masked-text` so no
-   string, comment or character literal moves a bound, replaced by its
-   `stand-in` (`blank-spans`). The rest of CONTENT is unchanged, and all
-   of it when its forms nest deeper than the stack can read: the gate
-   reads every changed file, Clojure or not, and an Error would escape
-   it."
+   (`form-spans`, bounded in `lexical/masked-text` so no string, comment
+   or character literal moves a bound) replaced by its `stand-in`
+   (`blank-spans`). All of CONTENT is unchanged where its forms nest
+   deeper than the stack can read: the gate reads every changed file,
+   Clojure or not, and an Error would escape it."
   [content]
   (let [text (str content)]
     (try+
@@ -158,9 +159,9 @@
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment
-  ;; A rich comment reads as nil, a discarded form as nothing
+  ;; A rich comment reads as its offset, a discarded form as nothing
   (evaluated-text "(def a {:k (comment :x)})\n#_ :gone/key (def b 1)")
-  ;; => "(def a {:k nil         })\n             (def b 1)"
+  ;; => "(def a {:k  11         })\n             (def b 1)"
 
   ;; Quoted data keeps its comment lists; `#_` discards in data too
   (evaluated-text "'[(comment :x) #_ :y]")

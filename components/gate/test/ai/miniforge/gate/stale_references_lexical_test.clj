@@ -61,7 +61,7 @@
   (testing "given a string, a character literal and a line comment holding
             parens → each is masked to its length, and the code's
             delimiters are kept"
-    (is (= "(f \"x\" xx     \n)"
+    (is (= "(f \"x\" \"\"     \n)"
            (lexical/masked-text "(f \")\" \\( ;; )\n)")))))
 
 ;------------------------------------------------------------------------------ Layer 1
