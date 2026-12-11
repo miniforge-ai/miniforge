@@ -24,12 +24,13 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} judge-call
-  "Ask the judge once with a built prompt. Returns {:raws [...]} with the
-   parsed findings, or {:failure kw :detail str} when the call failed
-   (`:success false`) or its answer did not parse."
+  "Ask the judge once with a built prompt, at `limits/judge-effort`.
+   Returns {:raws [...]} with the parsed findings, or {:failure kw :detail str}
+   when the call failed (`:success false`) or its answer did not parse."
   [llm-client complete-fn {:keys [system user]}]
   (let [response (complete-fn llm-client {:system   system
-                                          :messages [{:role "user" :content user}]})
+                                          :messages [{:role "user" :content user}]
+                                          :effort   limits/judge-effort})
         content  (str (get response :content ""))
         raws     (parsing/parse-judge-response content)]
     (cond
