@@ -36,7 +36,8 @@ reuse, and survives JSON.
       space, a float, NaN); a map with a collection as a key, which content
       hashing would print as given, so equal requests could hash apart; a
       number that equals another number written differently (`1N`, a
-      BigInteger, `1.0M`, `1E+2M`, `-0.0`), for the same reason; two
+      BigInteger, `1.0M`, `1E+2M`, `-0.0` as a Double or a Float), for the
+      same reason; two
       stages with one name; a dependency on no stage; and a dependency
       cycle.
    2. With no prior plan, builds one: stages keep their declared data, gain
@@ -99,10 +100,11 @@ gate (A7). Timeout and retry policy fields wait for the durable run store
       hash alike, so the first plan is reused.
    6. Numbers in their one spelling (`1`, a large `N` integer, `1.5M`,
       `100M`, `0.0`) are admitted, and the same request reuses the plan.
-   7. Twenty-one invalid requests or priors each give their own reason,
+   7. Twenty-three invalid requests or priors each give their own reason,
       including collection map keys in inputs and in a stage config,
       numbers spelled apart in inputs (also with a prior under the same
-      key), the environment and a stage config, and a prior altered after
+      key), the environment and a stage config (Float negative zero among
+      them), and a prior altered after
       admission (another stage config, another run id).
 2. `wire-test`: a plan round-trips through JSON unchanged; ids, names,
    families and dependencies are plain JSON; thirteen bad texts (not JSON,

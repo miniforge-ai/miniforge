@@ -36,7 +36,7 @@
   "True for a number that equals another number written differently, so
    equal requests would hash apart: an N integer that fits a long, a
    BigInteger, a decimal with a trailing zero or a negative scale (1.0M,
-   1E+2M), and negative zero."
+   1E+2M), and negative zero as a Double or a Float."
   [x]
   (cond
     (instance? clojure.lang.BigInt x)  (<= Long/MIN_VALUE x Long/MAX_VALUE)
@@ -45,7 +45,7 @@
                                              unscaled (.unscaledValue ^BigDecimal x)]
                                          (or (neg? scale)
                                              (and (pos? scale) (zero? (rem unscaled 10)))))
-    (double? x)                        (and (zero? x) (neg? (Math/copySign 1.0 (double x))))
+    (float? x)                         (and (zero? x) (neg? (Math/copySign 1.0 (double x))))
     :else                              false))
 
 (defn- ^{:stratum 0} plain-node?

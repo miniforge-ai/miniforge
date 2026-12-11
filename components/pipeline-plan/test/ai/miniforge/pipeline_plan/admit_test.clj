@@ -143,6 +143,8 @@
              [:admit/number-spelling (assoc-in request [:request/inputs :n] 1.0M) admitted]
              [:admit/number-spelling (assoc-in request [:request/environment :rate] 1E+2M) nil]
              [:admit/number-spelling (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config :floor] -0.0) nil]
+             [:admit/number-spelling (assoc-in request [:request/pipeline :pipeline/stages 0 :stage/config :floor] (float -0.0)) nil]
+             [:admit/number-spelling (assoc-in request [:request/inputs :floor] (float -0.0)) admitted]
              [:admit/key-mismatch request (assoc admitted :plan/request-key "other")]
              [:admit/invalid-prior request {:plan/version 1}]
              [:admit/invalid-prior request (assoc-in admitted [:plan/stages 0 :stage/config] {:changed true})]
