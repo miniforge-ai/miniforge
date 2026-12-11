@@ -23,8 +23,10 @@
    A refusal a caller can act on carries `:job-service/error`, the
    job-contract code its response sends."
   (:require
+   [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.interface.protocol :as identity]
    [ai.miniforge.job-contract.interface :as contract]
+   [ai.miniforge.job-service.catalog :as catalog]
    [ai.miniforge.job-service.ceiling :as ceiling]
    [ai.miniforge.job-service.paging :as paging]
    [ai.miniforge.job-service.refusal :as refusal]
@@ -45,10 +47,10 @@
 
 (defn ^{:stratum 0} workflows
   "The published workflows the principal `material` authenticates to may
-   run: the whole catalog when the Authorizer lets it submit a run it would
-   own, else `[]`. The Authorizer's resource names no workflow yet, so it
-   decides for the catalog as a whole. `not-authenticated` when the
-   Authenticator refuses `material`."
+   run: each catalog entry the Authorizer lets it submit a run of, in
+   catalog order, one decision per entry. An Authorizer fault on any entry
+   is the answer. `not-authenticated` when the Authenticator refuses
+   `material`."
   [svc material]
   (ops/workflows svc material))
 
@@ -56,12 +58,12 @@
   "`{:job-service/job j :job-service/created? b}`: the `Job` record of the
    run that `body`, SubmitRequest JSON text, admits under `idempotency-key`
    for the principal `material` authenticates to. In order: authenticate,
-   ask the Authorizer for `:run/submit` on a run the principal would own,
    read the body against the /v1 contract, check that it names a published
-   workflow and asks for no resource above its ceiling, and admit through
-   the store. The tenant and principal come from the authenticated answer;
-   the contract refuses a body naming either. The answer comes only once
-   the store holds the run.
+   workflow, ask the Authorizer for `:run/submit` on a run of that workflow
+   the principal would own, check that it asks for no resource above its
+   ceiling, and admit through the store. The tenant and principal come
+   from the authenticated answer; the contract refuses a body naming
+   either. The answer comes only once the store holds the run.
 
    A retry with the same key and body replays: `created?` is false, and
    the Job is the run as it is now when the Authorizer lets the principal
@@ -69,18 +71,19 @@
    :job-service/created? false}`, the run's id and nothing else. The same
    key with another body is `key-conflict` and admits nothing.
    The key is required; one the store does not take is `invalid-request`.
-   Else a refusal: `not-authenticated`, `forbidden`, `unsupported-version`,
-   `invalid-request`, `unknown-workflow`, `above-ceiling`, or
-   `not-write-ready` when the store does not take the write."
+   Else a refusal: `not-authenticated`, `unsupported-version`,
+   `invalid-request`, `unknown-workflow`, `forbidden` with the decision's
+   reason, `above-ceiling`, or `not-write-ready` when the store does not
+   take the write."
   [svc material idempotency-key body]
   (ops/submit! svc material idempotency-key body))
 
 (defn ^{:stratum 0} inspect
   "The `Job` record of run `run-id`, a UUID, for the principal `material`
-   authenticates to. Any other id is `invalid-request`. An unknown id and a
-   run in another tenant both answer `not-found`; a run in the principal's
-   tenant that the Authorizer does not let it read answers `forbidden`.
-   Neither refusal carries a field of the run. Reads go to the store
+   authenticates to. Any other id is `invalid-request`. An unknown id, a
+   run in another tenant and a run the Authorizer does not let the
+   principal read, its workflow considered, all answer the same
+   `not-found`, carrying only the id asked for. Reads go to the store
    whether or not it takes writes."
   [svc material run-id]
   (ops/inspect svc material run-id))
@@ -108,19 +111,21 @@
 
 ;------------------------------------------------------------------------------ Layer 1
 
-(def ^{:stratum 1} Ports
-  "What `service` takes. `:workflows` is the catalog of published
-   workflows, each with an empty `:input-schema`: workflows cannot declare
-   inputs yet, so `inputs` is checked only as a JSON object. `:ceilings`
-   caps each resource limit a submit asks for, and `:paging` sizes a page
-   of events. `:now` returns the current `Instant` and `:run-id` a new run
+(defn ^{:stratum 1} ports-schema
+  "What `service` takes, for a catalog of at most `max-workflows`
+   workflows. `:workflows` is the catalog of published workflows, each
+   with an empty `:input-schema`: workflows cannot declare inputs yet, so
+   `inputs` is checked only as a JSON object. `:ceilings` caps each
+   resource limit a submit asks for, and `:paging` sizes a page of
+   events. `:now` returns the current `Instant` and `:run-id` a new run
    id. Left out, they are the shipped ceilings and paging, the system
    clock and a random UUID."
+  [max-workflows]
   [:map {:closed true}
    [:authenticator [:fn authenticator?]]
    [:authorizer [:fn authorizer?]]
    [:store [:fn job-store?]]
-   [:workflows [:vector [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
+   [:workflows [:vector {:max max-workflows} [:and contract/WorkflowDescriptor [:fn no-inputs?]]]]
    [:ceilings {:optional true} ceiling/Ceilings]
    [:paging {:optional true} paging/Paging]
    [:now {:optional true} fn?]
@@ -130,12 +135,15 @@
 
 (defn ^{:stratum 2} service
   "A job service over `ports`, or an `invalid-ports` anomaly saying what is
-   wrong with them, or the shipped ceilings' load fault."
+   wrong with them, or a shipped config's load fault. The catalog holds at
+   most the shipped `:max-workflows`, from `config/job-service/catalog.edn`."
   [ports]
-  (if (m/validate Ports ports)
-    (ops/configured ports)
-    (let [explain (me/humanize (m/explain Ports ports))]
-      (refusal/refusal :invalid-input :anomalies.job-service/invalid-ports {:explain explain}))))
+  (anomaly/let-ok [settings catalog/shipped]
+    (let [schema (ports-schema (:max-workflows settings))]
+      (if (m/validate schema ports)
+        (ops/configured ports)
+        (let [explain (me/humanize (m/explain schema ports))]
+          (refusal/refusal :invalid-input :anomalies.job-service/invalid-ports {:explain explain}))))))
 
 (comment
   (require '[ai.miniforge.job-service.fixtures :as f])

@@ -18,7 +18,8 @@
 (ns ai.miniforge.job-service.inspect-test
   "Inspect, for principals of caller-identity's conformance scenario: the
    same-tenant rows through its reference Authorizer, the cross-tenant row
-   decided by the service before the Authorizer is asked."
+   decided by the service before the Authorizer is asked. Every refused
+   read answers as an unknown id does."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.job-contract.interface :as contract]
@@ -38,22 +39,34 @@
   [refusal]
   (select-keys refusal [:anomaly/type :anomaly/subtype :anomaly/message :anomaly/data]))
 
+(defn ^{:stratum 0} timeless
+  "The whole anomaly but the instant it was made."
+  [refusal]
+  (dissoc refusal :anomaly/at))
+
 ;------------------------------------------------------------------------------ Layer 1
 
 (deftest ^{:stratum 1} inspect-test
-  (let [svc (f/service-on (job-store/memory-store))
+  (let [store (job-store/memory-store)
+        svc (f/service-on store)
         job (:job-service/job (job-service/submit! svc (f/as "alice") "key-1" (f/body "a")))
         run-id (:run-id job)
         look (fn [who id] (job-service/inspect svc (f/as who) id))]
     (testing "the owner, and a principal granted reads of any run in the tenant, read the run"
       (is (m/validate contract/Job job))
       (is (= [job job] [(look "alice" run-id) (look "carol" run-id)])))
-    (testing "a same-tenant principal the Authorizer does not let read the run is forbidden, and gets no run field"
-      (is (= {:anomaly/type :unauthorized
-              :anomaly/subtype :anomalies.job-service/forbidden
-              :anomaly/message (refusal/t :anomalies.job-service/forbidden)
-              :anomaly/data {:decision/reason :denied/not-granted :job-service/error :forbidden}}
-             (answer (look "bob" run-id)))))
+    (testing "a same-tenant read the Authorizer denies equals a read of an id no store holds, as whole values"
+      (is (= (timeless (job-service/inspect (f/service-on (job-store/memory-store)) (f/as "bob") run-id))
+             (timeless (look "bob" run-id)))))
+    (testing "a run of a workflow outside a tenant-wide reader's grants answers as an unknown id does"
+      (let [deployed (job-service/submit! svc (f/as "alice") "key-2" (f/deploy "b"))
+            deploy-id (get-in deployed [:job-service/job :run-id])]
+        (is (= (timeless (job-service/inspect (f/service-on (job-store/memory-store)) (f/as "carol") deploy-id))
+               (timeless (look "carol" deploy-id))))))
+    (testing "a run in another tenant is not-found even under an Authorizer that would allow the read"
+      (is (= :anomalies.job-service/not-found
+             (anomaly/subtype (job-service/inspect (job-service/service (f/ports {:store store :authorizer f/allowing}))
+                                                   (f/as "erin") run-id)))))
     (testing "a run in another tenant answers as an unknown id does, with only the id asked for"
       (let [unknown (UUID. 9 9)]
         (is (= (assoc-in (answer (look "erin" unknown)) [:anomaly/data :run/id] run-id)

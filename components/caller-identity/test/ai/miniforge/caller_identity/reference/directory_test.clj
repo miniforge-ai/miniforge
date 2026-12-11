@@ -36,7 +36,9 @@
   {"an unknown key" [assoc :directory/admins #{}]
    "an action miniforge does not define"
    [assoc-in [:directory/members (s/id "bob") :member/own-runs] #{:job/delete}]
-   "a caller acting for a non-uuid" [assoc-in [:directory/callers "app-b"] #{"erin"}]})
+   "a caller acting for a non-uuid" [assoc-in [:directory/callers "app-b"] #{"erin"}]
+   "a member whose grants name no workflows" [update-in [:directory/members (s/id "bob")] dissoc :member/workflows]
+   "a blank workflow id" [update-in [:directory/members (s/id "bob") :member/workflows] conj " "]})
 
 (defn ^{:stratum 0} edited [[f & args]]
   (apply f s/scenario args))
