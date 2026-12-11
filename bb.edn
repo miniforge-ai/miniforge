@@ -1089,6 +1089,7 @@
                  "components/opsv-provider-github/resources"
                  "components/pr-label-watcher/src"
                  "components/webhook-intake/src"
+                 "components/webhook-intake/resources"
                  "components/workbench-orchestration-adapter/src"
                  "components/workbench-orchestration-adapter/resources"
                  "components/workflow-opsv/resources"]
