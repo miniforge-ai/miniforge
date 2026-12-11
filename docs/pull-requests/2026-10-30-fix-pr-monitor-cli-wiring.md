@@ -393,8 +393,8 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     so approval and admission refuse it. An unsafe PATH is excluded, since it already refuses every name and is
     named itself.
 43. The config also selects programs git runs by name: `remote.<name>.vcs` makes git run `git-remote-<vcs>`, and so
-    does a remote URL, push URL or insteadOf base of the form `<transport>::<address>`, or `<scheme>://` with a
-    scheme git does not handle itself (`:fix-helpers/native-schemes`: ssh, git, file and their aliases).
+    does a remote URL or push URL of the form `<transport>::<address>`, or `<scheme>://` with a scheme git does
+    not handle itself (`:fix-helpers/native-schemes`: ssh, git, file and their aliases).
     `fix-helpers/remote-helpers` lists them, and they are checked and digested as the programs of change 39 are:
     named in `worktree-helpers` when they resolve into the worktree or a git dir, or to no file while an entry of
     that name exists, and their files are part of `helper-files`.
@@ -405,6 +405,36 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     (256 MiB); a read that passes the bound also stops there. An `:unreadable` attributes file makes the snapshot
     unreadable (`fix-trust/readable?`), so admission refuses as `:fix-config-unreadable`, and after a session the
     compare names `info/attributes`. A helper file that becomes unreadable changes `helper-files`.
+45. Change 43 lower-cased a URL's scheme before comparing it with the native schemes, trimmed a remote's vcs, read
+    an insteadOf rule's base on its own, and took a scheme only when it started with a letter. Git does none of
+    these. It compares schemes case-sensitively, so `SSH://` runs `git-remote-SSH`; it takes the vcs as written;
+    it rewrites a URL with the rule's base, which can join a prefix and the rest of the URL into a `<transport>::`
+    name; and a scheme may start with a digit. `fix-helpers/url-helper` now takes the name as written, and
+    `remote-helpers` reads each remote URL as written and as every insteadOf or pushInsteadOf rule whose prefix it
+    starts with rewrites it (`rewritten-urls`). Git uses only the longest such prefix, so the set holds the URL git
+    uses. Checked against git 2.54: `SSH://`, `Ssh://` and `1x://` URLs each ran a helper from PATH.
+46. `file-digest`'s `:unreadable` for a helper file larger than `:fix-helpers/max-digest-bytes` went into the
+    `helper-files` digest as text, so the digest stayed the same when a session rewrote the file and kept it that
+    large. `helper-files` is now `:unreadable` when any of its files is, and `fix-trust/readable?` checks it, so
+    approval refuses as unreadable and admission as `:fix-config-unreadable`.
+47. The ssh `Include` walk read each configuration file whole (`slurp`), so a session could make `~/.ssh/config`
+    or a file it includes large enough to fill the monitor's heap, or a FIFO, while the fix lock is held.
+    `fix-helpers/text-of` now reads only a regular file, and at most `:fix-helpers/max-config-bytes` (1 MiB) of
+    it; a larger one yields no Includes. The ssh and gpg configuration files are digested to the same bound, so
+    such a file makes `helper-files` `:unreadable` and the fix is refused.
+48. `remote.<name>.vcs=ext` selects git's ext transport, which runs the URL as a command once
+    `protocol.ext.allow` is `always`, a value the repository config can set; so does an insteadOf rule that
+    joins its base and a URL into `ext::`. `fix-helpers/ext-transport?` saw neither. The fix loop's own git runs
+    with `protocol.ext.allow=never`, but `fix-head/remote-tip` asks origin through
+    `release/remote-branch-sha!`, which runs `git ls-remote` without it. `:fix-helpers/refused-remote-helpers`
+    (`git-remote-ext`, in any case) now names such a remote helper in `worktree-helpers`, so approval and
+    admission refuse it before `remote-tip` runs.
+49. The config fingerprint keeps the order of each key's values, not the order of different keys. Git reads that
+    order too: of two insteadOf rules whose prefixes match a URL to the same length, the first listed wins, so a
+    session could move one rule after the other and change where the push goes without changing the
+    fingerprint. The snapshot now also holds `:config-order`, the digest of the keys in the order
+    `git config --list` gives them (`fix-config/key-order`). `changed` names `config-order` when only that order
+    differs.
 
 ## Testing Plan
 
@@ -686,31 +716,55 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
     4. `fix-loop-config-test/a-helper-file-rewritten-after-the-commit-stops-the-push-test`: `ssh` on PATH
        rewritten after the commit leaves the commit unpushed, naming `helper-files`.
 
-    5. `fix-helpers-test/remote-helper-test`: a remote's vcs, a `custom::` URL, an insteadOf base and an `s3://` or
-       `https://` URL name their remote helper; ssh, git and file URLs in any case, scp-like and local paths, a
-       blank vcs and other keys name none; `remote-helpers` collects them sorted, once each.
-       `fix-loop-trust-test/ssh-linked-into-the-checkout-is-refused-test` now also runs with `git-remote-custom`,
-       selected by `remote.other.vcs`, linked into the checkout: refused at approval and admission, naming it.
+    9 new mutants, all killed: `helper-files` leaves out the config files; `Include` lines are not followed; they
+    are followed one level only; the depth is ignored; gpg's files are left out; `GNUPGHOME` is ignored; an
+    unresolved implicit program is never inside; a link to nothing is no candidate; and no compare before the
+    push, run against the new push test.
+22. Changes 43, 44 and 45:
+    1. `fix-helpers-test/url-helper-test`: a `custom::` URL and `s3://`, `https://` and `1x://` URLs name their
+       helper; `SSH://`, `Ssh://` and `HTTPS://` name `git-remote-SSH`, `git-remote-Ssh` and `git-remote-HTTPS`;
+       ssh, git+ssh and file URLs, scp-like and local paths, and no URL name none. `rewritten-urls-test`: every
+       prefix a URL starts with gives its base and the rest. `remote-helpers-test`: a vcs with a leading space, as
+       written; an `SSH://` URL; and URLs that name a helper only once an insteadOf or a pushInsteadOf rule
+       rewrites them; sorted and once each, while a `custom::` value of another key names none.
+    2. `fix-loop-trust-test/ssh-linked-into-the-checkout-is-refused-test` also runs with `git-remote-custom`,
+       selected by `remote.other.vcs`, and `git-remote-SSH`, selected by an `SSH://` `remote.other.url`, linked
+       into the checkout: each is refused at approval and admission, naming it.
        `a-helper-file-rewritten-in-a-session-is-refused-test` adds `git-remote-custom` on PATH as a fifth case.
-    6. `fix-loop-config-test/an-attributes-file-that-is-not-a-regular-file-is-refused-test`: a session that
+    3. `fix-loop-config-test/an-attributes-file-that-is-not-a-regular-file-is-refused-test`: a session that
        replaces `info/attributes` with a FIFO is refused naming it, within the test's 60-second bound; a link to
        `/dev/zero` before the fix is refused at admission as `:fix-config-unreadable`.
        `file-digest-reads-only-bounded-regular-files-test`: a file at the bound is digested, one byte over is
        `:unreadable`, `/dev/zero` is `:unreadable`, and a missing file is nil.
 
-    9 new mutants for changes 41 and 42, all killed: `helper-files` leaves out the config files; `Include` lines are not
-      followed;
-    they are followed one level only; the depth is ignored; gpg's files are left out; `GNUPGHOME` is ignored; an
-    unresolved implicit program is never inside; a link to nothing is no candidate; and no compare before the push,
-    run against the new push test. 7 for changes 43 and 44, all killed: `worktree-helpers` or `helper-files` skips
-    the remote helpers; a URL transport selects none; every scheme selects one; `file-digest` opens a file that is
-    not regular; it reads past the bound; and an unreadable attributes file counts as readable.
-    With the earlier ones, 152, all killed. The FIFO test writes to the FIFO when its 60-second bound passes, so
-    a snapshot blocked opening it returns and the loop's test redefinitions end; without that, the mutant that
-    opens the FIFO left them in place for every later test.
-    7. `fix-loop-trust-test/a-helper-outside-the-checkout-is-accepted-test` now runs git with an empty global config
-       and no system config. CI runners set `filter.lfs.process` in their global config, so approval listed the
-       value twice and the test failed in CI.
+    11 new mutants, all killed: `worktree-helpers` or `helper-files` skips the remote helpers; a URL transport
+    selects none; every scheme selects one; a scheme is compared lower-cased; insteadOf rewrites are ignored; a
+    scheme must start with a letter; a vcs is trimmed; `file-digest` opens a file that is not regular; it reads
+    past the bound; and an unreadable attributes file counts as readable. The FIFO test
+    writes to the FIFO when its 60-second bound passes, so a snapshot blocked opening it returns and the loop's
+    test redefinitions end; without that, the mutant that opens the FIFO left them in place for every later test.
+23. Changes 46 to 49:
+    1. `fix-loop-trust-test/a-helper-too-large-to-digest-is-refused-test`: with `:fix-helpers/max-digest-bytes`
+       below the size of ssh, approval refuses and records nothing; approved at the normal bound, admission then
+       refuses as `:fix-config-unreadable`.
+    2. `fix-helpers-test/text-of-test`: a file within the limit is read; one byte over, `/dev/zero`, a missing
+       file and a FIFO are not, and the FIFO read does not block.
+       `fix-loop-config-test/an-ssh-config-too-large-to-read-is-refused-test`: `~/.ssh/config`, with HOME a temp
+       directory, grows past `:fix-helpers/max-config-bytes` after approval: admission refuses as
+       `:fix-config-unreadable`.
+    3. `fix-loop-trust-test/ext-selected-by-a-vcs-or-a-rewrite-is-refused-test`: with `protocol.ext.allow=always`
+       and origin's URL a script, `remote.origin.vcs=ext`, or an insteadOf rule joining `ex` and `zzt::<script>`,
+       is refused at approval and at admission naming `git-remote-ext`, and the script never runs.
+    4. `fix-loop-config-test/reordered-config-keys-are-refused-test`: a session that moves one of two insteadOf
+       rules for the same prefix after the other is refused before any gate, naming only `config-order`.
+
+    8 new mutants, all killed: `helper-files` digests an unreadable file as text; `readable?` ignores the helper
+    files; `text-of` opens a file that is not regular; it reads past its limit; the configuration files are
+    digested to the helper bound; no remote helper is refused; the snapshot holds no key order; and `changed`
+    never names it. With the earlier ones, 164, all killed.
+24. `fix-loop-trust-test/a-helper-outside-the-checkout-is-accepted-test` now runs git with an empty global config
+    and no system config. CI runners set `filter.lfs.process` in their global config, so approval listed the value
+    twice and the test failed in CI.
 
 ## Deployment Plan
 
@@ -804,6 +858,11 @@ then refused, and the worktree quarantined, until the operator approves the conf
 
 An ssh `Include` path that uses a `%` token or an environment variable is not expanded, so the files it names are
 not digested.
+
+A helper file larger than `:fix-helpers/max-digest-bytes` (256 MiB), or an ssh or gpg configuration file larger
+than `:fix-helpers/max-config-bytes` (1 MiB), makes the configuration unreadable: approval and every fix are refused
+until the file is smaller or the bound in `config/pr-lifecycle/fix-helpers.edn` is raised. The refusal does not
+name the file.
 
 `file-digest` checks a file's type before it opens it. A process the session left running that swaps a regular
 file for a FIFO between the check and the open still blocks that snapshot, and with it the worktree's fix lock,
