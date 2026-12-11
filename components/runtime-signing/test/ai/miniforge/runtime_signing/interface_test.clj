@@ -172,17 +172,6 @@
     (is (not (signing/signed? k grant nil)))
     (is (not (signing/signed? k grant (apply str (repeat 64 "0")))))))
 
-(deftest ^{:stratum 1} within-depth-agrees-with-sign-test
-  (let [k (signing/load-or-create-key! (key-file))]
-    (doseq [[label wrap] [[:vector vector] [:set hash-set] [:map-key #(hash-map % 1)] [:map-value #(hash-map :v %)]]
-            :let [nest (fn [levels] (reduce (fn [inner _] (wrap inner)) 1 (range levels)))]]
-      (testing (str (name label) " nested 64 deep signs and 65 deep is refused, as within-depth? says")
-        (is (and (signing/within-depth? (nest 64)) (string? (signing/sign k (nest 64)))))
-        (is (not (signing/within-depth? (nest 65))))
-        (is (thrown? IllegalArgumentException (signing/sign k (nest 65))))))
-    (is (false? (signing/within-depth? (reduce (fn [inner _] [inner]) 1 (range 100000))))
-        "a value deeper than the stack allows is refused, not a stack overflow")))
-
 (deftest ^{:stratum 1} a-failed-owner-probe-is-not-remembered-test
   (with-redefs [material/known-owner (atom nil)]
     (let [dir (.getParent (.toPath (key-file)))]

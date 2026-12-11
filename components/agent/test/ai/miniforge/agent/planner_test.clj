@@ -22,6 +22,10 @@
    [clojure.string :as str]
    [ai.miniforge.agent.core :as core]
    [ai.miniforge.agent.planner :as planner]
+   [ai.miniforge.agent.planner.budget :as planner-budget]
+   [ai.miniforge.agent.planner.plan :as planner-plan]
+   [ai.miniforge.agent.planner.prompt :as planner-prompt]
+   [ai.miniforge.agent.planner.session :as planner-session]
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.agent.context-budget :as context-budget]
    [ai.miniforge.agent.model :as model]
@@ -414,14 +418,14 @@
 ;; Already-satisfied validation tests
 (deftest ^{:stratum 0} validate-already-satisfied-test
   (testing "rejects when no evidence provided"
-    (let [result (planner/validate-already-satisfied
+    (let [result (planner-plan/validate-already-satisfied
                   {:plan/status :already-satisfied :plan/evidence []}
                   ["A function named `export-capsule-artifacts!` exists"])]
       (is (not (:valid? result)))
       (is (str/includes? (:reason result) "No evidence"))))
 
   (testing "rejects when acceptance criteria names function not in evidence"
-    (let [result (planner/validate-already-satisfied
+    (let [result (planner-plan/validate-already-satisfied
                   {:plan/status :already-satisfied
                    :plan/evidence [{:requirement "Export artifacts"
                                     :satisfied-by "runner.clj"
@@ -431,7 +435,7 @@
       (is (str/includes? (:reason result) "not found in evidence"))))
 
   (testing "accepts when evidence mentions the required function"
-    (let [result (planner/validate-already-satisfied
+    (let [result (planner-plan/validate-already-satisfied
                   {:plan/status :already-satisfied
                    :plan/evidence [{:requirement "Export artifacts"
                                     :satisfied-by "runner.clj"
@@ -440,7 +444,7 @@
       (is (:valid? result))))
 
   (testing "accepts when no acceptance criteria reference function names"
-    (let [result (planner/validate-already-satisfied
+    (let [result (planner-plan/validate-already-satisfied
                   {:plan/status :already-satisfied
                    :plan/evidence [{:requirement "Feature works"
                                     :satisfied-by "core.clj"
@@ -449,7 +453,7 @@
       (is (:valid? result))))
 
   (testing "accepts with nil acceptance criteria"
-    (let [result (planner/validate-already-satisfied
+    (let [result (planner-plan/validate-already-satisfied
                   {:plan/status :already-satisfied
                    :plan/evidence [{:requirement "Done" :satisfied-by "x.clj" :proof "yes"}]}
                   nil)]
@@ -471,7 +475,7 @@
                               :task/description "C depends on B"
                               :task/type :review
                               :task/dependencies [task-b-id]}]}
-          ordered (planner/task-dependency-order plan)]
+          ordered (planner-plan/task-dependency-order plan)]
       (is (= 3 (count ordered)))
       ;; A should come before B, B before C
       (is (< (.indexOf (map :task/id ordered) task-a-id)
@@ -486,7 +490,7 @@
                              {:task/id (random-uuid)
                               :task/description "Independent B"
                               :task/type :test}]}
-          ordered (planner/task-dependency-order plan)]
+          ordered (planner-plan/task-dependency-order plan)]
       (is (= 2 (count ordered))))))
 
 ;; Full cycle tests
@@ -502,7 +506,7 @@
 ;; bypass the context MCP by using native filesystem tools.
 (deftest ^{:stratum 0} planner-disallowed-tools-contents-test
   (testing "planner-disallowed-tools names the native file/shell tools"
-    (let [dt @#'planner/planner-disallowed-tools]
+    (let [dt @#'planner-session/planner-disallowed-tools]
       (is (vector? dt))
       (is (every? string? dt))
       (doseq [t ["Read" "Bash" "Grep" "Glob" "Agent" "LS"]]
@@ -511,7 +515,7 @@
 
   (testing "planner-disallowed-tools does NOT include Write"
     ;; Write is the container-promotion submission path — .miniforge/plan.edn.
-    (is (nil? (some #{"Write"} @#'planner/planner-disallowed-tools))))
+    (is (nil? (some #{"Write"} @#'planner-session/planner-disallowed-tools))))
 
   (testing "planner-disallowed-tools does NOT include the MCP context tools"
     ;; Those are the replacement for the native tools. Disallowing them
@@ -519,7 +523,7 @@
     (doseq [t ["mcp__context__context_read"
                "mcp__context__context_grep"
                "mcp__context__context_glob"]]
-      (is (nil? (some #{t} @#'planner/planner-disallowed-tools))
+      (is (nil? (some #{t} @#'planner-session/planner-disallowed-tools))
           (str "MCP context tool " t " must NOT be disallowed"))))
 
   (testing "planner-disallowed-tools does NOT (yet) include WebSearch/WebFetch"
@@ -527,7 +531,7 @@
     ;; capability — see work/planner-convergence-and-artifact-submission
     ;; GROUP 2B. They ship with the web-cache MCP base, not here.
     (doseq [t ["WebSearch" "WebFetch"]]
-      (is (nil? (some #{t} @#'planner/planner-disallowed-tools))
+      (is (nil? (some #{t} @#'planner-session/planner-disallowed-tools))
           (str t " should not be disallowed until GROUP 2B ships")))))
 
 (deftest ^{:stratum 0} planner-passes-disallowed-tools-to-llm-test
@@ -579,7 +583,7 @@
             (catch Exception _))
           (is (some? @captured) "LLM client should have been called")
           (is (vector? (:disallowed-tools @captured)))
-          (is (= @#'planner/planner-disallowed-tools
+          (is (= @#'planner-session/planner-disallowed-tools
                  (:disallowed-tools @captured))
               ":disallowed-tools opt must equal the planner's role-scoped list"))))))
 
@@ -667,10 +671,10 @@
           (is (every? #(= expected %) @budget-models)))))))
 
 ;; planner-submission-retry? — recovery trigger (incl. success-but-no-artifact)
-(def ^{:stratum 0} ^:private submission-retry? #'planner/planner-submission-retry?)
+(def ^{:stratum 0} ^:private submission-retry? #'planner-session/planner-submission-retry?)
 
 ;; Context-budget shedding (N12 §5)
-(def ^{:stratum 0} ^:private assemble-within-budget #'planner/assemble-within-budget)
+(def ^{:stratum 0} ^:private assemble-within-budget #'planner-budget/assemble-within-budget)
 
 (defn- ^{:stratum 0} big-file [chars]
   {:path "components/agent/src/ai/miniforge/agent/big.clj"
@@ -685,16 +689,16 @@
 ;; Validation tests
 (deftest ^{:stratum 1} validate-plan-test
   (testing "valid plan passes validation"
-    (let [result (planner/validate-plan valid-plan)]
+    (let [result (planner-plan/validate-plan valid-plan)]
       (is (:valid? result))
       (is (nil? (:errors result)))))
 
   (testing "minimal plan passes validation"
-    (let [result (planner/validate-plan minimal-plan)]
+    (let [result (planner-plan/validate-plan minimal-plan)]
       (is (:valid? result))))
 
   (testing "missing required fields fails validation"
-    (let [result (planner/validate-plan {:plan/name "no-id"})]
+    (let [result (planner-plan/validate-plan {:plan/name "no-id"})]
       (is (not (:valid? result)))
       (is (some? (:errors result)))))
 
@@ -705,7 +709,7 @@
                                   :task/description "Task"
                                   :task/type :implement
                                   :task/dependencies [(random-uuid)]}]}
-          result (planner/validate-plan bad-plan)]
+          result (planner-plan/validate-plan bad-plan)]
       (is (not (:valid? result)))
       (is (contains? (:errors result) :dependencies))))
 
@@ -717,7 +721,7 @@
                                        :task/description "Task"
                                        :task/type :implement
                                        :task/dependencies [task-id]}]}
-          result (planner/validate-plan self-dep-plan)]
+          result (planner-plan/validate-plan self-dep-plan)]
       (is (not (:valid? result))))))
 
 ;------------------------------------------------------------------------------ Layer 3.75
@@ -738,11 +742,11 @@
                               :task/component "workflow"
                               :task/exclusive-files ["components/workflow/src/bar.clj"]
                               :task/stratum 0}]}
-          result (planner/validate-plan plan)]
+          result (planner-plan/validate-plan plan)]
       (is (:valid? result))))
 
   (testing "plan without new fields still validates (backward compat)"
-    (let [result (planner/validate-plan valid-plan)]
+    (let [result (planner-plan/validate-plan valid-plan)]
       (is (:valid? result))))
 
   (testing "invalid stratum type fails validation"
@@ -752,13 +756,13 @@
                               :task/description "Task"
                               :task/type :implement
                               :task/stratum -1}]}
-          result (planner/validate-plan plan)]
+          result (planner-plan/validate-plan plan)]
       (is (not (:valid? result))))))
 
 ;; Utility tests
 (deftest ^{:stratum 1} plan-summary-test
   (testing "returns plan summary"
-    (let [summary (planner/plan-summary valid-plan)]
+    (let [summary (planner-plan/plan-summary valid-plan)]
       (is (uuid? (:id summary)))
       (is (string? (:name summary)))
       (is (number? (:task-count summary)))
@@ -874,9 +878,9 @@
       (is (str/includes? (:user-prompt r) "big.clj"))))
 
   (testing "an older prompt resource without an inline cap preserves window-fit behavior"
-    (let [prompt-data @(var-get #'planner/planner-prompt-data)]
+    (let [prompt-data @(var-get #'planner-prompt/planner-prompt-data)]
       (with-redefs-fn
-        {#'planner/planner-prompt-data
+        {#'planner-prompt/planner-prompt-data
          (delay (dissoc prompt-data :prompt/max-inline-window-fraction))}
         #(let [r (assemble-within-budget "do the thing" [(big-file 40000)]
                                          "system" "codellama-34b" 0)]

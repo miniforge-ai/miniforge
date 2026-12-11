@@ -66,20 +66,6 @@
   (let [sorted (sort encodings)]
     (if (= n (count (distinct sorted))) sorted (refuse! x))))
 
-(defn ^{:stratum 1} within-depth?
-  "True when `x` nests no deeper than `max-depth`, counted as `encode`
-   counts it: a map's keys and values, and a set's or sequence's items, sit
-   one level below it. The walk stops one level past the bound, so a deeper
-   value cannot overflow the stack."
-  [x]
-  (letfn [(ok? [v depth]
-            (and (<= depth max-depth)
-                 (cond
-                   (map? v) (every? (fn [[k item]] (and (ok? k (inc depth)) (ok? item (inc depth)))) v)
-                   (or (set? v) (sequential? v)) (every? #(ok? % (inc depth)) v)
-                   :else true)))]
-    (ok? x 0)))
-
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} encode

@@ -75,11 +75,19 @@ never looked at the envelope, so the record did not show that the runtime ever d
   instants normalized the same way. Without that, the OPSV PR proposal, which holds a copy of its envelope whose
   `:envelope/at` is a Date, failed commit as `envelope-unsigned` (26 assertions in `phase-opsv/pr_boundary_test`).
   A new test proposes and commits such a proposal; the mutant without the normalization fails it.
-12. Review fix: `bind` checks the record's nesting depth before it normalizes the record's instants, so a proposal
-  nested past the signing bound returns `:invalid-input` and records nothing, instead of overflowing the stack in the
-  walk. runtime-signing exports `within-depth?`, which counts depth as `encode` does and stops one level past the
-  bound. The four rebound integration checks now sign the changed record's binding again, as `propose!` would, so
-  they reach the provider's own proposal check and assert its refusal (`:unknown-outcome`, no mutation).
+12. Review fix: `bind` checks the record against the store's bounds before it normalizes the record's instants, so a
+  proposal nested past the depth bound returns `:invalid-input` and records nothing, instead of overflowing the stack
+  in the walk (item 13 gives the check). The four rebound integration checks now sign the changed record's binding
+  again, as `propose!` would, so they reach the provider's own proposal check and assert its refusal
+  (`:unknown-outcome`, no mutation).
+13. Merge with main after #2772: `persist!` first refuses a record nested past `wire-text/max-depth` or holding more
+  than `wire-text/max-parts` parts, before anything walks it, then normalizes and encodes it as item 11 says. The
+  round-trip check in `stored-bytes/lossless` reads the bytes back through an EDN reader with no depth bound, so it
+  runs after that check. Main's `write-record!`, which printed the record itself, is gone: `encode` writes the bytes.
+  `bind` now uses the same check, `wire-text/past-bound`, and the same refusal, `wire-text/bound-refusal`
+  (`too-deep` or `too-large`), so a proposal past a bound is refused by `bind` exactly as the store would refuse it.
+  The depth check item 12 first added to runtime-signing, `within-depth?`, walked an infinite sequence nested under
+  the bound forever, and is removed: runtime-signing is unchanged from main.
 
 ## Testing Plan
 

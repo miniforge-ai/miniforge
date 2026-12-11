@@ -109,19 +109,24 @@
 (defn- ^{:stratum 1} persist!
   "Write the bytes `encode` makes of `record`, with every instant an
    Instant as a later read gives it back, through `publish!`. Returns that
-   record, so it can be the next transition's expected value. Refuses,
-   writing nothing, when `encode` returns nil."
+   record, so it can be the next transition's expected value. Refuses as
+   `:invalid-input`, writing nothing, a record nested past
+   `wire-text/max-depth` or holding more than `wire-text/max-parts` parts,
+   which could overflow the stack or never end, checked before anything
+   walks it; and one `encode` returns nil for."
   [^File target record encode publish!]
   (let [^File tmp (temp-file target)]
     ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
     (try
-      (let [stored (wire-text/normalize-instants record)]
-        (if-let [bs (encode stored)]
-          (do (io/make-parents target)
-              (io/copy bs tmp)
-              (publish! tmp target)
-              stored)
-          (unstorable record)))
+      (if-let [bound (wire-text/past-bound record)]
+        (wire-text/bound-refusal record bound)
+        (let [stored (wire-text/normalize-instants record)]
+          (if-let [bs (encode stored)]
+            (do (io/make-parents target)
+                (io/copy bs tmp)
+                (publish! tmp target)
+                stored)
+            (unstorable record))))
       (catch FileAlreadyExistsException _
         (id-conflict record))
       (catch Exception ex

@@ -77,17 +77,18 @@
    as the one in the OPSV proposal's copy of its envelope, would not verify
    at commit. A binding that cannot be normalized (a Date and an Instant of
    one moment as two keys) or encoded losslessly (a char, a path, a lone
-   surrogate, nesting past its depth bound) is an `:invalid-input` anomaly.
-   The depth is checked first, so a deeper value cannot overflow the stack
-   while it is normalized."
+   surrogate) is an `:invalid-input` anomaly. A record past the store's
+   bounds (`wire-text/past-bound`) is refused first, as the store refuses
+   it, so a deeper value cannot overflow the stack and an infinite one
+   cannot hang while it is normalized or signed."
   [t]
   (let [key-bytes (signing/load-or-create-key!)
         unencodable #(anomaly/anomaly :invalid-input (msg/t :record/unencodable)
                                       {:effect/id (:effect/id t) :error %})]
     ;; Plain try: effect-transaction has no slingshot dependency (rule 211, case 1).
     (try
-      (if-not (signing/within-depth? t)
-        (unencodable (msg/t :record/too-deep-to-sign))
+      (if-let [bound (wire-text/past-bound t)]
+        (wire-text/bound-refusal t bound)
         (let [t (cond-> (wire-text/normalize-instants t)
                   (contains? t :effect/envelope) (update :effect/envelope normalize-at))]
           (if (anomaly/anomaly? key-bytes)
