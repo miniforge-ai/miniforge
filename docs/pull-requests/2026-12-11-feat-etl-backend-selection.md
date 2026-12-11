@@ -1,0 +1,88 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(etl): run packs as admitted plans on a named execution backend
+
+## Layer
+
+Adapter (the ETL base).
+
+## Depends on
+
+1. #2815 (execution backends, open): this branch is stacked on it.
+
+## Overview
+
+`run-pack` now admits the pack's pipeline as a plan, binds the plan, and
+runs it on the execution backend the caller names in its context under
+`:execution/backend`, or `:local` when it names none. A backend this
+runner does not have fails the run before any connector opens.
+`validate-pack` admits and binds the same way, so a pack that validates
+is one `run-pack` admits.
+
+## Motivation
+
+Issue #2435 asks the ETL runner to select its execution backend after
+admission and to fail on an unknown backend instead of running locally.
+Until now `run-pack` resolved the pipeline with fresh random ids and
+called `execute-pipeline` directly.
+
+## Changes in Detail
+
+1. `run-pack` loads the pipeline and environment as before, then:
+   1. Reads the environment as written, placeholders unresolved, and
+      admits the pipeline with it under `context`'s `:request/key`, or the
+      pipeline path when there is none. Stage ids derive from that key
+      and the stage names, so running the same pack under the same key
+      gives the same ids.
+   2. Binds the plan with `pc/bind-plan` against the instantiated
+      connectors, the environment's stage overrides and the built-in
+      quality rules. Cursor priming and persistence use the bound
+      pipeline, as they used the resolved one.
+   3. Selects the backend: `{:local (local-backend worker)}`, where the
+      worker binds the plan the same way. An unknown kind is a run
+      failure carrying the `:unsupported` anomaly, with no
+      `:pipeline-run`.
+   4. Submits the plan and awaits its result with no time limit; the
+      result is `execute-pipeline`'s, as before.
+2. A refused admission or an unknown backend becomes a run failure whose
+   `:anomaly` is the refusal and whose message is the refusal's.
+3. `validate-pack` admits and binds under the pipeline path, then
+   preflights the bound pipeline. `instantiate+resolve` is gone. The
+   runner no longer calls `pc/resolve-pipeline`, which stays in
+   pipeline-config: thesium-workflows' research lens calls it directly.
+4. `runner.clj` and `runner_test.clj` gain the `(comment …)` block rule
+   210 asks of every namespace a PR edits.
+
+## Testing Plan
+
+1. New `runner-test` tests:
+   1. One ratio pack run twice under one key, the second naming `:local`,
+      gives the same four stage ids twice; under another key it gives
+      four other ids.
+   2. A context naming `:remote` fails with `:unsupported`, no run, and
+      no output file.
+2. The existing ETL tests run every pack through admission and binding:
+   the shipped data-foundry packs validate with their stage counts, the
+   preflight qualification fixtures refuse as before, incremental cursors
+   carry across runs, and the ratio pack publishes.
+3. Each of these changes fails a runner test: ignoring `:request/key`,
+   and running an unknown backend's plan locally.
+4. On the JVM, the ETL base, pipeline-runner and pipeline-plan tests
+   pass: 16 namespaces, 128 tests, 689 assertions.
+
+## Deployment Plan
+
+1. Stage ids in ETL run results are now stable per request key instead
+   of random per run. Cursors are stored by stage name and schema, so
+   incremental watermarks carry over unchanged.
+2. A pack whose pipeline or environment admission refuses now fails at
+   validation and at run time with admission's message.
+
+## Related Issues/PRs
+
+1. #2435: admission and stage execution (A6).
+2. #2815: execution backends.
