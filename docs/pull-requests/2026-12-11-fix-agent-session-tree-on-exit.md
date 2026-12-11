@@ -68,12 +68,20 @@ callback runs `stop-group!` on a plain thread with the exit stop's grace period
 (`:agent-process :exit-stop-grace-ms`). Processes start as before: the same command through the same
 launcher. `in-own-session` now takes the launcher as an argument, so `start!` knows whether it was used.
 
-A new namespace, `llm-client.group-stops`, runs each group stop on its own thread (`start!`) and keeps the
-thread in `running` until it ends, removing it in `finally`. The exit hook, after stopping the registered
-agents, calls `await!`. It waits for the group stops still running, taking in ones that start while it waits,
-for up to two grace periods and `slack-ms` (1 s). An agent that exited just before miniforge's exit has
-left the registry, but its group may still be being stopped; without the wait, `System/exit` could end that
-stop part way. The tracking has its own namespace so that `agent-processes` stays within three layers.
+A new namespace, `llm-client.group-stops`, tracks each pending group stop as a promise. `start!` enrolls
+it (`enroll!`) before the agent is registered. The exit callback runs the stop on a plain thread
+(`group-stops/start!`), which delivers the promise in `finally` and only then removes it (`finish!`); a
+refusal returns at once, so a stop with no group to clean is delivered at once. A launch that throws, such
+as one the closed registry refuses, delivers its promise before rethrowing. The exit hook, after stopping
+the registered agents, calls `await!`. It derefs each undelivered promise, taking in ones enrolled while it
+waits, for up to two grace periods and `slack-ms` (1 s) in all.
+
+The promise is enrolled at launch, not at exit, because the registry's own exit callback can remove an agent
+that exits normally before the group-stop callback runs. Enrolled at exit, a miniforge exit in that gap would
+see neither the agent nor its stop, and `System/exit` would leave the agent's children running. A promise also
+replaces the thread as the thing the wait watches: a thread published before `.start` is not alive, so a
+`.join` on it returns at once and the wait would drop a stop that had not begun. The tracking has its own
+namespace so that `agent-processes` stays within three layers.
 
 ### Streaming
 
@@ -99,10 +107,8 @@ own still holds the pipe until the stream's timeout, as before.
 4. Without `ps` on PATH the listing fails, the stop is refused as `:unlisted`, and nothing is stopped.
 5. Where neither `setsid` nor perl is on PATH, the agent runs in miniforge's group as before, and no exit
    callback is added.
-6. The exit hook waits for group stops for at most two grace periods and 1 s. A stop still running then,
-   such as one whose `ps` hangs, is left. A group stop that starts after the wait ends, for an agent the
-   exit hook itself ended, is not waited for; the exit hook has already ended that agent's listed
-   descendants.
+6. The exit hook waits for group stops for at most two grace periods and 1 s. A stop still pending then,
+   such as one whose `ps` hangs or whose thread could not be created, is left.
 
 ## Testing
 
@@ -130,12 +136,20 @@ own still holds the pipe until the stream's timeout, as before.
    through `agent-processes/start!`. The stub starts a child and a detached grandchild that holds its
    stdout, then exits 0. Both are stopped, and its stdout reaches EOF.
 4. `llm.agent-process-exit-test/test-the-exit-stop-waits-for-a-group-stop-in-progress`: a stub agent exits,
-   leaving a child that ignores SIGTERM, so its group stop runs for the grace period. Once that stop has
-   started, the exit hook's wait returns only after both processes are gone.
+   leaving a child that ignores SIGTERM, so its group stop runs for the grace period. The exit hook's wait
+   returns only after both processes are gone.
+5. `test-the-exit-stop-waits-for-a-group-stop-not-yet-begun`: a stub agent exits and leaves the registry
+   while its exit callback is held back. The exit hook's wait is still waiting after 500 ms, and returns
+   before its bound once the callback runs. `stop-group!` is stubbed with a refusal, so no signal is sent.
+6. `test-the-exit-stop-waits-for-a-group-stop-whose-thread-has-not-started`: a stop is enrolled and its
+   thread held from starting. The wait runs to its bound; once the thread runs, the stop is delivered and
+   leaves the pending set. `stop-group!` is stubbed.
+7. `test-a-failed-launch-leaves-no-stop-pending`: a launch the closed registry refuses throws
+   `:anomalies/interrupted` and leaves no stop pending.
 
 ### Counts
 
-Every test namespace of `llm` and `subprocess` (35 namespaces): 358 tests, 1949 assertions, 0 failures.
+Every test namespace of `llm` and `subprocess` (35 namespaces): 361 tests, 1959 assertions, 0 failures.
 
 ### Mutants
 
@@ -146,6 +160,11 @@ temp file that cannot be made throws. All 13 were killed. A thirteenth showed th
 check for a missing listing was redundant, since a missing listing also lacks this process; that check was
 removed.
 
+The handoff mutants edit code that sends no signal, and their tests stub `stop-group!`, so they ran here.
+There are 4, all killed: the wait drops a pending stop it cannot join (the reported bug), the stop is enrolled
+at exit instead of at launch (the other reported bug), a failed launch leaves its stop pending, and the wait
+returns at once.
+
 Mutants of code that sends signals were not run: the rule for this machine is that they run in a container
 or not at all, and no container runtime was running here (the Docker daemon was down). Not run:
 
@@ -155,14 +174,13 @@ or not at all, and no container runtime was running here (the Docker daemon was 
 4. `stop-group!` sends no SIGKILL after the grace period.
 5. `signal-handles!` signals handles that are no longer alive.
 6. `agent-processes/start!` adds no exit callback.
-7. The exit hook's wait for group stops returns at once.
-8. `stop-group!` looks the leader's pid up before checking it.
-9. `stop-group!` checks the second listing only for nil.
+7. `stop-group!` looks the leader's pid up before checking it.
+8. `stop-group!` checks the second listing only for nil.
 
 By reading the tests, these would make a test above fail: 1 signals the live leader in
-`a-live-leader-is-refused-test`; 4 and 7 leave the child that ignores SIGTERM running; 6 leaves the stub
-agent's processes running; 8 throws on a nil leader; 9 signals the members after an injected listing that
-lacks this process. 2, 3 and 5 change behaviour only when a member exits or a pid is reused during the stop,
+`a-live-leader-is-refused-test`; 4 leaves the child that ignores SIGTERM running; 6 leaves the stub agent's
+processes running; 7 throws on a nil leader; 8 signals the members after an injected listing that lacks this
+process. 2, 3 and 5 change behaviour only when a member exits or a pid is reused during the stop,
 which the tests cannot produce.
 
 ## Related Issues/PRs
