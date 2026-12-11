@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.artifact-session-error-test
   "Regression tests for artifact-session diagnostic message behaviour.
 
@@ -50,10 +49,11 @@
    [java.nio.file Files]
    [java.nio.file.attribute FileAttribute]))
 
+;------------------------------------------------------------------------------ Layer 0
+
 ;; ---------------------------------------------------------------------------
 ;; Helpers
-
-(defn- make-temp-workdir
+(defn- ^{:stratum 0} make-temp-workdir
   "Create an isolated temp directory and return its path string.
    Callers are responsible for cleanup via `cleanup-dir!`."
   []
@@ -61,13 +61,13 @@
         "miniforge-test-workdir-"
         (into-array FileAttribute []))))
 
-(defn- cleanup-dir!
+(defn- ^{:stratum 0} cleanup-dir!
   "Delete a directory and all its contents recursively."
   [path]
   (doseq [f (reverse (file-seq (io/file path)))]
     (.delete ^java.io.File f)))
 
-(defn- write-plan-edn!
+(defn- ^{:stratum 0} write-plan-edn!
   "Write a minimal plan.edn into <workdir>/.miniforge/ and return the file."
   [workdir]
   (let [mf-dir (io/file workdir ".miniforge")
@@ -76,7 +76,7 @@
     (spit f "{:plan/id \"550e8400-e29b-41d4-a716-446655440000\" :plan/name \"t\" :plan/tasks []}")
     f))
 
-(defn- make-simulated-planner-body
+(defn- ^{:stratum 0} make-simulated-planner-body
   "Return a body-fn (suitable for `with-session`) that mimics what the
    real planner does inside its session: write `plan.edn` into the
    worktree's `.miniforge/` directory via the Write tool. Tests use
@@ -93,8 +93,7 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Case 1 — read-artifact: absent MCP file → nil, no stderr
-
-(deftest read-artifact-missing-file-silent-test
+(deftest ^{:stratum 0} read-artifact-missing-file-silent-test
   (testing "absent MCP artifact file returns nil without emitting anything to stderr"
     (let [s              (session/create-session!)
           stderr-output  (java.io.StringWriter.)]
@@ -110,7 +109,7 @@
         (finally
           (session/cleanup-session! s))))))
 
-(deftest read-artifact-missing-returns-nil-test
+(deftest ^{:stratum 0} read-artifact-missing-returns-nil-test
   (testing "returns nil when artifact file doesn't exist"
     (let [s (session/create-session!)]
       (try
@@ -120,8 +119,7 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Case 2 — read-artifact: valid EDN → parsed artifact with UUID types
-
-(deftest read-artifact-valid-edn-returns-parsed-test
+(deftest ^{:stratum 0} read-artifact-valid-edn-returns-parsed-test
   (testing "valid EDN file returns parsed artifact with UUID types"
     (let [s             (session/create-session!)
           artifact-edn  "{:code/id \"550e8400-e29b-41d4-a716-446655440000\" :code/summary \"ok\"}"]
@@ -140,8 +138,7 @@
 
 ;; ---------------------------------------------------------------------------
 ;; Case 3 — read-artifact: malformed EDN → WARN (not ERROR), nil return
-
-(deftest read-artifact-malformed-edn-emits-warn-not-error-test
+(deftest ^{:stratum 0} read-artifact-malformed-edn-emits-warn-not-error-test
   (testing "malformed EDN file emits WARN to stderr, not ERROR, and returns nil"
     (let [s             (session/create-session!)
           stderr-output (java.io.StringWriter.)]
@@ -159,209 +156,8 @@
           (session/cleanup-session! s))))))
 
 ;; ---------------------------------------------------------------------------
-;; Case 4 — run-session: MCP absent + worktree present → {:artifact nil}, no ERROR
-
-(deftest with-session-artifact-nil-no-error-when-mcp-absent-worktree-present-test
-  (testing "returns {:artifact nil} without ERROR when MCP artifact absent but worktree artifact exists"
-    (let [workdir       (make-temp-workdir)
-          _             (write-plan-edn! workdir)
-          context       {:execution/worktree-path workdir}
-          stderr-output (java.io.StringWriter.)
-          result        (atom nil)]
-      (try
-        (binding [*err* stderr-output]
-          ;; body-fn does NOT write MCP artifact; plan.edn already exists in worktree
-          (reset! result (session/with-session context (fn [_session] :noop))))
-        (let [output (str stderr-output)]
-          (is (nil? (:artifact @result))
-              ":artifact should be nil — MCP artifact was not written by body-fn")
-          (is (not (re-find #"ERROR" output))
-              "Must NOT emit ERROR when MCP artifact absent but worktree artifact present")
-          ;; Worktree-promoted artifact must be populated
-          (is (some? (get-in @result [:worktree-artifacts :plan]))
-              "Worktree artifacts should capture the pre-existing plan.edn"))
-        (finally
-          (cleanup-dir! workdir))))))
-
-(deftest with-session-no-warn-when-worktree-artifact-present-test
-  (testing "with-session does NOT emit 'no artifact found' WARN when worktree artifact exists"
-    (let [workdir       (make-temp-workdir)
-          _             (write-plan-edn! workdir)
-          context       {:execution/worktree-path workdir}
-          stderr-output (java.io.StringWriter.)]
-      (try
-        (binding [*err* stderr-output]
-          (session/with-session context (fn [_session] :noop)))
-        (let [output (str stderr-output)]
-          (is (not (re-find #"WARN.*no artifact found" output))
-              "Should NOT emit 'no artifact found' WARN when worktree artifact exists"))
-        (finally
-          (cleanup-dir! workdir))))))
-
-;; ---------------------------------------------------------------------------
-;; Case 5 — with-session: WARN only when both channels empty
-
-(deftest with-session-warn-when-both-absent-test
-  (testing "with-session emits WARN when both MCP artifact and all worktree paths are absent"
-    ;; Isolated temp dir so we never accidentally pick up real .miniforge/*.edn
-    ;; files from the repo root.
-    (let [workdir       (make-temp-workdir)
-          context       {:execution/worktree-path workdir}
-          stderr-output (java.io.StringWriter.)]
-      (try
-        (binding [*err* stderr-output]
-          (session/with-session context (fn [_session] :noop)))
-        (let [output (str stderr-output)]
-          (is (re-find #"WARN: no artifact found after session" output)
-              "Should emit the :warn/no-artifact-found diagnostic when neither artifact source produced a result")
-          (is (re-find #"checked MCP path" output)
-              "Diagnostic must mention what was checked so post-mortem readers can trace the miss")
-          (is (re-find #"roles: plan, implement, verify, review, release" output)
-              "Diagnostic must enumerate the worktree role files probed, not imply a single path")
-          (is (not (re-find #"ERROR" output))
-              "Must use WARN level, not ERROR, for empty-artifact diagnostic"))
-        (finally
-          (cleanup-dir! workdir))))))
-
-;; ---------------------------------------------------------------------------
-;; Case 6 — Simulated planner write: body-fn writes plan.edn → no ERROR output
-
-(deftest simulated-planner-plan-edn-write-no-error-test
-  (testing "body-fn writing .miniforge/plan.edn (planner Write-tool path) produces no ERROR"
-    ;; This simulates what the planner agent does: it receives a session from
-    ;; with-session, writes plan.edn to the worktree via the Write tool, then
-    ;; returns. The runtime's run-session picks up the worktree artifact via
-    ;; read-worktree-artifact and must not emit any ERROR line to stderr.
-    (let [workdir       (make-temp-workdir)
-          context       {:execution/worktree-path workdir}
-          stderr-output (java.io.StringWriter.)
-          result        (atom nil)]
-      (try
-        (binding [*err* stderr-output]
-          (reset! result (session/with-session context
-                                               (make-simulated-planner-body workdir "sim-plan"))))
-        (let [output (str stderr-output)]
-          (is (not (re-find #"ERROR" output))
-              "Planner writing plan.edn via worktree must not produce any ERROR output")
-          ;; Verify the plan was picked up from the worktree
-          (is (some? (get-in @result [:worktree-artifacts :plan]))
-              "Worktree artifacts should contain the plan written by the simulated planner")
-          ;; MCP artifact was not used, so :artifact should be nil
-          (is (nil? (:artifact @result))
-              "MCP artifact channel was unused — :artifact should be nil, not an error"))
-        (finally
-          (cleanup-dir! workdir))))))
-
-(deftest simulated-planner-no-warn-when-plan-written-test
-  (testing "no 'no artifact found' WARN when planner writes plan.edn during session"
-    (let [workdir       (make-temp-workdir)
-          context       {:execution/worktree-path workdir}
-          stderr-output (java.io.StringWriter.)]
-      (try
-        (binding [*err* stderr-output]
-          (session/with-session context (make-simulated-planner-body workdir "p")))
-        (let [output (str stderr-output)]
-          (is (not (re-find #"no artifact found" output))
-              "No 'no artifact found' message when plan.edn was written during session"))
-        (finally
-          (cleanup-dir! workdir))))))
-
-;; ---------------------------------------------------------------------------
-;; Case 1: valid worktree artifact (:plan key populated), nil MCP → no WARN
-
-(deftest with-session-no-warn-when-plan-key-populated-mcp-nil-test
-  (testing "no WARN when worktree has :plan key and MCP artifact is absent"
-    ;; Container-promotion path: agent wrote .miniforge/plan.edn (with :plan/id
-    ;; populated) but never called MCP submit_artifact. The run-session path
-    ;; MUST treat a populated worktree-artifact as a successful delivery and
-    ;; suppress :warn/no-artifact-found entirely.
-    (let [workdir (make-temp-workdir)
-          _       (write-plan-edn! workdir)
-          ctx     {:execution/worktree-path workdir}
-          err     (java.io.StringWriter.)]
-      (try
-        (binding [*err* err]
-          (let [result (session/with-session ctx (fn [_session] :plan-delivered))]
-            (is (= :plan-delivered (:llm-result result))
-                "body-fn return value must be preserved")
-            (is (map? (get-in result [:worktree-artifacts :plan]))
-                ":plan key must be populated from the worktree scan")
-            (is (some? (get-in result [:worktree-artifacts :plan :plan/id]))
-                ":plan/id must be present after UUID parse-through")
-            (is (nil? (:artifact result))
-                "MCP artifact must be nil — no MCP submission occurred")
-            (is (not (re-find #"WARN.*no artifact found" (str err)))
-                ":warn/no-artifact-found must be suppressed when worktree :plan key is populated")
-            (is (not (re-find #"WARN" (str err)))
-                "no WARN of any kind expected when worktree artifact covers the miss")))
-        (finally
-          (cleanup-dir! workdir))))))
-
-;; ---------------------------------------------------------------------------
-;; Case 3: worktree artifact fails to parse → parse WARN emitted,
-;;          :warn/no-artifact-found NOT emitted
-
-(deftest with-session-parse-warn-not-no-artifact-warn-when-malformed-edn-test
-  (testing ":warn/worktree-artifact-parse fires but :warn/no-artifact-found is suppressed when file exists but is malformed"
-    ;; If the agent wrote plan.edn but it contains invalid EDN, the parse
-    ;; WARN is the correct single diagnostic. :warn/no-artifact-found must
-    ;; be suppressed because the file DID exist — the problem is content,
-    ;; not absence.
-    (let [workdir (make-temp-workdir)
-          mf-dir  (io/file workdir ".miniforge")
-          _       (.mkdirs mf-dir)
-          _       (spit (io/file mf-dir "plan.edn") "{{{not valid edn at all")
-          ctx     {:execution/worktree-path workdir}
-          err     (java.io.StringWriter.)]
-      (try
-        (binding [*err* err]
-          (session/with-session ctx (constantly :malformed)))
-        (let [output (str err)]
-          (is (re-find #"failed to parse worktree artifact" output)
-              ":warn/worktree-artifact-parse must fire to alert on the malformed file")
-          (is (not (re-find #"no artifact found after session" output))
-              ":warn/no-artifact-found must NOT fire when the file existed — parse WARN covers it")
-          (is (not (re-find #"ERROR" output))
-              "ERROR must never appear — the issue is a WARN-level parse failure"))
-        (finally
-          (cleanup-dir! workdir))))))
-
-;; ---------------------------------------------------------------------------
-;; Case 4: both MCP artifact and worktree artifact present → no WARN
-
-(deftest with-session-no-warn-when-both-mcp-and-worktree-present-test
-  (testing "no WARN when both MCP artifact and worktree artifact are present"
-    ;; Belt-and-suspenders case: agent called both MCP submit_artifact AND
-    ;; wrote .miniforge/plan.edn. No warning should fire — both channels
-    ;; delivered work product. Specifically verifies the WARN gate correctly
-    ;; checks `(nil? artifact)` and short-circuits when MCP is present.
-    (let [workdir (make-temp-workdir)
-          _       (write-plan-edn! workdir)
-          ctx     {:execution/worktree-path workdir}
-          err     (java.io.StringWriter.)]
-      (try
-        (binding [*err* err]
-          (let [result (session/with-session ctx
-                         (fn [sess]
-                           ;; Simulate MCP submit_artifact being called
-                           (spit (:artifact-path sess)
-                                 "{:code/id \"550e8400-e29b-41d4-a716-446655440000\" :code/summary \"both channels\"}")
-                           :both-present))]
-            (is (= :both-present (:llm-result result))
-                "body-fn return value must be preserved")
-            (is (map? (:artifact result))
-                "MCP artifact must be read when present")
-            (is (map? (get-in result [:worktree-artifacts :plan]))
-                ":plan key must be populated from the worktree scan")
-            (is (not (re-find #"WARN" (str err)))
-                "no WARN of any kind when both channels delivered")))
-        (finally
-          (cleanup-dir! workdir))))))
-
-;; ---------------------------------------------------------------------------
 ;; Case 5: explicit-workdir? false → no WARN regardless of artifact state
-
-(deftest with-session-no-warn-when-explicit-workdir-false-test
+(deftest ^{:stratum 0} with-session-no-warn-when-explicit-workdir-false-test
   (testing "no WARN emitted when no explicit workdir is provided, even with no artifact"
     ;; When called without :execution/worktree-path the worktree scan is
     ;; intentionally skipped. An empty result from the skipped scan must NOT
@@ -392,10 +188,205 @@
         (is (not (re-find #"WARN" (str err)))
             (str "no WARN for return value " ret-val " without explicit workdir"))))))
 
+;------------------------------------------------------------------------------ Layer 1
+
+;; ---------------------------------------------------------------------------
+;; Case 4 — run-session: MCP absent + worktree present → {:artifact nil}, no ERROR
+(deftest ^{:stratum 1} with-session-artifact-nil-no-error-when-mcp-absent-worktree-present-test
+  (testing "returns {:artifact nil} without ERROR when MCP artifact absent but worktree artifact exists"
+    (let [workdir       (make-temp-workdir)
+          context       {:execution/worktree-path workdir}
+          stderr-output (java.io.StringWriter.)
+          result        (atom nil)]
+      (try
+        (binding [*err* stderr-output]
+          ;; body-fn writes plan.edn into the worktree but not the MCP artifact
+          (reset! result (session/with-session context
+                           (fn [_session] (write-plan-edn! workdir) :noop))))
+        (let [output (str stderr-output)]
+          (is (nil? (:artifact @result))
+              ":artifact should be nil — MCP artifact was not written by body-fn")
+          (is (not (re-find #"ERROR" output))
+              "Must NOT emit ERROR when MCP artifact absent but worktree artifact present")
+          ;; Worktree-promoted artifact must be populated
+          (is (some? (get-in @result [:worktree-artifacts :plan]))
+              "Worktree artifacts should capture the pre-existing plan.edn"))
+        (finally
+          (cleanup-dir! workdir))))))
+
+(deftest ^{:stratum 1} with-session-no-warn-when-worktree-artifact-present-test
+  (testing "with-session does NOT emit 'no artifact found' WARN when worktree artifact exists"
+    (let [workdir       (make-temp-workdir)
+          _             (write-plan-edn! workdir)
+          context       {:execution/worktree-path workdir}
+          stderr-output (java.io.StringWriter.)]
+      (try
+        (binding [*err* stderr-output]
+          (session/with-session context (fn [_session] :noop)))
+        (let [output (str stderr-output)]
+          (is (not (re-find #"WARN.*no artifact found" output))
+              "Should NOT emit 'no artifact found' WARN when worktree artifact exists"))
+        (finally
+          (cleanup-dir! workdir))))))
+
+;; ---------------------------------------------------------------------------
+;; Case 5 — with-session: WARN only when both channels empty
+(deftest ^{:stratum 1} with-session-warn-when-both-absent-test
+  (testing "with-session emits WARN when both MCP artifact and all worktree paths are absent"
+    ;; Isolated temp dir so we never accidentally pick up real .miniforge/*.edn
+    ;; files from the repo root.
+    (let [workdir       (make-temp-workdir)
+          context       {:execution/worktree-path workdir}
+          stderr-output (java.io.StringWriter.)]
+      (try
+        (binding [*err* stderr-output]
+          (session/with-session context (fn [_session] :noop)))
+        (let [output (str stderr-output)]
+          (is (re-find #"WARN: no artifact found after session" output)
+              "Should emit the :warn/no-artifact-found diagnostic when neither artifact source produced a result")
+          (is (re-find #"checked MCP path" output)
+              "Diagnostic must mention what was checked so post-mortem readers can trace the miss")
+          (is (re-find #"roles: plan, implement, verify, review, release" output)
+              "Diagnostic must enumerate the worktree role files probed, not imply a single path")
+          (is (not (re-find #"ERROR" output))
+              "Must use WARN level, not ERROR, for empty-artifact diagnostic"))
+        (finally
+          (cleanup-dir! workdir))))))
+
+;; ---------------------------------------------------------------------------
+;; Case 6 — Simulated planner write: body-fn writes plan.edn → no ERROR output
+(deftest ^{:stratum 1} simulated-planner-plan-edn-write-no-error-test
+  (testing "body-fn writing .miniforge/plan.edn (planner Write-tool path) produces no ERROR"
+    ;; This simulates what the planner agent does: it receives a session from
+    ;; with-session, writes plan.edn to the worktree via the Write tool, then
+    ;; returns. The runtime's run-session picks up the worktree artifact via
+    ;; read-worktree-artifact and must not emit any ERROR line to stderr.
+    (let [workdir       (make-temp-workdir)
+          context       {:execution/worktree-path workdir}
+          stderr-output (java.io.StringWriter.)
+          result        (atom nil)]
+      (try
+        (binding [*err* stderr-output]
+          (reset! result (session/with-session context
+                                               (make-simulated-planner-body workdir "sim-plan"))))
+        (let [output (str stderr-output)]
+          (is (not (re-find #"ERROR" output))
+              "Planner writing plan.edn via worktree must not produce any ERROR output")
+          ;; Verify the plan was picked up from the worktree
+          (is (some? (get-in @result [:worktree-artifacts :plan]))
+              "Worktree artifacts should contain the plan written by the simulated planner")
+          ;; MCP artifact was not used, so :artifact should be nil
+          (is (nil? (:artifact @result))
+              "MCP artifact channel was unused — :artifact should be nil, not an error"))
+        (finally
+          (cleanup-dir! workdir))))))
+
+(deftest ^{:stratum 1} simulated-planner-no-warn-when-plan-written-test
+  (testing "no 'no artifact found' WARN when planner writes plan.edn during session"
+    (let [workdir       (make-temp-workdir)
+          context       {:execution/worktree-path workdir}
+          stderr-output (java.io.StringWriter.)]
+      (try
+        (binding [*err* stderr-output]
+          (session/with-session context (make-simulated-planner-body workdir "p")))
+        (let [output (str stderr-output)]
+          (is (not (re-find #"no artifact found" output))
+              "No 'no artifact found' message when plan.edn was written during session"))
+        (finally
+          (cleanup-dir! workdir))))))
+
+;; ---------------------------------------------------------------------------
+;; Case 1: valid worktree artifact (:plan key populated), nil MCP → no WARN
+(deftest ^{:stratum 1} with-session-no-warn-when-plan-key-populated-mcp-nil-test
+  (testing "no WARN when worktree has :plan key and MCP artifact is absent"
+    ;; Container-promotion path: agent wrote .miniforge/plan.edn (with :plan/id
+    ;; populated) but never called MCP submit_artifact. The run-session path
+    ;; MUST treat a populated worktree-artifact as a successful delivery and
+    ;; suppress :warn/no-artifact-found entirely.
+    (let [workdir (make-temp-workdir)
+          _       (write-plan-edn! workdir)
+          ctx     {:execution/worktree-path workdir}
+          err     (java.io.StringWriter.)]
+      (try
+        (binding [*err* err]
+          (let [result (session/with-session ctx (fn [_session] :plan-delivered))]
+            (is (= :plan-delivered (:llm-result result))
+                "body-fn return value must be preserved")
+            (is (map? (get-in result [:worktree-artifacts :plan]))
+                ":plan key must be populated from the worktree scan")
+            (is (some? (get-in result [:worktree-artifacts :plan :plan/id]))
+                ":plan/id must be present after UUID parse-through")
+            (is (nil? (:artifact result))
+                "MCP artifact must be nil — no MCP submission occurred")
+            (is (not (re-find #"WARN.*no artifact found" (str err)))
+                ":warn/no-artifact-found must be suppressed when worktree :plan key is populated")
+            (is (not (re-find #"WARN" (str err)))
+                "no WARN of any kind expected when worktree artifact covers the miss")))
+        (finally
+          (cleanup-dir! workdir))))))
+
+;; ---------------------------------------------------------------------------
+;; Case 3: worktree artifact fails to parse → parse WARN emitted,
+;;          :warn/no-artifact-found NOT emitted
+(deftest ^{:stratum 1} with-session-parse-warn-not-no-artifact-warn-when-malformed-edn-test
+  (testing ":warn/worktree-artifact-parse fires but :warn/no-artifact-found is suppressed when file exists but is malformed"
+    ;; If the agent wrote plan.edn but it contains invalid EDN, the parse
+    ;; WARN is the correct single diagnostic. :warn/no-artifact-found must
+    ;; be suppressed because the file DID exist — the problem is content,
+    ;; not absence.
+    (let [workdir (make-temp-workdir)
+          mf-dir  (io/file workdir ".miniforge")
+          _       (.mkdirs mf-dir)
+          _       (spit (io/file mf-dir "plan.edn") "{{{not valid edn at all")
+          ctx     {:execution/worktree-path workdir}
+          err     (java.io.StringWriter.)]
+      (try
+        (binding [*err* err]
+          (session/with-session ctx (constantly :malformed)))
+        (let [output (str err)]
+          (is (re-find #"failed to parse worktree artifact" output)
+              ":warn/worktree-artifact-parse must fire to alert on the malformed file")
+          (is (not (re-find #"no artifact found after session" output))
+              ":warn/no-artifact-found must NOT fire when the file existed — parse WARN covers it")
+          (is (not (re-find #"ERROR" output))
+              "ERROR must never appear — the issue is a WARN-level parse failure"))
+        (finally
+          (cleanup-dir! workdir))))))
+
+;; ---------------------------------------------------------------------------
+;; Case 4: both MCP artifact and worktree artifact present → no WARN
+(deftest ^{:stratum 1} with-session-no-warn-when-both-mcp-and-worktree-present-test
+  (testing "no WARN when both MCP artifact and worktree artifact are present"
+    ;; Belt-and-suspenders case: agent called both MCP submit_artifact AND
+    ;; wrote .miniforge/plan.edn. No warning should fire — both channels
+    ;; delivered work product. Specifically verifies the WARN gate correctly
+    ;; checks `(nil? artifact)` and short-circuits when MCP is present.
+    (let [workdir (make-temp-workdir)
+          _       (write-plan-edn! workdir)
+          ctx     {:execution/worktree-path workdir}
+          err     (java.io.StringWriter.)]
+      (try
+        (binding [*err* err]
+          (let [result (session/with-session ctx
+                         (fn [sess]
+                           ;; Simulate MCP submit_artifact being called
+                           (spit (:artifact-path sess)
+                                 "{:code/id \"550e8400-e29b-41d4-a716-446655440000\" :code/summary \"both channels\"}")
+                           :both-present))]
+            (is (= :both-present (:llm-result result))
+                "body-fn return value must be preserved")
+            (is (map? (:artifact result))
+                "MCP artifact must be read when present")
+            (is (map? (get-in result [:worktree-artifacts :plan]))
+                ":plan key must be populated from the worktree scan")
+            (is (not (re-find #"WARN" (str err)))
+                "no WARN of any kind when both channels delivered")))
+        (finally
+          (cleanup-dir! workdir))))))
+
 ;; ---------------------------------------------------------------------------
 ;; Case 6: already-satisfied plan response → no false ERROR in output
-
-(deftest with-session-no-error-for-already-implemented-response-test
+(deftest ^{:stratum 1} with-session-no-error-for-already-implemented-response-test
   (testing "no false ERROR when agent writes :already-implemented response to worktree"
     ;; The implementer writes {:status :already-implemented :summary \"...\"}
     ;; to .miniforge/implement.edn when the work is already done. This is a
