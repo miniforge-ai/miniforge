@@ -63,7 +63,13 @@ expose real capability differences.
    holds; no group id is read from a file the harness could rewrite. The harness runs in that
    group. Cancel sends TERM to the whole group, so tools the harness started stop with it; the
    wrapper only handles TERM (a handler, not an ignore, so the harness keeps the default) and then
-   records the exit. The signal is `kill -TERM -<id>`, the form busybox ash, dash and bash all read
+   records the exit. Cancel first writes a `cancel` mark in the turn directory, and the wrapper
+   starts the harness from a subshell that resets its handler and checks the mark before exec, so a
+   TERM that reaches the wrapper before the harness exists still stops the turn (exit 143). In
+   busybox, cancelling as soon as the pid appeared let the harness run on in 300 of 300 trials
+   before and none after. The mark is written with `true` in a group: dash and busybox exit on a
+   failed redirection of `:`, which would skip the signal. The signal is `kill -TERM -<id>`, the
+   form busybox ash, dash and bash all read
    as a group; an empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1` reach far
    more than the turn. A turn is running while any live, non-zombie member of its group remains: the
    wrapper until it records the exit, and any tool that ignored TERM and outlived it, which must not
@@ -93,7 +99,7 @@ expose real capability differences.
    its own pid in `launch/` before it runs the harness, and exits without running it when it cannot,
    so a launch shell that dies right after starting it leaves no harness running unrecorded. That
    call prints the pid it started, not the file. A call that loses the claim to another prints that
-   pid marked `claimed`, and its caller returns it only when the turn's prompt is its own text. A
+   pid marked `claimed`, and its caller returns it only when that launch was for its own call. A
    retry after a lost reply returns the recorded pid and starts nothing; one that finds the turn
    claimed with no pid yet removes its staged inputs and fails with `launch-in-flight`, marked
    `:call/may-still-run?`.
@@ -101,26 +107,28 @@ expose real capability differences.
    launched, under the current environment lease alone, since nothing new starts; for a later turn
    it also carries the native session id the turn before reported, which that steer resumed, so a
    recovered turn that ends before reporting its own id can still be steered. It takes the text that
-   call sent and adopts the turn only when the turn's `prompt.txt` is that text, refusing other text
-   as `turn-uncertain`, since another controller on the lease may hold the turn. The lifecycle (this
-   PR changes it) calls it on an identical start, and on a steer with the same text after an
-   uncertain steer, which it now records; only when nothing launched do the launch or turn checks,
-   spend included, run again before a new launch. A steer with other text is refused with
-   `turn-uncertain`, since the turn may be running the first text; the turn reservation reads the
-   uncertain steer in the same ledger update, so one recorded meanwhile with other text refuses it
-   too. A turn settles only while the record still holds the session it started from, so a late
-   settle cannot clear a newer turn's reservation, and a steer returns the session the record holds
-   for its turn, which a concurrent recovery may have recorded first. A recovering steer whose
-   session the record no longer holds after the readiness wait is refused as `unknown-session`. A
-   launch can also start the harness and still come back as a plain failure, when the environment
-   cannot clear the call's admission. It can also exit nonzero after starting the harness, as when
-   its shell is killed, or print no pid. So every failed launch command returns
-   `:call/may-still-run?`, and the start or steer is recorded as uncertain and recovered as above,
-   spend grant or not; a launch that started nothing, refused before any provider or whose inputs
-   could not move, is marked too, and recovery then finds nothing launched. Only a failure to stage
-   the inputs, before any launch command, stays a plain failure. A launch of a turn that recorded
-   its pid also adopts it only when the turn's `prompt.txt` is the same text, and otherwise refuses
-   as `turn-uncertain`.
+   call sent and adopts the turn only when that launch was for the same call, refusing another as
+   `turn-uncertain`, since another controller on the lease may hold the turn. Each launch stages an
+   `owner` key, the digest of its submission's binding (run, task, lease, grant, config digest,
+   attempt) and its text, which the check compares, so the same text for another submission or
+   configuration is refused too. The lifecycle (this PR changes it) calls it on an identical start,
+   and on a steer with the same text after an uncertain steer, which it now records; only when
+   nothing launched do the launch or turn checks, spend included, run again before a new launch. A
+   steer with other text is refused with `turn-uncertain`, since the turn may be running the first
+   text; the turn reservation reads the uncertain steer in the same ledger update, so one recorded
+   meanwhile with other text refuses it too. A turn settles only while the record still holds the
+   session it started from, so a late settle cannot clear a newer turn's reservation, and a steer
+   returns the session the record holds for its turn, which a concurrent recovery may have recorded
+   first. A recovering steer whose session the record no longer holds after the readiness wait is
+   refused as `unknown-session`. A launch can also start the harness and still come back as a plain
+   failure, when the environment cannot clear the call's admission. It can also exit nonzero after
+   starting the harness, as when its shell is killed, or print no pid. So every failed launch
+   command returns `:call/may-still-run?`, and the start or steer is recorded as uncertain and
+   recovered as above, spend grant or not; a launch that started nothing, refused before any
+   provider or whose inputs could not move, is marked too, and recovery then finds nothing launched.
+   Only a failure to stage the inputs, before any launch command, stays a plain failure. A launch of
+   a turn that recorded its pid also adopts it only when its `owner` key matches, and otherwise
+   refuses as `turn-uncertain`.
    An uncertain start or steer stays uncertain until a session replaces it, so a failed retry leaves
    it retryable, and a recorded session is never replaced by a later failure.
    The recorded pid that recovery reads is in the workspace, which the harness can write, so after a

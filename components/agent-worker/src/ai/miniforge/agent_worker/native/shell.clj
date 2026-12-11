@@ -44,6 +44,10 @@
 
 (defn ^{:stratum 0} process-ref [dir pid] (str dir "#" pid))
 
+(def ^{:stratum 0} cancel-mark
+  "The file a cancel writes in the turn directory before it signals."
+  "cancel")
+
 (def ^{:stratum 0} launch-pid
   "Where a turn's first launch records the wrapper's pid, under the `launch/` directory that claims the turn."
   "launch/pid")
@@ -134,10 +138,16 @@
    and bash all signal a group with: dash and bash 3.2 read the id in
    `-s TERM -<id>` as an option, and busybox reads `--` as a bad pid. An
    empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1`
-   signal far more than the turn. Exits nonzero when nothing was signalled,
-   so the request reports false."
-  [pid]
-  (str "p=" (quote-arg pid) "; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; kill -TERM -\"$p\" 2>/dev/null"))
+   signal far more than the turn. Before signalling it marks the turn
+   `cancel` in `dir`, which the wrapper checks after it forks the harness,
+   so a TERM that reaches the wrapper before the harness exists still stops
+   it. The mark is written by `true` in a group, not `:`: dash and busybox
+   exit on a failed redirection of a special builtin, which would skip the
+   signal. Exits nonzero when nothing was signalled, so the request reports
+   false."
+  [dir pid]
+  (str "p=" (quote-arg pid) "; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; { true > " (quote-arg (turn-file dir cancel-mark))
+       "; } 2>/dev/null; kill -TERM -\"$p\" 2>/dev/null"))
 
 (defn ^{:stratum 1} present-script [cmd] (str "command -v " (quote-arg cmd) " > /dev/null"))
 
@@ -159,32 +169,34 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} launch-script
-  "Start the turn once. Making `launch/` claims it; only the call that made
-   it moves its inputs from `staging` into the turn directory, so a retry
-   never rewrites what a running harness reads. That call runs `argv` in
-   `workdir` in the background with the prompt on stdin and its stream and
-   errors in files, and prints the pid it started, not the file the harness
-   can write. Before it runs the harness, the wrapper records its own pid,
-   written aside and renamed so no reader sees it half written, and exits
-   without running the harness when it cannot. So a launch shell that dies
-   right after starting the wrapper leaves no harness running unrecorded. A
-   claim whose wrapper never ran stays without a pid, so its turn stays in
-   flight.
-   The wrapper runs under `group-tool`,
-   which does not fork for a background job, so it leads a group whose id
-   is that pid and the harness runs in it. The wrapper handles TERM (a
+  "Start the turn once. Making `launch/` claims it; only the call that made it
+   moves its inputs from `staging` into the turn directory, so a retry never
+   rewrites what a running harness reads. That call runs `argv` in `workdir` in
+   the background with the prompt on stdin and its stream and errors in files,
+   and prints the pid it started, not the file the harness can write. Before it
+   runs the harness, the wrapper records its own pid, written aside and renamed
+   so no reader sees it half written, and exits without running the harness
+   when it cannot. So a launch shell that dies right after starting the wrapper
+   leaves no harness running unrecorded. A claim whose wrapper never ran stays
+   without a pid, so its turn stays in flight. The wrapper runs under
+   `group-tool`, which does not fork for a background job, so it leads a group
+   whose id is that pid and the harness runs in it. The wrapper handles TERM (a
    handler, not an ignore, so the harness keeps the default) and writes the
-   exit status once the harness ends. When moving the inputs fails, nothing
-   started, so that call removes the claim and its staged inputs and exits
-   1, and a retry can launch; once the start is attempted the claim stays.
-   A call that finds the turn claimed removes its own staged inputs and
-   prints the recorded pid followed by `claimed`, so its caller checks that
-   the turn runs its prompt, or exits `claimed-exit` when none is recorded
-   yet."
+   exit status once the harness ends. It runs the harness from a subshell,
+   which resets that handler, checks for the cancel mark and execs it: a cancel
+   marks before it signals, so either the subshell sees the mark and exits
+   `sigterm-exit`, or the signal finds the harness's process. When moving the
+   inputs fails, nothing started, so that call removes the claim and its staged
+   inputs and exits 1, and a retry can launch; once the start is attempted the
+   claim stays. A call that finds the turn claimed removes its own staged
+   inputs and prints the recorded pid followed by `claimed`, so its caller
+   checks that the turn was launched for its call, or exits `claimed-exit` when
+   none is recorded yet."
   [workdir dir staging argv]
   (let [pid-file (turn-file dir launch-pid)
         wrapper (str "trap : TERM; echo $$ > " (quote-arg (str pid-file ".new")) " && mv " (quote-arg (str pid-file ".new"))
-                     " " (quote-arg pid-file) " || exit 1; \"$@\" < " (quote-arg (turn-file dir "prompt.txt"))
+                     " " (quote-arg pid-file) " || exit 1; ( [ ! -e " (quote-arg (turn-file dir cancel-mark)) " ] || exit "
+                     sigterm-exit "; exec \"$@\" ) < " (quote-arg (turn-file dir "prompt.txt"))
                      " > " (quote-arg (turn-file dir "out.jsonl"))
                      " 2> " (quote-arg (turn-file dir "err.log"))
                      "; echo $? > " (quote-arg (turn-file dir "exit")))

@@ -34,21 +34,24 @@
   (is (= "'a b' '$HOME'" (shell/command-line ["a b" "$HOME"]))))
 
 (deftest ^{:stratum 0} test-a-cancel-that-signals-nothing-is-not-forced-to-succeed
-  (is (not (str/includes? (shell/cancel-script "42") "true"))))
+  (is (str/ends-with? (shell/cancel-script "/w/1-1" "42") "kill -TERM -\"$p\" 2>/dev/null")
+      "the signal is the last command, so its status is the line's"))
 
 (deftest ^{:stratum 0} test-a-cancel-signals-the-harness-process-group-the-launch-recorded
   (let [dir "/w/.miniforge/worker/1-1"
         launch (shell/launch-script "/w" dir (str dir "/inputs-1") ["claude" "-p"])]
     (is (str/includes? launch (str "'setsid' 'sh' '-c' 'trap : TERM; echo $$ > '\\''" dir "/launch/pid.new'\\'' && mv '\\''"
-                                   dir "/launch/pid.new'\\'' '\\''" dir "/launch/pid'\\'' || exit 1; \"$@\" <")))
+                                   dir "/launch/pid.new'\\'' '\\''" dir "/launch/pid'\\'' || exit 1; ( [ ! -e '\\''"
+                                   dir "/cancel'\\'' ] || exit 143; exec \"$@\" ) <")))
     (is (str/includes? launch "' 'harness' 'claude' '-p' > /dev/null 2>&1 & p=$!; echo \"$p\"; }"))
     (is (not (str/includes? launch "pgid")))
     (is (str/includes? launch (str "if mkdir '" dir "/launch' 2>/dev/null; then if mv '" dir "/inputs-1'/* '" dir "' && rmdir '" dir "/inputs-1'; then {")))
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*; rmdir '" dir "/inputs-1' 2>/dev/null; rmdir '" dir "/launch'; exit 1; fi;")))
     (is (str/includes? launch (str "else rm -f '" dir "/inputs-1'/*;")))
     (is (str/ends-with? launch (str "p=$(cat '" dir "/launch/pid' 2>/dev/null) || exit 75; echo \"$p claimed\"; fi")))
-    (is (= "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; kill -TERM -\"$p\" 2>/dev/null"
-           (shell/cancel-script "42")))))
+    (is (= (str "p='42'; case \"$p\" in ''|0*|1|*[!0-9]*) exit 1 ;; esac; { true > '" dir "/cancel'; } 2>/dev/null; "
+                "kill -TERM -\"$p\" 2>/dev/null")
+           (shell/cancel-script dir "42")))))
 
 (deftest ^{:stratum 0} test-a-launch-whose-inputs-cannot-move-releases-its-claim
   (let [root (str (Files/createTempDirectory "launch" (make-array FileAttribute 0)))
@@ -59,6 +62,23 @@
       (is (= 1 (:exit (sh/sh "sh" "-c" (shell/launch-script root dir staging ["true"]))))))
     (is (not (.exists (io/file dir "launch"))))
     (is (not (.exists (io/file staging))))))
+
+(deftest ^{:stratum 0} test-a-turn-marked-cancelled-before-its-harness-starts-never-starts-it
+  (when (.exists (io/file "/proc/self/stat"))
+    (let [root (str (Files/createTempDirectory "cancel" (make-array FileAttribute 0)))
+          dir (str root "/1-1")
+          staging (str dir "/inputs-1")
+          exit (io/file dir "exit")]
+      (.mkdirs (io/file staging))
+      (spit (io/file staging "prompt.txt") "hi")
+      (spit (io/file dir shell/cancel-mark) "")
+      (is (zero? (:exit (sh/sh "sh" "-c" (shell/launch-script root dir staging ["touch" (str root "/ran")])))))
+      (loop [n 0]
+        (when (and (< n 50) (str/blank? (when (.exists exit) (slurp exit))))
+          (Thread/sleep 100)
+          (recur (inc n))))
+      (is (= (str shell/sigterm-exit) (str/trim (slurp exit))))
+      (is (not (.exists (io/file root "ran"))) "the harness never ran"))))
 
 (deftest ^{:stratum 0} test-absence-is-confirmed-only-when-nothing-is-at-the-path
   (let [root (str (Files/createTempDirectory "absent" (make-array FileAttribute 0)))
@@ -171,11 +191,12 @@
           (testing (str "given " (first argv) " → the decoy's group, checked to be its own above 1, is stopped by TERM")
             (is own?)
             (when own?
-              (is (zero? (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script group))))))
+              (is (zero? (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script "/nonexistent/1-1" group)))))
+                  "a cancel mark it cannot write does not stop the signal")
               (is (.waitFor decoy 5 TimeUnit/SECONDS))
               (is (= 143 (.exitValue decoy)))))
           (testing (str "given " (first argv) " and no group id, or 1 → nothing is signalled and the line fails")
-            (is (= 1 (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script "")))) (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script "1")))))))
+            (is (= 1 (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script "/w" "")))) (:exit (apply sh/sh (conj argv "-c" (shell/cancel-script "/w" "1")))))))
           (finally (.destroyForcibly decoy)))))))
 
 (deftest ^{:stratum 1} test-status-stays-running-while-a-group-member-lives

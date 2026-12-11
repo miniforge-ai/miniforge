@@ -144,8 +144,8 @@
       :else (shell/status-of (:exec/stdout result)))))
 
 (defn ^{:stratum 1} cancel! [handle session]
-  (let [[_ pid] (shell/split-ref (:session/process-ref session))]
-    {:cancel/requested? (succeeded? (run-script! handle (shell/cancel-script pid)))}))
+  (let [[dir pid] (shell/split-ref (:session/process-ref session))]
+    {:cancel/requested? (succeeded? (run-script! handle (shell/cancel-script dir pid)))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 
