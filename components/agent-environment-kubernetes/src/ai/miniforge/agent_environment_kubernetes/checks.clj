@@ -69,15 +69,20 @@
    as `seconds` writes it. The watchdog counts the whole seconds down one
    `sleep 1` at a time, then sleeps the fraction, with no trap set: a
    cancel kills it at once and leaves at most its current sleep, which ends
-   within a second. Once the countdown ends it ignores cancelling before
-   it kills the group, so a timeout is always reported. A cancel that
-   lands before that comes only after the check exited by itself, so the
-   check's own status is the right answer. The shell's own notices go to
-   /dev/null and the watchdog holds no output stream, so kubectl exec
-   returns as soon as the check ends."
+   within a second. Once the countdown ends it ignores cancelling before it
+   kills the group, so a timeout is always reported. A cancel that lands
+   before that comes only after the check exited by itself, so the check's
+   own status is the right answer. A check that has not yet made its
+   session has no group, so the group kill fails and the watchdog kills the
+   launcher's pid instead; either kill exits 0, so the timeout is reported.
+   Should the launcher make its session between the two kills and start
+   processes, the group kill after `wait` stops them. `$c` is `$!` from
+   this shell, so it is never 0, 1, -1 or the shell's own pid. The shell's
+   own notices go to /dev/null and the watchdog holds no output stream, so
+   kubectl exec returns as soon as the check ends."
   (str "s=$1; shift; exec 3>&2 2>/dev/null; setsid \"$@\" 2>&3 3>&- & c=$!; "
        "( n=${s%.*}; while [ \"$n\" -gt 0 ]; do sleep 1; n=$((n-1)); done; sleep \"0.${s#*.}\"; "
-       "trap '' TERM; kill -KILL -\"$c\" ) >/dev/null 3>&- & w=$!; "
+       "trap '' TERM; kill -KILL -\"$c\" 2>/dev/null || kill -KILL \"$c\" ) >/dev/null 3>&- & w=$!; "
        "wait \"$c\"; r=$?; kill -KILL -\"$c\"; kill \"$w\"; "
        "if wait \"$w\"; then echo >&3; echo " timed-out-marker " >&3; exit " timed-out-exit "; fi; exit $r"))
 

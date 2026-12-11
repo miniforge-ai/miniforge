@@ -21,6 +21,7 @@
    its API server, as `cluster-target` selects. No cluster call is made
    before that selection; unconfigured, the suite fails rather than passing."
   (:require
+   [ai.miniforge.agent-environment-kubernetes.checks :as checks]
    [ai.miniforge.agent-environment-kubernetes.cluster-target :as cluster-target]
    [ai.miniforge.agent-environment-kubernetes.interface :as kubernetes]
    [ai.miniforge.agent-environment.interface :as env]
@@ -184,6 +185,15 @@
    may still run."
   2000)
 
+(def ^{:stratum 0} slow-setsid-seconds
+  "How long the planted `setsid` waits before it runs the real one: past `check-bound-ms`, so the bound ends while
+   the check has no process group of its own."
+  3)
+
+(def ^{:stratum 0} slow-setsid-dir "Where the planted `setsid` lives, put first on the check's PATH." "/tmp/slow")
+
+(def ^{:stratum 0} slow-check-argv "The check behind the planted `setsid`, which outlives the bound." ["sleep" "10"])
+
 (def ^{:stratum 0} fast-check
   "A check that exits at once."
   {:check/name :fast
@@ -287,6 +297,28 @@
    a `sleep` binary shows its own name. A zombie shows only its name in brackets, so neither pattern matches it,
    and the brackets in the patterns keep the probe's own command line from matching."
   (str "if ps | grep -q -e '[2]9.517' -e '[s]leep '; then echo " alive-marker "; else echo " stopped-marker "; fi"))
+
+(def ^{:stratum 1} plant-slow-setsid
+  "An exec that writes a `setsid` which sleeps, then execs the real one with its arguments, so the check's own pid
+   makes its session late."
+  (let [path (str slow-setsid-dir "/setsid")
+        command (str "mkdir -p " slow-setsid-dir " && printf '#!/bin/sh\\nsleep " slow-setsid-seconds
+                     "\\nexec /bin/setsid \"$@\"\\n' > " path " && chmod +x " path)]
+    {:exec/argv ["sh" "-c" command]
+     :exec/timeout-ms probe-timeout-ms}))
+
+(def ^{:stratum 1} late-session-check
+  "An exec of `bounded-script` with the planted `setsid` first on its PATH, running `slow-check-argv` under
+   `check-bound-ms`."
+  (let [script (str "PATH=" slow-setsid-dir ":$PATH; " checks/bounded-script)]
+    {:exec/argv (into ["sh" "-c" script "sh" (checks/seconds check-bound-ms)] slow-check-argv)
+     :exec/timeout-ms probe-timeout-ms}))
+
+(def ^{:stratum 1} late-session-probe
+  "Print `alive` while the slow check's `sleep`, the planted `setsid` whose arguments carry it, or the planted
+   `setsid`'s own `sleep` runs in the container, `stopped` once none does."
+  (str "if ps | grep -q -e '[s]leep " (second slow-check-argv) "' -e '[s]leep " slow-setsid-seconds "'; "
+       "then echo " alive-marker "; else echo " stopped-marker "; fi"))
 
 (defn- ^{:stratum 1} await-ready
   "Poll a readiness thunk until ready or out of attempts."
@@ -511,6 +543,14 @@
             (is (= (repeat fast-check-runs passed) results)))
           (Thread/sleep (long settle-ms))
           (is (= stopped-marker (process-state provider leased sleeper-probe))))
+        (testing "given a check with no process group yet when its bound ends → a timeout at the bound, nothing left"
+          (is (= 0 (:exec/exit (protocol/exec! provider leased plant-slow-setsid))))
+          (let [[ran elapsed-ms] (timed #(protocol/exec! provider leased late-session-check))]
+            (is (= checks/timed-out-exit (:exec/exit ran)))
+            (is (= checks/timed-out-marker (last (str/split-lines (str (:exec/stderr ran))))))
+            (is (< elapsed-ms (* 1000 slow-setsid-seconds)) "before the planted setsid makes the group"))
+          (Thread/sleep (long settle-ms))
+          (is (= stopped-marker (process-state provider leased late-session-probe))))
         (finally (is (= [:outcome/applied] (cleanup-outcomes provider leased)) "the environment is removed"))))))
 
 (deftest ^{:stratum 2} test-file-calls-stay-in-the-scratch-volumes
