@@ -96,6 +96,21 @@
       (is (= {:refused? false :fault :chain/missing}
              (select-keys (:check/detail deletion) [:refused? :fault]))))))
 
+(deftest ^{:stratum 2} a-sink-checking-only-up-to-a-range-end-fails-detection-test
+  (testing "given a sink whose bounded reads check the chain only up to the range's end → the roundtrip passes and every detection check fails"
+    (is (= (assoc (every-check :check/failed) roundtrip-check :check/passed)
+           (outcomes (sut/run-conformance {:make-target targets/prefix-only-target}))))))
+
+(deftest ^{:stratum 2} a-misreported-refusal-fails-detection-whatever-a-bounded-read-gives-test
+  (testing "given hooks that make each change and report it refused, over a sink checking only up to a range's end → every detection check fails"
+    (is (= (assoc (every-check :check/failed) roundtrip-check :check/passed)
+           (outcomes (sut/run-conformance {:make-target targets/misreporting-prefix-only-target}))))))
+
+(deftest ^{:stratum 2} a-refusal-fails-detection-when-a-bounded-read-is-wrong-test
+  (testing "given storage that refuses every change, over a sink reading past a range's end → every check fails"
+    (is (= (every-check :check/failed)
+           (outcomes (sut/run-conformance {:make-target targets/refusing-endless-target}))))))
+
 (deftest ^{:stratum 2} a-chain-broken-anomaly-without-a-fault-passes-detection-test
   (testing "given a sink whose chain-broken anomalies name no fault → every check passes"
     (is (= (every-check :check/passed)

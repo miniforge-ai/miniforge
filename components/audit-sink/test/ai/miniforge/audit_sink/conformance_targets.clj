@@ -81,6 +81,42 @@
       (let [read (audit/read-range sink start end)]
         (cond-> read (map? read) (update :anomaly/data dissoc :chain/fault))))))
 
+(defn ^{:stratum 0} prefix-only-sink
+  "`sink`, logging its appends in `appended`. A bounded read checks the
+   chain only up to the range's end: one broken there or later gives the
+   logged entries in range instead."
+  [appended sink]
+  (reify audit/AuditSink
+    (append! [_ record]
+      (let [receipt (audit/append! sink record)]
+        (swap! appended conj (assoc receipt :audit/record record))
+        receipt))
+    (read-range [_ start end]
+      (let [broken-at (get-in (audit/read-range sink start nil) [:anomaly/data :audit/sequence])]
+        (if (and end broken-at (<= end broken-at))
+          (filterv #(<= start (:audit/sequence %) (dec end)) @appended)
+          (audit/read-range sink start end))))))
+
+(defn ^{:stratum 0} refusing
+  "`target`, its storage refusing every rewrite and deletion, as a
+   retention lock does."
+  [target]
+  (assoc target
+         :rewrite! (constantly sut/tamper-refused)
+         :delete! (constantly sut/tamper-refused)))
+
+(defn ^{:stratum 0} misreporting
+  "`target`, its hooks making each change and reporting it refused."
+  [{:keys [rewrite! delete!] :as target}]
+  (assoc target
+         :rewrite! (comp (constantly sut/tamper-refused) rewrite!)
+         :delete! (comp (constantly sut/tamper-refused) delete!)))
+
+(defn ^{:stratum 0} reading-through
+  "`target`, each sink it opens wrapped by `wrap`."
+  [wrap target]
+  (update target :open (partial comp wrap)))
+
 (defn ^{:stratum 0} refusing-newest
   "`delete!`, refused for the newest entry the fixture appends."
   [delete! sequence]
@@ -180,22 +216,21 @@
   (let [target (memory-target)]
     (assoc target :open (comp endless-sink (:open target)))))
 
-(defn ^{:stratum 2} refusing-target
-  "The in-memory target, its storage refusing every rewrite and deletion,
-   as a retention lock does."
-  []
-  (assoc (memory-target)
-         :rewrite! (constantly sut/tamper-refused)
-         :delete! (constantly sut/tamper-refused)))
+(defn ^{:stratum 2} refusing-target [] (refusing (memory-target)))
 
-(defn ^{:stratum 2} misreporting-target
-  "The in-memory target, its hooks making each change and reporting it
-   refused."
+(defn ^{:stratum 2} misreporting-target [] (misreporting (memory-target)))
+
+(defn ^{:stratum 2} misreporting-prefix-only-target
+  "The misreporting target, its bounded reads checking the chain only up
+   to the range's end."
   []
-  (let [{:keys [rewrite! delete!] :as target} (memory-target)]
-    (assoc target
-           :rewrite! (comp (constantly sut/tamper-refused) rewrite!)
-           :delete! (comp (constantly sut/tamper-refused) delete!))))
+  (reading-through (partial prefix-only-sink (atom [])) (misreporting (memory-target))))
+
+(defn ^{:stratum 2} refusing-endless-target
+  "The refusing target, its sinks reading through the newest entry
+   whatever end a range names."
+  []
+  (reading-through endless-sink (refusing (memory-target))))
 
 (defn ^{:stratum 2} newest-kept-target
   "The in-memory target, its storage refusing to delete the newest entry
@@ -203,6 +238,12 @@
   []
   (let [target (memory-target)]
     (assoc target :delete! (partial refusing-newest (:delete! target)))))
+
+(defn ^{:stratum 2} prefix-only-target
+  "The in-memory target, its bounded reads checking the chain only up to
+   the range's end."
+  []
+  (reading-through (partial prefix-only-sink (atom [])) (memory-target)))
 
 (defn ^{:stratum 2} faultless-target
   "The in-memory target, its sinks' anomalies carrying no chain fault."

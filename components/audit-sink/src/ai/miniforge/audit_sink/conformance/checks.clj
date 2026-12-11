@@ -86,6 +86,12 @@
          (every? (every-pred string? seq) digests)
          (apply distinct? digests))))
 
+(defn ^{:stratum 1} before-middle
+  "The items of `xs` for the entries before the middle one: what a range
+   ending at the middle entry gives back."
+  [xs]
+  (subvec (vec xs) 0 (dec middle-sequence)))
+
 (defn ^{:stratum 1} rewrite-middle! [rewrite!] (rewrite! middle-sequence forged-record))
 
 ;------------------------------------------------------------------------------ Layer 2

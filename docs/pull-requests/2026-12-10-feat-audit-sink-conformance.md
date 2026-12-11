@@ -49,10 +49,13 @@ itself.
    2. `:check/rewritten-middle-entry-detected`,
       `:check/rewritten-last-entry-detected` and
       `:check/deleted-newest-entries-detected`: after the tampering and a
-      restart, the read is a `chain-broken` anomaly. Its `:chain/fault` is
-      detail only, since `read-range` does not promise one.
-   3. After a refusal, the check passes only if that read still gives back
-      every record as appended. Deleting two entries counts as refused
+      restart, two reads. One reads every entry; the other ends at the
+      middle entry, before any tampered one. Both must be `chain-broken`
+      anomalies, since `read-range` checks the whole chain for any range.
+      `:chain/fault` is detail only, since `read-range` does not promise
+      one.
+   3. After a refusal, the check passes only if both reads still give back
+      their records as appended. Deleting two entries counts as refused
       only when both deletions were refused.
 3. Outcomes are `:check/passed`, `:check/failed` or `:check/unrun`, as in
    `agent-environment`'s fixture. A detection check whose hook the target
@@ -81,8 +84,8 @@ itself.
 
 ## Testing Plan
 
-1. `conformance_test.clj` runs the fixture against fourteen targets, most
-   defined in `conformance_targets.clj`.
+1. `conformance_test.clj` runs the fixture against seventeen targets,
+   most defined in `conformance_targets.clj`.
    1. The in-memory sink passes every check. Each detection comes from its
       own fault: `:chain/unlinked` for the middle entry,
       `:chain/checkpoint-mismatch` for the last, `:chain/missing` for the
@@ -108,8 +111,15 @@ itself.
       The deletion is detected as `:chain/missing`, not taken as refused.
    10. A sink whose chain-broken anomalies name no fault passes every
        check.
+   11. A sink whose bounded reads check the chain only up to the range's
+       end passes the roundtrip and fails every detection check.
+   12. Hooks that report a refusal for a change they made fail every
+       detection check over that sink too, where the bounded read looks
+       clean.
+   13. Storage that refuses every change, over a sink that reads past a
+       range's end, fails every check.
 2. Mutations of the fixture, each run once against both test namespaces.
-   All eighteen are caught:
+   All twenty are caught:
    1. A detection check passing without a chain-broken read.
    2. A missing hook passed instead of unrun.
    3. No catch around a check, or a target made outside it.
@@ -121,9 +131,10 @@ itself.
    7. No middle rewrite, or no last rewrite.
    8. Deleting only the newest entry instead of the two newest.
    9. A detection check reading through the sink that appended.
-   10. A refusal ignored, or accepted without the read-back.
+   10. A refusal ignored, or accepted without either read-back.
    11. One deletion refused taken as both refused.
    12. A chain fault required.
+   13. The bounded read not required to be chain-broken.
 3. The existing `interface_test.clj` passes unchanged.
 
 ## Deployment Plan
