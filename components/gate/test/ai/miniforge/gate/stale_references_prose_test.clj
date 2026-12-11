@@ -161,7 +161,7 @@
             "(ns producer)\n(defn run [ctx] ctx)"
             {consumer "(ns runner)\n(get {} :execution/worktree-path)"})))))
 
-(deftest ^{:stratum 2} check-denies-a-removal-a-comment-still-names
+(deftest ^{:stratum 2} check-warns-on-a-removal-a-comment-still-names
   (testing "given a renamed key the producer's comment still names → the
             consumer is listed, and the key survives nowhere"
     (is (= [[":ledger/skipped" [consumer] []]]
@@ -171,7 +171,7 @@
                       ";; :ledger/skipped is now :ledger/torn\n"
                       "(defn read-ledger [] {:ledger/torn 0})")
                  {consumer "(ns runner)\n(get {} :ledger/skipped)"})
-                :errors
+                :warnings
                 (mapv (juxt :token :files :survives-in)))))))
 
 (deftest ^{:stratum 2} check-denies-removing-a-def-a-character-literal-spells

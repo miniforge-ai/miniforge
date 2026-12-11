@@ -42,9 +42,10 @@
 ;; change that binding.
 ;;
 ;; What remains: the :lint capability wraps gate :lint, which runs the
-;; policy-pack check when packs are configured and a stub unused-var check
-;; otherwise, so no capability runs clj-kondo (gate :pre-verify-lint runs
-;; it, but is not a capability). The :format capability compares against
+;; linters a repository declares as :lint/linters in .miniforge/config.edn
+;; over the checkout's changed files (this repo declares clj-kondo); it
+;; reports a failing linter's output whole, not per-finding §3.3.1 maps,
+;; and passes a repo that declares none. The :format capability compares against
 ;; :artifact/formatted-content or an injected :format-check-fn that nothing
 ;; in production injects, so it never runs cljfmt. No pack rule can declare
 ;; a capability: mdc_compiler.rule-config/build-detection-config emits only
@@ -64,7 +65,6 @@
     (:violation/rule-id, :violation/severity from the rule,
     :violation/message, :violation/auto-fixable?, :violation/remediation,
     :violation/location); the gate runtime completes it into a violation.
-    Reuse the clj-kondo invocation gate :pre-verify-lint already makes.
   - :format runs cljfmt check (or a production-injected
     :format-check-fn backed by it) over the content in `artifacts` and
     reports each unformatted file as a §3.3.1 finding.

@@ -1,0 +1,55 @@
+;; Title: Miniforge.ai
+;; Author: Christopher Lester (christopher@miniforge.ai)
+;; Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+
+{:pipeline-plan/messages
+ {:admit/invalid-request
+  "The admission request needs a non-empty key and a pipeline whose stages each have a name and a family."
+
+  :admit/not-plain-data
+  "The pipeline, environment or inputs hold a value that is not plain data, such as a function or a connector instance, or one that does not read back as the same EDN or does not encode as UTF-8, such as a lone surrogate."
+
+  :admit/collection-key
+  "The pipeline, environment or inputs hold a map with a collection as a key; admission hashes only maps whose keys are not collections."
+
+  :admit/number-spelling
+  "The pipeline, environment or inputs hold a number that equals another number written differently, such as 1N, 1.0M, 1E+2M or -0.0; write it as 1, 1M, 100M or 0.0, so equal requests hash alike."
+
+  :admit/mixed-columns
+  "The pipeline, environment or inputs hold a set whose vectors of one length mix kinds of value in one position, such as [z 1] and [true 2]; content hashing cannot order them the same way every time, so keep one kind of value in each position."
+
+  :admit/unordered-numbers
+  "The pipeline, environment or inputs hold a map whose keys, or a set whose elements, mix a ratio and a decimal such as 1/3 and 0.4M, or hold equal numbers of different types such as 1 and 1.0; content hashing cannot order them the same way every time, so use one kind of number."
+
+  :admit/duplicate-stage
+  "More than one stage is named {name}."
+
+  :admit/unknown-dependency
+  "Stage {stage} depends on {dependency}, which is not a stage of this pipeline."
+
+  :admit/invalid-prior
+  "The earlier plan given for this request is not an admitted plan, or differs from the plan the request builds."
+
+  :admit/dependency-cycle
+  "Stages {names} cannot be ordered: their dependencies form a cycle."
+
+  :admit/key-mismatch
+  "The earlier plan was admitted under request {prior}, not {key}."
+
+  :admit/conflict
+  "Request {key} was already admitted with a different pipeline, environment or inputs."
+
+  :wire/unreadable
+  "The plan is not readable as JSON, or a stage's data is not readable as EDN."
+
+  :wire/invalid
+  "The decoded plan does not match the admitted-plan schema."
+
+  :wire/fields-disagree
+  "Stage {name}'s JSON fields disagree with its EDN."
+
+  :wire/not-admitted
+  "The plan is not what admission builds from its own request key, pipeline and hashes."
+
+  :wire/hash-mismatch
+  "The plan's pipeline and stages do not match its pipeline hash."}}
