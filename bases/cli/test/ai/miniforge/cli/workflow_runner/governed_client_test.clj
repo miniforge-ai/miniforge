@@ -26,20 +26,22 @@
 ;------------------------------------------------------------------------------ Layer 0
 
 (defn- ^{:stratum 0} spec-run-clients
-  "The selection client and the run client a spec run in `mode` makes,
-   in that order. The run stops once it has made both."
+  "The client a spec run in `mode` hands to workflow selection and the
+   client it puts in the workflow context, in that order. The run stops
+   once the context is being built."
   [mode]
   (let [clients (atom [])
-        stream (es/create-event-stream {:sinks []})
-        record! (fn [_mode client]
-                  (when (= 2 (count (swap! clients conj client)))
-                    (throw (ex-info "stop" {::stop true}))))]
+        stream (es/create-event-stream {:sinks []})]
     (with-redefs [config-interface/user-config-requires-governed? (constantly false)
                   gc-hooks/run-gc-pass-best-effort! (fn [& _] nil)
                   setup/resolve-workflow-interface (fn [] {})
                   sut/create-llm-client (fn [& _] (llm/create-client {:backend :claude}))
-                  sut/refuse-network-access-when-governed! record!
-                  setup/select-workflow-type (constantly :quick-fix)
+                  setup/select-workflow-type (fn [_spec client _quiet]
+                                               (swap! clients conj client)
+                                               :quick-fix)
+                  sut/create-workflow-context (fn [opts]
+                                                (swap! clients conj (:llm-client opts))
+                                                (throw (ex-info "stop" {::stop true})))
                   setup/load-or-create-workflow (constantly {:workflow/id :quick-fix})
                   sut/decorate-spec-with-runtime-context (fn [spec _opts] spec)
                   sandbox/infer-repo-url (constantly nil)

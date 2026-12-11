@@ -10,7 +10,9 @@
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.llm.interface :as llm]
    [ai.miniforge.llm.protocols.impl.llm-client.agent-processes :as agent-processes]
-   [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]))
+   [ai.miniforge.llm.protocols.impl.llm-client.completion :as completion]
+   [ai.miniforge.llm.protocols.impl.llm-client.governed :as governed]
+   [ai.miniforge.llm.protocols.impl.llm-client.system-prompt :as system-prompt]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -22,13 +24,14 @@
 (def ^{:stratum 0} refused-subtype :anomalies.llm/host-exec-refused)
 
 (defn- ^{:stratum 0} call!
-  "Run `kind` (:complete or :stream) on `client`. Returns the response, or
-   ::host-start-reached when the call reached a host process start."
-  [client kind]
+  "Run `kind` (:complete or :stream) of `request` on `client`. Returns the
+   response, or ::host-start-reached when the call reached a host process
+   start."
+  [client kind request]
   (try
     (case kind
-      :complete (llm/complete client {:prompt "p"})
-      :stream   (llm/complete-stream client {:prompt "p"} (fn [_chunk] nil)))
+      :complete (llm/complete client request)
+      :stream   (llm/complete-stream client request (fn [_chunk] nil)))
     (catch clojure.lang.ExceptionInfo e
       (if (::host-start (ex-data e)) ::host-start-reached (throw e)))))
 
@@ -51,6 +54,25 @@
      (llm/create-client {:backend :claude
                          :exec-fn (llm/capsule-exec-fn execute! ::executor "env-1" "/workspace")}))))
 
+(defn- ^{:stratum 0} capsule-stream-client
+  "A governed claude client whose stream exec function runs in a task
+   capsule (recording each command in `executed`) and whose capture exec
+   function is the host default."
+  [executed]
+  (let [execute! (fn [_executor _env-id cmd _opts]
+                   (swap! executed conj cmd)
+                   {:data {:stdout "" :stderr "" :exit-code 0}})]
+    (llm/governed-client
+     (llm/create-client {:backend :claude
+                         :stream-exec-fn (llm/capsule-exec-fn execute! ::executor "env-1" "/workspace")}))))
+
+(deftest ^{:stratum 0} test-an-http-backend-is-not-refused
+  (testing "given a governed HTTP backend client → no refusal: it starts no process"
+    (doseq [streaming? [false true]]
+      (is (nil? (governed/host-exec-refusal
+                 (llm/governed-client (llm/create-client {:backend :anthropic-api}))
+                 streaming?))))))
+
 (deftest ^{:stratum 0} test-the-mark
   (testing "given a client → the mark is on it and on a client derived with assoc-in"
     (let [governed (llm/governed-client (llm/create-client {:backend :claude}))]
@@ -67,12 +89,13 @@
   (= refused-subtype (get-in response [:anomaly :anomaly/subtype])))
 
 (defn- ^{:stratum 1} run-recorded
-  "Run `kind` on `client` with host starts recorded:
-   {:response r :starts [cmd ...]}."
-  [client kind]
-  (let [starts (atom [])]
-    (with-redefs [agent-processes/start! (recording-start starts)]
-      {:response (call! client kind) :starts @starts})))
+  "Run `kind` of `request` (default: a bare prompt) on `client` with host
+   starts recorded: {:response r :starts [cmd ...]}."
+  ([client kind] (run-recorded client kind {:prompt "p"}))
+  ([client kind request]
+   (let [starts (atom [])]
+     (with-redefs [agent-processes/start! (recording-start starts)]
+       {:response (call! client kind request) :starts @starts}))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -118,6 +141,25 @@
       (run-recorded client :complete)
       (run-recorded client :stream)
       (is (zero? (:calls (llm/usage-totals ledger)))))))
+
+(deftest ^{:stratum 2} test-a-capsule-stream-path-alone-is-not-enough
+  (testing "given a governed client streaming in the capsule with a host capture exec function → refused: an empty stream retries through the capture one"
+    (let [executed (atom [])
+          {:keys [response starts]} (run-recorded (capsule-stream-client executed) :stream)]
+      (is (refused? response))
+      (is (empty? @executed))
+      (is (empty? starts)))))
+
+(deftest ^{:stratum 2} test-a-refused-call-delivers-no-system-prompt
+  (testing "given a governed client and a request with a system prompt → refused before the system prompt is delivered"
+    (let [deliveries (atom 0)
+          client (llm/governed-client (llm/create-client {:backend :claude}))]
+      (with-redefs [system-prompt/call-with-system-prompt (fn [_backend-config request f]
+                                                            (swap! deliveries inc)
+                                                            (f request))]
+        (doseq [kind [:complete :stream]]
+          (is (refused? (:response (run-recorded client kind {:prompt "p" :system "s"}))))))
+      (is (zero? @deliveries)))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

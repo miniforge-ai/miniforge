@@ -76,8 +76,9 @@ client. The mark is a key in the client's config, so derivation by `assoc` or `a
    rule-based selection, as any failed LLM selection does.
 2. The run client goes to the workflow context as `:llm-backend`. `runner-preparation/build-initial-context`
    marks `:llm-backend` again when `:execution-mode` is `:governed` (`with-governed-client`). That covers
-   runs started without `mf run`: `resume`, the plan executor and `webhook-serve` pass their client to the
-   pipeline, and a DAG sub-workflow gets the parent's `:llm-backend`.
+   any caller that passes `:execution-mode :governed` to the pipeline with its own client. A DAG
+   sub-workflow gets the parent's `:llm-backend`, already marked. `resume`, the plan executor and
+   `webhook-serve` pass no `:execution-mode`, so their runs are local; see Known Limits.
 3. Agents take the context's `:llm-backend` and derive their role's client with
    `model/resolve-llm-client-for-role`, which now uses `llm/client-with-model`: planner (and planner
    session), implementer, reviewer, tester, releaser. Submission recovery uses that role client.
@@ -104,6 +105,13 @@ host CLI (`--version` and the probe). The next PR runs those checks in the capsu
 2. An HTTP backend (`anthropic-api`, `openai-api`) starts no process and is not refused.
 3. A governed client created with a capsule exec function for `:exec-fn` runs buffered calls; its streaming
    calls are refused until it also has a capsule `:stream-exec-fn`. Nothing in `src` creates one yet.
+4. Resuming a governed run runs it locally, with its agents on the host. `mf resume` and
+   `mf run --resume` (`main/commands/resume.clj`) pass no `:execution-mode` to the pipeline, the run's
+   events do not record its mode, and the auto-resume launcher starts the same command. The resumed run
+   gets a local worktree unless the user config requires governed mode. This predates this PR (a silent
+   downgrade under N11 §7.3) and needs its own fix: record the mode at start and carry it on resume.
+5. `mf doctor --execution-mode governed` still runs `<cli> --version` on the host. It reads the version
+   only, outside a run, with no model call.
 
 ## Testing Plan
 
@@ -117,17 +125,21 @@ host CLI (`--version` and the probe). The next PR runs those checks in the capsu
    3. A governed client whose `:exec-fn` is a capsule exec function: `complete` runs in the capsule and
       starts nothing on the host; `complete-stream` is refused, since its stream exec function is the host
       one.
-   4. Refused calls add nothing to the usage ledger.
+   4. Refused calls add nothing to the usage ledger, and a refused call with a system prompt is refused
+      before the prompt is delivered (no system-prompt file).
    5. The mark: set by `governed-client`, kept by `client-with-model`; nil and a non-map are returned as is.
+   6. A governed client whose stream exec function runs in the capsule but whose capture one is the host
+      default: its streaming call is refused, since an empty stream retries through the capture one.
+   7. A governed HTTP backend client is not refused.
 2. `agent.model-test/test-a-role-client-keeps-the-governed-mark`: a client derived through
    `resolve-llm-client-for-role` from a governed client is governed, and refuses `complete` and
    `complete-stream` without calling its exec functions.
 3. `workflow.runner-preparation-test`: a governed run's context carries a governed client at
    `:llm-backend` and `[:execution/opts :llm-backend]`, whose call is refused without calling its exec
    functions; a local run's context carries the client it was given, unchanged.
-4. `cli.workflow-runner.governed-client-test`: `client-for-mode`; a governed `mf run` marks its selection
-   and run clients and a local one marks neither; the preflight makes no host CLI lookup, version read or
-   probe for a governed client, and does for a local one.
+4. `cli.workflow-runner.governed-client-test`: `client-for-mode`; a governed `mf run` hands marked clients
+   to workflow selection and to the workflow context, and a local one hands unmarked ones; the preflight
+   makes no host CLI lookup, version read or probe for a governed client, and does for a local one.
 
 ### Counts
 
@@ -154,6 +166,19 @@ were killed:
 8. `client-for-mode` does not mark: `test-client-for-mode` and `test-a-spec-run-marks-its-clients-by-mode`.
 9. The preflight ignores the mark: `test-the-preflight-skips-a-governed-client`.
 
+A fresh reviewer found four more that the first tests did not catch. Tests were added, and a second
+JVM ran the four new namespaces and four related ones (122 tests, 606 assertions, 0 failures) and
+then the four mutants. All 4 were killed:
+
+1. A streaming call checks only the stream exec function, not the capture one an empty stream retries
+    through: `test-a-capsule-stream-path-alone-is-not-enough` (the call reaches the capsule function as
+    a stream function and throws, where the real code refuses).
+2. The CLI-backend condition dropped, so an HTTP backend is refused: `test-an-http-backend-is-not-refused`.
+3. The check moved inside the system-prompt delivery: `test-a-refused-call-delivers-no-system-prompt`.
+4. Workflow selection gets an unmarked client while the run client is marked:
+    `test-a-spec-run-marks-its-clients-by-mode`, which now reads the clients where selection and the
+    workflow context receive them.
+
 ## Deployment Plan
 
 No configuration change. After this PR, a governed run's agent calls are refused until the capsule exec
@@ -170,4 +195,4 @@ path lands, so governed runs fail instead of running their agents unisolated. Lo
 1. [x] Refusal returned as data, with its message from the catalog.
 2. [x] Local mode unchanged, and tested.
 3. [x] Every client derivation reachable from a governed run listed above and kept marked.
-4. [x] Mutants killed (see Testing Plan).
+4. [x] Mutants killed (see Testing Plan): 13 of 13.
