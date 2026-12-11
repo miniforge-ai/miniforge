@@ -89,6 +89,7 @@
         ;; evidence, fix, pass.
         gate-failures (impl-context/prior-gate-failures ctx)
         earlier-gate-failures (impl-context/earlier-gate-failures ctx gate-failures)
+        gate-warnings (impl-context/prior-gate-warnings ctx)
         {:keys [formatted manifest]} (kb-helpers/inject-with-manifest
                                        (:knowledge-store ctx) :implementer (get input :tags []))
         base-task (impl-context/assoc-optional-task-fields
@@ -125,6 +126,8 @@
                (assoc :task/gate-failures (vec gate-failures))
                earlier-gate-failures
                (assoc :task/earlier-gate-failures (vec earlier-gate-failures))
+               gate-warnings
+               (assoc :task/gate-warnings (vec gate-warnings))
                review-feedback
                (assoc :task/review-feedback review-feedback)
                phase-handoff
