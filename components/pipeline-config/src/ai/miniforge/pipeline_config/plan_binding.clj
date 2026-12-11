@@ -64,6 +64,16 @@
     (or (nil? stages)
         (and (map? stages) (every? (some-fn nil? map?) (vals stages))))))
 
+(defn- ^{:stratum 0} stage-shaped?
+  "True when a plan stage has the shape stage resolution reads: its config
+   nil or a map, its datasets nil or sequential. Admission's schema leaves
+   these fields to the pipeline file, so a config of 42 or datasets of :raw
+   are admitted, and merging into or mapping over them throws."
+  [stage]
+  (and ((some-fn nil? map?) (:stage/config stage))
+       ((some-fn nil? sequential?) (:stage/input-datasets stage))
+       ((some-fn nil? sequential?) (:stage/output-datasets stage))))
+
 (defn- ^{:stratum 0} bind-failure
   "An :invalid-input schema/failure whose `data-key` names `field`."
   [message-key data-key field]
@@ -85,11 +95,13 @@
   (let [unplain   (inadmissible supplied)
         mismatch  (when-not unplain (mismatched plan supplied))
         malformed (and (not (or unplain mismatch))
-                       (not (stage-configs-shaped? (get supplied :environment {}))))]
+                       (not (stage-configs-shaped? (get supplied :environment {}))))
+        unshaped  (not (every? stage-shaped? (:plan/stages plan)))]
     (cond
       unplain   (bind-failure :anomaly/bind-not-plain-data :bind/not-plain-data unplain)
       mismatch  (bind-failure :anomaly/bind-hash-mismatch :bind/mismatch mismatch)
       malformed (bind-failure :anomaly/bind-malformed-environment :bind/malformed :environment)
+      unshaped  (bind-failure :anomaly/bind-malformed-stage :bind/malformed :plan)
       :else     (schema/success :pipeline (bound-pipeline plan supplied resolution-context)))))
 
 (comment

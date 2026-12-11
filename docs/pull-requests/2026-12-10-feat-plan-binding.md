@@ -56,8 +56,13 @@ written that admission hashes.
       that the environment is a map, so `{:env/stages {"Ingest" 42}}` is
       admitted and its hash matches, and merging `42` into the stage
       config would throw. Another shape returns an `:invalid-input`
-      failure whose `:bind/malformed` is `:environment`. Their text is in
-      a new system-locale catalog.
+      failure whose `:bind/malformed` is `:environment`. So does each plan
+      stage's shape: admission's stage schema checks only name, family
+      and dependencies, so a config of `42` or datasets of `:raw` are
+      admitted, and resolution would throw merging into or mapping over
+      them. A config that is not nil or a map, or datasets that are not
+      nil or sequential, return a failure whose `:bind/malformed` is
+      `:plan`. Their text is in a new system-locale catalog.
    2. Only after the check does it interpolate `${VAR}` placeholders in the
       environment, so credentials resolve on the worker and never enter the
       admitted plan or its hash.
@@ -142,7 +147,10 @@ runner keeps its `resolve-pipeline` path.
    5. An admitted environment whose `:env/stages` maps a stage to `42`,
       or is a vector or a set of names, supplied unchanged, is refused
       with `:bind/malformed` `:environment` instead of throwing.
-   6. A plan admitted with `*print-namespace-maps*` true binds with it
+   6. An admitted stage whose config is `42` or `"flat"`, or whose input
+      or output datasets are `:ds/raw` or `7`, is refused with
+      `:bind/malformed` `:plan` instead of throwing.
+   7. A plan admitted with `*print-namespace-maps*` true binds with it
       false, and the reverse. The request's environment, `{:env/stages
       ...}`, prints as `#:env{...}` only when it is true; without #2757's
       pin in content-hash both cases fail as `:bind/mismatch`.
@@ -162,7 +170,7 @@ runner keeps its `resolve-pipeline` path.
    unresolved, the old rule-resolution order, freshly minted stage ids, a
    `:fault` anomaly, a dropped severity, an unchecked severity, an
    unchecked type-check type, unchecked range bounds, an unchecked
-   environment shape and unchecked supplied values each fail a test.
+   environment or stage shape and unchecked supplied values each fail a test.
 5. `resolver-test`: an environment-only pack that is not a map, whose
    `:pack/rules` is a map, a set or a number, or whose rule entries are
    lists of odd and even length, a vector and a string, comes back from

@@ -182,6 +182,19 @@
         (is (= :environment (:bind/malformed result)) (pr-str stages))
         (is (= :invalid-input (get-in result [:anomaly :anomaly/type])) (pr-str stages))))))
 
+(deftest ^{:stratum 2} test-admitted-stage-of-the-wrong-shape-is-refused
+  (testing "given an admitted stage whose config is not a map or whose datasets are not a list → an :invalid-input failure, not a throw"
+    (doseq [[field value] [[:stage/config 42]
+                           [:stage/config "flat"]
+                           [:stage/input-datasets :ds/raw]
+                           [:stage/output-datasets 7]]]
+      (let [shaped   (assoc-in request [:request/pipeline :pipeline/stages 1 field] value)
+            admitted (plan/admit shaped nil)
+            result   (pc/bind-plan admitted (supplied-from shaped) context)]
+        (is (schema/failed? result) (pr-str [field value]))
+        (is (= :plan (:bind/malformed result)) (pr-str [field value]))
+        (is (= :invalid-input (get-in result [:anomaly :anomaly/type])) (pr-str [field value]))))))
+
 (deftest ^{:stratum 2} test-other-environment-or-inputs-are-refused
   (testing "given an environment or inputs other than the admitted ones → an :invalid-input failure naming which"
     (let [admitted (plan/admit request nil)
