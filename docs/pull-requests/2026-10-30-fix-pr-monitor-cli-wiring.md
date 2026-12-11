@@ -354,6 +354,27 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
 38. A role file counts as an earlier session's leftover (`readers/stale-roles`) only when both its size and time and
     its bytes are unchanged. A rewrite that kept the size and the time was taken as stale, so the session's result
     was skipped and cleanup put the old bytes back.
+39. Git runs some programs by name when neither the config nor the environment names one: `ssh` for an ssh remote,
+    `ssh-keygen`, `gpg` or `gpgsm` to sign, `git-remote-http` and `git-remote-https` for an https remote, and
+    `git-receive-pack` and `git-upload-pack` over a local path. Change 33 refused them only when PATH or the exec
+    path itself was in the worktree or a git dir. A PATH directory outside could still hold `ssh` as a link into
+    the checkout, and a session can rewrite its target. The snapshot now resolves each of these programs, listed as
+    `:fix-helpers/implicit-programs` in `config/pr-lifecycle/fix-helpers.edn`, as git does: exec path, then PATH
+    (`fix-helpers/program-path`). It names the program in `worktree-helpers` when it resolves into the worktree or
+    a git dir (`fix-helpers/implicit-inside?`), so approval and admission refuse it. Git looks the name up on the
+    same exec path and PATH, and the compare before the push includes where each resolves and its bytes (change
+    40). The file git runs is therefore the one checked, unless it changes after that compare.
+40. An approved helper outside the worktree can still be rewritten by a session that can write it: by its path, or
+    through a hard link the session creates in the worktree and then removes. The helper's resolved path and the
+    config stay the same, so the snapshot matched, and staging or the push would run the new bytes with the
+    monitor's credentials. The snapshot now holds `:helper-files`: one digest of the real path and the SHA-256 of
+    the bytes of every file the helpers run or name. `fix-helpers/named-files` gives these files: the program as
+    resolved, and each other word naming an existing file, read as in change 33 item 4. They are collected for the
+    config's program keys, the environment's helper commands (change 33 item 8) and the programs of change 39. A
+    rewrite, or another file first on PATH, changes the digest. The compares after the session, before staging,
+    before the commit and before the push then refuse the fix as `:fix-git-config-changed` naming `helper-files`,
+    and at admission the worktree is also quarantined. `fix-config/file-digest` now streams a file's bytes into the
+    digest, instead of decoding the whole file to a string, since a program can be megabytes.
 
 ## Testing Plan
 
@@ -583,7 +604,8 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        `ext::` origin, the fix loop's `ls-remote` fails and the command never runs. `git-change-test` and
        `worktree-persist-commit-test` check that the gate's and the persist commit's git calls carry the option.
     6. `fix-loop-trust-test/a-changed-helper-is-refused-under-truncated-printing-test`: with `*print-length*` 1 at
-       approval and at admission, a changed `core.sshCommand` is refused as `:fix-git-config-changed`.
+       approval and at admission, a changed `core.sshCommand` is refused as `:fix-git-config-changed`, naming
+       `core.sshcommand`.
     7. `git-env-test/push-commit-sends-the-named-commit-test`: with `push.followTags` and an annotated tag on the
        pushed history, the remote gets the commit and no tag; with `push.recurseSubmodules=only`, the remote still
        gets the commit.
@@ -597,6 +619,29 @@ OWNER/MEMBER/COLLABORATOR associations can be trusted.
        layout's files are now executable, as programs on PATH must be.
 
     One mutant per rule and per fix: 28 new; with the earlier ones, 126, all killed.
+20. Changes 39 and 40:
+    1. `fix-helpers-test/named-files-test`: a filter's program and script, a credential helper's
+       `git-credential-<name>` on the exec path, an identity file joined to `-i` and after `-oIdentityFile=`, and a
+       `!` alias's program; nothing for a non-`!` alias, a git boolean or a blank credential helper.
+       `an-implicit-program-linked-into-the-checkout-is-inside-test`: `ssh` linked from a PATH directory outside the
+       checkout to a checkout file resolves inside; the plain one does not.
+    2. `fix-loop-trust-test/ssh-linked-into-the-checkout-is-refused-test`: with no ssh command configured and `ssh`
+       in a PATH directory outside the checkout linked to a checkout file, approval refuses naming `ssh` and records
+       nothing, admission refuses as `:fix-helper-in-worktree` with keys `["ssh"]`, and the file never runs.
+    3. `fix-loop-config-test/ssh-linked-into-the-checkout-in-a-session-is-refused-test`: a session that creates that
+       link is refused before any gate, naming `worktree-helpers` and `helper-files`.
+    4. `fix-loop-config-test/a-helper-file-rewritten-in-a-session-is-refused-test`: a helper file outside the
+       worktree, named as a filter's script, as a filter's program, by `GIT_SSH_COMMAND`, or found as `ssh` on PATH,
+       is rewritten by the session through a hard link it creates in the worktree and then removes. Each case is
+       refused before any gate, naming only `helper-files`, and the rewritten filter never runs.
+
+    One mutant per check, 10 new, all killed: an implicit program never counts as inside; `worktree-helpers`
+    skips the implicit programs; `changed` ignores `helper-files`; the snapshot holds none; `named-files` drops the
+    program, the arguments, or the credential lookup; `helper-files` drops the environment's helpers or the
+    implicit programs; and `file-digest` ignores the content. With the earlier ones, 136, all killed. One earlier
+    mutant, the config fingerprint digesting printed text, survived once `helper-files` existed: its test (item 6
+    of 19) changes `core.sshCommand` from one file to another, which now changes `helper-files` too. That test
+    now also checks that `core.sshcommand` itself is named, and the mutant is killed again.
 
 ## Deployment Plan
 
@@ -649,7 +694,8 @@ staging and before the commit narrow what still runs: a filter it sets between a
 runs there, such as the implementer's `git status` after the session check or `git add` after the compare before
 staging, and a `gpg.program` it sets between the compare before the commit and the commit runs at the commit. It
 can also swap a role file or an agent config file for a link between the cleanup's check and its move.
-Stopping such processes is a separate PR, `fix/agent-session-tree-on-exit`.
+Such a process can also rewrite a helper file (change 40) between the compare before the push and the push, and
+the push then runs the new bytes. Stopping such processes is a separate PR, `fix/agent-session-tree-on-exit`.
 
 ## Known Limits
 
@@ -667,6 +713,16 @@ a glob or a variable, an absolute path with spaces, a bare name the monitor's PA
 helper with a relative script or an option value, and a credential helper installed only as a bare program. Every
 configuration is refused while PATH has an empty, relative or worktree entry. Such a helper or PATH has to be changed
 before the checkout can be approved.
+
+The digests of change 40 cover the files a helper runs or names, not what those load: a script's imports, a
+library, or the contents of a directory it names. They also cover the files git runs for the fix loop's commands,
+not git itself or this process: the snapshot runs git, so it cannot check git first. A session that can write the git
+binary, or another file the
+monitor itself runs, is not caught by it. The remedy is a session that cannot write them.
+
+An update of a file change 39 or 40 digests, such as a package manager upgrading ssh, gpg or git's transport
+programs, changes `helper-files`. The next fix is then refused, and the worktree quarantined, until the operator
+approves the configuration again with `mf pr monitor --approve-config`.
 
 `--approve-config` reads the configuration twice, once for the recorded snapshot and once for the printed values.
 A process that rewrites the configuration between the two reads could show values other than the ones recorded; a
