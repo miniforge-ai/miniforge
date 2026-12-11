@@ -22,7 +22,7 @@
     :required ["path"]
     :properties
     {"path"   {:type "string" :description "File path relative to project root"}
-     "offset" {:type "integer" :description "Line number to start reading from (0-based)"}
+     "offset" {:type "integer" :description "Line number to start reading from (1-based, as in the Read tool; 1 is the first line)"}
      "limit"  {:type "integer" :description "Maximum number of lines to return"}}}}
   :required-params
   {"path" {:check :non-blank :msg "path is required"}}}
