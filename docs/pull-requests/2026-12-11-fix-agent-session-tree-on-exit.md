@@ -291,24 +291,35 @@ There are 4, all killed: the wait drops a pending stop it cannot join (the repor
 at exit instead of at launch (the other reported bug), a failed launch leaves its stop pending, and the wait
 returns at once.
 
-Mutants of code that sends signals were not run: the rule for this machine is that they run in a container
-or not at all. Docker is running now, but the JDK image they need is not pulled yet; that waits on the
-operator. Not run:
+The 8 mutants of code that sends signals ran in a podman container, never on the host: no network, a copy of
+the checkout and the Maven and git caches mounted read-only, and the container's own pid namespace, so a
+signal could reach only the container's processes. The container ran with `--init`, a reaping pid 1 (Known
+Limit 11). Without it, 4 real-process tests fail on the unmutated code. The baseline at f69846c49 passed 28
+tests and 118 assertions in `termination-group-test`, `termination-guard-test`,
+`termination-group-integration-test`, `agent-process-exit-test` and `agent-process-exit-integration-test`.
+Each mutant was applied to the copy, checked to have landed, run, and its file restored byte for byte from the
+checkout. All 8 were killed:
 
-1. `stop-group!` ignores the refusal and signals anyway.
-2. `stop-group!` skips the second listing.
-3. `stop-group!` looks each pid up again with `ProcessHandle/of` before signalling.
-4. `stop-group!` sends no SIGKILL after the grace period.
-5. `signal-handles!` signals handles that are no longer alive.
-6. `agent-processes/start!` adds no exit callback.
-7. `stop-group!` looks the leader's pid up before checking it.
-8. `stop-group!` checks the second listing only for nil.
+1. `stop-group!` ignores the refusal and signals anyway: `a-live-leader-is-refused-test` and
+   `a-leader-without-a-group-pid-is-refused-test`.
+2. `stop-group!` reuses the first listing instead of listing again:
+   `a-second-listing-without-this-process-is-refused-test`.
+3. `signal-handles!` signals a handle looked up again by pid, losing the start-time check: `ownership-test`
+   and `session-test`, whose stub handles record every signal and get none.
+4. `stop-group!` sends no SIGKILL after the grace period: `an-exited-leaders-group-is-stopped-test` and
+   `test-the-exit-stop-waits-for-a-group-stop-in-progress`.
+5. `signal-handles!` signals handles that are no longer alive: `ownership-test` and `session-test`, which see
+   a SIGKILL after the stub died at SIGTERM.
+6. `agent-processes/start!` adds no exit callback: `test-an-exited-agent-leaves-nothing-in-its-group`,
+   `test-the-exit-stop-waits-for-a-group-stop-in-progress` and
+   `test-the-exit-stop-waits-for-a-group-stop-not-yet-begun`.
+7. `stop-group!` reads the leader's state before checking its pid:
+   `a-leader-without-a-group-pid-is-refused-test` throws.
+8. `stop-group!` checks the second listing only for nil:
+   `a-second-listing-without-this-process-is-refused-test`.
 
-By reading the tests, these would make a test above fail: 1 signals the live leader in
-`a-live-leader-is-refused-test`; 4 leaves the child that ignores SIGTERM running; 6 leaves the stub agent's
-processes running; 7 throws on a nil leader; 8 signals the members after an injected listing that lacks this
-process. 2, 3 and 5 change behaviour only when a member exits or a pid is reused during the stop,
-which the tests cannot produce.
+An earlier version of this doc predicted from the tests that 2, 3 and 5 would survive. The run showed
+otherwise: the injected second listing catches 2, and the recording stub handles catch 3 and 5.
 
 ## Related Issues/PRs
 
