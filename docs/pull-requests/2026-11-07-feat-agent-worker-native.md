@@ -62,22 +62,24 @@ expose real capability differences.
    wrapper only handles TERM (a handler, not an ignore, so the harness keeps the default) and then
    records the exit. The signal is `kill -TERM -<id>`, the form busybox ash, dash and bash all read
    as a group; an empty, zero-led, 1 or non-numeric id is refused, since `-0` and `-1` reach far
-   more than the turn. A turn is running while any live, non-zombie member of its group remains:
-   the wrapper until it records the exit, and any tool that ignored TERM and outlived it, which
-   must not be left writing to the workspace while the next turn starts. Only then does the exit
-   file count, since the harness could write it early. The state comes from each thread's
-   `/proc/<pid>/task/<tid>/stat`, not `kill -0`, because a PID 1 that never reaps (such as
-   `tail -f /dev/null`) leaves zombies that `kill -0` still answers, and a process whose leading
-   thread ended shows as a zombie in its own stat while its other threads run. The status line always
-   exits zero, so a nonzero exit is returned as `status-failed` with its stderr, not read as an
-   unsettled turn. A launch whose inputs fail to move started nothing, so it removes its claim and
-   staged inputs and exits 1, and a retry can launch. A read the provider reports as `:not-found`
-   counts as absent only once a probe in the environment finds nothing there and finds the nearest
-   existing ancestor a directory it can search (a path under an unsearchable directory also tests
-   as missing), since a provider can report other read failures that way; any other answer returns
-   the read failure. A process that leaves the group itself
-   (its own `setsid`) is not
-   tracked; releasing the environment is what stops it.
+   more than the turn. A turn is running while any live, non-zombie member of its group remains: the
+   wrapper until it records the exit, and any tool that ignored TERM and outlived it, which must not
+   be left writing to the workspace while the next turn starts. Only then does the exit file count,
+   since the harness could write it early. The state comes from each thread's
+   `/proc/<pid>/task/<tid>/stat`, not `kill -0`, because a PID 1 that never reaps (such as `tail -f
+   /dev/null`) leaves zombies that `kill -0` still answers, and a process whose leading thread ended
+   shows as a zombie in its own stat while its other threads run. The scan reads with shell
+   builtins, so it starts no process, and finds no member only when the pid namespace's last
+   allocated pid (`/proc/loadavg`) did not change during it; otherwise a tool forked mid-scan, after
+   the listed members exited, goes unseen. A stat that cannot be read while its task remains, a
+   missing `/proc`, or five scans that never settle exit nonzero, which is returned as
+   `status-failed` with its stderr, not read as an unsettled turn. A launch whose inputs fail to
+   move started nothing, so it removes its claim and staged inputs and exits 1, and a retry can
+   launch. A read the provider reports as `:not-found` counts as absent only once a probe in the
+   environment finds nothing there and finds the nearest existing ancestor a directory it can search
+   (a path under an unsearchable directory also tests as missing), since a provider can report other
+   read failures that way; any other answer returns the read failure. A process that leaves the
+   group itself (its own `setsid`) is not tracked; releasing the environment is what stops it.
    A failed status line or stream read is returned as it is: inspect, usage and steering do not
    turn it into an unknown state, an empty stream or `native-session-unknown`. Only a stream not
    written yet (`:not-found`) reads as empty.

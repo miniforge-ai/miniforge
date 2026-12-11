@@ -77,7 +77,7 @@
       (str/starts-with? script "test -n") (if (= :credential missing) not-found ok)
       (str/includes? script "while [ ! -e") (if (and (= :stream-present missing) (str/includes? script "out.jsonl")) not-found ok)
       (str/includes? script "& p=$!") (if (= :pid missing) ok (assoc ok :exec/stdout (str harness-pid "\n")))
-      (str/starts-with? script "for f in /proc") (case missing
+      (str/starts-with? script "[ -d /proc/self/task ]") (case missing
                                                    :status (anomaly/anomaly :timeout "status exec timed out" {})
                                                    :status-exit {:exec/exit 2 :exec/stdout "" :exec/stderr "sh: cannot read /proc"}
                                                    (assoc ok :exec/stdout completed-exit))

@@ -48,6 +48,11 @@
   "Where a turn's first launch records the wrapper's pid, under the `launch/` directory that claims the turn."
   "launch/pid")
 
+(def ^{:stratum 0} status-scans
+  "How many scans of the process table the status line makes before it
+   gives up on one that no process creation interrupted."
+  5)
+
 (def ^{:stratum 0} claimed-exit
   "Exit status of a launch line that found its turn claimed and no pid
    recorded yet: the claiming launch may still start the harness."
@@ -99,11 +104,23 @@
    one early. A PID 1 that never reaps leaves zombies, so the state is read
    from each thread's `/proc/<pid>/task/<tid>/stat` after its command name,
    not from `kill -0`; a process whose leading thread ended shows as a
-   zombie in its own stat while its other threads still run."
+   zombie in its own stat while its other threads still run. A stat that
+   cannot be read while its task remains fails the line, so an unreadable
+   member never counts as gone. The scan reads with shell builtins, so it
+   starts no process, and counts as finding no member only when the pid
+   namespace's last allocated pid (`/proc/loadavg`) is the same before and
+   after it: a tool forked during the scan, after the members listed at its
+   start had exited, would otherwise go unseen. A scan that never settles
+   fails the line."
   [dir pid]
-  (str "for f in /proc/[0-9]*/task/[0-9]*/stat; do t=$(cat \"$f\" 2>/dev/null) || continue; set -- ${t##*) }; "
-       "if [ \"$3\" = " (quote-arg pid) " ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done; "
-       "if [ -f " (quote-arg (turn-file dir "exit")) " ]; then cat " (quote-arg (turn-file dir "exit")) "; else echo gone; fi"))
+  (let [exit-file (quote-arg (turn-file dir "exit"))]
+    (str "[ -d /proc/self/task ] || exit 1; n=0; while :; do read -r _ _ _ _ a < /proc/loadavg || exit 1; "
+         "for f in /proc/[0-9]*/task/[0-9]*/stat; do "
+         "if ! read -r t 2>/dev/null < \"$f\"; then [ -e \"${f%/stat}\" ] && exit 1; continue; fi; set -- ${t##*) }; "
+         "if [ \"$3\" = " (quote-arg pid) " ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done; "
+         "read -r _ _ _ _ b < /proc/loadavg || exit 1; [ \"$a\" = \"$b\" ] && break; n=$((n+1)); "
+         "[ \"$n\" -lt " status-scans " ] || { echo 'the process table kept changing' >&2; exit 1; }; done; "
+         "if [ -f " exit-file " ]; then cat " exit-file "; else echo gone; fi")))
 
 (defn ^{:stratum 1} cancel-script
   "Signal the turn's whole process group, whose id is the wrapper `pid`, so

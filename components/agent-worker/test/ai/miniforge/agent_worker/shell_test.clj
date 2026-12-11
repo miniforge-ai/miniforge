@@ -101,8 +101,15 @@
     (is (= :state/running (:status/state (shell/status-of "running"))))
     (is (= :state/unknown (:status/state (shell/status-of "gone"))))
     (is (= :state/unknown (:status/state (shell/status-of nil)))))
-  (is (str/starts-with? (shell/status-script "/w/d" "42") "for f in /proc/[0-9]*/task/[0-9]*/stat; do"))
-  (is (str/includes? (shell/status-script "/w/d" "42") "if [ \"$3\" = '42' ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done;")))
+  (let [status (shell/status-script "/w/d" "42")]
+    (is (str/starts-with? status "[ -d /proc/self/task ] || exit 1;"))
+    (is (str/includes? status "read -r _ _ _ _ a < /proc/loadavg || exit 1; for f in /proc/[0-9]*/task/[0-9]*/stat; do"))
+    (is (str/includes? status "if ! read -r t 2>/dev/null < \"$f\"; then [ -e \"${f%/stat}\" ] && exit 1; continue; fi;")
+        "a stat it cannot read while its task remains fails the line")
+    (is (str/includes? status "if [ \"$3\" = '42' ] && [ \"$1\" != Z ]; then echo running; exit 0; fi; done;"))
+    (is (str/includes? status "read -r _ _ _ _ b < /proc/loadavg || exit 1; [ \"$a\" = \"$b\" ] && break;")
+        "no member counts only when nothing was created during the scan")
+    (is (not (str/includes? status "$(cat")) "the scan itself starts no process")))
 
 (deftest ^{:stratum 0} test-credential-check-names-only-safe-variables
   (is (= "test -n \"${A_KEY:-}${B_TOKEN:-}\"" (shell/credential-script #{"B_TOKEN" "A_KEY" "x;rm -rf /"}))))

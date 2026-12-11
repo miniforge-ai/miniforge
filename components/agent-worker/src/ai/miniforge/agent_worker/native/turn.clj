@@ -103,9 +103,10 @@
       (conj :anomalies.agent-worker/cancel-tool-missing))))
 
 (defn ^{:stratum 1} status
-  "The turn's Status, or the failure: the status line always exits zero, so
-   a nonzero exit is returned with its stderr rather than read as an unknown
-   state."
+  "The turn's Status, or the failure: the status line exits nonzero only
+   when it cannot tell (no `/proc`, a stat it cannot read, a scan that never
+   settles), so that exit is returned with its stderr rather than read as an
+   unknown state."
   [handle session]
   (let [[dir pid] (shell/split-ref (:session/process-ref session))
         result (run-script! handle (shell/status-script dir pid))]
