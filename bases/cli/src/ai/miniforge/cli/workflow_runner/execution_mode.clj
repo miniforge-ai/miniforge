@@ -63,21 +63,33 @@
    config. Throws an :anomalies/incorrect anomaly for an unknown mode, and
    an :anomalies/forbidden anomaly when the config requires governed
    execution and the run would execute otherwise. The runners call it
-   before workflow setup."
-  [opts]
-  (let [{:keys [execution-mode refused] :as resolved}
-        (resolve-mode opts (config-interface/user-config-requires-governed?))]
-    (when (contains? resolved :unknown)
-      (response/throw-anomaly! :anomalies/incorrect
-                               (messages/t :workflow-runner/unknown-execution-mode
-                                           {:mode (pr-str (:unknown resolved))})
-                               {:execution-mode (:unknown resolved)}))
-    (when refused
-      (response/throw-anomaly! :anomalies/forbidden
-                               (messages/t :workflow-runner/governed-required
-                                           {:mode (name refused)})
-                               {:execution-mode refused}))
-    execution-mode))
+   before workflow setup.
+
+   A path that runs its agents only in a host worktree passes
+   `host-only-message-key`: a run that would be governed (asked for with
+   --execution-mode, or required by the config) then throws an
+   :anomalies/unsupported anomaly with that catalog message, instead of
+   running a governed run's agents on the host. Such a path calls it
+   before it creates an LLM client."
+  ([opts] (allowed-mode! opts nil))
+  ([opts host-only-message-key]
+   (let [{:keys [execution-mode refused] :as resolved}
+         (resolve-mode opts (config-interface/user-config-requires-governed?))]
+     (when (contains? resolved :unknown)
+       (response/throw-anomaly! :anomalies/incorrect
+                                (messages/t :workflow-runner/unknown-execution-mode
+                                            {:mode (pr-str (:unknown resolved))})
+                                {:execution-mode (:unknown resolved)}))
+     (when refused
+       (response/throw-anomaly! :anomalies/forbidden
+                                (messages/t :workflow-runner/governed-required
+                                            {:mode (name refused)})
+                                {:execution-mode refused}))
+     (when (and host-only-message-key (= :governed execution-mode))
+       (response/throw-anomaly! :anomalies/unsupported
+                                (messages/t host-only-message-key)
+                                {:execution-mode execution-mode}))
+     execution-mode)))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

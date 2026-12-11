@@ -21,6 +21,10 @@
    on stdin, and one that does not stream."
   [:claude :codex :cursor])
 
+(def ^{:stratum 0} every-cli-backend
+  "Every backend that runs an agent CLI: all but the HTTP ones."
+  (->> llm/backends (remove (fn [[_ config]] (= "http" (:cmd config)))) keys sort vec))
+
 (def ^{:stratum 0} refused-subtype :anomalies.llm/host-exec-refused)
 
 (defn- ^{:stratum 0} call!
@@ -44,14 +48,14 @@
     (throw (ex-info "host start reached" {::host-start true}))))
 
 (defn- ^{:stratum 0} capsule-client
-  "A governed claude client whose capture exec function runs in a task
+  "A governed `backend` client whose capture exec function runs in a task
    capsule; `executed` records each command the capsule runs."
-  [executed]
+  [executed backend]
   (let [execute! (fn [_executor _env-id cmd _opts]
                    (swap! executed conj cmd)
                    {:data {:stdout (completion/mock-claude-output "ok" 0) :stderr "" :exit-code 0}})]
     (llm/governed-client
-     (llm/create-client {:backend :claude
+     (llm/create-client {:backend backend
                          :exec-fn (llm/capsule-exec-fn execute! ::executor "env-1" "/workspace")}))))
 
 (defn- ^{:stratum 0} capsule-stream-client
@@ -100,7 +104,7 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} test-governed-cli-calls-start-no-host-process
-  (doseq [backend cli-backends
+  (doseq [backend every-cli-backend
           kind [:complete :stream]]
     (testing (str "given a governed " (name backend) " client, " (name kind) " → refused, nothing started")
       (let [{:keys [response starts]} (run-recorded (llm/governed-client (llm/create-client {:backend backend}))
@@ -122,16 +126,22 @@
 (deftest ^{:stratum 2} test-a-capsule-exec-function-runs-a-governed-call
   (testing "given a governed client whose exec function runs in the capsule → the capsule runs the call"
     (let [executed (atom [])
-          {:keys [response starts]} (run-recorded (capsule-client executed) :complete)]
+          {:keys [response starts]} (run-recorded (capsule-client executed :claude) :complete)]
       (is (true? (:success response)))
       (is (= "ok" (:content response)))
       (is (= "claude" (ffirst @executed)))
       (is (empty? starts))))
   (testing "given the same client streaming → refused: its stream exec function is the host one"
     (let [executed (atom [])
-          {:keys [response starts]} (run-recorded (capsule-client executed) :stream)]
+          {:keys [response starts]} (run-recorded (capsule-client executed :claude) :stream)]
       (is (refused? response))
       (is (empty? @executed))
+      (is (empty? starts))))
+  (testing "given such a cursor client streaming → the capsule runs it: cursor does not stream"
+    (let [executed (atom [])
+          {:keys [response starts]} (run-recorded (capsule-client executed :cursor) :stream)]
+      (is (not (refused? response)))
+      (is (= "agent" (ffirst @executed)))
       (is (empty? starts)))))
 
 (deftest ^{:stratum 2} test-a-refused-call-adds-nothing-to-the-usage-ledger
