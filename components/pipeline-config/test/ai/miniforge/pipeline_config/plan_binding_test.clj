@@ -166,6 +166,7 @@
       (doseq [[field other]
               [[:inputs (assoc-in supplied [:inputs :s] #{1 1.0})]
                [:inputs (assoc-in supplied [:inputs :at] #{(java.time.Instant/ofEpochMilli 0) (java.util.Date. 0)})]
+               [:inputs (assoc-in supplied [:inputs :m] #{['z 3384305661] ['a/b 689403205] [true 2737266358]})]
                [:environment (assoc-in supplied [:environment :state] (atom 0))]]]
         (let [result (pc/bind-plan admitted other context)]
           (is (schema/failed? result) (pr-str other))

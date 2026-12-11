@@ -45,7 +45,8 @@ written that admission hashes.
       first pass admission's value checks, through the new
       `pipeline-plan/plain-value?`: content hashing collapses some
       distinct values (`#{1 1.0}` prints as `#{1.0}`, so it hashed like an
-      admitted `#{1.0}`) and throws on others. A failing value returns an
+      admitted `#{1.0}`), throws on others, and orders a set whose vectors
+      mix kinds in one position by insertion. A failing value returns an
       `:invalid-input` schema failure whose `:bind/not-plain-data` names
       the field. Each must then content-hash to the plan's `:plan/hashes`
       entry. An absent value hashes as an empty map, as admission hashed
@@ -141,7 +142,9 @@ runner keeps its `resolve-pipeline` path.
       naming the field.
    4. Inputs of `#{1 1.0}` against an admitted `#{1.0}` (same hash), inputs
       with an Instant and a Date for one moment in a set (hashing throws),
-      and an environment holding an atom are each refused as
+      inputs holding `#{[z 3384305661] [a/b 689403205] [true 2737266358]}`
+      (ordered by insertion), and an environment holding an atom are each
+      refused as
       `:invalid-input` with `:bind/not-plain-data` naming the field. The
       admitted `#{1.0}` itself binds.
    5. An admitted environment whose `:env/stages` maps a stage to `42`,
