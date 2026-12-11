@@ -28,7 +28,7 @@
   (:import
    [java.io File]
    [java.nio.file Files]
-   [java.nio.file.attribute PosixFilePermissions]))
+   [java.nio.file.attribute FileAttribute PosixFilePermissions]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -51,18 +51,28 @@
     (doseq [mode ["rw-------" "r--------"]]
       (let [adapter (ci/load-signed-reference-adapter (directory-file (pr-str f/directory) mode)
                                                       {:now (constantly f/t0)})]
-        (is (= "app-a" (:identity/caller (ci/authenticate adapter (f/as "app-a" "alice")))) mode)))))
+        (is (= "app-a" (:identity/caller (ci/authenticate adapter (f/as "app-a" "alice")))) mode))))
+  (testing "given a link to such a file, as a Secret volume mounts it → the link is followed and the file loads"
+    (let [target (directory-file (pr-str f/directory) "r--------")
+          link (doto (File. (str (.getPath target) ".link")) (.deleteOnExit))]
+      (Files/createSymbolicLink (.toPath link) (.toPath target) (make-array FileAttribute 0))
+      (is (not (anomaly/anomaly? (ci/load-signed-reference-adapter link)))))))
 
 (deftest ^{:stratum 1} test-a-file-others-may-use-is-refused
   (testing "given a file its group or others may read, write or run → exposed, naming those permissions"
     (doseq [[mode named] [["rw-r--r--" ["GROUP_READ" "OTHERS_READ"]]
                           ["rw----r--" ["OTHERS_READ"]]
                           ["rw--w----" ["GROUP_WRITE"]]
+                          ["rw---x---" ["GROUP_EXECUTE"]]
+                          ["rw-----w-" ["OTHERS_WRITE"]]
                           ["rw------x" ["OTHERS_EXECUTE"]]]]
       (let [refusal (ci/load-signed-reference-adapter (directory-file (pr-str f/directory) mode))]
         (is (= :anomalies.caller-identity/exposed-directory (anomaly/subtype refusal)) mode)
         (is (= named (get-in refusal [:anomaly/data :permissions])) mode)
-        (is (not (key-in? refusal)) mode)))))
+        (is (not (key-in? refusal)) mode))))
+  (testing "given a file others may read that is not EDN → exposed, so it is refused before it is read"
+    (is (= :anomalies.caller-identity/exposed-directory
+           (anomaly/subtype (ci/load-signed-reference-adapter (directory-file "{" "rw-r--r--")))))))
 
 (deftest ^{:stratum 1} test-a-file-that-does-not-load-is-not-quoted
   (testing "given a path whose permissions cannot be read → unreadable, never owner-only"
@@ -75,4 +85,5 @@
     (let [text (str "{:directory/signing-keys {\"app-a\" 0" (get f/signing-keys "app-a") "}}")
           refusal (ci/load-signed-reference-adapter (directory-file text "rw-------"))]
       (is (= :anomalies.caller-identity/unreadable-directory (anomaly/subtype refusal)))
-      (is (not (key-in? refusal))))))
+      (is (not (key-in? refusal)))
+      (is (not (key-in? (ci/load-reference-adapter (directory-file text "rw-------"))))))))

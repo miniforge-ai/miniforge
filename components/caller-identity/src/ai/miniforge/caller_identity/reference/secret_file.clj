@@ -16,11 +16,11 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.caller-identity.reference.secret-file
-  "Reading a directory file that holds signing keys. A file whose permissions grant
-   anything to group or others is refused before it is read, as ssh refuses a private
-   key others can read. Which user owns it is not checked, and the check reads the path
-   before the file is opened, so the directory holding it must be writable only by the
-   service's user. On Kubernetes, mount it from a Secret with `defaultMode` 0400."
+  "Reading a directory file that holds signing keys. A file whose POSIX permissions
+   grant anything to group or others is refused before it is read, as ssh refuses a
+   private key others can read. The file's owner and ACLs are not checked, and the path
+   is checked before the file is opened; the PR doc's Known Limits say what the
+   deployment must then ensure."
   (:require
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.caller-identity.reference.directory :as directory]
@@ -60,13 +60,10 @@
 ;------------------------------------------------------------------------------ Layer 2
 
 (defn ^{:stratum 2} read-edn
-  "The directory in the EDN file at `path`, once its permissions pass `owner-only`. A
-   file that does not read is refused without the reader's message, which can quote
-   the text it stopped at, a key included."
+  "The directory in the EDN file at `path`, once its permissions pass `owner-only`."
   [path]
   (anomaly/let-ok [_ (owner-only path)]
-    (let [found (directory/read-edn path)]
-      (if (anomaly/anomaly? found) (update found :anomaly/data dissoc :message) found))))
+    (directory/read-edn path)))
 
 (comment
   (exposed "directory.edn")

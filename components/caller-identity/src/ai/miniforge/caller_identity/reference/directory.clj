@@ -88,7 +88,8 @@
            value
            (unreadable {:problem :directory/more-than-one-form}))))
      (catch Error _ (throw+))
-     (catch Object _ (unreadable {:message (ex-message (:throwable &throw-context))})))))
+     ;; Not the reader's message: it can quote the text it stopped at, a signing key included.
+     (catch Object _ (unreadable {})))))
 
 ;------------------------------------------------------------------------------ Layer 1
 

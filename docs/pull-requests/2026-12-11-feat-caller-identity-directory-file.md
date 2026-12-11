@@ -30,48 +30,64 @@ Adapter: `caller-identity` only. Base branch: `feat/caller-identity-signed-reque
    1. `exposed`: the permissions group and others hold on the file, following links; `unreadable-directory` when
       they cannot be read, as on a file system without POSIX permissions.
    2. `owner-only`: nil, or `exposed-directory` naming those permissions.
-   3. `read-edn`: the directory once `owner-only` passes. A file that does not read is `unreadable-directory`
-      without the reader's message, which can quote the text it stopped at, a key included.
-2. `interface`: `load-signed-reference-adapter`, `signed-reference-adapter` over the file's directory.
-3. Messages: `exposed-directory`.
+   3. `read-edn`: the directory once `owner-only` passes.
+2. `reference/directory`: a file that does not read is `unreadable-directory` holding only its path, not the
+   reader's message, which can quote the text it stopped at, a key included. This covers `load-reference-adapter`
+   too, whose directory may now hold keys.
+3. `interface`: `load-signed-reference-adapter`, `signed-reference-adapter` over the file's directory.
+4. Messages: `exposed-directory`.
 
 ## Design Notes
 
 1. Required file permissions: mode 0600 or 0400. Group and other bits must all be clear; the owner's bits are not
-   checked. On Kubernetes, mount the file from a Secret with `defaultMode: 0400`.
+   checked. See Known Limits for what the mode check leaves to the deployment.
 2. A file whose permissions cannot be read is refused, not trusted.
 
 ## Known Limits
 
-1. The file's owner is not checked. A file another user owns with mode 0600 loads only if the service can read it,
-   which it then cannot unless it runs as that user.
-2. The permissions are read by path before the file is opened, so a user who can write the directory holding the
-   file can swap it between the two. The directory must be writable only by the service's user, as a Secret volume
-   is.
+The check reads POSIX permission bits by path. What it does not cover, the deployment must:
+
+1. The file's owner is not checked. A service running as root, or with `CAP_DAC_OVERRIDE`, loads a 0600 file
+   another user owns, and that user can rewrite the keys.
+2. ACLs are not checked. On macOS an ACL can grant others read while the mode bits stay 0600, and the file loads.
+   On Linux an ACL's mask shows in the group bits, so it is refused.
+3. The permissions are read before the file is opened, so a user who can write any directory on the file's
+   resolved path can swap it between the two. Every such directory must be writable only by the service's user.
+4. Kubernetes: with an `fsGroup`, the kubelet adds group read to Secret files, so `defaultMode: 0400` arrives as
+   0440 and is refused. Without one, a non-root service cannot read the root-owned file. Running as root reads it.
+   I have not checked this on a cluster; the deployable composition PR settles how the file is mounted.
 
 ## Testing Plan
 
 1. `secret_file_test`:
    1. Modes 0600 and 0400 load, and the adapter authenticates a signed request.
-   2. Modes 0644, 0604, 0620 and 0601 are `exposed-directory`, naming the permissions, with no key in the refusal.
-   3. A path whose permissions cannot be read is `unreadable-directory` from `owner-only` itself.
-   4. A missing file is unreadable; a file whose reader error would quote a key is refused without it.
-2. Counts: 27 tests, 193 assertions, 0 failures across all eight caller-identity test namespaces, run as the
+   2. Modes 0644, 0604, 0620, 0610, 0602 and 0601 are `exposed-directory`, naming the permissions, with no key in
+      the refusal. A file others may read that is not EDN is `exposed-directory`, so the check comes first.
+   3. A link to an owner-only file, as a Secret volume mounts one, is followed and loads.
+   4. A path whose permissions cannot be read is `unreadable-directory` from `owner-only` itself.
+   5. A missing file is unreadable; a file whose reader error would quote a key is refused without it, by the
+      signed loader and by `load-reference-adapter`.
+2. Counts: 27 tests, 202 assertions, 0 failures across all eight caller-identity test namespaces, run as the
    mutant runner's baseline through the shared lock.
-3. Mutants: 5 of 5 caught. Numbers 22 to 24 and 27 ran with #2843's set and move here with the code they test;
-   34 came from a fresh review, which found that no test reached `exposed`'s refusal directly.
+3. Mutants: 9 of 9 caught. Numbers 22, 24 and 27 ran with #2843's set and move here with the code they test; 23
+   now mutates `directory/read-edn`, where the reader's message is dropped. Numbers 34 to 38 came from fresh
+   reviews, which found modes, the check's order, links and an unreadable-permission path that no test pinned.
 
    | # | Mutant | File | Result |
    |---|---|---|---|
    | 22 | exposed: group and other permissions are not read | `reference/secret_file.clj` | caught |
-   | 23 | read-edn: the reader's message is kept | `reference/secret_file.clj` | caught |
    | 24 | read-edn: no permission check | `reference/secret_file.clj` | caught |
    | 27 | load-signed-reference-adapter: reads without the permission check | `interface.clj` | caught |
    | 34 | exposed: permissions that cannot be read count as none | `reference/secret_file.clj` | caught |
+   | 23 | directory/read-edn: the reader message is kept | `reference/directory.clj` | caught |
+   | 35 | exposed: others may write | `reference/secret_file.clj` | caught |
+   | 36 | exposed: the group may run | `reference/secret_file.clj` | caught |
+   | 37 | read-edn: read before the permission check | `reference/secret_file.clj` | caught |
+   | 38 | exposed: links are not followed | `reference/secret_file.clj` | caught |
 
 ## Size
 
-107 reportable lines of 600 against #2843's branch, by `bb pr-budget`, in one commit.
+117 reportable lines of 600 against #2843's branch, by `bb pr-budget`, in two commits: the loader (107) and the review fixes.
 
 ## Deployment Plan
 
