@@ -88,9 +88,9 @@ itself.
       8. A detection check reading through the sink that appended.
    2. Not caught: deleting only the newest entry instead of the two
       newest. No adapter here detects one deletion and misses two.
-   3. The first run left five uncaught. One roundtrip read repeated
-      another and was removed; the broken and caching sinks in item 1
-      were added for the rest.
+   3. The first run left five uncaught. One mutated a roundtrip read
+      that repeated another, and that read was removed. The broken and
+      caching sinks in item 1 catch three more. The fifth is item 2.2.
 3. The existing `interface_test.clj` passes unchanged.
 
 ## Deployment Plan
