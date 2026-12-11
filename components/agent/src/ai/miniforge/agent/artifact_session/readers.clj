@@ -84,12 +84,19 @@
 (defn ^{:stratum 0} replace-file!
   "Write `content` (bytes) to `f` through a temp file in its directory,
    then move that over `f` atomically. The move replaces the entry `f`
-   names, a link included, and never writes through it."
+   names, a link included, and never writes through it. A regular file
+   there keeps its POSIX permissions, read without following a link, so a
+   tracked 0755 file does not come back as the temp file's 0600."
   [f content]
   (let [^Path dir (fs/path (fs/create-dirs (fs/parent f)))
+        nofollow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])
+        perms (when (and (contains? (.supportedFileAttributeViews (.getFileSystem dir)) "posix")
+                         (Files/isRegularFile (fs/path f) nofollow))
+                (Files/getPosixFilePermissions (fs/path f) nofollow))
         tmp       (Files/createTempFile dir ".restore-" ".tmp" (make-array FileAttribute 0))]
     (try+
      (Files/write tmp ^bytes content (make-array OpenOption 0))
+     (some->> perms (Files/setPosixFilePermissions tmp))
      (Files/move tmp (fs/path f) (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING
                                                          StandardCopyOption/ATOMIC_MOVE]))
      (finally (Files/deleteIfExists tmp)))))

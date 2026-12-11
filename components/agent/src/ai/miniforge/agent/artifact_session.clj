@@ -33,10 +33,12 @@
    [ai.miniforge.agent.artifact-session.parsing :as parsing]
    [ai.miniforge.agent.artifact-session.readers :as readers]
    [ai.miniforge.agent.file-artifacts :as file-artifacts]
+   [ai.miniforge.agent.messages :as msg]
    [ai.miniforge.agent.tool-supervisor :as tool-supervisor]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.llm.interface :as llm]
+   [babashka.fs :as fs]
    [cheshire.core :as json]
-   [clojure.java.io :as io]
    [clojure.string :as str]
    [malli.core :as m]
    [slingshot.slingshot :refer [try+]])
@@ -307,6 +309,11 @@
   [config-root f]
   (some? (readers/linked-entry (or config-root (System/getProperty "user.dir")) f)))
 
+(defn ^{:stratum 0} allowlist-refused?
+  "True when `response` is `cursor-allowlist-refusal`'s."
+  [response]
+  (= "cursor-allowlist-linked" (get-in response [:error :type])))
+
 (def ^{:stratum 0} cleanup-codex-mcp-config!
   "Alias of `cli-config/cleanup-codex-mcp-config!`."
   cli-config/cleanup-codex-mcp-config!)
@@ -535,7 +542,9 @@
    (`readers/restore-role-files!`); `run-session` has read them by then.
    A config file with a link on its path now (`linked-config?`) is left
    as it is: its restore, and the cleanup that would delete or rewrite
-   it, would follow the link out of the worktree.
+   it, would follow the link out of the worktree. The session directory,
+   which holds them when there is no workdir, is deleted without
+   following links (`fs/delete-tree`).
 
    Arguments:
    - session - Session map from create-session!"
@@ -552,12 +561,9 @@
         (str/ends-with? path "mcp.json") (cleanup-cursor-mcp-config! path)
         (str/ends-with? path "cli.json") (cleanup-cursor-permissions!
                                            path (get-in (:mcp-config-restore session) [path :original])))))
-  ;; Delete temp session directory
-  (try
-    (let [dir (io/file (:dir session))]
-      (doseq [f (reverse (file-seq dir))]
-        (.delete ^java.io.File f)))
-    (catch Exception _ nil)))
+  (try+
+   (fs/delete-tree (:dir session))
+   (catch Object _ nil)))
 
 (defn ^{:stratum 1} validate-session
   "Validate a session map against the Session schema.
@@ -622,6 +628,22 @@
      :codex-answer-log answer-log}))
 
 ;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} cursor-allowlist-refusal
+  "Install the role's Cursor allowlist (`write-cursor-permissions-for-session!`)
+   and return nil; or, when `llm-client` runs Cursor in a host session and
+   `.cursor/cli.json` has a link on its path, a failed LLM response the
+   caller returns instead of running Cursor, which would read the linked
+   file with `--force`."
+  [session llm-client disallowed-tools]
+  (when (and (nil? (write-cursor-permissions-for-session! session disallowed-tools))
+             (not (:capsule? session))
+             (= :cursor (llm/client-backend llm-client)))
+    (let [path    (str (cli-config/cursor-permissions-file (:config-root session)))
+          message (msg/t :artifact-session/cursor-allowlist-linked {:path path})]
+      {:success false
+       :error   {:type "cursor-allowlist-linked" :message message}
+       :anomaly (anomaly/anomaly :conflict message {:path path})})))
 
 (defmacro ^{:stratum 2} with-artifact-session
   "Execute body with an artifact session, returning the artifact if found.

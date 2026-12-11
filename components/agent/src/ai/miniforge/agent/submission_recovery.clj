@@ -15,7 +15,6 @@
 ;; WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
-
 (ns ai.miniforge.agent.submission-recovery
   "Agent-agnostic recovery for the 'produced prose but submitted no artifact'
    failure mode.
@@ -39,7 +38,9 @@
    [ai.miniforge.agent.artifact-session :as artifact-session]
    [ai.miniforge.llm.interface :as llm]))
 
-(def ^:private recoverable-error-types
+;------------------------------------------------------------------------------ Layer 0
+
+(def ^{:stratum 0} ^:private recoverable-error-types
   "Backend error classes whose stdout still holds the agent's work, so a
    submission-only retry can recover it.
 
@@ -48,7 +49,38 @@
    retry re-sends an over-budget prompt — so it must terminate, not retry."
   #{"adaptive_timeout" "cli_error"})
 
-(defn submission-retry?
+(defn ^{:stratum 0} run-recovery-session
+  "Run ONE short submission-only retry turn and return its RAW session channels
+   `{:llm-result :artifact :worktree-artifacts :context-misses
+     :pre-session-snapshot :session-mode}`. The caller re-normalizes
+   (role-specific — e.g. the implementer also re-collects its file artifact).
+
+   `opts`:
+     :context          execution context (threaded into `with-session`)
+     :llm-client       resolved LLM client for the role
+     :retry-prompt     the role's submission-only prompt (prior content folded in)
+     :effective-system the same base+addendum system prompt as the main turn,
+                       so the retry enforces the identical compiled policy pack
+     :on-chunk         optional streaming callback (pings the watchdog)
+     :mcp-opts-fn      (fn [session] -> mcp-opts) — builds the per-role session
+                       opts (model, disallowed-tools, budget, turn cap, workdir),
+                       whose disallowed-tools also go into Cursor's allowlist
+                       (`artifact-session/cursor-allowlist-refusal`)"
+  [{:keys [context llm-client retry-prompt effective-system on-chunk mcp-opts-fn]}]
+  (artifact-session/with-session context
+    (fn [session]
+      (let [mcp-opts (mcp-opts-fn session)
+            opts     (merge {:system effective-system} mcp-opts)
+            refusal  (artifact-session/cursor-allowlist-refusal
+                      session llm-client (:disallowed-tools mcp-opts))]
+        (cond
+          refusal  refusal
+          on-chunk (llm/chat-stream llm-client retry-prompt on-chunk opts)
+          :else    (llm/chat llm-client retry-prompt opts))))))
+
+;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} submission-retry?
   "True when an agent turn produced usable content but delivered NO artifact
    (no submitted structured artifact AND no parseable final-message content),
    so a short submission-only retry can recover the work already present in the
@@ -74,27 +106,3 @@
           (and (not (llm/success? llm-response))
                (seq (:stdout err))
                (contains? recoverable-error-types (:type err)))))))
-
-(defn run-recovery-session
-  "Run ONE short submission-only retry turn and return its RAW session channels
-   `{:llm-result :artifact :worktree-artifacts :context-misses
-     :pre-session-snapshot :session-mode}`. The caller re-normalizes
-   (role-specific — e.g. the implementer also re-collects its file artifact).
-
-   `opts`:
-     :context          execution context (threaded into `with-session`)
-     :llm-client       resolved LLM client for the role
-     :retry-prompt     the role's submission-only prompt (prior content folded in)
-     :effective-system the same base+addendum system prompt as the main turn,
-                       so the retry enforces the identical compiled policy pack
-     :on-chunk         optional streaming callback (pings the watchdog)
-     :mcp-opts-fn      (fn [session] -> mcp-opts) — builds the per-role session
-                       opts (model, disallowed-tools, budget, turn cap, workdir)"
-  [{:keys [context llm-client retry-prompt effective-system on-chunk mcp-opts-fn]}]
-  (artifact-session/with-session context
-    (fn [session]
-      (let [mcp-opts (mcp-opts-fn session)
-            opts     (merge {:system effective-system} mcp-opts)]
-        (if on-chunk
-          (llm/chat-stream llm-client retry-prompt on-chunk opts)
-          (llm/chat llm-client retry-prompt opts))))))

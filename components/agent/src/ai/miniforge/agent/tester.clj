@@ -141,13 +141,14 @@
         mcp-opts (assoc (artifact-session/session->mcp-opts session budget-usd max-turns)
                         :disallowed-tools tester-disallowed-tools)]
     ;; Carry the role disallow-list into the Cursor backend's permission
-    ;; allowlist (Claude/Codex honor :disallowed-tools per-invocation).
-    (artifact-session/write-cursor-permissions-for-session! session tester-disallowed-tools)
-    (if on-chunk
-      (llm/chat-stream llm-client user-prompt on-chunk
-                       (merge {:system @tester-system-prompt} mcp-opts))
-      (llm/chat llm-client user-prompt
-                (merge {:system @tester-system-prompt} mcp-opts)))))
+    ;; allowlist (Claude/Codex honor :disallowed-tools per-invocation), or
+    ;; return the refusal when it cannot be installed.
+    (or (artifact-session/cursor-allowlist-refusal session llm-client tester-disallowed-tools)
+        (if on-chunk
+          (llm/chat-stream llm-client user-prompt on-chunk
+                           (merge {:system @tester-system-prompt} mcp-opts))
+          (llm/chat llm-client user-prompt
+                    (merge {:system @tester-system-prompt} mcp-opts))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
