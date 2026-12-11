@@ -29,6 +29,7 @@
    [ai.miniforge.agent-environment-kubernetes.messages :as msg]
    [ai.miniforge.agent-environment-kubernetes.step :as step]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.content-hash.interface :as content-hash]
    [cheshire.core :as json]
    [clojure.java.io :as io]
    [clojure.string :as str]))
@@ -167,17 +168,21 @@
 (defn ^{:stratum 1} parameter
   "The placement parameter for `settings`: a ConfigMap holding each offered
    isolation level's entries, `by-class` giving each RuntimeClass's own
-   scheduling by name."
+   scheduling by name, and under `digest` the content hash of those
+   entries. The pod policy names that digest when it refuses the
+   enforcement check's parameter probe, so the check can tell whether the
+   API server reads this parameter or an older one."
   [settings by-class]
-  (let [entries (mapcat (fn [[isolation runtime]]
-                          (level-data isolation runtime (get by-class (:runtime/class runtime))))
-                        (:kubernetes/runtimes settings))]
+  (let [entries (into (sorted-map)
+                      (mapcat (fn [[isolation runtime]]
+                                (level-data isolation runtime (get by-class (:runtime/class runtime)))))
+                      (:kubernetes/runtimes settings))]
     {:apiVersion "v1"
      :kind "ConfigMap"
      :metadata {:name parameter-name
                 :namespace (:namespace manifests/provider-account)
                 :labels {install-step-label "policy"}}
-     :data (into (sorted-map) entries)}))
+     :data (assoc entries "digest" (content-hash/content-hash entries))}))
 
 ;------------------------------------------------------------------------------ Layer 2
 

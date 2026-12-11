@@ -78,7 +78,7 @@
 (deftest ^{:stratum 1} test-the-node-default-runtime-is-named-as-empty
   (let [settings (assoc (fx/settings) :kubernetes/runtimes (select-keys (:kubernetes/runtimes (fx/settings)) [:isolation/shared-kernel]))
         parameter (access/parameter settings {})]
-    (is (= node-default-entries (:data parameter)) "every entry present, the runtime class empty, not missing")
+    (is (= node-default-entries (dissoc (:data parameter) "digest")) "every entry present, the runtime class empty, not missing")
     (is (= {:name "miniforge-agent-environment-provider-placement" :namespace "miniforge-agent-environment"}
            (select-keys (:metadata parameter) [:name :namespace])))))
 
@@ -89,7 +89,7 @@
                     {"dedicated-kernel.runtime-class" fx/kata
                      "dedicated-kernel.node-selector" "katacontainers.io/kata-runtime=true\nsandbox.example/kata=true"
                      "dedicated-kernel.tolerations" merged-tolerations})
-             (:data (access/parameter (pool-settings) by-class))))))
+             (dissoc (:data (access/parameter (pool-settings) by-class)) "digest")))))
   (testing "given a toleration bound in seconds → its seconds kept, so the policy refuses it"
     (is (= "k|Equal|v|NoSchedule|30"
            (get (access/level-data :isolation/shared-kernel {:runtime/node-selector {}}
@@ -101,6 +101,14 @@
             "dedicated-kernel.tolerations" "sandbox.example/pool|Equal|workloads|NoSchedule|"}
            (select-keys (:data (access/parameter (pool-settings) {}))
                         ["dedicated-kernel.runtime-class" "dedicated-kernel.node-selector" "dedicated-kernel.tolerations"])))))
+
+(deftest ^{:stratum 1} test-the-parameter-names-the-digest-of-its-placement
+  (let [digest #(get-in (access/parameter % {}) [:data "digest"])]
+    (testing "given the same placement → the same digest, a SHA-256 in hex"
+      (is (re-matches #"[0-9a-f]{64}" (str (digest (pool-settings)))))
+      (is (= (digest (pool-settings)) (digest (pool-settings)))))
+    (testing "given another toleration → another digest"
+      (is (not= (digest (pool-settings)) (digest (fx/settings)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
