@@ -112,8 +112,11 @@
     ;; bytes come from disk, not from data `past-bound` checked, so a file
     ;; nested this deep is corrupt input. The reader's frames have unwound
     ;; by the time this runs, so the store can return the anomaly.
-    (catch StackOverflowError ex
-      (read-failure file ex))))
+    ;; Matched by name: Babashka 1.12.215 cannot resolve the class symbol.
+    (catch Throwable t
+      (if (= "java.lang.StackOverflowError" (.getName ^Class (class t)))
+        (read-failure file t)
+        (throw t)))))
 
 (defn- ^{:stratum 1} persist!
   "Write the bytes of `record`, with every instant an Instant as a later

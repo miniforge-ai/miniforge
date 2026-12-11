@@ -110,7 +110,8 @@ never looked at the envelope, so the record did not show that the runtime ever d
   what it writes, but a foreign or tampered file can nest deep enough to overflow the EDN reader. Before, the error
   escaped `read-record`, `list-records` and every transition that reads the current record. This is the component's
   one StackOverflowError catch, at the parser boundary for bytes from disk. `lossless` reads back only bytes the store
-  just printed from checked data, so it has no such catch.
+  just printed from checked data, so it has no such catch. It catches Throwable and matches the class by name,
+  rethrowing anything else unchanged. Babashka 1.12.215, the declared minimum, cannot resolve the class symbol.
 17. Review fix: lifecycle writes get the round-trip check too. `replace!` refuses, as `create!` does, a record whose
   bytes would read back as another record. The refusal is the `:invalid-input` `unstorable` anomaly, and nothing is
   written. Before, a Float such as 0.1 was stored as a Double of another value, and a lone surrogate as `?`. A fired
@@ -197,6 +198,13 @@ never looked at the envelope, so the record did not show that the runtime ever d
   an envelope. Both paths return `unreadable-name` and record nothing. With the `:name` clause removed and only the
   unsigned path run, `propose!` throws StackOverflowError. `propose-without-envelope!` moves from `plain_data_test` to
   the shared `fixtures`. Ran locally: effect-transaction 128 tests, 594 assertions, 0 failures.
+11. Babashka minimum: CI's job on b0e96f691 failed loading `persistence.clj` with `Unable to resolve classname:
+  StackOverflowError`. Babashka's class list at v1.12.215 has no StackOverflowError; v1.12.217 adds it. Every class
+  this PR's src files import or name is in the v1.12.215 list. No 1.12.215 binary was available locally. Under bb
+  1.12.196, which also lacks the class, the store loads and a 100,000-deep file reads as `read-failed`. 1.12.196 cannot
+  load the whole `miniforge` task: runtime-signing needs `CodingErrorAction`, which 1.12.215 has. Under bb 1.12.217,
+  `bb check:bb-classpaths` passes and the same probe gives `read-failed`. On the JVM: effect-transaction 128 tests,
+  594 assertions, 0 failures. With the catch removed, the deep-file test gives 2 errors, both StackOverflowError.
 
 Note for review: four integration checks edit a stored record's grant id and proposal after propose (the `rebind!`
 fixture with a changed payload): `check-rebound-cascade` (load cleanup), `check-rebound-payload` (load start and load
