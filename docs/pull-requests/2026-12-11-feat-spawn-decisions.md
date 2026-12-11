@@ -92,7 +92,11 @@ child graph". Before this change:
       blank name, two with one name, one holding a function, and no
       registered spawn fn. Each fails the stage with the expected error
       kind and outcome and no children, records or cursor.
-   4. One pipeline run twice, whose child spawns a grandchild: the same
+   4. An ingest stage over a source that returns a cursor: when its spawn
+      fn succeeds, the stage result and the run's connector cursors carry
+      the cursor; when it throws, neither does, so the next incremental
+      run reads the same input again and spawns the children it missed.
+   5. One pipeline run twice, whose child spawns a grandchild: the same
       stages run in the same order both times, with the derived ids.
 2. `identity-test` (new): the child id for a fixed parent and name is
    pinned to a literal, computed separately from the same bytes; another
@@ -105,7 +109,8 @@ child graph". Before this change:
 4. Mutation checks: random child ids, no duplicate check, no blank-name
    check, no missing-fn branch, a failure that keeps records, spawning
    after a stage that did not complete, no catch, no `AssertionError`
-   catch, no answer-shape check, no plain-data check, `execute-stage`
+   catch, no answer-shape check, no plain-data check, a failure that
+   keeps the cursor, `execute-stage`
    without `with-spawns`, a scheduler that ignores `:stage/spawns`, and
    children under the stage id prefix each fail a test.
 

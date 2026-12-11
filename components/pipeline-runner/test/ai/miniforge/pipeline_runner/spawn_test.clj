@@ -17,6 +17,7 @@
 ;; limitations under the License.
 (ns ai.miniforge.pipeline-runner.spawn-test
   (:require [clojure.test :refer [deftest is testing]]
+            [ai.miniforge.connector.interface :as conn]
             [ai.miniforge.pipeline-plan.interface :as plan]
             [ai.miniforge.pipeline-runner.interface :as runner]))
 
@@ -43,6 +44,48 @@
    :spawn/family :normalize
    :spawn/config (cond-> {:stage/pass-through? true}
                    spawn-key (assoc :stage/spawn-fn spawn-key))})
+
+(def ^{:stratum 0} offset-cursor
+  {:cursor/type  :offset
+   :cursor/value 2})
+
+(defn- ^{:stratum 0} issues-source
+  "A source connector whose extract answers two issues and the offset
+   cursor after them."
+  []
+  (reify
+    conn/Connector
+    (connect [_ _config _auth]
+      {:connection/handle :issues-handle})
+    (close [_ _handle]
+      {:connector/status :closed})
+    conn/SourceConnector
+    (discover [_ _handle _opts]
+      {:schemas []})
+    (extract [_ _handle _schema-name _opts]
+      {:records        [{:iid 1}
+                        {:iid 2}]
+       :extract/cursor {:cursor/type  :offset
+                        :cursor/value 2}})
+    (checkpoint [_ _handle _connector-id _cursor-state]
+      {})))
+
+(def ^{:stratum 0} ingest-pipeline
+  "One ingest stage over the issues source whose spawn fn is :notes."
+  {:pipeline/id              #uuid "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e"
+   :pipeline/name            "Ingesting"
+   :pipeline/version         "1.0.0"
+   :pipeline/stages          [{:stage/id              #uuid "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+                               :stage/name            "Ingest issues"
+                               :stage/family          :ingest
+                               :stage/connector-ref   :issues
+                               :stage/input-datasets  []
+                               :stage/output-datasets [#uuid "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b"]
+                               :stage/dependencies    []
+                               :stage/config          {:stage/spawn-fn :notes}}]
+   :pipeline/mode            :full-refresh
+   :pipeline/input-datasets  []
+   :pipeline/output-datasets [#uuid "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b"]})
 
 (defn- ^{:stratum 0} parent-stage
   "A pass-through stage at `id`, from an issues dataset to a notes dataset,
@@ -83,6 +126,25 @@
                          (pass-through-child "B" nil)])
                :grandchild (fn [_records _config]
                              [(pass-through-child "A1" nil)])}})
+
+(deftest ^{:stratum 1} test-a-failed-spawn-leaves-the-ingest-cursor-where-it-was
+  (let [stage      (first (:pipeline/stages ingest-pipeline))
+        connectors {:issues (issues-source)}
+        run        (fn [spawn-fn]
+                     (let [context {:spawn-fns {:notes spawn-fn}}]
+                       {:stage (runner/execute-stage stage connectors context {:datasets {}
+                                                                               :records  []})
+                        :run   (runner/execute-pipeline ingest-pipeline connectors context)}))]
+    (testing "given an ingest stage whose spawn fn succeeds → its result carries the cursor and the run records it"
+      (let [{:keys [stage run]} (run (fn [_ _] []))]
+        (is (= offset-cursor (:cursor stage)))
+        (is (= offset-cursor (get-in run [:pipeline-run :pipeline-run/connector-cursors (:stage/id stage) :cursor])))))
+    (testing "given an ingest stage whose spawn fn throws → its result has no cursor and the run records none"
+      (let [{:keys [stage run]} (run (fn [_ _] (throw (IllegalStateException. "spawn broke"))))]
+        (is (= :failed (:status stage)))
+        (is (not (contains? stage :cursor)))
+        (is (not (:success? run)))
+        (is (empty? (get-in run [:pipeline-run :pipeline-run/connector-cursors])))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
