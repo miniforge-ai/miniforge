@@ -23,16 +23,32 @@
    `execute-semantic-repair`, and `execute-git` respectively (rule 210:
    a fifth real layer here is the signal to split it).
 
-   Layer 0: Committing a rule's patched files and opening the PR
+   Layer 0: Patching a rule's files; committing them and opening the PR
    Layer 1: Per-rule fix, commit, and PR orchestration
    Layer 2: Top-level execute! entry point"
-  (:require [ai.miniforge.compliance-scanner.execute-git    :as git]
+  (:require [ai.miniforge.anomaly.interface                  :as anomaly]
+            [ai.miniforge.compliance-scanner.execute-git    :as git]
             [ai.miniforge.compliance-scanner.execute-patch  :as patch]
             [ai.miniforge.compliance-scanner.execute-pr-doc :as pr-doc]
             [clojure.java.shell                              :as shell]
             [clojure.string                                  :as str]))
 
 ;------------------------------------------------------------------------------ Layer 0
+
+(defn- ^{:stratum 0} patch-tasks!
+  "Patch each task's file with its auto-fixable violations. Returns
+   `{:patched [{:file f :violations [...]}] :refused [<anomaly> ...]}`; a
+   refused file was neither read nor written."
+  [repo-path tasks]
+  (reduce (fn [acc task]
+            (let [file   (get task :task/file)
+                  viols  (filterv :auto-fixable? (get task :task/violations))
+                  result (patch/patch-file! repo-path file viols)]
+              (if (anomaly/anomaly? result)
+                (update acc :refused conj result)
+                (update acc :patched conj {:file file :violations viols}))))
+          {:patched [] :refused []}
+          tasks))
 
 (defn- ^{:stratum 0} commit-and-open-pr!
   "Write the PR doc for `patched`, one `{:file f :violations [...]}` per
@@ -81,20 +97,23 @@
 ;; Per-rule fix, commit, and PR
 (defn- ^{:stratum 1} fix-and-pr-for-rule!
   "Create a branch, apply auto-fixable fixes, write PR doc, commit, push, and open a PR.
-   Returns a result map with :branch, :pr-url, :violations-fixed, :files-changed, :pr-doc."
+   Returns a result map with :branch, :pr-url, :violations-fixed, :files-changed, :pr-doc
+   and :files-refused, the anomaly of each file not patched because it is, or
+   sits under, a symbolic link. A refused file is not staged or counted, and
+   when every file is refused no commit, push or PR is made."
   [repo-path rule-id category title tasks]
   (let [branch (git/branch-slug category title)]
     (git/reset-to-origin-main! repo-path)
     (git/create-rule-branch! repo-path branch)
     (let [auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) tasks)
-          patched    (mapv (fn [task]
-                             (let [file  (get task :task/file)
-                                   viols (filterv :auto-fixable? (get task :task/violations))]
-                               (patch/patch-file! repo-path file viols)
-                               {:file file :violations viols}))
-                           auto-tasks)]
-      (merge {:rule/id rule-id :branch branch}
-             (commit-and-open-pr! repo-path branch category title patched)))))
+          {:keys [patched refused]} (patch-tasks! repo-path auto-tasks)]
+      (merge {:rule/id          rule-id
+              :branch           branch
+              :violations-fixed 0
+              :files-changed    0
+              :files-refused    refused}
+             (when (seq patched)
+               (commit-and-open-pr! repo-path branch category title patched))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -110,13 +129,15 @@
    - plan      - Plan map with :dag-tasks
    - repo-path - string path to the repo/worktree root
 
-   Returns map with :prs (vector), :violations-fixed (int), :files-changed (int)."
+   Returns map with :prs (vector), :violations-fixed (int), :files-changed (int)
+   and :files-refused, the anomaly of each file not patched because it is, or
+   sits under, a symbolic link."
   [plan repo-path]
   (let [dag-tasks  (get plan :dag-tasks [])
         auto-tasks (filter #(some :auto-fixable? (get % :task/violations)) dag-tasks)
         by-rule    (group-by :task/rule-id auto-tasks)]
     (if (empty? by-rule)
-      {:prs [] :violations-fixed 0 :files-changed 0}
+      {:prs [] :violations-fixed 0 :files-changed 0 :files-refused []}
       (let [prs (mapv (fn [[rule-id tasks]]
                         (let [first-v (first (get (first tasks) :task/violations []))]
                           (fix-and-pr-for-rule! repo-path rule-id
@@ -126,7 +147,8 @@
                       by-rule)]
         {:prs              prs
          :violations-fixed (transduce (map :violations-fixed) + 0 prs)
-         :files-changed    (transduce (map :files-changed)    + 0 prs)}))))
+         :files-changed    (transduce (map :files-changed)    + 0 prs)
+         :files-refused    (into [] (mapcat :files-refused) prs)}))))
 
 ;------------------------------------------------------------------------------ Rich Comment
 (comment

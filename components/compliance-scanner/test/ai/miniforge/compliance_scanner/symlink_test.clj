@@ -16,8 +16,8 @@
 ;; See the License for the specific language governing permissions and
 ;; limitations under the License.
 (ns ai.miniforge.compliance-scanner.symlink-test
-  "A file reached through a symbolic link is not scanned: the link can
-   point outside the repo. The fixture repo commits a regular
+  "A file reached through a symbolic link is neither scanned nor patched:
+   the link can point outside the repo. The fixture repo commits a regular
    file, a root-level `linked.clj -> ../outside.clj`, and `sub/inner.clj`,
    whose directory the working tree then replaces with a link to a
    directory outside the repo. Each of the three files holds a violation."
@@ -25,7 +25,9 @@
             [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.java.shell :as shell]
+            [ai.miniforge.anomaly.interface :as anomaly]
             [ai.miniforge.compliance-scanner.interface :as scanner]
+            [ai.miniforge.compliance-scanner.execute-git :as git]
             [ai.miniforge.compliance-scanner.scan :as scan])
   (:import [java.nio.file FileVisitOption Files Path]
            [java.nio.file.attribute FileAttribute]))
@@ -40,6 +42,14 @@
    path, root-level ones included."
   (-> (edn/read-string (slurp (io/resource "test-fixtures/clojure-210-pack.edn")))
       (update-in [:pack/rules 0 :rule/applies-to] dissoc :file-globs)))
+
+(defn- ^{:stratum 0} task
+  "A plan task fixing the violation in `file`."
+  [file]
+  {:task/id (random-uuid) :task/deps #{} :task/file file :task/rule-id :std/clojure
+   :task/violations [{:rule/id :std/clojure :rule/category "210" :rule/title "Nil-safe map access"
+                      :file file :line 2 :current "(or (:timeout m) 5000)"
+                      :suggested "(get m :timeout 5000)" :auto-fixable? true}]})
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -73,6 +83,19 @@
         (with-open [paths (Files/walk base (make-array FileVisitOption 0))]
           (run! #(Files/deleteIfExists %) (reverse (vec (iterator-seq (.iterator paths))))))))))
 
+(defn- ^{:stratum 1} execute-recording
+  "Run `execute!` on a plan fixing `files`, with git and gh recorded rather
+   than run. Returns `{:result <execute! result> :calls [[<arg> ...] ...]}`."
+  [repo files]
+  (let [calls (atom [])]
+    (with-redefs [git/reset-to-origin-main! (fn [& _] nil)
+                  git/create-rule-branch!   (fn [& _] nil)
+                  git/git!                  (fn [_ & args] (swap! calls conj (vec args)) "")
+                  shell/sh                  (fn [& args] (swap! calls conj (vec args))
+                                              {:exit 0 :out "https://example.invalid/pull/1\n"})]
+      {:result (scanner/execute! {:dag-tasks (mapv task files)} repo)
+       :calls  @calls})))
+
 ;------------------------------------------------------------------------------ Layer 2
 
 (deftest ^{:stratum 2} linked-files-are-skipped-not-scanned-test
@@ -89,3 +112,32 @@
                                                      :pack every-file-pack})]
             (is (= #{"regular.clj"} (set (map :file (:pr-review/classified result)))))
             (is (= skipped (:pr-review/files-skipped result)))))))))
+
+(deftest ^{:stratum 2} execute-refuses-linked-files-test
+  (with-fixture
+    (fn [{:keys [repo outside]}]
+      (let [before (mapv #(vec (Files/readAllBytes %)) outside)
+            {:keys [result calls]} (execute-recording repo ["linked.clj" "regular.clj" "sub/inner.clj"])]
+        (testing "the files the links reach are byte-identical"
+          (is (= before (mapv #(vec (Files/readAllBytes %)) outside))))
+        (testing "the regular file is patched, staged and counted"
+          (is (= "(ns x)\n(defn t [m] (get m :timeout 5000))\n" (slurp (io/file repo "regular.clj"))))
+          (is (= 1 (:files-changed result)))
+          (is (= ["regular.clj"] (filterv #{"regular.clj" "linked.clj" "sub/inner.clj"}
+                                          (first (filter #(= "add" (first %)) calls))))))
+        (testing "the result names each refused file"
+          (is (every? anomaly/anomaly? (:files-refused result)))
+          (is (= ["linked.clj" "sub/inner.clj"]
+                 (mapv #(get-in % [:anomaly/data :file]) (:files-refused result)))))))))
+
+(deftest ^{:stratum 2} execute-with-every-file-refused-opens-no-pr-test
+  (doseq [file ["sub/inner.clj" "linked.clj"]]
+    (testing (str "a plan fixing only " file)
+      (with-fixture
+        (fn [{:keys [repo outside]}]
+          (let [before (mapv #(vec (Files/readAllBytes %)) outside)
+                {:keys [result calls]} (execute-recording repo [file])]
+            (is (= before (mapv #(vec (Files/readAllBytes %)) outside)))
+            (is (= [] calls) "no add, commit, push or gh call")
+            (is (= 0 (:files-changed result)))
+            (is (= [file] (mapv #(get-in % [:anomaly/data :file]) (:files-refused result))))))))))

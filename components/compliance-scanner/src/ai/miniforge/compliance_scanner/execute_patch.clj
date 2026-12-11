@@ -19,10 +19,16 @@
   "File-patching logic, split out of `execute` (rule 210: a fifth real
    layer there is the signal to split it).
 
-   Layer 0: Line/prepend/append violation helpers (pure)
+   Layer 0: Line/prepend/append violation helpers (pure); writing a file
+            without following a final link
    Layer 1: Whole-file content patching (pure)
    Layer 2: On-disk file patching (I/O)"
-  (:require [clojure.string :as str]))
+  (:require [ai.miniforge.anomaly.interface         :as anomaly]
+            [ai.miniforge.compliance-scanner.messages :as msg]
+            [ai.miniforge.compliance-scanner.symlink  :as symlink]
+            [clojure.java.io                          :as io]
+            [clojure.string                           :as str])
+  (:import [java.nio.file Files LinkOption OpenOption StandardOpenOption]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -67,7 +73,26 @@
         (str content "\n" template "\n"))
       content)))
 
+(def ^{:stratum 0} ^:private nofollow-write
+  (into-array OpenOption [StandardOpenOption/WRITE StandardOpenOption/TRUNCATE_EXISTING
+                          LinkOption/NOFOLLOW_LINKS]))
+
+(defn- ^{:stratum 0} symlink-refusal
+  "The `:invalid-input` anomaly for `file`, which is, or sits under, a
+   symbolic link and so is not patched."
+  [file]
+  (anomaly/anomaly :invalid-input
+                   (msg/t :execute/symlink-refused {:file file})
+                   {:file file :reason :symlink}))
+
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn- ^{:stratum 1} write-nofollow!
+  "Replace the contents of existing file `path` with `text`, opened without
+   following a final link, so a link swapped in after the check is refused
+   rather than written through. The file keeps its mode."
+  [path text]
+  (Files/write path (.getBytes ^String text "UTF-8") nofollow-write))
 
 (defn ^{:stratum 1} patch-file-content
   "Apply all violations for one file to its string content. Pure — no I/O.
@@ -97,11 +122,16 @@
 
 (defn ^{:stratum 2} patch-file!
   "Apply auto-fixable violations to a file on disk. No-op if content is unchanged.
-   Returns the absolute file path."
+   Returns the absolute file path. When `file`, or a directory between
+   `repo-path` and it, is a symbolic link, nothing is read or written and an
+   `:invalid-input` anomaly naming `file` is returned: the link can point
+   outside the repo."
   [repo-path file violations]
-  (let [path    (str repo-path "/" file)
-        content (slurp path)
-        patched (patch-file-content content violations)]
-    (when-not (= content patched)
-      (spit path patched))
-    path))
+  (if (symlink/symlinked? repo-path file)
+    (symlink-refusal file)
+    (let [f       (io/file (str repo-path) file)
+          content (symlink/read-nofollow f)
+          patched (patch-file-content content violations)]
+      (when-not (= content patched)
+        (write-nofollow! (.toPath f) patched))
+      (str repo-path "/" file))))
