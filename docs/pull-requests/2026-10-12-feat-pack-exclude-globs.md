@@ -232,6 +232,15 @@ that passed. A refused or uncompiled rule now makes the scan incomplete, and eac
    1. The written pack keeps no `:rules-refused`, so a gate or `--pack` scan reading it could not tell that a
    rule was missing.
 
+An explicit pack is the only rule source. When none of the rules of a `--pack`, or of a pack listed in the repo
+config, passed the `:rules` filter, `get-rule-configs` compiled the standards directory in its place and kept
+that compile's configs but not its refusals. The scan then ran rules the caller had not chosen, and could not
+report the standards rules that failed to compile, since `scan-repo` compiles standards only when no pack is
+given. `get-rule-configs` now reads only the pack: with no qualifying rule it returns no configs, and the scan
+runs no rule. Without a pack the result is unchanged, since `scan-repo` passes the pack it compiled from the same
+standards, and the fallback compiled them again to the same result. `load-pack-detection-configs`, the fallback,
+had no other caller and is removed.
+
 The stratum check (SL003) blocks any edit to `commands/scan.clj` (6 layers) and `commands/pr_review.clj` (5
 layers), so each was split first, in commits with no behavior change. `scan.options` holds pack, repo-config and
 selector resolution, `scan.semantic` the semantic pass, and `pr-review.render` the table layout and the posted
@@ -497,15 +506,19 @@ effect for every file under it.
     `.env`. A second test selects `sub/build.clj` and replaces `sub` with a link to a directory outside the repo
     before the read; the judge is not called. The second call returns one `:symlink` judge failure for `build.clj` and
     does not call the judge, so no
-    request carries the secret; a missing file still throws. Two mutants, loaded the same way and run against
+    request carries the secret; a missing file gives an `:unreadable` judge failure. Two mutants, loaded the same way
+    and run against
     `judge_test`, `parsing_test` and `core_test`, were killed: reading the file with `slurp` again, and taking
     any I/O error for a link. The judge's source SHA-256 matched before and after. The semantic-analyzer suites
     with the cli `scan-test`: 48 tests, 279 assertions, all passing. With the real-path recheck and its anomaly returns,
-    the
-    compliance-scanner, workflow-compliance-scanner, semantic-analyzer and cli `scan-test` suites ran 199 tests, 785
+    the compliance-scanner, workflow-compliance-scanner, semantic-analyzer and cli `scan-test` suites ran 199 tests, 785
     assertions, all passing. Six mutants are killed: dropping the recheck from `read-in-repo`, dropping it from
     `write-in-repo!`, taking any I/O error for a link, rethrowing a non-link I/O error, the judge reading the file
     directly, and the judge calling every read anomaly a link.
+24. `scan-test` builds a Git repo that is also its standards directory, with one content rule that flags
+    `notes.txt`. Scanned from the directory, the rule flags the file; with an explicit pack that lacks the rule,
+    the scan has no violations and no rules scanned. A mutant that compiles the standards when the pack yields no
+    config, loaded the same way, was killed. After this change the same suites ran 200 tests, 787 assertions, all passing.
 
 ## Deployment Plan
 
@@ -532,6 +545,8 @@ on those rules upstream.
    the exceptions-as-data linter already leave linked files out, but do not list them as skipped. The scan's own
    read of a link swapped in after the check, at the file or at a directory above it, gives that file no findings
    and does not list it as skipped.
+3. A `:rules` selector that matches no rule in the rule source runs no rule and reports no findings. The result's
+   `:rules-scanned` is empty, but no caller reads it, so the scan passes.
 
 ## Related Issues/PRs
 
@@ -555,4 +570,5 @@ on those rules upstream.
 - [x] `bb standards:pack` writes no pack while a rule is refused
 - [x] A single-quoted inline-array item reads `''` as one apostrophe; an unclosed quote fails the file
 - [x] A file reached through a symlink is neither scanned nor patched, and each is listed
+- [x] An explicit pack is the only rule source; standards are not scanned in its place
 - [x] Suites of touched components and callers green on the merged tree
