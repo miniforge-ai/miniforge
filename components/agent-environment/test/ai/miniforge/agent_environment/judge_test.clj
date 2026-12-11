@@ -29,6 +29,8 @@
    [clojure.test :refer [deftest is testing]]
    [malli.core :as m])
   (:import
+   [java.nio.file Files]
+   [java.nio.file.attribute FileAttribute]
    [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -53,6 +55,8 @@
 
 (defn- ^{:stratum 0} faked [opts] (fn [_time] (env/fake-provider opts)))
 
+(defn- ^{:stratum 0} exit-0 [_command] {:exec/exit 0 :exec/stdout "" :exec/stderr ""})
+
 (defn- ^{:stratum 0} unready-for
   "A fake whose environments read an api Deployment unready for `seconds` on the clock `time`, counting each
    read the fake makes, for its state or a check, in `reads` when given."
@@ -65,16 +69,22 @@
       (env/fake-provider {:fake/observed-fn unready}))))
 
 (defn- ^{:stratum 0} leased-world
-  "An environment on `(make-provider time)`, judged on the clock `time` with `options`; pauses go to `:slept`."
+  "An environment on `(make-provider time)`, judged on the clock `time` with `options`; pauses go to `:slept`.
+   Its leases are kept in `(:ledger options)`, or a memory ledger."
   [make-provider options]
   (let [time (atom (Instant/now))
         slept (atom [])
         pause (fn [ms] (swap! slept conj ms) (swap! time #(.plusMillis ^Instant % ms)) true)
-        w (fx/world (make-provider time) :isolation/shared-kernel)
+        w (fx/world (make-provider time) :isolation/shared-kernel (:ledger options))
         c (faults/controller-over w (get-in w [:c :controller/ledger])
-                                  (merge {:clock #(deref time) :sleep! pause} options))
+                                  (merge {:clock #(deref time) :sleep! pause} (dissoc options :ledger)))
         timed (assoc w :c c :slept slept)]
     (assoc timed :lease (:environment/lease (fx/acquire timed (:a timed) (fx/request timed (:a timed)))))))
+
+(def ^{:stratum 0} ledger-kinds
+  "Each kind of ledger store a call settles through, made fresh."
+  (let [dir #(str (.toFile (Files/createTempDirectory "judge-ledger" (into-array FileAttribute []))))]
+    [[:memory (constantly nil)] [:file #(env/file-ledger (dir))] [:journal #(env/journal-ledger (dir))]]))
 
 (defn- ^{:stratum 0} judge [w decl & [exit-code]] (env/judge! (:c w) (:a w) (:lease w) decl exit-code))
 
@@ -83,6 +93,12 @@
 (defn- ^{:stratum 0} namespace-of
   [w]
   (:target/namespace (controller/target (controller/entry (:c w) (lease/lease-key (:lease w))))))
+
+(defn- ^{:stratum 0} once-then
+  "A function that calls `first-call` on its first call and `later` after."
+  [first-call later]
+  (let [first? (atom true)]
+    (fn [& args] (apply (if (compare-and-set! first? true false) first-call later) args))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
@@ -103,6 +119,11 @@
       (is (= [25000 5000] @seen)))))
 
 (defn- ^{:stratum 1} checks-run [w] (map :check/name (fake/checks (:controller/provider (:c w)) (namespace-of w))))
+
+(defn- ^{:stratum 1} unseen-marks
+  "Whether each admission in flight on `w`'s entry, read from its ledger, has its end marked unseen."
+  [w]
+  (map :admission/end-unseen? (vals (:entry/admissions (entry w)))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
@@ -231,17 +252,20 @@
     (is (= [1000 [:outcome/failed] [] []]
            [(- (inst-ms (clock)) before) (fx/outcomes w :environment/judge) (checks-run w) (in-flight w)]))))
 
-(deftest ^{:stratum 2} test-an-interrupted-judge-settles-its-call-and-keeps-the-interrupt
-  (doseq [[label make-opts expected kept]
+(deftest ^{:stratum 2} test-an-interrupted-judge-settles-in-every-ledger-and-keeps-the-interrupt
+  (doseq [[kind make-store] ledger-kinds
+          [label make-opts expected unseen]
           [["a read" (fn [waiting] {:fake/observe-ms 60000
-                                    :fake/wait! #(do (deliver waiting true) (Thread/sleep (long %)))})
+                                    :fake/wait! (once-then #(do (deliver waiting true) (Thread/sleep (long %)))
+                                                           identity)})
             :anomalies.agent-environment/observe-interrupted []]
-           ["a check" (fn [waiting] {:fake/exec-fn (fn [_] (deliver waiting true) @(promise))})
-            :anomalies.agent-environment/check-interrupted [:environment/judge]]]]
-    (testing (str "given " label " interrupted → " (name expected) ", receipted failed, the interrupt flag set")
+           ["a check" (fn [waiting] {:fake/exec-fn (once-then (fn [_] (deliver waiting true) @(promise)) exit-0)})
+            :anomalies.agent-environment/check-interrupted [true]]]]
+    (testing (str "given a " (name kind) " ledger and " label " interrupted → " (name expected)
+                  ", settled and receipted, the flag set, the ledger still usable")
       (let [waiting (promise)
             answer (promise)
-            w (leased-world (faked (make-opts waiting)) {})
+            w (leased-world (faked (make-opts waiting)) {:ledger (make-store)})
             judging (Thread. #(deliver answer [(judge w (declaration 120 :a))
                                                (.isInterrupted (Thread/currentThread))]))]
         (.start judging)
@@ -249,7 +273,26 @@
         (.interrupt judging)
         (let [[result flag] (deref answer 10000 [:no-answer])]
           (is (= [expected true] [(anomaly/subtype result) flag]))
-          (is (= [[:outcome/failed] kept] [(fx/outcomes w :environment/judge) (in-flight w)])))))))
+          (is (= unseen (unseen-marks w)))
+          (is (= [true nil 0] (outcome (judge w (declaration 120 :a)))))
+          (is (= [[:outcome/failed :outcome/applied] unseen]
+                 [(fx/outcomes w :environment/judge) (unseen-marks w)])))))))
+
+(deftest ^{:stratum 2} test-an-exec-answered-interrupted-settles-in-every-ledger-and-keeps-the-interrupt
+  (doseq [[kind make-store] ledger-kinds]
+    (testing (str "given a " (name kind) " ledger and an exec its provider answered interrupted"
+                  " → kept unseen, the flag set")
+      (let [interrupted (anomaly/sub-anomaly :unavailable :anomalies.agent-environment-kubernetes/kubectl-interrupted
+                                             "interrupted" {:call/may-still-run? true})
+            answered (fn [_] (.interrupt (Thread/currentThread)) interrupted)
+            w (leased-world (faked {:fake/exec-fn (once-then answered exit-0)}) {:ledger (make-store)})
+            exec #(env/exec! (:c w) (:a w) (:lease w) {:exec/argv ["true"] :exec/timeout-ms 1000})
+            result (exec)
+            flag (Thread/interrupted)]
+        (is (= [:anomalies.agent-environment-kubernetes/kubectl-interrupted true] [(anomaly/subtype result) flag]))
+        (is (= [true] (unseen-marks w)))
+        (is (= 0 (:exec/exit (exec))))
+        (is (= [:outcome/failed :outcome/applied] (fx/outcomes w :environment/exec)))))))
 
 (deftest ^{:stratum 2} test-a-check-counts-in-flight-until-it-ends
   (let [during (promise)

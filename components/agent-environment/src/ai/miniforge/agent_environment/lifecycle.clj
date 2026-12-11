@@ -156,7 +156,10 @@
    the lease and the entry's state, the principal that acquired it, and
    for exec, copy, export and judge the grant that authorized it, as it stands
    now, and the call's admission, cleared once the provider answers. A
-   refusal reaches no provider."
+   refusal reaches no provider. A provider that answers an interrupt sets
+   the thread's flag again; the flag is cleared while the call settles and
+   is receipted, then set again, since a durable ledger's file channel
+   closes on an interrupted thread."
   [c operation acting lease call]
   (let [subject (receipt/lease-subject acting lease)
         forged (admission/tenant-refusal acting (:lease/tenant-id lease))
@@ -165,8 +168,11 @@
       forged (controller/refuse! c subject operation forged [])
       (anomaly/anomaly? refusal) (controller/refuse-anomaly! c subject operation refusal)
       refusal (controller/refuse! c subject operation refusal [])
-      :else (controller/finish! c subject operation
-                                (support/cleared! c lease admission (call (controller/target entry)))))))
+      :else (let [result (call (controller/target entry))
+                  interrupted? (Thread/interrupted)
+                  settled (controller/finish! c subject operation (support/cleared! c lease admission result))]
+              (when interrupted? (.interrupt (Thread/currentThread)))
+              settled))))
 
 ;------------------------------------------------------------------------------ Layer 2
 
