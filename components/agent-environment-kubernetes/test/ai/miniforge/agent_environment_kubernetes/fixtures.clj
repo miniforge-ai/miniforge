@@ -148,6 +148,13 @@
 
 (def ^{:stratum 0} deleted-at "When a deleted pod's grace period began." "2026-12-11T10:00:00Z")
 
+(defn- ^{:stratum 0} crash-looping
+  "A pod status whose one container, `app`, waits to restart after its last run ended with `message`."
+  [message]
+  {:containerStatuses [{:name "app"
+                        :state {:waiting {:reason "CrashLoopBackOff"}}
+                        :lastState {:terminated {:reason "Error" :exitCode 255 :message message}}}]})
+
 (defn- ^{:stratum 0} controlled-by [kind owner-uid] [{:kind kind :uid owner-uid :controller true}])
 
 (defn- ^{:stratum 0} failed-create [uid message]
@@ -240,7 +247,8 @@
    still ready beside two new ones, one that cannot start and one once
    killed for memory, with a sidecar now ready after an exec format error;
    a Deployment whose one ready pod is being deleted beside its unready
-   replacement; a StatefulSet whose controller has not seen its latest spec
+   replacement; a Deployment whose new pod is ready while its old pod
+   still crash-loops on exec format error; a StatefulSet whose controller has not seen its latest spec
    and whose replicas are left to the default of 1; a StatefulSet with a
    ready pod at an old revision, short of a pod admission refused; a
    DaemonSet at template generation 2 though its spec is at 3, one node
@@ -248,8 +256,9 @@
    and short of a pod for a third node; pods no controller owns, the
    provider's own among them, one being deleted and one tied to a
    StatefulSet by a reference that does not name it controller; six Jobs,
-   one with a pod showing exec format error; Services of every shape; and
-   refusals both current and stale."
+   a failed one, a running one and one that succeeded on a retry each with
+   a pod showing exec format error; Services of every shape; and refusals
+   both current and stale."
   [{:kind "Deployment" :metadata {:name "api" :uid "d1" :generation 2 :annotations {:deployment.kubernetes.io/revision "2"}}
     :spec {:replicas 2} :status {:observedGeneration 2}}
    {:kind "ReplicaSet" :metadata {:name "api-0" :uid "r0" :ownerReferences (controlled-by "Deployment" "d1")
@@ -278,6 +287,16 @@
    {:kind "Pod" :metadata {:name "web-1-old" :deletionTimestamp deleted-at :ownerReferences (controlled-by "ReplicaSet" "r2")}
     :status {:conditions ready-conditions}}
    {:kind "Pod" :metadata {:name "web-1-new" :ownerReferences (controlled-by "ReplicaSet" "r2")} :status {}}
+   {:kind "Deployment" :metadata {:name "shop" :uid "d3" :generation 1 :annotations {:deployment.kubernetes.io/revision "2"}}
+    :spec {:replicas 1} :status {:observedGeneration 1}}
+   {:kind "ReplicaSet" :metadata {:name "shop-1" :uid "r3" :ownerReferences (controlled-by "Deployment" "d3")
+                                  :annotations {:deployment.kubernetes.io/revision "1"}}
+    :spec {:replicas 0} :status {:replicas 1}}
+   {:kind "ReplicaSet" :metadata {:name "shop-2" :uid "r4" :ownerReferences (controlled-by "Deployment" "d3")
+                                  :annotations {:deployment.kubernetes.io/revision "2"}}
+    :spec {:replicas 1} :status {:replicas 1}}
+   {:kind "Pod" :metadata {:name "shop-1-a" :ownerReferences (controlled-by "ReplicaSet" "r3")} :status (crash-looping exec-format-error)}
+   {:kind "Pod" :metadata {:name "shop-2-a" :ownerReferences (controlled-by "ReplicaSet" "r4")} :status {:conditions ready-conditions}}
    {:kind "Pod" :metadata {:name "unowned"} :status {:containerStatuses [{:state {:waiting {:reason "ErrImagePull"}}}]}}
    {:kind "Pod" :metadata {:name "once"} :status {:phase "Succeeded"}}
    {:kind "Pod" :metadata {:name "debug"} :status {:conditions ready-conditions}}
@@ -311,11 +330,12 @@
     :status {:conditions ready-conditions}}
    {:kind "Job" :metadata {:name "migrate" :uid "j1"} :status {:conditions [{:type "Failed" :status "True"}]}}
    {:kind "Job" :metadata {:name "seed" :uid "j2"} :status {}}
+   {:kind "Pod" :metadata {:name "migrate-a" :ownerReferences (controlled-by "Job" "j1")} :status (crash-looping exec-format-error)}
    {:kind "Job" :metadata {:name "load" :uid "j3"} :status {:conditions [{:type "Complete" :status "True"}]}}
+   {:kind "Pod" :metadata {:name "load-a" :ownerReferences (controlled-by "Job" "j3")} :status (crash-looping exec-format-error)}
+   {:kind "Pod" :metadata {:name "load-b" :ownerReferences (controlled-by "Job" "j3")} :status {:phase "Succeeded"}}
    {:kind "Job" :metadata {:name "steady" :uid "j4"} :spec {:parallelism 1} :status {:active 1}}
-   {:kind "Pod" :metadata {:name "steady-a" :ownerReferences (controlled-by "Job" "j4")}
-    :status {:containerStatuses [{:name "job" :state {:waiting {:reason "CrashLoopBackOff"}}
-                                  :lastState {:terminated {:reason "Error" :exitCode 255 :message exec-format-error}}}]}}
+   {:kind "Pod" :metadata {:name "steady-a" :ownerReferences (controlled-by "Job" "j4")} :status (crash-looping exec-format-error)}
    {:kind "Job" :metadata {:name "batch" :uid "j5"} :spec {:parallelism 2 :completions 3} :status {:active 1 :succeeded 2}}
    {:kind "Job" :metadata {:name "paused" :uid "j6"} :spec {:suspend true}
     :status {:conditions [{:type "Suspended" :status "True"}]}}

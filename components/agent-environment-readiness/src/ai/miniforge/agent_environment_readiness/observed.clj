@@ -63,14 +63,15 @@
 
 (def ^{:stratum 1} Job
   "A Job, whether it succeeded, failed or still runs, read from the Job alone; and optionally its pods, whose
-   architecture evidence counts as a workload's pods' does."
+   architecture evidence counts as a workload's pods' does. A provider gives a Job that succeeded no pods."
   [:map {:closed true}
    [:job/name schema/DnsSubdomain]
    [:job/status [:enum :job/running :job/succeeded :job/failed]]
    [:job/pods {:optional true} [:vector Pod]]])
 
 (def ^{:stratum 1} Workload
-  "A workload of a kind such as `deployment` or `statefulset`; a namespace may hold two kinds with one name."
+  "A workload of a kind such as `deployment` or `statefulset`; a namespace may hold two kinds with one name. Its pods
+   are those that decide whether it is ready now: at its current revision and not being deleted."
   [:map {:closed true}
    [:workload/name schema/DnsSubdomain]
    [:workload/kind schema/DnsLabel]

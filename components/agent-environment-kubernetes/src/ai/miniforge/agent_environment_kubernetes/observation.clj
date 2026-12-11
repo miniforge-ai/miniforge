@@ -51,16 +51,15 @@
   (and (objects/condition? pod "Ready") (not (objects/deleting? pod))))
 
 (defn- ^{:stratum 0} pod-owners
-  "The UIDs that own a workload's pods, and of them the ones that own its pods at the current revision. A
-   Deployment's pods belong to its ReplicaSets, the current ones to the ReplicaSet at the Deployment's revision; any
-   other workload owns its pods itself."
+  "The UIDs that control a workload's pods at its current revision. A Deployment's pods belong to its ReplicaSets, the
+   current ones to the ReplicaSet at the Deployment's revision; any other workload controls its pods itself."
   [items {:keys [kind] :as workload}]
   (if (= "Deployment" kind)
     (let [sets (filter #(objects/controlled-by? #{(objects/uid-of workload)} %) (objects/of-kind "ReplicaSet" items))
           revision (objects/annotation workload objects/revision-annotation)
           current (filter #(objects/matches? revision (objects/annotation % objects/revision-annotation)) sets)]
-      [(set (map objects/uid-of sets)) (set (map objects/uid-of current))])
-    [#{(objects/uid-of workload)} #{(objects/uid-of workload)}]))
+      (set (map objects/uid-of current)))
+    #{(objects/uid-of workload)}))
 
 (defn- ^{:stratum 0} at-revision?
   "True when `pod` carries the revision a StatefulSet or DaemonSet now makes pods at. A Deployment's revision is its
@@ -133,15 +132,16 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn- ^{:stratum 1} workload-of
-  "A workload with its pods, a Deployment's through its ReplicaSets. Ready counts its pods at the current revision
-   whose Ready condition is true, and none until the controller has seen the latest spec."
+  "A workload with the pods that decide whether it is ready: those at the current revision, a Deployment's through
+   its current ReplicaSet, and not being deleted. An old or terminating pod's reasons and errors are no evidence
+   now. Ready counts those pods whose Ready condition is true, and none until the controller has seen the latest
+   spec."
   [architectures items {:keys [kind metadata status] :as workload}]
-  (let [[all current] (pod-owners items workload)
-        pods (filter #(objects/controlled-by? all %) (objects/of-kind "Pod" items))
-        current? #(and (objects/controlled-by? current %) (at-revision? workload %))
-        current-ready (filter #(and (current? %) (ready-pod? %)) pods)
+  (let [owners (pod-owners items workload)
+        current? #(and (objects/controlled-by? owners %) (at-revision? workload %) (not (objects/deleting? %)))
+        pods (filter current? (objects/of-kind "Pod" items))
         seen? (<= (get metadata :generation 0) (get status :observedGeneration 0))
-        ready (if seen? (count current-ready) 0)]
+        ready (if seen? (count (filter #(objects/condition? % "Ready") pods)) 0)]
     {:workload/name (:name metadata)
      :workload/kind (str/lower-case kind)
      :workload/desired (desired workload)
@@ -150,23 +150,25 @@
 
 (defn- ^{:stratum 1} pod-workload
   "A pod no controller owns, the provider's own among them, as a workload of one pod: ready once its Ready condition
-   is true and it is not being deleted, or once it has succeeded."
+   is true and it is not being deleted, or once it has succeeded. A pod being deleted carries no evidence."
   [architectures pod]
-  (let [ready? (or (ready-pod? pod) (= "Succeeded" (get-in pod [:status :phase])))]
+  (let [ready? (or (ready-pod? pod) (= "Succeeded" (get-in pod [:status :phase])))
+        pods (if (objects/deleting? pod) [] [(pod-of architectures pod)])]
     {:workload/name (get-in pod [:metadata :name])
      :workload/kind (str/lower-case (:kind pod))
      :workload/desired 1
      :workload/ready (if ready? 1 0)
-     :workload/pods [(pod-of architectures pod)]}))
+     :workload/pods pods}))
 
 (defn- ^{:stratum 1} job-of
   "A Job, how it ended from its conditions, and the pods it controls, whose evidence the classifier reads as a
-   workload's pods'."
+   workload's pods'. A Job that succeeded has none: a failed attempt before its success is no evidence now."
   [architectures items job]
   (let [status (cond (objects/condition? job "Complete") :job/succeeded
                      (objects/condition? job "Failed") :job/failed
                      :else :job/running)
-        pods (filter #(objects/controlled-by? #{(objects/uid-of job)} %) (objects/of-kind "Pod" items))]
+        controlled (filter #(objects/controlled-by? #{(objects/uid-of job)} %) (objects/of-kind "Pod" items))
+        pods (if (= :job/succeeded status) [] controlled)]
     {:job/name (get-in job [:metadata :name])
      :job/status status
      :job/pods (mapv #(pod-of architectures %) pods)}))
