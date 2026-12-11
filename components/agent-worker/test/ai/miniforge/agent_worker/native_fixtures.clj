@@ -32,6 +32,7 @@
    [ai.miniforge.agent-worker.fixtures :as fx]
    [ai.miniforge.agent-worker.interface :as worker]
    [ai.miniforge.agent-worker.native.shell :as shell]
+   [ai.miniforge.agent-worker.native.turn :as turn]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]))
 
@@ -63,13 +64,19 @@
   [launch name]
   (str (second (re-find #"then if mv '([^']+)'/\*" launch)) "/" name))
 
-(defn ^{:stratum 0} launched!
-  "What a launch of turn `dir` that started its harness leaves: the recorded pid and its prompt."
-  [w dir text]
-  (env/write-file! (:ec w) (:acting w) (:lease w) (str dir "/launch/pid") "4343\n")
-  (env/write-file! (:ec w) (:acting w) (:lease w) (str dir "/prompt.txt") text))
+(defn ^{:stratum 0} ran!
+  "The inputs a launch of turn `dir` for `binding` and `text` moved in: its prompt and `turn-key`."
+  [w dir binding text]
+  (env/write-file! (:ec w) (:acting w) (:lease w) (str dir "/prompt.txt") text)
+  (env/write-file! (:ec w) (:acting w) (:lease w) (str dir "/owner") (turn/turn-key binding text)))
 
 ;------------------------------------------------------------------------------ Layer 1
+
+(defn ^{:stratum 1} launched!
+  "What a launch of turn `dir` that started its harness leaves: its inputs and the recorded pid."
+  [w dir binding text]
+  (ran! w dir binding text)
+  (env/write-file! (:ec w) (:acting w) (:lease w) (str dir "/launch/pid") "4343\n"))
 
 (defn ^{:stratum 1} write-stream!
   [w text]

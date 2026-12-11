@@ -35,10 +35,9 @@
   (capabilities [_] (:native/capabilities native))
   (preflight [_ handle] (turn/preflight-failures native handle))
   (start! [_ handle submission]
-    (turn/launch! native handle (:submission/config submission)
-                  (get-in submission [:submission/binding :worker/attempt]) 1 (:submission/prompt submission) nil))
+    (turn/launch! native handle (:submission/config submission) (:submission/binding submission) 1 (:submission/prompt submission) nil))
   (recover [_ handle submission turn text]
-    (turn/recovered-launch native handle (:submission/config submission) (get-in submission [:submission/binding :worker/attempt]) turn text))
+    (turn/recovered-launch native handle (:submission/config submission) (:submission/binding submission) turn text))
   (inspect [_ handle session] (turn/status handle session))
   (send-input! [_ handle submission session text]
     (let [read (when-not (:session/native-id session) (turn/read-stream native handle session))
@@ -51,7 +50,7 @@
         (nil? native-id) (anomaly/sub-anomaly :conflict :anomalies.agent-worker/native-session-unknown
                                               (msg/t :anomalies.agent-worker/native-session-unknown) {})
         (anomaly/anomaly? config) config
-        :else (turn/launch! native handle config attempt (inc (:session/turn session)) text native-id))))
+        :else (turn/launch! native handle config (:submission/binding submission) (inc (:session/turn session)) text native-id))))
   (request-cancel! [_ handle session] (turn/cancel! handle session))
   (artifact-paths [_ _handle session]
     (let [[dir _] (shell/split-ref (:session/process-ref session))]

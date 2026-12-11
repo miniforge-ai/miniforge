@@ -26,6 +26,7 @@
    [ai.miniforge.agent-worker.native.stream :as stream]
    [ai.miniforge.agent-worker.refusal :as refusal]
    [ai.miniforge.anomaly.interface :as anomaly]
+   [ai.miniforge.content-hash.interface :as content-hash]
    [ai.miniforge.llm.interface :as llm]
    [clojure.string :as str]))
 
@@ -60,25 +61,34 @@
 (defn- ^{:stratum 0} run-script! [handle script] (command/sh! handle (settings/timeout-ms) script))
 
 (defn- ^{:stratum 0} write-inputs!
-  "Write the turn's prompt and, for a settings-file backend, its settings and
-   empty MCP server list, into `dir`: a staging directory the launch moves
-   into the turn only once it has claimed it."
-  [native handle dir text]
-  (anomaly/let-ok [prompt (command/write! handle (shell/turn-file dir "prompt.txt") text)]
+  "Write the turn's prompt, its `turn-key` and, for a settings-file backend,
+   its settings and empty MCP server list, into `dir`: a staging directory
+   the launch moves into the turn only once it has claimed it."
+  [native handle dir text key]
+  (anomaly/let-ok [_ (command/write! handle (shell/turn-file dir "owner") key)
+                   prompt (command/write! handle (shell/turn-file dir "prompt.txt") text)]
     (if (:native/settings-file? native)
       (anomaly/let-ok [_ (command/write! handle (shell/turn-file dir "settings.json") (command/settings-json native))]
         (command/write! handle (shell/turn-file dir "mcp.json") command/no-mcp-servers))
       prompt)))
 
+(defn ^{:stratum 0} turn-key
+  "Which call a launch was for: its submission's binding (run, task, lease,
+   grant, config digest, attempt) and its text, as a digest the launch
+   stages beside the prompt."
+  [binding text]
+  (content-hash/content-hash {:binding binding :text text}))
+
 (defn- ^{:stratum 0} own-launch
-  "`found`, the launch the turn in `dir` records, when that launch's prompt
-   is `text`. Another prompt means another call holds the turn, so it is
-   refused as `turn-uncertain`; a prompt that cannot be read is returned."
-  [handle dir found text]
-  (let [launched-text (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "prompt.txt"))]
+  "`found`, the launch the turn in `dir` records, when that launch staged
+   `key`. Another key means another call holds the turn, with other text
+   or another submission on the same lease, so it is refused as
+   `turn-uncertain`; a key that cannot be read is returned."
+  [handle dir found key]
+  (let [launched-key (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "owner"))]
     (cond
-      (anomaly/anomaly? launched-text) launched-text
-      (not= text launched-text) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
+      (anomaly/anomaly? launched-key) launched-key
+      (not= key launched-key) (refusal/reason-anomaly :anomalies.agent-worker/turn-uncertain {})
       :else found)))
 
 (defn- ^{:stratum 0} stream-text
@@ -158,24 +168,27 @@
    turn launches
    once: when an earlier launch recorded its pid (its reply may have been
    lost, or come back as a failure after the harness started), this returns
-   that pid and writes and starts nothing, but only when that launch's prompt
-   is `text`; another prompt means the turn runs other text, and the call is
-   refused as `turn-uncertain`. The same check applies when another launch
-   claims the turn after that read but before this call's launch line runs.
+   that pid and writes and starts nothing, but only when that launch was for
+   this `binding` and `text` (`turn-key`); otherwise another call holds the
+   turn, and this one is refused as `turn-uncertain`. The same check applies
+   when another launch claims the turn after that read but before this
+   call's launch line runs.
    Inputs go to a
    staging directory of this call's own, so a call that loses the claim to
    a launch still in flight never rewrites the turn's inputs."
-  [native handle config attempt turn text native-id]
-  (let [dir (shell/run-dir (:config/workdir config) attempt turn)
+  [native handle config binding turn text native-id]
+  (let [attempt (:worker/attempt binding)
+        key (turn-key binding text)
+        dir (shell/run-dir (:config/workdir config) attempt turn)
         staging (shell/turn-file dir (str "inputs-" (random-uuid)))
         recorded (recorded-launch handle config attempt turn)
         launched (when-not recorded
-                   (anomaly/let-ok [_ (write-inputs! native handle staging text)]
+                   (anomaly/let-ok [_ (write-inputs! native handle staging text key)]
                      (dispatched (launched-pid (run-script! handle (shell/launch-script (:config/workdir config) dir staging
                                                                                         (command/argv native config dir native-id)))))))
         found (or recorded (when (:launch/claimed? launched)
                              {:native/process-ref (shell/process-ref dir (:launch/pid launched))}))
-        own (when (and found (not (anomaly/anomaly? found))) (own-launch handle dir found text))]
+        own (when (and found (not (anomaly/anomaly? found))) (own-launch handle dir found key))]
     (cond
       (anomaly/anomaly? found) found
       (anomaly/anomaly? launched) launched
@@ -188,13 +201,14 @@
    recorded launch, carrying for a later turn the native session id the
    turn before it reported, which that steer resumed, so a recovered turn
    that ends before reporting its own id can still be steered. nil when
-   nothing launched; `turn-uncertain` when the turn runs a prompt other
-   than `text`, the text that call sent, since another call holds it; an
+   nothing launched; `turn-uncertain` when the turn was launched for
+   another call than `binding` and `text`, the text that call sent; an
    anomaly when any of these cannot be read."
-  [native handle config attempt turn text]
-  (let [found (recorded-launch handle config attempt turn)
+  [native handle config binding turn text]
+  (let [attempt (:worker/attempt binding)
+        found (recorded-launch handle config attempt turn)
         own (when (and found (not (anomaly/anomaly? found)))
-              (own-launch handle (shell/run-dir (:config/workdir config) attempt turn) found text))
+              (own-launch handle (shell/run-dir (:config/workdir config) attempt turn) found (turn-key binding text)))
         prior (when (and own (not (anomaly/anomaly? own)) (< 1 turn))
                 (read-dir native handle (shell/run-dir (:config/workdir config) attempt (dec turn))))]
     (cond

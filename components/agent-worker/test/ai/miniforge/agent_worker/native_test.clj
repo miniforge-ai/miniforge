@@ -175,12 +175,15 @@
 
 (deftest ^{:stratum 1} test-a-launch-that-lost-the-claim-returns-the-turn-only-for-its-own-text
   (let [w (nf/native-world :worker/claude :claimed)
-        launch #(turn/launch! (settings/for-kind :worker/claude) (nf/handle w) (fx/config :worker/claude) 1 1 % nil)]
-    (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/prompt.txt") prompt)
+        binding {:worker/attempt 1}
+        launch #(turn/launch! (settings/for-kind :worker/claude) (nf/handle w) (fx/config :worker/claude) %1 1 %2 nil)]
+    (nf/ran! w nf/turn-dir binding prompt)
     (testing "given another launch claimed the turn with other text → refused, not that launch's session"
-      (is (= :anomalies.agent-worker/turn-uncertain (reason (launch "Other text.")))))
-    (testing "given it claimed the turn with the same text → that launch's process"
-      (is (= (str nf/turn-dir "#" nf/harness-pid) (:native/process-ref (launch prompt)))))))
+      (is (= :anomalies.agent-worker/turn-uncertain (reason (launch binding "Other text.")))))
+    (testing "given it claimed the turn for another submission with the same text → refused"
+      (is (= :anomalies.agent-worker/turn-uncertain (reason (launch (assoc binding :worker/run-id (random-uuid)) prompt)))))
+    (testing "given it claimed the turn for this call → that launch's process"
+      (is (= (str nf/turn-dir "#" nf/harness-pid) (:native/process-ref (launch binding prompt)))))))
 
 (deftest ^{:stratum 1} test-a-turn-whose-launch-failed-after-starting-is-recovered-only-by-its-own-text
   (let [w (nf/native-world :worker/claude :launch-uncleared)
@@ -192,13 +195,14 @@
       (let [failed (steer (:spend w) "Go on.")]
         (is (= :fault (:anomaly/type failed)))
         (is (true? (get-in failed [:anomaly/data :call/may-still-run?])))))
-    (nf/launched! w nf/second-turn-dir "Go on.")
+    (nf/launched! w nf/second-turn-dir (:session/binding session) "Go on.")
     (testing "given other text → refused, since that turn runs the first text; nothing launched"
       (is (= :anomalies.agent-worker/turn-uncertain (reason (steer (:spend w) "Stop."))))
       (is (= 1 (second-launches))))
     (testing "given a launch of that turn with other text → refused, even without the record's uncertain turn"
       (is (= :anomalies.agent-worker/turn-uncertain
-             (reason (turn/launch! (settings/for-kind :worker/claude) (nf/handle w) (fx/config :worker/claude) 1 2 "Stop." "native-7"))))
+             (reason (turn/launch! (settings/for-kind :worker/claude) (nf/handle w) (fx/config :worker/claude)
+                                   (:session/binding session) 2 "Stop." "native-7"))))
       (is (= 1 (second-launches))))
     (testing "given the same text and no spend grant any more → that turn, recovered under the lease alone"
       (let [steered (steer nil "Go on.")]
@@ -221,9 +225,9 @@
       (is (= :anomalies.agent-worker/turn-uncertain (reason (steer (:spend w) "Stop."))))
       (is (= 2 (second-launches))))
     (testing "given the pid recorded and no spend grant any more → the same steer recovers the turn, nothing launched"
-      (nf/launched! w nf/second-turn-dir "Stop.")
+      (nf/launched! w nf/second-turn-dir (:session/binding session) "Stop.")
       (is (= :anomalies.agent-worker/turn-uncertain (reason (steer nil "Go on."))) "the turn runs another call's text")
-      (nf/launched! w nf/second-turn-dir "Go on.")
+      (nf/launched! w nf/second-turn-dir (:session/binding session) "Go on.")
       (let [steered (steer nil "Go on.")]
         (is (= (str nf/second-turn-dir "#4343") (:session/process-ref steered)))
         (is (= 2 (:session/turn steered)))
@@ -269,10 +273,13 @@
       (is (uncertain? (start (:spend w))))
       (is (= 2 (count (nf/launched-scripts w)))))
     (testing "given the pid recorded for another call's prompt → refused, not adopted"
-      (nf/launched! w nf/turn-dir "Other text.")
+      (nf/launched! w nf/turn-dir (:submission/binding submission) "Other text.")
+      (is (= :anomalies.agent-worker/turn-uncertain (reason (start nil)))))
+    (testing "given the pid recorded for another submission's call with the same text → refused, not adopted"
+      (nf/launched! w nf/turn-dir (assoc (:submission/binding submission) :worker/config-digest (apply str (repeat 64 "0"))) prompt)
       (is (= :anomalies.agent-worker/turn-uncertain (reason (start nil)))))
     (testing "given the pid recorded and no spend grant any more → recovered under the lease alone, nothing launched"
-      (nf/launched! w nf/turn-dir prompt)
+      (nf/launched! w nf/turn-dir (:submission/binding submission) prompt)
       (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
       (is (= 2 (count (nf/launched-scripts w)))))))
 
@@ -285,7 +292,7 @@
       (is (= :fault (:anomaly/type failed)))
       (is (true? (get-in failed [:anomaly/data :call/may-still-run?]))))
     (testing "given the pid recorded and no spend grant any more → the retry recovers the session, nothing launched"
-      (nf/launched! w nf/turn-dir prompt)
+      (nf/launched! w nf/turn-dir (:submission/binding submission) prompt)
       (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
       (is (= 1 (count (nf/launched-scripts w)))))))
 
@@ -307,7 +314,7 @@
         (is (= :anomalies.agent-worker/launch-failed (reason failed)))
         (is (true? (get-in failed [:anomaly/data :call/may-still-run?]))))
       (testing (str "given " missing ", the pid recorded and no spend grant any more → the retry recovers the session")
-        (nf/launched! w nf/turn-dir prompt)
+        (nf/launched! w nf/turn-dir (:submission/binding submission) prompt)
         (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
         (is (= 1 (count (nf/launched-scripts w))) "nothing launched again")))))
 
