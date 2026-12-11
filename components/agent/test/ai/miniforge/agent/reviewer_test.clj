@@ -48,9 +48,11 @@
   180000)
 
 (def ^{:stratum 0} ^:private min-total-budget-ms
-  "Floor for the reviewer main-turn :max-total-ms. Below this, long
-   but legitimate reviews are killed mid-turn."
-  600000)
+  "Floor for the reviewer's :max-total-ms, which bounds a whole review.
+   Below this, long but legitimate reviews are killed mid-turn: one
+   turn at the 32,000-token output cap takes about 540s, and a review
+   that reaches the cap needs a second turn."
+  1200000)
 
 (def ^{:stratum 0} ^:private unparseable-output-token-count
   42)
