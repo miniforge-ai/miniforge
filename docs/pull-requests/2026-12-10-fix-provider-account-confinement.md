@@ -162,7 +162,9 @@ tolerate the control-plane taint or set affinity.
    escape to `__namespace__` applies only to typed variables (`cel/types.go`), enabled from
    compatibility version 1.31 (`cel/environment/environment.go`); here only `request` and
    `namespaceObject` are typed. On kind 1.37, `.namespace` works and `__namespace__` reads as
-   absent. 1.30 is also the first release serving ValidatingAdmissionPolicy v1.
+   absent. On kind 1.30.13 the binding policy refused its 7 rows and admitted the provider's own
+   binding (Testing Plan 2.9), so `.namespace` works there too. 1.30 is also the first release
+   serving ValidatingAdmissionPolicy v1.
 8. A RuntimeClass whose own tolerations are not exact (an `Exists`, another effect, seconds) makes
    every pod at that level refused, by the exact-toleration rule. Install succeeds; the refusal
    names the rule.
@@ -173,7 +175,8 @@ tolerate the control-plane taint or set affinity.
    that can fail once the grant is in place, without narrowing what any account can do.
 10. The backfill grants nothing the provider could not do itself: the binding policy already lets
     it bind the pod access role, to itself, in any namespace labelled as its own.
-11. The parameter probe works on 1.30. There the validating policy plugin compiles each
+11. The parameter probe works on 1.30, read in the source and run on kind v1.30.13 (Testing Plan
+    2.9). There the validating policy plugin compiles each
     `messageExpression` with `params` declared when the policy has a `paramKind`
     (`admission/plugin/policy/validating/plugin.go`), and write-time validation allows `params` in
     it on the same condition (`pkg/apis/admissionregistration/validation/validation.go`). A
@@ -190,10 +193,11 @@ tolerate the control-plane taint or set affinity.
    71, 73 and 75 tests after `7b55e5014`, `8ecf11335`, `06cd87535`, `8059944f7` and `4ed541f93`; in the second
    review round 76 and 77 after `81c271f23` and `ba145b983`; in the third, 78 and 80 after `f4877733e` and
    `dcef2d0c5`.
-2. Kind: a local kind cluster, Kubernetes v1.37.0, one node, podman. `bb test:kind` at the head: 22 tests,
-   143 assertions, 0 failures. Of these, the new `provider-confinement-test` namespace is 5 tests and 47
-   assertions. The run before it, right after the upgrade check below, failed 12 assertions, every one from
-   the pod policy reading an old parameter (Known Limits 4); after the API server restarted, none failed.
+2. Kind: a local kind cluster, Kubernetes v1.37.0, one node, podman, kubectl client v1.34.1.
+   `bb test:kind` at `63fea1f77`: 22 tests, 143 assertions, 0 failures. Of these, the new
+   `provider-confinement-test` namespace is 5 tests and 47 assertions. An earlier run, right after the
+   upgrade check below, failed 12 assertions, every one from the pod policy reading an old parameter
+   (Known Limits 4); after the API server restarted, none failed.
    The namespace creates its pods and bindings as the provider account (`--as` its service account) in a
    server dry run, so admission runs and nothing is stored. Rows observed on kind:
    1. The provider's own environments, shared-kernel and dedicated-kernel, provisioned as its account after
@@ -227,6 +231,16 @@ tolerate the control-plane taint or set affinity.
       grant: the parameter probe's refusal named the earlier digest, not the one applied, and the message
       said to restart the API server. After restarting only the kube-apiserver container, the same install
       applied every step. The full suite then passed again (22 tests, 143 assertions).
+   9. Kubernetes v1.30.13, the oldest minor the install accepts. A temporary kind cluster, created with
+      kind v0.33.0 and podman and deleted afterwards, on
+      `kindest/node:v1.30.13@sha256:397209b3d947d154f6641f2d0ce8d473732bd91c87d9575ade99049aa33cd648`,
+      the newest 1.30 image kind publishes (kind v0.29.0's release notes). `bb test:kind` at `63fea1f77`
+      with the same kubectl client: 22 tests, 143 assertions, 0 failures, both namespaces run, so rows 1
+      to 6 hold there. The stale parameter reproduction of 2.8 then ran there, 9 checks, all passed: with
+      `main`'s policy step applied over this PR's, the install with one more toleration stopped at
+      `:step/policy-enforced`, its refusal naming the earlier digest and its message the restart; after
+      only the kube-apiserver container restarted, the same install applied every step; both mutants
+      stopped at the check.
 3. Mutants of `provider-rbac.yaml`. Each was installed with `install-access!` on kind and the confinement
    namespace run against it. All 25 of the first round were killed, and the unmutated file passed after each
    run. In the review round a scratch script served 5 more through `install-access!`, from scratch copies,
@@ -301,7 +315,8 @@ tolerate the control-plane taint or set affinity.
    install before anything is applied; a dry run or a pause interrupted, stopping the check with its
    namespace deleted and the interrupt set; a throw from the rounds still deleting the namespace.
 6. Not run on K3s or EKS. Not observed: RBAC cache lag between the binding and the pod on a multi-server
-   cluster. Versions 1.30 to 1.36 were checked against the API server source (Design Notes 7), not run.
+   cluster. Run on kind: v1.30.13 and v1.37.0, the two ends. Versions 1.31 to 1.36 were read in the API
+   server source (Design Notes 7 and 11), not run.
 
 ## Standards Notes
 
@@ -332,10 +347,11 @@ tolerate the control-plane taint or set affinity.
    policy is unbound"), which v1.37.0 does not contain. A rollback to `main` followed by another upgrade
    does this. The parameter probe's refusal then names the old digest, or no parameter is found, so the
    install stops before the backfill and the grant with `policy-unenforced`, whose message says to
-   restart the API server. On kind this was reproduced and caught (Testing Plan 2.8). A fresh install or
+   restart the API server. On kind v1.37.0 and v1.30.13 this was reproduced and caught (Testing Plan 2.8
+   and 2.9). A fresh install or
    an upgrade from `main` does not unbind the parameter kind.
-5. Not run on K3s or EKS. Kubernetes versions between 1.30 and 1.36 were checked against the API server
-   source, not run.
+5. Not run on K3s or EKS. Run on kind at v1.30.13 and v1.37.0. Versions 1.31 to 1.36, between those
+   ends, were read in the API server source, not run.
 6. A create of the check's namespace that times out or is interrupted can still reach the API server.
    The install then fails at `:step/policy-enforced` before any round, and that namespace, empty
    and labelled `miniforge.ai/install-probe=true`, stays until deleted by hand.
