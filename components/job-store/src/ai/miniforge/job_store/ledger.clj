@@ -113,9 +113,13 @@
     (committed store run-id revision stored next-run)))
 
 (defn- ^{:stratum 1} listed-runs
+  "The runs `scope` lists, in `history/oldest-first` order. Each scope's list
+   takes ids in the order its writes land, and two creates that interleave
+   can land them in different orders in two scopes."
   [store scope]
-  (anomaly/let-ok [found (e/read! store (e/scope-key scope))]
-    (reduce (partial with-listed-run store scope) [] (get-in found [:ledger/entry :job-store/runs] []))))
+  (anomaly/let-ok [found (e/read! store (e/scope-key scope))
+                   runs (reduce (partial with-listed-run store scope) [] (get-in found [:ledger/entry :job-store/runs] []))]
+    (history/oldest-first runs)))
 
 (defn- ^{:stratum 1} uncommitted
   "The keys are listed before the run is read: an event committed by then is

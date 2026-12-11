@@ -27,7 +27,9 @@
    [ai.miniforge.job-store.ledger.entries :as entries]
    [ai.miniforge.ledger-store.interface :as ledger-store]
    [ai.miniforge.ledger-store.interface.protocol :as ledger]
-   [clojure.test :refer [deftest is testing]]))
+   [clojure.test :refer [deftest is testing]])
+  (:import
+   [java.time Instant]))
 
 ;------------------------------------------------------------------------------ Layer 0
 
@@ -84,6 +86,17 @@
     (entries [_]
       (when-let [f (first (reset-vals! hook nil))] (f))
       (ledger/entries inner))))
+
+(defn ^{:stratum 0} submitted
+  "Submission `n` for caller alice, admitted `seconds` after `sc/t0`."
+  [n seconds]
+  (assoc-in (sc/submission ["tenant-a" "alice"] (str "key-" n) :a n)
+            [:submission/admission :run/created-at] (.plusSeconds ^Instant sc/t0 seconds)))
+
+(defn ^{:stratum 0} listed-ids
+  "The run ids the tenant's and alice's listings return."
+  [s]
+  (mapv #(mapv :run/id (job-store/list-runs s %)) [["tenant-a"] ["tenant-a" "alice"]]))
 
 (defn ^{:stratum 0} first-writer
   "A fn that writes `entry` under `k` in `inner`, where nothing is."
@@ -177,3 +190,20 @@
       (reset! hook #(mapv (partial job-store/append-event! s (sc/id 1)) [0 1] (take 2 sc/path)))
       (is (= [] (job-store/uncommitted-events s (sc/id 1))))
       (is (= [nil 2] [@hook (get-in (job-store/read-run s (sc/id 1)) [:job-store/run :run/revision])])))))
+
+(deftest ^{:stratum 1} interleaved-creates-test
+  (let [plan (atom {})
+        s (job-store/ledger-backed-store (meddling (ledger-store/memory-ledger) plan))
+        oldest-first [[(sc/id 1) (sc/id 2)] [(sc/id 1) (sc/id 2)]]]
+    (testing "run 1 lists itself under the tenant, run 2 is created whole, then run 1 lists itself under alice"
+      (reset! plan {(entries/scope-key ["tenant-a" "alice"]) #(job-store/create-run! s (submitted 2 1))})
+      (job-store/create-run! s (submitted 1 0))
+      (is (= oldest-first (listed-ids s))))
+    (testing "run 1's create is refused after its tenant list write, run 2 is created, then run 1's is retried"
+      (let [plan (atom {})
+            s (job-store/ledger-backed-store (meddling (ledger-store/memory-ledger) plan))]
+        (reset! plan {(entries/scope-key ["tenant-a" "alice"]) (constantly down)})
+        (is (= :anomalies.job-store/store-unavailable (anomaly/subtype (job-store/create-run! s (submitted 1 0)))))
+        (job-store/create-run! s (submitted 2 1))
+        (is (true? (:job-store/created? (job-store/create-run! s (submitted 1 0)))))
+        (is (= oldest-first (listed-ids s)))))))
