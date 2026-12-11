@@ -51,7 +51,9 @@
 ;------------------------------------------------------------------------------ Layer 1
 
 (defn ^{:stratum 1} exception-context
-  "Build structured exception metadata for failed stage results."
+  "Build structured exception metadata for failed stage results. An
+   ex-info carrying :anomaly/category keeps it, so a thrown retryable
+   anomaly is classified as transient."
   [^Throwable e]
   (let [bounded-causes (->> (iterate ex-cause e)
                             rest
@@ -59,6 +61,7 @@
                             (take (inc max-exception-causes))
                             vec)
         truncated?     (> (count bounded-causes) max-exception-causes)
+        category       (:anomaly/category (ex-data e))
         causes         (->> bounded-causes
                             (take max-exception-causes)
                             (mapv (fn [^Throwable cause]
@@ -68,7 +71,8 @@
              :error-type    (.getName (class e))
              :error-cause   (:error-message (first causes))
              :error-causes  causes}
-      truncated? (assoc :error-causes-truncated? true))))
+      truncated? (assoc :error-causes-truncated? true)
+      category   (assoc :anomaly/category category))))
 
 (comment
   (stage-result (random-uuid) "Ingest" :completed (timestamps))
