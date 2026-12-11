@@ -1,0 +1,218 @@
+<!--
+  Title: Miniforge.ai
+  Author: Christopher Lester (christopher@miniforge.ai)
+  Copyright 2025-2026 Christopher Lester. Licensed under Apache 2.0.
+-->
+
+# feat(job-service): discovery, submit, inspect and readiness over the identity and store ports
+
+## Overview
+
+This PR adds the `job-service` component, the core of the hosted job service (#2508). It orchestrates the
+`caller-identity` ports, a `job-store` and a catalog of published workflows into four operations: discovery,
+submit, inspect and readiness. It has no HTTP layer, runner, controls or recovery. Every operation authenticates
+first. The Authorizer is asked before a run is read into an answer or written. Errors are anomalies, and a refusal
+a caller can act on names its job-contract error code.
+
+## Motivation
+
+The plan for #2508 orders the work as contract, run state, the two ports, store, service, runner, controls and
+recovery, HTTP base, deployable composition, and example client. The first four have merged. This is the service. The
+events operation and its cursor follow in a stacked PR, `feat/job-service-events`, to keep each PR under the
+600-line budget.
+
+## Layer
+
+Application. One new opt-in component, `job-service`, added to the `job-service` project. Base branch: `main`.
+
+1. Depends on, all merged: `job-contract` (#2761, #2762), `job-run` (#2784, #2785), `caller-identity` (#2754,
+   #2755) and `job-store` (#2808, #2814).
+2. Owning brick: the new `job-service` component. Change kind: a new component plus project composition. No other
+   brick's interface changes.
+3. New dependencies, all on interface namespaces: `anomaly`, `caller-identity`, `job-contract`, `job-run`,
+   `job-store`, `messages`, `tenancy`. `ledger-store` is a test-only dependency, for the restart row.
+4. Affected projects: `job-service` (alias `js`) and the development profile. No default project reaches the brick;
+   the opt-in profile test checks that.
+
+## Changes in Detail
+
+1. `interface`: API surface class 1 (internal EDN). `service` checks its ports against `Ports` and returns a service
+   map or `invalid-ports`. `workflows`, `submit!`, `inspect` and `readiness` delegate to `service`.
+2. `service`: the four operations, the error mapping from store anomalies to contract codes, and `configured`, which
+   fills in the system clock, random run ids and the shipped ceilings for any port left out.
+3. `access`: the acting context a request authenticates to, the scope a principal's runs live in, the Authorizer
+   resource for a run, and the Authorizer call that turns a denial into `forbidden`.
+4. `ceiling` and `config/job-service/ceilings.edn`: the most one job may ask for of each limit in a SubmitRequest's
+   `resources`. The file is read and checked against `Ceilings` when the namespace loads. A missing or malformed file
+   is a fault, not a throw, and `service` returns it when the ports carry no `:ceilings`.
+5. `refusal` and the message catalog: one message per refusal subtype.
+6. Wiring: `deps.edn` paths, the `job-service` project and its `:necessary` list, and the opt-in brick list in
+   `development/test/opt_in_profile_test.clj`.
+
+## Design Notes
+
+1. Submit checks run in this order: authenticate, ask the Authorizer for `:run/submit` on a run the principal would
+   own, read the body against /v1, check the workflow is published, check the resources against the ceilings, and
+   admit through the store. Authorization comes before the body is read, so a principal that may not submit learns
+   nothing about its request. A test row sends a body with a forged `role` field from a principal that may not submit;
+   it answers `forbidden`, not `invalid-request`.
+2. Tenant and scope come from the authenticated answer, never the body. The store scope is `[tenant-id
+   principal-id]`, and the idempotency key is unique within it. The /v1 SubmitRequest is a closed schema, so a body
+   naming `tenant_id` or `role` is refused as `invalid-request` rather than ignored. Either way the forged field never
+   reaches a decision.
+3. Replays. A retry with the same key and body returns the stored run with `created?` false. A retry runs
+   authentication and authorization again, so a principal whose grant was withdrawn does not get the run back by
+   retrying. A retry after the workflow left the catalog, or after a ceiling dropped below the request, is refused
+   with `unknown-workflow` or `above-ceiling` even though the run exists. The store has no read by key, so the service
+   cannot return the existing run before those checks. The run still answers `inspect`.
+4. Run persistence. `create-run!` returns only once the store holds the run, so a submit's answer never names a run
+   the store lacks. A store that refuses the write answers `not-write-ready`. Its message says a retry with the same
+   key is safe, which holds because the store admits a key once per scope.
+5. Cross-tenant inspect. The service compares the run's scope tenant with the principal's tenant before it asks the
+   Authorizer. A run in another tenant answers `not-found`, the same answer as an unknown id, with only the id asked
+   for in its data. A same-tenant read the Authorizer denies answers `forbidden`, carrying only the decision's
+   reason. Neither releases a field of the run, and a test checks both answers in full. The `caller-identity` port
+   also refuses a cross-tenant allow whatever the adapter answers; the service check means the answer does not depend
+   on that.
+6. Discovery. The Authorizer's `Resource` names no workflow, so the service asks about `:run/submit` on a run the
+   principal would own and lists the whole catalog or nothing. Per-workflow decisions wait on the `caller-identity`
+   change in the follow-ups.
+7. Readiness. `readiness` reads a probe run id, the zero UUID, which no random id source produces. The store is ready
+   when it answers, found or `run-not-found`. The store port has no write probe, so a store that answers reads but
+   refuses writes shows ready until a write fails. That write answers `not-write-ready`. Reads of persisted runs keep
+   working while writes fail.
+8. Ceilings. A limit above its ceiling is refused, never lowered, as the job-contract PR set out. The shipped ceilings
+   are 4 cores and 8192 MiB. An operator overrides them in the EDN file or passes `:ceilings` in the ports. A limit
+   left out gets no default here; applying defaults belongs to the runner, which is the first place a limit is used.
+9. Errors. A refusal a caller can act on carries `:job-service/error`, the job-contract code its response sends:
+
+   | Refusal subtype | Anomaly type | Contract code |
+   |---|---|---|
+   | `not-authenticated` | `:unauthorized` | `not-authenticated` |
+   | `forbidden` | `:unauthorized` | `forbidden` |
+   | `unsupported-version` | `:unsupported` | `unsupported` |
+   | `invalid-request` | `:invalid-input` | `invalid-request` |
+   | `unknown-workflow` | `:invalid-input` | `invalid-request` |
+   | `above-ceiling` | `:invalid-input` | `invalid-request` |
+   | `key-conflict` | `:conflict` | `key-conflict` |
+   | `not-found` | `:not-found` | `not-found` |
+   | `not-write-ready` | `:unavailable` | `not-write-ready` |
+
+   Other anomalies pass through unchanged, with no `:job-service/error`: an identity adapter's fault, a store fault
+   such as `history-broken`, or `run-id-taken` if an injected id source repeats. The HTTP PR maps those to an
+   `internal` code.
+10. Simple versus easy. The easy option was to leave the tenant check to the Authorizer, one decision point. But then a
+    cross-tenant read would answer `forbidden`, telling the caller that the run exists, and the answer would depend on
+    each adapter. The service makes that comparison itself from data it already holds. Time, run ids, the catalog and
+    the ceilings are ports, so the service holds no state and tests fix the clock and the ids.
+11. Import graph within the component, all edges downward, no cycles:
+
+    ```text
+    interface -> service, ceiling, refusal
+    service   -> access, ceiling, refusal
+    access    -> refusal
+    ceiling   -> refusal
+    refusal   -> anomaly, messages
+    ```
+
+## Testing Plan
+
+1. `submit_test`:
+   1. A submit admits one run in the principal's own scope, at revision 0.
+   2. A lost response, a retry with the JSON keys in another order, and a restarted service over the same ledger give
+      one run: `created?` is true, false, false.
+   3. The same key with another body is `key-conflict` and admits nothing. Another principal's same key admits its
+      own run.
+   4. Refused submits, in order of the checks: a forged `tenant_id`, a forged `role`, api_version 2.0, an unknown
+      workflow, a limit above its ceiling, a key with a space, a principal that may not submit, the same with a forged
+      `role`, and an unknown principal. Each refusal validates as a contract `ErrorBody`, and none admits a run.
+   5. A store that takes no writes refuses a submit as `not-write-ready` and still answers inspect for a persisted run.
+      Readiness is true over a working store, true over a read-only one, false over one that does not answer.
+   6. Discovery: the whole catalog for a principal that may submit, `[]` for one that may not, `not-authenticated` for
+      an unknown one.
+   7. An Authenticator that throws gives `adapter-failed` from the port, not `not-authenticated`.
+   8. Ports: a store that is not a JobStore, a malformed workflow descriptor, and a zero ceiling are `invalid-ports`.
+   9. Ceilings: a request at each ceiling is admitted. One above is refused, naming only that limit and its ceiling.
+      The shipped ceilings validate and are the default. An unreadable config is `unreadable-ceilings`, an invalid
+      one `invalid-ceilings`. `Ceilings` names exactly the limits the contract's `resources` takes.
+2. `inspect_test`, with caller-identity's conformance scenario behind its reference adapter:
+   1. The owner and a principal granted reads of any run in the tenant read the run, as a valid `Job`.
+   2. A same-tenant principal without that grant gets exactly the `forbidden` anomaly, with only the decision reason.
+   3. A principal of another tenant gets the same answer for the run's id as for an unknown id.
+   4. An unknown principal is `not-authenticated`. A malformed id is `invalid-request`.
+3. Counts: 8 tests, 32 assertions, 0 failures for `job-service` (`poly test project:js brick:job-service`); poly check
+   OK; the opt-in profile test 2 tests, 7 assertions; clj-kondo and stratum-lint clean.
+4. Mutants: 27 of 27 caught, one per guard. A script applied each mutant, ran the two job-service test namespaces
+   through the shared JVM lock, and restored the file byte-identically, checked by SHA-256. All 27 ran on a65f36906
+   after a passing baseline (8 tests, 32 assertions).
+
+   | # | Mutant | File | Result |
+   |---|---|---|---|
+   | 1 | acting: a refused caller is not reported as not-authenticated | `ai/miniforge/job_service/access.clj` | caught |
+   | 2 | acting: an adapter fault is reported as not-authenticated | `ai/miniforge/job_service/access.clj` | caught |
+   | 3 | allowed: a denied decision is let through | `ai/miniforge/job_service/access.clj` | caught |
+   | 4 | scope: runs are scoped by tenant alone | `ai/miniforge/job_service/access.clj` | caught |
+   | 5 | requested: an unsupported api_version is reported as invalid | `ai/miniforge/job_service/service.clj` | caught |
+   | 6 | published: every workflow counts as published | `ai/miniforge/job_service/service.clj` | caught |
+   | 7 | created: a reused key is not reported as key-conflict | `ai/miniforge/job_service/service.clj` | caught |
+   | 8 | created: a key the store refuses is not reported as invalid-request | `ai/miniforge/job_service/service.clj` | caught |
+   | 9 | created: a store that takes no write is not reported as not-write-ready | `ai/miniforge/job_service/service.clj` | caught |
+   | 10 | visible: an unknown run is not reported as not-found | `ai/miniforge/job_service/service.clj` | caught |
+   | 11 | visible: a malformed run id is not reported as invalid-request | `ai/miniforge/job_service/service.clj` | caught |
+   | 12 | visible: a run in another tenant goes to the Authorizer | `ai/miniforge/job_service/service.clj` | caught |
+   | 13 | workflows: a principal that may not submit sees the catalog | `ai/miniforge/job_service/service.clj` | caught |
+   | 14 | submit!: no authorization | `ai/miniforge/job_service/service.clj` | caught |
+   | 15 | submit!: the body is read before the Authorizer is asked | `ai/miniforge/job_service/service.clj` | caught |
+   | 16 | submit!: an unpublished workflow is admitted | `ai/miniforge/job_service/service.clj` | caught |
+   | 17 | inspect: no authorization | `ai/miniforge/job_service/service.clj` | caught |
+   | 18 | readiness: always ready | `ai/miniforge/job_service/service.clj` | caught |
+   | 19 | service: ports are not checked | `ai/miniforge/job_service/interface.clj` | caught |
+   | 20 | Ports: ceilings are not checked | `ai/miniforge/job_service/interface.clj` | caught |
+   | 21 | above: a limit at its ceiling is refused | `ai/miniforge/job_service/ceiling.clj` | caught |
+   | 22 | above: no limit is ever refused | `ai/miniforge/job_service/ceiling.clj` | caught |
+   | 23 | above: a refusal names every ceiling | `ai/miniforge/job_service/ceiling.clj` | caught |
+   | 24 | checked: invalid ceilings load | `ai/miniforge/job_service/ceiling.clj` | caught |
+   | 25 | read-ceilings: the file's top-level key is not read | `ai/miniforge/job_service/ceiling.clj` | caught |
+   | 26 | configured: the shipped ceilings are not the default | `ai/miniforge/job_service/service.clj` | caught |
+   | 27 | submit!: ceilings are not checked | `ai/miniforge/job_service/service.clj` | caught |
+
+## Size
+
+`bb pr-budget` counts 566 reportable lines, under the 600 ceiling. The five commits count 123, 188, 137, 118 and 0
+(this doc). The events operation and its cursor follow in their own PR so this one stays under the ceiling.
+
+## Deployment Plan
+
+Nothing deploys. The component is reached only through the opt-in `job-service` project.
+
+## Follow-ups
+
+1. Runner PR, first item: the store must persist the submit's inputs and resources, or a hash-bound reference to them,
+   at admission. Today it keeps the admission and the request digest only, so a restart or recovery cannot rerun a job.
+2. Next PR, `feat/job-service-events`, stacked on this one: the events operation with `run.read`, a cursor of position
+   plus history hash, `cursor-diverged` and `cursor-ahead`, and the page size in EDN. `cursor-expired` is documented as
+   unreachable until retention exists.
+3. A small `caller-identity` change: `Resource` gains an optional `:resource/workflow` (id plus version), the
+   conformance suite gets a per-workflow allow and deny row, and the reference authorizer can grant per workflow. Then
+   discovery and submit pass the workflow.
+4. A write probe for readiness, for the deployable-composition PR to decide.
+5. An `internal` error code in `job-contract`, in the HTTP PR, for anomalies that carry no `:job-service/error`.
+
+## Rules Review Notes
+
+1. The namespaces end without a REPL `(comment …)` block, as in the rest of the #2508 components (`job-contract`,
+   `job-run`, `job-store`, `caller-identity`, `ledger-store`, `tenancy`).
+2. Test names keep the `-test` suffix and plain `testing` sentences used across those components.
+
+## Related Issues/PRs
+
+1. Issue #2508: authenticated durable job API for consuming applications.
+2. Merged: `job-contract` (#2761, #2762), `job-run` (#2784, #2785), `caller-identity` (#2754, #2755), `job-store`
+   (#2808) and its ledger adapter (#2814).
+3. Next: `feat/job-service-events`, stacked on this PR.
+
+## Checklist
+
+- [x] Service core, ceilings config and tests
+- [x] Gate 1 and gate 2 reviews before the first push
+- [ ] CI green, Copilot threads resolved, squash-merged
