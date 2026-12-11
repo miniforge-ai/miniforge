@@ -31,7 +31,8 @@ Base branch: `main`.
 
 1. `group-leader` reads the pid and start time of a child once it has started.
 2. `stop-group!` runs once the leader has exited. It lists every process's group with
-   `ps -A -o pid= -o pgid=` (output to a temp file, bounded wait), makes a `ProcessHandle` for each process
+   `ps -A -o pid= -o pgid=` (output to a temp file, bounded wait; a temp file that cannot be made gives no
+   listing), makes a `ProcessHandle` for each process
    in the leader's group at once, lists the groups again, and keeps only the handles whose pid is still
    listed in that group. It sends those SIGTERM, waits up to the grace period, sends SIGKILL and waits
    again, through the handles. It reuses `stop-tree!`'s signalling and waiting, split out as
@@ -44,9 +45,9 @@ Base branch: `main`.
    member that exits and whose pid is reused between the listing and the signal is therefore not signalled.
    The code says this in `member-handles` and the namespace doc.
 5. Refusals. Each returns `{:stopped? false :refused reason}` with nothing signalled:
-   1. no leader (`:no-leader`), or a listing that fails or lacks this process (`:unlisted`), the second
-      listing included;
-   2. a group id not greater than 1 (`:not-a-group`);
+   1. no leader (`:no-leader`), or a listing that fails or lacks this process (`:unlisted`); the second
+      listing is checked the same way before any signal;
+   2. a group id not greater than 1 (`:not-a-group`); the leader's pid is looked up only after this check;
    3. this process's pid (`:own-process`) or this process's group (`:own-group`);
    4. a leader whose start time is unknown (`:leader-unknown`);
    5. a live process at the leader's pid now: with a different start time the pid was reused
@@ -66,6 +67,13 @@ reads the agent's `group-leader` after the start and adds an exit callback. When
 callback runs `stop-group!` on a plain thread with the exit stop's grace period
 (`:agent-process :exit-stop-grace-ms`). Processes start as before: the same command through the same
 launcher. `in-own-session` now takes the launcher as an argument, so `start!` knows whether it was used.
+
+A new namespace, `llm-client.group-stops`, runs each group stop on its own thread (`start!`) and keeps the
+thread in `running` until it ends, removing it in `finally`. The exit hook, after stopping the registered
+agents, calls `await!`. It waits for the group stops still running, taking in ones that start while it waits,
+for up to two grace periods and `slack-ms` (1 s). An agent that exited just before miniforge's exit has
+left the registry, but its group may still be being stopped; without the wait, `System/exit` could end that
+stop part way. The tracking has its own namespace so that `agent-processes` stays within three layers.
 
 ### Streaming
 
@@ -91,6 +99,10 @@ own still holds the pipe until the stream's timeout, as before.
 4. Without `ps` on PATH the listing fails, the stop is refused as `:unlisted`, and nothing is stopped.
 5. Where neither `setsid` nor perl is on PATH, the agent runs in miniforge's group as before, and no exit
    callback is added.
+6. The exit hook waits for group stops for at most two grace periods and 1 s. A stop still running then,
+   such as one whose `ps` hangs, is left. A group stop that starts after the wait ends, for an agent the
+   exit hook itself ended, is not waited for; the exit hook has already ended that agent's listed
+   descendants.
 
 ## Testing
 
@@ -106,24 +118,36 @@ own still holds the pipe until the stream's timeout, as before.
    2. A live leader is refused as `:leader-alive` and keeps running.
    3. A process started without a session of its own exits, leaving a child in this process's group:
       there are no members, and the child keeps running.
+   4. `stop-group!` with no leader is refused as `:no-leader`, and with pid 0 as `:not-a-group`, before the
+      pid is looked up. 0 is the one pid written by hand in these tests: the request for this case asked
+      for 0 or below through `stop-group!`, and 0 is the least risky value; no negative value appears.
+   5. A second listing that is empty, or lacks this process, injected with `with-redefs`: refused as
+      `:unlisted`, and the members keep running.
+   6. `termination-guard-test/an-unwritable-temp-dir-gives-no-listing-test`: with a read-only directory
+      (skipped when running as root, which can still write there) and a missing one passed in, the listing
+      is nil.
 3. `llm.agent-process-exit-test/test-an-exited-agent-leaves-nothing-in-its-group` starts a stub agent
    through `agent-processes/start!`. The stub starts a child and a detached grandchild that holds its
    stdout, then exits 0. Both are stopped, and its stdout reaches EOF.
+4. `llm.agent-process-exit-test/test-the-exit-stop-waits-for-a-group-stop-in-progress`: a stub agent exits,
+   leaving a child that ignores SIGTERM, so its group stop runs for the grace period. Once that stop has
+   started, the exit hook's wait returns only after both processes are gone.
 
 ### Counts
 
-Every test namespace of `llm` and `subprocess` (35 namespaces): 354 tests, 1936 assertions, 0 failures.
+Every test namespace of `llm` and `subprocess` (35 namespaces): 358 tests, 1949 assertions, 0 failures.
 
 ### Mutants
 
 The guard mutants edit pure checks in `termination.clj` and run only `termination-guard-test`, which sends
-no signal. There are 12: each refusal in `group-refusal` removed in turn, pid 1, this process and other groups
-let into `group-members`, and the `ps` columns swapped. All 12 were killed. A thirteenth showed that a separate
+no signal. There are 13: each refusal in `group-refusal` removed in turn, pid 1, this process and other groups
+let into `group-members`, the `ps` columns swapped, and the listing's `IOException` catch removed, so a
+temp file that cannot be made throws. All 13 were killed. A thirteenth showed that a separate
 check for a missing listing was redundant, since a missing listing also lacks this process; that check was
 removed.
 
 Mutants of code that sends signals were not run: the rule for this machine is that they run in a container
-or not at all, and they were not run in one. Not run:
+or not at all, and no container runtime was running here (the Docker daemon was down). Not run:
 
 1. `stop-group!` ignores the refusal and signals anyway.
 2. `stop-group!` skips the second listing.
@@ -131,11 +155,15 @@ or not at all, and they were not run in one. Not run:
 4. `stop-group!` sends no SIGKILL after the grace period.
 5. `signal-handles!` signals handles that are no longer alive.
 6. `agent-processes/start!` adds no exit callback.
+7. The exit hook's wait for group stops returns at once.
+8. `stop-group!` looks the leader's pid up before checking it.
+9. `stop-group!` checks the second listing only for nil.
 
-By reading the tests, 1, 4 and 6 would make a test above fail: 1 signals the live leader in
-`a-live-leader-is-refused-test`, 4 leaves the child that ignores SIGTERM running, and 6 leaves the stub
-agent's processes running. 2, 3 and 5 change behaviour only when a member exits or a pid is reused during
-the stop, which the tests cannot produce.
+By reading the tests, these would make a test above fail: 1 signals the live leader in
+`a-live-leader-is-refused-test`; 4 and 7 leave the child that ignores SIGTERM running; 6 leaves the stub
+agent's processes running; 8 throws on a nil leader; 9 signals the members after an injected listing that
+lacks this process. 2, 3 and 5 change behaviour only when a member exits or a pid is reused during the stop,
+which the tests cannot produce.
 
 ## Related Issues/PRs
 
