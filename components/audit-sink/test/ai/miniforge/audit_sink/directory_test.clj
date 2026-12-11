@@ -71,6 +71,12 @@
 (defn ^{:stratum 0} delete-entry! [dir sequence]
   (.delete (files/entry-file dir sequence)))
 
+(defn ^{:stratum 0} in-dir?
+  "True when `file` sits directly in directory `dir`."
+  [^File dir file]
+  (= (.getCanonicalFile dir)
+     (.getCanonicalFile (.getParentFile (.getAbsoluteFile (File. (str file)))))))
+
 (defn ^{:stratum 0} open-sink
   "Sink `id` over the entries in `dir` and a file ledger in `ledger-dir`,
    opened as a fresh process would."
@@ -152,11 +158,8 @@
        (let [dir (File. root "entries")
              ledger-dir (File. root "ledger")
              confirm! durability/confirm!
-             entry-file? (fn [file]
-                           (= (.getCanonicalFile dir)
-                              (.getCanonicalFile (.getParentFile (.getAbsoluteFile (File. (str file)))))))
              pending (with-redefs [durability/confirm! (fn [file]
-                                                         (if (entry-file? file) forcing-failed (confirm! file)))]
+                                                         (if (in-dir? dir file) forcing-failed (confirm! file)))]
                        (protocol/append! (open-sink sink-id dir ledger-dir) {:n 1}))
              sink (open-sink sink-id dir ledger-dir)
              next-answer (protocol/append! sink {:n 2})
@@ -167,6 +170,27 @@
          (is (= [{:n 1} {:n 2}] (mapv :audit/record read)))
          (is (= (get-in pending [:anomaly/data :audit/receipt])
                 (select-keys (first read) [:audit/sequence :audit/digest]))))))))
+
+(deftest ^{:stratum 2} a-claim-placed-but-not-forced-is-settled-test
+  (testing "given the file ledger places the claim, then fails to force it → the append reads it back, settles it and returns its receipt; each record is read back once"
+    (call-in-temp-root
+     (fn [^File root]
+       (let [dir (File. root "entries")
+             ledger-dir (File. root "ledger")
+             publish-bytes! durability/publish-bytes!
+             failed? (atom false)
+             answer (with-redefs [durability/publish-bytes!
+                                  (fn [file bytes publish!]
+                                    (let [published (publish-bytes! file bytes publish!)]
+                                      (if (and (in-dir? ledger-dir file) (compare-and-set! failed? false true))
+                                        forcing-failed
+                                        published)))]
+                      (protocol/append! (open-sink sink-id dir ledger-dir) {:n 1}))
+             sink (open-sink sink-id dir ledger-dir)]
+         (is @failed?)
+         (is (= 1 (:audit/sequence answer)))
+         (is (= 2 (:audit/sequence (protocol/append! sink {:n 2}))))
+         (is (= [{:n 1} {:n 2}] (mapv :audit/record (protocol/read-range sink 1 nil)))))))))
 
 (deftest ^{:stratum 2} entry-bytes-that-are-not-utf8-break-the-chain-test
   (testing "given no entry, then bytes that are not UTF-8 in its place → none, then the chain broken there as unreadable"

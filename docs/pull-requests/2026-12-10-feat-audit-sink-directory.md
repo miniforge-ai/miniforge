@@ -58,6 +58,9 @@ Infrastructure: an adapter over the local filesystem, behind the
    its claim returns a new `append-pending` anomaly. It carries the
    receipt the record gets and the failure. The `append!` docstring says
    not to append the record again.
+6. `checkpoint/claim-outcome`: a claim write that fails, other than by a
+   lost race, is read back before the append answers. A new
+   `append-unknown` anomaly covers a read-back that fails.
 
 ## Design
 
@@ -83,7 +86,31 @@ Infrastructure: an adapter over the local filesystem, behind the
       retries, and detection relies on its subtype.
    3. The category is `:unavailable`: the store or ledger could not
       finish. It is not `:conflict`, the case `append!` says to retry.
-6. Imports point one way, with no cycle: `interface` → `directory` →
+6. A failed claim write is read back because the file ledger moves the
+   new checkpoint into place before forcing it. A forcing failure there
+   leaves the claim visible, and a retry would append the record twice.
+   1. The checkpoint still holds the claim: the append settles it, as
+      after a successful write.
+   2. The entry at its sequence is its text: another append settled it,
+      and the append returns the receipt.
+   3. Neither: it was not written. The append returns the failure, which
+      is safe to retry.
+   4. The ledger or entry store cannot answer: `append-unknown`, with the
+      receipt and the failure. A read does not show a pending claim, so
+      the caller cannot check at once. The next append to succeed stores
+      the claim if it was written. The entry at the receipt's sequence
+      then has the receipt's digest only if the record is stored.
+   5. A lost race is a conflict before anything is written, so it is
+      returned without a read-back.
+7. Limits of the read-back:
+   1. A claim settled after its forcing failed is durable once the
+      receipt write forces the directory. If settling fails too, the
+      append is `append-pending` over a claim that may not be forced. A
+      crash before the next append can lose that record.
+   2. Another append of a byte-identical record at the same sequence
+      looks like this one's claim. Both get the one entry's receipt, as
+      with a lost race to store an entry.
+8. Imports point one way, with no cycle: `interface` → `directory` →
    `directory.files` → `file-durability.interface`, `anomalies` and
    `anomaly.interface`.
 
@@ -116,7 +143,21 @@ Infrastructure: an adapter over the local filesystem, behind the
    One entry store fails its first write; one ledger fails the write after
    the store. Each gives the receipt and the failure, then a next append
    that stores the record once.
-3. Twelve mutations of `directory/files.clj` and `directory.clj`, all
+3. A failed claim write is read back. Six cases, each followed by an
+   append that stores its record once:
+   1. Written, then failed: the claim is settled.
+   2. Not written: the failure.
+   3. Written, then settled by another append: the receipt.
+   4. Not written, another append at its sequence: the failure.
+   5. Written, then the ledger unreadable: `append-unknown`.
+   6. Not written, its sequence taken, the entry unreadable:
+      `append-unknown`.
+4. A lost race with an unreadable ledger after it stays a conflict. A
+   claim read back whose entry cannot be stored is `append-pending`.
+5. `directory_test.clj`: the file ledger places the claim, then forcing
+   fails. The append settles it, returns its receipt, and both records
+   read back once.
+6. Twelve mutations of `directory/files.clj` and `directory.clj`, all
    caught:
    1. Copying over the entry instead of linking.
    2. A taken entry reported stored, or reported taken without forcing it.
@@ -126,14 +167,25 @@ Infrastructure: an adapter over the local filesystem, behind the
    6. A failed write, or a failed force, reported stored.
    7. No `mkdirs`.
    8. Any value but nil taken as a directory.
-4. The two forcing mutations in item 3 went uncaught until the stubbed
+7. The two forcing mutations in item 6 went uncaught until the stubbed
    test in item 1.3 was added.
-5. Seven mutations of the `append-pending` change, all caught:
+8. Seven mutations of the `append-pending` change, all caught:
    1. No wrapping, or wrapping a broken chain or a conflict.
    2. The receipt or the failure left out of the data.
    3. The `:conflict` category, or the `store-unavailable` subtype.
-6. The conformance tests pass unchanged. The three namespaces run 41
-   tests with 118 assertions.
+9. Eleven mutations of the read-back, all caught:
+   1. The failure returned without a read-back, or a conflict read back.
+   2. An unreadable ledger or entry store taken as not written, or not
+      written taken as unknown.
+   3. A claim still held not settled, or settled without `own-receipt`.
+   4. Its stored entry not taken as the receipt, or read at the wrong
+      sequence.
+   5. `append-unknown` with the `:conflict` category, or without its
+      receipt.
+10. Two of those, the conflict read back and the missing `own-receipt`,
+    went uncaught until the tests in item 4 were added.
+11. The conformance tests pass unchanged. The three namespaces run 45
+    tests with 144 assertions.
 
 ## Deployment Plan
 

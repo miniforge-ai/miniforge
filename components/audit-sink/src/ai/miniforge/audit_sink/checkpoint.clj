@@ -119,6 +119,28 @@
       (anomaly/anomaly? settled) (anomalies/append-pending receipt settled)
       :else settled)))
 
+;------------------------------------------------------------------------------ Layer 2
+
+(defn ^{:stratum 2} claim-outcome
+  "What an append returns once writing `claimed` as the checkpoint failed
+   at `failed`, not a lost race. A ledger can make a write visible and
+   then fail to force it, so the checkpoint is read again. Still `claimed`:
+   the claim stands and is settled now. Its entry stored at its sequence:
+   another append settled it. Neither: it was not written, and `failed`
+   is returned, to retry. A ledger or store that cannot answer gives
+   `append-unknown`."
+  [entries ledger k claimed failed]
+  (let [text (:audit/pending claimed)
+        receipt (entry/text-receipt text)
+        now (ledger/read-entry ledger k)
+        stored (delay (store/entry-text entries (next-sequence claimed)))]
+    (cond
+      (anomaly/anomaly? now) (anomalies/append-unknown receipt failed)
+      (= claimed (:ledger/entry now)) (own-receipt claimed (settle! entries ledger k now))
+      (= text @stored) receipt
+      (anomaly/anomaly? @stored) (anomalies/append-unknown receipt failed)
+      :else failed)))
+
 (comment
   (readable? {:audit/sequence 1 :audit/digest "ab"})
   (with-pending nil {:event :start}))
