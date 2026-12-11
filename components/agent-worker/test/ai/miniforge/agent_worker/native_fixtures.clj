@@ -23,8 +23,8 @@
    `:status-exit`, when it exits 2.
    `:start-reply` and `:launch-reply` lose the reply to the first or second turn's first launch after
    dispatch; a later launch line there exits `claimed-exit`, as when the first has not recorded its pid yet.
-   `:launch-uncleared` answers the second turn's first launch with a plain failure, as when the harness
-   started but the environment could not clear the call's admission."
+   `:start-uncleared` and `:launch-uncleared` answer the first or second turn's first launch with a plain
+   failure, as when the harness started but the environment could not clear the call's admission."
   (:require
    [ai.miniforge.agent-environment.interface :as env]
    [ai.miniforge.agent-worker.fixtures :as fx]
@@ -49,6 +49,11 @@
 
 (def ^{:stratum 0} not-found {:exec/exit 1 :exec/stdout "" :exec/stderr ""})
 
+(defn ^{:stratum 0} handle
+  "The environment handle a worker in `w` runs its commands through."
+  [w]
+  {:env/controller (:ec w) :env/acting (:acting w) :env/lease (:lease w)})
+
 (defn ^{:stratum 0} script-of [command] (last (:exec/argv command)))
 
 (defn ^{:stratum 0} staged
@@ -66,11 +71,12 @@
   [missing launches command]
   (let [script (script-of command)]
     (cond
-      (when-let [dir ({:start-reply turn-dir :launch-reply second-turn-dir :launch-uncleared second-turn-dir} missing)]
+      (when-let [dir ({:start-reply turn-dir :launch-reply second-turn-dir
+                       :start-uncleared turn-dir :launch-uncleared second-turn-dir} missing)]
         (and (str/includes? script "& p=$!") (str/includes? script (str dir "/launch"))))
       (cond
         (< 1 (swap! launches inc)) (assoc ok :exec/exit shell/claimed-exit)
-        (= :launch-uncleared missing) (anomaly/anomaly :fault "admission not cleared" {})
+        (#{:start-uncleared :launch-uncleared} missing) (anomaly/anomaly :fault "admission not cleared" {})
         :else (anomaly/anomaly :unavailable "launch reply lost" {:call/may-still-run? true}))
 
       (str/starts-with? script "command -v") (if (or (= :cli missing) (and (= :cancel-tool missing) (str/includes? script "setsid"))) not-found ok)

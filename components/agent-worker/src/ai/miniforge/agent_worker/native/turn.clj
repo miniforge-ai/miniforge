@@ -46,6 +46,15 @@
     :else (anomaly/sub-anomaly :fault :anomalies.agent-worker/launch-failed (msg/t :anomalies.agent-worker/launch-failed)
                                {:exec/exit (:exec/exit result)})))
 
+(defn- ^{:stratum 0} dispatched
+  "A launch command's result, its failure marked `:call/may-still-run?`: an
+   environment that ran the command can still answer with a failure, such
+   as its ledger's when it cannot clear the call's admission, so a failed
+   launch may have started the harness. A refusal that reached no provider
+   is marked too; recovery then finds nothing launched."
+  [result]
+  (cond-> result (anomaly/anomaly? result) (assoc-in [:anomaly/data :call/may-still-run?] true)))
+
 (defn- ^{:stratum 0} run-script! [handle script] (command/sh! handle (settings/timeout-ms) script))
 
 (defn- ^{:stratum 0} write-inputs!
@@ -125,7 +134,10 @@
 
 (defn ^{:stratum 2} launch!
   "Stage the turn's prompt (and settings), start the harness, and return its
-   native references; a launch that printed no pid failed. A turn launches
+   native references; a launch that printed no pid failed. A failure to
+   stage the inputs started nothing; a failed launch command may have, so
+   it returns `:call/may-still-run?` and the caller records the turn as
+   uncertain. A turn launches
    once: when an earlier launch recorded its pid (its reply may have been
    lost, or come back as a failure after the harness started), this returns
    that pid and writes and starts nothing, but only when that launch's prompt
@@ -140,9 +152,9 @@
         launched-text (when (and recorded (not (anomaly/anomaly? recorded)))
                         (command/read-present handle (settings/timeout-ms) (shell/turn-file dir "prompt.txt")))
         pid (when-not recorded
-              (launched-pid (anomaly/let-ok [_ (write-inputs! native handle staging text)]
-                              (run-script! handle (shell/launch-script (:config/workdir config) dir staging
-                                                                       (command/argv native config dir native-id))))))]
+              (anomaly/let-ok [_ (write-inputs! native handle staging text)]
+                (launched-pid (dispatched (run-script! handle (shell/launch-script (:config/workdir config) dir staging
+                                                                                   (command/argv native config dir native-id)))))))]
     (cond
       (anomaly/anomaly? recorded) recorded
       (anomaly/anomaly? launched-text) launched-text

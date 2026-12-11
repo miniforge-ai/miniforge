@@ -23,6 +23,7 @@
    [ai.miniforge.agent-worker.native-fixtures :as nf]
    [ai.miniforge.agent-worker.native.command :as command]
    [ai.miniforge.agent-worker.native.settings :as settings]
+   [ai.miniforge.agent-worker.native.turn :as turn]
    [ai.miniforge.anomaly.interface :as anomaly]
    [clojure.string :as str]
    [clojure.test :refer [deftest is testing]]))
@@ -165,22 +166,28 @@
         (is (= :unavailable (:anomaly/type (worker/usage (:wc w) (:acting w) session))))
         (is (= :unavailable (:anomaly/type (worker/send-input! (:wc w) (:acting w) (:spend w) session "Go on."))))))))
 
-(deftest ^{:stratum 1} test-a-turn-whose-launch-failed-after-starting-is-adopted-only-by-its-own-text
+(deftest ^{:stratum 1} test-a-turn-whose-launch-failed-after-starting-is-recovered-only-by-its-own-text
   (let [w (nf/native-world :worker/claude :launch-uncleared)
         session (fx/start! w (fx/config :worker/claude) 1 prompt)
-        steer #(worker/send-input! (:wc w) (:acting w) (:spend w) session %)
+        steer (fn [grant text] (worker/send-input! (:wc w) (:acting w) grant session text))
         written! #(env/write-file! (:ec w) (:acting w) (:lease w) (str nf/second-turn-dir "/" %1) %2)
         second-launches #(count (filter (fn [s] (str/includes? s nf/second-turn-dir)) (nf/launched-scripts w)))]
     (nf/write-stream! w claude-result)
-    (testing "given a steer whose harness started but whose call came back as a plain failure → that failure"
-      (is (= :fault (:anomaly/type (steer "Go on.")))))
+    (testing "given a steer whose harness started but whose call came back as a plain failure → marked may still run"
+      (let [failed (steer (:spend w) "Go on.")]
+        (is (= :fault (:anomaly/type failed)))
+        (is (true? (get-in failed [:anomaly/data :call/may-still-run?])))))
     (written! "launch/pid" "4343\n")
     (written! "prompt.txt" "Go on.")
     (testing "given other text → refused, since that turn runs the first text; nothing launched"
-      (is (= :anomalies.agent-worker/turn-uncertain (reason (steer "Stop."))))
+      (is (= :anomalies.agent-worker/turn-uncertain (reason (steer (:spend w) "Stop."))))
       (is (= 1 (second-launches))))
-    (testing "given the same text → that turn, nothing launched"
-      (let [steered (steer "Go on.")]
+    (testing "given a launch of that turn with other text → refused, even without the record's uncertain turn"
+      (is (= :anomalies.agent-worker/turn-uncertain
+             (reason (turn/launch! (settings/for-kind :worker/claude) (nf/handle w) (fx/config :worker/claude) 1 2 "Stop." "native-7"))))
+      (is (= 1 (second-launches))))
+    (testing "given the same text and no spend grant any more → that turn, recovered under the lease alone"
+      (let [steered (steer nil "Go on.")]
         (is (= 2 (:session/turn steered)))
         (is (= (str nf/second-turn-dir "#4343") (:session/process-ref steered))))
       (is (= 1 (second-launches))))))
@@ -245,6 +252,27 @@
       (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/launch/pid") "4343\n")
       (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
       (is (= 2 (count (nf/launched-scripts w)))))))
+
+(deftest ^{:stratum 1} test-a-start-whose-launch-failed-after-starting-is-recovered-by-retrying
+  (let [w (nf/native-world :worker/claude :start-uncleared)
+        submission (fx/submission w (fx/config :worker/claude) 1 prompt)
+        start (fn [grant] (worker/start! (:wc w) (:acting w) grant (:lease w) submission))
+        failed (start (:spend w))]
+    (testing "given a start whose harness started but whose call came back as a plain failure → marked may still run"
+      (is (= :fault (:anomaly/type failed)))
+      (is (true? (get-in failed [:anomaly/data :call/may-still-run?]))))
+    (testing "given the pid recorded and no spend grant any more → the retry recovers the session, nothing launched"
+      (env/write-file! (:ec w) (:acting w) (:lease w) (str nf/turn-dir "/launch/pid") "4343\n")
+      (is (= (str nf/turn-dir "#4343") (:session/process-ref (start nil))))
+      (is (= 1 (count (nf/launched-scripts w)))))))
+
+(deftest ^{:stratum 1} test-a-launch-whose-inputs-were-not-written-started-nothing
+  (let [w (nf/native-world :worker/claude nil)
+        unwritten (anomaly/anomaly :unavailable "write failed" {})
+        failed (with-redefs [command/write! (constantly unwritten)] (fx/start! w (fx/config :worker/claude) 1 prompt))]
+    (is (= :unavailable (:anomaly/type failed)))
+    (is (nil? (get-in failed [:anomaly/data :call/may-still-run?])) "no launch command was sent")
+    (is (empty? (nf/launched-scripts w)))))
 
 (deftest ^{:stratum 1} test-a-launch-that-prints-no-pid-failed
   (is (= :anomalies.agent-worker/launch-failed
