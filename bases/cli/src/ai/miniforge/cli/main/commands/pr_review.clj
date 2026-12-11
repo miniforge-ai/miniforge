@@ -123,20 +123,25 @@
    - missing commit-id → prints `:pr/review-post-commit-id-required` error
    - otherwise        → posts via `post-review!` and prints either
                         `:pr/review-posted` (with comment count + URL)
-                        or `:pr/review-post-failed` (typed code + msg)."
+                        or `:pr/review-post-failed` (typed code + msg).
+
+   Returns nil when the post ran or was skipped as empty. A missing PR
+   number or commit-id, or a failed post, is printed and returned as an
+   anomaly, so the command exits 1 on a review it could not post."
   [repo-path pr-number commit-id result]
-  (let [comments (:pr-review/comments result)]
+  (let [comments (:pr-review/comments result)
+        failure  (fn [category message data]
+                   (display/print-error message)
+                   (anomaly/anomaly category message data))]
     (cond
       (not (pos? (count comments)))
       (display/print-info (messages/t :pr/review-post-skipped-empty))
 
       (not (pos-int? pr-number))
-      (display/print-error
-       (messages/t :pr/review-post-pr-required))
+      (failure :invalid-input (messages/t :pr/review-post-pr-required) {:pr-number pr-number})
 
       (or (nil? commit-id) (and (string? commit-id) (str/blank? commit-id)))
-      (display/print-error
-       (messages/t :pr/review-post-commit-id-required))
+      (failure :invalid-input (messages/t :pr/review-post-commit-id-required) {:pr-number pr-number})
 
       :else
       (let [body (render/review-summary-body result)
@@ -146,10 +151,11 @@
            (messages/t :pr/review-posted
                        {:count (:comment-count (:data r))
                         :url   (:url (:data r))}))
-          (display/print-error
-           (messages/t :pr/review-post-failed
-                       {:code    (str (get-in r [:error :code]))
-                        :message (get-in r [:error :message])})))))))
+          (failure :fault
+                   (messages/t :pr/review-post-failed
+                               {:code    (str (get-in r [:error :code]))
+                                :message (get-in r [:error :message])})
+                   {:pr-number pr-number :error (get r :error)}))))))
 
 (defn- ^{:stratum 0} emit-table
   "Print a human-readable table of comments."
@@ -199,7 +205,8 @@
    Returns the pr-review result map (per scanner/pr-review). When the scan
    refused a rule, scanner/pr-review returns an anomaly instead: each
    refused rule and the failure are printed, nothing is emitted or posted,
-   and the anomaly is returned.
+   and the anomaly is returned. With `:post?`, a post that cannot run or
+   fails returns its anomaly (`maybe-post-review!`) in place of the result.
 
    The pack and a named `:standards` path are checked here, against the
    tree as it is now: the URL flow checks out the PR after its own check,
@@ -233,18 +240,19 @@
         (if (anomaly/anomaly? result)
           (do (refusals/print-refusals! (get-in result [:anomaly/data :rules-refused]))
               (display/print-error
-               (messages/t :pr/review-failed {:message (:anomaly/message result)})))
+               (messages/t :pr/review-failed {:message (:anomaly/message result)}))
+              result)
           (do (print-summary result)
               (case out
                 :edn   (emit-edn (:pr-review/comments result))
                 :json  (emit-json (:pr-review/comments result))
                 :table (emit-table (:pr-review/comments result)))
-              (when post?
-                (maybe-post-review! repo-path
-                                    pr-number
-                                    (or commit-id (pr-lifecycle/git-head-sha repo-path))
-                                    result))))
-        result))))
+              (or (when post?
+                    (maybe-post-review! repo-path
+                                        pr-number
+                                        (or commit-id (pr-lifecycle/git-head-sha repo-path))
+                                        result))
+                  result)))))))
 
 ;------------------------------------------------------------------------------ Layer 2
 

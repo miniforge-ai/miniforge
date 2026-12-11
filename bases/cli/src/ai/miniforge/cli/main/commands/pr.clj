@@ -169,8 +169,9 @@
    a scan that refused a rule, an `--out` format it cannot emit, or, by
    path, a repo that does not exist, a missing `--base`, or a review that
    threw. So do a URL that does not parse, a checkout or base-ref lookup
-   that fails, and a call with neither a URL nor both `--repo` and
-   `--base`, which prints the usage."
+   that fails, a call with neither a URL nor both `--repo` and `--base`,
+   which prints the usage, and, with `--post`, a review that could not be
+   posted."
   [opts]
   (let [{:keys [url repo base]} opts
         refusal (or (options/standards-refusal opts) (options/pack-refusal opts))]

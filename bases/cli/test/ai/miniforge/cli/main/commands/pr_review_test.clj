@@ -22,16 +22,19 @@
    named path that is not a directory, and a pack that cannot be found or
    read or is not a pack, checked before checkout and again by the review;
    and the exit code of a review whose scan refused a rule, and of each
-   failure of the by-path and URL flows."
+   failure of the by-path and URL flows, including a review it could not
+   post."
   (:require
    [clojure.test :refer [deftest is testing]]
    [ai.miniforge.anomaly.interface :as anomaly]
    [ai.miniforge.cli.main :as main]
    [ai.miniforge.cli.main.commands.pr :as pr]
    [ai.miniforge.cli.main.commands.pr-review :as sut]
+   [ai.miniforge.cli.main.commands.pr-review.render :as render]
    [ai.miniforge.cli.main.commands.pr-review-monitor :as monitor]
    [ai.miniforge.cli.main.commands.shared :as shared]
    [ai.miniforge.compliance-scanner.interface :as scanner]
+   [ai.miniforge.dag-executor.interface :as dag]
    [ai.miniforge.pr-lifecycle.interface :as pr-lifecycle]))
 
 ;------------------------------------------------------------------------------ Layer 0
@@ -241,6 +244,34 @@
       (is (= {:exits [] :reviews 1}
              (select-keys (run {:url url} :parsed {:number 7} :base "origin/main" :branch "pr-7")
                           [:exits :reviews]))))))
+
+(deftest ^{:stratum 0} pr-review-exits-1-when-it-cannot-post-the-review-test
+  (let [result {:pr-review/comments [{:comment/body "x"}]
+                :pr-review/summary  {:total 1 :auto-fixable 0 :needs-review 1
+                                     :files-affected 1 :rules-violated 1}}
+        run    (fn [post opts]
+                 (let [exits (atom [])
+                       output (with-out-str
+                                (binding [*err* *out*]
+                                  (with-redefs-fn {#'shared/exit!                 #(swap! exits conj %)
+                                                   #'scanner/pr-review            (fn [& _] result)
+                                                   #'render/review-summary-body   (fn [& _] "body")
+                                                   #'sut/emit-table               (fn [& _] nil)
+                                                   #'sut/print-summary            (fn [& _] nil)
+                                                   #'pr-lifecycle/post-review!    (fn [& _] (post))}
+                                    #(pr/pr-review-cmd opts))))]
+                   {:exits @exits :output output}))
+        opts   {:repo (System/getProperty "java.io.tmpdir") :base "origin/main" :post true
+                :pr-number "7" :commit-id "abc"}]
+    (testing "a post that fails prints the error and exits 1"
+      (let [{:keys [exits output]} (run #(dag/err :gh-failed "rate limited" {}) opts)]
+        (is (= [1] exits))
+        (is (re-find #"pr-review post failed: \[:gh-failed\] rate limited" output))))
+    (testing "a post with no PR number, or no commit-id, exits 1"
+      (is (= [1] (:exits (run #(dag/ok {}) (dissoc opts :pr-number)))))
+      (is (= [1] (:exits (run #(dag/ok {}) (assoc opts :commit-id ""))))))
+    (testing "a post that succeeds exits 0"
+      (is (= [] (:exits (run #(dag/ok {:comment-count 1 :url "u"}) opts)))))))
 
 ;------------------------------------------------------------------------------ Layer 1
 
