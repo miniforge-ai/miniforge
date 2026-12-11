@@ -11,7 +11,7 @@
 This PR adds `events` to the job service (#2508): a page of a run's event history after a cursor, oldest first, with
 the cursor to pass next. A cursor is the number of events read and the run's history hash after them, so a reader
 whose history is not the store's finds out instead of skipping or repeating events. Access answers exactly as
-`inspect` does. It is stacked on #2821, the service core.
+`inspect` does. It builds on #2821, the service core, which merged as 1be6d52ed.
 
 ## Motivation
 
@@ -21,7 +21,7 @@ the 600-line budget. A consuming application follows a run by reading its events
 
 ## Layer
 
-Application. The `job-service` component only. Base branch: `feat/job-service` (#2821).
+Application. The `job-service` component only. Base branch: `main`.
 
 1. Owning brick: `job-service`. Change kind: a new operation, a new config file, and a refactor of how shipped
    config loads. No other brick changes.
@@ -105,7 +105,7 @@ Application. The `job-service` component only. Base branch: `feat/job-service` (
       store whose history read throws gives `port-failed`.
    4. Paging: the shipped config validates and is the default; page sizes 0 and 1001 are `invalid-ports`.
 2. `submit_test`'s ceiling rows now read through `config`, and a missing resource is `unreadable-ceilings`.
-3. Counts after merging #2821's head d2750ed73: 15 tests, 58 assertions, 0 failures for `job-service` (`poly test
+3. Counts after merging main at 1be6d52ed: 15 tests, 58 assertions, 0 failures for `job-service` (`poly test
    project:js brick:job-service`); poly check OK; the opt-in profile test 2 tests, 7 assertions; clj-kondo and
    stratum-lint clean.
 4. Mutants: 21 of 21 caught, one per guard, by the same script as #2821: apply each mutant, run the three
@@ -139,8 +139,8 @@ Application. The `job-service` component only. Base branch: `feat/job-service` (
 
 ## Size
 
-`bb pr-budget` against `feat/job-service` counts 306 reportable lines, under the 600 ceiling. The commits count 82,
-117, 105, 12 and 0 (this doc), plus a merge of #2821's head, whose lines #2821 counts.
+`bb pr-budget` against main counts 306 reportable lines, under the 600 ceiling. The commits count 82, 117, 105, 12
+and 0 (this doc). Two merges, of #2821's head and then of main after #2821 merged, add no lines of this PR's own.
 
 ## Deployment Plan
 
@@ -160,7 +160,7 @@ Nothing deploys. The component is reached only through the opt-in `job-service` 
 ## Related Issues/PRs
 
 1. Issue #2508: authenticated durable job API for consuming applications.
-2. Base: #2821, the job service core.
+2. Builds on #2821, the job service core (merged).
 
 ## Checklist
 
